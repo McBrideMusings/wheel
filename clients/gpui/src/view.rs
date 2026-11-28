@@ -2025,11 +2025,14 @@ impl Client {
             let pane = leaf.id.clone();
             return self.term_key(&pane, e, cx);
         }
-        // A DateTimeInput holding the keyboard takes its arrows, Tab and digits.
-        if let Some((host, node)) = self.focus.current.clone().and_then(|p| self.plugins.get(&p).and_then(|h| h.focused_embed.clone()).map(|n| (p, n)))
-            && self.plugins[&host].pane.tree.node(&node).is_some_and(|n| n.component == "DateTimeInput")
-        {
-            return self.plugin_date_key(&host, &node, k, cx);
+        // A DateTimeInput holding the keyboard takes its arrows, Tab and digits; a Table its
+        // Escape and Return.
+        if let Some((host, node)) = self.focus.current.clone().and_then(|p| self.plugins.get(&p).and_then(|h| h.focused_embed.clone()).map(|n| (p, n))) {
+            match self.plugins[&host].pane.tree.node(&node).map(|n| n.component.clone()).as_deref() {
+                Some("DateTimeInput") => return self.plugin_date_key(&host, &node, k, cx),
+                Some("Table") if self.plugin_table_key(&host, &node, k, cx) => return true,
+                _ => {}
+            }
         }
         // A Terminal embed holding the keyboard types into its term.
         if let Some(embed) = self.keyboard_target().filter(|t| t.contains('#') && self.terms.panes.contains_key(t)) {

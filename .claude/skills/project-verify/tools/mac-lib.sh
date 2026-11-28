@@ -2,15 +2,14 @@
 # Helpers for the checks that drive the Mac app through its debug server. Source it after lib.sh
 # and after start_daemon; never run it.
 #
-# The app runs from the build in $WHEEL_DERIVED_DATA (default $REPO/DerivedData) against this
-# script's own daemon, with its own debug port and its own preferences domain, so the person's
+# The app is the GPUI client's bundle in $WHEEL_MAC_APP (default the one
+# `python3 clients/gpui/tools/build.py` makes), run hidden against this script's own daemon, with its own debug port and its own preferences domain, so the person's
 # running Wheel, its windows and its saved layout are never touched. Needs jq.
 
 command -v jq >/dev/null || { echo "the Mac checks need jq" >&2; exit 2; }
-APP_DD="${WHEEL_DERIVED_DATA:-$REPO/DerivedData}"
-APP="$APP_DD/Build/Products/Debug/Wheel.app"
-[ -d "$APP" ] || { echo "missing $APP: run make build-client first" >&2; exit 2; }
-APP_BIN="$APP/Contents/MacOS/Wheel"
+APP="${WHEEL_MAC_APP:-$REPO/clients/gpui/target/app/Wheel.app}"
+[ -d "$APP" ] || { echo "missing $APP: run python3 clients/gpui/tools/build.py first" >&2; exit 2; }
+APP_BIN="$APP/Contents/MacOS/wheel-gpui"
 DEBUG_PORT=""
 PREFS_SUITE="wheel.check.$$"
 APP_HOME="$SCR/app-home"
@@ -28,6 +27,7 @@ launch_app() {
     --env "WHEEL_URL=ws://127.0.0.1:$PORT/ws" \
     --env "WHEEL_TOKEN_FILE=$INST/token" \
     --env "WHEEL_DEBUG_PORT=$DEBUG_PORT" \
+    --env "WHEEL_HIDDEN=1" \
     --env "WHEEL_PREFS_SUITE=$PREFS_SUITE" \
     ${WHEEL_APPEARANCE:+--env "WHEEL_APPEARANCE=$WHEEL_APPEARANCE"} \
     "${extra[@]}" "$APP"

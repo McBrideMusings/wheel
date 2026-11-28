@@ -1,5 +1,4 @@
-//! Every built-in action by id: its title and its built-in key, in wheeld's spelling. A port of
-//! the registry in apple/Mac/Sources/CommandActions.swift: the palette, the keymap and the
+//! Every built-in action by id: its title and its built-in key, in wheeld's spelling. The palette, the keymap and the
 //! shortcut sheet all name an action through its entry here, and `view.rs` says which can run
 //! now and runs it. The keys follow Ghostty's: a Ghostty tab is a space, a split a pane.
 use crate::keymap::Keymap;

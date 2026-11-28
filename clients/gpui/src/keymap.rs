@@ -1,5 +1,5 @@
-//! Which key runs which action. A port of apple/WheelKit/Sources/WheelKit/Keymap.swift and the
-//! key reading in apple/Mac/Sources/KeyBindings.swift: a chord is spelled as wheeld stores a
+//! Which key runs which action (the iOS app's counterpart is
+//! apple/WheelKit/Sources/WheelKit/Keymap.swift): a chord is spelled as wheeld stores a
 //! `keybind` trigger (`ctrl+opt+shift+cmd+<key>`), the app's built-in bindings have the setting
 //! applied over them entry by entry, and a GPUI keystroke is read back into that spelling.
 use gpui::Keystroke;

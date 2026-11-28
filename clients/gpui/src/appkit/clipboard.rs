@@ -1,9 +1,15 @@
 //! The general pasteboard: the pairing code as a concealed item that is cleared after its minute
-//! unless something else was copied, and the plain text, save and restore the check uses.
-use objc2::{rc::Retained, runtime::{NSObjectProtocol, ProtocolObject}};
-use objc2_app_kit::{NSPasteboard, NSPasteboardItem, NSPasteboardTypeString};
+//! unless something else was copied, the plain text the check reads and writes, and the private
+//! pasteboard the check uses in its place.
+use objc2::{
+    rc::Retained,
+    runtime::{AnyClass, Imp, NSObjectProtocol, ProtocolObject, Sel},
+    msg_send, sel, ClassType,
+};
+use objc2_app_kit::{NSPasteboard, NSPasteboardNameGeneral, NSPasteboardTypeString};
 use objc2_foundation::{NSActivityOptions, NSArray, NSData, NSProcessInfo, NSString};
 use std::cell::RefCell;
+use std::sync::OnceLock;
 
 /// The concealed-pasteboard marker clipboard managers honour: an item that carries it is not recorded.
 const CONCEALED: &str = "org.nspasteboard.ConcealedType";
@@ -73,33 +79,70 @@ pub fn set_text(text: &str) {
     board.setString_forType(&NSString::from_str(text), string_type());
 }
 
-/// Every item the general pasteboard held, each as its types and data, put back when this drops,
-/// so a check leaves the person's pasteboard as it found it on every exit, an early error included.
-pub struct Saved(Vec<Vec<(Retained<NSString>, Retained<NSData>)>>);
-
-pub fn save() -> Saved {
-    let items = NSPasteboard::generalPasteboard().pasteboardItems().map(|a| a.to_vec()).unwrap_or_default();
-    Saved(items.iter().map(|item| item.types().iter().filter_map(|t| item.dataForType(&t).map(|d| (t, d))).collect()).collect())
+/// The name of the pasteboard this process copies to: the private one once `use_private` ran.
+pub fn name() -> String {
+    NSPasteboard::generalPasteboard().name().to_string()
 }
 
-impl Drop for Saved {
-    fn drop(&mut self) {
-        restore(&self.0);
+/// The private pasteboard and `+pasteboardWithName:`'s own implementation, once `use_private` ran.
+struct Private {
+    board: usize,
+    with_name: Imp,
+}
+
+static PRIVATE: OnceLock<Private> = OnceLock::new();
+
+type GeneralPasteboard = unsafe extern "C-unwind" fn(&AnyClass, Sel) -> *mut NSPasteboard;
+type PasteboardWithName = unsafe extern "C-unwind" fn(&AnyClass, Sel, *const NSString) -> *mut NSPasteboard;
+
+/// Give this process a pasteboard of its own in place of the general one, for every copy and paste
+/// in it: AppKit's, GPUI's and WebKit's, whose web content process copies through this one's
+/// `+pasteboardWithName:`. The hidden check (`bin/check.rs`) then never reads what another process
+/// copied and never overwrites the person's clipboard. Returns the private pasteboard's name; it is
+/// released at exit.
+pub fn use_private() -> String {
+    let name = format!("com.piercemakes.wheel.hidden.{}", std::process::id());
+    let class = NSPasteboard::class();
+    let (Some(general), Some(with_name)) = (class.class_method(sel!(generalPasteboard)), class.class_method(sel!(pasteboardWithName:))) else {
+        panic!("NSPasteboard answers neither +generalPasteboard nor +pasteboardWithName:");
+    };
+    let board = NSPasteboard::pasteboardWithName(&NSString::from_str(&name));
+    // Set before the swap, so every call the swap sends here finds it.
+    if PRIVATE.set(Private { board: Retained::into_raw(board) as usize, with_name: with_name.implementation() }).is_err() {
+        return name;
     }
+    let ours_general: GeneralPasteboard = private_general;
+    let ours_with_name: PasteboardWithName = private_with_name;
+    // SAFETY: each replacement has its selector's signature (`+ (NSPasteboard *)generalPasteboard`,
+    // `+ (NSPasteboard *)pasteboardWithName:(NSPasteboardName)name`).
+    unsafe {
+        general.set_implementation(std::mem::transmute::<GeneralPasteboard, Imp>(ours_general));
+        with_name.set_implementation(std::mem::transmute::<PasteboardWithName, Imp>(ours_with_name));
+        libc::atexit(release_private);
+    }
+    name
 }
 
-fn restore(saved: &[Vec<(Retained<NSString>, Retained<NSData>)>]) {
-    let board = NSPasteboard::generalPasteboard();
-    board.clearContents();
-    let items: Vec<_> = saved
-        .iter()
-        .map(|types| {
-            let item = NSPasteboardItem::new();
-            for (t, data) in types {
-                item.setData_forType(data, t);
-            }
-            ProtocolObject::from_retained(item)
-        })
-        .collect();
-    board.writeObjects(&NSArray::from_retained_slice(&items));
+fn private() -> &'static Private {
+    PRIVATE.get().expect("set before the swap that calls this")
+}
+
+unsafe extern "C-unwind" fn private_general(_: &AnyClass, _: Sel) -> *mut NSPasteboard {
+    private().board as *mut NSPasteboard
+}
+
+unsafe extern "C-unwind" fn private_with_name(class: &AnyClass, sel: Sel, name: *const NSString) -> *mut NSPasteboard {
+    // SAFETY: AppKit's NSPasteboardNameGeneral constant, and a name the caller passed live or nil.
+    if unsafe { name.as_ref().is_some_and(|n| n.isEqualToString(NSPasteboardNameGeneral)) } {
+        return private().board as *mut NSPasteboard;
+    }
+    // SAFETY: the implementation this replaced, called with the arguments it was sent.
+    unsafe { std::mem::transmute::<Imp, PasteboardWithName>(private().with_name)(class, sel, name) }
+}
+
+extern "C" fn release_private() {
+    let board = private().board as *const NSPasteboard;
+    // SAFETY: the pasteboard `use_private` kept for the process's life, released once at its exit;
+    // `- (void)releaseGlobally` takes no arguments (objc2-app-kit leaves it out).
+    unsafe { msg_send![board, releaseGlobally] }
 }

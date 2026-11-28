@@ -11,7 +11,7 @@ both after each landing. A check over its limit fails the pass. On a loaded mach
 load average over the core count) rerun the scenario once before counting a failure, and report
 both runs.
 
-The chat and layout scripts need `make build-client`, start their own daemon and app, and touch
+The chat and layout scripts need `python3 clients/gpui/tools/build.py`, start their own daemon and app, and touch
 nothing of the person's running Wheel; `--live` only reads the running one. `WHEEL_SHOTS=<dir>`
 keeps each table.
 
@@ -19,9 +19,9 @@ keeps each table.
 | --- | --- | --- |
 | chat | `bash .claude/skills/project-verify/tools/perf-chat.sh` | anything under `apple/`; a daemon change to agents, files, links or artifacts |
 | live | `bash .claude/skills/project-verify/tools/perf-chat.sh --live` | every client deploy, against the installed app and running wheeld |
-| spaces | `bash .claude/skills/project-verify/tools/perf-spaces.sh` | anything under `apple/Mac` or `apple/WheelUI`; a change to how spaces, the sidebar or a window draw |
-| hidden turns | `bash .claude/skills/project-verify/tools/perf-hidden-turns.sh` | anything that animates or ticks in `apple/WheelUI` or `apple/Mac`; a change to how a hidden space is hidden |
-| layout | `bash .claude/skills/project-verify/tools/grid-motion.sh` | anything under `apple/Mac` or `apple/WheelUI`; a change to spaces or terminals |
+| spaces | `bash .claude/skills/project-verify/tools/perf-spaces.sh` | anything under `clients/gpui`; a change to how spaces, the sidebar or a window draw |
+| hidden turns | `bash .claude/skills/project-verify/tools/perf-hidden-turns.sh` | anything that animates or ticks in `clients/gpui`; a change to how a hidden space is hidden |
+| layout | `bash .claude/skills/project-verify/tools/grid-motion.sh` | anything under `clients/gpui`; a change to spaces or terminals |
 | build | `bash .claude/skills/project-verify/tools/perf-build.sh` | a test that runs cargo, a change to `Cargo.toml`, `.cargo/config.toml` or a build script |
 | transcript links | `python3 clients/gpui/tools/check.py` (its `chat_links` step; `target/check/links-cost.json`) | `clients/gpui/src/chat_links.rs`, `clients/gpui/src/view/links.rs`, or how the GPUI transcript caches and measures rows |
 | plugin keystroke | `bash .claude/skills/project-verify/tools/perf-plugin.sh` | anything under `apple/WheelUI/Sources/WheelUI/Plugin` or `Components`, `apple/WheelLuau`, `clients/gpui/src/view/plugin*.rs`, or a wheelhouse pane script |

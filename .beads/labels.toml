@@ -8,11 +8,11 @@ about = "wheeld, the Rust daemon: PTYs, agent sessions, spaces, permissions, art
 about = "wheel, the CLI over the daemon's socket."
 
 [labels.client]
-about = "Any SwiftUI client work, Mac or iOS, including the shared WheelKit package."
+about = "Any client work: the Mac app (GPUI) or the iOS app, including the shared WheelKit package."
 
 [labels.mac]
 parent = "client"
-about = "Only the Mac app (apple/Mac)."
+about = "Only the Mac app (clients/gpui)."
 
 [labels.ios]
 parent = "client"
@@ -20,7 +20,7 @@ about = "Only the iOS app."
 
 [labels.wheelkit]
 parent = "client"
-about = "The shared WheelKit Swift package both apps use."
+about = "The WheelKit Swift package the iOS app uses."
 
 [labels.tooling]
 about = "Repo infrastructure, not the product: task runner, remotes, docs, glossary."

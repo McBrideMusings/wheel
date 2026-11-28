@@ -254,7 +254,7 @@ impl PluginHost {
         self.tables.borrow_mut().retain(|id, _| tree.node(id).is_some());
         self.canvases.borrow_mut().retain(|id, _| tree.node(id).is_some_and(|n| n.component == "Canvas"));
         self.embeds.retain(|id, e| tree.node(id).is_some_and(|n| n.component == e.component));
-        if self.focused_embed.as_ref().is_some_and(|id| !self.embeds.contains_key(id) && !tree.node(id).is_some_and(|n| n.component == "DateTimeInput")) {
+        if self.focused_embed.as_ref().is_some_and(|id| !self.embeds.contains_key(id) && !tree.node(id).is_some_and(|n| matches!(n.component.as_str(), "DateTimeInput" | "Table"))) {
             self.focused_embed = None;
         }
     }
@@ -590,11 +590,14 @@ impl Client {
         self.plugin_raise(pane, id, "sortAction", &serde_json::json!({"key": key, "asc": asc}), cx);
     }
 
-    /// A click on row `row` (its own `id`) of Table `id`: with a `selectAction` it selects the
-    /// row (⌘ adds or removes it) and a double click raises `rowAction`; without one a click
-    /// raises `rowAction`.
+    /// A click on row `row` (its own `id`) of Table `id`: the Table takes the keyboard; with a
+    /// `selectAction` it selects the row (⌘ adds or removes it) and a double click raises
+    /// `rowAction`; without one a click raises `rowAction`.
     #[allow(clippy::too_many_arguments)] // mirrors the click's own fields, called from three sites
     pub fn plugin_table_click(&mut self, pane: &str, id: &str, row: &str, clicks: usize, toggle: bool, range: bool, cx: &mut App) {
+        if self.plugins.get(pane).is_some_and(|h| h.pane.tree.node(id).is_some()) {
+            self.focus_pane(&super::plugin_embeds::embed_key(pane, id));
+        }
         let Some(host) = self.plugins.get(pane) else { return };
         let Some(n) = host.pane.tree.node(id) else { return };
         if n.action("selectAction").is_empty() || clicks >= 2 {
@@ -627,6 +630,35 @@ impl Client {
         was.sort();
         if was != ids.iter().map(String::as_str).collect::<Vec<_>>() {
             self.plugin_raise(pane, id, "selectAction", &serde_json::json!({"ids": ids}), cx);
+        }
+    }
+
+    /// A key while Table `id` holds the keyboard, as SwiftUI's Table takes it: Escape clears a
+    /// selection the page owns, Return opens its first selected row as a double click does.
+    /// False leaves the key to the rest.
+    pub(super) fn plugin_table_key(&mut self, pane: &str, id: &str, k: &gpui::Keystroke, cx: &mut App) -> bool {
+        if k.modifiers.platform || k.modifiers.control || k.modifiers.alt || k.modifiers.shift {
+            return false;
+        }
+        let Some(host) = self.plugins.get(pane) else { return false };
+        let Some(n) = host.pane.tree.node(id) else { return false };
+        if n.action("selectAction").is_empty() {
+            return false;
+        }
+        let selected: Vec<&str> = n.props.get("selected").and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_str).collect();
+        match k.key.as_str() {
+            "escape" if !selected.is_empty() => {
+                self.plugin_raise(pane, id, "selectAction", &serde_json::json!({"ids": []}), cx);
+                true
+            }
+            "enter" => {
+                let first = super::plugin_controls::table_lines(&host.pane.tree, n, if n.action("sortAction").is_empty() { host.sorts.get(id) } else { None })
+                    .into_iter().find_map(|l| match l { super::plugin_controls::Line::Row(r) => host.pane.tree.node(&r).map(|r| r.row_id.clone()).filter(|r| selected.contains(&r.as_str())), _ => None });
+                let Some(row) = first else { return false };
+                self.plugin_raise(pane, id, "rowAction", &serde_json::json!({"id": row}), cx);
+                true
+            }
+            _ => false,
         }
     }
 

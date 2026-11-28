@@ -13,7 +13,8 @@ Turnstile queues these across the machine. Call `cargo`, `swift`, `xcodebuild` a
 
 - `cargo build`, `cargo test` (any filter), `cargo clippy --all-targets -- -D warnings`
 - `swift build` / `swift test --package-path apple/WheelKit`
-- `xcodegen generate` followed by `xcodebuild … build` for the Mac app
+- `python3 clients/gpui/tools/build.py dev` for the Mac app
+- `xcodegen generate` followed by `xcodebuild … build` for the iOS app
 - `xcodebuild -scheme WheelUI -destination 'generic/platform=iOS Simulator' build` from `apple/WheelUI` (no simulator is booted; give it `-derivedDataPath $DD-ios`)
 - a check script that starts its own wheeld and drives it for more than a few seconds
 
@@ -41,7 +42,7 @@ dependencies and the Ghostty build start warm and your first build recompiles on
 Leave `CARGO_TARGET_DIR` unset: set, it sends both workspaces into one directory and the GPUI build
 starts cold. The daemon binary you drive is `<worktree>/target/debug/wheeld`, the CLI is
 `<worktree>/target/debug/wheel`, and the fake agent is `<worktree>/target/debug/wheel-fake-agent`;
-only your builds write them. The Mac app's `embed-wheeld.sh` builds into the same
+only your builds write them. `clients/gpui/tools/embed-wheeld.sh` builds into the same
 `<worktree>/target`.
 
 The daemon's terminal crate builds with Zig 0.16 through `tools/zig` (mise). The first build
@@ -76,9 +77,9 @@ otherwise asks the real wheeld for the space holding `WHEEL_PANE` and acts on th
 - **Check scripts** in `.claude/skills/project-verify/tools/` start their own wheeld on a free
   port (from `$SWARM_WORKER`) in a `mktemp` directory and remove both on exit, so run them as
   they are, through Turnstile: `turnstile run -- bash .claude/skills/project-verify/tools/all.sh`.
-- **Mac app:** build with `-derivedDataPath $DD`. Launch with
-  `open -g -n --env WHEEL_URL=ws://127.0.0.1:$WHEEL_PORT/ws --env WHEEL_TOKEN_FILE=$INST/token --env WHEEL_DEBUG_PORT=$WHEEL_DEBUG_PORT $DD/Build/Products/Debug/Wheel.app`.
-  Never install into `/Applications`. Quit it by PID or by its path under `$DD`, never with
+- **Mac app:** build with `python3 clients/gpui/tools/build.py dev`, which makes `clients/gpui/target/app/Wheel Dev.app` in the worktree. Launch with
+  `open -g -n --env WHEEL_URL=ws://127.0.0.1:$WHEEL_PORT/ws --env WHEEL_TOKEN_FILE=$INST/token --env WHEEL_DEBUG_PORT=$WHEEL_DEBUG_PORT --env WHEEL_HIDDEN=1 "clients/gpui/target/app/Wheel Dev.app"`.
+  Never install into `/Applications`. Quit it by PID or by its path under the worktree, never with
   `pkill Wheel`, which also kills the person's own copy. A worker drives and screenshots the app
   itself through `$WHEEL_DEBUG_PORT` (project-verify §4); a change the app shows is never left
   as "needs a person to look".
@@ -98,4 +99,4 @@ a commit: the person reads it first.
 
 ## Per-worker resources, added for the Mac app's checks
 
-The windows, menu bar, drag, server and pairing checks (`.claude/skills/project-verify/tools/windows.sh`, `menubar.sh`, `window-commands.sh`, `drag.sh`, `server.sh`, `pairing-window.sh`) launch the built app with `open -g -n`, each on its own debug port and its own preferences domain (`WHEEL_PREFS_SUITE`), and start their own wheeld. Run them as they are through `turnstile run -- bash .claude/skills/project-verify/tools/<name>.sh` with `WHEEL_DERIVED_DATA=$DD`. They never call `screencapture` and never touch the person's windows or daemon.
+The windows, menu bar, drag, server and pairing checks (`.claude/skills/project-verify/tools/windows.sh`, `menubar.sh`, `window-commands.sh`, `drag.sh`, `server.sh`, `pairing-window.sh`) launch the built app with `open -g -n`, each on its own debug port and its own preferences domain (`WHEEL_PREFS_SUITE`), and start their own wheeld. Run them as they are through `turnstile run -- bash .claude/skills/project-verify/tools/<name>.sh` from the worktree. They never call `screencapture` and never touch the person's windows or daemon.

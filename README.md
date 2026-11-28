@@ -23,7 +23,7 @@ A native macOS and iOS workspace for running coding agents across projects. Each
 ## How it fits together
 
 ```
- Mac app (SwiftUI) ─┐                         ┌─ PTYs and terminal screens (libghostty-vt)
+ Mac app (GPUI) ────┐                         ┌─ PTYs and terminal screens (libghostty-vt)
  iOS app (SwiftUI) ─┼── WebSocket ── wheeld ──┼─ agents (claude, codex, pi)
  wheel CLI ─────────┘                         ├─ spaces, layouts, settings
                                               └─ artifact server, permissions
@@ -35,7 +35,8 @@ The clients hold no state the daemon lacks; they render what it sends ([ADR-0001
 | --- | --- |
 | `daemon/` | `wheeld`, the Rust daemon |
 | `cli/` | `wheel`, the command-line client |
-| `apple/` | `WheelKit` and `WheelUI` Swift packages, the Mac app and the iOS app |
+| `clients/gpui/` | The Mac app, in Rust and GPUI |
+| `apple/` | `WheelKit` and `WheelUI` Swift packages and the iOS app |
 | `artifacts/` | Built-in artifacts the daemon embeds |
 | `proto/` | The client–daemon protocol |
 | `docs/` | Architecture decision records and the glossary |
@@ -43,7 +44,7 @@ The clients hold no state the daemon lacks; they render what it sends ([ADR-0001
 ## Requirements
 
 - macOS 15 or later (the iOS app needs iOS 18)
-- Xcode 16 and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
+- For the iOS app: Xcode 16 and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
 - Rust (stable) and [mise](https://mise.jdx.dev), which installs Zig 0.16 the first time the terminal emulator builds
 - Optional: `claude`, `codex` or `pi` on your PATH for agent panes. Wheel runs without them, and Settings › Agents shows which it found.
 
@@ -54,10 +55,8 @@ The clients hold no state the daemon lacks; they render what it sends ([ADR-0001
 cargo build
 
 # The Mac app, which embeds wheeld.
-xcodegen generate --spec apple/project.yml --project apple
-xcodebuild -project apple/Wheel.xcodeproj -scheme Wheel -configuration Debug \
-  -derivedDataPath DerivedData build
-open DerivedData/Build/Products/Debug/Wheel.app
+python3 clients/gpui/tools/build.py
+open clients/gpui/target/app/Wheel.app
 ```
 
 Run `target/debug/wheel status` to check that the CLI reaches the daemon.

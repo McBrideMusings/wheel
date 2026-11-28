@@ -2981,8 +2981,6 @@ async fn attachments(run: Run, agent_pane: String, agent_name: String, cli_path:
         }
     }
     let mut cleanup = Cleanup(vec![attach_dir.clone()]);
-    // The person's clipboard, put back once the paste steps are done.
-    let clipboard_before = cx.update(|app| app.read_from_clipboard());
     let attach_file = attach_dir.join("notes for agent.txt");
     std::fs::write(&attach_file, "attached from the GPUI check\n".repeat(60))?;
     let log_tail = |cx: &mut AsyncApp| -> Result<Vec<String>> { Ok(window.update(cx, |c, _, _| c.toast_log.iter().rev().take(8).cloned().collect())?) };
@@ -3040,9 +3038,6 @@ async fn attachments(run: Run, agent_pane: String, agent_name: String, cli_path:
     let image_path = attachments_now(cx)?.get(1).and_then(|c| c["path"].as_str()).unwrap_or_default().to_owned();
     ensure!(!image_path.is_empty(), "the Edit menu's Paste attached nothing: {:?}", attachments_now(cx)?);
     cleanup.0.extend(std::path::Path::new(&image_path).parent().map(std::path::Path::to_owned));
-    if let Some(item) = clipboard_before {
-        cx.update(|app| app.write_to_clipboard(item));
-    }
     let rows_before_attach = rows(cx)?.1.len();
     type_line(&native, "see attached", cx).await;
     let expected_message = format!("see attached\n\n`{}`\n`{image_path}`", attach_file.display());
@@ -5442,8 +5437,8 @@ async fn browser_pane(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
     let carets: Vec<&str> = caret_after.iter().map(|(_, c)| c.as_str()).collect();
     let arrows_report = json!({"value": arrow_value, "events": arrow_events, "caret": caret_after.iter().map(|(k, c)| json!([k, c])).collect::<Vec<_>>()});
     // Cut, copy and paste in the same textarea: ⌘C, ⌘X and ⌘V fire the page's copy, cut and paste
-    // events and move the text through the pasteboard (wheel-dxzg). The pasteboard's items are put back.
-    let saved_pasteboard = wheel_gpui::appkit::clipboard::save();
+    // events and move the text through the pasteboard (wheel-dxzg): the check's private one, which
+    // no other process writes.
     let clip_setup = "(() => { const t = document.getElementById('arrows'); t.value = 'hello world'; window.clipEvents = [];
         for (const k of ['copy', 'cut', 'paste']) t.addEventListener(k, () => clipEvents.push(k));
         t.focus(); t.setSelectionRange(0, 5); return document.activeElement.id; })()";
@@ -5466,8 +5461,7 @@ async fn browser_pane(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
     tick(cx, 200).await;
     let (_, value_after_paste, _) = run_pumped(&["pane", "eval", &browser_pane, "document.getElementById('arrows').value"], &mut connection, &mut layouts, window, cx).await?;
     let (_, clip_events, _) = run_pumped(&["pane", "eval", &browser_pane, "clipEvents.join(' ')"], &mut connection, &mut layouts, window, cx).await?;
-    drop(saved_pasteboard);
-    let clipboard_report = json!({"claimed_by": [copy_claim, cut_claim, paste_claim], "menu": [copy_path, cut_path, paste_path], "focused": clip_focused, "after_copy": after_copy, "after_cut": after_cut, "value_after_cut": value_after_cut, "value_after_paste": value_after_paste, "events": clip_events});
+    let clipboard_report = json!({"pasteboard": wheel_gpui::appkit::clipboard::name(), "claimed_by": [copy_claim, cut_claim, paste_claim], "menu": [copy_path, cut_path, paste_path], "focused": clip_focused, "after_copy": after_copy, "after_cut": after_cut, "value_after_cut": value_after_cut, "value_after_paste": value_after_paste, "events": clip_events});
     eprintln!("keys report: arrows {arrows_report} clipboard {clipboard_report}");
     ensure!(arrow_value == "\"abc\"", "arrow keys typed into the textarea: value {arrow_value}, events {arrow_events}");
     ensure!(arrow_events == "\"keydown:ArrowLeft keyup:ArrowLeft keydown:ArrowRight keyup:ArrowRight keydown:ArrowUp keyup:ArrowUp keydown:ArrowDown keyup:ArrowDown\"", "arrow keys reached the page as: {arrow_events}");
@@ -5477,6 +5471,7 @@ async fn browser_pane(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
     ensure!([&copy_claim, &cut_claim, &paste_claim].iter().all(|c| **c == json!("WKWebView")), "⌘C, ⌘X and ⌘V were claimed by {copy_claim}, {cut_claim}, {paste_claim}, not the web view");
     let sent: Vec<(Value, Value, Value)> =[&copy_path, &cut_path, &paste_path].iter().map(|m| (m["item"].clone(), m["sent"].clone(), m["target"].clone())).collect();
     ensure!(sent == [("Copy", "WKWebView"), ("Cut", "WKWebView"), ("Paste", "WKWebView")].map(|(i, t)| (json!(i), json!(true), json!(t))), "the Edit menu's ⌘C, ⌘X and ⌘V: {sent:?}");
+    ensure!(clipboard_report["pasteboard"].as_str().is_some_and(|n| n.starts_with("com.piercemakes.wheel.hidden.")), "the check copied to {}, not its private pasteboard", clipboard_report["pasteboard"]);
     ensure!(clip_events == "\"copy cut paste\"" && after_copy.as_deref() == Some("hello") && after_cut.as_deref() == Some("world")
         && value_after_cut == "\"hello \"" && value_after_paste == "\"hello world\"", "cut, copy and paste in the browser pane: {clipboard_report}");
     let (ok, _, _) = run_pumped(&["pane", "eval", &browser_pane, "document.getElementById('arrows').remove()"], &mut connection, &mut layouts, window, cx).await?;
@@ -7025,7 +7020,8 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
 /// Alert and the ConfirmationDialog over the page; each one's first button, pressed where GPUI
 /// drew it, raises its own action and then dismissAction, and the script's state reads that
 /// button chosen and the dialog no longer presented. On its Table, a click raises selectAction
-/// with that row alone, a ⌘-click adds a row, and a double click raises rowAction with the row.
+/// with that row alone, a ⌘-click adds a row, and a double click raises rowAction with the row;
+/// with the Table holding the keyboard, Return raises rowAction and Escape clears the selection.
 async fn dialogs_in_gpui(connection: &mut Connection, layouts: &mut usize, window: ClientWindow, output: &std::path::Path, pane: &str, cx: &mut AsyncApp) -> Result<Value> {
     ensure!(window.update(cx, |c, _, _| c.preview_plugin(pane))?, "preview_plugin found no plugin pane {pane}");
     let ours = plugin_settled(connection, layouts, window, pane, "dialogs", cx).await?;
@@ -7057,6 +7053,14 @@ async fn dialogs_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
         // Luau has one table type, so an empty list may come back as an empty object.
         ensure!(st[key] == want || (want == json!([]) && st[key] == json!({})), "{what} on row {row:?} of {table} should leave {key} {want}: state {st}");
     }
+    // The clicked Table holds the keyboard (wheel-9yu6.6): Return opens its selected row as a
+    // double click does, and Escape clears the selection the page owns.
+    window.update(cx, |c, _, cx| c.plugin_table_click(pane, &table, "b", 1, false, false, cx))?;
+    for (key, field, want) in [("enter", "opened", json!("b")), ("escape", "selected", json!([]))] {
+        press(window, &[chord(key)], cx)?;
+        let st = plugin_preview_state(window, pane, cx)?;
+        ensure!(st[field] == want || (want == json!([]) && st[field] == json!({})), "{key} with row b of {table} selected should leave {field} {want}: state {st}");
+    }
     let st = plugin_preview_state(window, pane, cx)?;
     window.update(cx, |c, _, _| c.end_plugin(pane))?;
     draw(window, None, cx)?;
@@ -7074,7 +7078,6 @@ async fn text_fields(run: Run, native_panes: Vec<(String, String)>, terminal: St
     let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let browser = native_panes.iter().find(|p| p.1 == "browser").map(|p| p.0.clone()).ok_or_else(|| anyhow::anyhow!("the fixture has no browser pane"))?;
     let space = window.update(cx, |c, _, _| c.space_id().map(str::to_owned))?.ok_or_else(|| anyhow::anyhow!("the window shows no space"))?;
-    let saved = window.update(cx, |_, _, cx| cx.read_from_clipboard())?;
     let open: Vec<(&str, Box<dyn Fn(&mut Client, &mut gpui::Context<Client>)>)> = vec![
         ("Address", Box::new(move |c, _| c.browser_press(&browser, wheel_gpui::browser::Press::Edit))),
         ("SpaceName", Box::new({ let space = space.clone(); move |c, _| c.begin_rename(&space) })),
@@ -7156,9 +7159,6 @@ async fn text_fields(run: Run, native_panes: Vec<(String, String)>, terminal: St
     report.push(json!({"field": "CommandSearch typed before its frame", "query": early, "draft_before": draft_before, "draft_after": draft_after}));
     ensure!(early.as_deref() == Some("abc"), "keys typed as ⌘K opened the palette over the composer left its search {early:?}, wanted \"abc\"");
     ensure!(draft_after == draft_before, "keys typed as ⌘K opened the palette reached the composer: {draft_before:?} -> {draft_after:?}");
-    if let Some(item) = saved {
-        window.update(cx, |_, _, cx| cx.write_to_clipboard(item))?;
-    }
     Ok((Run { connection, layouts, window, native, markers, output }, json!(report)))
 }
 
@@ -7738,9 +7738,7 @@ async fn notices(run: Run, native_panes: Vec<(String, String)>, cx: &mut AsyncAp
     ensure!(window_tokens == 1, "the window holds {window_tokens} codes");
     window.update(cx, |c, _, _| c.pairing.details_open = true)?;
     draw(window, Some(output.join("client-pairing.png")), cx)?;
-    // Copy code: AppKit writes a concealed item that clears itself after a minute. The person's
-    // pasteboard is put back afterwards.
-    let saved_pasteboard = wheel_gpui::appkit::clipboard::save();
+    // Copy code: AppKit writes a concealed item that clears itself after a minute.
     window.update(cx, |c, _, _| c.copy_pairing_code())?;
     let mut copied = false;
     for _ in 0..50 {
@@ -7763,7 +7761,6 @@ async fn notices(run: Run, native_panes: Vec<(String, String)>, cx: &mut AsyncAp
     wheel_gpui::appkit::clipboard::set_text("copied since");
     let left = wheel_gpui::appkit::clipboard::clear_concealed();
     let after_left = wheel_gpui::appkit::clipboard::text();
-    drop(saved_pasteboard);
     eprintln!("concealed copy: text {copied_text:?} concealed {concealed} cleared {cleared:?} then {after_clear:?}; left {left:?} then {after_left:?}");
     ensure!(copied_text.as_deref().is_some_and(|t| t.contains("\"token\"")) && concealed, "the pasteboard held {copied_text:?}, concealed {concealed}");
     ensure!(cleared == Some(true) && after_clear.is_none(), "the clear left {after_clear:?} ({cleared:?})");
@@ -9410,8 +9407,6 @@ async fn restore_check(file: &std::path::Path, frames: (&[f32], &[f32]), session
     }))
 }
 async fn menu_bar_check(agent: &str, connection: &mut Connection, layouts: &mut usize, window: ClientWindow, output: &std::path::Path, cx: &mut AsyncApp) -> Result<Value> {
-    // The pairing code this copies goes on the person's pasteboard; theirs comes back when this returns.
-    let _pasteboard = wheel_gpui::appkit::clipboard::save();
     let menu = app_menu_bar(cx)?;
     let state = |cx: &mut AsyncApp| menu.update(cx, |m, cx| m.state_json(cx));
     let mut menu_state = Value::Null;
@@ -9681,8 +9676,6 @@ fn menu_log_count(menu: &gpui::Entity<wheel_gpui::view::MenuBar>, prefix: &str, 
 /// Copy pairing code with every window closed (wheel-ynjo.7.4.6): the popover's button copies
 /// through the menu bar's own connection, no window opens, and AppKit writes the concealed item.
 async fn closed_copy_check(menu: &gpui::Entity<wheel_gpui::view::MenuBar>, cx: &mut AsyncApp) -> Result<Value> {
-    // The pairing code this copies goes on the person's pasteboard; theirs comes back when this returns.
-    let _pasteboard = wheel_gpui::appkit::clipboard::save();
     let state = |cx: &mut AsyncApp| menu.update(cx, |m, cx| m.state_json(cx));
     ensure!(wheel_gpui::windows::with(|r| r.windows.len()) == 0, "a window is open before the copy");
     cx.update(|cx| menu.update(cx, |m, _| m.press_item()));
@@ -10125,6 +10118,8 @@ fn main() -> Result<()> {
     std::fs::create_dir_all(&output)?;
     let passed = std::sync::Arc::new(std::sync::Mutex::new(false));
     let done = passed.clone();
+    let pasteboard = wheel_gpui::appkit::clipboard::use_private();
+    eprintln!("check: copies and pastes go to the pasteboard {pasteboard}");
     gpui::Application::with_platform(gpui_platform::current_platform(true)).run(move |cx| {
         wheel_gpui::init(cx);
         cx.spawn(async move |cx| {

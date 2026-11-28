@@ -15,15 +15,14 @@ carries a Swift symbol (mangled `$s`) or one of libghostty's surface or app API,
 runtime; GPUI's own Rust Luau and ghostty-vt are expected. CARGO_TARGET_DIR is honoured for the
 client's own crates.
 
-The server goes in the same way as the Mac app's: `apple/Mac/embed-wheeld.sh`, the Xcode build
-phase, run with the variables Xcode would set (CONFIGURATION Release or Debug picks the variant),
-builds the repo's wheeld, `wheel` and `wheel-runner` (into the repo's own target directory) and
+The server goes in through `tools/embed-wheeld.sh` (CONFIGURATION Release or Debug picks the variant):
+it builds the repo's wheeld, `wheel` and `wheel-runner` (into the repo's own target directory) and
 puts `Contents/Helpers/<server name>.wheelserver`, `Helpers/wheel`, `Helpers/wheel-runner`,
 `Resources/wheel-server.sh` and `Resources/WheelDaemon.plist` in the bundle (CLAUDE.md,
 "Deploying Wheel from inside Wheel").
 
 Every binary and the bundle are signed with the keychain's Apple Development certificate
-(`tools/signing-identity`), the identity the Swift apps carry, so macOS keeps the permissions it
+(`tools/signing-identity`), so macOS keeps the permissions it
 granted across rebuilds; with no certificate the signature is ad hoc.
 
 `--check` also builds the hidden regression check, `wheel-gpui-check`, and makes
@@ -68,10 +67,10 @@ repo = client.parents[1]
 target = pathlib.Path(os.environ.get('CARGO_TARGET_DIR', client / 'target'))
 bundle = client / 'target/app' / f"{spec['name']}.app"
 contents = bundle / 'Contents'
-# MacOS holds only what this build puts there.
-shutil.rmtree(contents / 'MacOS', ignore_errors=True)
+# The bundle holds only what this build puts there.
+shutil.rmtree(bundle, ignore_errors=True)
 (contents / 'MacOS').mkdir(parents=True)
-(contents / 'Resources').mkdir(exist_ok=True)
+(contents / 'Resources').mkdir()
 identity = subprocess.run([str(repo / 'tools/signing-identity')], check=True, capture_output=True, text=True).stdout.strip() or '-'
 if identity == '-':
     print('warning: no Apple Development certificate in the keychain; signing ad hoc', file=sys.stderr)
@@ -112,9 +111,8 @@ with tempfile.TemporaryDirectory() as tmp:
     NSMicrophoneUsageDescription='Wheel turns what you say into the text of a message, on this Mac. Your voice never leaves it.',
     # A browser pane opens whatever address it is given, plain http on a Tailscale or LAN host included.
     NSAppTransportSecurity=dict(NSAllowsArbitraryLoadsInWebContent=True))))
-subprocess.run(['bash', str(repo / 'apple/Mac/embed-wheeld.sh')], check=True, env=dict(os.environ,
-    CONFIGURATION=spec['configuration'], SRCROOT=str(repo / 'apple'), TARGET_BUILD_DIR=str(bundle.parent),
-    CONTENTS_FOLDER_PATH=f'{bundle.name}/Contents', EXPANDED_CODE_SIGN_IDENTITY=identity))
+subprocess.run(['bash', str(client / 'tools/embed-wheeld.sh')], check=True, env=dict(os.environ,
+    CONFIGURATION=spec['configuration'], CONTENTS=str(contents), SIGN_IDENTITY=identity))
 # The bundle is signed last, after every file inside it is in place and signed.
 sign(bundle)
 check_no_swift(contents / 'MacOS/wheel-gpui')
