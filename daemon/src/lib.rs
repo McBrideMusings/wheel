@@ -75,6 +75,7 @@ mod test_support;
 mod streams;
 mod uploads;
 mod web;
+mod zone;
 // perf 1793567506
 // perf 1793567559
 // perf 1793568137

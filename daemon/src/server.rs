@@ -843,7 +843,9 @@ impl AppState {
             self.perms.clone(),
             self.global.clone(),
         );
-        self.agents.lock().unwrap().insert(name.into(), agent);
+        self.agents.lock().unwrap().insert(name.into(), agent.clone());
+        // After the insert, which the zones' task checks to know the agent is still this one.
+        self.watch_zones(pane, &agent);
         self.agent_added.send_replace(());
         Ok(())
     }

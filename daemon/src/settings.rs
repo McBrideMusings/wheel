@@ -77,6 +77,8 @@ enum Accepts {
     /// Some of the given words, comma separated, each at most once, in the order the person
     /// wants them; nothing for none.
     Ordered(&'static [&'static str]),
+    /// A command line `/bin/sh -c` runs, or nothing.
+    Shell,
 }
 
 impl Accepts {
@@ -110,6 +112,7 @@ impl Accepts {
             Accepts::Bool => boolean(value),
             Accepts::Patterns => crate::link_patterns::take(value),
             Accepts::Ordered(words) => ordered(value, words),
+            Accepts::Shell => Ok(value.trim().to_string()),
         }
     }
 
@@ -497,7 +500,7 @@ fn machine_only(id: &str) -> bool {
 /// refused, naming the keys that do exist. A key in a `wheel.toml` that is not one of these is a
 /// key wheel never reads, which `wheel config ls` cannot report because it reports settings, not
 /// file contents — so a typo in a hand-written file is silent, and finding it is reading the file.
-const KEYS: [Key; 71] = [
+const KEYS: [Key; 76] = [
     Key {
         id: HOMEPAGE,
         accepts: Accepts::Page,
@@ -882,6 +885,36 @@ const KEYS: [Key; 71] = [
         ]),
         default: "context,background,directory,home,branch,changes",
         help: "What the line under an agent's composer shows, left to right: context, background (running tasks), directory, home (the agent's config folder), branch and changes. Git items show only where the directory is a repository. The agent's model, effort and permission controls stay at the right.",
+    },
+    Key {
+        id: "chat.footer.command",
+        accepts: Accepts::Shell,
+        default: "",
+        help: "A command whose printed lines, ANSI colours kept, fill the line under an agent's composer in place of chat.footer.items. It runs through /bin/sh -c in the pane's directory, with a JSON context on stdin, when the pane's context, state or directory changes and every chat.footer.every seconds.",
+    },
+    Key {
+        id: "chat.footer.every",
+        accepts: Accepts::Int(0, 86400),
+        default: "0",
+        help: "How often, in seconds, chat.footer.command runs again; 0 runs it only when the pane changes.",
+    },
+    Key {
+        id: "chat.footer.lines",
+        accepts: Accepts::Int(1, 4),
+        default: "1",
+        help: "How many lines the footer keeps for chat.footer.command, 1 to 4, whatever it printed, so the composer never moves.",
+    },
+    Key {
+        id: "chat.header.command",
+        accepts: Accepts::Shell,
+        default: "",
+        help: "A command whose first printed line, ANSI colours kept, shows right of an agent pane's title. It runs as chat.footer.command does.",
+    },
+    Key {
+        id: "chat.header.every",
+        accepts: Accepts::Int(0, 86400),
+        default: "0",
+        help: "How often, in seconds, chat.header.command runs again; 0 runs it only when the pane changes.",
     },
     Key {
         id: "code.theme",

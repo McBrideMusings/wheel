@@ -65,6 +65,9 @@ use wheel_proto::{PluginInfo, TitleButtonInfo, AgentInfo, ArtifactInfo, ClientMs
 use gpui_component::{Root, input::{Input, InputEvent, InputState}};
 use std::{cell::RefCell, collections::{BTreeMap, HashMap, HashSet}, ops::Range, rc::Rc};
 
+/// A zone's lines as read: the printed lines, dark or not, the terminal look, and the runs.
+type ZoneCached = (Vec<String>, bool, wheel_gpui_core::terminal::Look, Vec<Vec<footer::ZoneRun>>);
+
 /// The footer items that fit, in order, and whether the "…" stands for the rest.
 type FooterShown = (Vec<(String, String)>, bool);
 /// A card slot's bounds and the clip it had when its view was placed.
@@ -276,6 +279,9 @@ pub struct Client {
     /// What each agent's footer drew in the last frame: the items that fit, in order, and whether
     /// the "…" stands for the rest.
     footer_shown: RefCell<HashMap<String, FooterShown>>,
+    /// Each agent's zone lines (keyed by agent and whether it is the header) as last read through
+    /// the terminal emulator, with the lines, appearance and look they were read for.
+    zone_cache: RefCell<HashMap<(String, bool), ZoneCached>>,
     /// Where the footer's controls were drawn in the last frame, so a check can press them.
     controls: Rc<crate::view::scoped::Scoped<Control>>,
     /// The artifact card slots painted in the frame being drawn, the bounds and clip each had when
@@ -575,7 +581,7 @@ impl Client {
             popped_frames, card_drag: None, toast_frames: Rc::default(), tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), header_settings_kind: "terminal", tray_open: None, tray_drag: None,
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), placed: HashMap::new(), pages: HashMap::new(), viewport: (1200., 720.), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), highlights: RefCell::default(), images: images::ImageState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
-            status_dots: status::all_ranks(), footer_items: HashMap::new(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, footer_shown: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), spinners: HashMap::new(), spinners_seen: HashSet::new(), spin_clock: None, card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), footer_overlay: false, presses: vec![], palettes: HashMap::new(), next_req: 100_000,
+            status_dots: status::all_ranks(), footer_items: HashMap::new(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, footer_shown: RefCell::default(), zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), spinners: HashMap::new(), spinners_seen: HashSet::new(), spin_clock: None, card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), footer_overlay: false, presses: vec![], palettes: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: HashMap::new(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_menu: Default::default(), plugin_panels: Default::default(), agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), runners: vec![], runners_space: None, command_palette: None, recent_dirs: vec![], palette_artifacts: vec![], palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, routed: vec![], actions_log: vec![], close_window_requested: false,
@@ -1311,6 +1317,22 @@ impl Client {
         let Some(space) = self.space() else { return (vec![], 0) };
         let (marks, more) = status::agent_statuses(space, &self.status_dots, status::AGENT_DOT_LIMIT);
         (marks.iter().map(status::rank).collect(), more)
+    }
+    /// What `agent`'s `[chat.header]` (`header`) or `[chat.footer]` command printed, as styled
+    /// runs per line; none while the zone shows its built-in content.
+    pub fn zone_lines(&self, agent: &str, header: bool) -> Option<Vec<Vec<footer::ZoneRun>>> {
+        let f = self.transcripts.get(agent)?.footer.as_ref()?;
+        let zone = if header { f.header_zone.as_ref() } else { f.footer_zone.as_ref() }?;
+        let look = self.space_id.as_deref().and_then(|s| self.terms.looks.get(s)).cloned().unwrap_or_default();
+        let dark = self.terms.dark;
+        let key = (agent.to_owned(), header);
+        if let Some((lines, d, l, runs)) = self.zone_cache.borrow().get(&key)
+            && *lines == zone.lines && *d == dark && *l == look {
+            return Some(runs.clone());
+        }
+        let runs = footer::zone_runs(&zone.lines, &look, dark);
+        self.zone_cache.borrow_mut().insert(key, (zone.lines.clone(), dark, look, runs.clone()));
+        Some(runs)
     }
     /// The footer's items for `agent` as the last frame drew them, (item, text), in order: the
     /// ones that fit the pane's width, and whether the "…" stood for the rest.
@@ -2393,7 +2415,8 @@ impl Client {
         let error = refusal.or(note);
         let error = error.as_deref();
         let tasks = self.task_parts(&p.leaf.id, agent, cx);
-        let footer = FooterRow { items, more, harness: harness.to_owned() };
+        let zone = agent.and_then(|a| self.zone_lines(a, false));
+        let footer = FooterRow { items, more, harness: harness.to_owned(), zone, height: footer_height(t) };
         let chips_h = composer::chips_height(agent.and_then(|a| self.attachments.get(a)));
         let chips = agent.zip(agent.and_then(|a| self.attachments.get(a))).filter(|(_, tray)| !tray.is_empty()).map(|(a, tray)| composer::attachment_chips(a, tray, || title::symbol(&self.symbols, "doc", 14., 0x8fa89b), &self.controls, cx));
         let plus = agent.map(|a| {
@@ -2538,7 +2561,8 @@ impl Client {
                     let card_h = this.card_height(agent.as_deref(), r.h - TITLE - 2. * PAD, composer_h) + composer::command_list_height(listed)
                         + composer::dictation_prompt_height(&this.speech.dictation, agent.as_deref())
                         + composer::chips_height(agent.as_deref().and_then(|a| this.attachments.get(a)));
-                    let band = (r.y + TITLE + PAD + LABEL)..(r.y + r.h - PAD - composer_h - FOOTER - 8. - card_h);
+                    let footer_h = footer_height(agent.as_deref().and_then(|a| this.transcripts.get(a)));
+                    let band = (r.y + TITLE + PAD + LABEL)..(r.y + r.h - PAD - composer_h - footer_h - 8. - card_h);
                     this.press(format!("pane {id} at {:?}", e.position));
                     this.focus_pane(&id);
                     this.menu = None;
@@ -2637,6 +2661,12 @@ impl Client {
                     }).child(recorded(&p.leaf.id, "pane-title", &self.controls)).into_any_element()
                     }
                 })
+                // The `[chat.header]` command's line, right of the title, giving way before the title does.
+                .children(p.leaf.agent.as_deref().filter(|_| p.leaf.kind == "agent").and_then(|a| self.zone_lines(a, true).map(|lines| (a, lines))).map(|(a, lines)| {
+                    div().relative().ml_2().min_w(px(0.)).flex_shrink(1.).overflow_hidden().whitespace_nowrap().text_xs().text_color(rgb(0x8fa89b))
+                        .children(lines.first().map(|runs| zone_line(runs)))
+                        .child(recorded(a, "header:zone", &self.controls))
+                }))
                 .when(self.plugin_error(&p.leaf).is_none(), |d| d.child(div().flex_1()))
                 .children(p.leaf.mirror.as_ref().map(|m| {
                     // A mirror's header shows its source in one click.
@@ -2959,6 +2989,7 @@ impl Render for Client {
         self.card_slots.retain_scopes(live);
         let agents: HashSet<String> = bodies.iter().filter_map(|p| self.bodies.placed.get(p).and_then(|p| p.leaf.agent.clone())).collect();
         self.footer_shown.borrow_mut().retain(|agent, _| agents.contains(agent));
+        self.zone_cache.borrow_mut().retain(|(agent, _), _| agents.contains(agent));
         root
     }
 }
@@ -3081,6 +3112,15 @@ const COMPOSER: f32 = 52.;
 /// The status line under the composer: the footer's items at the left, the config controls at
 /// the right.
 const FOOTER: f32 = 22.;
+/// Each line a `[chat.footer]` command's zone keeps past its first (`text_xs`'s line).
+const ZONE_LINE: f32 = 16.;
+
+/// The footer's height for transcript `t`: one line, or as many as `[chat.footer] lines` keeps
+/// for its command, whatever the command printed, so the composer above it never moves.
+pub(crate) fn footer_height(t: Option<&Transcript>) -> f32 {
+    let reserve = t.and_then(|t| t.footer.as_ref()).and_then(|f| f.footer_zone.as_ref()).map_or(1, |z| z.reserve.max(1));
+    FOOTER + (reserve - 1) as f32 * ZONE_LINE
+}
 /// An agent's transcript column: the list's state, and what the list was last told about the
 /// rows (how many, and which queue lines they carry), so a change lays out only the rows it touched.
 struct Column {
@@ -3138,7 +3178,7 @@ fn agent_pane(label: &str, pane: &str, agent: Option<&str>, t: Option<&Transcrip
     footer: FooterRow, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Div {
     let state = t.map(|t| t.state.as_str()).unwrap_or("connecting");
     let col = div().id(gpui::ElementId::Name(format!("transcript-{pane}").into()))
-        .flex_none().overflow_hidden().h(px((height - LABEL - composer.fit.height - FOOTER - 8. - card_h).max(1.)));
+        .flex_none().overflow_hidden().h(px((height - LABEL - composer.fit.height - footer.height - 8. - card_h).max(1.)));
     let col = match (tasks.full, empty) {
         (Some(full), _) => col.child(full),
         (None, Some(empty)) => col.child(empty),
@@ -3309,6 +3349,9 @@ struct FooterRow {
     items: Vec<(String, String)>,
     more: bool,
     harness: String,
+    /// The `[chat.footer]` command's lines, drawn in place of `items`.
+    zone: Option<Vec<Vec<footer::ZoneRun>>>,
+    height: f32,
 }
 
 /// The size of the footer's text (`text_xs`) and the room around its pieces.
@@ -3338,7 +3381,13 @@ fn fit_footer(window: &Window, items: Vec<(String, String)>, width: f32) -> (Vec
 /// tooltip in the Swift client's words. It shows status only: the context and the config
 /// controls are the composer row's (design §8.1).
 fn footer_row(pane: &str, agent: &str, t: Option<&Transcript>, footer: FooterRow, controls: &Rc<crate::view::scoped::Scoped<Control>>) -> gpui::Div {
-    let FooterRow { items, more, harness } = footer;
+    let FooterRow { items, more, harness, zone, height } = footer;
+    if let Some(lines) = zone {
+        let left = div().flex_1().min_w_0().flex().flex_col().overflow_hidden().whitespace_nowrap().text_xs().text_color(rgb(0x8fa89b))
+            .children(lines.iter().map(|runs| zone_line(runs)));
+        // Recorded on the reserved box, the room the composer's place depends on.
+        return div().relative().flex_none().h(px(height)).mt_1().flex().items_start().pt(px(3.)).child(left).child(recorded(agent, "footer:zone", controls));
+    }
     let mut left = div().flex().items_center().gap(px(FOOTER_GAP)).overflow_hidden().whitespace_nowrap().flex_1().min_w_0().text_xs().text_color(rgb(0x8fa89b));
     for (item, text) in &items {
         let help = footer::item_help(item, text, t.and_then(|t| t.context.as_ref()), t.and_then(|t| t.footer.as_ref()), &harness);
@@ -3349,6 +3398,27 @@ fn footer_row(pane: &str, agent: &str, t: Option<&Transcript>, footer: FooterRow
         left = left.child(div().id(gpui::ElementId::Name(format!("footer-{pane}-more").into())).tooltip(crate::tooltip::tip(footer::MORE_HELP)).flex_none().child("\u{2026}"));
     }
     div().flex_none().h(px(FOOTER)).mt_1().flex().items_center().child(left)
+}
+
+/// One line a zone command printed, in its ANSI colours over the zone's own grey.
+pub(crate) fn zone_line(runs: &[footer::ZoneRun]) -> gpui::Div {
+    let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+    let mut at = 0;
+    let highlights = runs.iter().map(|r| {
+        let range = at..at + r.text.len();
+        at = range.end;
+        let colour = |c: wheel_gpui_core::terminal::RgbColor| gpui::Hsla::from(rgb(u32::from(c.r) << 16 | u32::from(c.g) << 8 | u32::from(c.b)));
+        let style = HighlightStyle {
+            color: r.fg.map(colour),
+            background_color: r.bg.map(colour),
+            font_weight: r.bold.then_some(FontWeight::BOLD),
+            font_style: r.italic.then_some(FontStyle::Italic),
+            underline: r.underline.then(|| gpui::UnderlineStyle { thickness: px(1.), ..Default::default() }),
+            ..HighlightStyle::default()
+        };
+        (range, style)
+    }).collect::<Vec<_>>();
+    div().flex_none().h(px(ZONE_LINE)).overflow_hidden().child(StyledText::new(text).with_highlights(highlights))
 }
 
 /// The config options the composer row carries, in the agent's order but the one it files under

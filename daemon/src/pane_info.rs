@@ -30,7 +30,7 @@ impl AppState {
     /// one its agent was started with, else the `agent.<harness>.home` setting, else the harness's
     /// default), with no trailing `/`, and the usage account whose login lives there. None for a
     /// harness with no home at all.
-    fn login_of(&self, harness: &str, running: Option<&std::path::Path>) -> Option<(String, Option<UsageAccount>)> {
+    pub(crate) fn login_of(&self, harness: &str, running: Option<&std::path::Path>) -> Option<(String, Option<UsageAccount>)> {
         let parsed = Harness::parse(harness);
         let home = running
             .map(|h| h.display().to_string())

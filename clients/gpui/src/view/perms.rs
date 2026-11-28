@@ -32,7 +32,7 @@ impl Client {
     /// `composer` tall (`perms::fitted`), zero when its agent waits on nothing. The transcript
     /// keeps two lines at least.
     pub(super) fn card_height(&self, agent: Option<&str>, body: f32, composer: f32) -> f32 {
-        let room = body - LABEL - composer - FOOTER - 8. - 2. * LINE;
+        let room = body - LABEL - composer - footer_height(agent.and_then(|a| self.transcripts.get(a))) - 8. - 2. * LINE;
         agent.and_then(|a| perms::waiting(&self.perms, a)).map_or(0., |(_, perm)| perms::fitted(perm, self.perm_tool(perm).as_ref(), room))
     }
     /// The room the card of `agent`'s oldest waiting request takes at the top of an `agent/view`

@@ -244,7 +244,7 @@ impl Client {
             let text = div().flex_1().min_w_0().flex().flex_col().overflow_hidden()
                 .child(div().text_xs().text_color(rgb(0x8fa89b)).child(look.word))
                 .children(caption.map(|c| div().text_sm().text_color(rgb(0xd9e8e1)).whitespace_nowrap().overflow_hidden().text_ellipsis().child(c)));
-            return Some(div().absolute().left(px(8.)).right(px(8.)).bottom(px(composer_h + FOOTER + 12.)).h(px(PILL)).px_2().rounded_full()
+            return Some(div().absolute().left(px(8.)).right(px(8.)).bottom(px(composer_h + footer_height(self.transcripts.get(agent)) + 12.)).h(px(PILL)).px_2().rounded_full()
                 .bg(rgb(0x1a2420)).border_1().border_color(rgb(0x3d5247)).flex().items_center().gap_2()
                 .child(orb).child(text)
                 .child(mute(cx))

@@ -1231,6 +1231,15 @@ impl Agent {
         });
     }
 
+    /// Show `text` in the pane's footer or header in place of its built-in content, or put the
+    /// built-in back with none.
+    pub(crate) fn set_zone(&self, zone: crate::zone::Zone, text: Option<wheel_proto::ZoneText>) {
+        self.update_footer(|footer| match zone {
+            crate::zone::Zone::Footer => footer.footer_zone = text,
+            crate::zone::Zone::Header => footer.header_zone = text,
+        });
+    }
+
     /// Record the agent's background tasks, watch the files they write their output to, and tell
     /// every client. True when a task joined or ended.
     fn set_tasks(self: &Arc<Self>, tasks: Vec<BackgroundTask>) -> bool {

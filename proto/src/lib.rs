@@ -4215,9 +4215,10 @@ fn percent_encode(path: &str) -> String {
     out
 }
 
-/// What an agent's status line shows besides its context and controls. The daemon reads the
-/// directory from where the agent runs, the branch and changes from git there, and the background
-/// tasks from the agent's own list of them; clients only show it.
+/// What an agent's status line and header show besides its context and controls. The daemon reads
+/// the directory from where the agent runs, the branch and changes from git there, the background
+/// tasks from the agent's own list of them, and each zone's text from its command; clients only
+/// show it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AgentFooter {
     /// The directory the agent works in.
@@ -4237,6 +4238,22 @@ pub struct AgentFooter {
     /// `PI_CODING_AGENT_DIR`); none when it runs with the agent's own default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<String>,
+    /// What the `[chat.footer]` command printed, drawn under the composer in place of the
+    /// built-in items; none while no command is set (ADR-0035).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footer_zone: Option<ZoneText>,
+    /// What the `[chat.header]` command printed, drawn right of the pane's title; none while no
+    /// command is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_zone: Option<ZoneText>,
+}
+
+/// The lines a zone command printed, ANSI escapes kept, and how many lines the zone reserves
+/// whatever was printed, so what is under or beside it never moves.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ZoneText {
+    pub lines: Vec<String>,
+    pub reserve: u32,
 }
 
 /// One background task an agent has running, with only what the agent's own events say about it:

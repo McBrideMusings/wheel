@@ -5,6 +5,56 @@
 //! `chat.footer.items` setting names the items and their order.
 use wheel_proto::{AgentFooter, ConfigOption, ContextUse, TaskKind};
 
+use crate::terminal::{Look, RgbColor, TermModel, Width};
+
+/// One run of a zone command's line (ADR-0035): its text and what its ANSI escapes made it. `fg`
+/// none keeps the zone's own text colour; `bg` none its ground.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ZoneRun {
+    pub text: String,
+    pub fg: Option<RgbColor>,
+    pub bg: Option<RgbColor>,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+}
+
+/// The lines a `[chat.footer]` or `[chat.header]` command printed, as runs of one style each,
+/// read through the terminal emulator the terminal panes use, so every SGR form it knows (16, 256
+/// and true colour, bold, italic, underline) draws as a terminal would draw it with `look`.
+pub fn zone_runs(lines: &[String], look: &Look, dark: bool) -> Vec<Vec<ZoneRun>> {
+    // Wide enough for every line, since the emulator wraps at its width.
+    let cols = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0).clamp(1, 1000) as u16 + 1;
+    let Ok(mut model) = TermModel::new("zone", cols, lines.len().max(1) as u16, look, dark) else { return Vec::new() };
+    model.feed(lines.join("\r\n").as_bytes());
+    let Ok(frame) = model.frame() else { return Vec::new() };
+    frame.rows.iter().take(lines.len()).map(|row| {
+        let mut runs: Vec<ZoneRun> = Vec::new();
+        for cell in row.iter().filter(|c| c.width != Width::Spacer) {
+            let (fg, bg) = if cell.inverse { (cell.bg.or(Some(frame.background)), Some(cell.fg)) } else { (Some(cell.fg), cell.bg) };
+            let fg = fg.filter(|c| *c != frame.foreground);
+            let text = if cell.text.is_empty() { " " } else { cell.text.as_str() };
+            match runs.last_mut() {
+                Some(r) if r.fg == fg && r.bg == bg && r.bold == cell.bold && r.italic == cell.italic && r.underline == cell.underline => r.text.push_str(text),
+                _ => runs.push(ZoneRun { text: text.to_owned(), fg, bg, bold: cell.bold, italic: cell.italic, underline: cell.underline }),
+            }
+        }
+        // The emulator's row runs to its width; what the command did not print is not drawn.
+        while let Some(last) = runs.last_mut() {
+            let kept = last.text.trim_end_matches(' ').len();
+            if last.bg.is_none() && kept < last.text.len() {
+                last.text.truncate(kept);
+                if last.text.is_empty() {
+                    runs.pop();
+                    continue;
+                }
+            }
+            break;
+        }
+        runs
+    }).collect()
+}
+
 /// What the line shows, left to right, until the daemon says: `chat.footer.items`' default.
 pub const DEFAULT_ITEMS: [&str; 6] = ["context", "background", "directory", "home", "branch", "changes"];
 
@@ -227,6 +277,22 @@ mod tests {
     use wheel_proto::{ConfigChoice, ConfigKind};
 
     #[test]
+    fn a_zone_line_keeps_its_colours_and_drops_the_rest_of_the_row() {
+        let look = crate::terminal::Look::default();
+        let lines = vec!["plain \x1b[31mred\x1b[0m \x1b[1;38;2;10;20;30mtrue\x1b[0m".to_string(), "two".to_string()];
+        let runs = zone_runs(&lines, &look, true);
+        assert_eq!(runs.len(), 2);
+        let texts: Vec<&str> = runs[0].iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(texts, vec!["plain ", "red", " ", "true"]);
+        assert_eq!(runs[0][0].fg, None, "the default colour is the zone's own");
+        assert_eq!(runs[0][1].fg, Some(look.palette(true).ansi[1]));
+        assert_eq!(runs[0][3].fg, Some(RgbColor { r: 10, g: 20, b: 30 }));
+        assert!(runs[0][3].bold);
+        assert_eq!(runs[1].iter().map(|r| r.text.as_str()).collect::<String>(), "two");
+        assert!(zone_runs(&[], &look, true).is_empty());
+    }
+
+    #[test]
     fn the_context_meter_reads_as_the_swift_client_writes_it() {
         let c = ContextUse { used: 74_000, size: 200_000 };
         assert_eq!(short_text(&c), "37%");
@@ -243,7 +309,7 @@ mod tests {
     #[test]
     fn the_footer_words_follow_the_swift_client() {
         let f = AgentFooter { directory: "/Users/me/Projects/x".into(), branch: Some("main".into()), added: 12, removed: 3, home: None,
-            tasks: [TaskKind::Shell, TaskKind::Agent, TaskKind::Agent].into_iter().enumerate().map(|(i, kind)| wheel_proto::BackgroundTask { id: i.to_string(), kind, ..Default::default() }).collect() };
+            tasks: [TaskKind::Shell, TaskKind::Agent, TaskKind::Agent].into_iter().enumerate().map(|(i, kind)| wheel_proto::BackgroundTask { id: i.to_string(), kind, ..Default::default() }).collect(), ..AgentFooter::default() };
         assert_eq!(with_tilde(&f.directory, "/Users/me"), "~/Projects/x");
         assert_eq!(with_tilde("/Users/meow/x", "/Users/me"), "/Users/meow/x");
         assert_eq!(background_text(&f).as_deref(), Some("1 shell · 2 agents"));
