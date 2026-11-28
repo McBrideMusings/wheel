@@ -88,6 +88,18 @@ pub(super) enum Line {
     Row(String),
 }
 
+/// Cell padding on each side of a Table column, outside its width as NSTableView's intercell spacing is.
+const CELL_PAD: f32 = 6.;
+
+/// `d` sized as Table column `c`: a column with a width holds that much content, shrinkable to 40 pt; one
+/// without fills what is left.
+fn column_sized(d: gpui::Div, c: &serde_json::Map<String, Json>) -> gpui::Div {
+    match c.get("width").and_then(Json::as_f64) {
+        Some(w) => d.w(px(w as f32 + 2. * CELL_PAD)).min_w(px((w as f32).min(40.) + 2. * CELL_PAD)),
+        None => d.flex_1().min_w_0(),
+    }
+}
+
 /// The lines of Table `n`'s sections, each section's rows sorted by `sort` when the view sorts.
 pub(super) fn table_lines(tree: &wheel_luau::tree::ViewTree, n: &ViewNode, sort: Option<&(String, bool)>) -> Vec<Line> {
     let mut lines = vec![];
@@ -315,13 +327,11 @@ impl Draw<'_> {
             self.host.sorts.get(&n.id).cloned()
         };
         let count = table_lines(self.tree, n, if page_sorts { None } else { sort.as_ref() }).len();
-        let width_of = |c: &serde_json::Map<String, Json>| c.get("width").and_then(Json::as_f64).map(|w| w as f32);
-        let sized = |d: gpui::Div, c: &serde_json::Map<String, Json>| match width_of(c) { Some(w) => d.w(px(w)).min_w(px(w.min(40.))), None => d.flex_1().min_w_0() };
         let mut header = div().flex().flex_row().h(px(28.)).items_center().border_b_1().border_color(rgba(pane_color("separator").unwrap())).text_size(px(12.)).text_color(rgba(SECONDARY));
         for (ci, c) in cols.iter().enumerate() {
             let key = c.get("key").and_then(Json::as_str).unwrap_or("").to_owned();
             let label = c.get("label").and_then(Json::as_str).unwrap_or("").to_owned();
-            let mut h = sized(div(), c).id(el_id(self.pane, &n.id, &format!("head{ci}"))).flex().flex_row().items_center().gap(px(4.)).px(px(6.)).overflow_hidden().child(Self::label(label));
+            let mut h = column_sized(div(), c).id(el_id(self.pane, &n.id, &format!("head{ci}"))).flex().flex_row().items_center().gap(px(4.)).px(px(CELL_PAD)).overflow_hidden().child(Self::label(label));
             let arrow = sort.as_ref().filter(|(k, _)| sortable && *k == key).map(|(_, asc)| if *asc { "chevron.up" } else { "chevron.down" });
             h = h.children(arrow.and_then(|a| title::symbol(self.symbols, a, 9., SECONDARY >> 8)));
             if sortable && c.get("sortable").and_then(Json::as_bool) == Some(true) {
@@ -356,7 +366,6 @@ impl Draw<'_> {
         let selected: Vec<&str> = n.props.get("selected").and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_str).collect();
         let first = cols.first().and_then(|c| c.get("key")).and_then(Json::as_str).unwrap_or("");
         let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: true, in_form: false };
-        let sized = |d: gpui::Div, c: &serde_json::Map<String, Json>| match c.get("width").and_then(Json::as_f64) { Some(w) => d.w(px(w as f32)).min_w(px((w as f32).min(40.))), None => d.flex_1().min_w_0() };
         let mut out = vec![];
         for ix in range {
             let Some(line) = lines.get(ix) else { break };
@@ -365,7 +374,7 @@ impl Draw<'_> {
                 Line::Title(title) => {
                     for c in &cols {
                         let key = c.get("key").and_then(Json::as_str).unwrap_or("");
-                        r = r.child(sized(div().px(px(6.)).overflow_hidden(), c).font_weight(FontWeight::SEMIBOLD).when(key == first, |d| d.child(Self::label(title.clone()))));
+                        r = r.child(column_sized(div().px(px(CELL_PAD)).overflow_hidden(), c).font_weight(FontWeight::SEMIBOLD).when(key == first, |d| d.child(Self::label(title.clone()))));
                     }
                 }
                 Line::Row(row_id) => {
@@ -376,7 +385,7 @@ impl Draw<'_> {
                     }
                     for c in &cols {
                         super::plugin_draw::CELLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        r = r.child(sized(div().px(px(6.)).overflow_hidden().flex().flex_row().items_center(), c).child(self.cell(n, row, c, env, cx)));
+                        r = r.child(column_sized(div().px(px(CELL_PAD)).overflow_hidden().flex().flex_row().items_center(), c).child(self.cell(n, row, c, env, cx)));
                     }
                     let (pane, table, rid, row_node) = (self.pane.to_owned(), n.id.clone(), row.row_id.clone(), row.id.clone());
                     r = r.on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {

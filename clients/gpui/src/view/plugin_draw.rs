@@ -145,14 +145,17 @@ pub(super) fn greedy(d: gpui::Div, env: Env) -> gpui::Div {
 
 /// Whether node `n` takes the width it is offered, as its SwiftUI view does: a Column (WheelUI
 /// frames it to the full width), a Card, a Canvas, an embed of a pane, a field, a horizontal Divider, a List, a bar, and a Row
-/// a justify spacer pushes to its edges.
+/// holding a justify spacer.
 fn takes_width(n: &ViewNode) -> bool {
     match n.component.as_str() {
         "Column" | "Card" | "Canvas" | "Terminal" | "AgentChat" | "WebView" | "Map" | "VideoStream" | "TextField" | "List" | "ViewThatFits" | "Table" | "Form" | "Section" | "LabeledContent" | "Slider" | "Tabs" | "Chart" | "Toolbar" | "NavigationSplitView" | "NavigationStack" | "HSplitView" | "VSplitView" => true,
         "Gauge" => !matches!(n.string("style"), Some("accessoryCircular" | "accessoryCircularCapacity")),
         "Divider" => n.string("axis") != Some("vertical"),
         "ProgressView" => n.number("value").is_some(),
-        "Row" => matches!(n.string("justify").unwrap_or("start"), "start" | "center" | "end" | "spaceEvenly" | "spaceAround"),
+        "Row" => match n.string("justify").unwrap_or("start") {
+            "spaceBetween" => n.parts().len() > 1,
+            j => matches!(j, "start" | "center" | "end" | "spaceEvenly" | "spaceAround"),
+        },
         _ => false,
     }
 }
@@ -397,12 +400,12 @@ impl Draw<'_> {
         let before = matches!(justify, "end" | "center" | "spaceEvenly" | "spaceAround");
         let between = matches!(justify, "spaceBetween" | "spaceEvenly" | "spaceAround");
         let after = row && matches!(justify, "start" | "center" | "spaceEvenly" | "spaceAround");
-        // A Row with a spacer at an edge takes the width it is offered (the spacer is greedy).
-        if row && (before || after) {
+        let kids = self.kids(n.parts());
+        // A Row holding a spacer takes the width it is offered (the spacer is greedy).
+        if row && (before || after || between && kids.len() > 1) {
             s = greedy(s, outer);
         }
         // The gap goes between spacers too; SwiftUI's stack spacing does the same.
-        let kids = self.kids(n.parts());
         if before && !kids.is_empty() {
             s = s.child(spacer());
         }
