@@ -7032,7 +7032,8 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
 /// Alert and the ConfirmationDialog over the page; each one's first button, pressed where GPUI
 /// drew it, raises its own action and then dismissAction, and the script's state reads that
 /// button chosen and the dialog no longer presented. On its Table, a click raises selectAction
-/// with that row alone, a ⌘-click adds a row, and a double click raises rowAction with the row.
+/// with that row alone, a ⌘-click adds a row, and a double click raises rowAction with the row;
+/// with the Table holding the keyboard, Return raises rowAction and Escape clears the selection.
 async fn dialogs_in_gpui(connection: &mut Connection, layouts: &mut usize, window: ClientWindow, output: &std::path::Path, pane: &str, cx: &mut AsyncApp) -> Result<Value> {
     ensure!(window.update(cx, |c, _, _| c.preview_plugin(pane))?, "preview_plugin found no plugin pane {pane}");
     let ours = plugin_settled(connection, layouts, window, pane, "dialogs", cx).await?;
@@ -7063,6 +7064,14 @@ async fn dialogs_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
         let what = match (clicks, toggle, range, row) { (2, ..) => "a double click", (_, true, ..) => "a ⌘-click", (_, _, true, _) => "a shift-click", (.., "") => "a click on empty ground", _ => "a click" };
         // Luau has one table type, so an empty list may come back as an empty object.
         ensure!(st[key] == want || (want == json!([]) && st[key] == json!({})), "{what} on row {row:?} of {table} should leave {key} {want}: state {st}");
+    }
+    // The clicked Table holds the keyboard (wheel-9yu6.6): Return opens its selected row as a
+    // double click does, and Escape clears the selection the page owns.
+    window.update(cx, |c, _, cx| c.plugin_table_click(pane, &table, "b", 1, false, false, cx))?;
+    for (key, field, want) in [("enter", "opened", json!("b")), ("escape", "selected", json!([]))] {
+        press(window, &[chord(key)], cx)?;
+        let st = plugin_preview_state(window, pane, cx)?;
+        ensure!(st[field] == want || (want == json!([]) && st[field] == json!({})), "{key} with row b of {table} selected should leave {field} {want}: state {st}");
     }
     let st = plugin_preview_state(window, pane, cx)?;
     window.update(cx, |c, _, _| c.end_plugin(pane))?;
