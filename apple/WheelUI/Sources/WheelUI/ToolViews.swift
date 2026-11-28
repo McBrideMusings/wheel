@@ -3,6 +3,22 @@ import WheelKit
 
 // MARK: - Tool calls and reasoning
 
+/// A tool line's metrics. The phone draws the Racks tool row (HANDOFF.md §4.4): a 20-point grey icon, 16-point grey
+/// text, 36 points tall, with no colour coding; the card above the composer and the status line say what waits.
+private enum ToolRowMetrics {
+    #if os(iOS)
+    static let icon: CGFloat = Racks.Chat.toolIcon
+    static let gap: CGFloat = Racks.Space.gapLarge
+    static let height: CGFloat = Racks.Space.toolRow
+    static let coloured = false
+    #else
+    static let icon: CGFloat = 14
+    static let gap: CGFloat = 6
+    static let height: CGFloat = 0
+    static let coloured = true
+    #endif
+}
+
 /// What a tool line's leading icon says.
 private enum ToolPhase {
     case running, waiting, completed, failed, stopped
@@ -21,12 +37,13 @@ private enum ToolPhase {
     /// The icon of a tool line: its kind of action, grey like the agent logos. A call that failed
     /// keeps its icon and turns it red; one stopped before it ended is dimmer.
     @ViewBuilder func icon(symbol: String) -> some View {
+        let width = ToolRowMetrics.icon
         switch self {
-        case .running: ProgressView().controlSize(.mini).frame(width: 14, height: 14)
-        case .waiting: Image(systemName: "hand.raised.fill").foregroundStyle(.orange).frame(width: 14)
-        case .completed: Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 14)
-        case .failed: Image(systemName: symbol).foregroundStyle(.red).frame(width: 14)
-        case .stopped: Image(systemName: symbol).foregroundStyle(.tertiary).frame(width: 14)
+        case .running: ProgressView().controlSize(.mini).frame(width: width, height: 14)
+        case .waiting: Image(systemName: "hand.raised.fill").foregroundStyle(ToolRowMetrics.coloured ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary)).frame(width: width)
+        case .completed: Image(systemName: symbol).foregroundStyle(.secondary).frame(width: width)
+        case .failed: Image(systemName: symbol).foregroundStyle(ToolRowMetrics.coloured ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary)).frame(width: width)
+        case .stopped: Image(systemName: symbol).foregroundStyle(.tertiary).frame(width: width)
         }
     }
 }
@@ -61,11 +78,11 @@ struct ToolLine: View {
         let info = ToolRowInfo(title: title, kind: kind, status: status, content: content, detail: detail)
         VStack(alignment: .leading, spacing: 6) {
             Button { chat.toggle(row.id) } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: ToolRowMetrics.gap) {
                     phase.icon(symbol: info.symbol).font(look.meta)
                     Text(info.label)
                         .font(look.line)
-                        .foregroundStyle(phase == .failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(phase == .failed && ToolRowMetrics.coloured ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .shimmer(phase == .running)
@@ -73,11 +90,11 @@ struct ToolLine: View {
                     if let reason = info.reason {
                         Text(reason)
                             .font(look.meta)
-                            .foregroundStyle(.red.opacity(0.8))
+                            .foregroundStyle(ToolRowMetrics.coloured ? AnyShapeStyle(.red.opacity(0.8)) : AnyShapeStyle(.tertiary))
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
-                    if waiting {
+                    if waiting, ToolRowMetrics.coloured {
                         Text(waitLabel)
                             .font(look.meta)
                             .foregroundStyle(.orange)
@@ -89,6 +106,7 @@ struct ToolLine: View {
                     if let call = row.toolCall { RunningMark(chat: chat, calls: [call]) }
                     Chevron(open: expanded)
                 }
+                .frame(minHeight: ToolRowMetrics.height)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.chat("disclosure", expanded ? "Hide what this call sent" : "Show what this call sent"))
@@ -141,7 +159,7 @@ struct ToolGroupView: View {
         let phase: ToolPhase = waiting ? .waiting : running > 0 ? .running : failed > 0 ? .failed : group.turn?.stopped == true ? .stopped : .completed
         VStack(alignment: .leading, spacing: 4) {
             Button { chat.toggle(group.openKey) } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: ToolRowMetrics.gap) {
                     phase.icon.font(look.meta)
                     Text(turn ? group.turnLabel(rows: current, running: running > 0, summary: look.layout.workSummary) : summary(current, running: running, failed: failed))
                         .font(look.line)
@@ -157,6 +175,7 @@ struct ToolGroupView: View {
                     RunningMark(chat: chat, calls: current.compactMap(\.toolCall))
                     Chevron(open: open)
                 }
+                .frame(minHeight: ToolRowMetrics.height)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.chat("disclosure", open ? "Hide these steps" : "Show these steps"))
@@ -207,7 +226,7 @@ struct KindRunView: View {
         let phase: ToolPhase = waiting ? .waiting : running ? .running : failed ? .failed : .completed
         VStack(alignment: .leading, spacing: 4) {
             Button { chat.toggle(openKey) } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: ToolRowMetrics.gap) {
                     phase.icon.font(look.meta)
                     Text("\(WorkRuns.label(kind: kind)) \(rows.count)")
                         .font(look.line)
@@ -219,6 +238,7 @@ struct KindRunView: View {
                     GroupElapsed(rows: current)
                     Chevron(open: open)
                 }
+                .frame(minHeight: ToolRowMetrics.height)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

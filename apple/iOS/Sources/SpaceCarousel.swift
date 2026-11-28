@@ -255,7 +255,9 @@ struct SpaceCarousel: View {
                 .overlay(SwipeArea.tint.allowsHitTesting(false))
         } else if case let .agent(agent, harness, _) = pane.kind, let chat = model.chats[agent] {
             AgentPane(model: model, pane: pane.id, agent: agent, harness: harness, chat: chat,
-                      orchestrator: pane.id == model.orchestratorPane)
+                      orchestrator: pane.id == model.orchestratorPane,
+                      back: { Log.info("agent header: back"); titleOpen = true },
+                      switcher: { Log.info("agent header: panes"); panesOpen = true })
                 // Behind the page, so what scrolls sideways on its own fill (a code block) stays untinted.
                 .background(SwipeArea.tint)
         } else if let link = model.pluginPanes[pane.id] {

@@ -16,7 +16,7 @@ public enum Racks {
         case surfaceSheet = "surface.sheet", surfaceCode = "surface.code"
         case lineHairline = "line.hairline", lineDivider = "line.divider", lineSeparator = "line.separator"
         case textPrimary = "text.primary", textSecondary = "text.secondary"
-        case textTertiary = "text.tertiary", textCode = "text.code"
+        case textTertiary = "text.tertiary", textCode = "text.code", textOnAccent = "text.onAccent"
         case accent = "accent", selectNavy = "select.navy"
         case codeChipText = "codeChip.text", codeChipBg = "codeChip.bg", codeChipBorder = "codeChip.border"
         case needsYou = "status.needsYou", working = "status.working", done = "status.done"
@@ -43,6 +43,7 @@ public enum Racks {
             case .textSecondary: 0x8E9199
             case .textTertiary: 0x6E727A
             case .textCode: 0xC9CCD1
+            case .textOnAccent: 0xFFFFFF
             case .accent, .working: 0x3B82F6
             case .selectNavy: 0x1B2B47
             case .codeChipText: 0x7FB2FF
@@ -192,6 +193,41 @@ public enum Racks {
         public static let shadowRadius: CGFloat = 12
         public static let shadowY: CGFloat = 8
         public static let shadowOpacity: Double = 0.35
+    }
+
+    /// The agent chat's sizes (HANDOFF.md §4.2 and §4.4–§4.7, docs/racks-redesign/ios-mockups/R-Chat.dc.html).
+    public enum Chat {
+        /// The header's back button, title pill and right pill.
+        public static let headerControl: CGFloat = 44
+        public static let headerSide: CGFloat = 14
+        /// A control inside the right pill: the ring's and the •••'s tap areas.
+        public static let headerInner: CGFloat = 38
+        public static let headerInnerWidth: CGFloat = 40
+        public static let headerPillLeading: CGFloat = 4
+        public static let headerPillTrailing: CGFloat = 2
+        /// The back chevron, the •••s and the composer's symbols.
+        public static let backIcon: CGFloat = 17
+        public static let moreIcon: CGFloat = 15
+        public static let icon: CGFloat = 16
+        public static let smallIcon: CGFloat = 14
+        public static let hairline: CGFloat = 1
+        /// The opacity of a control that is drawn but not usable now (the keyboard button with the keyboard down).
+        public static let idleOpacity: Double = 0.4
+        public static let ring: CGFloat = 30
+        public static let ringLine: CGFloat = 2.5
+        public static let ringLabel: CGFloat = 10
+        /// The composer's round buttons and model pill.
+        public static let composerButton: CGFloat = 40
+        public static let composerTop: CGFloat = 14
+        public static let composerInset: CGFloat = 8
+        public static let modelPillSide: CGFloat = 16
+        public static let permissionDot: CGFloat = 8
+        public static let commandRadius: CGFloat = 12
+        public static let toolIcon: CGFloat = 20
+        public static let statusLine: CGFloat = 30
+        public static let statusDot: CGFloat = 5
+        public static let statusDotGap: CGFloat = 4
+        public static let modelPillGap: CGFloat = 6
     }
 
     /// Corner radii from HANDOFF.md §3; capsules and round buttons use height / 2.

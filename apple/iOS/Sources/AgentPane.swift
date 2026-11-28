@@ -12,7 +12,12 @@ struct AgentPane: View {
     let harness: String
     @ObservedObject var chat: AgentChat
     var orchestrator = false
+    /// The header's back button and title pill: the spaces and sessions, and the space's panes.
+    /// Nil where the chat is embedded in another pane, which has no carousel to go back to.
+    var back: (() -> Void)?
+    var switcher: (() -> Void)?
     @State private var keyboardUp = false
+    @State private var tasksOpen = false
     @AppStorage(ComposerButtons.dictation) private var showsDictation = true
     @AppStorage(ComposerButtons.voice) private var showsVoice = true
 
@@ -21,7 +26,8 @@ struct AgentPane: View {
         let tray = model.trays[pane]
         VStack(spacing: 0) {
             if !orchestrator {
-                AgentHeader(model: model, pane: pane, agent: agent, harness: harness, chat: chat)
+                AgentHeader(model: model, pane: pane, agent: agent, harness: harness, chat: chat,
+                            back: back, switcher: switcher, voice: openVoice)
             }
             TranscriptView(
                 chat: chat,
@@ -50,18 +56,20 @@ struct AgentPane: View {
                 }
             }
             .overlay { TaskFullView(chat: chat) { model.readTaskOutput(chat, task: $0) } }
-            RunningStrip(chat: chat)
-                .padding([.horizontal, .top], 10)
+            StatusLine(waiting: !mine.isEmpty, tasks: chat.footer?.tasks.count ?? 0) { tasksOpen = true }
+                .padding(.horizontal, Racks.Space.chatSide)
             if let notice = chat.notice {
                 Notice(text: notice) { model.dismissNotice(chat) }
                     .padding([.horizontal, .top], 10)
             }
             if let perm = mine.first {
                 PermissionCard(perm: perm, count: mine.count, answer: model.answer)
-                    .padding([.horizontal, .top], 10)
+                    .padding(.horizontal, Racks.Space.bottomSide)
+                    .padding(.top, Racks.Space.gap)
             }
             Composer(
-                placeholder: orchestrator ? "Message" : "Message \(AgentInfo.title(of: agent))",
+                placeholder: chat.isBusy ? "Queue for after this turn…"
+                    : orchestrator ? "Message" : "Reply to \(AgentInfo.title(of: agent)) or hold to talk",
                 draft: $chat.draft,
                 error: chat.error,
                 enabled: model.isConnected,
@@ -83,13 +91,22 @@ struct AgentPane: View {
                 busy: chat.isBusy,
                 stop: { model.cancel(chat) },
                 takeBack: { chat.takeBack() },
+                awaitingPermission: !mine.isEmpty,
                 accessory: AnyView(ModelButton(model: model, pane: pane, chat: chat)),
                 dictation: showsDictation ? chat.name : nil,
-                voice: model.voiceOffered && showsVoice
-                    ? { model.openVoice(chat, pane: pane, harness: harness, orchestrator: orchestrator) }
-                    : nil
+                voice: showsVoice ? openVoice : nil
             )
-            .padding(10)
+            .padding(.horizontal, Racks.Space.bottomSide)
+            .padding(.top, Racks.Space.gap)
+        }
+        .background(Racks.Tone.bgPane.color)
+        // The Racks style is dark only (HANDOFF.md §1); the chat's system colours follow it.
+        .environment(\.colorScheme, .dark)
+        .sheet(isPresented: $tasksOpen) {
+            ScrollView { RunningStrip(chat: chat).padding(Racks.Space.listSide) }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .onChange(of: chat.fullTask) { _, task in if task != nil { tasksOpen = false } }
         }
         // Voice mode covers the pane it was opened in; a pane swiped away from, or a button, leaves the pill.
         .overlay {
@@ -106,6 +123,11 @@ struct AgentPane: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
     }
 
+    /// Voice mode for this chat; nil where wheeld does not offer it.
+    private var openVoice: (() -> Void)? {
+        model.voiceOffered ? { model.openVoice(chat, pane: pane, harness: harness, orchestrator: orchestrator) } : nil
+    }
+
     private func hideKeyboard(_ how: String) {
         guard keyboardUp else { return }
         keyboardUp = false
@@ -114,8 +136,8 @@ struct AgentPane: View {
     }
 }
 
-/// A request waiting on a person: why the agent asks, what it asks, and its choices grouped at
-/// the right.
+/// A request waiting on a person, above the composer (HANDOFF.md §4.5): an orange dot and "Wants to run", why the agent
+/// asks, the command in mono, then Deny, a filled Allow and a ••• holding the lasting allowances.
 struct PermissionCard: View {
     let perm: PermInfo
     let count: Int
@@ -124,12 +146,16 @@ struct PermissionCard: View {
     var asker: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
-                Text(asker ?? "\(perm.agent) is asking").font(.subheadline.weight(.semibold))
-                Spacer()
-                if count > 1 { Text("+\(count - 1) more").font(.caption).foregroundStyle(.secondary) }
+        VStack(alignment: .leading, spacing: Racks.Space.gap) {
+            HStack(spacing: Racks.Space.gapSmall) {
+                Circle().fill(Racks.Tone.needsYou.color).frame(width: Racks.Chat.permissionDot, height: Racks.Chat.permissionDot)
+                Text(asker ?? (perm.isQuestion ? "\(perm.agent) asks" : "Wants to run"))
+                    .font(.system(size: Racks.TypeRole.sectionHeader.size, weight: .semibold))
+                    .foregroundStyle(Racks.Tone.needsYou.color)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if count > 1 {
+                    Text("+\(count - 1) more").racksFont(.caption).foregroundStyle(Racks.Tone.textTertiary.color)
+                }
             }
             PermissionWhy(perm: perm)
             if perm.isQuestion {
@@ -137,22 +163,30 @@ struct PermissionCard: View {
                 QuestionChoices(perm: perm, answer: answer).controlSize(.large)
             } else {
                 Text(perm.title)
-                    .font(.callout.monospaced())
+                    .racksFont(.monoInline)
+                    .foregroundStyle(Racks.Tone.textCode.color)
                     .lineLimit(8)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, Racks.Space.gap).padding(.horizontal, Racks.Space.gapLarge)
+                    .background(Racks.Tone.bgPane.color, in: RoundedRectangle(cornerRadius: Racks.Chat.commandRadius, style: .continuous))
+                    .accessibilityIdentifier("permission command")
                 PhonePermissionChoices(perm: perm, answer: answer)
             }
         }
-        .padding(12)
-        .background(.background, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.orange.opacity(0.6)))
+        .padding(Racks.Space.cardPadding)
+        .background(Racks.Tone.surfaceCard.color, in: RoundedRectangle(cornerRadius: Racks.Radius.permissionCard, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Racks.Radius.permissionCard, style: .continuous)
+            .strokeBorder(Racks.Tone.permissionBorder.color, lineWidth: Racks.Chat.hairline))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("permission card")
         .onAppear {
             Log.info("permission card \(perm.id): reason=\(perm.reason ?? "-") decision=\(perm.decisionReason ?? "-") path=\(perm.blockedPath ?? "-") buttons=\(perm.options.map(\.name).joined(separator: ","))")
         }
     }
 }
 
-/// A request's choices for a thumb: Deny and a filled Allow, 44 pt tall and equal, and a ⋯ menu
+/// A request's choices for a thumb: Deny and a filled Allow, 44 pt tall and equal, and a ••• menu
 /// holding every other allowance (Always allow), a button's width from Allow so a mis-tap on
 /// Allow cannot grant a rule that lasts.
 struct PhonePermissionChoices: View {
@@ -163,14 +197,14 @@ struct PhonePermissionChoices: View {
         let allow = PermissionKey.allow.option(in: perm)
         let rejects = perm.options.filter { $0.kind.hasPrefix("reject") }
         let more = perm.options.filter { !$0.kind.hasPrefix("reject") && $0.id != allow?.id }
-        HStack(spacing: 10) {
+        HStack(spacing: Racks.Space.gapSmall) {
             ForEach(rejects, id: \.id) { option in
-                Button { answer(perm, option.id) } label: { Text(option.name).frame(maxWidth: .infinity, minHeight: 44) }
-                    .buttonStyle(.bordered)
+                Button { answer(perm, option.id) } label: { choice(option.name, fill: .surfaceRaised) }
+                    .buttonStyle(.plain)
             }
             if let allow {
-                Button { answer(perm, allow.id) } label: { Text(allow.name).frame(maxWidth: .infinity, minHeight: 44) }
-                    .buttonStyle(.borderedProminent)
+                Button { answer(perm, allow.id) } label: { choice(allow.name, fill: .accent) }
+                    .buttonStyle(.plain)
             }
             if !more.isEmpty {
                 Menu {
@@ -178,13 +212,66 @@ struct PhonePermissionChoices: View {
                         Button(option.name) { answer(perm, option.id) }
                     }
                 } label: {
-                    Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                    Image(systemName: "ellipsis").font(.system(size: Racks.Chat.smallIcon, weight: .semibold))
+                        .foregroundStyle(Racks.Tone.textPrimary.color)
+                        .frame(width: Racks.Space.hitTarget, height: Racks.Space.hitTarget)
+                        .background(Racks.Tone.surfaceRaised.color, in: Circle())
                 }
-                .buttonStyle(.bordered)
                 .accessibilityLabel("More answers")
             }
         }
-        .controlSize(.large)
+    }
+
+    private func choice(_ name: String, fill: Racks.Tone) -> some View {
+        Text(name)
+            .font(.system(size: Racks.TypeRole.toolRow.size, weight: fill == .accent ? .semibold : .medium))
+            .foregroundStyle(fill == .accent ? Racks.Tone.textOnAccent.color : Racks.Tone.textPrimary.color)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, minHeight: Racks.Space.hitTarget)
+            .background(fill.color, in: Capsule())
+            .contentShape(Capsule())
+    }
+}
+
+/// The line under the conversation (HANDOFF.md §4.7): "Waiting on you" in orange while a request waits, then
+/// "N running tasks" in accent, which opens the tasks. Draws nothing when neither holds.
+struct StatusLine: View {
+    let waiting: Bool
+    let tasks: Int
+    let openTasks: () -> Void
+
+    var body: some View {
+        if waiting || tasks > 0 {
+            HStack(spacing: Racks.Space.gapSmall) {
+                if waiting {
+                    HStack(spacing: Racks.Chat.statusDotGap) {
+                        Circle().fill(Racks.Tone.needsYou.color)
+                        Circle().fill(Racks.Tone.needsYou.color).opacity(0.5)
+                    }
+                    .frame(width: Racks.Chat.statusDot * 2 + Racks.Chat.statusDotGap, height: Racks.Chat.statusDot)
+                    .accessibilityHidden(true)
+                    Text("Waiting on you").foregroundStyle(Racks.Tone.needsYou.color)
+                }
+                if waiting && tasks > 0 {
+                    Text("·").foregroundStyle(Racks.Tone.textTertiary.color)
+                }
+                if tasks > 0 {
+                    Button(action: openTasks) {
+                        Text(tasks == 1 ? "1 running task" : "\(tasks) running tasks")
+                            .foregroundStyle(Racks.Tone.accent.color)
+                            .frame(minHeight: Racks.Space.hitTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("running tasks")
+                }
+                Spacer(minLength: 0)
+            }
+            .racksFont(.toolRow)
+            .frame(height: Racks.Chat.statusLine)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("status line")
+        }
     }
 }
 

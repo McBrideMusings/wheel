@@ -2,8 +2,8 @@ import SwiftUI
 import WheelKit
 import WheelUI
 
-/// The composer row's right side on the phone: how full the agent's context is, and a button named for its model
-/// that opens the agent's settings sheet.
+/// The composer's model pill (HANDOFF.md §4.6): the model's name and its effort in grey, opening the agent's settings
+/// sheet.
 struct ModelButton: View {
     let model: PhoneModel
     let pane: String
@@ -11,33 +11,43 @@ struct ModelButton: View {
     @State private var open = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            if let context = chat.context {
-                ContextRing(fraction: context.fraction, hot: context.percent > 80)
-                    .frame(width: 16, height: 16)
-                    .accessibilityLabel("Context used")
-                    .accessibilityValue(context.shortText)
+        let name = Self.shortName(of: chat.config)
+        let effort = Self.effort(of: chat.config)
+        Button {
+            Log.info("model pill: open settings for \(pane)")
+            model.requestPaneInfo(pane)
+            open = true
+        } label: {
+            HStack(spacing: Racks.Chat.modelPillGap) {
+                Text(name ?? "Settings").foregroundStyle(Racks.Tone.textPrimary.color)
+                // The effort gives way first on a narrow row; the pill never pushes the mic or the action button off.
+                if let effort { Text(effort).foregroundStyle(Racks.Tone.textSecondary.color).layoutPriority(-1) }
             }
-            Button {
-                model.requestPaneInfo(pane)
-                open = true
-            } label: {
-                Text(Self.shortName(of: chat.config) ?? "Settings")
-                    .font(.subheadline)
-                    .lineLimit(1)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("Model")
-            .accessibilityIdentifier("model menu")
-            .accessibilityValue(Self.shortName(of: chat.config) ?? "")
+            .font(.system(size: Racks.TypeRole.sectionHeader.size))
+            .lineLimit(1)
+            .padding(.horizontal, Racks.Chat.modelPillSide)
+            .frame(height: Racks.Chat.composerButton)
+            .background(Racks.Tone.surfaceRaised.color, in: Capsule())
+            .frame(height: Racks.Space.hitTarget)
+            .contentShape(Rectangle())
         }
-        .foregroundStyle(.secondary)
+        .buttonStyle(.plain)
+        .accessibilityLabel("Model")
+        .accessibilityIdentifier("model menu")
+        .accessibilityValue([name, effort].compactMap { $0 }.joined(separator: ", "))
+        .onChange(of: open) { _, now in Log.info("model pill: settings sheet \(now ? "shown" : "closed")") }
         .sheet(isPresented: $open) {
             AgentSettingsSheet(chat: chat, info: model.paneInfo[pane]) { model.setConfig(chat, $0, to: $1) }
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+    }
+
+    /// The effort the agent runs at ("High"), from its `thought_level` option.
+    static func effort(of config: [ConfigOption]) -> String? {
+        guard let option = config.first(where: { $0.category == "thought_level" }), case let .select(current, choices) = option.kind
+        else { return nil }
+        return choices.first { $0.value == current }?.name ?? current
     }
 
     /// The current model's name up to any parenthesis: "Sonnet 5.5 (1M context)" is "Sonnet 5.5".
@@ -68,8 +78,6 @@ private struct AgentSettingsSheet: View {
                 PaneInfoView(fields: info)
             }
         }
-        // The sheet is presented from the composer's row, whose secondary style it would otherwise inherit.
-        .foregroundStyle(.primary)
         .safeAreaInset(edge: .bottom) {
             Button { dismiss() } label: {
                 Text("Done").font(.headline).foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 44)

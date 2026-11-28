@@ -132,11 +132,14 @@ import Testing
         #expect(!VoiceSession.offered(by: ["agent_voice"]))
     }
 
-    @Test func theRoundButtonIsStopOrSend() {
-        #expect(ComposerRoundButton.of(busy: true, hasContent: false) == .stop)
-        #expect(ComposerRoundButton.of(busy: true, hasContent: true) == .send)
-        #expect(ComposerRoundButton.of(busy: false, hasContent: true) == .send)
-        #expect(ComposerRoundButton.of(busy: false, hasContent: false) == .send, "a dimmed Send")
+    @Test func theActionButtonFollowsTheTurnTheDraftAndThePermission() {
+        #expect(ComposerRoundButton.of(busy: true, hasContent: false, voice: true, permission: false) == .stop)
+        #expect(ComposerRoundButton.of(busy: true, hasContent: true, voice: true, permission: false) == .send)
+        #expect(ComposerRoundButton.of(busy: false, hasContent: true, voice: true, permission: false) == .send)
+        #expect(ComposerRoundButton.of(busy: false, hasContent: false, voice: true, permission: false) == .voice)
+        #expect(ComposerRoundButton.of(busy: false, hasContent: false, voice: false, permission: false) == .send, "a dimmed Send")
+        #expect(ComposerRoundButton.of(busy: true, hasContent: false, voice: true, permission: true) == nil)
+        #expect(ComposerRoundButton.of(busy: false, hasContent: true, voice: true, permission: true) == nil)
     }
 
     @Test func theOrbFollowsTheAudio() {

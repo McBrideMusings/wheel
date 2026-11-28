@@ -64,10 +64,10 @@ final class OrchestratorUITests: XCTestCase {
         // keyboard is up, and it hides it.
         XCTAssertTrue(app.buttons["hide keyboard"].exists, "the keyboard button stays in the row")
         XCTAssertFalse(app.buttons["hide keyboard"].isEnabled, "the keyboard button is disabled while the keyboard is down")
-        // A mic and voice mode each have their own button; the round button is Send, disabled while the field is empty.
+        // The mic has its own button; with the field empty and no turn running, the action button is Voice (HANDOFF.md §4.6).
         XCTAssertTrue(chat.buttons["dictate"].exists, "the composer has the dictation button")
-        XCTAssertTrue(chat.buttons["voice mode"].exists, "the composer has the voice mode button")
-        XCTAssertFalse(chat.buttons["Send"].isEnabled, "an empty field's Send is disabled")
+        XCTAssertTrue(chat.buttons["voice mode"].exists, "an empty field's action button is Voice")
+        XCTAssertFalse(chat.buttons["composer send"].exists, "no Send while the field is empty")
         measure("keyboard-down")
         let chatDown = chat.frame.height
         chat.textViews.firstMatch.tap()

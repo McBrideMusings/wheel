@@ -49,11 +49,14 @@ public struct Composer: View {
     /// Set while a permission request waits on this conversation: Return with nothing typed allows
     /// it and Escape denies it. Returns whether the request took the key.
     var permissionKey: ((PermissionKey) -> Bool)?
-    /// The pane's own controls for the row, drawn left of the mic and send: the phone's usage ring and model button.
+    /// A permission request waits on this conversation: the action button hides, since the card above answers it.
+    var awaitingPermission = false
+    /// The pane's own control for the row, drawn right of the +: the phone's model pill.
     var accessory: AnyView?
     /// The conversation dictation writes into, on the phone; nil draws no microphone.
     var dictation: String?
-    /// Opens voice mode for this conversation, from its own button beside the mic; nil draws none.
+    /// Opens voice mode for this conversation, from the action button when nothing is typed and no turn runs; nil
+    /// leaves a dimmed Send there.
     var voice: (() -> Void)?
 
     public init(
@@ -77,6 +80,7 @@ public struct Composer: View {
         sendNow: @escaping () -> Void = {},
         takeBack: @escaping () -> Bool = { false },
         permissionKey: ((PermissionKey) -> Bool)? = nil,
+        awaitingPermission: Bool = false,
         accessory: AnyView? = nil,
         dictation: String? = nil,
         voice: (() -> Void)? = nil
@@ -86,6 +90,7 @@ public struct Composer: View {
         self.dictation = dictation
         self.takeBack = takeBack
         self.permissionKey = permissionKey
+        self.awaitingPermission = awaitingPermission
         self.busy = busy
         self.stop = stop
         self.sendNow = sendNow
@@ -131,7 +136,7 @@ public struct Composer: View {
     #endif
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Racks.Space.gapLarge) {
             let matches = matches
             if !matches.isEmpty, let skillPrefix {
                 SkillList(matches: matches, prefix: skillPrefix, highlighted: min(highlighted, matches.count - 1)) { accept($0) }
@@ -143,7 +148,8 @@ public struct Composer: View {
                 if draft.isEmpty {
                     Text(placeholder)
                         .font(ChatFont.body)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Racks.Tone.textTertiary.color)
+                        .lineLimit(1)
                         .padding(.horizontal, 5)
                         #if os(iOS)
                         // UITextView sets typed text 8 pt down (its default textContainerInset); NSTextView sets none.
@@ -212,7 +218,9 @@ public struct Composer: View {
                         return .handled
                     }
             }
-            HStack(spacing: 6) {
+            // Row 2 (HANDOFF.md §4.6): + · model pill · spacer · mic · action button. Every control keeps its place:
+            // the model pill sits left of the spacer at its own width, and the action button's slot stays when it hides.
+            HStack(spacing: Racks.Space.gapSmall) {
                 if let attachMenu {
                     attachMenu.environment(\.composerBlur, ComposerBlur { focused = false })
                 } else if let pickFiles {
@@ -225,80 +233,45 @@ public struct Composer: View {
                             insert(paths.joined(separator: " ") + " ")
                         }
                     } label: {
-                        Label("Attach a file", systemImage: "paperclip").labelStyle(.iconOnly).composerIcon()
+                        Image(systemName: "plus").composerRound()
                     }
                     .buttonStyle(.chat("composer", "Attach a file"))
-                    .help(attach == nil ? "Insert a file's path into the message" : "Attach files")
+                    .accessibilityLabel("Attach")
                 }
-                if let skillPrefix, !skills.isEmpty { Menu {
-                    ForEach(skills, id: \.name) { skill in
-                        Button("\(String(skillPrefix))\(skill.name) — \(skill.description)") { insert("\(String(skillPrefix))\(skill.name) ") }
-                    }
-                } label: {
-                    Label("Run a skill", systemImage: "slash.circle")
-                        .labelStyle(.iconOnly)
-                        .composerIcon()
-                }
-                #if os(macOS)
-                .menuStyle(.borderlessButton)
-                #endif
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .chatControl("composer", "Run a skill")
-                .help("Run a skill")
-                }
+                if let accessory { accessory }
                 #if os(iOS)
                 // Always in the row, so nothing beside it moves; it works only while the keyboard is up.
                 Button { focused = false } label: {
-                    Label("Hide the keyboard", systemImage: "keyboard.chevron.compact.down").labelStyle(.iconOnly).composerIcon()
+                    Image(systemName: "keyboard.chevron.compact.down")
+                        .font(.system(size: Racks.Chat.icon, weight: .semibold))
+                        .foregroundStyle(Racks.Tone.textSecondary.color)
+                        .frame(width: Racks.Chat.composerButton, height: Racks.Space.hitTarget)
+                        .contentShape(Rectangle())
                 }
-                    .buttonStyle(.chat("composer", "Hide the keyboard"))
-                    .disabled(!focused)
-                    .accessibilityIdentifier("hide keyboard")
+                .buttonStyle(.chat("composer", "Hide the keyboard"))
+                .accessibilityLabel("Hide the keyboard")
+                .disabled(!focused)
+                .opacity(focused ? 1 : Racks.Chat.idleOpacity)
+                .accessibilityIdentifier("hide keyboard")
                 #endif
                 if let error {
-                    Text(error).font(ChatFont.meta).foregroundStyle(.red).lineLimit(2)
+                    Text(error).font(ChatFont.meta).foregroundStyle(Racks.Tone.stopped.color).lineLimit(2)
                 } else if let note = dictationNote {
-                    Text(note).font(ChatFont.meta).foregroundStyle(.secondary).lineLimit(2)
+                    Text(note).font(ChatFont.meta).foregroundStyle(Racks.Tone.textSecondary.color).lineLimit(2)
                 }
-                Spacer()
-                // Right of the spacer, so its width (a model's name, the menu arriving with the agent's config) moves
-                // no other control.
-                if let accessory { accessory }
+                Spacer(minLength: 0)
                 #if os(iOS)
                 if let dictation { DictateButton(owner: dictation) }
-                if let voice {
-                    Button(action: voice) {
-                        Label("Voice mode", systemImage: "waveform").labelStyle(.iconOnly).composerIcon()
-                    }
-                    .buttonStyle(.chat("composer", "Voice mode"))
-                    .disabled(!enabled)
-                    .accessibilityIdentifier("voice mode")
-                }
                 #endif
-                switch roundButton {
-                case .stop:
-                    #if os(macOS)
-                    Text("esc").font(ChatFont.meta).foregroundStyle(.tertiary)
-                    #endif
-                    Button(action: stop) { roundIcon("Stop", "stop.circle.fill") }
-                        .buttonStyle(.chat("composer", "Stop the current turn"))
-                        .help("Stop the current turn (Esc)")
-                        .disabled(!enabled)
-                case .send:
-                    Button(action: submit) { roundIcon("Send", "arrow.up.circle.fill") }
-                        .buttonStyle(.chat("composer", "Send the message"))
-                        .disabled(!canSend)
-                        .help(busy ? "Send now: the agent takes it up after the tool call it is on. Control-Return interrupts the turn and sends it first." : "Send")
-                }
+                actionButton
             }
-            .foregroundStyle(.secondary)
         }
-        .padding(8)
-        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.top, Racks.Chat.composerTop)
+        .padding([.horizontal, .bottom], Racks.Chat.composerInset)
+        .background(Racks.Tone.surfaceCard.color, in: RoundedRectangle(cornerRadius: Racks.Radius.composer, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(focused ? 0.25 : 0.1))
+            RoundedRectangle(cornerRadius: Racks.Radius.composer, style: .continuous)
+                .strokeBorder(focused ? Racks.Tone.lineDivider.color : Racks.Tone.lineHairline.color)
         )
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
@@ -353,12 +326,38 @@ public struct Composer: View {
         attachments.allSatisfy { $0.state == .ready }
     }
 
-    /// The round button's icon: `.title2` on the Mac too, where the row's other icons stay small.
-    private func roundIcon(_ title: String, _ image: String) -> some View {
-        Label(title, systemImage: image).labelStyle(.iconOnly).font(.title2).composerIcon()
+    private var roundButton: ComposerRoundButton? {
+        ComposerRoundButton.of(busy: busy, hasContent: hasContent, voice: voice != nil, permission: awaitingPermission)
     }
 
-    private var roundButton: ComposerRoundButton { ComposerRoundButton.of(busy: busy, hasContent: hasContent) }
+    /// The row's last control: Stop, Send or Voice; its 40-point slot stays empty while a permission waits.
+    @ViewBuilder private var actionButton: some View {
+        switch roundButton {
+        case .stop:
+            Button(action: stop) { Image(systemName: "stop.fill").composerRound() }
+                .buttonStyle(.chat("composer", "Stop the current turn"))
+                .help("Stop the current turn (Esc)")
+                .accessibilityLabel("Stop")
+                .accessibilityIdentifier("composer stop")
+                .disabled(!enabled)
+        case .send:
+            Button(action: submit) { Image(systemName: "arrow.up").composerRound(fill: canSend ? Racks.Tone.accent : Racks.Tone.surfaceRaised) }
+                .buttonStyle(.chat("composer", "Send the message"))
+                .disabled(!canSend)
+                .help(busy ? "Send now: the agent takes it up after the tool call it is on. Control-Return interrupts the turn and sends it first." : "Send")
+                .accessibilityLabel("Send")
+                .accessibilityIdentifier("composer send")
+        case .voice:
+            Button { voice?() } label: { Image(systemName: "waveform").composerRound() }
+                .buttonStyle(.chat("composer", "Voice mode"))
+                .disabled(!enabled)
+                .accessibilityLabel("Voice mode")
+                .accessibilityIdentifier("voice mode")
+        case nil:
+            Color.clear.frame(width: Racks.Chat.composerButton, height: Racks.Chat.composerButton)
+                .accessibilityHidden(true)
+        }
+    }
 
     private var canSend: Bool { enabled && hasContent && attachmentsReady }
 
@@ -387,13 +386,17 @@ public struct Composer: View {
     }
 }
 
-/// What the round button at the right of the composer's lower row is: Stop while the agent works and
-/// nothing is typed, else Send (dimmed while there is nothing to send). Both draw at one size in one place.
+/// What the action button at the right of the composer's lower row is (HANDOFF.md §4.6): Stop while the agent works
+/// and nothing is typed, Send with a draft, Voice when idle with nothing typed (a dimmed Send where voice mode is not
+/// offered), and none while a permission request waits, which the card above the composer answers.
 public enum ComposerRoundButton: Equatable, Sendable {
-    case stop, send
+    case stop, send, voice
 
-    public static func of(busy: Bool, hasContent: Bool) -> ComposerRoundButton {
-        busy && !hasContent ? .stop : .send
+    public static func of(busy: Bool, hasContent: Bool, voice: Bool, permission: Bool) -> ComposerRoundButton? {
+        if permission { return nil }
+        if hasContent { return .send }
+        if busy { return .stop }
+        return voice ? .voice : .send
     }
 }
 
@@ -626,15 +629,15 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// An icon control in the composer's row. On iPhone it is drawn at the round send button's size
-    /// and is 44 points tall, Apple's minimum target; no minimum width, so six of them and the model
-    /// menu still fit one row of a 393-point phone. On the Mac it is left as it is.
-    public func composerIcon() -> some View {
-        #if os(iOS)
-        font(.title2).frame(minHeight: 44).contentShape(Rectangle())
-        #else
-        self
-        #endif
+    /// A round control in the composer's lower row (HANDOFF.md §4.6): the symbol at 16 points in a 40-point circle of
+    /// `fill`, hit area 44 points tall, Apple's minimum target.
+    public func composerRound(fill: Racks.Tone = .surfaceRaised) -> some View {
+        font(.system(size: Racks.Chat.icon, weight: .semibold))
+            .foregroundStyle(fill == .accent ? Racks.Tone.textOnAccent.color : Racks.Tone.textPrimary.color)
+            .frame(width: Racks.Chat.composerButton, height: Racks.Chat.composerButton)
+            .background(fill.color, in: Circle())
+            .frame(height: Racks.Space.hitTarget)
+            .contentShape(Rectangle())
     }
 }
 
@@ -650,12 +653,12 @@ private struct DictateButton: View {
         let recording = mine && d.phase == .recording
         let busy = mine && (d.phase == .transcribing || { if case .downloading = d.phase { true } else { false } }())
         Button { d.toggle(for: owner) } label: {
-            Label(recording ? "Stop dictating" : "Dictate", systemImage: recording ? "stop.circle.fill" : "mic")
-                .labelStyle(.iconOnly)
-                .composerIcon()
+            Image(systemName: recording ? "stop.circle.fill" : "mic")
+                .composerRound()
         }
         .buttonStyle(.chat("composer", recording ? "Stop dictating" : "Dictate"))
-        .foregroundStyle(recording ? Color.red : Color.secondary)
+        .accessibilityLabel(recording ? "Stop dictating" : "Dictate")
+        .foregroundStyle(recording ? Racks.Tone.stopped.color : Racks.Tone.textPrimary.color)
         .opacity(busy ? 0.4 : 1)
         .disabled(busy)
         .accessibilityIdentifier("dictate")

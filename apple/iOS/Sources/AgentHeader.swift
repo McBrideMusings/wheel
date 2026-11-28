@@ -2,57 +2,111 @@ import SwiftUI
 import WheelKit
 import WheelUI
 
-/// The line above an agent's chat: logo, name, the folder it works in, and how full its context
-/// is. Tapping opens the card with the five values behind it: model and effort, account, folder,
-/// login folder, context and the weekly limit of the pane's login.
+/// The agent chat's header (HANDOFF.md §4.2): a round back button, a centred pill with the session's title over its
+/// space and harness (a tap opens the pane switcher), and a pill holding the context ring (a tap opens the usage card)
+/// and a ••• menu.
 struct AgentHeader: View {
     let model: PhoneModel
     let pane: String
     let agent: String
     let harness: String
     @ObservedObject var chat: AgentChat
-    @State private var open = false
+    /// Back to the spaces and sessions; nil where the chat is embedded in another pane, which draws the button disabled.
+    let back: (() -> Void)?
+    /// The switcher between the space's panes; nil where the chat is embedded in another pane.
+    let switcher: (() -> Void)?
+    /// Opens voice mode; nil where it is not offered.
+    let voice: (() -> Void)?
+    @State private var usageOpen = false
 
     private var info: PaneHeaderInfo? { model.logins[pane] }
     private var folder: String? { info?.folder }
     /// The login's weekly window; nil without a reading or without that window.
     private var weekly: UsageWindow? { info?.login?.account?.usage.reading?.window("weekly") }
 
+    /// The pill's second line: the space, then the harness.
+    private var subtitle: String {
+        [model.activeSpace?.name, harness].compactMap { $0 }.joined(separator: " · ")
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            Button {
-                open.toggle()
-                if open { model.requestHeader(pane, refresh: true) }
-            } label: {
-                HStack(spacing: 8) {
-                    AgentGlyph(agent: harness)
-                    StatusDot(status: model.paneStatus(pane), shown: model.statusDots)
-                    Text(AgentInfo.title(of: agent)).font(.subheadline.weight(.semibold))
-                    // The harness, when the pane's name is not already it. The folder is in the card:
-                    // it is usually the space's name, which the title above already shows.
-                    if harness.caseInsensitiveCompare(agent) != .orderedSame {
-                        Text("· \(harness)").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer(minLength: 8)
-                    if let context = chat.context {
-                        ContextRing(fraction: context.fraction, hot: context.percent > 80)
-                            .frame(width: 16, height: 16)
-                        Text(context.shortText).font(.caption.monospacedDigit())
-                            .foregroundStyle(context.percent > 80 ? Color.orange : .secondary)
-                    }
-                    Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(open ? 180 : 0))
+        HStack(spacing: Racks.Space.gapSmall) {
+            Button { back?() } label: {
+                Image(systemName: "chevron.left").font(.system(size: Racks.Chat.backIcon, weight: .semibold))
+                    .frame(width: Racks.Chat.headerControl, height: Racks.Chat.headerControl)
+                    .racksControl(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Back")
+            .accessibilityIdentifier("agent back")
+            .disabled(back == nil)
+            Button { switcher?() } label: {
+                VStack(spacing: 0) {
+                    Text(AgentInfo.title(of: agent)).racksFont(.headerTitle)
+                        .foregroundStyle(Racks.Tone.textPrimary.color)
+                    Text(subtitle).racksFont(.headerSubtitle)
+                        .foregroundStyle(Racks.Tone.textSecondary.color)
                 }
-                .padding(.horizontal, 16).padding(.vertical, 8)
-                .contentShape(Rectangle())
+                .lineLimit(1)
+                .padding(.horizontal, Racks.Space.gapLarge)
+                .frame(maxWidth: .infinity, minHeight: Racks.Chat.headerControl)
+                .racksControl(Capsule())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("agent-header")
-            .accessibilityLabel("\(AgentInfo.title(of: agent)), \(folder.map(Self.leaf) ?? "no folder")\(chat.context.map { ", context \($0.percent)%" } ?? "")")
-            if open { card }
-            Divider()
+            .accessibilityLabel("\(AgentInfo.title(of: agent)), \(subtitle)")
+            .accessibilityHint("Shows the space's panes")
+            .disabled(switcher == nil)
+            HStack(spacing: 0) {
+                Button {
+                    usageOpen = true
+                    model.requestHeader(pane, refresh: true)
+                } label: {
+                    ContextRing(fraction: chat.context?.fraction ?? 0, hot: (chat.context?.percent ?? 0) > 80)
+                        .frame(width: Racks.Chat.ring, height: Racks.Chat.ring)
+                        .overlay {
+                            Text(chat.context.map { "\($0.percent)" } ?? "–")
+                                .font(.system(size: Racks.Chat.ringLabel, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(Racks.Tone.textPrimary.color)
+                        }
+                        .frame(width: Racks.Chat.headerInner, height: Racks.Chat.headerInner)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Usage")
+                .accessibilityValue(chat.context.map { "context \($0.percent) percent used" } ?? "no figure yet")
+                .accessibilityIdentifier("context ring")
+                Menu {
+                    if let switcher { Button("Panes", systemImage: "rectangle.on.rectangle", action: switcher) }
+                    if let voice { Button("Voice mode", systemImage: "waveform", action: voice) }
+                    if let mode = chat.config.first(where: { $0.category == "mode" }), case let .select(current, choices) = mode.kind {
+                        Picker(mode.name, selection: Binding(get: { current }, set: { model.setConfig(chat, mode, to: $0) })) {
+                            ForEach(choices) { Text($0.name).tag($0.value) }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").font(.system(size: Racks.Chat.moreIcon, weight: .semibold))
+                        .foregroundStyle(Racks.Tone.textPrimary.color)
+                        .frame(width: Racks.Chat.headerInnerWidth, height: Racks.Chat.headerInner)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("More")
+                .accessibilityIdentifier("agent more")
+            }
+            .padding(.leading, Racks.Chat.headerPillLeading).padding(.trailing, Racks.Chat.headerPillTrailing)
+            .frame(height: Racks.Chat.headerControl)
+            .racksControl(Capsule())
         }
+        .padding(.horizontal, Racks.Chat.headerSide)
+        .padding(.vertical, Racks.Space.gap)
+        .overlay(alignment: .bottom) { Racks.Tone.lineSeparator.color.frame(height: Racks.Chat.hairline) }
         .task { model.requestHeader(pane) }
+        .sheet(isPresented: $usageOpen) {
+            card
+                .padding(.top, Racks.Space.cardPadding)
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+        }
     }
 
     private var card: some View {
@@ -115,34 +169,26 @@ struct AgentHeader: View {
     }
 }
 
-/// An agent's logo from the asset catalog in grey; a plain symbol for an agent with no logo.
-private struct AgentGlyph: View {
-    let agent: String
-
-    var body: some View {
-        Group {
-            if ["claude", "codex", "pi"].contains(agent) {
-                Image("AgentLogo-\(agent)").renderingMode(.template).resizable().scaledToFit()
-                    .foregroundStyle(.secondary)
-            } else {
-                Image(systemName: "cpu").foregroundStyle(.secondary)
-            }
-        }
-        .frame(width: 16, height: 16)
-    }
-}
-
-/// A ring filled to `fraction`, orange when `hot`.
+/// A ring filled to `fraction` in accent, orange when `hot`.
 struct ContextRing: View {
     let fraction: Double
     let hot: Bool
 
     var body: some View {
         ZStack {
-            Circle().stroke(Color.primary.opacity(0.12), lineWidth: 2.5)
+            Circle().stroke(Racks.Tone.lineDivider.color, lineWidth: Racks.Chat.ringLine)
             Circle().trim(from: 0, to: fraction)
-                .stroke(hot ? Color.orange : Color.primary.opacity(0.55), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .stroke(hot ? Racks.Tone.needsYou.color : Racks.Tone.accent.color, style: StrokeStyle(lineWidth: Racks.Chat.ringLine, lineCap: .round))
                 .rotationEffect(.degrees(-90))
         }
+    }
+}
+
+extension View {
+    /// A Racks control's fill and hairline edge (HANDOFF.md §4.2): `surface.control` inside `shape`.
+    func racksControl<S: InsettableShape>(_ shape: S) -> some View {
+        background(Racks.Tone.surfaceControl.color, in: shape)
+            .overlay { shape.strokeBorder(Racks.Tone.lineHairline.color, lineWidth: Racks.Chat.hairline) }
+            .foregroundStyle(Racks.Tone.textPrimary.color)
     }
 }
