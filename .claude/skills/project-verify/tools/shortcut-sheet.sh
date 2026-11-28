@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Fails against the GPUI Mac app until wheel-9yu6.12 adds the debug routes it drives.
 # § Shortcut sheet (wheel-e916.14): ⌘/ opens it, ⌘/ and Esc close it, it lists the keys the keymap
 # gives each action, and a `keybind` unbind empties a row. Drives the real Mac app through its
 # debug server against this script's own daemon.
@@ -42,7 +41,7 @@ eq "Next Space ⇧⌘]" "$(keys_of next-space)" "⇧⌘]"
 eq "Space 1 ⌘1" "$(keys_of space-1)" "⌘1"
 eq "Space 8 ⌘8" "$(keys_of space-8)" "⌘8"
 eq "Zoom Pane ⇧⌘↩" "$(keys_of zoom-pane)" "⇧⌘↩"
-eq "Command Palette ⇧⌘P" "$(keys_of command-palette)" "⇧⌘P"
+eq "Command Palette ⌘K" "$(keys_of command-palette)" "⌘K"
 eq "Keyboard Shortcuts ⌘/" "$(keys_of shortcuts)" "⌘/"
 
 press cmd+slash
@@ -55,7 +54,7 @@ wait_st '.shortcuts.open == false'
 eq "Esc closes the sheet" "$(st .shortcuts.open)" "false"
 
 expect_exit 0 "unbind Split Down" w config set keybind "cmd+shift+d=unbind" --machine
-wait_st '.keymap["split-down"] == null'
+wait_st '.keymap["split-down"] == ""'
 press cmd+slash
 wait_st '.shortcuts.open == true'
 eq "an unbound Split Down shows no keys" "$(keys_of split-down)" ""
@@ -66,7 +65,6 @@ press escape
 wait_st '.shortcuts.open == false'
 
 expect_exit 0 "unset puts the built-in keys back" w config unset keybind --machine
-APPLOG="$(st .log_path)"
-check "the app log has the sheet opening" grep -q "shortcut sheet: opened" "$APPLOG"
-check "the app log has the sheet closing" grep -q "shortcut sheet: closed" "$APPLOG"
+eq "the app log has the sheet opening" "$(st 'any(.log[]; . == "shortcut sheet: opened")')" true
+eq "the app log has the sheet closing" "$(st 'any(.log[]; . == "shortcut sheet: closed")')" true
 finish

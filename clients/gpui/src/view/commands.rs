@@ -379,11 +379,13 @@ impl Client {
     /// ⌘/: show the shortcut sheet over the window, or hide it.
     pub fn toggle_shortcuts(&mut self) {
         self.shortcuts_open = !self.shortcuts_open;
+        self.log(format!("shortcut sheet: {}", if self.shortcuts_open { "opened" } else { "closed" }));
         self.sync_overlay();
     }
     pub fn close_shortcuts(&mut self) {
         if self.shortcuts_open {
             self.shortcuts_open = false;
+            self.log("shortcut sheet: closed".into());
             self.sync_overlay();
         }
     }
