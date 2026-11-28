@@ -144,6 +144,12 @@ fn a_runtime_error_in_init_on_reload_leaves_the_previous_module_running() {
 }
 
 #[test]
+fn a_table_error_reaches_the_scripts_own_pcall_as_the_table() {
+    let mut pane = new("return { view = function() local ok, e = pcall(error, {code = 7}) return ui.Text(tostring(e.code)) end }");
+    assert_eq!(text(&pane.view(&null()).unwrap()).as_deref(), Some("7"));
+}
+
+#[test]
 fn a_module_without_view_is_refused() {
     assert_eq!(err(try_new("return { init = function() return {} end }")), Failure::Module("the module has no view function".into()));
 }

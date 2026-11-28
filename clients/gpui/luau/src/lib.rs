@@ -438,7 +438,12 @@ impl PaneRuntime {
         self.shared.steps.set(0);
         self.shared.hit_budget.set(false);
         self.shared.enforce(&self.lua, true);
-        let result = f.call::<Value>(args);
+        let out_of_memory = Cell::new(false);
+        let mut call_args = MultiValue::from_vec(vec![Value::Function(f.clone())]);
+        call_args.extend(args);
+        // SAFETY: the closure touches only the stack exec_raw hands it, holds nothing that needs
+        // dropping across lua_error, and leaves either the call's results or nothing raised.
+        let result = unsafe { self.lua.exec_raw::<Value>(call_args, |state| raw_call(state, &out_of_memory)) };
         self.shared.enforce(&self.lua, false);
         result.map_err(|e| {
             let text = message(&e);
@@ -447,7 +452,7 @@ impl PaneRuntime {
             // script's own error.
             if self.shared.hit_budget.get() {
                 Failure::StepBudget(text)
-            } else if is_memory(&e) {
+            } else if out_of_memory.get() || is_memory(&e) {
                 let _ = self.lua.gc_collect();
                 Failure::Memory(format!("the script ran past its memory limit of {} bytes", limits.memory))
             } else {
@@ -611,6 +616,32 @@ fn compile(lua: &Lua, source: &str, name: &str) -> mlua::Result<Function> {
     // Text only: mlua would otherwise run a source that starts with a bytecode version byte as
     // unverified Luau bytecode, which WheelLuau's `luau_compile` never does.
     lua.load(source).set_name(name).set_mode(mlua::chunk::ChunkMode::Text).set_environment(env).into_function()
+}
+
+/// The text a script's error reads as when its value is neither a string nor a number.
+const NON_STRING_ERROR: &str = "the script raised a non-string error";
+
+/// Calls the function at the bottom of the stack with the values above it, leaving its results.
+/// On failure it raises the error again, as WheelLuau reads it: a value that is not a string, a
+/// number or a userdata (mlua's wrapped Rust error) becomes [`NON_STRING_ERROR`], and a memory
+/// failure sets `out_of_memory`, since raising again would report it as a runtime error.
+unsafe fn raw_call(state: *mut mlua::ffi::lua_State, out_of_memory: &Cell<bool>) {
+    use mlua::ffi;
+    let status = unsafe { ffi::lua_pcall(state, ffi::lua_gettop(state) - 1, ffi::LUA_MULTRET, 0) };
+    if status == ffi::LUA_OK {
+        return;
+    }
+    if status == ffi::LUA_ERRMEM {
+        out_of_memory.set(true);
+    }
+    match unsafe { ffi::lua_type(state, -1) } {
+        ffi::LUA_TSTRING | ffi::LUA_TNUMBER | ffi::LUA_TUSERDATA => {}
+        _ => unsafe {
+            ffi::lua_pop(state, 1);
+            ffi::lua_pushlstring(state, NON_STRING_ERROR.as_ptr().cast(), NON_STRING_ERROR.len());
+        },
+    }
+    unsafe { ffi::lua_error(state) };
 }
 
 /// The text a failure carries: the script's own message, without the wrapping mlua adds.

@@ -1,4 +1,8 @@
 {
+  "boolean-error" : {
+    "kind" : "runtime",
+    "message" : "the script raised a non-string error"
+  },
   "memory" : {
     "kind" : "memory",
     "message" : "the script ran past its memory limit of 33554432 bytes"
@@ -6,6 +10,10 @@
   "missing-module" : {
     "kind" : "runtime",
     "message" : "demo\/main.luau:1: require(\"lib\/none\"): the package has no lib\/none.luau"
+  },
+  "number-error" : {
+    "kind" : "runtime",
+    "message" : "demo\/main.luau:1: 42"
   },
   "os-removed" : {
     "kind" : "runtime",
@@ -18,6 +26,14 @@
   "syntax" : {
     "kind" : "syntax",
     "message" : "demo\/main.luau:1: Expected identifier when parsing variable name, got 'end'"
+  },
+  "table-error" : {
+    "kind" : "runtime",
+    "message" : "the script raised a non-string error"
+  },
+  "tostring-error" : {
+    "kind" : "runtime",
+    "message" : "the script raised a non-string error"
   },
   "unknown-global" : {
     "kind" : "runtime",

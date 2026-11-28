@@ -10,5 +10,13 @@
   { "name": "os-removed", "chunk": "demo/main.luau",
     "source": "return { view = function() return ui.Text(os.time()) end }" },
   { "name": "syntax", "chunk": "demo/main.luau",
-    "source": "return { view = function( end }" }
+    "source": "return { view = function( end }" },
+  { "name": "table-error", "chunk": "demo/main.luau",
+    "source": "return { view = function() error({code = 1}) end }" },
+  { "name": "tostring-error", "chunk": "demo/main.luau",
+    "source": "return { view = function() error(setmetatable({}, {__tostring = function() return 'custom' end})) end }" },
+  { "name": "boolean-error", "chunk": "demo/main.luau",
+    "source": "return { view = function() error(true) end }" },
+  { "name": "number-error", "chunk": "demo/main.luau",
+    "source": "return { view = function() error(42) end }" }
 ]
