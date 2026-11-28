@@ -6736,7 +6736,8 @@ async fn stream_embeds_in_gpui(connection: &mut Connection, layouts: &mut usize,
 /// closes it; the table rows' ViewThatFits choose their wide child at the pane's width and
 /// their stacked one at 420 points. Case 8 (wheel-4d1o.9): the ColorPicker's well opens the
 /// colour panel, whose colour reaches the node as uppercase hex, and the ShareLink builds the share
-/// picker with its URL.
+/// picker with its URL. Case 9 (wheel-4d1o.9): the date-and-time DateTimeInput's day, clicked and
+/// stepped with Up, and its hour, clicked and typed, write the ISO value Swift writes.
 async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, window: ClientWindow, output: &std::path::Path, pane: &str, cx: &mut AsyncApp) -> Result<Value> {
     let preview = |window: ClientWindow, cx: &mut AsyncApp| plugin_preview(window, pane, cx);
     ensure!(window.update(cx, |c, _, _| c.preview_plugin(pane))?, "preview_plugin found no plugin pane {pane}");
@@ -6920,6 +6921,31 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     ensure!(shared["component"] == share.as_str() && shared["items"] == json!([{"url": "https://apple.com"}]),
         "a press on {share} should build the share picker with the URL https://apple.com: {shared}");
     scroll_to(window, 0., cx)?;
+    // Case 9 (wheel-4d1o.9): the "date and time" DateTimeInput (2026-11-06T14:30:00) edits as
+    // NSDatePicker does: a click on its day segment selects it and gives it the keyboard, Up
+    // steps the day to the 7th; a click on the hour segment and a typed 9 make it 9 PM, since
+    // an en_US NSDatePicker's typed hour keeps AM or PM.
+    let dates = preview(window, cx)?["dates"].clone();
+    let mut date = None;
+    for (id, d) in dates.as_object().into_iter().flatten() {
+        if d["value"] == "2026-11-06T14:30:00" && d["segments"].as_array().is_some_and(|s| s.len() == 6) && drawn_copy(window, &format!("{id}#day"), cx)? {
+            date = Some(id.clone());
+            break;
+        }
+    }
+    let date = date.ok_or_else(|| anyhow::anyhow!("GPUI drew no date-and-time DateTimeInput valued 2026-11-06T14:30:00: {dates}"))?;
+    let date_now = |cx: &mut AsyncApp| -> Result<Value> { Ok(preview(window, cx)?["dates"][&date].clone()) };
+    press_shown(&format!("{date}#day"), cx)?;
+    let selected = date_now(cx)?;
+    ensure!(selected["segment"] == "day" && selected["keyboard"] == true, "a click on {date}'s day should select it and give it the keyboard: {selected}");
+    press(window, &[chord("up")], cx)?;
+    let stepped = date_now(cx)?;
+    ensure!(stepped["value"] == "2026-11-07T14:30:00", "Up on {date}'s day should write 2026-11-07T14:30:00: {stepped}");
+    press_shown(&format!("{date}#hour"), cx)?;
+    press(window, &[chord("9")], cx)?;
+    let typed = date_now(cx)?;
+    ensure!(typed["segment"] == "hour" && typed["value"] == "2026-11-07T21:30:00", "9 typed into {date}'s hour of 2:30 PM should write 2026-11-07T21:30:00: {typed}");
+    scroll_to(window, 0., cx)?;
     // Case 4: `wheel pane reload` runs the script from the top.
     let restarts = preview(window, cx)?["restarts"].as_u64().unwrap_or(0);
     let (ok, _, err) = run_pumped(&["pane", "reload", pane], connection, layouts, window, cx).await?;
@@ -6940,7 +6966,8 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     Ok(json!({"components": ours.len(), "pages": pages, "classes": classes, "field": field, "pressed": pressed, "restarts": reloaded["restarts"],
         "sorted": {"table": viewed, "by_title": sorted, "page_sorted": paged}, "modal": {"id": modal, "trigger": trigger, "sheet": sheet_png},
         "fits": {"rows": fit_rows.len(), "pane_width": body.2, "at_420": fits_png},
-        "color_picker": {"id": color, "opened": opened, "picked": picked}, "share_link": {"id": share, "picker": shared}}))
+        "color_picker": {"id": color, "opened": opened, "picked": picked}, "share_link": {"id": share, "picker": shared},
+        "date_time_input": {"id": date, "stepped": stepped, "typed": typed}}))
 }
 
 /// The fixture's `dialogs` pane drawn by GPUI (wheel-4d1o.3), whose script owns what SwiftUI

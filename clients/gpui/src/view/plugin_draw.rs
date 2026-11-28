@@ -162,6 +162,7 @@ impl Client {
     pub(super) fn plugin_element(&mut self, pane: &str, w: f32, h: f32, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         self.flush_plugin_copies(cx);
         self.sync_plugin_fields(pane, window, cx);
+        self.commit_idle_dates(pane, cx);
         let w = self.plugins.get(pane)?.width.unwrap_or(w);
         self.sync_plugin_embeds(pane, w, cx);
         let host = self.plugins.get(pane)?;

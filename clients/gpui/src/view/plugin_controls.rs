@@ -1,6 +1,6 @@
 //! The rest of WheelUI's components drawn by GPUI (wheel-4d1o.3): Table, Form, Section,
 //! LabeledContent, Grid, ZStack, the presented Modal, Alert and ConfirmationDialog, Popover, the
-//! value controls (ChoicePicker, CheckBox, Stepper, Slider, ColorPicker, which opens the colour panel, DateTimeInput), Tabs,
+//! value controls (ChoicePicker, CheckBox, Stepper, Slider, ColorPicker, which opens the colour panel), Tabs,
 //! Menu, Toolbar, the navigation and split views, ViewThatFits, Gauge, Chart, ShareLink (the share picker),
 //! PasteButton and the Unsupported placeholder, with the defaults `SystemControls.swift`,
 //! `Basics.swift` and `Table.swift` give them. Canvas and the embeds, VideoStream among them, draw elsewhere.
@@ -12,7 +12,7 @@ use serde_json::{Value as Json, json};
 use wheel_luau::tree::{ViewNode, text as json_text};
 
 const ROW_H: f32 = 24.;
-const CONTROL_BG: u32 = 0xffffff2e;
+pub(super) const CONTROL_BG: u32 = 0xffffff2e;
 const SELECTED: u32 = 0x0058d0;
 
 /// Which of a ViewThatFits' children, measured at their ideal sizes, fits the space offered:
@@ -124,26 +124,6 @@ fn hex(s: &str) -> Option<u32> {
     (h.len() == 6).then(|| u32::from_str_radix(h, 16).ok()).flatten().map(|c| (c << 8) | 0xff)
 }
 
-/// A DateTimeInput's value as the Mac's numeric date picker shows it: `11/6/2026`, `2:30 PM`.
-pub(super) fn date_text(value: &str, date: bool, time: bool) -> String {
-    let (d, t) = match value.split_once('T') { Some((d, t)) => (d, t), None if value.contains(':') => ("", value), None => (value, "") };
-    let mut out = vec![];
-    if date {
-        let p: Vec<&str> = d.split('-').collect();
-        if let [y, m, day] = p[..] {
-            out.push(format!("{}/{}/{y}", m.trim_start_matches('0'), day.trim_start_matches('0')));
-        }
-    }
-    if time {
-        let p: Vec<u32> = t.split(':').filter_map(|s| s.parse().ok()).collect();
-        if let [h, m, ..] = p[..] {
-            let (h12, ampm) = match h { 0 => (12, "AM"), 1..=11 => (h, "AM"), 12 => (12, "PM"), _ => (h - 12, "PM") };
-            out.push(format!("{h12}:{m:02} {ampm}"));
-        }
-    }
-    out.join(", ")
-}
-
 impl Draw<'_> {
     fn part(&self, n: &ViewNode, i: usize) -> Option<&ViewNode> {
         n.parts().get(i).and_then(|id| self.tree.node(id))
@@ -243,14 +223,7 @@ impl Draw<'_> {
                 }
                 div().flex().flex_row().items_center().gap(px(8.)).child(Self::label(n.string("title").unwrap_or("").to_owned())).child(well).into_any_element()
             }
-            "DateTimeInput" => {
-                let value = n.value().map(json_text).unwrap_or_default();
-                let shown = date_text(&value, n.bool("enableDate").unwrap_or(true), n.bool("enableTime").unwrap_or(false));
-                // hack: shows the value only; editing it is wheel-4d1o.9.
-                div().flex().flex_row().items_center().gap(px(8.)).child(Self::label(n.string("label").unwrap_or("").to_owned()))
-                    .child(div().px(px(6.)).py(px(2.)).rounded(px(5.)).bg(rgba(CONTROL_BG)).whitespace_nowrap().child(shown))
-                    .into_any_element()
-            }
+            "DateTimeInput" => self.date_input(n, inner, cx),
             "Tabs" => self.tabs(n, inner, outer, cx),
             "Menu" => self.menu_button(n, inner, cx),
             "Toolbar" => {
@@ -1051,13 +1024,6 @@ mod tests {
         assert_eq!(natural_cmp("Beta", "alpha"), Greater);
         assert_eq!(natural_cmp("a007", "a7"), Equal);
         assert_eq!(natural_cmp("a", "ab"), Less);
-    }
-
-    #[test]
-    fn dates_read_as_the_mac_shows_them() {
-        assert_eq!(date_text("2026-11-06", true, false), "11/6/2026");
-        assert_eq!(date_text("2026-11-06T14:30:00", false, true), "2:30 PM");
-        assert_eq!(date_text("2026-11-06T00:05:00", true, true), "11/6/2026, 12:05 AM");
     }
 
     #[test]

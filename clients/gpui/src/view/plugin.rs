@@ -33,6 +33,8 @@ pub struct PluginHost {
     pub(super) open: HashSet<String>,
     pub(super) tabs: HashMap<String, usize>,
     pub(super) sorts: HashMap<String, (String, bool)>,
+    /// Each DateTimeInput's selected segment and the digits typed into it.
+    pub(super) dates: HashMap<String, super::plugin_date::DateEdit>,
     /// The row each Table's last plain or ⌘ click selected, where a shift-click's range starts.
     pub(super) anchors: HashMap<String, String>,
     pub(super) fits: Rc<RefCell<HashMap<String, Fit>>>,
@@ -46,8 +48,8 @@ pub struct PluginHost {
     pub(super) viewport: std::cell::Cell<f32>,
     /// Each Canvas's camera, pointer, replayed commands and reported size, by node id.
     pub(super) canvases: RefCell<HashMap<String, Rc<RefCell<super::plugin_canvas::CanvasView>>>>,
-    /// Each Terminal, AgentChat, WebView and Map embed's state, by node id, and the embed holding the keyboard
-    /// while the pane has it.
+    /// Each Terminal, AgentChat, WebView and Map embed's state, by node id, and the embed or
+    /// DateTimeInput holding the keyboard while the pane has it.
     pub(super) embeds: HashMap<String, super::plugin_embeds::Embed>,
     pub(super) focused_embed: Option<String>,
     /// The embeds' bodies built for this frame's draw (`sync_plugin_embeds`), which every build of the node draws.
@@ -219,13 +221,14 @@ impl PluginHost {
         self.open.retain(|id| tree.node(id).is_some());
         self.tabs.retain(|id, _| tree.node(id).is_some());
         self.sorts.retain(|id, _| tree.node(id).is_some());
+        self.dates.retain(|id, _| tree.node(id).is_some_and(|n| n.component == "DateTimeInput"));
         self.anchors.retain(|id, _| tree.node(id).is_some());
         self.hovered.retain(|id| tree.node(id).is_some());
         self.fits.borrow_mut().retain(|id, _| tree.node(id).is_some());
         self.tables.borrow_mut().retain(|id, _| tree.node(id).is_some());
         self.canvases.borrow_mut().retain(|id, _| tree.node(id).is_some_and(|n| n.component == "Canvas"));
         self.embeds.retain(|id, e| tree.node(id).is_some_and(|n| n.component == e.component));
-        if self.focused_embed.as_ref().is_some_and(|id| !self.embeds.contains_key(id)) {
+        if self.focused_embed.as_ref().is_some_and(|id| !self.embeds.contains_key(id) && !tree.node(id).is_some_and(|n| n.component == "DateTimeInput")) {
             self.focused_embed = None;
         }
     }
@@ -764,6 +767,13 @@ impl Client {
             "fields": host.fields.iter().map(|(id, (_, _, text))| (id.clone(), Json::String(text.clone()))).collect::<serde_json::Map<_, _>>(),
             "open": host.open.iter().collect::<Vec<_>>(),
             "fits": host.fits.borrow().iter().map(|(id, f)| (id.clone(), serde_json::json!({"choice": f.choice, "width": f.width, "height": f.height}))).collect::<serde_json::Map<_, _>>(),
+            "dates": p.tree.all().filter(|n| n.component == "DateTimeInput").map(|n| {
+                let edit = host.dates.get(&n.id);
+                let segs = super::plugin_date::segs(n.bool("enableDate").unwrap_or(true), n.bool("enableTime").unwrap_or(false));
+                (n.id.clone(), serde_json::json!({"value": n.value(), "segments": segs.iter().map(|s| s.tag()).collect::<Vec<_>>(),
+                    "segment": edit.map(|e| segs[e.segment.min(segs.len() - 1)].tag()), "typed": edit.map(|e| e.typed.clone()),
+                    "keyboard": host.focused_embed.as_deref() == Some(n.id.as_str())}))
+            }).collect::<serde_json::Map<_, _>>(),
             "sorts": host.sorts.iter().map(|(id, (k, asc))| (id.clone(), serde_json::json!({"key": k, "asc": asc}))).collect::<serde_json::Map<_, _>>(),
             "tables": p.tree.all().filter(|n| n.component == "Table").map(|n| {
                 let sort = if n.action("sortAction").is_empty() { host.sorts.get(&n.id) } else { None };
