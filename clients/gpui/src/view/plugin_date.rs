@@ -257,12 +257,25 @@ pub(super) fn typed_value(seg: Seg, m: &Moment, typed: &str) -> Option<Moment> {
     typed.parse::<u32>().ok().filter(|v| (min..=max).contains(v)).map(|v| m.with(seg, v))
 }
 
-/// A DateTimeInput's own state, as NSDatePicker keeps it: the segment selected and the digits typed
-/// into it since it was.
+/// A DateTimeInput's own state, as NSDatePicker keeps it: the segment selected, the digits typed
+/// into it since it was, and when the last was typed.
 #[derive(Default, Clone)]
 pub(super) struct DateEdit {
     pub segment: usize,
     pub typed: String,
+    pub typed_at: Option<std::time::Instant>,
+}
+
+/// A digit typed this long after the last starts a new entry: NSDatePicker kept `9` `1` `0` as 9
+/// with 0.5 s between keys and read them as 1 with 1.2 s between.
+const TYPING_PAUSE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The digits a new digit extends: none once the last was typed `TYPING_PAUSE` or more before `now`.
+pub(super) fn typed_before(edit: &DateEdit, now: std::time::Instant) -> &str {
+    match edit.typed_at {
+        Some(at) if now.duration_since(at) < TYPING_PAUSE => &edit.typed,
+        _ => "",
+    }
 }
 
 impl Draw<'_> {
@@ -341,7 +354,7 @@ impl Client {
     pub fn plugin_date_select(&mut self, pane: &str, id: &str, segment: usize, cx: &mut App) {
         self.date_commit(pane, id, cx);
         if let Some(h) = self.plugins.get_mut(pane) {
-            h.dates.insert(id.to_owned(), DateEdit { segment, typed: String::new() });
+            h.dates.insert(id.to_owned(), DateEdit { segment, ..DateEdit::default() });
         }
         self.focus_pane(&embed_key(pane, id));
     }
@@ -394,10 +407,20 @@ impl Client {
                 true
             }
             key if key.len() == 1 && key.as_bytes()[0].is_ascii_digit() => {
-                if let Some(typed) = typed_digit(seg, &m, &edit.typed, key.chars().next().unwrap()) {
+                let now = std::time::Instant::now();
+                let before = typed_before(&edit, now).to_owned();
+                let m = if before.is_empty() && !edit.typed.is_empty() {
+                    // After a pause the waiting digits are written and the new one starts afresh.
+                    self.date_commit(pane, id, cx);
+                    self.date_of(pane, id).map_or(m, |d| d.0)
+                } else {
+                    m
+                };
+                if let Some(typed) = typed_digit(seg, &m, &before, key.chars().next().unwrap()) {
                     let done = typed_complete(seg, &m, &typed);
                     if let Some(e) = self.plugins.get_mut(pane).and_then(|h| h.dates.get_mut(id)) {
                         e.typed = typed.clone();
+                        e.typed_at = Some(now);
                     }
                     if done && let Some(m) = typed_value(seg, &m, &typed) {
                         self.date_write(pane, id, m, cx);
@@ -465,5 +488,17 @@ mod tests {
         let t = at("2026-11-06T00:05:00");
         let shown: Vec<String> = segs(true, true).iter().map(|&s| t.text(s)).collect();
         assert_eq!(shown, ["11", "6", "2026", "12", "05", "AM"]);
+    }
+
+    #[test]
+    fn a_digit_after_a_pause_starts_a_new_entry() {
+        let t0 = std::time::Instant::now();
+        let edit = DateEdit { segment: 3, typed: "9".into(), typed_at: Some(t0) };
+        assert_eq!(typed_before(&edit, t0 + std::time::Duration::from_millis(500)), "9");
+        assert_eq!(typed_before(&edit, t0 + TYPING_PAUSE), "");
+        // 9 then 1 within the pause cannot extend an hour; after it, 1 is the hour.
+        let m = at("2026-11-07T21:30:00");
+        assert_eq!(typed_digit(Seg::Hour, &m, "9", '1'), None);
+        assert_eq!(typed_digit(Seg::Hour, &m, "", '1').as_deref(), Some("1"));
     }
 }

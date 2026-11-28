@@ -118,10 +118,9 @@ fn tone(cell: &serde_json::Map<String, Json>, dim: bool) -> u32 {
     pane_color(name).unwrap_or(0xffffffd9)
 }
 
-/// `#RRGGBB` as RGBA, or None.
+/// `#RRGGBB` or `RRGGBB` as RGBA, read as the colour panel reads it, or None.
 fn hex(s: &str) -> Option<u32> {
-    let h = s.strip_prefix('#')?;
-    (h.len() == 6).then(|| u32::from_str_radix(h, 16).ok()).flatten().map(|c| (c << 8) | 0xff)
+    crate::appkit::panels::hex_rgb(s).map(|[r, g, b]| u32::from_be_bytes([r, g, b, 0xff]))
 }
 
 impl Draw<'_> {
@@ -1099,7 +1098,7 @@ mod tests {
     #[test]
     fn colours_read_from_hex() {
         assert_eq!(hex("#FF8800"), Some(0xff8800ff));
-        assert_eq!(hex("FF8800"), None);
+        assert_eq!(hex("ff8800"), Some(0xff8800ff));
         assert_eq!(hex("#F80"), None);
     }
 
