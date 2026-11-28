@@ -4252,6 +4252,8 @@ async fn agents_surface(run: Run, agent_pane: String, agent_name: String, cli_pa
     draw(window, None, cx)?;
     let waiting = card_of(&state(cx)?, &agent_pane);
     ensure!(waiting["status"] == "needs_you" && waiting["colour"] == "#ff9f0a", "a waiting card should read needs you in orange: {waiting}");
+    let eye_waiting = window.update(cx, |c, _, _| c.title_json())?["row"].as_array().and_then(|r| r.iter().find(|c| c["id"] == "eye").cloned()).unwrap_or(Value::Null);
+    ensure!(eye_waiting["dot"] == true, "the eye shows no dot while an agent of the shown session waits: {eye_waiting}");
     draw(window, Some(output.join("client-agents-permission.png")), cx)?;
     let allow_id = perm["buttons"].as_array().and_then(|b| b.iter().find(|b| b["prominent"] == true)).and_then(|b| b["id"].as_str()).unwrap_or_default().to_owned();
     let allow = window.update(cx, |c, _, _| c.control_bounds(&agent_name, &format!("perm:{allow_id}")))?.ok_or_else(|| anyhow::anyhow!("the card drew no Allow button: {perm}"))?;
@@ -4267,6 +4269,51 @@ async fn agents_surface(run: Run, agent_pane: String, agent_name: String, cli_pa
         }
     }
     ensure!(allowed, "the click on Allow did not answer the request: {}", replies(cx)?);
+
+    // An agent in a session no window shows (wheel-o8hq.7) is no card, and its waiting lights no
+    // dot on the eye: the surface and the eye read only the session this window shows.
+    let away_dir = std::env::temp_dir().join(format!("wheel-gpui-agents-away-{}", std::process::id()));
+    std::fs::create_dir_all(&away_dir)?;
+    let (ok, out, err) = run_pumped(&["session", "new", "Away"], &mut connection, &mut layouts, window, cx).await?;
+    ensure!(ok, "wheel session new failed: {err}");
+    let away_session = out.trim().to_owned();
+    let (ok, out, err) = run_pumped(&["space", "new", &away_dir.to_string_lossy(), "--name", "away", "--session", &away_session, "--background"], &mut connection, &mut layouts, window, cx).await?;
+    ensure!(ok, "wheel space new in {away_session} failed: {err}");
+    let away_space = out.trim().to_owned();
+    let (ok, out, err) = run_pumped(&["space", "ls", "--json"], &mut connection, &mut layouts, window, cx).await?;
+    ensure!(ok, "wheel space ls failed: {err}");
+    let listed_spaces: Value = serde_json::from_str(&out)?;
+    let away_pane = listed_spaces.as_array().and_then(|s| s.iter().find(|s| s["id"] == away_space.as_str())).and_then(|s| s["panes"][0].as_str()).map(str::to_owned)
+        .ok_or_else(|| anyhow::anyhow!("the away space {away_space} has no pane: {out}"))?;
+    let (ok, _, err) = run_pumped(&["pane", "start", &away_pane, "agent", "--agent", "claude"], &mut connection, &mut layouts, window, cx).await?;
+    ensure!(ok, "wheel pane start {away_pane} agent failed: {err}");
+    let cli = std::env::var("WHEEL_CLIENT_CLI")?;
+    let mut asking = std::process::Command::new(&cli).args(["--url", &default_url(), "--token-file", &default_token_file().to_string_lossy(), "agent", "send", &away_pane, "permission described", "--timeout", "60"])
+        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn()?;
+    let away_waits = |c: &Client| c.layout_lists().1.iter().find(|s| s.id == away_space).is_some_and(|s| s.all().any(|l| l.id == away_pane && l.kind == "agent" && matches!(l.status, Some(wheel_proto::PaneStatus::NeedsYou { .. }))));
+    let mut away_waiting = false;
+    for _ in 0..300 {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        if window.update(cx, |c, _, _| away_waits(c))? {
+            away_waiting = true;
+            break;
+        }
+    }
+    let _ = asking.kill();
+    let _ = asking.wait();
+    ensure!(away_waiting, "the agent in {away_space} never read needs you in this window's spaces");
+    draw(window, None, cx)?;
+    let away_state = state(cx)?;
+    let eye = window.update(cx, |c, _, _| c.title_json())?["row"].as_array().and_then(|r| r.iter().find(|c| c["id"] == "eye").cloned()).unwrap_or(Value::Null);
+    let shown_session = window.update(cx, |c, _, _| c.session_id().map(str::to_owned))?;
+    ensure!(shown_session.as_deref() != Some(away_session.as_str()), "the window shows the away session {away_session}");
+    ensure!(card_of(&away_state, &away_pane).is_null() && !window.update(cx, |c, _, _| c.session_agents().iter().any(|(l, _, _)| l.id == away_pane))?, "the agent of another session is a card: {away_state}");
+    ensure!(eye["dot"] == false, "the eye lights for an agent of another session: {eye}");
+    draw(window, Some(output.join("client-agents-away-session.png")), cx)?;
+    let (ok, _, err) = run_pumped(&["session", "close", &away_session], &mut connection, &mut layouts, window, cx).await?;
+    ensure!(ok, "wheel session close {away_session} failed: {err}");
+    let _ = std::fs::remove_dir_all(&away_dir);
+    let away = json!({"session": away_session, "space": away_space, "pane": away_pane, "card": card_of(&away_state, &away_pane), "eye_dot": eye["dot"]});
 
     // Closing a card hides it; its agent keeps running.
     draw(window, None, cx)?;
@@ -4332,7 +4379,7 @@ async fn agents_surface(run: Run, agent_pane: String, agent_name: String, cli_pa
     pump(&mut connection, 500, &mut layouts, window, cx).await?;
     pick_mode(window, "spaces", cx).await?;
     let report = json!({"cards": drawn, "default_ranks": ranks, "moved": [moved.x, moved.y], "resized": [resized.w, resized.h], "relaunched": [relaunched.x, relaunched.y, relaunched.w, relaunched.h],
-        "pan": [pan_before, pan_after], "dot_colours": colours, "allow": allow_id, "closed_still_listed": listed.contains(&agent_name), "started": new_pane, "control": control, "readout": readout, "controls_drawn": controls_seen.iter().map(|(state, c)| json!({"state": state, "control": c.0.map(|b| [b.0, b.1, b.2, b.3]), "readout": c.1.map(|b| [b.0, b.1, b.2, b.3])})).collect::<Vec<_>>(), "log": log});
+        "pan": [pan_before, pan_after], "dot_colours": colours, "allow": allow_id, "away_session": away, "closed_still_listed": listed.contains(&agent_name), "started": new_pane, "control": control, "readout": readout, "controls_drawn": controls_seen.iter().map(|(state, c)| json!({"state": state, "control": c.0.map(|b| [b.0, b.1, b.2, b.3]), "readout": c.1.map(|b| [b.0, b.1, b.2, b.3])})).collect::<Vec<_>>(), "log": log});
     // Written now, so the step's proof survives a later step's failure.
     std::fs::write(output.join("agents-report.json"), serde_json::to_vec_pretty(&report)?)?;
     Ok((Run { connection, layouts, window, native, markers, output }, report))
