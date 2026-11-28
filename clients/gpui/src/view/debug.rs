@@ -826,6 +826,7 @@ impl Client {
                     entry["perm_card"] = self.perm_card_json(&leaf.id);
                     entry["footer"] = self.running_json(agent);
                     entry["composer"] = self.composer_json(agent, leaf.harness.as_deref().unwrap_or(""));
+                    entry["zones"] = self.zones_json(agent);
                     entry["conversation_error"] = json!(self.conversations.errors.get(agent));
                 }
                 panes.insert(leaf.id.clone(), entry);
@@ -940,6 +941,19 @@ impl Client {
             "downloading": m.downloading.map(|(d, f)| json!({"model": d.folder, "fraction": f})),
             "models": crate::speech_models::ALL.iter().map(|x| json!({"folder": x.folder, "name": x.name, "size": x.size(), "source": x.source, "dir": x.dir(&root), "on_disk": x.on_disk(&root)})).collect::<Vec<_>>()});
         out
+    }
+
+    /// What `agent`'s `[chat.footer]` and `[chat.header]` commands drew (ADR-0035): each zone's
+    /// lines as plain text and the rect it took, with the composer's rect, so a check sees the
+    /// composer stay put whatever the footer printed. A zone showing its built-in content is null.
+    fn zones_json(&self, agent: &str) -> Value {
+        let rect = |id: &str| self.control_bounds(agent, id).map(|(x, y, w, h)| json!({ "x": x, "y": y, "w": w, "h": h }));
+        let zone = |header: bool, id: &str| self.zone_lines(agent, header).map(|lines| json!({
+            "lines": lines.iter().map(|runs| runs.iter().map(|r| r.text.as_str()).collect::<String>()).collect::<Vec<_>>(),
+            "coloured": lines.iter().flatten().filter(|r| r.fg.is_some()).count(),
+            "rect": rect(id),
+        }));
+        json!({ "footer": zone(false, "footer:zone"), "header": zone(true, "header:zone"), "composer": rect("composer") })
     }
 }
 
