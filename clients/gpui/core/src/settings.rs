@@ -220,6 +220,16 @@ fn toml_literal(value: &str, kind: SettingKind) -> String {
     }
 }
 
+/// A URL with any `user:password@` it carries left out, for a log line or a check to show.
+pub fn without_credentials(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else { return url.to_owned() };
+    let host_end = rest.find('/').unwrap_or(rest.len());
+    match rest[..host_end].rfind('@') {
+        Some(at) => format!("{scheme}://{}", &rest[at + 1..]),
+        None => url.to_owned(),
+    }
+}
+
 /// A path under the home directory as `~/…`.
 pub fn tilde(path: &str) -> String {
     let home = std::env::var("HOME").unwrap_or_default();
@@ -899,6 +909,13 @@ impl Model {
 mod tests {
     use super::*;
     use wheel_proto::SettingOrigin;
+
+    #[test]
+    fn a_push_url_loses_its_credentials_only() {
+        assert_eq!(without_credentials("https://u:p@w@logs.example/loki/api/v1/push?a=b@c"), "https://logs.example/loki/api/v1/push?a=b@c");
+        assert_eq!(without_credentials("http://127.0.0.1:9/push"), "http://127.0.0.1:9/push");
+        assert_eq!(without_credentials("no scheme@host"), "no scheme@host");
+    }
 
     fn setting(key: &str, kind: SettingKind, default: &str, machine: Option<&str>, project: Option<&str>) -> SettingInfo {
         SettingInfo {

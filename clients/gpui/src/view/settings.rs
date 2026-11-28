@@ -13,6 +13,8 @@ pub struct SettingsReqs {
     pub changes: HashMap<u64, Field>,
     pub homes: HashMap<u64, (Field, String)>,
     pub status: Option<u64>,
+    /// The 5 s re-ask of `status` while the window is open, whose reply carries only log shipping news.
+    pub status_poll: Option<u64>,
     pub files: HashMap<u64, Layer>,
     pub guidance: Option<u64>,
     /// `guidance_path` requests, each with whether the file is launched when the path arrives.
@@ -155,31 +157,32 @@ impl Client {
         self.send(&ClientMsg::DeviceRevoke { req: Some(req), id: id.to_owned() });
     }
 
-    fn ask_builtins(&mut self) {
-        self.send_builtin("", |req| ClientMsg::BuiltinLs { req: Some(req) });
+    pub(super) fn ask_builtins(&mut self) {
+        self.send_builtin("ls", "", |req| ClientMsg::BuiltinLs { req: Some(req) });
     }
 
     pub fn install_builtin(&mut self, name: &str) {
         let n = name.to_owned();
-        self.send_builtin(name, move |req| ClientMsg::BuiltinInstall { req: Some(req), name: n });
+        self.send_builtin("install", name, move |req| ClientMsg::BuiltinInstall { req: Some(req), name: n });
     }
 
     pub fn update_builtin(&mut self, name: &str, on_edited: OnEdited) {
         self.settings.builtins.edited = None;
         let n = name.to_owned();
-        self.send_builtin(name, move |req| ClientMsg::BuiltinUpdate { req: Some(req), name: n, on_edited });
+        self.send_builtin("update", name, move |req| ClientMsg::BuiltinUpdate { req: Some(req), name: n, on_edited });
     }
 
     pub fn remove_builtin(&mut self, name: &str) {
         let n = name.to_owned();
-        self.send_builtin(name, move |req| ClientMsg::BuiltinRemove { req: Some(req), name: n });
+        self.send_builtin("remove", name, move |req| ClientMsg::BuiltinRemove { req: Some(req), name: n });
     }
 
-    fn send_builtin(&mut self, name: &str, make: impl FnOnce(u64) -> ClientMsg) {
+    fn send_builtin(&mut self, verb: &str, name: &str, make: impl FnOnce(u64) -> ClientMsg) {
         if self.link != Link::Up {
             self.settings.builtins.problem = Some("Not connected to wheeld.".into());
             return;
         }
+        self.log(format!("built-in {verb}{}{name}", if name.is_empty() { "" } else { " " }));
         let req = self.settings_req();
         self.settings_reqs.builtins.insert(req, name.to_owned());
         self.settings.builtins.problem = None;
@@ -336,6 +339,7 @@ impl Client {
     /// Each render: a finished `wheel install` run is read into the model, and a running one
     /// keeps the window redrawing until it ends.
     pub fn poll_settings(&mut self, cx: &mut Context<Self>) {
+        self.poll_log_shipping(cx);
         let done = self.command_line_result.lock().unwrap().take();
         if let Some((code, text)) = done {
             let login = self.settings.login_path.clone();
@@ -407,7 +411,8 @@ impl Client {
                     self.settings.list_failed(message);
                 } else if let Some(field) = self.settings_reqs.changes.remove(req) {
                     self.settings.refused(&field, message);
-                } else if self.settings_reqs.builtins.remove(req).is_some() {
+                } else if let Some(name) = self.settings_reqs.builtins.remove(req) {
+                    self.log(format!("built-in {} refused: {message}", if name.is_empty() { "ls" } else { &name }));
                     self.settings.builtins.problem = Some(message.clone());
                     self.settings.builtins.loaded = true;
                 } else if Some(*req) == self.settings_reqs.guidance {
@@ -461,6 +466,7 @@ impl Client {
                 if self.settings_reqs.builtins.remove(req).is_none() {
                     return false;
                 }
+                self.log(format!("built-in {name}: update stopped on edited files {}", edited.iter().map(|f| f.path.as_str()).collect::<Vec<_>>().join(", ")));
                 self.settings.builtins.edited = Some((name.clone(), edited.clone()));
                 true
             }
@@ -518,7 +524,7 @@ impl Client {
             if req.is_some() && *req == self.settings_reqs.status {
                 self.settings_reqs.status = None;
             }
-            self.settings.log_shipping = Some((**logs).clone());
+            self.show_log_shipping(logs);
             self.settings.host = Some((**host).clone());
             self.settings.shell_problem = shell_integration.clone();
             self.settings.usage = (**usage_board).clone();
@@ -529,6 +535,102 @@ impl Client {
                 }
             }
         }
+    }
+
+    /// The log shipping state as wheeld reported it; a change of state, error or URL is logged,
+    /// with any credentials in the URL left out.
+    fn show_log_shipping(&mut self, logs: &wheel_proto::LogShipping) {
+        let was = self.settings.log_shipping.replace(logs.clone());
+        if was.is_some_and(|w| w.state == logs.state && w.error == logs.error && w.url == logs.url) {
+            return;
+        }
+        let url = if logs.url.is_empty() { "no URL".to_owned() } else { model::without_credentials(&logs.url) };
+        let error = logs.error.as_ref().map(|e| format!(", error: {e}")).unwrap_or_default();
+        self.log(format!("log shipping: {} to {url}, {} bytes waiting{error}", logs.state, logs.waiting_bytes));
+    }
+
+    /// A `status` reply to the window's 5 s re-ask: only its log shipping is news. False when it is not one.
+    pub fn on_settings_poll(&mut self, message: &ServerMsg) -> bool {
+        let ServerMsg::Status { req: Some(req), logs, .. } = message else { return false };
+        if self.settings_reqs.status_poll != Some(*req) {
+            return false;
+        }
+        self.settings_reqs.status_poll = None;
+        self.show_log_shipping(logs);
+        true
+    }
+
+    /// While the window is open wheeld is asked for its status every 5 s, since it reports the log
+    /// shipping state only there; the loop ends when the window closes.
+    fn poll_log_shipping(&mut self, cx: &mut Context<Self>) {
+        if self.settings_status_poll {
+            return;
+        }
+        self.settings_status_poll = true;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(5)).await;
+            let open = this.update(cx, |client, cx| {
+                if !client.settings_open {
+                    client.settings_status_poll = false;
+                    return false;
+                }
+                if client.link == Link::Up && client.settings_reqs.status_poll.is_none() {
+                    let req = client.settings_req();
+                    client.settings_reqs.status_poll = Some(req);
+                    client.send(&ClientMsg::Status { req: Some(req) });
+                }
+                cx.notify();
+                true
+            });
+            if !matches!(open, Ok(true)) {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    /// `/state`'s `settings`: every key the listing holds as the shown tab's layer sees it, the
+    /// log shipping row (null while wheeld is out of reach) and where the window is.
+    pub(super) fn settings_json(&self) -> serde_json::Value {
+        let s = &self.settings;
+        let layer = if s.tab == Tab::Project { Layer::Project } else { Layer::Global };
+        let topic = s.tab.topic().or((s.tab == Tab::Project).then_some(s.project_topic));
+        // A push URL's user:password never reaches /state, which checks print and save.
+        let clean = |v: &str| model::without_credentials(v);
+        let rows: Vec<serde_json::Value> = s.settings.iter().map(|info| {
+            let field = s.field(layer, &info.key);
+            serde_json::json!({
+                "key": info.key, "value": clean(&info.value), "origin": info.origin, "default": info.default, "kind": info.kind,
+                "machine": info.machine.as_deref().map(clean), "project": info.project.as_deref().map(clean),
+                "machine_only": info.machine_only, "problem": info.problem,
+                "scope": if layer == Layer::Project { "project" } else { "global" },
+                "drawn": s.setting_in(&info.key, layer).is_some() && topic == Some(Topic::of(&info.key)),
+                "text": clean(&s.text(&field)), "dirty": s.dirty(&field), "saving": s.saving.contains(&field), "refusal": s.refusals.get(&field),
+            })
+        }).collect();
+        let logs = s.log_shipping.as_ref().filter(|_| self.link == Link::Up).map(|l| serde_json::json!({
+            "url": model::without_credentials(&l.url), "state": l.state, "last_ok_ms": l.last_ok_ms, "waiting_bytes": l.waiting_bytes, "error": l.error,
+            "title": model::log_shipping_title(Some(l)), "detail": model::log_shipping_detail(Some(l)),
+        }));
+        let editing = match &self.settings_edit { Some(SettingsEdit::Field(f)) => Some(f.key.clone()), _ => None };
+        serde_json::json!({"open": self.settings_open, "tab": s.tab.id(), "project": s.project, "title": self.settings_title().0,
+            "loaded": s.loaded, "space": s.space, "list_error": s.list_error, "editing": editing, "rows": rows, "logs": logs})
+    }
+
+    /// `/state`'s `builtins`: Settings › Artifacts' rows, the edited-files sheet and the last refusal.
+    pub(super) fn builtins_json(&self) -> serde_json::Value {
+        let b = &self.settings.builtins;
+        let action = |x: &wheel_proto::BuiltinInfo| match model::builtin_action(x) {
+            BuiltinAction::Install => "install",
+            BuiltinAction::Update => "update",
+            BuiltinAction::Restore => "restore",
+            BuiltinAction::UpToDate => "up_to_date",
+        };
+        serde_json::json!({
+            "loaded": b.loaded, "problem": b.problem,
+            "rows": b.builtins.iter().map(|x| serde_json::json!({"name": x.name, "shipped_version": x.shipped_version, "installed_version": x.installed_version, "edited_files": x.edited_files, "action": action(x)})).collect::<Vec<_>>(),
+            "edited": b.edited.as_ref().map(|(name, files)| serde_json::json!({"name": name, "files": files.iter().map(|f| serde_json::json!({"path": f.path, "diff": f.diff})).collect::<Vec<_>>()})),
+        })
     }
 
     /// A new connection: answers to the old one's requests never come, and the lists are asked again.

@@ -35,7 +35,8 @@ impl Client {
         let path = request.path.as_str();
         // Reads are not logged: a check polls `/state` and the log is what it reads.
         if request.method != "GET" {
-            let mut query: Vec<String> = request.query.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            // A typed push URL's user:password stays out of the log.
+            let mut query: Vec<String> = request.query.iter().map(|(k, v)| format!("{k}={}", crate::settings::without_credentials(v))).collect();
             query.sort();
             let separator = if query.is_empty() { "" } else { "?" };
             self.log(format!("debug: {} {path}{separator}{}", request.method, query.join("&")));
@@ -309,7 +310,56 @@ impl Client {
                         self.press(format!("speech {cmd:?}"));
                         crate::speech::send(cmd);
                     }
-                    _ => return refuse(BAD, "action must be open, close, tab, project or speech"),
+                    // A field typed into, saved with Return, or cleared with its ✕, as a person does.
+                    Some(act @ ("edit" | "save" | "clear")) => {
+                        let layer = match q("layer").as_deref() {
+                            Some("global") => crate::settings::Layer::Global,
+                            Some("project") => crate::settings::Layer::Project,
+                            _ => return refuse(BAD, "layer= must be global or project"),
+                        };
+                        let Some(key) = q("key") else { return refuse(BAD, "key= is required") };
+                        if self.settings.setting_in(&key, layer).is_none() {
+                            return refuse(MISSING, "that layer draws no field for this key");
+                        }
+                        let field = self.settings.field(layer, &key);
+                        match act {
+                            "edit" => {
+                                self.edit_setting(field.clone());
+                                self.settings.type_text(&field, &q("text").unwrap_or_default());
+                            }
+                            "save" => {
+                                self.save_setting(&field);
+                                self.settings_edit = None;
+                            }
+                            _ => self.clear_setting(&field),
+                        }
+                    }
+                    _ => return refuse(BAD, "action must be open, close, tab, project, speech, edit, save or clear"),
+                }
+                None
+            }
+            // Settings › Artifacts' buttons, and the edited-files sheet's.
+            "/builtins" => {
+                let name = q("name").unwrap_or_default();
+                let action = q("action");
+                if matches!(action.as_deref(), Some("install" | "update" | "remove")) && name.is_empty() {
+                    return refuse(BAD, "name= is required");
+                }
+                match action.as_deref() {
+                    Some("ls") => self.ask_builtins(),
+                    Some("install") => self.install_builtin(&name),
+                    Some("update") => self.update_builtin(&name, wheel_proto::OnEdited::Ask),
+                    Some("remove") => self.remove_builtin(&name),
+                    Some("edited") => {
+                        let Some((shown, _)) = self.settings.builtins.edited.clone() else { return refuse(MISSING, "no edited-files sheet is open") };
+                        match q("choice").as_deref() {
+                            Some("replace") => self.update_builtin(&shown, wheel_proto::OnEdited::Replace),
+                            Some("keep") => self.update_builtin(&shown, wheel_proto::OnEdited::Keep),
+                            Some("cancel") => self.settings.builtins.edited = None,
+                            _ => return refuse(BAD, "choice must be replace, keep or cancel"),
+                        }
+                    }
+                    _ => return refuse(BAD, "action must be ls, install, update, remove or edited"),
                 }
                 None
             }
@@ -791,7 +841,7 @@ impl Client {
             "toasts": self.toasts().iter().map(|t| json!({"id": t.id, "level": t.level.name(), "text": t.text, "actions": t.actions.iter().map(|a| a.title).collect::<Vec<_>>(), "pane": t.pane, "closable": t.closable})).collect::<Vec<_>>(),
             "toast_frames": self.toast_frames.borrow().iter().map(|r| json!([r.x, r.y, r.w, r.h])).collect::<Vec<_>>(),
             "palette": self.command_palette.as_ref().map(|p| json!({"open": true, "mode": match p.mode { crate::command_palette::Mode::Root => "root", crate::command_palette::Mode::NewSpace => "new_space" }, "query": p.query, "rows": p.rows.iter().map(|r| r.id()).collect::<Vec<_>>(), "selected": p.selected})).unwrap_or(json!({"open": false})),
-            "settings": {"open": self.settings_open, "tab": self.settings.tab.id(), "project": self.settings.project, "title": self.settings_title().0},
+            "settings": self.settings_json(),
             "confirmation": self.confirmation.as_ref().map(|c| json!({"title": c.title, "message": c.message, "button": c.button})),
             "shortcuts_open": self.shortcuts_open,
             "sidebar": self.sidebar_json(),
@@ -828,6 +878,7 @@ impl Client {
         out["frames"] = json!(self.frames);
         out["header_layout"] = self.header_layout.borrow().layout.choices_json();
         out["header_settings_kind"] = json!(self.header_settings_kind);
+        out["builtins"] = self.builtins_json();
         out["grid_motion"] = self.motion_json();
         out["live_resize"] = json!(self.terms.hold.live_resize());
         out["card_drag"] = json!(self.card_drag.as_ref().map(|d| json!({"pane": d.pane, "resize": d.resize, "delta": [d.delta.0, d.delta.1],

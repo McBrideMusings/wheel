@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# Fails against the GPUI Mac app until wheel-9yu6.11 adds the debug routes it drives.
 # § 2c-builtins in the Mac app (wheel-9gxt.2): Settings › Artifacts lists the built-ins, installs,
 # stops an update on an edited file with its diff, and removes. Window shots of the tab before and
-# after Install go to $WHEEL_SHOTS (when set), in the system appearance.
+# after Install go to $WHEEL_SHOTS (when set), in the system appearance. The app's lines are read
+# from /state `log`, since the GPUI app writes no log file.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"
 trap 'app_cleanup; cleanup' EXIT
 
 start_daemon --state-file "$SCR/spaces.json"
 DIR="$INST/artifacts/sample"
+SHIPPED="$(sed -n 's/^version = //p' "$(dirname "${BASH_SOURCE[0]}")/../../../../artifacts/sample/builtin.toml")"
 LOOK=system
-shot() { [ -z "${WHEEL_SHOTS:-}" ] || { app_post "/window/front?which=settings" >/dev/null; sleep 0.6; app_post "/window/snapshot?which=settings&path=$WHEEL_SHOTS/artifacts-$1-$LOOK.png" >/dev/null; }; }
+shot() { [ -z "${WHEEL_SHOTS:-}" ] || { sleep 0.6; app_post "/window/snapshot?which=settings&path=$WHEEL_SHOTS/artifacts-$1-$LOOK.png" >/dev/null; }; }
 
 launch_app
 wait_st '.connection == "connected"' 20
@@ -21,10 +22,10 @@ eq "sample offers Install" "$(st '.builtins.rows[] | select(.name=="sample") | .
 shot before
 
 app_post "/builtins?action=install&name=sample" >/dev/null
-check "Install installs it" wait_st '.builtins.rows[] | select(.name=="sample") | .installed_version == 1' 10
+check "Install installs it" wait_st '.builtins.rows[] | select(.name=="sample") | .installed_version == '"$SHIPPED"'' 10
 eq "and it is up to date" "$(st '.builtins.rows[] | select(.name=="sample") | .action')" "up_to_date"
 check "the page is in the machine artifacts folder" test -f "$DIR/index.html"
-expect_out '^sample  shipped 1  installed 1$' "the CLI agrees" w artifact builtin ls
+expect_out "^sample  shipped $SHIPPED  installed $SHIPPED\$" "the CLI agrees" w artifact builtin ls
 sleep 0.5
 shot after
 
@@ -49,7 +50,8 @@ mkdir -p "$DIR"
 app_post "/builtins?action=install&name=sample" >/dev/null
 check "a refused install shows why" wait_st '.builtins.problem // "" | test("Wheel did not install it")' 10
 
-APPLOG="$(st .log_path)"
+APPLOG="$SCR/app-log.txt"
+st '.log | join("\n")' >"$APPLOG"
 check "the app log has the install" grep -q "built-in install sample" "$APPLOG"
 check "and the refusal" grep -q "built-in sample refused" "$APPLOG"
 finish
