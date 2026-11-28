@@ -1471,6 +1471,9 @@ public enum ServerMsg: Sendable {
     case leaseClaimed(req: UInt64, key: String, owner: String)
     /// The lease `key` changed hands: its holder's connection id, or nil once released or closed.
     case lease(key: String, owner: String?)
+    /// What the voice agent says for the voiced agent `agent` (ADR-0059), to the holder of the `voice` lease:
+    /// `text` is a chunk to append for its turn `turn`; `done` (with no text) ends one feed of that turn.
+    case voiceSaid(agent: String, turn: UInt64, text: String, done: Bool)
     case ok(req: UInt64)
     /// A request failed; `term` names the terminal when it was a terminal op.
     case error(req: UInt64?, term: String?, message: String)
@@ -1484,7 +1487,7 @@ public enum ServerMsg: Sendable {
 
 extension ServerMsg: Decodable {
     private enum K: String, CodingKey {
-        case ev, buttons, req, stream, socket, notice, title, fields, kind, version, log_path, uptime_secs, `protocol`, compat, ops, terms, perms, id, pid, replay_bytes, data, mime, code, turn, state, events, event, agent, perm, choice, message, spaces, clients, pane, term, config, options, url, space, settings, now, board, conversations, more, commands, artifacts, context, footer, view, conversation, agents, shell_integration, login_path, logs, host, dirs, listen, addresses, port, fingerprint, problem, token, expires_ms, devices, device, credential, tools, result, contents, name, address, paired, command, window, to, status, space_status, sessions, path, error, roots, scope, cwd, builtins, edited, runners, homes, checked, found, start, lines, action, arg, procs, login, full, level, text, brief, given, files, truncated, chunk, source, modules, feed, params, value, patch, stale, plugin, plugin_pane, origin, session, artifact, png, width, height, tasks, key, owner, server
+        case ev, buttons, req, stream, socket, notice, title, fields, kind, version, log_path, uptime_secs, `protocol`, compat, ops, terms, perms, id, pid, replay_bytes, data, mime, code, turn, state, events, event, agent, perm, choice, message, spaces, clients, pane, term, config, options, url, space, settings, now, board, conversations, more, commands, artifacts, context, footer, view, conversation, agents, shell_integration, login_path, logs, host, dirs, listen, addresses, port, fingerprint, problem, token, expires_ms, devices, device, credential, tools, result, contents, name, address, paired, command, window, to, status, space_status, sessions, path, error, roots, scope, cwd, builtins, edited, runners, homes, checked, found, start, lines, action, arg, procs, login, full, level, text, brief, given, files, truncated, chunk, source, modules, feed, params, value, patch, stale, plugin, plugin_pane, origin, session, artifact, png, width, height, tasks, key, owner, server, done
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -1550,6 +1553,10 @@ extension ServerMsg: Decodable {
             self = .leaseClaimed(req: try c.decode(UInt64.self, forKey: .req), key: try c.decode(String.self, forKey: .key), owner: try c.decode(String.self, forKey: .owner))
         case "lease":
             self = .lease(key: try c.decode(String.self, forKey: .key), owner: try c.decodeIfPresent(String.self, forKey: .owner))
+        case "voice_said":
+            self = .voiceSaid(agent: try c.decode(String.self, forKey: .agent), turn: try c.decode(UInt64.self, forKey: .turn),
+                              text: try c.decodeIfPresent(String.self, forKey: .text) ?? "",
+                              done: try c.decodeIfPresent(Bool.self, forKey: .done) ?? false)
         case "stopping":
             self = .stopping
         case "agent_title":

@@ -8,7 +8,14 @@ import Testing
     func start(for owner: String) { log.append("start \(owner)") }
     func stop(for owner: String) { log.append("stop \(owner)") }
     func sent() { log.append("sent") }
-    func speak(_ reply: String) { log.append("speak \(reply)") }
+    /// Speech still playing, oldest first: a test ends each with `finish` or `cut`.
+    var playing: [(Bool) -> Void] = []
+    func speak(_ text: String, done: @escaping @MainActor (Bool) -> Void) {
+        log.append("speak \(text)")
+        playing.append(done)
+    }
+    func finish() { playing.removeFirst()(true) }
+    func cut() { playing.removeFirst()(false) }
 }
 
 @MainActor private final class Wire {
@@ -24,12 +31,12 @@ import Testing
 }
 
 @MainActor @Suite struct VoiceSessionTests {
-    private func opened() -> (VoiceSession, FakeEngine, Wire) {
+    private func opened(streamed: Bool = false) -> (VoiceSession, FakeEngine, Wire) {
         let engine = FakeEngine()
         let wire = Wire()
         let session = VoiceSession(engine: engine)
         session.transport = wire.transport
-        session.open(agent: "w5", title: "Claude", subtitle: "wheel · claude", heard: 0)
+        session.open(agent: "w5", title: "Claude", subtitle: "wheel · claude", heard: 0, streamed: streamed)
         return (session, engine, wire)
     }
 
@@ -86,7 +93,7 @@ import Testing
         let wire = Wire()
         let session = VoiceSession(engine: engine)
         session.transport = wire.transport
-        session.open(agent: "w5", title: "", subtitle: "", heard: 3)
+        session.open(agent: "w5", title: "", subtitle: "", heard: 3, streamed: false)
         session.claimed(owner: "c1")
         session.heard(Voice.Said(owner: "w5", text: "old", id: 3))
         #expect(!wire.log.contains { $0.hasPrefix("send") })
@@ -98,6 +105,70 @@ import Testing
         session.turnEnded(agent: "w9", reply: "not mine")
         session.turnEnded(agent: "w5", reply: "Done.")
         #expect(engine.log == ["start w5", "speak Done."])
+    }
+
+    @Test func streamedWordsAreSpokenASentenceAtATimeInOrder() {
+        let (session, engine, _) = opened(streamed: true)
+        session.claimed(owner: "c1")
+        session.voiceSaid(agent: "w5", turn: 1, text: "On it", done: false)
+        #expect(engine.log == ["start w5"], "a sentence may still go on")
+        session.voiceSaid(agent: "w5", turn: 1, text: ". Reading the ", done: false)
+        #expect(engine.log == ["start w5", "speak On it."], "the first sentence is spoken before the turn ends")
+        session.voiceSaid(agent: "w9", turn: 1, text: "Elsewhere. Too.", done: true)
+        session.voiceSaid(agent: "w5", turn: 1, text: "tests now. They pass", done: false)
+        session.voiceSaid(agent: "w5", turn: 1, text: "", done: true)
+        #expect(engine.log == ["start w5", "speak On it."], "the next waits for the first to play")
+        engine.finish()
+        #expect(engine.log.last == "speak Reading the tests now.")
+        engine.finish()
+        #expect(engine.log.last == "speak They pass")
+        engine.finish()
+        session.turnEnded(agent: "w5", reply: "The whole reply.")
+        #expect(engine.log.count == 4 && engine.playing.isEmpty, "with streamed words the reply is not spoken again")
+    }
+
+    @Test func aCutSentenceDropsTheRestOfItsTurnButNotTheNext() {
+        let (session, engine, _) = opened(streamed: true)
+        session.claimed(owner: "c1")
+        session.voiceSaid(agent: "w5", turn: 2, text: "First. Second. Third.", done: true)
+        #expect(engine.log == ["start w5", "speak First."])
+        engine.cut()
+        session.voiceSaid(agent: "w5", turn: 2, text: "Late words.", done: true)
+        #expect(engine.log == ["start w5", "speak First."], "nothing queued or later of the cut turn is spoken")
+        session.voiceSaid(agent: "w5", turn: 3, text: "New turn.", done: true)
+        #expect(engine.log.last == "speak New turn.")
+    }
+
+    @Test func aNewerTurnDropsWhatAnOlderOneHadQueued() {
+        let (session, engine, _) = opened(streamed: true)
+        session.claimed(owner: "c1")
+        session.voiceSaid(agent: "w5", turn: 1, text: "One. Two. Three.", done: true)
+        session.voiceSaid(agent: "w5", turn: 2, text: "Fresh.", done: true)
+        session.voiceSaid(agent: "w5", turn: 1, text: "Stale.", done: true)
+        engine.finish()
+        #expect(engine.log == ["start w5", "speak One.", "speak Fresh."])
+    }
+
+    @Test func withoutStreamedWordsTheLastReplyIsSpokenAtTurnEnd() {
+        let (session, engine, _) = opened(streamed: false)
+        session.claimed(owner: "c1")
+        session.voiceSaid(agent: "w5", turn: 1, text: "Ignored.", done: true)
+        session.turnEnded(agent: "w5", reply: "Done.")
+        #expect(engine.log == ["start w5", "speak Done."])
+    }
+
+    @Test func speechEndingAfterTheCloseChangesNothing() {
+        let (session, engine, _) = opened(streamed: true)
+        session.claimed(owner: "c1")
+        session.voiceSaid(agent: "w5", turn: 1, text: "One. Two.", done: true)
+        session.close()
+        engine.finish()
+        #expect(engine.log == ["start w5", "speak One.", "stop w5"])
+    }
+
+    @Test func streamingIsOfferedByTheVoiceEvent() {
+        #expect(VoiceSession.streams(by: ["voice_said"]))
+        #expect(!VoiceSession.streams(by: ["agent_voice"]))
     }
 
     @Test func aCardShownDuringVoiceIsTheChipAndClearsWithTheClose() {

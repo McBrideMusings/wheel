@@ -765,6 +765,8 @@ final class PhoneModel {
             }
         case let .lease(key, owner):
             voice.lease(key: key, owner: owner)
+        case let .voiceSaid(agent, turn, text, done):
+            voice.voiceSaid(agent: agent, turn: turn, text: text, done: done)
         case let .agentQueued(req, _, _):
             agentReqs[req] = nil
         case let .permRequested(perm):
@@ -1342,7 +1344,8 @@ final class PhoneModel {
         voice.open(agent: chat.name,
                    title: orchestrator ? "Orchestrator" : AgentInfo.title(of: chat.name),
                    subtitle: orchestrator ? harness : [space, harness].compactMap { $0 }.joined(separator: " · "),
-                   heard: Voice.shared.said?.id ?? 0)
+                   heard: Voice.shared.said?.id ?? 0,
+                   streamed: VoiceSession.streams(by: serverOffer.ops))
         Log.info("voice mode: opening for \(chat.name)")
     }
 
