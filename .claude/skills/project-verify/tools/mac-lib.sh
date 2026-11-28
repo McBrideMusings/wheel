@@ -40,11 +40,12 @@ app_post() { curl -sf -X POST -H "Authorization: Bearer $(TOKEN)" "http://127.0.
 # st [jq options] <filter>: a value from the app's /state.
 st() { app_get /state | jq -r "$@"; }
 
-# wait_st <jq boolean expression> [seconds]: wait until /state satisfies the expression.
+# wait_st [jq options] <jq boolean expression> [seconds]: wait until /state satisfies the expression.
 wait_st() {
-  local i
-  for i in $(seq 1 $((${2:-10} * 10))); do
-    [ "$(st "$1" 2>/dev/null)" = true ] && return 0
+  local i secs=10
+  if [ $# -gt 1 ] && [[ "${!#}" =~ ^[0-9]+$ ]]; then secs="${!#}"; set -- "${@:1:$#-1}"; fi
+  for i in $(seq 1 $((secs * 10))); do
+    [ "$(st "$@" 2>/dev/null)" = true ] && return 0
     sleep 0.1
   done
   return 1

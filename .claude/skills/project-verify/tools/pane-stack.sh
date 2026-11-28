@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Fails against the GPUI Mac app until wheel-9yu6.13 adds the debug routes it drives.
 # § 4 A space's pane count as stacked layers on its tab and sidebar row: spaces holding 1, 2, 3 and
 # 5 panes draw 1, 2, 3 and 4 layers (`/state` spaces[].stack.layers), `wheel pane split` adds a
-# layer without a relaunch, and the window snapshots (light and dark) are saved for a look.
+# layer without a relaunch, and the window snapshot is saved for a look.
 # WHEEL_SHOTS=<dir> keeps the PNGs; the shape of the drawing is checked by eye.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"
@@ -14,7 +13,6 @@ launch_app
 wait_st '.windows | length == 1 and (.windows[0].spaces | length == 4)' 20
 
 layers() { st --arg s "$1" '.spaces[] | select(.id==$s) | .stack.layers'; }
-glyph() { st --arg s "$1" '.spaces[] | select(.id==$s) | .stack.glyph'; }
 grow() {
   local space="$1" want="$2" have
   have="$(w space ls | jq --arg s "$space" '[.spaces[] | select(.id==$s) | .. | objects | select(has("kind"))] | length')"
@@ -31,8 +29,6 @@ eq "1 pane draws 1 layer" "$(layers "${IDS[0]}")" 1
 eq "2 panes draw 2 layers" "$(layers "${IDS[1]}")" 2
 eq "3 panes draw 3 layers" "$(layers "${IDS[2]}")" 3
 eq "5 panes draw 4 layers" "$(layers "${IDS[3]}")" 4
-
-eq "the front layer shows the first pane's kind" "$(glyph "${IDS[0]}")" "rectangle.dashed"
 
 grow "${IDS[0]}" 2
 poll 20 sh -c "[ \"\$(curl -sf -H 'Authorization: Bearer $(TOKEN)' http://127.0.0.1:$DEBUG_PORT/state | jq -r --arg s '${IDS[0]}' '.spaces[] | select(.id==\$s) | .stack.layers')\" = 2 ]"

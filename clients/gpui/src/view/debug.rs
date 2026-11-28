@@ -17,6 +17,9 @@ pub enum Answer {
     Snapshot(String),
     Keys(Vec<gpui::Keystroke>),
     Eval(u64, futures::channel::oneshot::Receiver<Result<String, String>>),
+    /// A left click the caller sends through the window's views at a point from the window's top
+    /// left, once the view is free (GPUI's own handlers update it), and the pane under that point.
+    Click(Rc<Native>, Option<String>, (f32, f32)),
 }
 
 fn ok(body: Value) -> Answer {
@@ -279,6 +282,26 @@ impl Client {
                 let (Some(split), Some(ratio)) = (q("split"), q("ratio").and_then(|r| r.parse::<f64>().ok())) else { return refuse(BAD, "split= and ratio=<0..1> are required") };
                 self.send(&ClientMsg::SplitRatio { req: None, split, ratio });
                 None
+            }
+            // A real click (an NSEvent pair through the window's views) at the middle of `pane`'s
+            // body or header (`at=body|header`), or at `x`,`y`; answers with the pane under it.
+            "/pane/click" => {
+                let number = |name: &str| q(name).and_then(|v| v.parse::<f32>().ok());
+                let point = match (number("x"), number("y")) {
+                    (Some(x), Some(y)) => (x, y),
+                    _ => {
+                        let Some(pane) = q("pane") else { return refuse(BAD, "pane=<id> (with at=body|header) or x= and y= is required") };
+                        let Some(r) = self.scene().0.into_iter().find(|p| p.leaf.id == pane).map(|p| p.rect) else { return refuse(MISSING, "that pane is not drawn in this window") };
+                        match q("at").as_deref() {
+                            None | Some("body") => (r.x + r.w / 2., r.y + TITLE + (r.h - TITLE) / 2.),
+                            Some("header") => (r.x + r.w / 2., r.y + TITLE / 2.),
+                            Some(_) => return refuse(BAD, "at is body or header"),
+                        }
+                    }
+                };
+                let under = self.pane_under(point.0, point.1);
+                self.log(format!("pane click {} at {},{}", under.as_deref().unwrap_or("nothing"), point.0, point.1));
+                return Answer::Click(self.native(), under, point);
             }
             "/pane/close" | "/pane/focused" => {
                 let Some(pane) = q("pane") else { return refuse(BAD, "pane= is required") };
@@ -751,6 +774,16 @@ impl Client {
             "title": row.chips.iter().find(|c| c.hit == Hit::Title).map(|c| json!({"label": c.label, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]}))})
     }
 
+    /// The pane a press at (`x`, `y`) reaches: the pane whose native view the window's hit test
+    /// finds there, else the topmost pane GPUI draws there (a card's over the grid's).
+    fn pane_under(&self, x: f32, y: f32) -> Option<String> {
+        let hit = self.native.call(json!({"op": "hit", "point": [x, y]}));
+        if let Some(pane) = hit["pane"].as_str() {
+            return Some(pane.split_once('#').map_or(pane, |(host, _)| host).to_owned());
+        }
+        self.scene().0.into_iter().rev().find(|p| crate::sidebar::contains(p.rect, x, y)).map(|p| p.leaf.id)
+    }
+
     /// The client as JSON: what the Swift app's `/state` carries where the GPUI client has it.
     pub fn state_json(&self) -> Value {
         let native = self.native.status();
@@ -830,7 +863,9 @@ impl Client {
             "session": self.session_id,
             "active": self.space_id,
             "spaces": self.spaces.iter().map(|s| json!({"id": s.id, "name": s.name, "cwd": s.cwd, "status": s.status, "panes": leaves_of(&s.root).iter().map(|l| l.id.clone()).collect::<Vec<_>>(),
-                "popped": s.popped.iter().flat_map(leaves_of).map(|l| l.id.clone()).collect::<Vec<_>>(), "backgrounded": s.backgrounded.iter().flat_map(leaves_of).map(|l| l.id.clone()).collect::<Vec<_>>()})).collect::<Vec<_>>(),
+                "popped": s.popped.iter().flat_map(leaves_of).map(|l| l.id.clone()).collect::<Vec<_>>(), "backgrounded": s.backgrounded.iter().flat_map(leaves_of).map(|l| l.id.clone()).collect::<Vec<_>>(),
+                // The squares the space's tab and sidebar row draw for its grid's panes.
+                "stack": {"layers": crate::sidebar::stack_layers(leaves_of(&s.root).len())}})).collect::<Vec<_>>(),
             "conversations": self.conversations_json(),
             "grid_drop_highlight": self.grid_drop_highlight().map(|h| json!([h.x, h.y, h.w, h.h])),
             "focus_key": self.focus.current,

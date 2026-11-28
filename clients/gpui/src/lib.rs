@@ -421,6 +421,13 @@ pub async fn answer_debug(window: view::ClientWindow, request: &debug::Request, 
                 }
             })
         }
+        view::DebugAnswer::Click(native, pane, (x, y)) => {
+            let at = [f64::from(x), f64::from(y)];
+            let down = native.call(serde_json::json!({"op": "post_mouse", "kind": "down", "point": at}));
+            native.call(serde_json::json!({"op": "post_mouse", "kind": "up", "point": at}));
+            window.update(cx, |_, _, cx| cx.notify())?;
+            Ok(("200 OK".to_owned(), serde_json::json!({"pane": pane, "x": x, "y": y, "target": down["target"]})))
+        }
         view::DebugAnswer::Snapshot(target) => {
             let any: gpui::AnyWindowHandle = window.into();
             let frame = any.update(cx, |_, window, cx| {

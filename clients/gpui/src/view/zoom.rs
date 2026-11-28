@@ -123,7 +123,7 @@ impl Client {
     }
     /// Once per frame: keep drawing while the grid moves, and end the motion when its time is up.
     /// Returns whether it still runs.
-    pub(super) fn tick_motion(&mut self, window: &mut Window) -> bool {
+    pub(super) fn tick_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let now = self.motion_now();
         // A motion belongs to its space: showing another ends it.
         if self.motion.as_ref().is_some_and(|m| self.space_id.as_deref() != Some(m.space.as_str())) {
@@ -131,7 +131,18 @@ impl Client {
         }
         match &self.motion {
             Some(m) if !m.done(now) => {
-                window.request_animation_frame();
+                // A window never shown has no display link, so its next frame comes from a clock.
+                if !self.hidden {
+                    window.request_animation_frame();
+                } else if self.motion_clock.is_none() {
+                    self.motion_clock = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+                        let _ = this.update(cx, |client, cx| {
+                            client.motion_clock = None;
+                            cx.notify();
+                        });
+                    }));
+                }
                 true
             }
             Some(_) => {
