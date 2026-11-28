@@ -3,14 +3,13 @@
 # wheeld asks a person, who answers on the Mac app's card (the debug server's /perm, the card's own
 # path). A denial changes nothing; an allow rewrites the entry in the target scope with no
 # ends_with_pane, no expires_at and no pane key, leaves the folder where it was, and removes the entry
-# from the scope it left. Drives the real Mac app against this script's own daemon and the fake agent.
+# from the scope it left. Drives the real Mac app (the GPUI client) against this script's own daemon and the fake agent.
 # WHEEL_SHOTS=<dir> keeps the window snapshot of the waiting card.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"
 trap 'app_cleanup; cleanup' EXIT
 SHOTS="${WHEEL_SHOTS:-$SCR/shots}"
 mkdir -p "$SHOTS"
-LOOK="${WHEEL_APPEARANCE:-light}"
 
 use_fake_agent
 start_daemon --state-file "$SCR/spaces.json"
@@ -20,9 +19,8 @@ P="$(w space ls | jq -r --arg s "$S1" '[.spaces[] | select(.id == $s)][0] | [.. 
 w pane start "$P" agent --message "hello" >/dev/null
 w agent wait "$P" --timeout 10 >/dev/null
 
-prefs_reset
 launch_app
-wait_st '.windows | length >= 1' 20
+wait_st '(.window_info.windows.windows | length) >= 1' 20
 w space focus "$S1" >/dev/null 2>&1 || true
 
 # entry <name> <scope>: that artifact's listing row, as compact JSON ("null" when it has none).
@@ -36,14 +34,14 @@ promote() {
   w artifact promote "$name" --space "$S1" --from "$P" "$@" >"$SCR/promote.out" 2>&1 &
   local pid=$!
   BG_PIDS+=("$pid")
-  check "the app shows the request for $name" wait_st '.waiting_count == 1' 10
+  check "the app shows the request for $name" wait_st '(.perms | length) == 1' 10
   PERM_TITLE="$(st '.perms[0].title')"
-  echo "     asking agent: $(st '.perms[0].agent'); the pane's request: $(st --arg p "$P" '.panes[$p].request')"
-  check "the request is the card on the asking agent pane" wait_st ".panes[\"$P\"].request == .perms[0].id" 10
+  echo "     asking agent: $(st '.perms[0].agent'); the pane's request: $(st --arg p "$P" '.panes[$p].perm_card.id')"
+  check "the request is the card on the asking agent pane" wait_st ".panes[\"$P\"].perm_card.id == .perms[0].id" 10
   sleep "${WAIT:-1}"
   echo "     card: $PERM_TITLE"
   PERM_OPTS="$(st -c '[.perms[0].options[].id]')"
-  [ -z "${SHOT:-}" ] || { app_post "/window/snapshot?path=$SHOTS/$SHOT-$LOOK.png" >/dev/null && echo "     shot $SHOTS/$SHOT-$LOOK.png"; SHOT=""; }
+  [ -z "${SHOT:-}" ] || { app_post "/window/snapshot?path=$SHOTS/$SHOT.png" >/dev/null && echo "     shot $SHOTS/$SHOT.png"; SHOT=""; }
   app_post "/perm?id=$(st '.perms[0].id')&choice=$choice" >/dev/null
   wait "$pid"; RC=$?
   OUT="$(cat "$SCR/promote.out")"
@@ -62,7 +60,7 @@ expect_out "denied; nothing changed" "denied: the CLI says nothing changed" echo
 eq "the card offered allow and deny" "$PERM_OPTS" '["allow","deny"]'
 eq "denied: the project entry is exactly as it was" "$(entry agent-page project)" "$BEFORE"
 eq "denied: no machine entry appeared" "$(entry agent-page machine)" null
-eq "denied: the app's waiting count is back to 0" "$(st '.waiting_count')" 0
+eq "denied: the app's waiting requests are back to 0" "$(st '.perms | length')" 0
 
 # 2. The same entry, allowed to project: it stays in the project scope, loses ends_with_pane.
 DIR="$(field agent-page project dir)"
@@ -89,20 +87,20 @@ eq "to machine: the folder is the same" "$(field timed machine dir)" "$DIR"
 check "to machine: the folder's index.html is intact" test -s "$DIR/index.html"
 
 # 4. A machine entry that expires, allowed to project.
-w artifact new mtimed --scope machine --expires 2h >/dev/null
+w artifact new mtimed --scope machine --expires 2h --space "$S1" >/dev/null
 DIR="$(field mtimed machine dir)"
 promote mtimed allow --to project
 eq "machine to project: the CLI exits 0" "$RC" 0
 eq "machine to project: listed in the project scope" "$(field mtimed project name)" mtimed
 eq "machine to project: expires_at is cleared" "$(field mtimed project expires_at)" null
-eq "machine to project: pane is true" "$(field mtimed project pane)" true
+eq "machine to project: no pane key" "$(field mtimed project pane)" null
 eq "machine to project: the machine scope no longer lists it" "$(entry mtimed machine)" null
 eq "machine to project: the folder is the same" "$(field mtimed project dir)" "$DIR"
 check "machine to project: the folder's index.html is intact" test -s "$DIR/index.html"
 
 # 5. Already permanent: refused before anyone is asked.
 expect_exit_out 6 "already a permanent" "an already permanent entry is refused with no card" w artifact promote timed --to machine --space "$S1" --from "$P"
-eq "the refusal raised no card" "$(st '.waiting_count')" 0
+eq "the refusal raised no card" "$(st '.perms | length')" 0
 
 has_log "artifact promoted" "the daemon logged the promotions"
 has_log "artifact promotion denied" "the daemon logged the denial"

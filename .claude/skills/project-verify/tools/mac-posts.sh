@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
+# Fails against the GPUI Mac app until wheel-9yu6.10 adds the debug routes it drives.
 # § 2c-builtins in the Mac app (wheel-9gxt.5): a diff post is drawn by the `diff` built-in, and a
 # question post is answered through the page by `POST /web/eval` (the debug route that runs a script
 # in a web pane's page). Needs `python3 clients/gpui/tools/build.py`. With WHEEL_SHOTS set, the window snapshot saves each
-# state to it, named after WHEEL_APPEARANCE: run it with light, then dark.
+# state to it, in the system appearance.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"
 trap 'app_cleanup; cleanup' EXIT
 
 start_daemon --state-file "$SCR/spaces.json"
-prefs_reset
-LOOK="${WHEEL_APPEARANCE:-system}"
+LOOK=system
 mkdir -p "$SCR/proj"
 w space new "$SCR/proj" >/dev/null
 launch_app

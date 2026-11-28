@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Fails against the GPUI Mac app until wheel-9yu6.9 adds the debug routes it drives.
 # § Performance: what the spaces a window holds cost when the grid changes size. SPACES spaces
 # (default 16), each an agent pane of REPLIES replies (default 40) and a terminal; the last one is
 # on screen. Records four sidebar toggles (POST /sidebar?open=toggle, 0.8 s apart) and 2.5 s of
@@ -27,7 +28,6 @@ let x = 1
 
 use_fake_agent
 start_daemon --state-file "$SCR/spaces.json"
-prefs_reset
 for s in $(seq 1 "$SPACES"); do
   mkdir -p "$SCR/proj$s"
   S="$(w space new "$SCR/proj$s")"

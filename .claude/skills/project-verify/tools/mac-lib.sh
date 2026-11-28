@@ -3,15 +3,16 @@
 # and after start_daemon; never run it.
 #
 # The app is the GPUI client's bundle in $WHEEL_MAC_APP (default the one
-# `python3 clients/gpui/tools/build.py` makes), run hidden against this script's own daemon, with its own debug port and its own preferences domain, so the person's
-# running Wheel, its windows and its saved layout are never touched. Needs jq.
+# `python3 clients/gpui/tools/build.py` makes), run hidden against this script's own daemon, with
+# its own debug port and HOME, so the person's running Wheel and the files the app keeps under
+# ~/Library/Application Support/wheel-gpui (crash marks, servers.json) are never touched. A hidden
+# app saves no windows, so nothing it shows survives a relaunch. Needs jq.
 
 command -v jq >/dev/null || { echo "the Mac checks need jq" >&2; exit 2; }
 APP="${WHEEL_MAC_APP:-$REPO/clients/gpui/target/app/Wheel.app}"
 [ -d "$APP" ] || { echo "missing $APP: run python3 clients/gpui/tools/build.py first" >&2; exit 2; }
 APP_BIN="$APP/Contents/MacOS/wheel-gpui"
 DEBUG_PORT=""
-PREFS_SUITE="wheel.check.$$"
 APP_HOME="$SCR/app-home"
 mkdir -p "$APP_HOME"
 
@@ -28,8 +29,7 @@ launch_app() {
     --env "WHEEL_TOKEN_FILE=$INST/token" \
     --env "WHEEL_DEBUG_PORT=$DEBUG_PORT" \
     --env "WHEEL_HIDDEN=1" \
-    --env "WHEEL_PREFS_SUITE=$PREFS_SUITE" \
-    ${WHEEL_APPEARANCE:+--env "WHEEL_APPEARANCE=$WHEEL_APPEARANCE"} \
+    --env "HOME=$APP_HOME" \
     "${extra[@]}" "$APP"
   poll 30 app_get /state
 }
@@ -50,21 +50,11 @@ wait_st() {
   return 1
 }
 
-# quit_app: ⌘Q, then wait for the process to go.
-quit_app() {
-  local p; p="$(app_pid)"
-  app_post /app/quit >/dev/null 2>&1
-  [ -z "$p" ] || poll 15 sh -c "! kill -0 $p 2>/dev/null"
-}
-
 # kill_app: stop the app by PID, as the cleanup does.
 kill_app() {
   local p; p="$(app_pid)"
   [ -z "$p" ] || { kill "$p" 2>/dev/null; poll 10 sh -c "! kill -0 $p 2>/dev/null"; }
 }
-
-# prefs_reset: forget the check's preferences domain.
-prefs_reset() { defaults delete "$PREFS_SUITE" >/dev/null 2>&1; true; }
 
 # mkspaces <n>: n project directories as spaces, printing their ids on stdout, one per line.
 mkspaces() {
@@ -75,9 +65,11 @@ mkspaces() {
   done
 }
 
+# The app's windows are .window_info.windows.windows in /state, the background spaces
+# .window_info.windows.background (the `wheel window ls` reply).
 # win_ids: every window's id, in the app's order.
-win_ids() { st '.windows[].id'; }
+win_ids() { st '.window_info.windows.windows[].id'; }
 # win_of <space>: the id of the window listing the space, or nothing.
-win_of() { st --arg s "$1" '.windows[] | select(.spaces | index($s)) | .id' 2>/dev/null; }
+win_of() { st --arg s "$1" '.window_info.windows.windows[] | select(any(.spaces[]; .id == $s)) | .id' 2>/dev/null; }
 
-app_cleanup() { kill_app; defaults delete "$PREFS_SUITE" >/dev/null 2>&1; true; }
+app_cleanup() { kill_app; true; }

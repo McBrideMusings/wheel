@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
+# Fails against the GPUI Mac app until wheel-9yu6.11 adds the debug routes it drives.
 # § 8 Settings › General › Logs (wheel-5c6d.3): the push URL field and the shipping state beside it.
 # Drives the real Mac app against this script's own daemon: off with no URL, failing with the
 # error within 30 s of saving a closed port in the field, arriving once the real URL is saved,
 # off again after the ✕. Saves a window shot of each state to $WHEEL_SHOTS (default $SCR/shots),
-# named after WHEEL_APPEARANCE; run it once with WHEEL_APPEARANCE=light and once with dark.
+# in the system appearance (the app has no appearance override).
 #
 # Needs LOKI_PUSH_URL.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -12,11 +13,10 @@ trap 'app_cleanup; cleanup' EXIT
 
 [ -n "${LOKI_PUSH_URL:-}" ] || { echo "set LOKI_PUSH_URL (~/.claude/.env)" >&2; exit 2; }
 SHOTS="${WHEEL_SHOTS:-$SCR/shots}"
-LOOK="${WHEEL_APPEARANCE:-system}"
+LOOK=system
 mkdir -p "$SHOTS"
 
 start_daemon --state-file "$SCR/spaces.json"
-prefs_reset
 launch_app
 check "the app connects" wait_st '.connection == "connected"' 20
 app_post "/settings?action=open" >/dev/null

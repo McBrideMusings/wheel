@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Fails against the GPUI Mac app until wheel-9yu6.10 adds the debug routes it drives.
 # § Web-server app in a pane (wheel-t5yu): an `app` entry whose program serves HTTP shows in a web
 # pane of the Mac app through the daemon's proxy. A page that streams server-sent events updates
 # without a reload, the pane's text equals a direct load of the program's own address, and a
@@ -9,7 +10,6 @@ source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"
 trap 'app_cleanup; cleanup' EXIT
 
 start_daemon --state-file "$SCR/spaces.json"
-prefs_reset
 PROJ="$SCR/proj"
 mkdir -p "$PROJ"
 cat >"$PROJ/server.py" <<'PY'

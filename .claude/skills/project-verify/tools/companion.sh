@@ -3,14 +3,13 @@
 # Claude agent from $WHEEL_DATA_DIR/sessions.json, written by sessions.sh.
 #   1. source "wheel": against this script's daemon and the fake agent, an agent pane working a slow
 #      turn is listed as working, and as waiting while a permission request is open.
-#   2. The Mac app shows a pane of the artifact: with a two-transcript fixture two labelled characters,
+#   2. The Mac app (the GPUI client) shows a pane of the artifact: with a two-transcript fixture two labelled characters,
 #      with none one idle character, and after a character swap the new clip. A page that fails to
 #      start (a broken .glb) shows its error as text.
-# Run it once per appearance (WHEEL_APPEARANCE=light|dark); WHEEL_SHOTS=<dir> keeps the PNGs. Part 2
+# WHEEL_SHOTS=<dir> keeps the PNGs. Part 2
 # needs the Mac app (WHEEL_MAC_APP) and is skipped, said so, when there is none.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 SHOTS="${WHEEL_SHOTS:-$SCR/shots}"
-APPEARANCE="${WHEEL_APPEARANCE:-light}"
 mkdir -p "$SHOTS"
 HAVE_APP=0
 [ -d "${WHEEL_MAC_APP:-$REPO/clients/gpui/target/app/Wheel.app}" ] && HAVE_APP=1
@@ -58,18 +57,17 @@ if [ "$HAVE_APP" = 0 ]; then
   echo "skipped part 2: no Mac app at ${WHEEL_MAC_APP:-$REPO/clients/gpui/target/app/Wheel.app}"
   finish
 fi
-prefs_reset
 W="$(w pane split "$PANE" right)"
 w pane kind "$W" web --artifact companion --scope machine >/dev/null
 config all
 launch_app
 check "the app connects" wait_st '.connection == "connected"' 20
 bg bash -c "while :; do touch '$ROOTS'/a/s-alpha.jsonl '$ROOTS'/b/s-beta.jsonl; sleep 2; done"
-shot() { sleep "${3:-12}"; w pane shot "$W" "$SHOTS/companion-$1-$APPEARANCE.png" && echo "     shot $SHOTS/companion-$1-$APPEARANCE.png"; }
+shot() { sleep "${3:-12}"; w pane shot "$W" "$SHOTS/companion-$1.png" && echo "     shot $SHOTS/companion-$1.png"; }
 w artifact refresh "$W" >/dev/null
 eq "all: sessions.json lists the two transcripts" "$(jq -c '[.sessions[].id] | sort' "$INST/panes/$W/sessions.json")" '["s-alpha","s-beta"]'
 shot two
-check "the shot of two agents exists" test -s "$SHOTS/companion-two-$APPEARANCE.png"
+check "the shot of two agents exists" test -s "$SHOTS/companion-two.png"
 
 pkill -P "$BGPID" 2>/dev/null; kill "$BGPID" 2>/dev/null
 rm -rf "$ROOTS/a" "$ROOTS/b"
@@ -90,7 +88,7 @@ shot walking
 config all runner
 w artifact refresh "$W" >/dev/null
 shot running
-check "the character swap changed the pane" bash -c "! cmp -s '$SHOTS/companion-walking-$APPEARANCE.png' '$SHOTS/companion-running-$APPEARANCE.png'"
+check "the character swap changed the pane" bash -c "! cmp -s '$SHOTS/companion-walking.png' '$SHOTS/companion-running.png'"
 
 # A broken .glb is shown as text, not a blank pane.
 : >"$CO/characters/runner/RobotExpressive.glb"

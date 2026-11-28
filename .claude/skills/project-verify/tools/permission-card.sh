@@ -6,7 +6,7 @@
 # Cases: 1 reason above the command; 2 suggestions -> Always allow hands the rule back;
 # 3 no suggestions -> Always allow offered, the built rule shown in its tooltip, the next matching
 # command is not asked; 4 Return allows, ⌘Return always allows, Esc denies; 5 the buttons sit at the
-# right in that order (WHEEL_SHOTS=<dir> keeps the PNGs; run once per WHEEL_APPEARANCE=light|dark);
+# right in that order (WHEEL_SHOTS=<dir> keeps the PNGs);
 # 6 a Codex request carries its own reason and allow-always option (cargo test -p wheeld --test
 # agents codex_permission, run by the caller); 7 the iPhone card (tools/ios-checks.sh part).
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -14,17 +14,15 @@ source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"
 trap 'app_cleanup; cleanup' EXIT
 
 SHOTS="${WHEEL_SHOTS:-$SCR/shots}"
-LOOK="${WHEEL_APPEARANCE:-light}"
 mkdir -p "$SHOTS"
 
 use_fake_agent
 start_daemon --state-file "$SCR/spaces.json"
-prefs_reset
 mkdir -p "$SCR/a"
 A="$(w space new "$SCR/a")"
 launch_app
 wait_st --arg s "$A" '.active == $s' 20
-P="$(st --arg s "$A" '.spaces[] | select(.id==$s) | .focus')"
+P="$(st --arg s "$A" '.spaces[] | select(.id==$s) | .panes[0]')"
 w pane start "$P" agent >/dev/null
 wait_st --arg p "$P" '.panes[$p].kind == "agent"' 15
 S="$(st --arg p "$P" '.panes[$p].agent')"
@@ -34,8 +32,9 @@ waiting() { wait_st --arg s "$S" '[.perms[] | select(.agent == $s)] | length == 
 gone() { wait_st --arg s "$S" '[.perms[] | select(.agent == $s)] | length == 0' 15; }
 send() { curl -sf -X POST -H "Authorization: Bearer $(TOKEN)" --data "$1" "http://127.0.0.1:$DEBUG_PORT/agent?agent=$S" >/dev/null; }
 focus_composer() { app_post "/agent/focus?agent=$S" >/dev/null; sleep 0.3; }
-said() { st --arg p "$P" '[.panes[$p].transcript[] | tostring] | join("\n")' | grep -qE -- "$1"; }
-shot() { sleep 2; app_post "/window/snapshot?path=$SHOTS/permission-card-$1-$LOOK.png" >/dev/null; echo "     shot $SHOTS/permission-card-$1-$LOOK.png"; }
+said() { w agent read "$S" | grep -qE -- "$1"; }
+button() { st --arg p "$P" --arg k "$1" '.panes[$p].perm_card.buttons[] | select(.kind == $k)'; }
+shot() { sleep 2; app_post "/window/snapshot?path=$SHOTS/permission-card-$1.png" >/dev/null; echo "     shot $SHOTS/permission-card-$1.png"; }
 
 # Cases 1 and 5: a Bash request with the agent's description, decision reason and blocked path.
 send "permission described"
@@ -57,7 +56,7 @@ check "4: Esc denied the request" poll 10 said 'permission: deny'
 send "permission described"
 waiting
 focus_composer
-app_post "/key?keys=cmd+enter" >/dev/null
+app_post "/key?keys=cmd%2Benter" >/dev/null
 gone
 check "2/4: ⌘Return answered Always allow, the rule went back to the agent" poll 10 said 'permission: allow always'
 
@@ -66,12 +65,12 @@ send "permission nosuggest twice"
 waiting
 eq "3: Always allow is offered with no suggestions" "$(perm | jq -r '[.options[].name] | join(",")')" "Allow,Always allow,Deny"
 eq "3: the rule Wheel built for the command prefix" "$(perm | jq -r .always_rule)" "Bash(rm:*)"
-eq "3: the Always allow tooltip shows the rule before it is pressed" "$(perm | jq -r '.options[] | select(.kind == "allow_always") | .help')" "Always allow: adds the rule Bash(rm:*) (⌘↩)"
-eq "4: the Allow tooltip names Return" "$(perm | jq -r '.options[] | select(.kind == "allow_once") | .help')" "Allow (↩)"
-eq "4: the Deny tooltip names Esc" "$(perm | jq -r '.options[] | select(.kind == "reject_once") | .help')" "Deny (Esc)"
+eq "3: the Always allow tooltip shows the rule before it is pressed" "$(button allow_always | jq -r .help)" "Always allow: adds the rule Bash(rm:*) (⌘↩)"
+eq "4: the Allow tooltip names Return" "$(button allow_once | jq -r .help)" "Allow (↩)"
+eq "4: the Deny tooltip names Esc" "$(button reject_once | jq -r .help)" "Deny (Esc)"
 shot built-rule
 focus_composer
-app_post "/key?keys=cmd+enter" >/dev/null
+app_post "/key?keys=cmd%2Benter" >/dev/null
 check "3: the next matching command is not asked (it ran with the agent rule)" poll 15 said 'permission again: skipped'
 eq "3: nothing waits after the rule" "$(st '.perms | length')" "0"
 

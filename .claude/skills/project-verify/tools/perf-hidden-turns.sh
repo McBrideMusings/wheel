@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Fails against the GPUI Mac app until wheel-9yu6.9 adds the debug routes it drives.
 # § Performance: what agents working in hidden spaces cost the window on screen. SPACES spaces
 # (default 6), each an agent pane; RUNNING of them (default 5, never the last) hold a turn whose
 # tool runs for 300 s (the fake agent's "work slowly 300"), so their live line and tool row are
@@ -18,7 +19,6 @@ mkdir -p "$SHOTS"
 
 use_fake_agent
 start_daemon --state-file "$SCR/spaces.json"
-prefs_reset
 for s in $(seq 1 "$SPACES"); do
   mkdir -p "$SCR/proj$s"
   S="$(w space new "$SCR/proj$s")"

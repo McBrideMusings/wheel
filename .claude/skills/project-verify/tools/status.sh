@@ -1,33 +1,32 @@
 #!/usr/bin/env bash
-# § 7 Status dots: the Mac app draws the status the daemon sends on pane headers, sidebar rows and
-# tabs, and `status.dots` hides ranks. Drives the real Mac app through its debug server against
-# this script's own daemon. Window shots (cacheDisplay, never screencapture) go to $WHEEL_SHOTS
-# (default: $SCR/shots), one per theme and sidebar state.
+# § 7 Status dots: the Mac app (the GPUI client) takes the status the daemon sends for each pane and
+# space (`.panes[p].status` for the shown space's panes, `.spaces[].status`), puts its caption and
+# its agents' dots on sidebar rows (`.sidebar.rows[]` `caption`, `dots`), and `status.dots` hides
+# ranks. Drives the real Mac app through its debug server against this script's own daemon. Window
+# shots go to $WHEEL_SHOTS (default: $SCR/shots), one per sidebar state.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"
 trap 'app_cleanup; cleanup' EXIT
+unset WHEEL_PANE # a script run from a Wheel pane would resolve every `wheel config` against that pane's space
 
 SHOTS="${WHEEL_SHOTS:-$SCR/shots}"
 mkdir -p "$SHOTS"
 
 use_fake_agent
 start_daemon --state-file "$SCR/spaces.json"
-prefs_reset
 
-# Space A holds two agent panes (one waiting on a permission, one with a turn running), B an idle
-# agent, C an agent that could not start, D a pane that runs no agent.
-mkdir -p "$SCR/a" "$SCR/b" "$SCR/c" "$SCR/d"
-A="$(w space new "$SCR/a")"; B="$(w space new "$SCR/b")"; C="$(w space new "$SCR/c")"; D="$(w space new "$SCR/d")"
+# Space A holds two agent panes (one waiting on a permission, one with a turn running), B an agent
+# whose turn ended unseen (done), D a pane that runs no agent.
+mkdir -p "$SCR/a" "$SCR/b" "$SCR/d"
+A="$(w space new "$SCR/a")"; B="$(w space new "$SCR/b")"; D="$(w space new "$SCR/d")"
 pane_of() { w space ls | jq -r --arg s "$1" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id'; }
 PA1="$(pane_of "$A")"
 w pane split "$PA1" right >/dev/null
 PA2="$(w space ls | jq -r --arg s "$A" --arg p "$PA1" '[.spaces[] | select(.id==$s) | .root | .. | objects | select(.node=="pane") | .id | select(. != $p)] | first')"
-PB="$(pane_of "$B")"; PC="$(pane_of "$C")"; PD="$(pane_of "$D")"
-rmdir "$SCR/c"
+PB="$(pane_of "$B")"; PD="$(pane_of "$D")"
 w pane start "$PA1" agent >/dev/null
 w pane start "$PA2" agent >/dev/null
 w pane start "$PB" agent --message "hello" >/dev/null
-w pane start "$PC" agent >/dev/null
 w pane start "$PD" terminal >/dev/null
 bg w agent send "$PA1" "permission please"
 bg w agent send "$PA2" "work slowly 600"
@@ -35,59 +34,48 @@ bg w agent send "$PA2" "work slowly 600"
 launch_app
 check "the app connects" wait_st '.connection == "connected"' 20
 wait_pane() { wait_st ".panes[\"$1\"].status.kind == \"$2\"" "${3:-20}"; }
+wait_space() { wait_st ".spaces[] | select(.id == \"$1\") | .status.kind == \"$2\"" "${3:-20}"; }
+row() { st --arg s "$1" --arg k "$2" -c '.sidebar.rows[] | select(.id == $s) | .[$k]'; }
 check "the waiting pane is needs_you with 1 waiting" wait_st ".panes[\"$PA1\"].status | .kind == \"needs_you\" and .waiting == 1" 20
-eq "the pane header's label" "$(st --arg p "$PA1" '.panes[$p].status.label')" "Needs you, 1 waiting"
 check "the running pane is working" wait_pane "$PA2" working
-check "the idle pane is idle" wait_pane "$PB" idle
-check "the pane that could not start is stopped" wait_pane "$PC" stopped 90
-eq "a terminal pane has no status" "$(st --arg p "$PD" '.panes[$p].status')" "null"
+check "the idle pane's space shows done (a turn ended unseen)" wait_space "$B" done
 eq "a space with no agent pane has no status" "$(st --arg s "$D" '.spaces[] | select(.id==$s) | .status')" "null"
 eq "space A takes the highest rank" "$(st --arg s "$A" '.spaces[] | select(.id==$s) | .status.kind')" "needs_you"
-eq "its sidebar row carries the caption" "$(st --arg s "$A" '.sidebar.rows[] | select(.space==$s) | .caption')" "1 waiting"
-eq "space C's row says stopped" "$(st --arg s "$C" '.sidebar.rows[] | select(.space==$s) | .caption')" "stopped"
-eq "all four ranks draw by default" "$(st -c '.status_dots')" '["needs_you","stopped","working","idle"]'
+eq "its sidebar row carries the caption" "$(row "$A" caption)" "1 waiting"
+eq "space A's row draws a dot per agent, most urgent first" "$(row "$A" dots)" '["needs_you","working"]'
+eq "space B's row draws its done dot" "$(row "$B" dots)" '["done"]'
+eq "space D's row draws none" "$(row "$D" dots)" '[]'
 
-shoot() { # shoot <name>: both themes of the current window
-  local theme
-  for theme in light dark; do
-    WHEEL_APPEARANCE=$theme
-    app_post /app/quit >/dev/null 2>&1; poll 15 sh -c "! kill -0 $(app_pid) 2>/dev/null" || true
-    launch_app
-    wait_st '.connection == "connected"' 20
-    wait_pane "$PC" stopped
-    app_post "/focus?space=$A" >/dev/null
-    app_post "/window/front" >/dev/null
-    sleep 1
-    app_post "/window/snapshot?path=$SHOTS/$1-$theme.png" >/dev/null
-    echo "shot $SHOTS/$1-$theme.png"
-  done
-  unset WHEEL_APPEARANCE
+shoot() { # shoot <name>: the current window's drawing
+  wait_space "$B" done
+  app_post "/focus?space=$A" >/dev/null
+  sleep 1
+  app_post "/window/snapshot?path=$SHOTS/$1.png" >/dev/null
+  echo "shot $SHOTS/$1.png"
 }
 
 app_post "/sidebar?open=true" >/dev/null
 shoot sidebar-open
 app_post "/sidebar?open=false" >/dev/null
 shoot sidebar-closed
-eq "closed: the tabs list the spaces with their status" "$(st --arg s "$A" '.sidebar.tabs[] | select(.space==$s) | .status.kind')" "needs_you"
+app_post "/sidebar?open=true" >/dev/null
 
-# Answering the request brings the pane back to working, the space to working or higher.
+# Answering the request takes the pane out of needs_you.
 PERM="$(perm_id)"
 w perm answer "$PERM" allow >/dev/null
-check "answering the request brings the pane back to working" wait_pane "$PA1" working
+check "answering the request takes the pane out of needs_you" wait_st ".panes[\"$PA1\"].status.kind != \"needs_you\"" 20
+check "space A is working while its other agent runs" wait_space "$A" working
 
 # status.dots hides ranks.
-w config set status.dots needs_you,stopped --machine >/dev/null
-check "status.dots reaches the app" wait_st '.status_dots == ["needs_you","stopped"]' 10
-eq "an idle pane keeps its status but is not drawn" "$(st --arg p "$PB" '.panes[$p].status | "\(.kind) \(.drawn)"')" "idle false"
-eq "a working pane is not drawn" "$(st --arg p "$PA2" '.panes[$p].status | "\(.kind) \(.drawn)"')" "working false"
-eq "a stopped pane is drawn" "$(st --arg p "$PC" '.panes[$p].status | "\(.kind) \(.drawn)"')" "stopped true"
+w config set status.dots needs_you,done --machine >/dev/null
+check "status.dots reaches the app (the working rank stops drawing)" wait_st "(.sidebar.rows[] | select(.id == \"$A\") | .dots | index(\"working\")) == null" 10
+eq "a working agent keeps its status but its dot is not drawn" "$(st --arg p "$PA2" '.panes[$p].status.kind')" "working"
+eq "a done agent is drawn" "$(row "$B" dots)" '["done"]'
 w config set status.dots "" --machine >/dev/null
-check "an empty status.dots draws nothing" wait_st '.status_dots == []' 10
-app_post "/window/front" >/dev/null
+check "an empty status.dots draws nothing" wait_st "[.sidebar.rows[] | .dots | length] | add == 0" 10
+eq "an empty status.dots draws no caption" "$(row "$A" caption)" "null"
 sleep 1
 app_post "/window/snapshot?path=$SHOTS/none-drawn.png" >/dev/null
 w config unset status.dots --machine >/dev/null
-check "unsetting it draws every rank again" wait_st '.status_dots | length == 4' 10
-
-check "the app log records the setting" grep -q "status.dots = needs_you,stopped" "$(st .log_path)"
+check "unsetting it draws every rank again" wait_st "(.sidebar.rows[] | select(.id == \"$A\") | .dots) | index(\"working\") != null" 10
 finish

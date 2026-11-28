@@ -7,15 +7,15 @@ description: "wheel: where wheeld, the Mac app and the iOS app write their logs,
 
 wheeld keeps three files and ships them to Loki whenever the machine setting `logs.push_url`
 names a push endpoint (`~/.claude/skills/ref-cells/observability/production.md`): its own log,
-the usage journal, and the lines the apps send it. `wheel status` shows the shipping as `logs`:
+the usage journal, and the lines the iOS app sends it. `wheel status` shows the shipping as `logs`:
 `off`, `ok` with `last_ok_ms`, or `failing` with the error, and `waiting_bytes` either way. The
-Mac and iOS apps send their own lines to the wheeld they are connected to, which ships them as
+iOS app sends its own lines to the wheeld it is connected to, which ships them as
 `source="app"`; a line written while disconnected waits in the app's file and goes out on
-reconnect.
+reconnect. The Mac app sends none.
 
 **Fetch from Loki** (`LOKI_ADDR` in `~/.claude/.env`). Labels: `app="wheel"`, `source`
 (`wheeld`, `journal`, `app`), `host` (the Mac wheeld runs on), `client` (`mac`, `local`,
-`device`, or for `source="app"` the app: `mac`, `iphone`, `ipad`) and, for journal lines, `kind` (the request's op):
+`device`, or for `source="app"` the app: `iphone`, `ipad`) and, for journal lines, `kind` (the request's op):
 
 ```
 logcli query --since=12h '{app="wheel", source="journal"}'
@@ -27,7 +27,7 @@ logcli query --since=12h '{app="wheel", source="app", client="iphone"}'
 
 Every line starts with an ISO 8601 timestamp. Read the user's "last night" or "just now" as a
 window, say the window used in UTC beside their local time, and filter on the prefix, e.g.
-`grep '^2026-10-22T0[2-9]'`. wheeld's and the Mac app's lines are UTC (`Z`).
+`grep '^2026-10-22T0[2-9]'`. wheeld's lines are UTC (`Z`).
 
 ## wheeld — this Mac
 

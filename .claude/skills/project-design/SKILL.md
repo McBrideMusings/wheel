@@ -21,7 +21,8 @@ against it; it holds no design itself.
    spacing or style is a `chat.*` setting named in `## Chat`, never a literal in a view. An
    artifact page links `.wheel/wheel.css` (source `daemon/src/wheel.css`) and defines no colours.
 5. **Render every state**: `tools/shots.sh <surface>` (surfaces `window` and `chat`; the script
-   lists their states), then look at each PNG, light and dark. A state the script does not
+   lists their states), then look at each PNG. The hidden app draws in the system's appearance
+   only (GPUI has no override), so the other appearance is not rendered. A state the script does not
    reach yet gets added to it in the same change. A state never rendered is not designed.
    A page that will show on the phone is checked at 390 pt first: set its split with
    `wheel pane ratio <split> <share>` until `wheel pane shot` is about 780 px wide, and look at

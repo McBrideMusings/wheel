@@ -1,23 +1,22 @@
 #!/usr/bin/env bash
 # § 4 A pane header's Change Type menu (wheel-36et): Shell, each found agent, Browser, Artifact…
-# and Empty, run through `POST /pane/menu`, the call the menu's buttons make, and read back from
-# `/state` and `wheel space ls`. The ⋯ button and the right-click draw the same `menuContent`.
+# and Empty, run through `POST /panemenu?action=run&pane=&item=`, the call the menu's buttons make, and
+# read back from `.panes[p].menu` and `.panes[p].kind` in /state and `wheel space ls`.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"
 trap 'app_cleanup; cleanup' EXIT
 
 use_fake_agent
 start_daemon --state-file "$SCR/spaces.json"
-prefs_reset
 mkdir -p "$SCR/alpha"
 S="$(w space new "$SCR/alpha")"
 launch_app
-wait_st '.windows | length == 1 and (.windows[0].spaces | length == 1)' 20
-P="$(st --arg s "$S" '.spaces[] | select(.id==$s) | .focus')"
-kind_of() { st --arg p "$P" '[.spaces[].root | .. | objects | select(.node=="pane" and .id==$p)][0].kind'; }
-pick() { app_post "/pane/menu?pane=$P&item=$1" >/dev/null; }
-status() { curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $(TOKEN)" "http://127.0.0.1:$DEBUG_PORT/pane/menu?pane=$P&item=$1"; }
-wait_kind() { wait_st --arg p "$P" "[.spaces[].root | .. | objects | select(.node==\"pane\" and .id==\$p)][0].kind == \"$1\"" "${2:-10}"; }
+wait_st '.window_info.windows.windows | length == 1 and (.window_info.windows.windows[0].spaces | length == 1)' 20
+P="$(w space ls | jq -r --arg s "$S" '[.spaces[] | select(.id == $s)][0] | [.. | objects | select(.id? and .kind?) | .id] | first')"
+kind_of() { st --arg p "$P" '.panes[$p].kind'; }
+pick() { app_post "/panemenu?action=run&pane=$P&item=$1" >/dev/null; }
+status() { curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $(TOKEN)" "http://127.0.0.1:$DEBUG_PORT/panemenu?action=run&pane=$P&item=$1"; }
+wait_kind() { wait_st ".panes[\"$P\"].kind == \"$1\"" "${2:-10}"; }
 
 eq "the menu lists Change Type items in order" "$(st --arg p "$P" '[.panes[$p].menu[] | select(.id | startswith("kind:")) | .id | select((startswith("kind:agent:") | not) or . == "kind:agent:claude")] | join(",")')" \
   "kind:shell,kind:agent:claude,kind:browser,kind:artifact,kind:empty"

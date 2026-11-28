@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
+# Fails against the GPUI Mac app until wheel-9yu6.12 adds the debug routes it drives.
 # § Shortcut sheet (wheel-e916.14): ⌘/ opens it, ⌘/ and Esc close it, it lists the keys the keymap
 # gives each action, and a `keybind` unbind empties a row. Drives the real Mac app through its
 # debug server against this script's own daemon.
-# WHEEL_SHOTS=<dir> keeps the window snapshots (set WHEEL_APPEARANCE=light|dark for the theme).
+# WHEEL_SHOTS=<dir> keeps the window snapshots, drawn in the system appearance.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"
 trap 'app_cleanup; cleanup' EXIT
 SHOTS="${WHEEL_SHOTS:-$SCR/shots}"
 mkdir -p "$SHOTS"
-LOOK="${WHEEL_APPEARANCE:-light}"
+LOOK=system
 
 use_fake_agent
 start_daemon --state-file "$SCR/spaces.json"
-prefs_reset
 mkdir -p "$SCR/alpha"
 w space new "$SCR/alpha" >/dev/null
 launch_app

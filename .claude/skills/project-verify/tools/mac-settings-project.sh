@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Fails against the GPUI Mac app until wheel-9yu6.11 adds the debug routes it drives.
 # § 8 Settings › Project (wheel-lob2): the Project tab leaves out the keys only this machine's file
 # sets. Drives the real Mac app against this script's own daemon with one space open: /state's
 # settings rows carry machine_only, an edit of logs.push_url on the Project layer gets 404, and the
@@ -9,7 +10,6 @@ trap 'app_cleanup; cleanup' EXIT
 
 start_daemon --state-file "$SCR/spaces.json"
 SPACE="$(mkspaces 1)"
-prefs_reset
 launch_app
 check "the app connects" wait_st '.connection == "connected"' 20
 app_post "/settings?action=open" >/dev/null

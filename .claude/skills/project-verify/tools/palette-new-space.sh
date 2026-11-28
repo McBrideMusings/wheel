@@ -1,57 +1,56 @@
 #!/usr/bin/env bash
+# The open-folder step fails against the GPUI app until wheel-9yu6.18 is fixed.
 # § New Space mode of the command palette (wheel-a10q.2): open with mode=new_space, name and path
-# queries, tab, an open folder, a missing path, running a folder. Drives the real Mac app through
-# its debug server against this script's own daemon, whose home directory is a fixture.
-# WHEEL_SHOTS=<dir> keeps the window snapshots (set WHEEL_APPEARANCE=light|dark for the theme).
+# queries, tab, a missing path, running an open folder and a closed one. The palette's rows are read
+# from /state as row ids (`folder:<path>`, `missing:<path>`, `action:open-folder`). Drives the GPUI
+# Mac app through its debug server against this script's own daemon, whose home directory is a fixture.
+# WHEEL_SHOTS=<dir> keeps the window snapshots.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"
 trap 'app_cleanup; cleanup' EXIT
 SHOTS="${WHEEL_SHOTS:-$SCR/shots}"
 mkdir -p "$SHOTS"
-LOOK="${WHEEL_APPEARANCE:-light}"
 
 FAKEHOME="$SCR/home"
 mkdir -p "$FAKEHOME/Projects/wheel" "$FAKEHOME/Projects/wharf" "$FAKEHOME/Projects/notes"
 use_fake_agent
 HOME="$FAKEHOME" start_daemon --state-file "$SCR/spaces.json"
 w config set --machine spaces.roots "~/Projects" >/dev/null
-prefs_reset
 launch_app
-wait_st '.windows | length == 1' 20
+wait_st '.window_info.windows.windows | length == 1' 20
 
-shot() { app_post "/window/snapshot?path=$SHOTS/new-space-$1-$LOOK.png" >/dev/null && echo "     shot $SHOTS/new-space-$1-$LOOK.png"; }
-rows() { st -c '[.palette.rows[] | .kind + ":" + .title]'; }
+shot() { app_post "/window/snapshot?path=$SHOTS/new-space-$1.png" >/dev/null && echo "     shot $SHOTS/new-space-$1.png"; }
+rows() { st -c '.palette.rows'; }
 palette() { app_post "/palette?$1" >/dev/null; }
 settle() { sleep 0.6; }
 
 palette "action=open&mode=new_space"
 settle
 eq "the palette opens in new_space mode" "$(st .palette.mode)" "new_space"
-eq "an empty field lists the root's folders, Choose in Finder… last" "$(rows)" \
-  '["folder:notes","folder:wharf","folder:wheel","open_folder:Choose in Finder…"]'
+eq "an empty field lists the root's folders, Open Folder last" "$(rows)" \
+  "[\"folder:$FAKEHOME/Projects/notes\",\"folder:$FAKEHOME/Projects/wharf\",\"folder:$FAKEHOME/Projects/wheel\",\"action:open-folder\"]"
 shot empty
 
 palette "action=type&text=whe"
 settle
-eq "a name with no path finds the folder under the root" "$(rows)" '["folder:wheel","open_folder:Choose in Finder…"]'
-eq "its row names the absolute path" "$(st '.palette.rows[0].detail')" "$FAKEHOME/Projects/wheel"
+eq "a name with no path finds the folder under the root, by its absolute path" "$(rows)" "[\"folder:$FAKEHOME/Projects/wheel\",\"action:open-folder\"]"
 shot name
 
 palette "action=type&text=~/Projects/wh"
 settle
-eq "a path query lists that folder's subfolders matching the rest" "$(st -c "[.palette.rows[].title]")" '["wharf","wheel","Choose in Finder…"]'
+eq "a path query lists that folder's subfolders matching the rest" "$(rows)" "[\"folder:$FAKEHOME/Projects/wharf\",\"folder:$FAKEHOME/Projects/wheel\",\"action:open-folder\"]"
 shot path
 palette "action=select&index=1"
-palette "action=tab"
+app_post "/key?keys=tab" >/dev/null
 settle
 eq "tab completes the query with the way it was typed" "$(st .palette.query)" "~/Projects/wheel/"
 
-# An open folder says so, and running it shows that space.
+# An open folder is still listed, and running it shows that space.
 SP="$(w space new "$FAKEHOME/Projects/wharf")"
 wait_st '.spaces | length >= 1' 10
 palette "action=type&text=~/Projects/wha"
 settle
-eq "a folder that is open says so" "$(st '.palette.rows[0].detail')" "open · $FAKEHOME/Projects/wharf"
+eq "an open folder is still listed" "$(st '.palette.rows[0]')" "folder:$FAKEHOME/Projects/wharf"
 BEFORE="$(w space ls | jq '.spaces | length')"
 palette "action=run"
 settle
@@ -62,7 +61,7 @@ eq "and closes the palette" "$(st .palette.open)" "false"
 palette "action=open&mode=new_space"
 palette "action=type&text=~/Projcts/wh"
 settle
-eq "a missing path says so, with Choose in Finder… below" "$(rows)" '["missing:No folder at ~/Projcts/","open_folder:Choose in Finder…"]'
+eq "a missing path says so, with Open Folder below" "$(rows)" '["missing:~/Projcts/","action:open-folder"]'
 shot missing
 
 # Running a folder that is not open makes its space.
@@ -73,6 +72,6 @@ wait_st '.palette.open == false' 5
 settle
 eq "running a closed folder creates a space for it" "$(w space ls | jq -r '[.spaces[].cwd] | map(select(endswith("/Projects/wheel"))) | length')" "1"
 NEWSP="$(w space ls | jq -r '[.spaces[] | select(.cwd | endswith("/Projects/wheel")) | .id][0]')"
-eq "and the focused window shows that new space" "$(st '[.windows[] | select(.focused)][0].active')" "$NEWSP"
+eq "and the focused window shows that new space" "$(st '[.window_info.windows.windows[] | select(.focused)][0].active')" "$NEWSP"
 
 finish

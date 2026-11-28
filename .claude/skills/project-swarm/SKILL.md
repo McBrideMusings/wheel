@@ -99,4 +99,4 @@ a commit: the person reads it first.
 
 ## Per-worker resources, added for the Mac app's checks
 
-The windows, menu bar, drag, server and pairing checks (`.claude/skills/project-verify/tools/windows.sh`, `menubar.sh`, `window-commands.sh`, `drag.sh`, `server.sh`, `pairing-window.sh`) launch the built app with `open -g -n`, each on its own debug port and its own preferences domain (`WHEEL_PREFS_SUITE`), and start their own wheeld. Run them as they are through `turnstile run -- bash .claude/skills/project-verify/tools/<name>.sh` from the worktree. They never call `screencapture` and never touch the person's windows or daemon.
+The checks that source `.claude/skills/project-verify/tools/mac-lib.sh` (`window-commands.sh`, `title-row.sh`, `tab-click.sh`, `space-menu.sh`, `status.sh` and the rest) launch the built GPUI app hidden with `open -g -n`, each on its own debug port and its own `HOME`, and start their own wheeld. Run them as they are through `turnstile run -- bash .claude/skills/project-verify/tools/<name>.sh` from the worktree. They never call `screencapture` and never touch the person's windows or daemon.

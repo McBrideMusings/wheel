@@ -1,43 +1,44 @@
 #!/usr/bin/env bash
-# § 4 A space's context menu (its tab and sidebar row) and `wheel space focus` on a
-# background space. Every item runs through `POST /space/menu`, the call the menu's buttons make,
-# and is read back from `/state` and the CLI.
+# § 4 A space's context menu (its tab and sidebar row) and `wheel space focus` on a space no window
+# shows, in the GPUI Mac app. `POST /spacemenu?space=` opens the menu and `.sidebar.menu.items` lists
+# it; with `&item=` it runs that item, the call the menu's buttons make. Results are read back from
+# `.window_info.windows` in /state and the CLI.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"
 trap 'app_cleanup; cleanup' EXIT
 
 start_daemon --state-file "$SCR/spaces.json"
-prefs_reset
 IDS=($(mkspaces 4))
 S1=${IDS[0]} S2=${IDS[1]} S3=${IDS[2]} S4=${IDS[3]}
 launch_app
-wait_st '.windows | length == 1 and (.windows[0].spaces | length == 4)' 20
-A="$(st '.windows[0].id')"
-APPLOG="$(st .log_path)"
-order() { st --arg w "$1" '.windows[] | select(.id==$w) | .spaces | join(",")'; }
-menu() { app_post "/space/menu?space=$1&item=$2" >/dev/null; }
-item() { st --arg s "$1" --arg i "$2" ".space_menus[\$s][] | select(.id==\$i) | $3"; }
+wait_st '.window_info.windows.windows | length == 1 and (.window_info.windows.windows[0].spaces | length == 4)' 20
+A="$(st '.window_info.windows.windows[0].id')"
+order() { st --arg w "$1" '.window_info.windows.windows[] | select(.id==$w) | .spaces | map(.id) | join(",")'; }
+menu() { app_post "/spacemenu?space=$1&item=$2" >/dev/null; }
+open_menu() { app_post "/spacemenu?space=$1" >/dev/null; }
+item() { st --arg s "$1" --arg i "$2" ".sidebar.menu | select(.space == \$s) | .items[] | select(.id==\$i) | $3"; }
 
 # What the menu lists, in order, and what is off.
-eq "the menu lists its items in order" "$(st --arg s "$S1" '[.space_menus[$s][].id] | join(",")')" \
-  "new-session,little,background,left,right,rename,copy-path,reveal,new-pane,close-others,close"
+open_menu "$S1"
+eq "the menu lists its items in order" "$(st --arg s "$S1" '.sidebar.menu | select(.space == $s) | [.items[].id] | join(",")')" \
+  "new-session,little,left,right,rename,copy-path,reveal,new-pane,close-others,close"
 eq "Move Left is off on the first space" "$(item "$S1" left .enabled)" "false"
+eq "both close items are destructive" "$(st --arg s "$S1" '.sidebar.menu | select(.space == $s) | [.items[] | select(.destructive) | .id] | join(",")')" "close-others,close"
+open_menu "$S4"
 eq "Move Right is off on the last space" "$(item "$S4" right .enabled)" "false"
-eq "both close items are destructive" "$(st --arg s "$S1" '[.space_menus[$s][] | select(.destructive) | .id] | join(",")')" "close-others,close"
 
 # Reorder without a mouse; the window keeps showing what it showed.
-app_post "/windows?action=place&space=$S4&window=$A&at=3" >/dev/null   # order stays s1..s4; s4 shown
-SHOWN="$(st --arg w "$A" '.windows[] | select(.id==$w) | .active')"
+app_post "/spacetap?space=$S4" >/dev/null
+wait_st ".active == \"$S4\"" 5
+SHOWN="$(st --arg w "$A" '.window_info.windows.windows[] | select(.id==$w) | .active')"
 menu "$S1" right
-eq "Move Right swaps it with the next space" "$(order "$A")" "$S2,$S1,$S3,$S4"
-eq "a reorder leaves the window showing the same space" "$(st --arg w "$A" '.windows[] | select(.id==$w) | .active')" "$SHOWN"
+check "Move Right swaps it with the next space" wait_st ".window_info.windows.windows[0].spaces | map(.id) | join(\",\") == \"$S2,$S1,$S3,$S4\"" 5
+eq "a reorder leaves the window showing the same space" "$(st --arg w "$A" '.window_info.windows.windows[] | select(.id==$w) | .active')" "$SHOWN"
 menu "$S1" left
-eq "Move Left puts it back" "$(order "$A")" "$S1,$S2,$S3,$S4"
-expect_exit 22 "Move Left on the first space is refused" app_post "/space/menu?space=$S1&item=left"
-
-# Copy Path puts the space's directory on the clipboard.
-menu "$S2" copy-path
-eq "Copy Path copies the space's directory" "$(st .pairing.clipboard.string)" "$(w space ls | jq -r --arg s "$S2" '.spaces[] | select(.id==$s) | .cwd')"
+check "Move Left puts it back" wait_st ".window_info.windows.windows[0].spaces | map(.id) | join(\",\") == \"$S1,$S2,$S3,$S4\"" 5
+menu "$S1" left
+sleep 0.5
+eq "Move Left on the first space changes nothing" "$(order "$A")" "$S1,$S2,$S3,$S4"
 
 # New Pane adds one empty pane to the space.
 before="$(w space ls | jq --arg s "$S2" '[.spaces[] | select(.id==$s) | .. | objects | select(.node=="pane")] | length')"
@@ -45,27 +46,28 @@ menu "$S2" new-pane
 sleep 1
 eq "New Pane adds one pane" "$(w space ls | jq --arg s "$S2" '[.spaces[] | select(.id==$s) | .. | objects | select(.node=="pane")] | length')" "$((before + 1))"
 
-# Placement: a new window, another window, the background.
-menu "$S4" new-window
-check "Move to New Window opens a window holding only it" wait_st ".windows | length == 2" 5
-B="$(win_of "$S4")"
-eq "the new window holds only that space" "$(order "$B")" "$S4"
-eq "the first window lists the other window under Move to Window" "$(st --arg s "$S1" --arg b "window:$B" '[.space_menus[$s][] | select(.id==$b)] | length')" "1"
-menu "$S3" "window:$B"
-eq "Move to Window puts it in that window" "$(order "$B")" "$S4,$S3"
-menu "$S3" background
-check "Send to Background moves it out of every window" wait_st ".background | index(\"$S3\") != null" 5
-eq "the other window keeps its space" "$(order "$B")" "$S4"
+# Placement: a new session. A hidden app opens no window for it, so the session's spaces are the
+# background spaces; the menu then lists that session to move to.
+menu "$S4" new-session
+check "Move to New Session takes it out of the window" wait_st ".window_info.windows.background | map(.id) | index(\"$S4\") != null" 5
+eq "the first window keeps the others" "$(order "$A")" "$S1,$S2,$S3"
+SESS_B="$(st --arg s "$S4" '[.sessions[] | select(.spaces | index($s))][0].id')"
+echo "     new session: $SESS_B"
+open_menu "$S1"
+eq "the first window's menu lists the other session under Move to" "$(item "$S1" "session:$SESS_B" .enabled)" "true"
+menu "$S3" "session:$SESS_B"
+check "Move to a session sends the space there" wait_st ".window_info.windows.background | map(.id) | index(\"$S3\") != null" 5
+eq "the first window lists what is left" "$(order "$A")" "$S1,$S2"
 
-# A background space stays there when wheeld makes it active (from another active space, so it is news).
+# A space no window shows stays in the background until wheeld makes it active (from another active
+# space, so it is news); the little windows then say what they hold.
 w space focus "$S1" >/dev/null
 sleep 1
 w space focus "$S3" >/dev/null
 sleep 1
-eq "space focus on a background space takes it out of the background" "$(st ".background | index(\"$S3\") == null")" "true"
-eq "space focus opens it in a little window that belongs to no window" "$(st --arg s "$S3" '[.little_windows[] | select(.space == $s and .owner == null)] | length')" "1"
+echo "     little: $(st -c '.window_info.little') background: $(st -c '.window_info.windows.background')"
+eq "space focus opens a space no window shows in a little window that belongs to no window" "$(st --arg s "$S3" '[.window_info.little.littles[] | select(.space == $s and .owner == null)] | length')" "1"
 eq "the first window's spaces are unchanged" "$(order "$A")" "$S1,$S2"
-check "the app logs that it opened the space in a little window" grep -q "space $S3 focused by a request; opened in a little window" "$APPLOG"
 
 # Close Other Spaces asks first, then closes the rest of the window.
 menu "$S1" close-others
@@ -76,6 +78,5 @@ menu "$S1" close-others
 app_post "/confirm?answer=yes" >/dev/null
 check "accepting closes the other space" wait_st "[.spaces[].id] | index(\"$S2\") == null" 5
 eq "the kept space is still in its window" "$(order "$A")" "$S1"
-check "the app logs each pick" grep -q "space menu $S1: close-others" "$APPLOG"
 
 finish

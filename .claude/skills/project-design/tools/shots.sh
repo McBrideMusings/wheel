@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# shots.sh [<surface>[:<state>] ...]: render every state of a Wheel surface in the real Mac app,
-# light and dark, and print one PNG path per shot. No argument shoots every surface.
+# shots.sh [<surface>[:<state>] ...]: render every state of a Wheel surface in the real Mac app
+# (the GPUI client, in the system's appearance), and print one PNG path per shot. No argument shoots every surface.
 #
 # Surfaces and states (DESIGN.md names each):
 #   window : no-spaces, empty-pane, grid (a terminal beside an agent), sidebar-open
@@ -8,7 +8,7 @@
 #
 # Runs its own daemon and the GPUI app from `python3 clients/gpui/tools/build.py` (project-verify's mac-lib.sh),
 # never touching the person's Wheel. PNGs go to $WHEEL_SHOTS, default
-# /private/tmp/claude/wheel/shots/<surface>-<state>-<theme>.png.
+# /private/tmp/claude/wheel/shots/<surface>-<state>.png.
 set -uo pipefail
 VERIFY_TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../project-verify/tools" && pwd)"
 source "$VERIFY_TOOLS/lib.sh"
@@ -31,7 +31,8 @@ use_fake_agent
 start_daemon --state-file "$SCR/spaces.json"
 source "$VERIFY_TOOLS/mac-lib.sh"
 trap 'app_cleanup; cleanup' EXIT
-prefs_reset
+launch_app
+wait_st '.connection == "connected"' 20 || { echo "shots.sh: the app did not connect" >&2; exit 1; }
 
 pane_of() { w space ls | jq -r --arg s "$1" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id'; }
 
@@ -61,23 +62,15 @@ setup() {
 
 for state in "${want[@]}"; do
   setup "$state"
-  for theme in light dark; do
-    WHEEL_APPEARANCE=$theme
-    if [ -n "$(app_pid)" ]; then quit_app; fi
-    launch_app
-    wait_st '.connection == "connected"' 20 || { echo "shots.sh: the app did not connect" >&2; exit 1; }
-    [ -n "$FOCUS" ] && app_post "/focus?space=$FOCUS" >/dev/null
-    case "$state" in
-      window:sidebar-open) app_post "/sidebar?open=true" >/dev/null ;;
-      *) app_post "/sidebar?open=false" >/dev/null ;;
-    esac
-    app_post "/window/front" >/dev/null
-    sleep 2
-    out="$SHOTS/${state%%:*}-${state#*:}-$theme.png"
-    app_post "/window/snapshot?path=$out" >/dev/null
-    if [ -s "$out" ]; then echo "$out"; else echo "shots.sh: no snapshot for $state ($theme)" >&2; FAIL=$((FAIL + 1)); fi
-  done
-  unset WHEEL_APPEARANCE
+  [ -n "$FOCUS" ] && app_post "/focus?space=$FOCUS" >/dev/null
+  case "$state" in
+    window:sidebar-open) app_post "/sidebar?open=true" >/dev/null ;;
+    *) app_post "/sidebar?open=false" >/dev/null ;;
+  esac
+  sleep 2
+  out="$SHOTS/${state%%:*}-${state#*:}.png"
+  app_post "/window/snapshot?path=$out" >/dev/null
+  if [ -s "$out" ]; then echo "$out"; else echo "shots.sh: no snapshot for $state" >&2; FAIL=$((FAIL + 1)); fi
   for s in $(w space ls | jq -r '.spaces[].id'); do w space close "$s" >/dev/null 2>&1 || true; done
 done
 exit $(( FAIL > 0 ))

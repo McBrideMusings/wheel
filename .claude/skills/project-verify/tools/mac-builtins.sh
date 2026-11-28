@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
+# Fails against the GPUI Mac app until wheel-9yu6.11 adds the debug routes it drives.
 # § 2c-builtins in the Mac app (wheel-9gxt.2): Settings › Artifacts lists the built-ins, installs,
 # stops an update on an edited file with its diff, and removes. Window shots of the tab before and
-# after Install go to $WHEEL_SHOTS (when set), named after WHEEL_APPEARANCE: run it with light, then dark.
+# after Install go to $WHEEL_SHOTS (when set), in the system appearance.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"
 trap 'app_cleanup; cleanup' EXIT
 
 start_daemon --state-file "$SCR/spaces.json"
-prefs_reset
 DIR="$INST/artifacts/sample"
-LOOK="${WHEEL_APPEARANCE:-system}"
+LOOK=system
 shot() { [ -z "${WHEEL_SHOTS:-}" ] || { app_post "/window/front?which=settings" >/dev/null; sleep 0.6; app_post "/window/snapshot?which=settings&path=$WHEEL_SHOTS/artifacts-$1-$LOOK.png" >/dev/null; }; }
 
 launch_app

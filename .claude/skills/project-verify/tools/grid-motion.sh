@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Fails against the GPUI Mac app until wheel-9yu6.9 adds the debug routes it drives.
 # § 4 Grid motion (wheel-t4gx.1): what a layout change costs today. A 2x2 grid of terminals in the
 # real Mac app takes a scripted divider drag (steps for 2.5 s, then the drop) and then a zoom
 # toggle pair repeated for 2.5 s; the app's `/metrics` records the main thread's frame gaps, how
@@ -11,7 +12,6 @@ trap 'app_cleanup; cleanup' EXIT
 
 start_daemon --state-file "$SCR/spaces.json"
 mkspaces 1 >/dev/null
-prefs_reset
 
 # The 2x2 grid: p1 | p2 as the root split, each side split top / bottom.
 P1="$(w status --json | jq -r '[.. | objects | select(.kind? != null) | .id][0]')"

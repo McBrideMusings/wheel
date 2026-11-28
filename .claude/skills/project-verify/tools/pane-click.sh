@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Fails against the GPUI Mac app until wheel-9yu6.13 adds the debug routes it drives.
 # wheel-44rs: a press anywhere in a pane focuses it, whatever the pane shows. One click monitor
 # watches the window's mouse-downs and maps each to the pane under it, so a page or a terminal that
 # takes the press for itself still moves the focus. Each click is a real mouse event sent through
@@ -6,12 +7,11 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"
 trap 'app_cleanup; cleanup' EXIT
-LOOK="${WHEEL_APPEARANCE:-light}"
+LOOK=system
 shot() { [ -z "${WHEEL_SHOTS:-}" ] || { mkdir -p "$WHEEL_SHOTS"; app_post "/window/snapshot?$2&path=$WHEEL_SHOTS/pane-click-$1-$LOOK.png" >/dev/null && echo "     shot $WHEEL_SHOTS/pane-click-$1-$LOOK.png"; }; }
 
 use_fake_agent
 start_daemon --state-file "$SCR/spaces.json"
-prefs_reset
 mkdir -p "$SCR/alpha/site" "$SCR/beta"
 printf '<html><body style="margin:0;height:100vh">page</body></html>\n' >"$SCR/alpha/site/index.html"
 printf '[artifacts.site]\npath = "site"\n' >"$SCR/alpha/wheel.toml"

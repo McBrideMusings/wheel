@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Fails against the GPUI Mac app until wheel-9yu6.13 adds the debug routes it drives.
 # § 4 A space's pane count as stacked layers on its tab and sidebar row: spaces holding 1, 2, 3 and
 # 5 panes draw 1, 2, 3 and 4 layers (`/state` spaces[].stack.layers), `wheel pane split` adds a
 # layer without a relaunch, and the window snapshots (light and dark) are saved for a look.
@@ -8,7 +9,6 @@ source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"
 trap 'app_cleanup; cleanup' EXIT
 
 start_daemon --state-file "$SCR/spaces.json"
-prefs_reset
 IDS=($(mkspaces 4))
 launch_app
 wait_st '.windows | length == 1 and (.windows[0].spaces | length == 4)' 20
@@ -39,12 +39,9 @@ poll 20 sh -c "[ \"\$(curl -sf -H 'Authorization: Bearer $(TOKEN)' http://127.0.
 eq "a split adds a layer without a relaunch" "$(layers "${IDS[0]}")" 2
 
 OUT="${WHEEL_SHOTS:-$SCR}"; mkdir -p "$OUT"
-for mode in light dark; do
-  kill_app; DEBUG_PORT=""; WHEEL_APPEARANCE=$mode launch_app
-  wait_st '.windows | length == 1 and (.windows[0].spaces | length == 4)' 20
-  sleep 1
-  app_post "/window/snapshot?path=$OUT/pane-stack-$mode.png" >/dev/null
-  check "$mode snapshot written" test -s "$OUT/pane-stack-$mode.png"
-  echo "snapshot: $OUT/pane-stack-$mode.png"
-done
+wait_st '(.window_info.windows.windows | length) == 1 and (.window_info.windows.windows[0].spaces | length) == 4' 20
+sleep 1
+app_post "/window/snapshot?path=$OUT/pane-stack.png" >/dev/null
+check "snapshot written" test -s "$OUT/pane-stack.png"
+echo "snapshot: $OUT/pane-stack.png"
 finish

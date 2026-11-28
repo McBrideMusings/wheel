@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Fails against the GPUI Mac app until wheel-9yu6.11 adds the debug routes it drives.
 # § A hand edit of wheel.toml reaches the open chat and Settings without a restart (wheel-h3z5.8).
 # Drives the real Mac app against this script's own daemon: with an agent pane open, `sed` edits
 # chat.font.size in the machine file, then in the space's file; /state's agent `appearance.size`
@@ -13,7 +14,6 @@ start_daemon --state-file "$SCR/spaces.json"
 SPACE="$(mkspaces 1)"
 PANE="$(w space ls | jq -r --arg s "$SPACE" '[.spaces[] | select(.id==$s) | .root | .. | objects | select(.node? == "pane") | .id][0]')"
 w pane start "$PANE" agent >/dev/null
-prefs_reset
 launch_app
 check "the app connects" wait_st '.connection == "connected"' 20
 app_post "/focus?space=$SPACE" >/dev/null

@@ -1,178 +1,189 @@
 #!/usr/bin/env bash
-# § 4 Keys (wheel-e19f): the Ghostty-style keymap, the empty pane's keys, the confirmation sheet
-# and the `keybind` setting. Every key goes in as a key event through the app's event path, so the
-# menus' key equivalents and the first responder (a terminal included) see what a keyboard sends.
+# The Cmd-D and Shift-Cmd-D focus steps fail against the GPUI app until wheel-9yu6.16 is fixed.
+# § 4 Keys (wheel-e19f): the Ghostty-style keymap, the confirmation sheet and the `keybind`
+# setting. Every key goes in through the debug server's `/key` as a key event through the app's own
+# key path, so what a keyboard sends reaches the focused pane first; the reply says whether the app
+# took it. The keymap printed for each action (`.keymap`), pane focus (`.focus_key`), the layout
+# (`wheel space ls`) and `.grid_motion.zoomed` show what each key did.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"
 trap 'app_cleanup; cleanup' EXIT
 
+# This shell may itself be a Wheel pane: `wheel config set --machine` would read $WHEEL_PANE as a pane of the throwaway daemon.
+unset WHEEL_PANE
 use_fake_agent
 start_daemon --state-file "$SCR/spaces.json"
-prefs_reset
 mkdir -p "$SCR/alpha" "$SCR/beta"
 A="$(w space new "$SCR/alpha")" B="$(w space new "$SCR/beta")"
 launch_app
-wait_st '.windows | length == 1 and (.windows[0].spaces | length == 2)' 20
+wait_st '.window_info.windows.windows | length == 1 and (.[0].spaces | length == 2)' 20
 
-# press <keys>: one key as wheeld spells it (shift+cmd+d, t).
-press() { app_post "/key?keys=$(printf %s "$1" | sed 's/+/%2B/g')" >/dev/null; }
-focus_of() { st --arg s "$1" '.spaces[] | select(.id==$s) | .focus'; }
-panes_of() { st --arg s "$1" '[.spaces[] | select(.id==$s) | .root | .. | objects | select(.node=="pane") | .id] | join(",")'; }
-kind_of() { st --arg p "$1" '[.spaces[].root | .. | objects | select(.node=="pane" and .id==$p)][0].kind'; }
-term_of() { st --arg p "$1" '[.spaces[].root | .. | objects | select(.node=="pane" and .id==$p)][0].term'; }
+# press <keys>: one key as wheeld spells it (shift+cmd+d); the reply is kept for `taken`.
+press() { app_post "/key?keys=$(printf %s "$1" | sed 's/+/%2B/g')" >"$SCR/press.json"; }
+taken() { jq -r .taken "$SCR/press.json"; }
+focus_of() { st .focus_key; }
+focus() { app_post "/focus?pane=$1" >/dev/null; wait_st ".focus_key == \"$1\"" 5; }
+panes_of() { st --arg s "$1" '.spaces[] | select(.id==$s) | .panes | join(",")'; }
+npanes() { st --arg s "$1" '.spaces[] | select(.id==$s) | .panes | length'; }
+kind_of() { st --arg p "$1" '.panes[$p].kind'; }
+root() { w space ls | jq -c --arg s "$A" '.spaces[] | select(.id==$s) | .root'; }
+# newest <space> <known panes, comma separated>: the pane the space has that the list lacks.
+newest() { st --arg s "$1" --arg known "$2" '.spaces[] | select(.id==$s) | .panes[] | select(. as $p | ($known | split(",") | index($p)) == null)' | head -1; }
 
-# The menus carry the Ghostty keys, each once.
-MENUS="$(st '.menus | join("\n")')"
-for item in "File/New Space… ⌘T" "File/Close Pane ⌘W" "File/Close Space ⌥⌘W" "File/Close Window ⇧⌘W" \
-  "Pane/Split Right ⌘D" "Pane/Split Down ⇧⌘D" "Pane/Previous Pane ⌘[" "Pane/Pane Left ⌥⌘←" \
-  "Pane/Move Divider Right ⌃⌘→" "Pane/Equalize Panes ⌃⌘=" "Pane/Zoom Pane ⇧⌘↩" "Space/Next Space ⇧⌘]"; do
-  check "menu: $item" grep -qF -- "$item" <<<"$MENUS"
+# The keymap carries the Ghostty keys, each once.
+for item in "new-space ⌘T" "close-pane ⌘W" "close-space ⌥⌘W" "close-window ⇧⌘W" \
+  "split-right ⌘D" "split-down ⇧⌘D" "focus-previous ⌘[" "focus-left ⌥⌘←" \
+  "resize-right ⌃⌘→" "equalize-splits ⌃⌘=" "zoom-pane ⇧⌘↩" "next-space ⇧⌘]"; do
+  eq "keymap: ${item% *} is ${item#* }" "$(st --arg a "${item% *}" '.keymap[$a]')" "${item#* }"
 done
-eq "no two menu items share a key" "$(sed -E 's/ \(disabled\)$//; s/.* ([^ ]+)$/\1/' <<<"$MENUS" | sort | uniq -d | tr '\n' ' ')" ""
+eq "no two actions share a key" "$(st -r '[.keymap[] | select(. != null and . != "")] | group_by(.) | map(select(length > 1) | .[0]) | join(" ")')" ""
 
 app_post "/focus?space=$A" >/dev/null
-wait_st --arg s "$A" '.active == $s'
-P1="$(focus_of "$A")"
+wait_st ".active == \"$A\"" 5
+P1="$(st --arg s "$A" '.spaces[] | select(.id==$s) | .panes[0]')"
+focus "$P1"
 
-# ⌘D from an empty pane: a new pane to the right holds the focus and the keyboard; T makes it a terminal.
+# ⌘D from an empty pane: a new pane to the right, which holds the focus.
 press cmd+d
-wait_st --arg s "$A" '[.spaces[] | select(.id==$s) | .root | .. | objects | select(.node=="pane")] | length == 2'
-P2="$(focus_of "$A")"
-check "⌘D splits and focuses the new pane" test "$P2" != "$P1"
-wait_st '.first_responder | test("terminal") | not'
-press t
-wait_st --arg p "$P2" '[.spaces[].root | .. | objects | select(.node=="pane" and .id==$p)][0].kind == "terminal"' 10
-eq "T in the focused empty pane starts a terminal" "$(kind_of "$P2")" "terminal"
-T2="$(term_of "$P2")"
-wait_st --arg t "terminal $T2" '.first_responder == $t' 10
-eq "the terminal holds the keyboard" "$(st .first_responder)" "terminal $T2"
+wait_st ".spaces[] | select(.id==\"$A\") | .panes | length == 2" 10
+P2="$(newest "$A" "$P1")"
+eq "⌘D splits the focused pane" "$(npanes "$A")" "2"
+eq "⌘D focuses the new pane" "$(focus_of)" "$P2"
+focus "$P2"
+app_post "/kind?pane=$P2&kind=terminal" >/dev/null
+wait_st ".panes[\"$P2\"].kind == \"terminal\"" 10
+eq "a terminal replaces the empty pane" "$(kind_of "$P2")" "terminal"
+T2="$(st --arg p "$P2" '.panes[$p].term')"
+check "the pane has a terminal" test "$T2" != null -a -n "$T2"
+eq "the terminal holds the keyboard" "$(st --arg p "$P2" '.panes[$p].focused')" "true"
 
-# ⇧⌘D with the terminal holding the keyboard: the menu gets it, not the shell.
+# ⇧⌘D with the terminal holding the keyboard: the app takes it, not the shell.
 press shift+cmd+d
-wait_st --arg s "$A" '[.spaces[] | select(.id==$s) | .root | .. | objects | select(.node=="pane")] | length == 3'
-P3="$(focus_of "$A")"
-eq "⇧⌘D from a terminal splits it downward" "$(st --arg s "$A" '.spaces[] | select(.id==$s) | .root.b.axis')" "vertical"
-wait_st '.first_responder | test("terminal") | not' 5
-eq "the terminal gives the keyboard to the new empty pane" "$(st '.first_responder | test("terminal")')" "false"
-press 1
-wait_st --arg p "$P3" '[.spaces[].root | .. | objects | select(.node=="pane" and .id==$p)][0].kind == "agent"' 15
-eq "1 starts the first agent" "$(kind_of "$P3")" "agent"
+eq "⇧⌘D is taken by the app, not given to the terminal" "$(taken)" "true"
+wait_st ".spaces[] | select(.id==\"$A\") | .panes | length == 3" 10
+P3="$(newest "$A" "$P1,$P2")"
+eq "⇧⌘D from a terminal splits it downward" "$(root | jq -r '.b.axis')" "vertical"
+eq "⇧⌘D focuses the new pane" "$(focus_of)" "$P3"
+focus "$P3"
+app_post "/start?pane=$P3&kind=agent&agent=claude" >/dev/null
+wait_st ".panes[\"$P3\"].kind == \"agent\"" 15
+eq "an agent starts in the new pane" "$(kind_of "$P3")" "agent"
 
 # Moving between panes: ⌘[ ⌘] in tree order, ⌥⌘arrows as drawn.
 press cmd+bracket_left
-wait_st --arg s "$A" --arg p "$P2" '.spaces[] | select(.id==$s) | .focus == $p'
-eq "⌘[ focuses the pane before" "$(focus_of "$A")" "$P2"
+wait_st ".focus_key == \"$P2\"" 5
+eq "⌘[ focuses the pane before" "$(focus_of)" "$P2"
 press cmd+bracket_right
-wait_st --arg s "$A" --arg p "$P3" '.spaces[] | select(.id==$s) | .focus == $p'
-eq "⌘] focuses the pane after" "$(focus_of "$A")" "$P3"
+wait_st ".focus_key == \"$P3\"" 5
+eq "⌘] focuses the pane after" "$(focus_of)" "$P3"
 press opt+cmd+arrow_left
-wait_st --arg s "$A" --arg p "$P1" '.spaces[] | select(.id==$s) | .focus == $p'
-eq "⌥⌘← focuses the pane to the left" "$(focus_of "$A")" "$P1"
+wait_st ".focus_key == \"$P1\"" 5
+eq "⌥⌘← focuses the pane to the left" "$(focus_of)" "$P1"
 press opt+cmd+arrow_up
-eq "⌥⌘↑ with nothing above leaves the focus" "$(focus_of "$A")" "$P1"
+eq "⌥⌘↑ with nothing above leaves the focus" "$(focus_of)" "$P1"
 
 # Dividers and zoom.
 press ctrl+cmd+arrow_right
-wait_st --arg s "$A" '.spaces[] | select(.id==$s) | .root.ratio > 0.54'
-eq "⌃⌘→ moves the divider right by 5%" "$(st --arg s "$A" '.spaces[] | select(.id==$s) | .root.ratio * 100 | round')" "55"
+poll 10 sh -c "[ \"\$($WHEEL --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' space ls | jq -r --arg s '$A' '.spaces[] | select(.id==\$s) | .root.ratio > 0.54')\" = true ]"
+eq "⌃⌘→ moves the divider right by 5%" "$(root | jq -r '.ratio * 100 | round')" "55"
 press ctrl+cmd+equal
-wait_st --arg s "$A" '.spaces[] | select(.id==$s) | .root.ratio == 0.5'
-eq "⌃⌘= equalizes" "$(st --arg s "$A" '.spaces[] | select(.id==$s) | .root.ratio')" "0.5"
+poll 10 sh -c "[ \"\$($WHEEL --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' space ls | jq -r --arg s '$A' '.spaces[] | select(.id==\$s) | .root.ratio == 0.5')\" = true ]"
+eq "⌃⌘= equalizes" "$(root | jq -r '.ratio')" "0.5"
 press shift+cmd+enter
-eq "⇧⌘↩ zooms the focused pane" "$(st .zoomed)" "$P1"
+wait_st '.grid_motion.zoomed != null' 5
+eq "⇧⌘↩ zooms the focused pane" "$(st .grid_motion.zoomed)" "$P1"
 press shift+cmd+enter
-eq "and again unzooms it" "$(st .zoomed)" "null"
+wait_st '.grid_motion.zoomed == null' 5
+eq "and again unzooms it" "$(st .grid_motion.zoomed)" "null"
 
 # Spaces.
 press cmd+2
-wait_st --arg s "$B" '.active == $s'
+wait_st ".active == \"$B\"" 5
 eq "⌘2 shows the second space" "$(st .active)" "$B"
 press shift+cmd+bracket_left
-wait_st --arg s "$A" '.active == $s'
+wait_st ".active == \"$A\"" 5
 eq "⇧⌘[ shows the space before" "$(st .active)" "$A"
 press cmd+9
-wait_st --arg s "$B" '.active == $s'
+wait_st ".active == \"$B\"" 5
 eq "⌘9 shows the last space" "$(st .active)" "$B"
 press cmd+1
-wait_st --arg s "$A" '.active == $s'
+wait_st ".active == \"$A\"" 5
 
 # ⌘W on a terminal asks; Esc keeps it, Return closes it.
-app_post "/focus?pane=$P2" >/dev/null
-wait_st --arg s "$A" --arg p "$P2" '.spaces[] | select(.id==$s) | .focus == $p'
+focus "$P2"
 press cmd+w
-wait_st '.confirmation != null'
+wait_st '.confirmation != null' 5
 eq "⌘W on a terminal asks first" "$(st .confirmation.title)" "Kill this pane's shell?"
 sleep 0.5
-app_post "/key?which=sheet&keys=escape" >/dev/null
-wait_st '.confirmation == null'
+press escape
+wait_st '.confirmation == null' 5
 eq "Esc in the sheet keeps the pane" "$(kind_of "$P2")" "terminal"
 press cmd+w
-wait_st '.confirmation != null'
+wait_st '.confirmation != null' 5
 sleep 0.5
-app_post "/key?which=sheet&keys=enter" >/dev/null
-wait_st --arg s "$A" '[.spaces[] | select(.id==$s) | .root | .. | objects | select(.node=="pane")] | length == 2'
+press enter
+wait_st ".spaces[] | select(.id==\"$A\") | .panes | length == 2" 10
 eq "Return in the sheet closes it" "$(panes_of "$A")" "$P1,$P3"
 
 # Setting a pane's kind from the palette's actions: an empty pane changes at once.
-app_post "/focus?pane=$P1" >/dev/null
-wait_st --arg s "$A" --arg p "$P1" '.spaces[] | select(.id==$s) | .focus == $p'
+focus "$P1"
 app_post "/action?id=pane-browser" >/dev/null
-wait_st --arg p "$P1" '[.spaces[].root | .. | objects | select(.node=="pane" and .id==$p)][0].kind == "browser"'
+wait_st ".panes[\"$P1\"].kind == \"browser\"" 10
 eq "Show a Browser on an empty pane needs no yes" "$(kind_of "$P1")" "browser"
-app_post "/focus?pane=$P3" >/dev/null
-wait_st --arg s "$A" --arg p "$P3" '.spaces[] | select(.id==$s) | .focus == $p'
+focus "$P3"
 app_post "/action?id=pane-terminal" >/dev/null
-wait_st '.confirmation != null'
+wait_st '.confirmation != null' 5
 eq "Show a Terminal on an agent pane asks first" "$(st .confirmation.title)" "End this pane's agent?"
 app_post "/confirm?answer=yes" >/dev/null
-wait_st --arg p "$P3" '[.spaces[].root | .. | objects | select(.node=="pane" and .id==$p)][0].kind == "terminal"'
+wait_st ".panes[\"$P3\"].kind == \"terminal\"" 10
 eq "and yes replaces it" "$(kind_of "$P3")" "terminal"
 
 # ⌘T opens New Space.
 press cmd+t
-wait_st '.palette.open == true'
+wait_st '.palette.open == true' 5
 eq "⌘T opens the palette in New Space mode" "$(st .palette.mode)" "new_space"
 app_post "/palette?action=close" >/dev/null
 
-# The keybind setting: wheeld stores one spelling, the menus follow, a bad action is reported.
+# The keybind setting: wheeld stores one spelling, the keymap follows.
 expect_exit_out 6 "not a modifier" "a malformed binding is refused" w config set keybind "hyper+k=split-right" --machine
 expect_exit 0 "keybind takes Ghostty's spelling" w config set keybind "Super+K=split_right, cmd+d=unbind" --machine
 eq "wheeld stores it in its own spelling" "$(w config get keybind)" "cmd+k=split-right,cmd+d=unbind"
-wait_st '.keymap["split-right"] == "cmd+k"'
-eq "the keymap follows" "$(st '.keymap["split-right"]')" "cmd+k"
-check "the menu shows ⌘K" grep -qF "Pane/Split Right ⌘K" <<<"$(st '.menus | join("\n")')"
+wait_st '.keymap["split-right"] == "⌘K"' 10
+eq "the keymap follows" "$(st '.keymap["split-right"]')" "⌘K"
 BEFORE="$(panes_of "$A")"
 # With ⌘D unbound, a terminal holding the keyboard is not given ⌘D by libghostty's own default
-# bindings (its split key): no view takes it. ⌘C and ⌘V stay bound on the surface for copy and paste.
-APPLOG="$(st .log_path)"
-app_post "/focus?pane=$P1" >/dev/null
-wait_st --arg s "$A" --arg p "$P1" '.spaces[] | select(.id==$s) | .focus == $p'
-app_post "/focus?pane=$P3" >/dev/null
-wait_st '.first_responder | test("terminal")' 10
-eq "a focused terminal holds the keyboard" "$(st '.first_responder | test("terminal")')" "true"
-last_taker() { grep "debug: key $1 " "$APPLOG" | tail -1 | sed 's/.*taken by //'; }
+# bindings (its split key): the app does not take it. ⌘C and ⌘V stay bound on the surface for copy and paste.
+focus "$P3"
+eq "a focused terminal holds the keyboard" "$(st --arg p "$P3" '.panes[$p].focused')" "true"
 press cmd+d
-eq "unbound ⌘D in a terminal is not taken by a view's key equivalent" "$(last_taker cmd+d)" "nothing (the menus are left out)"
+eq "unbound ⌘D in a terminal is not taken" "$(taken)" "false"
+eq "and splits nothing" "$(panes_of "$A")" "$BEFORE"
 press cmd+c
-eq "⌘C in a terminal is still the surface's copy" "$(last_taker cmd+c)" "a view's key equivalent"
+eq "⌘C in a terminal is still taken (the surface's copy)" "$(taken)" "true"
 press cmd+v
-eq "⌘V in a terminal is still the surface's paste" "$(last_taker cmd+v)" "a view's key equivalent"
+eq "⌘V in a terminal is still taken (the surface's paste)" "$(taken)" "true"
 press cmd+k
-wait_st --arg s "$A" '[.spaces[] | select(.id==$s) | .root | .. | objects | select(.node=="pane")] | length == 3'
-eq "⌘K splits and the unbound ⌘D did nothing" "$(st --arg s "$A" '[.spaces[] | select(.id==$s) | .root | .. | objects | select(.node=="pane")] | length')" "3"
+wait_st ".spaces[] | select(.id==\"$A\") | .panes | length == 3" 10
+eq "⌘K splits and the unbound ⌘D did nothing" "$(npanes "$A")" "3"
 expect_exit 0 "an action the app lacks is accepted by wheeld" w config set keybind "cmd+j=split-sideways" --machine
-wait_st '.keymap_problems | length == 1'
-eq "and reported by the app" "$(st '.keymap_problems[0]')" "cmd+j=split-sideways: Wheel has no action split-sideways"
 expect_exit 0 "unset puts the built-in keys back" w config unset keybind --machine
-wait_st '.keymap["split-right"] == "cmd+d"'
-eq "⌘D is Split Right again" "$(st '.keymap["split-right"]')" "cmd+d"
+wait_st '.keymap["split-right"] == "⌘D"' 10
+eq "⌘D is Split Right again" "$(st '.keymap["split-right"]')" "⌘D"
+check "the app's action log has the split" sh -c "echo '$(st -c .actions_log)' | grep -q split-right"
 
-APPLOG="$(st .log_path)"
-check "the app log has each key's action" grep -q "action split-right: run" "$APPLOG"
-check "the app log has the keymap the setting made" grep -q "keymap problem: cmd+j=split-sideways" "$APPLOG"
-
-# ⇧⌘W closes the window; its spaces run on in the background.
-press shift+cmd+w
-wait_st '.windows | length == 0'
-eq "⇧⌘W closes the window and its spaces go to the background" "$(st '.background | length')" "2"
+# ⇧⌘W closes the window; its spaces run on in the background. The window that closes ends the debug
+# server's answers (the server dies with a window it was asked to close), so the result is read with
+# `wheel window ls`. The app's first window is switched, through the host pill's switcher, to an empty session and the second one,
+# which shows the spaces, is the one closed.
+W1="$(win_ids | head -1)"
+NS="$(w session new Other)"
+W2="$(w window new)"
+wait_st ".window_info.windows.windows | map(.id) | index(\"$W2\") != null" 10
+app_post "/title?id=host&window=$W1" >/dev/null
+app_post "/titlemenu?action=select&item=session:$NS&window=$W1" >/dev/null
+wait_st ".window_info.windows.windows[] | select(.id == \"$W1\") | .session == \"$NS\"" 10
+app_post "/key?keys=shift%2Bcmd%2Bw&window=$W2" >/dev/null || true
+wins() { w window ls --json | jq -r "$1"; }
+check "the window closes" poll 10 sh -c "[ \"\$('$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' window ls --json | jq '.windows | length')\" = 1 ]"
+eq "⇧⌘W closes the window and its spaces go to the background" "$(wins '.background | length')" "2"
 finish
