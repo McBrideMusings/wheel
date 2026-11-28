@@ -122,11 +122,11 @@ PYEOF
   echo "--- turn $TURN: $1" >> "$T/transcript.txt"
   cat "$T/reply-$TURN.txt" >> "$T/transcript.txt"
 }
-names() { grep -o -E '(alpha|bravo|charlie|delta)-agent|\b(alpha|bravo|charlie|delta)\b' "$1" | sed 's/-agent//' | sort -u | tr '\n' ' '; }
+names() { grep -o -i -E '(alpha|bravo|charlie|delta)-agent|\b(alpha|bravo|charlie|delta)\b' "$1" | tr 'A-Z' 'a-z' | sed 's/-agent//' | sort -u | tr '\n' ' '; }
 
 say "Morning. Suggest one short name for a script that tidies old git branches."
 n=$(names "$T/reply-1.txt")
-[ -z "$n" ] && pass "before next, a reply raises no queue item" || fail "before next, the reply raised: $n ($(cat "$T/reply-1.txt"))"
+[ -n "$(tr -d '[:space:]' < "$T/reply-1.txt")" ] && [ -z "$n" ] && pass "before next, a reply raises no queue item" || fail "before next, the reply raised: $n ($(cat "$T/reply-1.txt"))"
 
 say "next"
 first=$(grep -o -i -E 'alpha|bravo|charlie|delta' "$T/reply-2.txt" | head -1 | tr 'A-Z' 'a-z')
