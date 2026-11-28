@@ -153,19 +153,17 @@ impl Client {
     }
     /// Where a space's row or chip is, for a check that presses it.
     pub fn space_hit_rect(&self, space: &str) -> Option<Rect> {
-        if self.sidebar_shown() {
-            self.sidebar_rows().into_iter().find(|r| r.id == space).map(|r| r.rect)
-        } else {
-            self.header_chips().into_iter().find(|c| c.hit == Hit::Space(space.to_owned())).map(|c| c.rect)
-        }
+        self.sidebar_shown().then(|| self.sidebar_rows().into_iter().find(|r| r.id == space).map(|r| r.rect)).flatten()
     }
     /// The area the grid is placed in: right of the sidebar while it is open.
     pub fn grid_area(&self) -> Rect {
         if self.is_little() {
             return self.little_grid_area();
         }
-        let left = if self.sidebar_shown() { header::MARGIN + sidebar::WIDTH + sidebar::GAP } else { 0. };
-        Rect { x: left, y: HEADER, w: (self.viewport.0 - left).max(0.), h: (self.viewport.1 - HEADER - BOTTOM).max(0.) }
+        // The panes sit a pane gap in from the window's edges (D-Main).
+        let inset = crate::racks::desktop::PANE_GAP;
+        let left = if self.sidebar_shown() { header::MARGIN + sidebar::WIDTH + sidebar::GAP } else { inset };
+        Rect { x: left, y: HEADER, w: (self.viewport.0 - left - inset).max(0.), h: (self.viewport.1 - HEADER - BOTTOM).max(0.) }
     }
     /// Whether the sidebar draws: the person's choice, except in Orchestrator mode, which has one agent and no spaces to list.
     pub fn sidebar_shown(&self) -> bool {
@@ -320,9 +318,8 @@ impl Client {
     fn drop_window(&self, origin: (f32, f32)) -> DropWindow {
         let at = |r: Rect| Rect { x: r.x + origin.0, y: r.y + origin.1, w: r.w, h: r.h };
         if self.is_little() {
-            return DropWindow { id: self.window_id.clone(), frame: Rect { x: origin.0, y: origin.1, w: f32::MAX, h: f32::MAX }, sidebar: None, rows: vec![], tab_strip: None, tabs: vec![], little: true, spaces: vec![], shown: self.space_id.clone(), layers: vec![] };
+            return DropWindow { id: self.window_id.clone(), frame: Rect { x: origin.0, y: origin.1, w: f32::MAX, h: f32::MAX }, sidebar: None, rows: vec![], little: true, spaces: vec![], shown: self.space_id.clone(), layers: vec![] };
         }
-        let row = (!self.sidebar_shown() && self.mode != "orchestrator").then(|| self.title_row());
         let layers = self.layers().into_iter().map(|l| DropLayer { card: l.card.map(|c| at(c.frame)), panes: l.leaves.iter().map(|p| (p.leaf.id.clone(), at(p.rect))).collect() }).collect();
         DropWindow {
             little: false,
@@ -333,8 +330,6 @@ impl Client {
             frame: Rect { x: origin.0, y: origin.1, w: f32::MAX, h: f32::MAX },
             sidebar: self.sidebar_shown().then(|| at(self.sidebar_rect())),
             rows: if self.sidebar_shown() { self.sidebar_rows().into_iter().map(|r| at(r.rect)).collect() } else { vec![] },
-            tab_strip: row.as_ref().and_then(|r| r.track).map(at),
-            tabs: row.map(|r| r.tabs.into_iter().map(at).collect()).unwrap_or_default(),
         }
     }
     pub fn move_space_drag(&mut self, x: f32, y: f32) {
@@ -430,7 +425,7 @@ impl Client {
         self.log(format!("space drag {}: dropped on {}", drag.space, describe_target(&target)));
         let space = drag.space;
         match target {
-            SpaceDropTarget::Sidebar { window, index } | SpaceDropTarget::Tabs { window, index } => self.place_dragged(&space, &window, Some(index), cx),
+            SpaceDropTarget::Sidebar { window, index } => self.place_dragged(&space, &window, Some(index), cx),
             SpaceDropTarget::Window(window) => self.place_dragged(&space, &window, None, cx),
             SpaceDropTarget::Card { session, index } => {
                 let held = self.sessions.iter().find(|s| s.id == session).map(|s| s.spaces.clone()).unwrap_or_default();
@@ -521,15 +516,6 @@ impl Client {
         let hover = space_hover()?;
         match hover.target? {
             SpaceDropTarget::Sidebar { window, index } if window == self.window_id => sidebar::bar_index(index, &self.session_ids(), &hover.space),
-            _ => None,
-        }
-    }
-    /// The insertion bar's place among this window's tabs while a drag in any window aims at
-    /// them: none beside the dragged tab itself.
-    pub fn space_drag_tab_bar(&self) -> Option<usize> {
-        let hover = space_hover()?;
-        match hover.target? {
-            SpaceDropTarget::Tabs { window, index } if window == self.window_id => sidebar::bar_index(index, &self.session_ids(), &hover.space),
             _ => None,
         }
     }
@@ -1251,10 +1237,10 @@ impl Client {
         let r = self.sidebar_rect();
         json!({
             "open": self.sidebar_open, "shown": self.sidebar_shown(), "frame": [r.x, r.y, r.w, r.h], "rows": rows,
-            "drag": self.space_drag.as_ref().map(|d| json!({"space": d.space, "target": d.target.as_ref().map(describe_target), "insertion": self.space_drag_insertion(), "tab_bar": self.space_drag_tab_bar(), "hint": self.space_drag_hint(),
+            "drag": self.space_drag.as_ref().map(|d| json!({"space": d.space, "target": d.target.as_ref().map(describe_target), "insertion": self.space_drag_insertion(), "hint": self.space_drag_hint(),
                 "screen": d.screen.map(|(x, y)| [x, y]), "measured": self.space_drag_world.as_ref().map(|w| json!({"origin": [w.origin.0, w.origin.1], "windows": w.windows.iter().filter(|d| !d.little).map(|d| d.id.clone()).collect::<Vec<_>>(), "popover": w.popover.as_ref().map(|p| p.cards.len())}))})),
             // A drag from any window, as this window draws it.
-            "hovered": space_hover().map(|h| json!({"space": h.space, "source": h.source, "target": h.target.as_ref().map(describe_target), "insertion": self.space_drag_insertion(), "tab_bar": self.space_drag_tab_bar(), "outlined": self.space_drag_outlined(), "floating": h.floating,
+            "hovered": space_hover().map(|h| json!({"space": h.space, "source": h.source, "target": h.target.as_ref().map(describe_target), "insertion": self.space_drag_insertion(), "outlined": self.space_drag_outlined(), "floating": h.floating,
                 "chip": h.chip.filter(|(w, _)| *w == self.window_id).map(|(_, (x, y))| [x, y])})),
             "pane_drag": self.pane_drag.as_ref().map(|d| json!({"pane": d.pane, "label": d.label, "away": d.away.as_ref().map(describe_away), "drop": d.drop.as_ref().map(|g| json!({"target": g.target, "zone": g.zone.label()})), "hint": self.pane_drag_hint(), "new_space": self.pane_is_over_new_space(),
                 "screen": d.screen.map(|(x, y)| [x, y]), "measured": self.pane_out.world.as_ref().map(|w| w.windows.iter().filter(|d| !d.little).map(|d| d.id.clone()).collect::<Vec<_>>()),
@@ -1454,7 +1440,6 @@ impl Client {
 fn describe_target(target: &SpaceDropTarget) -> String {
     match target {
         SpaceDropTarget::Sidebar { window, index } => format!("sidebar of {window} at {index}"),
-        SpaceDropTarget::Tabs { window, index } => format!("tabs of {window} at {index}"),
         SpaceDropTarget::Window(window) => format!("window {window}"),
         SpaceDropTarget::Card { session, index } => format!("card of session {session} at {index}"),
         SpaceDropTarget::Desktop => "the desktop".into(),

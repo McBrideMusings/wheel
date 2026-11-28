@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use wheel_proto::{Node, PaneKind, PaneStatus, ServerMsg, SessionInfo, SpaceInfo};
 
 /// Width or height of a divider between two panes, in points.
-pub const GAP: f32 = 6.0;
+pub const GAP: f32 = 8.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Leaf {
@@ -384,7 +384,7 @@ mod tests {
     }
     fn scene(overrides: &HashMap<String, f64>) -> (Vec<Placed>, Vec<Divider>) {
         let (mut leaves, mut dividers) = (vec![], vec![]);
-        place(&tree(), Rect { x: 0., y: 10., w: 1006., h: 506. }, overrides, &mut leaves, &mut dividers);
+        place(&tree(), Rect { x: 0., y: 10., w: 1008., h: 508. }, overrides, &mut leaves, &mut dividers);
         (leaves, dividers)
     }
 
@@ -392,12 +392,12 @@ mod tests {
     fn places_every_leaf_and_divider() {
         let (leaves, dividers) = scene(&HashMap::new());
         let rects: Vec<_> = leaves.iter().map(|p| (p.leaf.id.as_str(), p.rect)).collect();
-        assert_eq!(rects[0], ("p1", Rect { x: 0., y: 10., w: 500., h: 506. }));
-        assert_eq!(rects[1], ("p2", Rect { x: 506., y: 10., w: 500., h: 125. }));
-        assert_eq!(rects[2], ("p3", Rect { x: 506., y: 141., w: 500., h: 375. }));
+        assert_eq!(rects[0], ("p1", Rect { x: 0., y: 10., w: 500., h: 508. }));
+        assert_eq!(rects[1], ("p2", Rect { x: 508., y: 10., w: 500., h: 125. }));
+        assert_eq!(rects[2], ("p3", Rect { x: 508., y: 143., w: 500., h: 375. }));
         assert_eq!(dividers.len(), 2);
-        assert_eq!(dividers[0].rect, Rect { x: 500., y: 10., w: GAP, h: 506. });
-        assert_eq!(dividers[1].rect, Rect { x: 506., y: 135., w: 500., h: GAP });
+        assert_eq!(dividers[0].rect, Rect { x: 500., y: 10., w: GAP, h: 508. });
+        assert_eq!(dividers[1].rect, Rect { x: 508., y: 135., w: 500., h: GAP });
     }
 
     #[test]
@@ -427,12 +427,12 @@ mod tests {
     fn an_override_replaces_the_daemon_ratio() {
         let (leaves, _) = scene(&HashMap::from([("x1".to_owned(), 0.8)]));
         assert_eq!(leaves[0].rect.w, 800.);
-        assert_eq!(leaves[1].rect.x, 806.);
+        assert_eq!(leaves[1].rect.x, 808.);
     }
 
     #[test]
     fn a_drag_stays_inside_the_daemons_range() {
-        let parent = Rect { x: 0., y: 0., w: 1006., h: 506. };
+        let parent = Rect { x: 0., y: 0., w: 1008., h: 508. };
         assert_eq!(drag_ratio(true, parent, -50., 0.), 0.1);
         assert_eq!(drag_ratio(true, parent, 5000., 0.), 0.9);
         assert_eq!(drag_ratio(true, parent, 500., 0.), 0.5);

@@ -555,10 +555,10 @@ impl Client {
                 None
             }
             // A press on a title-row control by its id (`sidebar`, `session`, `mode`, `plugin-<id>`,
-            // `processes`, `palette`, `pin`, `new-space`, or `tab:<space>`), through the row's own press.
+            // `processes`, `palette`, `pin`, `new-space`, `host`, `session-actions`, `eye`), through the row's own press.
             "/title" => {
                 let Some(id) = q("id") else { return refuse(BAD, "id= is required") };
-                let Some(chip) = self.header_chips().into_iter().find(|c| header::frame_id(&c.hit).as_deref() == Some(id.as_str()) || matches!(&c.hit, Hit::Space(s) if format!("tab:{s}") == id)) else {
+                let Some(chip) = self.header_chips().into_iter().find(|c| header::frame_id(&c.hit).as_deref() == Some(id.as_str())) else {
                     return refuse(MISSING, "no title-row control with that id");
                 };
                 self.press_title(&chip.hit);
@@ -682,12 +682,11 @@ impl Client {
     }
 
     /// Where the title row's controls are, for a check that presses them with real events:
-    /// `title_buttons` by the Swift ids, and `tabs` while the sidebar is hidden.
+    /// `title_buttons` by their ids, and the title.
     fn geometry_json(&self) -> Value {
         let row = self.title_row();
-        let tabs: Vec<Value> = row.chips.iter().filter_map(|c| match &c.hit { Hit::Space(id) => Some(json!({"space": id, "label": c.label, "active": c.active, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]})), _ => None }).collect();
-        json!({"viewport": [self.viewport.0, self.viewport.1], "title_buttons": self.title_button_frames(), "tabs": tabs,
-            "tab_strip": row.track.map(|t| json!([t.x, t.y, t.w, t.h])), "title": row.chips.iter().find(|c| c.hit == Hit::Title).map(|c| json!({"label": c.label, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]}))})
+        json!({"viewport": [self.viewport.0, self.viewport.1], "title_buttons": self.title_button_frames(),
+            "title": row.chips.iter().find(|c| c.hit == Hit::Title).map(|c| json!({"label": c.label, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]}))})
     }
 
     /// The client as JSON: what the Swift app's `/state` carries where the GPUI client has it.

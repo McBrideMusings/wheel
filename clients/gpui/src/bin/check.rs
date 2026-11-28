@@ -233,27 +233,22 @@ async fn click_chip(window: ClientWindow, hit: Hit, cx: &mut AsyncApp) -> Result
     }
     Ok(())
 }
-/// Switch the window to `mode` the way a person does: a real click on the title row's mode
-/// button, then one on the mode's row.
+/// Switch the window to `mode`: the mode menu is gone from the Spaces and Agents rows, so the
+/// client's own entry point (the one ⌥⌘1-3 run) takes it there.
 async fn pick_mode(window: ClientWindow, mode: &str, cx: &mut AsyncApp) -> Result<()> {
-    click_chip(window, Hit::Mode, cx).await?;
-    let (native, row) = window.update(cx, |c, _, _| (c.native(), c.title_menu_placed().and_then(|(_, rows)| rows.into_iter().find(|(r, _)| r.id == format!("mode:{mode}")).map(|(_, r)| r))))?;
-    let row = row.ok_or_else(|| anyhow::anyhow!("the mode menu lists no {mode}"))?;
-    let at = [f64::from(row.x + row.w / 2.), f64::from(row.y + row.h / 2.)];
-    native.call(json!({"op":"post_mouse","kind":"down","point":at}));
-    native.call(json!({"op":"post_mouse","kind":"up","point":at}));
+    window.update(cx, |c, _, _| c.set_mode(mode))?;
     for _ in 0..3 {
         tick(cx, 100).await;
         draw(window, None, cx)?;
     }
     Ok(())
 }
-/// Switch the window to `session` the way a person does: a real click on the title row's session
-/// menu button, then one on the session's row.
+/// Switch the window to `session` the way a person does: a real click on the title row's host
+/// button, then one on the session's row in the switcher.
 async fn switch_session(window: ClientWindow, session: &str, cx: &mut AsyncApp) -> Result<()> {
-    click_chip(window, Hit::SessionMenu, cx).await?;
+    click_chip(window, Hit::Host, cx).await?;
     let (native, row) = window.update(cx, |c, _, _| (c.native(), c.title_menu_placed().and_then(|(_, rows)| rows.into_iter().find(|(r, _)| r.id == format!("session:{session}")).map(|(_, r)| r))))?;
-    let row = row.ok_or_else(|| anyhow::anyhow!("the session menu lists no {session}"))?;
+    let row = row.ok_or_else(|| anyhow::anyhow!("the switcher lists no {session}"))?;
     let at = [f64::from(row.x + row.w / 2.), f64::from(row.y + row.h / 2.)];
     native.call(json!({"op":"post_mouse","kind":"down","point":at}));
     native.call(json!({"op":"post_mouse","kind":"up","point":at}));
@@ -447,7 +442,7 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
     let (run, mirrors_report) = mirrors(run, terms[0].clone(), agent_pane.clone(), cli_path.clone(), cx).await?;
     let (run, agents_report) = agents_surface(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), cx).await?;
     let (run, restore, first_session, first_space, both, distinct, hidden_native, second, second_session, native2, id1, id2, f1, f2, dragged, drag_dir, from2, over_window, window2_sees, after_window, desk, little_id, little_owner, little_frame, over_desk_floats, aim, chip_expect, chip_over_window) = second_window_and_space_drags(run, saved_file.clone(), native_panes.clone(), webs.clone(), cx).await?;
-    let (run, card, card_hint, onto_tabs_after, over_card, over_tabs, window2_tabs) = space_drag_to_popover_and_tabs(run, dragged.clone(), f1.clone(), f2.clone(), first_session.clone(), from2.clone(), id2.clone(), native2.clone(), second.clone(), second_session.clone(), cx).await?;
+    let (run, card, card_hint, over_card) = space_drag_to_popover(run, dragged.clone(), f2.clone(), first_session.clone(), from2.clone(), native2.clone(), second.clone(), cx).await?;
     let (run, pane_away) = pane_drag_out_of_window(run, f1.clone(), f2.clone(), id1.clone(), id2.clone(), second.clone(), native2.clone(), second_session.clone(), first_space.clone(), dragged.clone(), drag_dir.clone(), native_panes.clone(), cx).await?;
     let space_drags = json!({
         "window_frames": [f1, f2],
@@ -456,7 +451,6 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
         "onto_card": {"target": over_card["target"], "hint": card_hint, "card": [card.frame.x, card.frame.y, card.frame.w, card.frame.h]},
         "chip": {"aim": [aim.0, aim.1], "frame": chip_over_window["frame"], "expected_origin": [chip_expect.0, chip_expect.1]},
         "card": {"drop": [desk.0, desk.1], "frame": over_desk_floats["card"]["frame"], "chip_shown": over_desk_floats["chip"]["shown"]},
-        "onto_tabs": {"target": over_tabs["target"], "hint": over_tabs["hint"], "window2_tab_bar": window2_tabs["tab_bar"], "session_after": onto_tabs_after},
         "pane_away": pane_away,
     });
     let sessions_windows = json!({"restore": restore, "space_drags": space_drags, "first_session": first_session, "second_session": second_session, "views_with_two_windows": both.iter().map(|w| json!([w.0, w.1, w.2, w.3])).collect::<Vec<_>>(),
@@ -1668,6 +1662,25 @@ async fn transcript_cards(run: Run, agent_pane: String, agent_name: String, cli_
         other => anyhow::bail!("the third card is not the artifact: {other:?}"),
     };
     ensure!(matches!(&rows[0].1, wheel_proto::CardRef::Pane { pane } if *pane == term), "{rows:?}");
+    // The grid the earlier steps left gives the agent pane too little height for its column to show
+    // a 240 pt card, so its nearest top/bottom split gives it room here and gets its ratio back at the end.
+    let set_ratio = |id: &str, ratio: f64| -> Result<()> {
+        let out = std::process::Command::new(&cli_path).args(["--url", &default_url(), "--token-file", &default_token_file().to_string_lossy(), "pane", "ratio", id, &ratio.to_string()]).output()?;
+        ensure!(out.status.success(), "pane ratio {id} {ratio}: {}", String::from_utf8_lossy(&out.stderr));
+        Ok(())
+    };
+    let roomed = window.update(cx, |c, _, _| c.splits_to(&agent_pane).into_iter().rev().find(|s| !s.horizontal))?;
+    if let Some(step) = &roomed {
+        set_ratio(&step.id, if step.first { 0.8 } else { 0.2 })?;
+        for _ in 0..50 {
+            pump(&mut connection, 50, &mut layouts, window, cx).await?;
+            draw(window, None, cx)?;
+            let h = window.update(cx, |c, _, _| c.state_json()["panes"][agent_pane.as_str()]["frame"][3].as_f64().unwrap_or(0.))?;
+            if h > 400. {
+                break;
+            }
+        }
+    }
     window.update(cx, |c, _, _| c.follow_end(&agent_name))?;
     let mut views = Value::Null;
     for _ in 0..50 {
@@ -1679,7 +1692,8 @@ async fn transcript_cards(run: Run, agent_pane: String, agent_name: String, cli_
         }
     }
     let view = views.as_array().and_then(|v| v.iter().find(|v| v["id"] == json!(page_id)).cloned()).ok_or_else(|| anyhow::anyhow!("no card view for {page_id}: {views}"))?;
-    ensure!(view["hidden"] == false && view["rect"][3].as_f64() == Some(f64::from(wheel_gpui::view::CARD_PAGE_H)), "the card view: {view}");
+    let (pane_state, column, motion) = window.update(cx, |c, _, _| (c.state_json()["panes"][agent_pane.as_str()].clone(), c.column_scroll(&agent_name), c.state_json()["grid_motion"].clone()))?;
+    ensure!(view["hidden"] == false && view["rect"][3].as_f64() == Some(f64::from(wheel_gpui::view::CARD_PAGE_H)), "the card view: {view}; agent pane frame {}, column scroll {column:?}, rows {}, artifact row {artifact_row}, grid motion {motion}", pane_state["frame"], window.update(cx, |c, _, _| c.transcripts.get(&agent_name).map_or(0, |t| t.rows.len()))?);
     let pane_frame = window.update(cx, |c, _, _| c.state_json()["panes"][agent_pane.as_str()]["frame"].clone())?;
     let (px0, pw) = (pane_frame[0].as_f64().unwrap_or(0.), pane_frame[2].as_f64().unwrap_or(0.));
     let (vx, vw) = (view["rect"][0].as_f64().unwrap_or(-1.), view["rect"][2].as_f64().unwrap_or(-1.));
@@ -1748,6 +1762,10 @@ async fn transcript_cards(run: Run, agent_pane: String, agent_name: String, cli_
         }
     }
     ensure!(closed, "the card view stayed after its row scrolled away");
+    if let Some(step) = &roomed {
+        set_ratio(&step.id, step.ratio)?;
+        pump(&mut connection, 300, &mut layouts, window, cx).await?;
+    }
     window.update(cx, |c, _, _| c.follow_end(&agent_name))?;
     let report = json!({"rows": rows.iter().map(|(i, c)| json!({"row": i, "card": c})).collect::<Vec<_>>(), "artifact_row": artifact_row, "view": view, "bridge": bridge_entry, "pane_frame": pane_frame, "zoomed_view": zoomed_view, "composite": composite, "missing_refused": refusal, "closed_when_scrolled_away": closed});
     std::fs::write(output.join("cards-report.json"), serde_json::to_string_pretty(&report)?)?;
@@ -1890,8 +1908,8 @@ async fn footer(run: Run, agent_pane: String, agent_name: String, cli_path: Stri
         })?;
         tick(cx, 100).await;
     }
-    // A narrow pane: every side-by-side split above the agent pane gives it 0.35 of its width
-    // (a 335 pt pane), and the footer keeps whole items from the front with "…" for the rest,
+    // A narrow pane: every side-by-side split above the agent pane gives it the share that makes
+    // it 335 pt wide, and the footer keeps whole items from the front with "…" for the rest,
     // each drawn inside the row. A wide pane first (0.9 of each), where every item fits. Splits
     // that stack the pane keep their ratio, so its footer stays in view.
     let set_split = |split: &str, ratio: f64| -> Result<()> {
@@ -1904,7 +1922,9 @@ async fn footer(run: Run, agent_pane: String, agent_name: String, cli_path: Stri
     ensure!(!restore.is_empty(), "the agent pane has no side-by-side split above it to narrow");
     let mut sized = vec![];
     let mut narrow_crop = None;
-    for (share, other) in [(0.9, 0.1), (0.35, 0.65)] {
+    let mut narrow_share = 0.35;
+    for step in 0..2 {
+        let (share, other) = if step == 0 { (0.9, 0.1) } else { (narrow_share, 1. - narrow_share) };
         for s in &restore {
             set_split(&s.id, if s.first { share } else { other })?;
         }
@@ -1914,9 +1934,23 @@ async fn footer(run: Run, agent_pane: String, agent_name: String, cli_path: Stri
                 break;
             }
         }
+        // The panes animate to the new ratio; the widths are read once they stop.
+        for _ in 0..30 {
+            draw(window, None, cx)?;
+            tick(cx, 50).await;
+            if window.update(cx, |c, _, _| c.state_json()["grid_motion"]["moving"] != true)? {
+                break;
+            }
+        }
         draw(window, None, cx)?;
         if share > 0.5 {
             draw(window, Some(output.join("client-footer-wide.png")), cx)?;
+            let wide = window.update(cx, |c, _, _| c.scene().0.into_iter().find(|p| p.leaf.id == agent_pane).map(|p| p.rect.w))?.unwrap_or(0.);
+            let n = restore.len() as i32;
+            let parent = f64::from(wide) / 0.9f64.powi(n);
+            if parent > 0. {
+                narrow_share = (335. / parent).powf(1. / f64::from(n)).clamp(0.1, 0.9);
+            }
         } else {
             // The narrow pane's bottom: the end of its composer and the whole footer row.
             let (pane_rect, context) = window.update(cx, |c, _, _| (c.scene().0.into_iter().find(|p| p.leaf.id == agent_pane).map(|p| p.rect), c.control_bounds(&agent_name, "context")))?;
@@ -1952,7 +1986,7 @@ async fn footer(run: Run, agent_pane: String, agent_name: String, cli_path: Stri
     draw(window, None, cx)?;
     ensure!(!footer_wide.1 && footer_wide.0 == all_items, "the wide footer {footer_wide:?} does not show every item of {all_items:?}");
     ensure!(footer_narrow.1 && !footer_narrow.0.is_empty() && footer_narrow.0.len() < all_items.len() && all_items.starts_with(&footer_narrow.0),
-        "the narrow footer {footer_narrow:?} is not a shorter prefix of {all_items:?} with \u{2026}");
+        "the narrow footer {footer_narrow:?} is not a shorter prefix of {all_items:?} with \u{2026}; narrow pane {narrow_crop:?}, share {narrow_share}, splits {restore:?}");
     let footer_report = json!({"items": footer_before, "raw_text": raw_text, "controls": controls, "model_before": before_set, "model_after": model_after,
         "menu_rows": {"opened": row_opened.1, "after_up": row_up}, "model_keyed": model_keyed, "tooltips": tips,
         "wide": {"items": footer_wide.0, "more": footer_wide.1}, "narrow": {"items": footer_narrow.0, "more": footer_narrow.1, "shot": narrow_crop}});
@@ -3433,14 +3467,16 @@ async fn message_menu_and_scroll(run: Run, agent_pane: String, agent_name: Strin
             draw(window, Some(output.join("client-message-menu.png")), cx)?;
         }
         let item = window.update(cx, |c, _, _| c.control_bounds(&agent_name, &format!("message-menu:{action}")))?.ok_or_else(|| anyhow::anyhow!("the message menu drew no {action} item"))?;
+        let menu_before = menu_now(cx)?;
         press(&native, item);
         tick(cx, 150).await;
         draw(window, None, cx)?;
         ensure!(menu_now(cx)?["open"].is_null(), "the message menu stayed open after {action}");
+        let pressed = format!("item {item:?}, menu {menu_before}, presses {:?}", window.update(cx, |c, _, _| c.presses.iter().rev().take(6).cloned().collect::<Vec<_>>())?);
         let clipboard = cx.update(|app| app.read_from_clipboard().and_then(|i| i.text())).unwrap_or_default();
         match action {
             "markdown" => {
-                ensure!(clipboard == fork_text, "Copy message as Markdown put {clipboard:?} on the clipboard, not {fork_text:?}");
+                ensure!(clipboard == fork_text, "Copy message as Markdown put {clipboard:?} on the clipboard, not {fork_text:?}; {pressed}");
                 message_menu_report[then] = json!(true);
             }
             "copy" => {
@@ -3677,13 +3713,17 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
     // lists five rows; then each thing the Swift sidebar does is driven here with real events or
     // the client's own entry points, and the layout wheeld broadcasts shows the result.
     let sidebar_state = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.sidebar_json());
+    // The window opened with no sidebar (D1); this step shows it below.
+    let at_launch = sidebar_state(cx)?;
+    ensure!(at_launch["open"] == false && at_launch["shown"] == false, "the first window opened with the sidebar: {}", at_launch["open"]);
     let session_order = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.session_spaces().iter().map(|s| (s.id.clone(), s.name.clone())).collect::<Vec<_>>());
     let (first_session, first_space) = shown(window, cx)?;
     let first_session_id = first_session.clone().ok_or_else(|| anyhow::anyhow!("no session shown"))?;
     let fixture_space = first_space.clone().ok_or_else(|| anyhow::anyhow!("no space shown"))?;
+    window.update(cx, |c, _, _| c.set_sidebar(true))?;
+    draw(window, None, cx)?;
     let opening = sidebar_state(cx)?;
     ensure!(opening["open"] == true && opening["rows"].as_array().map(Vec::len) == Some(1), "the sidebar should open with the fixture's one row: {opening}");
-    ensure!(!window.update(cx, |c, _, _| c.header_chips())?.iter().any(|c| matches!(c.hit, Hit::Space(_))), "the spaces row of chips is drawn while the sidebar is open");
     let grid_left = window.update(cx, |c, _, _| c.grid_area().x)?;
     ensure!(grid_left > wheel_gpui::sidebar::WIDTH, "the grid does not sit right of the sidebar: x {grid_left}");
     let mut made: Vec<String> = vec![];
@@ -3848,12 +3888,11 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
         }
     }
     ensure!(!session_order(cx)?.iter().any(|(id, _)| id == &sb4) && second_holds.as_array().is_some_and(|l| l.last() == Some(&json!(sb4))), "sb4 did not move to the end of the other session in 10 s: it holds {second_holds}");
-    // The toggle hides the sidebar: the spaces row of chips comes back and the grid takes the width.
+    // The toggle hides the sidebar and the grid takes the width.
     window.update(cx, |c, _, _| c.toggle_sidebar())?;
     draw(window, None, cx)?;
     let hidden_bar = sidebar_state(cx)?;
-    let chips_with_spaces = window.update(cx, |c, _, _| c.header_chips().iter().filter(|c| matches!(c.hit, Hit::Space(_))).count())?;
-    ensure!(hidden_bar["open"] == false && chips_with_spaces == 3 && window.update(cx, |c, _, _| c.grid_area().x)? == 0., "hiding the sidebar should show three space chips over a full-width grid: {chips_with_spaces} chips");
+    ensure!(hidden_bar["open"] == false && window.update(cx, |c, _, _| c.grid_area().x)? == wheel_gpui::racks::desktop::PANE_GAP, "hiding the sidebar should leave a full-width grid, one pane gap in from the edge: {hidden_bar}");
     window.update(cx, |c, _, _| c.toggle_sidebar())?;
     // Close Other Spaces in Window… from the fixture row's menu closes the two made here.
     window.update(cx, |c, _, cx| c.run_space_menu("close-others", &fixture_space, cx))?;
@@ -3898,24 +3937,83 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, fixture_space
     let title_state = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.title_json());
     let row_ids = |t: &Value| t["row"].as_array().map(|r| r.iter().filter_map(|c| c["id"].as_str().map(str::to_owned)).collect::<Vec<_>>()).unwrap_or_default();
     let chip_of = |t: &Value, id: &str| t["row"].as_array().and_then(|r| r.iter().find(|c| c["id"] == id).cloned()).unwrap_or(Value::Null);
-    let mut title = Value::Null;
+    let log_has = |cx: &mut AsyncApp, needle: &str| -> Result<bool> { Ok(window.update(cx, |c, _, _| c.state_json()["log"].as_array().is_some_and(|l| l.iter().any(|e| e.as_str().is_some_and(|e| e.contains(needle)))))?) };
+    pump(&mut connection, 200, &mut layouts, window, cx).await?;
+    let title = title_state(cx)?;
+    draw(window, None, cx)?;
+    // Spaces mode: the host, the session pill and its actions, the eye, the palette, new space.
+    let order = row_ids(&title);
+    ensure!(order == ["host", "session-pill", "session-actions", "eye", "palette", "new-space"], "the Spaces row's order: {order:?} ({title})");
+    ensure!(chip_of(&title, "session-pill")["pressable"] == false, "the session pill should not be pressable: {}", chip_of(&title, "session-pill"));
+    let frames: Vec<[f64; 4]> = title["row"].as_array().unwrap().iter().map(|c| [c["frame"][0].as_f64().unwrap(), c["frame"][1].as_f64().unwrap(), c["frame"][2].as_f64().unwrap(), c["frame"][3].as_f64().unwrap()]).collect();
+    // The session pill holds its actions button at its right end (D-Main); every other chip sits
+    // wholly right of the one before.
+    let (pill, actions) = (frames[1], frames[2]);
+    ensure!(actions[0] >= pill[0] && actions[0] + actions[2] <= pill[0] + pill[2] + 0.5 && actions[1] >= pill[1] && actions[1] + actions[3] <= pill[1] + pill[3] + 0.5, "the session actions {actions:?} should sit inside the session pill {pill:?}");
+    let outer: Vec<[f64; 4]> = frames.iter().enumerate().filter(|(i, _)| *i != 2).map(|(_, f)| *f).collect();
+    ensure!(outer.windows(2).all(|w| w[0][0] + w[0][2] <= w[1][0] + 0.5), "the row's chips overlap or run out of order: {frames:?}");
+    // A real click on the host opens the switcher: the session's spaces with the shown one checked, then the session menu's rows.
+    click_chip(window, Hit::Host, cx).await?;
+    let switcher = title_state(cx)?["menu"].clone();
+    let switcher_ids: Vec<String> = switcher["rows"].as_array().into_iter().flatten().filter_map(|r| r["id"].as_str().map(str::to_owned)).collect();
+    let session_count = window.update(cx, |c, _, _| c.state_json()["sessions"].as_array().map(Vec::len).unwrap_or(0))?;
+    let current_row = switcher["rows"].as_array().and_then(|r| r.iter().find(|r| r["id"] == format!("space:{fixture_space}")).cloned()).unwrap_or(Value::Null);
+    ensure!(switcher["kind"] == "switcher" && current_row["checked"] == true, "the switcher: {switcher}");
+    ensure!(switcher_ids.iter().any(|id| id == &format!("session:{first_session_id}")) && switcher_ids.ends_with(&["new-session".to_owned(), "rename-session".to_owned(), "close-session".to_owned(), "add-server".to_owned()]) && session_count > 0, "the switcher's session rows: {switcher}");
+    window.update(cx, |c, _, cx| c.key(&gpui::KeyDownEvent { keystroke: wheel_gpui::keymap::KeyChord::parse("escape").unwrap().keystroke(), is_held: false, prefer_character_input: false }, cx))?;
+    ensure!(title_state(cx)?["menu"].is_null(), "Esc did not close the switcher");
+    // The eye takes the window to Agents mode and back.
+    let mut modes_seen = vec![];
+    for mode in ["agents", "spaces"] {
+        click_chip(window, Hit::Eye, cx).await?;
+        let state = title_state(cx)?;
+        ensure!(state["mode"] == mode && state["menu"].is_null(), "the eye did not take the window to {mode}: {}", state["mode"]);
+        modes_seen.push(state["mode"].clone());
+        let hidden = mode != "spaces";
+        wait(&native, &format!("every pane hidden={hidden} in {mode} mode"), |st| native_panes.iter().all(|(id, _)| st["panes"][id.as_str()]["hidden"] == hidden), cx).await?;
+        draw(window, Some(output.join(format!("client-mode-{mode}.png"))), cx)?;
+        ensure!(row_ids(&title_state(cx)?) == order, "the row changed in {mode} mode: {}", title_state(cx)?["row"]);
+    }
+    // The actions ⌥⌘1–3 run take the window to each mode too.
+    for (action, mode) in [("mode-orchestrator", "orchestrator"), ("mode-agents", "agents"), ("mode-spaces", "spaces")] {
+        ensure!(window.update(cx, |c, _, _| c.action_enabled(action))?, "{action} is disabled");
+        window.update(cx, |c, _, cx| c.run_action(action, cx))?;
+        draw(window, None, cx)?;
+        ensure!(title_state(cx)?["mode"] == mode, "{action} left the mode at {}", title_state(cx)?["mode"]);
+    }
+    // The pin (through the client's own entry point; its button is Orchestrator mode's).
+    window.update(cx, |c, _, _| c.set_pinned(true))?;
+    ensure!(title_state(cx)?["pinned"] == true && log_has(cx, " pinned")?, "the pin did not take");
+    window.update(cx, |c, _, _| c.set_pinned(false))?;
+    ensure!(title_state(cx)?["pinned"] == false && log_has(cx, " unpinned")?, "the pin did not come off");
+    // The session menu, under Orchestrator mode's session button (the switcher holds its rows in
+    // Spaces mode, where no button anchors it).
+    window.update(cx, |c, _, _| c.set_mode("orchestrator"))?;
+    draw(window, None, cx)?;
+    window.update(cx, |c, _, _| c.toggle_title_menu(wheel_gpui::view::TitleMenu::Session))?;
+    let session_menu = title_state(cx)?["menu"].clone();
+    let menu_ids: Vec<String> = session_menu["rows"].as_array().unwrap_or(&vec![]).iter().map(|r| r["id"].as_str().unwrap_or_default().to_owned()).collect();
+    ensure!(session_menu["kind"] == "session" && menu_ids.len() == session_count + 4 && menu_ids[session_count..] == ["new-session", "rename-session", "close-session", "add-server"] && menu_ids[0] == format!("session:{first_session_id}") && session_menu["rows"][0]["checked"] == true, "the session menu: {session_menu}");
+    window.update(cx, |c, _, cx| c.key(&gpui::KeyDownEvent { keystroke: wheel_gpui::keymap::KeyChord::parse("escape").unwrap().keystroke(), is_held: false, prefer_character_input: false }, cx))?;
+    ensure!(title_state(cx)?["menu"].is_null(), "Esc did not close the session menu");
+    // Orchestrator mode keeps the plugin entries, the gear, the mode and session buttons.
+    window.update(cx, |c, _, _| c.set_mode("orchestrator"))?;
+    let mut orch = Value::Null;
     for _ in 0..60 {
         pump(&mut connection, 200, &mut layouts, window, cx).await?;
-        title = title_state(cx)?;
-        if chip_of(&title, "plugin-build")["badge"] == "2" && chip_of(&title, "plugin-vpn")["icon"] == "lock.open" {
+        orch = title_state(cx)?;
+        if chip_of(&orch, "plugin-build")["badge"] == "2" && chip_of(&orch, "plugin-vpn")["icon"] == "lock.open" {
             break;
         }
     }
-    draw(window, None, cx)?;
-    let order = row_ids(&title);
-    ensure!(order == ["sidebar", "session", "mode", "plugin-build", "plugin-deploy", "title", "plugin-vpn", "processes", "palette", "new-space", "settings"], "the title row's order: {order:?} ({title})");
-    let build = chip_of(&title, "plugin-build");
+    draw(window, Some(output.join("client-title-row.png")), cx)?;
+    let orch_order = row_ids(&orch);
+    ensure!(orch_order.iter().any(|id| id == "mode") && orch_order.iter().any(|id| id == "session") && orch_order.last().is_some_and(|id| id == "settings"), "Orchestrator mode's row: {orch_order:?} ({orch})");
+    let build = chip_of(&orch, "plugin-build");
     ensure!(build["icon"] == "hammer.fill" && build["tint"] == "green" && build["badge"] == "2", "the machine entry's state did not land: {build}");
-    let vpn = chip_of(&title, "plugin-vpn");
+    let vpn = chip_of(&orch, "plugin-vpn");
     ensure!(vpn["label"] == "Project VPN" && vpn["pressable"] == true, "the project's vpn entry: {vpn}");
-    ensure!(chip_of(&title, "plugin-deploy")["pressable"] == false, "deploy has no command and should not be pressable");
-    let frames: Vec<[f64; 4]> = title["row"].as_array().unwrap().iter().filter(|c| c["id"] != "title").map(|c| [c["frame"][0].as_f64().unwrap(), c["frame"][1].as_f64().unwrap(), c["frame"][2].as_f64().unwrap(), c["frame"][3].as_f64().unwrap()]).collect();
-    ensure!(frames.iter().all(|f| f[1] == 6. && f[2] == 28. && f[3] == 26.), "every button sits in a 28×26 slot at y 6: {frames:?}");
+    ensure!(chip_of(&orch, "plugin-deploy")["pressable"] == false, "deploy has no command and should not be pressable");
     // A real click on vpn runs the project's command in the space's directory.
     let project_dir = std::path::PathBuf::from(std::env::var("WHEEL_CLIENT_HTML")?).parent().unwrap().to_path_buf();
     let pressed_file = project_dir.join("pressed.txt");
@@ -3935,70 +4033,27 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, fixture_space
     }
     ensure!(pressed == "project-pressed", "the vpn press did not run the project's command: {pressed:?}");
     window.update(cx, |c, _, _| c.press_plugin("deploy"))?;
-    let log_has = |cx: &mut AsyncApp, needle: &str| -> Result<bool> { Ok(window.update(cx, |c, _, _| c.state_json()["log"].as_array().is_some_and(|l| l.iter().any(|e| e.as_str().is_some_and(|e| e.contains(needle)))))?) };
     ensure!(log_has(cx, "title button deploy: an indicator")?, "a press on deploy should be ignored and logged");
     // The gear at the row's right end opens Settings (design §8.1).
-    ensure!(chip_of(&title, "settings")["icon"] == "gearshape" && order.last().is_some_and(|id| id == "settings"), "the gear: {}", chip_of(&title, "settings"));
+    ensure!(chip_of(&orch, "settings")["icon"] == "gearshape", "the gear: {}", chip_of(&orch, "settings"));
     click_chip(window, Hit::Settings, cx).await?;
     ensure!(window.update(cx, |c, _, _| c.settings_open)?, "a click on the gear opened no Settings");
     window.update(cx, |c, _, _| c.close_settings())?;
     draw(window, None, cx)?;
-    // The mode menu, opened by a real click, then a real click on each row: every mode but
-    // Spaces hides every pane and draws its placeholder, and no title-row button moves.
+    // The mode menu, opened by a real click: the three modes with the shown one checked.
     click_chip(window, Hit::Mode, cx).await?;
     let menu = title_state(cx)?["menu"].clone();
     let mode_ids: Vec<String> = menu["rows"].as_array().into_iter().flatten().filter_map(|r| r["id"].as_str().map(str::to_owned)).collect();
-    ensure!(menu["kind"] == "mode" && mode_ids == ["mode:spaces", "mode:agents", "mode:orchestrator"] && menu["rows"][0]["checked"] == true, "the mode menu: {menu}");
-    let row_frames = |cx: &mut AsyncApp| -> Result<Vec<(String, Value)>> {
-        Ok(title_state(cx)?["row"].as_array().unwrap_or(&vec![]).iter().map(|c| (c["id"].as_str().unwrap_or_default().to_owned(), c["frame"].clone())).collect())
-    };
+    ensure!(menu["kind"] == "mode" && mode_ids == ["mode:spaces", "mode:agents", "mode:orchestrator"] && menu["rows"][2]["checked"] == true, "the mode menu: {menu}");
     window.update(cx, |c, _, _| c.close_title_menu())?;
-    draw(window, None, cx)?;
-    let spaces_row = row_frames(cx)?;
-    let mut modes_seen = vec![];
-    for mode in ["agents", "orchestrator", "spaces"] {
-        pick_mode(window, mode, cx).await?;
-        let state = title_state(cx)?;
-        ensure!(state["mode"] == mode && state["menu"].is_null(), "{mode} mode did not take: {}", state["mode"]);
-        modes_seen.push(state["mode"].clone());
-        let hidden = mode != "spaces";
-        wait(&native, &format!("every pane hidden={hidden} in {mode} mode"), |st| native_panes.iter().all(|(id, _)| st["panes"][id.as_str()]["hidden"] == hidden), cx).await?;
-        draw(window, Some(output.join(format!("client-mode-{mode}.png"))), cx)?;
-        // Every button; the title between the groups is not one, and the queue tray and topic line are Orchestrator mode's own.
-        let buttons = |row: Vec<(String, Value)>| row.into_iter().filter(|(id, _)| id != "title" && id != "queue" && id != "topic").collect::<Vec<_>>();
-        let frames = buttons(row_frames(cx)?);
-        ensure!(frames == buttons(spaces_row.clone()), "a title-row button moved in {mode} mode: {frames:?} against {spaces_row:?}");
-        let icon = wheel_gpui::header::MODES.iter().find(|m| m.0 == mode).map(|m| m.2).unwrap_or_default();
-        ensure!(title_state(cx)?["row"].as_array().is_some_and(|r| r.iter().any(|c| c["id"] == "mode" && c["icon"] == icon)), "the mode button does not show {icon} in {mode} mode: {}", title_state(cx)?["row"]);
-    }
-    // The actions ⌥⌘1–3 run take the window to each mode too.
-    for (action, mode) in [("mode-orchestrator", "orchestrator"), ("mode-agents", "agents"), ("mode-spaces", "spaces")] {
-        ensure!(window.update(cx, |c, _, _| c.action_enabled(action))?, "{action} is disabled");
-        window.update(cx, |c, _, cx| c.run_action(action, cx))?;
-        draw(window, None, cx)?;
-        ensure!(title_state(cx)?["mode"] == mode, "{action} left the mode at {}", title_state(cx)?["mode"]);
-    }
-    // The pin (its button is hidden by the fixture's entry, so through the action the button runs).
-    window.update(cx, |c, _, _| c.set_pinned(true))?;
-    ensure!(title_state(cx)?["pinned"] == true && log_has(cx, " pinned")?, "the pin did not take");
-    window.update(cx, |c, _, _| c.set_pinned(false))?;
-    ensure!(title_state(cx)?["pinned"] == false && log_has(cx, " unpinned")?, "the pin did not come off");
-    // The session menu, opened by a real click: the sessions with the shown one checked, then the verbs; Esc closes it.
+    // The session menu, opened by a real click.
     click_chip(window, Hit::SessionMenu, cx).await?;
-    let session_menu = title_state(cx)?["menu"].clone();
-    let menu_ids: Vec<String> = session_menu["rows"].as_array().unwrap_or(&vec![]).iter().map(|r| r["id"].as_str().unwrap_or_default().to_owned()).collect();
-    let session_count = window.update(cx, |c, _, _| c.state_json()["sessions"].as_array().map(Vec::len).unwrap_or(0))?;
-    ensure!(session_menu["kind"] == "session" && menu_ids.len() == session_count + 4 && menu_ids[session_count..] == ["new-session", "rename-session", "close-session", "add-server"] && menu_ids[0] == format!("session:{first_session_id}") && session_menu["rows"][0]["checked"] == true, "the session menu: {session_menu}");
-    window.update(cx, |c, _, cx| c.key(&gpui::KeyDownEvent { keystroke: wheel_gpui::keymap::KeyChord::parse("escape").unwrap().keystroke(), is_held: false, prefer_character_input: false }, cx))?;
-    ensure!(title_state(cx)?["menu"].is_null(), "Esc did not close the session menu");
-    // The sidebar hidden: the spaces become tabs in the title row, 220 pt wide for one space, and the title goes.
-    window.update(cx, |c, _, _| c.set_sidebar(false))?;
-    draw(window, Some(output.join("client-title-row.png")), cx)?;
-    let tabs = title_state(cx)?;
-    let tab_ids: Vec<String> = row_ids(&tabs).into_iter().filter(|id| id.starts_with("tab:")).collect();
-    ensure!(tab_ids == [format!("tab:{fixture_space}")] && tabs["tabs"]["tab_width"] == 220. && !row_ids(&tabs).iter().any(|id| id == "title"), "the tabs with the sidebar hidden: {tabs}");
+    ensure!(title_state(cx)?["menu"]["kind"] == "session", "the session button opened no session menu: {}", title_state(cx)?["menu"]);
+    window.update(cx, |c, _, _| c.close_title_menu())?;
+    window.update(cx, |c, _, _| c.set_mode("spaces"))?;
     window.update(cx, |c, _, _| c.set_sidebar(true))?;
     draw(window, None, cx)?;
+    let tabs = title_state(cx)?;
     // The bottom row: the badge, and the strip from the fixture's readings (the folder label prints
     // for Claude's two logins, not for Codex's one; the signed-out login shows its note).
     ensure!(tabs["connection_badge"] == "Connected to wheeld", "the badge: {}", tabs["connection_badge"]);
@@ -4032,7 +4087,7 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, fixture_space
     window.update(cx, |c, _, cx| c.key(&gpui::KeyDownEvent { keystroke: wheel_gpui::keymap::KeyChord::parse("escape").unwrap().keystroke(), is_held: false, prefer_character_input: false }, cx))?;
     draw(window, None, cx)?;
     ensure!(!window.update(cx, |c, _, _| c.usage_open)?, "Esc did not close the Usage window");
-    let title_report = json!({"order": order, "build": build, "vpn": vpn, "pressed": pressed, "modes": modes_seen, "mode_menu": mode_ids, "session_menu": menu_ids, "tabs": tab_ids, "tab_width": tabs["tabs"]["tab_width"],
+    let title_report = json!({"order": order, "build": build, "vpn": vpn, "pressed": pressed, "modes": modes_seen, "mode_menu": mode_ids, "session_menu": menu_ids, "switcher": switcher_ids, "orchestrator_row": orch_order,
         "badge": tabs["connection_badge"], "strip": summary, "meters_after_full": meters, "full_row": full_row});
     Ok((Run { connection, layouts, window, native, markers, output }, title_report))
 }
@@ -4288,6 +4343,7 @@ async fn agents_surface(run: Run, agent_pane: String, agent_name: String, cli_pa
 async fn second_window_and_space_drags(run: Run, saved_file: PathBuf, native_panes: Vec<(String, String)>, webs: Vec<&String>, cx: &mut AsyncApp) -> Result<(Run, Value, Option<String>, Option<String>, Vec<(String, Option<String>, Option<String>, Option<String>)>, bool, Value, ClientWindow, String, std::rc::Rc<Native>, String, String, Vec<f32>, Vec<f32>, String, PathBuf, [f64; 2], Value, Value, (Vec<String>, Vec<String>), (f32, f32), String, Option<String>, Vec<f32>, Value, (f32, f32), (f32, f32), Value)> {
     #[allow(unused_variables, unused_mut)]
     let Run { mut connection, mut layouts, window, native, markers, output } = run;
+    let drag_lines = |h: ClientWindow, cx: &mut AsyncApp| -> Result<Vec<String>> { Ok(h.update(cx, |c, _, _| c.toast_log.iter().filter(|l| l.contains("space drag") || l.contains("little window") || l.contains("layout")).rev().take(12).cloned().collect())?) };
     let row_frame = |state: &Value, id: &str| -> Option<[f64; 4]> {
         state["rows"].as_array()?.iter().find(|r| r["id"] == id).map(|r| [r["frame"][0].as_f64().unwrap(), r["frame"][1].as_f64().unwrap(), r["frame"][2].as_f64().unwrap(), r["frame"][3].as_f64().unwrap()])
     };
@@ -4297,7 +4353,7 @@ async fn second_window_and_space_drags(run: Run, saved_file: PathBuf, native_pan
     let (second_session, second_space) = (std::env::var("WHEEL_CLIENT_SECOND_SESSION")?, std::env::var("WHEEL_CLIENT_SECOND_SPACE")?);
     let id1 = window.update(cx, |c, _, _| c.window_id().to_owned())?;
     let chips_first = window.update(cx, |c, _, _| c.header_chips())?;
-    ensure!(chips_first.iter().any(|c| c.hit == Hit::SessionMenu) && chips_first.iter().any(|c| c.hit == Hit::Title), "the title row lacks the session menu or the title: {chips_first:?}");
+    ensure!(chips_first.iter().any(|c| c.hit == Hit::Host) && chips_first.iter().any(|c| c.hit == Hit::SessionPill), "the title row lacks the host or the session pill: {chips_first:?}");
     reported(&id1, "the first session", |w| w.1 == first_session && w.2 == first_space, cx).await?;
     switch_session(window, &second_session, cx).await?;
     let on_second = shown(window, cx)?;
@@ -4400,6 +4456,12 @@ async fn second_window_and_space_drags(run: Run, saved_file: PathBuf, native_pan
             break;
         }
     }
+    // The sidebar is optional and a new window opens without it; the drag goes from one window's
+    // sidebar to the other's, so both show theirs.
+    for w in [window, second] {
+        w.update(cx, |c, _, _| c.set_sidebar(true))?;
+        draw(w, None, cx)?;
+    }
     let rows1 = window.update(cx, |c, _, _| c.sidebar_json())?;
     let from = centre(row_frame(&rows1, &dragged).ok_or_else(|| anyhow::anyhow!("window 1's sidebar has no row for {dragged}: {}", rows1["rows"]))?);
     let rows2 = second.update(cx, |c, _, _| c.sidebar_json())?;
@@ -4458,7 +4520,6 @@ async fn second_window_and_space_drags(run: Run, saved_file: PathBuf, native_pan
         }
     }
     let after_window = window.update(cx, |c, _, _| (spaces_of(c, &second_session), spaces_of(c, first_session.as_deref().unwrap_or_default())))?;
-    let drag_lines = |h: ClientWindow, cx: &mut AsyncApp| -> Result<Vec<String>> { Ok(h.update(cx, |c, _, _| c.toast_log.iter().filter(|l| l.contains("space drag") || l.contains("little window") || l.contains("layout")).rev().take(12).cloned().collect())?) };
     ensure!(moved_over && !after_window.1.contains(&dragged), "the drop on window 2's sidebar left {dragged} in {after_window:?}; window 2 shows {:?} and its layout holds {:?}; window 1 logged {:?}; window 2 logged {:?}",
         shown(second, cx)?, second.update(cx, |c, _, _| (spaces_of(c, &second_session), spaces_of(c, first_session.as_deref().unwrap_or_default())))?, drag_lines(window, cx)?, drag_lines(second, cx)?);
     ensure!(window.update(cx, |c, _, _| c.sidebar_json()["hovered"].is_null())? && second.update(cx, |c, _, _| c.sidebar_json())?["hovered"].is_null(), "the drag stayed drawn after the drop");
@@ -4538,12 +4599,11 @@ async fn second_window_and_space_drags(run: Run, saved_file: PathBuf, native_pan
     Ok((Run { connection, layouts, window, native, markers, output }, restore, first_session, first_space, both, distinct, hidden_native, second, second_session, native2, id1, id2, f1, f2, dragged, drag_dir, from2, over_window, window2_sees, after_window, desk, little_id, little_owner, little_frame, over_desk_floats, aim, chip_expect, chip_over_window))
 }
 
-/// A space dragged onto the menu bar popover's session card and between title-row tabs.
-async fn space_drag_to_popover_and_tabs(run: Run, dragged: String, f1: Vec<f32>, f2: Vec<f32>, first_session: Option<String>, from2: [f64; 2], id2: String, native2: std::rc::Rc<Native>, second: ClientWindow, second_session: String, cx: &mut AsyncApp) -> Result<(Run, wheel_gpui::sidebar::DropCard, Value, Vec<String>, Value, Value, Value)> {
+/// A space dragged onto the menu bar popover's session card.
+async fn space_drag_to_popover(run: Run, dragged: String, f2: Vec<f32>, first_session: Option<String>, from2: [f64; 2], native2: std::rc::Rc<Native>, second: ClientWindow, cx: &mut AsyncApp) -> Result<(Run, wheel_gpui::sidebar::DropCard, Value, Value)> {
     #[allow(unused_variables, unused_mut)]
     let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let spaces_of = |c: &Client, session: &str| -> Vec<String> { c.layout_lists().0.into_iter().find(|s| s.id == session).map(|s| s.spaces).unwrap_or_default() };
-    let drag_lines = |h: ClientWindow, cx: &mut AsyncApp| -> Result<Vec<String>> { Ok(h.update(cx, |c, _, _| c.toast_log.iter().filter(|l| l.contains("space drag") || l.contains("little window") || l.contains("layout")).rev().take(12).cloned().collect())?) };
     // From window 2 onto the first session's card in the menu bar popover, which is in front of
     // window 1: the space goes first in that session.
     let menu = app_menu_bar(cx)?;
@@ -4598,79 +4658,7 @@ async fn space_drag_to_popover_and_tabs(run: Run, dragged: String, f1: Vec<f32>,
     }
     ensure!(on_first, "the drop on the card left the first session with {:?}", window.update(cx, |c, _, _| spaces_of(c, &first_card))?);
     cx.update(|cx| menu.update(cx, |m, cx| m.toggle_popover(None, cx)));
-    // With both sidebars hidden, a press on window 1's tab drags the space onto window 2's tab
-    // strip, between its first and second tabs (SpaceDropping's tabs case).
-    for h in [window, second] {
-        h.update(cx, |c, _, cx| {
-            c.set_sidebar(false);
-            cx.notify();
-        })?;
-        draw(h, None, cx)?;
-    }
-    let tab_of = |c: &Client, space: &str| c.title_row().chips.iter().find(|ch| ch.hit == wheel_gpui::header::Hit::Space(space.to_owned())).map(|ch| ch.rect);
-    let mut tab_from = None;
-    for _ in 0..30 {
-        pump(&mut connection, 100, &mut layouts, window, cx).await?;
-        draw(window, None, cx)?;
-        tab_from = window.update(cx, |c, _, _| tab_of(c, &dragged))?;
-        if tab_from.is_some() {
-            break;
-        }
-    }
-    let tab_from = tab_from.ok_or_else(|| anyhow::anyhow!("window 1 shows no tab for {dragged}: {:?}", window.update(cx, |c, _, _| c.title_row().chips.iter().map(|ch| ch.label.clone()).collect::<Vec<_>>()).ok()))?;
-    let tabs2 = second.update(cx, |c, _, _| c.title_row().tabs)?;
-    let first_tab2 = tabs2.first().copied().ok_or_else(|| anyhow::anyhow!("window 2 shows no tabs"))?;
-    // Every tab window 2 lays out paints its name inside its own rectangle: the label's pixels are
-    // the only ones there brighter than the track and the active fill.
-    let shown2: Vec<(String, Rect)> = second.update(cx, |c, _, _| c.title_row().chips.into_iter().filter(|ch| matches!(ch.hit, Hit::Space(_))).map(|ch| (ch.label, ch.rect)).collect())?;
-    ensure!(shown2.len() >= 2, "window 2 lays out {} tabs, the check needs two: {shown2:?}", shown2.len());
-    let any2: gpui::AnyWindowHandle = second.into();
-    let unlabelled = any2.update(cx, |_, w, cx| -> Result<Vec<String>> {
-        w.draw(cx).clear();
-        let image = w.render_to_image()?;
-        let scale = image.width() as f32 / f32::from(w.viewport_size().width);
-        Ok(shown2.iter().filter(|(_, r)| {
-            let [x0, x1] = [r.x, r.x + r.w].map(|v| ((v * scale) as u32).min(image.width()));
-            let [y0, y1] = [r.y, r.y + r.h].map(|v| ((v * scale) as u32).min(image.height()));
-            !(y0..y1).any(|y| (x0..x1).any(|x| image.get_pixel(x, y)[1] > 0x60))
-        }).map(|(label, r)| format!("{label} at {r:?}")).collect())
-    })??;
-    ensure!(unlabelled.is_empty(), "window 2's tabs painted no label inside their rectangles: {unlabelled:?}");
-    // Just past the first tab's middle: the bar goes between the first and the second tab.
-    let on_tabs = (f2[0] + first_tab2.x + first_tab2.w * 0.75, f2[1] + first_tab2.y + first_tab2.h / 2.);
-    let local_tabs = [f64::from(on_tabs.0 - f1[0]), f64::from(on_tabs.1 - f1[1])];
-    let tab_centre = [f64::from(tab_from.x + tab_from.w / 2.), f64::from(tab_from.y + tab_from.h / 2.)];
-    native.call(json!({"op":"post_mouse","kind":"down","point":tab_centre}));
-    native.call(json!({"op":"post_mouse","kind":"drag","point":[tab_centre[0] + 10., tab_centre[1]]}));
-    tick(cx, 100).await;
-    draw(window, None, cx)?;
-    native.call(json!({"op":"post_mouse","kind":"drag","point":local_tabs}));
-    tick(cx, 150).await;
-    draw(window, None, cx)?;
-    draw(second, Some(output.join("client-space-drag-tabs.png")), cx)?;
-    let over_tabs = window.update(cx, |c, _, _| c.sidebar_json()["drag"].clone())?;
-    let window2_tabs = second.update(cx, |c, _, _| c.sidebar_json())?["hovered"].clone();
-    ensure!(over_tabs["target"] == json!(format!("tabs of {id2} at 1")) && over_tabs["hint"].as_str().is_some_and(|h| h.starts_with("Place “dragged” here in “")) && window2_tabs["tab_bar"] == 1,
-        "the drag from window 1's tab did not aim between window 2's first two tabs at {on_tabs:?}: {over_tabs}; window 2 sees {window2_tabs}; window 2's tabs {tabs2:?}");
-    native.call(json!({"op":"post_mouse","kind":"up","point":local_tabs}));
-    let mut onto_tabs_after = vec![];
-    for _ in 0..50 {
-        pump(&mut connection, 100, &mut layouts, window, cx).await?;
-        draw(second, None, cx)?;
-        onto_tabs_after = second.update(cx, |c, _, _| spaces_of(c, &second_session))?;
-        if onto_tabs_after.get(1) == Some(&dragged) && window.update(cx, |c, _, _| spaces_of(c, &second_session).get(1) == Some(&dragged))? {
-            break;
-        }
-    }
-    ensure!(onto_tabs_after.get(1) == Some(&dragged), "the drop on window 2's tabs left the second session with {onto_tabs_after:?}; window 1 logged {:?}", drag_lines(window, cx)?);
-    for h in [window, second] {
-        h.update(cx, |c, _, cx| {
-            c.set_sidebar(true);
-            cx.notify();
-        })?;
-        draw(h, None, cx)?;
-    }
-    Ok((Run { connection, layouts, window, native, markers, output }, card, card_hint, onto_tabs_after, over_card, over_tabs, window2_tabs))
+    Ok((Run { connection, layouts, window, native, markers, output }, card, card_hint, over_card))
 }
 
 /// A pane dragged by its header out of its window, and the second window closing.
@@ -5090,10 +5078,10 @@ async fn window_commands(run: Run, first_session: Option<String>, id1: String, c
             "after {how} closed the last window, session {session} is listed {running} and the background reads {}", after["background"]);
         closed_last.push(json!({"how": how, "window": last_id, "session": session, "running": running, "background": after["background"]}));
     }
-    // Rename Window… from the palette's action: the title row shows the field over the tabs.
+    // Rename Window… from the palette's action: the title row shows the field, in the session pill in Spaces mode.
     window.update(cx, |c, _, cx| c.run_action("rename-window", cx))?;
     press(window, &["shift-d", "e", "s", "k"].map(chord), cx)?;
-    ensure!(window.update(cx, |c, _, _| c.renaming_window() && c.header_chips().iter().any(|chip| chip.hit == Hit::Title))?, "Rename Window shows no field in the title row");
+    ensure!(window.update(cx, |c, _, _| c.renaming_window() && c.header_chips().iter().any(|chip| chip.hit == Hit::Title || chip.hit == Hit::SessionPill))?, "Rename Window shows no field in the title row");
     draw(window, Some(output.join("client-window-rename.png")), cx)?;
     let enter = wheel_gpui::keymap::KeyChord::parse("enter").unwrap().keystroke();
     window.update(cx, |c, _, cx| c.key(&gpui::KeyDownEvent { keystroke: enter.clone(), is_held: false, prefer_character_input: false }, cx))?;
@@ -7857,9 +7845,10 @@ async fn debug_server_and_processes(run: Run, terms: Vec<&String>, cx: &mut Asyn
     pump(&mut connection, 300, &mut layouts, window, cx).await?;
     let (sent, _, err) = run_pumped(&["term", "send", &sleep_term, "sleep 4243", "--enter"], &mut connection, &mut layouts, window, cx).await?;
     ensure!(sent, "wheel term send failed: {err}");
-    // The Processes chip opens the card (a real click), and the card lists on its own: nothing
+    // The processes entry point opens the card, and the card lists on its own: nothing
     // below asks `/procs?action=list` until the timer is proven.
-    click_chip(window, Hit::Processes, cx).await?;
+    window.update(cx, |c, _, _| c.toggle_processes())?;
+    pump(&mut connection, 300, &mut layouts, window, cx).await?;
     let opened = state!();
     ensure!(opened["processes_card"]["space"] == fixture_space, "the card did not open for the space: {}", opened["processes_card"]);
     let mut sleep_row = Value::Null;
@@ -7997,12 +7986,12 @@ async fn orchestrator_mode(run: Run, grid: String, mut debug: wheel_gpui::debug:
     ensure!(pane_frame[0] >= area[0] - 0.5 && pane_frame[1] >= area[1] - 0.5 && pane_frame[2] > 100. && pane_frame[3] > 100., "the orchestrator pane draws at {pane_frame:?} in a grid at {area:?}");
     ensure!(window.update(cx, |c, _, _| c.grid_drawn_count())? == panes_of(&shown).len(), "the mode drew {} of the space's {} panes", window.update(cx, |c, _, _| c.grid_drawn_count())?, panes_of(&shown).len());
     draw(window, Some(output.join("client-orchestrator-space.png")), cx)?;
-        // No sidebar in Orchestrator mode (wheel-eg4e.19.22): the grid starts at the window's left edge, the title shows in
+        // No sidebar in Orchestrator mode (wheel-eg4e.19.22): the grid starts one pane gap in from the window's left edge, the title shows in
     // place of tabs, and the sidebar button holds its place, disabled. The person's own choice is kept for Spaces mode.
     let sidebar_open = shown["sidebar"]["open"] == true;
     let sidebar_chip = shown["title"]["row"].as_array().and_then(|r| r.iter().find(|c| c["id"] == "sidebar")).cloned().unwrap_or(Value::Null);
     let titled = shown["title"]["row"].as_array().into_iter().flatten().any(|c| c["id"] == "title");
-    ensure!(shown["sidebar"]["shown"] == false && area[0] == 0. && sidebar_chip["enabled"] == false && titled,
+    ensure!(shown["sidebar"]["shown"] == false && area[0] == f64::from(wheel_gpui::racks::desktop::PANE_GAP) && sidebar_chip["enabled"] == false && titled,
         "Orchestrator mode drew the sidebar: shown {}, grid {area:?}, sidebar button {sidebar_chip}, title shown {titled}", shown["sidebar"]["shown"]);
     window.update(cx, |c, _, _| c.toggle_sidebar())?;
     ensure!(window.update(cx, |c, _, _| c.sidebar_open)? == sidebar_open, "a sidebar toggle in Orchestrator mode changed the person's choice");
@@ -8835,7 +8824,7 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     let wide = state!();
     let header_kind = wide["panes"][grid_a.as_str()]["kind"].as_str().unwrap_or_default().to_owned();
     let wide_order = strings(&wide["panes"][grid_a.as_str()]["header_order"]);
-    ensure!(wide["panes"][grid_a.as_str()]["header_level"] == 0 && wide_order == ["info", "split-right", "split-down", "screenshot", "pop", "background", "zoom", "menu", "close"], "a wide {header_kind} header: level {} order {wide_order:?}", wide["panes"][grid_a.as_str()]["header_level"]);
+    ensure!(wide["panes"][grid_a.as_str()]["header_level"] == 0 && wide_order == ["split-right", "split-down", "duplicate", "zoom", "close"], "a wide {header_kind} header: level {} order {wide_order:?}", wide["panes"][grid_a.as_str()]["header_level"]);
     let (code, _) = call!("POST", format!("/paneheader?kind={header_kind}&control=zoom&placement=menu"));
     ensure!(code == 200, "paneheader zoom menu got {code}");
     let (code, _) = call!("POST", format!("/paneheader?kind={header_kind}&control=pop&placement=off"));
@@ -8865,9 +8854,9 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     };
     let mut narrowed = vec![];
     let mut last_width = frame(&wide, &grid_a)[2];
-    // About 287, 201, 172 and 96 pt of the grid's 957: every control, then without Pop Out and
-    // Background, then without the splits, then only the menu and Close.
-    for (share, level) in [(0.3, 0), (0.21, 1), (0.18, 3), (0.1, 4)] {
+    // About 287, 172 and 96 pt of the grid's 957: all five controls, then Zoom and Close, then
+    // only Close.
+    for (share, level) in [(0.3, 0), (0.18, 3), (0.1, 4)] {
         for s in &splits {
             narrow_ratio(&s.id, if s.first { share } else { 1. - share })?;
         }
@@ -8877,19 +8866,17 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
         for id in &wide_order {
             let dropped = !order.contains(id);
             let offered = more.contains(id);
-            ensure!(!dropped || offered || id == "menu", "{id} dropped from a {} pt header (level {}) and not in its ⋯ menu {more:?}", frame(&narrow, &grid_a)[2], narrow["panes"][grid_a.as_str()]["header_level"]);
+            ensure!(!dropped || offered, "{id} dropped from a {} pt header (level {}) and not in its ⋯ menu {more:?}", frame(&narrow, &grid_a)[2], narrow["panes"][grid_a.as_str()]["header_level"]);
         }
-        ensure!(order.ends_with(&["menu".to_owned(), "close".to_owned()]), "a narrow header kept {order:?}");
+        ensure!(order.ends_with(&["close".to_owned()]), "a narrow header kept {order:?}");
         ensure!(narrow["panes"][grid_a.as_str()]["header_level"] == level, "a {} pt header is at level {}, not {level}: {order:?}", frame(&narrow, &grid_a)[2], narrow["panes"][grid_a.as_str()]["header_level"]);
         narrowed.push(json!({"share": share, "width": frame(&narrow, &grid_a)[2], "level": narrow["panes"][grid_a.as_str()]["header_level"], "bar": order, "menu": more}));
     }
-    // The ⋯ button by a real press opens the menu at the header's level.
+    // The pane menu (no ⋯ button in the bar) opens at the header's level.
     let narrow_now = state!();
-    let dots = narrow_now["panes"][grid_a.as_str()]["header_buttons"]["menu"]["frame"].clone();
-    let at = [dots[0].as_f64().unwrap_or(0.) + 9., dots[1].as_f64().unwrap_or(0.) + 9.];
-    native.call(json!({"op":"post_mouse","kind":"down","point":at}));
-    native.call(json!({"op":"post_mouse","kind":"up","point":at}));
-    let dots_open = until!("the ⋯ press opened the pane menu", |s: &Value| s["pane_menu"]["pane"] == grid_a.as_str());
+    let level_now = narrow_now["panes"][grid_a.as_str()]["header_level"].as_u64().unwrap_or(0) as u8;
+    window.update(cx, |c, _, _| c.open_pane_menu(&grid_a, 420., 120., level_now))?;
+    let dots_open = until!("the pane menu opened", |s: &Value| s["pane_menu"]["pane"] == grid_a.as_str());
     ensure!(dots_open["pane_menu"]["level"] == narrow_now["panes"][grid_a.as_str()]["header_level"], "the ⋯ menu opened at level {} for a header at {}", dots_open["pane_menu"]["level"], narrow_now["panes"][grid_a.as_str()]["header_level"]);
     draw(window, Some(output.join("client-header-narrow-menu.png")), cx)?;
     let (code, _) = call!("POST", "/key?keys=escape");
@@ -10366,56 +10353,6 @@ async fn pane_hold_then_escape(src: &Side, dst: &Side, pumper: ClientWindow, con
     Ok(report)
 }
 
-/// With both sidebars hidden the tab strip takes the sidebar's place: a hold over a tab shows its
-/// space, the tab outlines, and the strip's room past the tabs is a new space.
-async fn pane_drag_over_tabs(src: &Side, dst: &Side, pumper: ClientWindow, connection: &mut Connection, layouts: &mut usize, cx: &mut AsyncApp) -> Result<Value> {
-    for s in [src, dst] {
-        s.h.update(cx, |c, _, cx| {
-            c.set_sidebar(false);
-            cx.notify();
-        })?;
-        draw(s.h, None, cx)?;
-    }
-    let rig = pane_rig_open(src, pumper, connection, layouts, cx).await?;
-    let before = dst.h.update(cx, |c, _, _| c.space_id().map(str::to_owned))?;
-    let (held, tab) = dst.h.update(cx, |c, _, _| c.title_row().chips.iter().find_map(|ch| match &ch.hit { Hit::Space(s) if Some(s.as_str()) != c.space_id() => Some((s.clone(), ch.rect)), _ => None }))?
-        .ok_or_else(|| anyhow::anyhow!("{} shows no tab for a space it does not show", dst.id))?;
-    pane_press_and_move(src, Some(dst), &rig, (dst.f[0] + tab.x + tab.w / 2., dst.f[1] + tab.y + tab.h / 2.), cx).await?;
-    let on_tab = src.h.update(cx, |c, _, _| c.sidebar_json()["pane_drag"].clone())?;
-    let outlined = dst.h.update(cx, |c, _, _| c.sidebar_json()["pane_hover"].clone())?;
-    ensure!(on_tab["away"] == format!("the end of space {held}") && on_tab["hold"] == json!([dst.id, held]) && outlined == format!("the end of space {held}"),
-        "the pane drag did not aim at {}'s tab for {held}: {on_tab}; that window sees {outlined}; {} logged {:?}", dst.id, src.id, away_lines(src.h, cx));
-    ensure!(pane_wait_shows(src, dst, Some(held.as_str()), cx).await?, "holding over {}'s tab for {held} never showed it there", dst.id);
-    // Past the last tab, in the strip's room: a new space in that window.
-    let (track, tabs) = dst.h.update(cx, |c, _, _| { let r = c.title_row(); (r.track, r.tabs) })?;
-    let track = track.ok_or_else(|| anyhow::anyhow!("{} has no tab strip", dst.id))?;
-    let room = tabs.last().map(|t| t.x + t.w).unwrap_or(track.x);
-    // The strip is the tabs' own track (SpacesView's tabStripFrames), so its room is the inset
-    // past the last tab, not a gap beyond it.
-    ensure!(room < track.x + track.w, "{}'s last tab ends at {room}, past the strip's end {}: no strip past the tabs to release on", dst.id, track.x + track.w);
-    let on_room = (dst.f[0] + (room + track.x + track.w) / 2., dst.f[1] + track.y + track.h / 2.);
-    src.native.call(json!({"op":"post_mouse","kind":"drag","point":local_to(src, on_room)}));
-    tick(cx, 150).await;
-    draw(src.h, None, cx)?;
-    draw(dst.h, None, cx)?;
-    let in_room = src.h.update(cx, |c, _, _| c.sidebar_json()["pane_drag"].clone())?;
-    let new_space = dst.h.update(cx, |c, _, _| c.sidebar_json()["pane_new_space"].clone())?;
-    ensure!(in_room["away"] == format!("a new space in window {}", dst.id) && new_space == true, "the pane drag did not aim at {}'s strip room at {on_room:?}: {in_room}; that window outlines it {new_space}", dst.id);
-    src.native.call(json!({"op":"post_key","text":"\u{1b}","code":53}));
-    let restored = pane_wait_shows(src, dst, before.as_deref(), cx).await?;
-    ensure!(restored, "Escape over the tab strip left {} showing {:?}, not {before:?}", dst.id, shown(dst.h, cx)?);
-    src.native.call(json!({"op":"post_mouse","kind":"up","point":local_to(src, on_room)}));
-    pane_rig_close(src, rig, pumper, connection, layouts, cx).await?;
-    for s in [src, dst] {
-        s.h.update(cx, |c, _, cx| {
-            c.set_sidebar(true);
-            cx.notify();
-        })?;
-        draw(s.h, None, cx)?;
-    }
-    Ok(json!({"held": held, "tab_hint": on_tab["hint"], "outlined": outlined, "strip_room": in_room["away"], "room_outlined": new_space, "restored_to": before}))
-}
-
 /// The menu bar popover's rows are End targets for a pane, and nothing is held over them.
 async fn pane_drag_onto_popover_row(src: &Side, pumper: ClientWindow, connection: &mut Connection, layouts: &mut usize, cx: &mut AsyncApp) -> Result<Value> {
     let rig = pane_rig_open(src, pumper, connection, layouts, cx).await?;
@@ -10576,7 +10513,6 @@ async fn pane_drag_cases(first: &Side, second: &Side, connection: &mut Connectio
     let spare_second = pane_spare_open(second, pumper, connection, layouts, cx).await?;
     let restore = pane_hold_then_release(first, second, pumper, connection, layouts, cx).await?;
     let escape = pane_hold_then_escape(first, second, pumper, connection, layouts, cx).await?;
-    let tabs = pane_drag_over_tabs(first, second, pumper, connection, layouts, cx).await?;
     let popover = pane_drag_onto_popover_row(first, pumper, connection, layouts, cx).await?;
     let little = pane_drag_in_little_window(first, second, pumper, connection, layouts, cx).await?;
     let closes = pane_drag_source_closes(second, first, pumper, connection, layouts, cx).await?;
@@ -10585,5 +10521,5 @@ async fn pane_drag_cases(first: &Side, second: &Side, connection: &mut Connectio
         let _ = run_pumped(&["space", "close", &space], connection, layouts, pumper, cx).await?;
         let _ = std::fs::remove_dir_all(dir);
     }
-    Ok(json!({"restore_after_drop": restore, "escape_after_hold": escape, "tab_strip": tabs, "popover_row": popover, "little_home": little, "source_closes": closes}))
+    Ok(json!({"restore_after_drop": restore, "escape_after_hold": escape, "popover_row": popover, "little_home": little, "source_closes": closes}))
 }

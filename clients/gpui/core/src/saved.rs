@@ -24,7 +24,7 @@ pub struct SavedWindow {
     pub session: Option<String>,
     #[serde(default)]
     pub active: Option<String>,
-    #[serde(default = "yes")]
+    #[serde(default)]
     pub sidebar: bool,
     #[serde(default)]
     pub pinned: bool,
@@ -129,7 +129,7 @@ impl Saved {
     /// (WindowLayout.collapse); one with no session yet when none was saved.
     pub fn launch_plan(&self) -> Vec<Launch> {
         if self.windows.is_empty() {
-            return vec![Launch::Main(SavedWindow { sidebar: true, ..Default::default() })];
+            return vec![Launch::Main(SavedWindow::default())];
         }
         if !self.restore {
             let focused = self.windows.iter().find(|w| w.focused).unwrap_or(&self.windows[0]);
@@ -252,7 +252,7 @@ mod tests {
         let named = Saved { restore: false, windows: vec![SavedWindow { name: Some("Notes".into()), pinned: true, focused: true, ..window("n1", "s1", true, [0., 0., 1., 1.]) }], littles: vec![], ..Default::default() };
         let Launch::Main(kept) = &named.launch_plan()[0] else { panic!() };
         assert_eq!((kept.name.as_deref(), kept.pinned), (Some("Notes"), true));
-        assert_eq!(Saved::default().launch_plan(), vec![Launch::Main(SavedWindow { sidebar: true, ..Default::default() })]);
+        assert_eq!(Saved::default().launch_plan(), vec![Launch::Main(SavedWindow::default())]);
     }
 
     #[test]
