@@ -34,6 +34,7 @@ pub(crate) mod fswatch;
 pub mod logship;
 mod mac_windows;
 mod page;
+mod page_open;
 mod page_run;
 mod pane_info;
 mod pi;

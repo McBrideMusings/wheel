@@ -738,6 +738,17 @@ impl AppState {
             }
         }))
     }
+
+    /// The file on disk that page `pane` serves at `path`, confined exactly as a request for it
+    /// is: an error when the page serves no such file.
+    pub(crate) fn page_file(&self, pane: &str, path: &str) -> Result<PathBuf, String> {
+        let serve = self.serve(pane, path).ok_or_else(|| format!("no web pane {pane}"))??;
+        if !inside(&serve.root, &serve.base) {
+            return Err("the page's folder leads out of its directory".into());
+        }
+        resolve(&serve.root, &serve.name, &serve.path)
+            .ok_or_else(|| format!("{path:?} is no file in the page's folder"))
+    }
 }
 
 /// Where one request's file is looked for.
@@ -813,6 +824,10 @@ const CLIENT_JS: &str = include_str!("page_client.js");
 /// The lightbox a page asks for with `<script src=".wheel/lightbox.js">`, served at `.wheel/lightbox.js`.
 const LIGHTBOX_JS: &str = include_str!("page_lightbox.js");
 
+/// What a page asks for with `<script src=".wheel/links.js">`: a link to a file in the page's
+/// folder opens in a new browser pane (`page_open.rs`).
+const LINKS_JS: &str = include_str!("page_links.js");
+
 /// Wheel's default design system for artifact pages, served at `.wheel/wheel.css`.
 const WHEEL_CSS: &str = include_str!("wheel.css");
 
@@ -848,6 +863,15 @@ async fn page_lightbox(
     headers: HeaderMap,
 ) -> Response {
     page_asset(&state, listener, &pane, &headers, "lightbox.js", "text/javascript", LIGHTBOX_JS)
+}
+
+async fn page_links(
+    State(state): State<Arc<AppState>>,
+    Extension(listener): Extension<Listener>,
+    UrlPath(pane): UrlPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    page_asset(&state, listener, &pane, &headers, "links.js", "text/javascript", LINKS_JS)
 }
 
 async fn page_css(
@@ -1045,6 +1069,40 @@ async fn page_run(
     }
 }
 
+/// `POST /artifacts/<pane>/.wheel/open`: a page asks for the file at `{path}` in its folder to
+/// open in a new browser pane (`page_open.rs`). The reply names the pane.
+async fn page_open(
+    State(state): State<Arc<AppState>>,
+    Extension(listener): Extension<Listener>,
+    UrlPath(pane): UrlPath<String>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let via = format!("artifacts {pane}/.wheel/open");
+    if let Err(r) = page_for(&state, listener, &pane, &via, &headers) {
+        return r.into_response();
+    }
+    if body.len() > crate::page::MAX_VALUE {
+        return (StatusCode::PAYLOAD_TOO_LARGE, "the request is over 1 MiB").into_response();
+    }
+    let req: crate::page_open::PageOpen = match serde_json::from_slice(&body) {
+        Ok(req) => req,
+        Err(e) => {
+            return (StatusCode::BAD_REQUEST, format!("the body is not {{path}}: {e}")).into_response()
+        }
+    };
+    match state.page_open(&pane, &req.path).await {
+        Ok(opened) => {
+            tracing::info!(via, path = %req.path, pane = %opened, "file link opened in a browser pane");
+            axum::Json(serde_json::json!({ "pane": opened })).into_response()
+        }
+        Err(why) => {
+            tracing::warn!(via, path = %req.path, %why, "file link refused");
+            (StatusCode::BAD_REQUEST, why).into_response()
+        }
+    }
+}
+
 /// `GET /artifacts/<pane>/.wheel/events`: a server-sent-events stream of the values pushed with
 /// `wheel artifact data`, the latest first.
 async fn page_events(
@@ -1136,6 +1194,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/artifacts/{pane}/.wheel/client.js", get(page_client))
         .route("/artifacts/{pane}/.wheel/wheel.css", get(page_css))
         .route("/artifacts/{pane}/.wheel/lightbox.js", get(page_lightbox))
+        .route("/artifacts/{pane}/.wheel/links.js", get(page_links))
+        .route("/artifacts/{pane}/.wheel/open", post(page_open))
         .route("/artifacts/{pane}/.wheel/events", get(page_events))
         .route("/artifacts/{pane}/.wheel/state/{key}", put(page_state))
         .route("/artifacts/{pane}/.wheel/submit", post(page_submit))
