@@ -26,6 +26,7 @@ pub mod perms;
 pub mod popped;
 pub mod procs;
 pub mod queue;
+pub mod racks;
 pub mod route;
 pub mod running;
 pub mod saved;
