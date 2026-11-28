@@ -914,7 +914,8 @@ impl Pages {
     }
 
     /// `inspect_pane` `id` on a browser's page, answered with a frame: `where` reads the page it is
-    /// on, `open` sends it to a page, and `eval`, `dom`, `shot` and `record` run in the page.
+    /// on, `open` sends it to a page, and `eval`, `dom`, `shot` and `record` run in the page. `eval`
+    /// also runs in a web pane's page, for the debug server's `/web/eval`.
     pub fn inspect(&self, id: u64, pane: &str, action: &str, arg: Option<&str>) {
         let me = self.me.clone();
         let answer = move |value: Value| {
@@ -924,7 +925,7 @@ impl Pages {
         };
         let text = move |text: String| json!({"answer": "inspected", "id": id, "text": text});
         let refused = move |message: String| json!({"answer": "refused", "id": id, "message": message});
-        let (Some(view), true) = (self.view(pane), self.is_browser(pane)) else { return answer(refused("not shown".into())) };
+        let (Some(view), true) = (self.view(pane), action == "eval" || self.is_browser(pane)) else { return answer(refused("not shown".into())) };
         match action {
             "where" => {
                 let pages = self.pages.borrow();

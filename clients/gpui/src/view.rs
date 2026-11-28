@@ -1531,7 +1531,11 @@ impl Client {
                     self.send(&ClientMsg::Rendered { id, png });
                 }
             }
-            Frame::Answer(Answer::Inspected { id, text }) => self.send(&ClientMsg::Inspected { id, text }),
+            Frame::Answer(Answer::Inspected { id, text }) => {
+                if !self.pane_images.answered(id, Ok(text.clone())) {
+                    self.send(&ClientMsg::Inspected { id, text });
+                }
+            }
             Frame::Answer(Answer::Recorded { id, mov, frames, millis }) => self.send(&ClientMsg::Recorded { id, mov, frames, millis }),
             Frame::Answer(Answer::Refused { id, message }) => {
                 if !self.pane_images.answered(id, Err(message.clone())) {

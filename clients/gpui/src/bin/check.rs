@@ -8657,7 +8657,7 @@ async fn zoom(run: Run, mut debug: wheel_gpui::debug::Server, bearer: String, gr
     let (grids, sent_now) = (zoomed["panes"][grid_a.as_str()]["terminal"]["grids"].clone(), sent(&zoomed));
     ensure!(sent_now.len() == sent_before + 1 && grids.as_array().and_then(|g| g.last()) == sent_now.last(), "the zoom sent {:?} after {sent_before}, the terminal's last grid is {:?}", sent_now, grids.as_array().and_then(|g| g.last()));
     let unzoom_button = &zoomed["panes"][grid_a.as_str()]["header_buttons"]["zoom"];
-    ensure!(unzoom_button["on"] == true && unzoom_button["label"] == "Unzoom Pane (⇧⌘↩)", "the zoomed pane's button reads {unzoom_button}");
+    ensure!(unzoom_button["on"] == true && unzoom_button["label"] == "Restore Pane (⇧⌘↩)", "the zoomed pane's button reads {unzoom_button}");
     draw(window, Some(output.join("client-grid-zoomed.png")), cx)?;
     // The header beside the title zooms; the title's text renames (wheel-9v76).
     let beside_title = |cx: &mut AsyncApp| -> Result<[f64; 2]> {
@@ -8895,8 +8895,12 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     draw(window, Some(output.join("client-pane-menu.png")), cx)?;
     let (code, escaped) = call!("POST", "/key?keys=escape");
     ensure!(code == 200 && escaped["taken"] == true && state!()["pane_menu"].is_null(), "Esc left the pane menu open: {escaped}");
-    // Pane info (wheel-ynjo.8.4.2): the header's ⓘ by a real press opens the popover with the
-    // fields `wheel pane info` lists for the pane, and a field's copy puts its value on the clipboard.
+    // Pane info (wheel-ynjo.8.4.2): set into the bar (ADR-0060 keeps it in the ⋯ menu by
+    // default), the header's ⓘ by a real press opens the popover with the fields `wheel pane info`
+    // lists for the pane, and a field's copy puts its value on the clipboard.
+    let (code, _) = call!("POST", format!("/paneheader?kind={header_kind}&control=info&placement=bar"));
+    ensure!(code == 200, "paneheader info bar got {code}");
+    until!("the header drawing Pane info in the bar", |s: &Value| s["panes"][grid_a.as_str()]["header_buttons"]["info"]["frame"].is_array());
     let (ok, cli_info, err) = run_pumped(&["pane", "info", &grid_a, "--json"], &mut connection, &mut layouts, window, cx).await?;
     ensure!(ok, "wheel pane info {grid_a} failed: {err}");
     let cli_fields: Vec<(String, String)> = serde_json::from_str::<Value>(&cli_info)?["fields"].as_array().into_iter().flatten().map(|f| (f["label"].as_str().unwrap_or_default().to_owned(), f["value"].as_str().unwrap_or_default().to_owned())).collect();
@@ -8915,10 +8919,10 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     ensure!(copied.0.as_deref() == Some(cli_fields[0].1.as_str()) && copied.1 == cli_fields[0].0.as_str(), "copying {} put {:?} on the clipboard ({})", cli_fields[0].0, copied.0, copied.1);
     let (code, _) = call!("POST", "/key?keys=escape");
     ensure!(code == 200 && state!()["pane_info"].is_null(), "Esc left the Pane info popover open");
-    // Set to the ⋯ menu, it is Pane Info there and the bar leaves it out; the menu item opens it.
-    let (code, _) = call!("POST", format!("/paneheader?kind={header_kind}&control=info&placement=menu"));
-    ensure!(code == 200, "paneheader info menu got {code}");
-    let info_in_menu = state!();
+    // Reset, it is Pane Info in the ⋯ menu and the bar leaves it out; the menu item opens it.
+    let (code, _) = call!("POST", format!("/paneheader?kind={header_kind}&reset=1"));
+    ensure!(code == 200, "paneheader reset got {code}");
+    let info_in_menu = until!("the reset header leaving Pane info to the ⋯ menu", |s: &Value| strings(&s["panes"][grid_a.as_str()]["header_order"]) == wide_order);
     let info_item = info_in_menu["panes"][grid_a.as_str()]["menu"].as_array().and_then(|m| m.iter().find(|i| i["id"] == "info")).cloned().unwrap_or(Value::Null);
     ensure!(info_item["title"] == "Pane Info" && !strings(&info_in_menu["panes"][grid_a.as_str()]["header_order"]).contains(&"info".to_owned()), "Pane info set to the ⋯ menu: item {info_item}, bar {:?}", info_in_menu["panes"][grid_a.as_str()]["header_order"]);
     let (code, _) = call!("POST", format!("/panemenu?action=run&pane={grid_a}&item=info"));
@@ -8926,9 +8930,6 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     until!("the menu item opening the Pane info popover", |s: &Value| s["pane_info"]["pane"] == grid_a.as_str() && s["pane_info"]["fields"].is_array());
     let (code, _) = call!("POST", "/key?keys=escape");
     ensure!(code == 200 && state!()["pane_info"].is_null(), "Esc left the Pane info popover open");
-    let (code, _) = call!("POST", format!("/paneheader?kind={header_kind}&reset=1"));
-    ensure!(code == 200, "paneheader reset got {code}");
-    until!("the header drawing Pane info again", |s: &Value| strings(&s["panes"][grid_a.as_str()]["header_order"]) == wide_order);
     header_report["info"] = json!({"fields": cli_fields.len(), "copied": copied.1, "menu_item": info_item["title"]});
     // Copy pane image (wheel-ynjo.8.4.3): the header's camera by a real press puts a PNG of the
     // pane on the clipboard and posts "Copied <pane> as an image", which goes 3 s later; set to the
@@ -8940,7 +8941,9 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     window.update(cx, |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("nothing copied yet".into())))?;
     let notice = format!("Copied {grid_a} as an image");
     let has_notice = |s: &Value| s["toasts"].as_array().is_some_and(|t| t.iter().any(|x| x["id"] == "pane-image" && x["text"] == notice.as_str() && x["level"] == "notice"));
-    let camera = state!()["panes"][grid_a.as_str()]["header_buttons"]["screenshot"]["frame"].clone();
+    let (code, _) = call!("POST", format!("/paneheader?kind={header_kind}&control=screenshot&placement=bar"));
+    ensure!(code == 200, "paneheader screenshot bar got {code}");
+    let camera = until!("the header drawing Copy pane image in the bar", |s: &Value| s["panes"][grid_a.as_str()]["header_buttons"]["screenshot"]["frame"].is_array())["panes"][grid_a.as_str()]["header_buttons"]["screenshot"]["frame"].clone();
     ensure!(camera.is_array(), "the header draws no Copy pane image button: {}", state!()["panes"][grid_a.as_str()]["header_order"]);
     let at = [camera[0].as_f64().unwrap_or(0.) + 9., camera[1].as_f64().unwrap_or(0.) + 9.];
     native.call(json!({"op":"post_mouse","kind":"down","point":at}));
@@ -8953,18 +8956,16 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     let notice_ms = posted.elapsed().as_millis();
     ensure!((1500..=5500).contains(&notice_ms), "the copied notice stayed {notice_ms} ms after it was seen, wanted about 3000");
     window.update(cx, |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("nothing copied yet".into())))?;
-    let (code, _) = call!("POST", format!("/paneheader?kind={header_kind}&control=screenshot&placement=menu"));
-    ensure!(code == 200, "paneheader screenshot menu got {code}");
-    let shot_in_menu = state!();
+    let (code, _) = call!("POST", format!("/paneheader?kind={header_kind}&reset=1"));
+    ensure!(code == 200, "paneheader reset got {code}");
+    let shot_in_menu = until!("the reset header leaving Copy pane image to the ⋯ menu", |s: &Value| strings(&s["panes"][grid_a.as_str()]["header_order"]) == wide_order);
     let shot_item = shot_in_menu["panes"][grid_a.as_str()]["menu"].as_array().and_then(|m| m.iter().find(|i| i["id"] == "screenshot")).cloned().unwrap_or(Value::Null);
     ensure!(shot_item["title"] == "Copy Pane Image" && !strings(&shot_in_menu["panes"][grid_a.as_str()]["header_order"]).contains(&"screenshot".to_owned()), "Copy pane image set to the ⋯ menu: item {shot_item}, bar {:?}", shot_in_menu["panes"][grid_a.as_str()]["header_order"]);
     let (code, _) = call!("POST", format!("/panemenu?action=run&pane={grid_a}&item=screenshot"));
     ensure!(code == 200, "the ⋯ menu's Copy Pane Image got {code}");
     until!("the menu item posting the copied notice", |s: &Value| has_notice(s));
     ensure!(png_on_clipboard(cx)?.is_some(), "the clipboard holds no PNG after the menu's Copy Pane Image");
-    let (code, _) = call!("POST", format!("/paneheader?kind={header_kind}&reset=1"));
-    ensure!(code == 200, "paneheader reset got {code}");
-    until!("the header drawing Copy pane image again and its notice gone", |s: &Value| strings(&s["panes"][grid_a.as_str()]["header_order"]) == wide_order && !has_notice(s));
+    until!("the copied notice gone", |s: &Value| !has_notice(s));
     header_report["screenshot"] = json!({"png": [pane_png.0, pane_png.1], "notice_ms": notice_ms, "menu_item": shot_item["title"]});
     // The chat / terminal switch (wheel-ynjo.8.4.5). A shell with no agent has no other view: its
     // header and menu carry no switch and the command is disabled.
@@ -9284,9 +9285,10 @@ async fn server_lifecycle_and_restart(run: Run, native_panes: Vec<(String, Strin
     ensure!(layouts > layouts_before_restart, "no layout after the restart");
     wait(&native, "native views on the restarted daemon", |s| webs.iter().all(|w| web_ready(s, w)), cx).await?;
     until_state(&mut connection, &mut layouts, window, "terminals attached on the restarted daemon", |s| terms.iter().all(|t| s["panes"][t.as_str()]["terminal"]["attached"] == true), cx).await?;
-    // A new PTY answers text typed into the terminal: only the shell's output holds 42.
+    // A new PTY answers text typed into the terminal: only the shell's output holds 42. The pane
+    // may be narrow enough to wrap it, so the match ignores line breaks.
     route(window, "/term/type", &[("pane", terms[0].as_str()), ("text", "echo RECONNECTED-$((6*7))\r")], "", cx).await?;
-    let typed_after = match until_state(&mut connection, &mut layouts, window, "a restarted terminal answering", |s| viewport(s, terms[0]).contains("RECONNECTED-42"), cx).await {
+    let typed_after = match until_state(&mut connection, &mut layouts, window, "a restarted terminal answering", |s| viewport(s, terms[0]).replace('\n', "").contains("RECONNECTED-42"), cx).await {
         Ok(s) => s,
         Err(error) => {
             let term = window.update(cx, |c, _, _| c.scene().0.into_iter().find(|p| &p.leaf.id == terms[0]).and_then(|p| p.leaf.term))?;

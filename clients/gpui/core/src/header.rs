@@ -240,6 +240,7 @@ pub fn row(width: f32, shown: &Shown) -> Row {
 /// entries; `space` says whether a space is shown and `space_name` is its name; `queue` is the
 /// queue tray's badge count and tone once its feed has a value (the tray holds its slot, unbadged,
 /// before that); `topic` is the orchestrator's current topic's title.
+#[allow(clippy::too_many_arguments)]
 pub fn orchestrator_row(width: f32, plugins: &[TitleButtonInfo], space: bool, space_name: &str, pinned: bool, queue: Option<(usize, &str)>, topic: Option<&str>, server: Option<&ServerMark>) -> Row {
     let hidden = |id: &str| plugins.iter().any(|p| p.hidden && p.id == id);
     let shown: Vec<&TitleButtonInfo> = plugins.iter().filter(|p| !p.hidden).collect();

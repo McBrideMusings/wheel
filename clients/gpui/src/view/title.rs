@@ -1,6 +1,6 @@
 //! The title row and the bottom row as drawn and driven: in Spaces and Agents mode the host/space
-//! pill with its switcher, the session tab pill with the focused pane's ⋯ menu, and the eye, ⌘ and
-//! + (ADR-0060); in Orchestrator mode icon buttons in fixed slots with the `[[title.button]]`
+//! pill with its switcher, the session tab pill with the focused pane's ⋯ menu, and the eye, the ⌘
+//! and the + (ADR-0060); in Orchestrator mode icon buttons in fixed slots with the `[[title.button]]`
 //! entries wheeld merged for the space and the session and mode menus under their buttons; along
 //! the bottom edge the connection badge and the usage strip (ADR-0034), whose gauge opens the
 //! Usage window over the grid.
