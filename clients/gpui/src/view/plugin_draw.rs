@@ -16,11 +16,6 @@ pub(super) const ACCENT: u32 = 0x0a84ff;
 /// The fill a lit hover highlight draws: `.primary` at 0.16.
 const HIGHLIGHT: u32 = 0xffffff29;
 
-/// Every node and every Table cell built for any page since the app started, the counts the bridge's
-/// `ViewPerf.bodies` and `ViewPerf.cells` give for SwiftUI bodies, for a check's `perf`.
-pub(super) static BODIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-pub(super) static CELLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
 /// A colour name a modifier may give (`paneColor`, Modifiers.swift), as RGBA in the dark
 /// appearance the app draws in; None for any other name, which shows the warning marker.
 pub fn pane_color(name: &str) -> Option<u32> {
@@ -172,6 +167,7 @@ impl Client {
         host.lit.borrow_mut().clear();
         host.drawn.set(w);
         host.viewport.set(h);
+        host.drew.frames.set(host.drew.frames.get() + 1);
         let d = Draw { pane, tree: &host.pane.tree, host, controls: &self.controls, symbols: &self.symbols, width: w };
         let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: false, in_form: false };
         let mut page = div().flex().flex_col().w(px(w)).text_size(px(BODY)).line_height(gpui::relative(1.23)).text_color(rgba(env.color));
@@ -249,7 +245,7 @@ impl Draw<'_> {
 
     /// Node `n` with its modifiers, as WheelUI's `PaneNodeView` wraps it.
     pub(super) fn node(&self, n: &ViewNode, env: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
-        BODIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.host.drew.built.set(self.host.drew.built.get() + 1);
         // What the node's own modifiers set for everything inside it.
         let mut inner = env;
         for m in n.modifiers() {

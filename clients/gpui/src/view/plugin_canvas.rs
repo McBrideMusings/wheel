@@ -259,7 +259,7 @@ impl CanvasView {
 
 type Shared = Rc<RefCell<CanvasView>>;
 
-/// Raises action `key` of node `id` in pane `pane`, as the bridge's `tree.raise` does.
+/// Raises action `key` of node `id` in pane `pane` (`Client::plugin_raise`).
 fn raise(client: &gpui::WeakEntity<Client>, pane: &str, id: &str, key: &str, context: Json, cx: &mut App) {
     let (pane, id, key) = (pane.to_owned(), id.to_owned(), key.to_owned());
     client.update(cx, |this, cx| {

@@ -62,6 +62,17 @@ pub struct PluginHost {
     /// pointer or the script's held hover), as WheelUI's `PaneHoverProbe.lit`.
     pub(super) hovered: HashSet<String>,
     pub(super) lit: RefCell<std::collections::BTreeSet<String>>,
+    pub(super) drew: Drew,
+}
+
+/// What GPUI has drawn of a pane since it opened here, for the `plugin` op's `perf`. GPUI
+/// builds the whole page on each frame it draws the pane, so an event's cost is the frames it
+/// causes and the nodes and Table cells those frames build.
+#[derive(Default)]
+pub(super) struct Drew {
+    pub frames: std::cell::Cell<u64>,
+    pub built: std::cell::Cell<u64>,
+    pub cells: std::cell::Cell<u64>,
 }
 
 /// A press on a split view's divider: the split's node id, the divider, the pointer along the
@@ -164,7 +175,7 @@ pub enum ScrollTo {
 }
 
 impl ScrollTo {
-    /// The bridge's `scroll` arguments: a number `dy`, else `to` `top` or `bottom`.
+    /// The `plugin` op's `scroll` arguments: a number `dy`, else `to` `top` or `bottom`.
     pub fn from_args(args: &Json) -> Option<Self> {
         if let Some(dy) = args.get("dy").and_then(Json::as_f64) {
             return Some(Self::By(dy));
@@ -781,13 +792,12 @@ impl Client {
 /// [`Client::plugin_state`] for `host`, with its `embeds` as the client lists them.
 fn host_state(host: &PluginHost, embeds: Vec<Json>) -> Json {
     let p = &host.pane;
-    let load = |c: &std::sync::atomic::AtomicU64| c.load(std::sync::atomic::Ordering::Relaxed);
     serde_json::json!({
         "state": p.state_json(), "error": p.error(), "reloads": p.reloads(), "restarts": p.restarts(),
         "components": p.component_texts(), "feeds": p.feed_json(), "fills": p.fills_pane(),
         "hover": {"held": p.tree.hover_held, "lit": host.lit.borrow().iter().collect::<Vec<_>>()},
         "perf": {"update_ms": p.perf.update_ms, "view_ms": p.perf.view_ms, "reconcile_ms": p.perf.reconcile_ms, "nodes": p.perf.nodes, "renders": p.perf.renders,
-            "bodies": load(&super::plugin_draw::BODIES), "cells": load(&super::plugin_draw::CELLS)},
+            "frames": host.drew.frames.get(), "built": host.drew.built.get(), "cells": host.drew.cells.get()},
         "scroll": host.scroll_metrics().map(|m| m.json()),
         "embeds": embeds,
     })
@@ -878,7 +888,7 @@ mod tests {
     }
 
     #[test]
-    fn the_state_reply_has_the_bridges_fields() {
+    fn the_state_reply_has_every_field() {
         let mut host = PluginHost::default();
         host.pane.load(r#"return { view = function() return ui.Column{ ui.Button{ child = ui.Text("Go"), variant = "borderless" } } end }"#, Default::default(), "t.luau");
         host.lit.borrow_mut().insert("b".into());
@@ -889,7 +899,7 @@ mod tests {
         assert_eq!(keys, ["components", "embeds", "error", "feeds", "fills", "hover", "perf", "reloads", "restarts", "scroll", "state"].into_iter().collect());
         assert_eq!(reply["hover"], serde_json::json!({"held": null, "lit": ["a", "b"]}));
         assert!(reply["scroll"].is_null(), "an unlaid page reports no scroll: {}", reply["scroll"]);
-        for k in ["update_ms", "view_ms", "reconcile_ms", "nodes", "renders", "bodies", "cells"] {
+        for k in ["update_ms", "view_ms", "reconcile_ms", "nodes", "renders", "frames", "built", "cells"] {
             assert!(reply["perf"][k].is_number(), "perf.{k}: {}", reply["perf"]);
         }
         assert!(reply["state"].is_string() && reply["components"].is_array() && reply["feeds"].is_object(), "{reply}");

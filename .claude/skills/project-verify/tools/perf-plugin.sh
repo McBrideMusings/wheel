@@ -3,8 +3,10 @@
 # wheeld: the wheelhouse Beads pane over a project's real beads.
 #   keystroke  five `set`s of the search field ("w" .. "wheel"), then one back to ""
 #   press      five presses of a Button that changes the script's state
-# Each event prints the Luau `update` and `view` ms, the reconcile ms (the view into the tree SwiftUI draws), the nodes
-# written, the renders it ran, and the component bodies and Table cell bodies SwiftUI evaluated in the second after it.
+#   idle       a second with no event, before the others: what the pane draws on its own
+# Each event prints the Luau `update` and `view` ms, the reconcile ms (the view into the tree GPUI draws), the nodes
+# written, the renders it ran, and, in the second after it, the frames GPUI drew the pane in and the nodes and Table
+# cells those frames built (GPUI builds the whole page on every frame it draws the pane).
 #
 #   perf-plugin.sh [project dir, default /Users/pierce/Projects/wheel] [app, default clients/gpui/target/app/Wheel Dev.app]
 set -u
@@ -70,21 +72,28 @@ read -r FIELD ROWS COMPONENTS < "$T/ids"
 echo "beads pane: $ROWS rows, $COMPONENTS components, search field $FIELD"
 sleep 2
 
-perf() { dbg --data-urlencode action=state | python3 -c 'import json,sys; p=json.load(sys.stdin)["perf"]; print(p["renders"], p["bodies"], p["update_ms"], p["view_ms"], p["reconcile_ms"], p["nodes"], p["cells"])'; }
-# event <label> <dbg args...>: one event, then a second for SwiftUI to draw it.
+perf() { dbg --data-urlencode action=state | python3 -c 'import json,sys; p=json.load(sys.stdin)["perf"]; print(p["renders"], p["frames"], p["built"], p["update_ms"], p["view_ms"], p["reconcile_ms"], p["nodes"], p["cells"])'; }
+# event <label> [dbg args...]: one event (none for idle), then a second for GPUI to draw it.
 event() {
   local label=$1; shift
-  read -r r0 b0 _ _ _ _ c0 < <(perf)
-  dbg "$@" > /dev/null
+  read -r r0 f0 b0 _ _ _ _ c0 < <(perf)
+  [ $# -gt 0 ] && dbg "$@" > /dev/null
   sleep 1
-  read -r r1 b1 u v c n c1 < <(perf)
-  printf '%-10s %-8s update %7.2f ms  view %7.2f ms  reconcile %7.2f ms  nodes %5d  renders %d  bodies %5d  cells %5d\n' "$label" "$EVENT" "$u" "$v" "$c" "$n" $((r1 - r0)) $((b1 - b0)) $((c1 - c0))
-  # The limits project-perf's "plugin keystroke" scenario sets; the whole-pane rewrite this replaced wrote 96 nodes and ran 24-27 bodies.
-  if [ "$n" -gt "$MAX_NODES" ] || [ $((b1 - b0)) -gt "$MAX_BODIES" ]; then echo "FAIL $label $EVENT: $n nodes (limit $MAX_NODES), $((b1 - b0)) bodies (limit $MAX_BODIES)"; FAILS=$((FAILS + 1)); fi
+  read -r r1 f1 b1 u v c n c1 < <(perf)
+  local frames=$((f1 - f0)) built=$((b1 - b0))
+  printf '%-10s %-8s update %7.2f ms  view %7.2f ms  reconcile %7.2f ms  nodes %5d  renders %d  frames %d  built %5d  cells %5d\n' "$label" "$EVENT" "$u" "$v" "$c" "$n" $((r1 - r0)) "$frames" "$built" $((c1 - c0))
+  # The limits project-perf's "plugin keystroke" scenario sets; the whole-pane rewrite this replaced wrote 96 nodes.
+  if [ "$n" -gt "$MAX_NODES" ] || [ "$frames" -gt "$MAX_FRAMES" ] || [ "$built" -gt "$MAX_BUILT" ]; then
+    echo "FAIL $label $EVENT: $n nodes (limit $MAX_NODES), $frames frames (limit $MAX_FRAMES), $built built (limit $MAX_BUILT)"; FAILS=$((FAILS + 1))
+  fi
 }
 MAX_NODES=${PERF_MAX_NODES:-20}
-MAX_BODIES=${PERF_MAX_BODIES:-12}
+MAX_FRAMES=${PERF_MAX_FRAMES:-8}
+MAX_BUILT=${PERF_MAX_BUILT:-400}
 FAILS=0
+
+EVENT=idle
+event "-"
 
 EVENT=keystroke
 for text in w wh whe whee wheel ""; do
@@ -109,5 +118,5 @@ PY
 fi
 echo "button: $BUTTON"
 for i in 1 2 3 4 5; do event "#$i" --data-urlencode action=press --data-urlencode "component=$BUTTON"; done
-[ "$FAILS" -eq 0 ] && echo "ok   every event within $MAX_NODES nodes and $MAX_BODIES bodies"
+[ "$FAILS" -eq 0 ] && echo "ok   every event within $MAX_NODES nodes, $MAX_FRAMES frames and $MAX_BUILT built"
 exit $((FAILS > 0))

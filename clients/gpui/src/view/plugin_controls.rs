@@ -384,7 +384,7 @@ impl Draw<'_> {
                         r = r.bg(rgb(SELECTED)).rounded(px(4.));
                     }
                     for c in &cols {
-                        super::plugin_draw::CELLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        self.host.drew.cells.set(self.host.drew.cells.get() + 1);
                         r = r.child(column_sized(div().px(px(CELL_PAD)).overflow_hidden().flex().flex_row().items_center(), c).child(self.cell(n, row, c, env, cx)));
                     }
                     let (pane, table, rid, row_node) = (self.pane.to_owned(), n.id.clone(), row.row_id.clone(), row.id.clone());

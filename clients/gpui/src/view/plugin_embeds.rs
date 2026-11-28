@@ -1,4 +1,4 @@
-//! A plugin pane's embeds drawn by GPUI (wheel-4d1o.5), as the Swift bridge draws them. `ui.Terminal`
+//! A plugin pane's embeds drawn by GPUI (wheel-4d1o.5). `ui.Terminal`
 //! and `ui.AgentChat` (`EmbedTerminal`, `EmbeddedAgentChat`) show the named pane's live terminal or
 //! agent conversation; `ui.WebView` (`PaneWebViewView`) a WKWebView on an http or https address or
 //! on an artifact's page wheeld keeps for the pane (`ArtifactEmbeds`, ADR-0047); `ui.Map`
@@ -133,8 +133,8 @@ pub struct ArtifactEmbed {
 }
 
 /// The socket wheeld names for a `VideoStream`'s stream (`plugin_stream`): the request in flight,
-/// the socket, or wheeld's refusal or why the last connection ended. A refusal is final, as the
-/// bridge's; an ended connection is asked for again after `wait`, which doubles to 30 s and starts
+/// the socket, or wheeld's refusal or why the last connection ended. A refusal is final; an
+/// ended connection is asked for again after `wait`, which doubles to 30 s and starts
 /// over at 1 s once a connection has shown a picture.
 #[derive(Debug)]
 pub struct StreamAsk {
@@ -226,7 +226,7 @@ pub(super) fn place_embed(bounds: [f32; 4], body: Option<[f64; 4]>, holes: &[[f6
     (b, hidden || !inside, cut, alpha)
 }
 
-/// `ui.Map`'s markers: (title, latitude, longitude), a missing field empty or 0 as the bridge reads it.
+/// `ui.Map`'s markers: (title, latitude, longitude), a missing field read as empty or 0.
 fn markers(n: &ViewNode) -> Vec<(String, f64, f64)> {
     n.props.get("markers").and_then(serde_json::Value::as_array).into_iter().flatten().filter_map(serde_json::Value::as_object)
         .map(|m| {
@@ -276,7 +276,7 @@ pub(super) fn note(text: &str) -> gpui::Div {
 }
 
 impl Client {
-    /// Whether the first listing since the connection came up has arrived, as the bridge's `targetsKnown`.
+    /// Whether the first listing since the connection came up has arrived.
     fn embeds_known(&self) -> bool {
         !self.awaiting_layout && !self.spaces.is_empty()
     }
@@ -495,7 +495,7 @@ impl Client {
         }).chain(natives).collect::<serde_json::Map<_, _>>().into()
     }
 
-    /// Pane `pane`'s embeds as the bridge's `plugin` op lists them: each Terminal (`pane`, `term`,
+    /// Pane `pane`'s embeds as the `plugin` op lists them: each Terminal (`pane`, `term`,
     /// `bytes`), each AgentChat (`pane`, `agent`, `note`, `state`, `items`, `draft`, `error`), each
     /// artifact page (`artifact`, `loads`, `id`, `error`, `status`), then each stream with a slot
     /// (`stream`, `frames`, `audio`, `inputs`, `bytes`, `socket`, `error`, `video`).
@@ -536,7 +536,7 @@ impl Client {
         out
     }
 
-    /// The bridge's `agent_send`: the AgentChat embed of pane `pane` showing pane `named` sends
+    /// The `plugin` op's `agent_send`: the AgentChat embed of pane `pane` showing pane `named` sends
     /// `text` as its composer's Send does. False when no such embed shows an agent.
     pub(super) fn plugin_agent_send(&mut self, pane: &str, named: &str, text: &str) -> bool {
         let Some(host) = self.plugins.get(pane) else { return false };
@@ -548,7 +548,7 @@ impl Client {
         true
     }
 
-    /// The bridge's `stream_key` and `stream_click`: `touch` on the first VideoStream of pane `pane`
+    /// The `plugin` op's `stream_key` and `stream_click`: `touch` on the first VideoStream of pane `pane`
     /// playing `stream` that takes input and has a slot.
     pub(super) fn plugin_stream_touch(&self, pane: &str, stream: &str, touch: &wheel_gpui_core::native::StreamTouch) -> bool {
         let Some(host) = self.plugins.get(pane) else { return false };
@@ -946,7 +946,7 @@ mod tests {
         assert_eq!(r("Terminal", "t", true), Ok("t".into()));
         assert_eq!(r("Terminal", "a", true), Err("Pane a has no terminal".into()));
         assert_eq!(r("Terminal", "gone", true), Err("Pane gone is gone".into()));
-        // A pane holding neither is not among the bridge's targets.
+        // A pane holding neither is not an embed's target.
         assert_eq!(r("Terminal", "e", true), Err("Pane e is gone".into()));
         assert_eq!(r("AgentChat", "a", true), Ok("a".into()));
         assert_eq!(r("AgentChat", "t", true), Err("Pane t holds no agent".into()));
