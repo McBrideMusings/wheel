@@ -6,7 +6,10 @@ Wheel is a native macOS and iOS app for running coding agents across projects. E
 
 ## Direction
 
-Until the MVP works end to end, the look is stock macOS: system materials, controls, type and SF Symbols, with no custom palette or avatar art. The two animations are the chat's progress shimmer on work still running and the space tabs fading out of or back into the title row as the sidebar opens or closes. Custom visual work — visual passes over the whole app — happens later as spikes.
+Both apps are moving to the Racks style, specified in `docs/racks-redesign/HANDOFF.md` (screens there, as mockups and PNG renders, and as beads under epic `wheel-grl9`): dark only, a navy-black palette, pill-shaped rows and controls, SF Pro with SF Mono for terminal, tool and code text. A screen not yet rebuilt in it keeps the stock macOS look (system materials, controls, type and SF Symbols), and the sections below describe what each screen draws today.
+
+- **Tokens.** A Racks view names a token, never a raw value. On the iPhone they are `Racks` in WheelUI (`apple/WheelUI/Sources/WheelUI/Racks.swift`): `Racks.Tone` for every colour in HANDOFF.md §3 under its §3 name, `.racksFont(_:)` for each type role (its §3 size at the Large Dynamic Type default, scaled with its text style), `Racks.Space` and `Racks.Radius`. Light mode is not designed; every colour sits behind a token so a light set can be added.
+- **Animation.** The two animations are the chat's progress shimmer on work still running and the space tabs fading out of or back into the title row as the sidebar opens or closes.
 
 ## Layout
 
