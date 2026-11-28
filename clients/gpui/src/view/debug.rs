@@ -736,6 +736,10 @@ impl Client {
                 if let Some(agent) = &leaf.agent {
                     entry["draft"] = json!(self.drafts.get(agent).cloned().unwrap_or_default());
                     entry["rows"] = json!(self.transcripts.get(agent).map(|t| t.rows.len()).unwrap_or(0));
+                    entry["last_reply"] = json!(self.transcripts.get(agent).and_then(|t| t.rows.iter().rev().find_map(|r| match &r.kind {
+                        crate::transcript::Kind::Reply(text) => Some(text.clone()),
+                        _ => None,
+                    })));
                     entry["perm_card"] = self.perm_card_json(&leaf.id);
                     entry["footer"] = self.running_json(agent);
                     entry["composer"] = self.composer_json(agent, leaf.harness.as_deref().unwrap_or(""));
