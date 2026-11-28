@@ -204,9 +204,27 @@ fn context(state: &AppState, agent: &Agent, pane: &str, (id, name, dir): &(Strin
     })
 }
 
+/// The most a zone command's output is read, stdout and stderr each: a command that prints
+/// forever is stopped here instead of filling wheeld's memory.
+const CAP: u64 = 64 * 1024;
+
+/// The command's process group, killed when its run is over however it ended, so nothing it
+/// started outlives it (a `sleep` past [`LIMIT`], a pipeline still printing past [`CAP`]).
+struct Group(u32);
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        // Started with `process_group(0)`, so the group id is the shell's pid.
+        unsafe {
+            libc::killpg(self.0 as libc::pid_t, libc::SIGKILL);
+        }
+    }
+}
+
 /// Run `command` and keep the first `keep` lines it printed. A command that cannot start, runs
 /// past [`LIMIT`] or fails without printing shows why in its one line, so the person sees it.
 async fn print(command: &str, cwd: &std::path::Path, env: &[(String, String)], input: &[u8], keep: usize, zone: Zone) -> Vec<String> {
+    use tokio::io::AsyncReadExt;
     let table = zone.table();
     let mut child = match Command::new("/bin/sh")
         .arg("-c")
@@ -216,31 +234,44 @@ async fn print(command: &str, cwd: &std::path::Path, env: &[(String, String)], i
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
+        .process_group(0)
         .kill_on_drop(true)
         .spawn()
     {
         Ok(child) => child,
         Err(e) => return vec![format!("{table}.command did not start: {e}")],
     };
-    let stdin = child.stdin.take();
+    let _group = child.id().map(Group);
+    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
     let ran = tokio::time::timeout(LIMIT, async move {
         if let Some(mut stdin) = stdin {
             // A command that never reads its context closes the pipe; that is not an error.
             let _ = stdin.write_all(input).await;
         }
-        child.wait_with_output().await
+        let mut out = Vec::new();
+        if let Some(stdout) = stdout {
+            stdout.take(CAP).read_to_end(&mut out).await?;
+        }
+        // Still printing at the cap: its lines are in hand, and the group is killed on return.
+        if out.len() as u64 >= CAP {
+            return Ok((out, None, Vec::new()));
+        }
+        let status = child.wait().await?;
+        let mut err = Vec::new();
+        if let Some(stderr) = stderr {
+            stderr.take(CAP).read_to_end(&mut err).await?;
+        }
+        Ok::<_, std::io::Error>((out, Some(status), err))
     })
     .await;
     match ran {
         Err(_) => vec![format!("{table}.command ran past {} s and was stopped", LIMIT.as_secs())],
         Ok(Err(e)) => vec![format!("{table}.command: {e}")],
-        Ok(Ok(out)) => {
-            let lines = lines_of(&out.stdout, keep);
-            if !lines.is_empty() || out.status.success() {
-                return lines;
-            }
-            let why = lines_of(&out.stderr, 1).pop().unwrap_or_default();
-            vec![format!("{table}.command failed ({}){}", out.status, if why.is_empty() { String::new() } else { format!(": {why}") })]
+        Ok(Ok((out, status, err))) => {
+            let lines = lines_of(&out, keep);
+            let Some(status) = status.filter(|s| !s.success() && lines.is_empty()) else { return lines };
+            let why = lines_of(&err, 1).pop().unwrap_or_default();
+            vec![format!("{table}.command failed ({status}){}", if why.is_empty() { String::new() } else { format!(": {why}") })]
         }
     }
 }
@@ -282,5 +313,26 @@ mod tests {
         let failed = print("echo nope >&2; exit 3", &dir, &[], b"", 1, Zone::Header).await;
         assert_eq!(failed.len(), 1);
         assert!(failed[0].starts_with("chat.header.command failed") && failed[0].ends_with(": nope"), "{failed:?}");
+        // Endless output stops at the cap with its first lines kept, and the command is killed.
+        let endless = print("yes zone", &dir, &[], b"", 2, Zone::Footer).await;
+        assert_eq!(endless, vec!["zone", "zone"]);
+    }
+
+    #[tokio::test]
+    async fn a_command_past_the_limit_takes_what_it_started_with_it() {
+        let dir = std::env::temp_dir();
+        let marker = format!("wheel-zone-test-{}", std::process::id());
+        let run = tokio::spawn({
+            let marker = marker.clone();
+            async move { print(&format!("sleep 600 & echo $! > {}/{marker}; wait", std::env::temp_dir().display()), &dir, &[], b"", 1, Zone::Footer).await }
+        });
+        let got = run.await.unwrap();
+        assert!(got[0].contains("ran past"), "{got:?}");
+        let pid: i32 = std::fs::read_to_string(std::env::temp_dir().join(&marker)).unwrap().trim().parse().unwrap();
+        let _ = std::fs::remove_file(std::env::temp_dir().join(&marker));
+        // SIGKILL is delivered at once; the child is gone or a zombie reaped by launchd.
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let alive = unsafe { libc::kill(pid, 0) } == 0;
+        assert!(!alive, "the command's sleep {pid} outlived it");
     }
 }

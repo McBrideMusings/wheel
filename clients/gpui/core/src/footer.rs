@@ -23,8 +23,10 @@ pub struct ZoneRun {
 /// read through the terminal emulator the terminal panes use, so every SGR form it knows (16, 256
 /// and true colour, bold, italic, underline) draws as a terminal would draw it with `look`.
 pub fn zone_runs(lines: &[String], look: &Look, dark: bool) -> Vec<Vec<ZoneRun>> {
-    // Wide enough for every line, since the emulator wraps at its width.
-    let cols = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0).clamp(1, 1000) as u16 + 1;
+    // Wide enough for every line, since the emulator wraps at its width: two cells a character
+    // covers a wide one and eight a tab; the blank columns past the text are trimmed below.
+    let cells = |l: &String| l.chars().map(|c| if c == '\t' { 8 } else { 2 }).sum::<usize>();
+    let cols = lines.iter().map(cells).max().unwrap_or(0).clamp(1, 4000) as u16 + 1;
     let Ok(mut model) = TermModel::new("zone", cols, lines.len().max(1) as u16, look, dark) else { return Vec::new() };
     model.feed(lines.join("\r\n").as_bytes());
     let Ok(frame) = model.frame() else { return Vec::new() };
@@ -290,6 +292,10 @@ mod tests {
         assert!(runs[0][3].bold);
         assert_eq!(runs[1].iter().map(|r| r.text.as_str()).collect::<String>(), "two");
         assert!(zone_runs(&[], &look, true).is_empty());
+        // Wide characters and tabs never wrap a line into the next one.
+        let wide = zone_runs(&["日本語日本語日本語日本語\tx".to_string(), "second".to_string()], &look, true);
+        assert_eq!(wide[1].iter().map(|r| r.text.as_str()).collect::<String>(), "second");
+        assert!(wide[0].iter().map(|r| r.text.as_str()).collect::<String>().starts_with("日本語日本語日本語日本語"));
     }
 
     #[test]
