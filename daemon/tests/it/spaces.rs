@@ -5043,6 +5043,10 @@ async fn a_page_opens_a_file_of_its_folder_in_a_browser_pane() {
     std::fs::write(site.join("sub/a b.txt"), "notes").unwrap();
     std::fs::write(site.join(".env"), "SECRET=1").unwrap();
     std::fs::write(dir.join("outside.txt"), "outside").unwrap();
+    std::fs::write(site.join("other.html"), "<script>1</script>").unwrap();
+    std::fs::create_dir_all(site.join(".git")).unwrap();
+    std::fs::write(site.join(".git/x.txt"), "hidden").unwrap();
+    std::os::unix::fs::symlink(dir.join("outside.txt"), site.join("out.txt")).unwrap();
     register(&dir, "site", std::path::Path::new("site"), "");
     let inst = dir.join("inst");
     std::fs::create_dir_all(&inst).unwrap();
@@ -5077,9 +5081,15 @@ async fn a_page_opens_a_file_of_its_folder_in_a_browser_pane() {
     let target = format!("/artifacts/{pane}/.wheel/open");
     let (status, _) = http_send("POST", &addr, &target, "", &open("sub/a b.txt")).await;
     assert_ne!(status, 200, "opening needs the token");
-    for refused in ["missing.txt", ".env", "../outside.txt", "/etc/passwd", "sub/../../outside.txt"] {
+    let refused = ["missing.txt", ".env", ".git/x.txt", "out.txt", "../outside.txt", "/etc/passwd", "sub/../../outside.txt"];
+    for refused in refused {
         let (status, body) = http_send("POST", &addr, &target, &bearer, &open(refused)).await;
         assert_eq!(status, 400, "{refused:?} opened: {body}");
+    }
+    // A file page reads the whole disk, so a file that can run script stays in the page's pane.
+    for script in ["other.html", ""] {
+        let (status, body) = http_send("POST", &addr, &target, &bearer, &open(script)).await;
+        assert_eq!(status, 415, "{script:?}: {body}");
     }
     let (spaces, _) = layout(&mut ws).await;
     assert_eq!(first_pane(&spaces[0].root), pane, "a refused open adds no pane");
@@ -8375,6 +8385,15 @@ async fn a_plugin_pane_embeds_an_artifact_served_as_a_web_panes_page() {
         let (status, _) = http_get(&addr, &format!("/artifacts/{id}/.wheel/{asset}"), &bearer).await;
         assert_eq!(status, 200, ".wheel/{asset}");
     }
+    // A file link in the embedded page opens beside the plugin pane that embeds it.
+    std::fs::write(site.join("notes.txt"), "notes").unwrap();
+    let body = serde_json::json!({ "path": "notes.txt" }).to_string();
+    let (status, reply) = http_send("POST", &addr, &format!("/artifacts/{id}/.wheel/open"), &bearer, &body).await;
+    assert_eq!(status, 200, "{reply}");
+    let reply: serde_json::Value = serde_json::from_str(reply.rsplit("\r\n\r\n").next().unwrap()).unwrap();
+    let (spaces, _) = layout(&mut ws).await;
+    let space = spaces.iter().find(|s| kind_of(s, &pane).is_some()).unwrap();
+    assert!(browser_url(space, reply["pane"].as_str().unwrap()).ends_with("/notes.txt"));
     // Watched as a web pane's page: a change reloads it under its id.
     std::fs::write(site.join("index.html"), "<p>changed</p>").unwrap();
     let reloaded = tokio::time::timeout(Duration::from_secs(10), async {

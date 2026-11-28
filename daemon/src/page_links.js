@@ -1,5 +1,6 @@
 // Wheel's file links for an artifact page: a click on a link to a file in the page's own folder
-// opens that file in a new Wheel browser pane beside this one, and this page stays.
+// opens that file in a new Wheel browser pane beside this one, and this page stays. A file that can
+// run script (HTML, SVG, XML) is refused that way by wheeld, so the link opens here, as without it.
 // A page asks for it: <script src=".wheel/links.js"></script>. A link to another site, to a place
 // on this page (#id) or to .wheel/ is left alone, as is a click a handler already took.
 (() => {
@@ -13,7 +14,11 @@
     const url = new URL(link.href, location.href);
     if (url.origin !== location.origin || !url.pathname.startsWith(root)) return;
     if (url.pathname === location.pathname && url.search === location.search) return;
-    const path = decodeURIComponent(url.pathname.slice(root.length));
+    const raw = url.pathname.slice(root.length);
+    let path = raw;
+    try {
+      path = decodeURIComponent(raw);
+    } catch {} // a lone % is the file's own name
     if (path === "" || path.startsWith(".wheel/")) return;
     event.preventDefault();
     fetch(root + ".wheel/open", {
@@ -22,7 +27,8 @@
       body: JSON.stringify({ path }),
     })
       .then(async (response) => {
-        if (!response.ok) console.error("wheel links: " + path + ": " + response.status + " " + (await response.text()));
+        if (response.status === 415) location.assign(link.href);
+        else if (!response.ok) console.error("wheel links: " + path + ": " + response.status + " " + (await response.text()));
       })
       .catch((e) => console.error("wheel links: " + path + ": " + e));
   });

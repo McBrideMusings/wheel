@@ -6,6 +6,8 @@
 # Case 1: an HTML artifact's link to sub/notes.txt opens a browser pane at that file; the page stays.
 # Case 2: a link to a place on the page (#below) opens no pane.
 # Case 3: a markdown post's link to a file the post holds opens it in a browser pane (wheel-3qew).
+# Case 4: a link to an HTML file in the folder (which could run script with a file page's whole-disk
+#         read) opens no pane; the page follows it in its own pane, confined to the folder.
 #
 #   tools/gpui-page-links.sh [path to wheel-gpui]
 #   default: clients/gpui/target/debug/wheel-gpui
@@ -47,10 +49,12 @@ PANE=$(w pane ls | awk -v s="$SPACE" '$1 == s {print $2; exit}')
 SITE=$(w artifact new site --space "$SPACE")
 mkdir -p "$SITE/sub"
 echo "the notes" > "$SITE/sub/notes.txt"
+echo "<p id=other>other page</p>" > "$SITE/other.html"
 cat > "$SITE/index.html" <<'HTML'
 <!doctype html><title>links</title>
 <a id="file" href="sub/notes.txt">notes</a>
 <a id="anchor" href="#below">below</a>
+<a id="html" href="other.html">other</a>
 <p id="below">below</p>
 <script src=".wheel/links.js"></script>
 HTML
@@ -124,6 +128,15 @@ if [ -n "$NEW" ] && [ "$(page_of "$NEW")" = "$WANT" ]; then pass "3 post's file 
 else fail "3 post's file link: new pane [$NEW] page $( [ -n "$NEW" ] && page_of "$NEW"), wanted $WANT"; fi
 STAYED=$(evaljs "$POST_PANE" '!!document.querySelector("main h1")')
 case "$STAYED" in *true*) pass "3 the post stayed drawn" ;; *) fail "3 the post is gone: $STAYED" ;; esac
+
+# Case 4
+before=$(browsers | wc -l | tr -d ' ')
+evaljs "$PANE" 'document.getElementById("html").click(); "clicked"' > /dev/null
+if wait_eval "$PANE" 'location.pathname' "/artifacts/$PANE/other.html" > "$T/case4.txt"; then
+  after=$(browsers | wc -l | tr -d ' ')
+  if [ "$before" = "$after" ]; then pass "4 HTML link opened no pane and followed in place: $(cat "$T/case4.txt")"
+  else fail "4 HTML link: $before -> $after browser panes"; fi
+else fail "4 HTML link did not follow in place: $(cat "$T/case4.txt")"; fi
 
 curl -s -H "$AUTH" -X POST "http://127.0.0.1:$DEBUG/window/snapshot?path=$T/after.png" > /dev/null
 w pane ls > "$T/panes.txt"

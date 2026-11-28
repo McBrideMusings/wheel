@@ -1070,7 +1070,8 @@ async fn page_run(
 }
 
 /// `POST /artifacts/<pane>/.wheel/open`: a page asks for the file at `{path}` in its folder to
-/// open in a new browser pane (`page_open.rs`). The reply names the pane.
+/// open in a new browser pane (`page_open.rs`). The reply names the pane; 415 says the file can run
+/// script and opens only in the page's own pane.
 async fn page_open(
     State(state): State<Arc<AppState>>,
     Extension(listener): Extension<Listener>,
@@ -1096,7 +1097,11 @@ async fn page_open(
             tracing::info!(via, path = %req.path, pane = %opened, "file link opened in a browser pane");
             axum::Json(serde_json::json!({ "pane": opened })).into_response()
         }
-        Err(why) => {
+        Err(crate::page_open::Refused::Script(why)) => {
+            tracing::info!(via, path = %req.path, %why, "file link left to the page");
+            (StatusCode::UNSUPPORTED_MEDIA_TYPE, why).into_response()
+        }
+        Err(crate::page_open::Refused::Other(why)) => {
             tracing::warn!(via, path = %req.path, %why, "file link refused");
             (StatusCode::BAD_REQUEST, why).into_response()
         }
