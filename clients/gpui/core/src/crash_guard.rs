@@ -1,7 +1,7 @@
 //! Names what the client was drawing when it died (CrashGuard.swift), so the next launch can
 //! leave that one space or pane out instead of crashing on it again.
 //!
-//! A Rust panic in a render unwinds to the panic hook; a trap in the bridge's Swift or a bad
+//! A Rust panic in a render unwinds to the panic hook; a trap in an AppKit call or a bad
 //! access ends the process by a signal. Both paths write the two marks to a file as the process
 //! dies, and nothing touches the disk while the client runs well. The next launch reads that file
 //! once (`Crash::read`), and `Quarantine` holds the named space and pane out until the person

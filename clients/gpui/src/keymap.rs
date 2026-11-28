@@ -145,7 +145,7 @@ impl KeyChord {
 }
 
 /// The key a printing character is on: `d`, `1`, `bracket_left` for `[`.
-fn name_of(c: char) -> Option<String> {
+pub fn name_of(c: char) -> Option<String> {
     if c.is_ascii_alphanumeric() {
         return Some(c.to_ascii_lowercase().to_string());
     }

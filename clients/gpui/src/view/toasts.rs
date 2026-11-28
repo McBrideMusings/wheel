@@ -17,7 +17,7 @@ impl Client {
         self.log(format!("toast {} posted: {}, {} actions", toast.id, toast.level.name(), toast.actions.len()));
         crate::toasts::post(&mut self.posted, toast);
     }
-    /// A line for a check to read; the last 200 are kept, as the Mac app's and the bridge's logs are.
+    /// A line for a check to read; the last 200 are kept, as the Mac app's and the pane host's logs are.
     pub fn log(&mut self, line: String) {
         self.toast_log.push(line);
         if self.toast_log.len() > 200 {

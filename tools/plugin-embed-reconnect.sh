@@ -6,7 +6,7 @@
 #         `wheel term send` echo reaches it (the /plugin query's embeds lists the term and its bytes grow).
 # Case 2: after the restart the embedded agent chat shows the agent again with no error.
 #
-#   tools/plugin-embed-reconnect.sh [path to a Wheel*.app holding wheel-gpui and libWheelGpuiBridge.dylib]
+#   tools/plugin-embed-reconnect.sh [path to a Wheel*.app holding wheel-gpui]
 #   default: clients/gpui/target/app/Wheel Dev.app, else /Applications/Wheel Dev.app
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -65,7 +65,6 @@ echo "space $SPACE: plugin $PANE, terminal $TPANE, agent $APANE"
 
 env -u WHEEL_SPACE -u WHEEL_PANE WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$PORT/ws" \
   WHEEL_TOKEN_FILE="$T/support/token" WHEEL_CLIENT_SPACE="$SPACE" \
-  WHEEL_GPUI_BRIDGE="$APP/Contents/MacOS/libWheelGpuiBridge.dylib" \
   "$APP/Contents/MacOS/wheel-gpui" --space "$SPACE" > "$T/app.out" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 100); do appstate; [ -s "$T/state.json" ] && break; sleep 0.2; done

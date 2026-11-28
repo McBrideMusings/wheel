@@ -28,9 +28,9 @@ Run the full `cargo test` once per round of edits, not after every file.
 
 ## The GPUI app a check runs
 
-`clients/gpui/tools/build.py` compiles the Swift bridge (`native/Bridge.swift`, WheelUI's
-`KeyEvents.swift`) and WheelKit from this checkout's source with swiftc, with no Xcode build, so every
-`make -C clients/gpui build`, `build-dev`, `build-check` and `check` links this checkout's Swift.
+`clients/gpui/tools/build.py` builds the app from this checkout's Rust alone (it links no Swift and
+runs no Xcode build), so every `make -C clients/gpui build`, `build-dev`, `build-check` and `check`
+runs this checkout's client.
 The installed Wheel Dev.app predates plugin panes; a check that draws one uses the app built here.
 
 ## Shared caches

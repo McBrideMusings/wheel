@@ -1,64 +1,14 @@
-//! Rust side of native/Bridge.swift: loads the bridge library and speaks its JSON command ABI.
-//! The bridge routes the window's keys (`keymap`, `post_key`, `menu_key`). The window's [`Host`]
-//! makes a slot view per native pane and per plugin page embed and places, masks and focuses it,
-//! and makes what each holds: a browser, a web or artifact page, a map, a video stream. All calls
+//! A window's native side, spoken to as JSON ops (the debug route and the check send them so). The
+//! window's [`Host`] routes the window's keys (`keymap`, `post_key`, `menu_key`), makes a slot view
+//! per native pane and per plugin page embed and places, masks and focuses it, and makes what each
+//! holds: a browser, a web or artifact page, a map, a video stream. All calls
 //! run on the main thread. A browser pane's state, its reports for wheeld and the answers to the
 //! daemon requests the view relayed arrive as frames on the window's channel, each read as a
 //! [`Frame`].
-use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{
-    cell::Cell,
-    ffi::{CStr, CString, c_char, c_void},
-    path::PathBuf,
-    rc::Rc,
-};
+use std::{cell::Cell, ffi::c_void, rc::Rc};
 use wheel_proto::ConsoleEntry;
-
-/// The loaded bridge library, shared by every window.
-pub struct Bridge {
-    _library: libloading::Library,
-    attach: unsafe extern "C" fn(*mut c_void, i32) -> i32,
-    command: unsafe extern "C" fn(*const c_char) -> *mut c_char,
-    free: unsafe extern "C" fn(*mut c_void),
-}
-impl Bridge {
-    /// `WHEEL_GPUI_BRIDGE`, else `libWheelGpuiBridge.dylib` beside the executable.
-    pub fn load() -> Result<Rc<Self>> {
-        let path = match std::env::var_os("WHEEL_GPUI_BRIDGE") {
-            Some(path) => PathBuf::from(path),
-            None => std::env::current_exe()?.with_file_name("libWheelGpuiBridge.dylib"),
-        };
-        // The ABI is declared in native/Bridge.swift; the library lives as long as this struct.
-        unsafe {
-            let library = libloading::Library::new(&path).with_context(|| format!("loading {}", path.display()))?;
-            Ok(Rc::new(Self {
-                attach: *library.get(b"wheel_native_attach")?,
-                command: *library.get(b"wheel_native_command")?,
-                free: *library.get(b"wheel_native_free")?,
-                _library: library,
-            }))
-        }
-    }
-}
-
-// Not `cfg(test)`: the app crate's tests call it, and a gate does not cross crates.
-impl Bridge {
-    /// A bridge that answers every command with `{}`, for a test that draws a client with no Swift side.
-    pub fn stub() -> Rc<Self> {
-        unsafe extern "C" fn attach(_: *mut c_void, _: i32) -> i32 {
-            1
-        }
-        unsafe extern "C" fn command(_: *const c_char) -> *mut c_char {
-            unsafe { libc::strdup(c"{}".as_ptr()) }
-        }
-        unsafe extern "C" fn free(p: *mut c_void) {
-            unsafe { libc::free(p) }
-        }
-        Rc::new(Self { _library: libloading::os::unix::Library::this().into(), attach, command, free })
-    }
-}
 
 /// A window's native pane host (`appkit::pane_host` in the app crate, which links AppKit): one
 /// slot view per native pane in the window's content view, where it sits, what is cut out of it,
@@ -78,6 +28,17 @@ pub trait Host {
     fn slot_owner(&self, address: usize) -> Option<String>;
     /// Drop every slot and the press monitor: the window is closing.
     fn detach(&self);
+    /// The chords GPUI's keymap runs now: a key pressed in a native view with one of them moves the
+    /// keyboard to the GPUI view before it lands.
+    fn keymap(&self, chords: Vec<String>);
+    /// The check's key (`post_key`'s `text`, `code` and modifier flags) sent through the window as a
+    /// hardware key is; `claimed_by` names the first responder's class when a view took it as a key equivalent.
+    fn post_key(&self, value: &Value) -> Value;
+    /// The main menu's ⌘`key` item sent as AppKit sends it: `sent`, `item` and `target`.
+    fn menu_key(&self, key: &str) -> Value;
+    /// The window's keyboard and visibility (`root_focused`, `held_slot`, `first_responder`,
+    /// `key_window`, `visible`, `app_active`, `native_subviews`), with `panes` empty for [`Native`] to fill.
+    fn window_status(&self) -> Value;
     /// A synthesized pointer event sent to the view under `point`, as AppKit routes one; the class of the view it reached.
     fn mouse(&self, mouse: &Mouse) -> Option<String>;
     /// The class of the view under `point` and the pane whose slot holds it.
@@ -127,7 +88,7 @@ pub struct EmbedPicture {
     pub png: Vec<u8>,
 }
 
-/// What a check does on a `VideoStream` with no real input (the bridge's `stream_key` and `stream_click`).
+/// What a check does on a `VideoStream` with no real input (the pane host's `stream_key` and `stream_click`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum StreamTouch {
     /// A key down and a key up typing `characters`, key code 0 and no modifiers.
@@ -180,22 +141,20 @@ pub enum MouseKind {
     Up,
 }
 
-/// The native views of one window. Every command names the window the bridge assigned at
-/// `attach_to`; before that, commands answer `detached`.
+/// The native views of one window: its pane host, set once the window has its content view.
 pub struct Native {
-    bridge: Rc<Bridge>,
-    window: Cell<i32>,
-    /// The window's content view `attach_to` was given (null before): where AppKit places the window.
+    /// The window's content view `set_host` was given (null before): where AppKit places the window.
     ns_view: Cell<usize>,
     host: std::cell::RefCell<Option<Rc<dyn Host>>>,
 }
 impl Native {
-    pub fn new(bridge: &Rc<Bridge>) -> Rc<Self> {
-        Rc::new(Self { bridge: bridge.clone(), window: Cell::new(0), ns_view: Cell::new(0), host: std::cell::RefCell::new(None) })
+    pub fn new() -> Rc<Self> {
+        Rc::new(Self { ns_view: Cell::new(0), host: std::cell::RefCell::new(None) })
     }
-    /// The window's pane host, given once its content view exists.
-    pub fn set_host(&self, host: Rc<dyn Host>) {
+    /// The window's pane host, given once its content view `ns_view` exists.
+    pub fn set_host(&self, host: Rc<dyn Host>, ns_view: *mut c_void) {
         *self.host.borrow_mut() = Some(host);
+        self.ns_view.set(ns_view as usize);
     }
     fn host(&self) -> Option<Rc<dyn Host>> {
         self.host.borrow().clone()
@@ -203,31 +162,19 @@ impl Native {
     fn slot(&self, pane: &str) -> usize {
         self.host().map_or(0, |h| h.slot(pane))
     }
-    /// Attach to the window's content view. `hidden` is the test mode: no Dock icon, never
-    /// active, deaf to the pointer.
-    ///
-    /// # Safety
-    /// `ns_view` must be the live `NSView` of a window that outlives this `Native`'s `detach`.
-    pub unsafe fn attach_to(&self, ns_view: *mut c_void, hidden: bool) {
-        let window = unsafe { (self.bridge.attach)(ns_view, i32::from(hidden)) };
-        self.window.set(window);
-        self.ns_view.set(ns_view as usize);
-    }
-    /// The window's content view, null before `attach_to` and after `detach`.
+    /// The window's content view, null before `set_host` and after `detach`.
     pub fn ns_view(&self) -> *mut c_void {
         self.ns_view.get() as *mut c_void
     }
-    /// The window is closing: the bridge drops its views, socket and key monitor.
+    /// The window is closing: the host drops its views and monitors.
     pub fn detach(&self) {
-        self.call(json!({"op":"detach"}));
         if let Some(host) = self.host.borrow_mut().take() {
             host.detach();
         }
-        self.window.set(0);
         self.ns_view.set(0);
     }
-    /// One op by its JSON: the host's own (`place`, `overlay`, `focus`, `post_mouse`, `hit`) run
-    /// here, every other goes to the bridge. The debug route and the check send ops this way.
+    /// One op by its JSON, run by the window's host; `status` and any op it does not name answer
+    /// with the window's status. The debug route and the check send ops this way.
     pub fn call(&self, value: Value) -> Value {
         let host = self.host();
         let rect = |v: &Value| serde_json::from_value::<[f64; 4]>(v.clone()).ok();
@@ -288,10 +235,17 @@ impl Native {
                 h.snapshot(value["directory"].as_str().unwrap_or_default());
                 self.status()
             }
-            _ => self.with_facts(self.bridge_call(value)),
+            (Some("keymap"), Some(h)) => {
+                h.keymap(serde_json::from_value(value["chords"].clone()).unwrap_or_default());
+                self.status()
+            }
+            (Some("post_key"), Some(h)) => h.post_key(&value),
+            (Some("menu_key"), Some(h)) => h.menu_key(value["key"].as_str().unwrap_or_default()),
+            (_, Some(h)) => self.with_facts(h.window_status()),
+            (_, None) => json!({}),
         }
     }
-    /// The bridge's reply with the host's pages and each pane's slot facts and the overlay folded in, where it lists panes,
+    /// The window's status with the host's pages and each pane's slot facts and the overlay folded in, where it lists panes,
     /// and the pane whose slot held the keyboard before the last routed key as `held_before_key`.
     fn with_facts(&self, mut reply: Value) -> Value {
         let Some(host) = self.host() else { return reply };
@@ -320,16 +274,6 @@ impl Native {
             }
         }
         reply
-    }
-    fn bridge_call(&self, mut value: Value) -> Value {
-        value["window"] = json!(self.window.get());
-        let input = CString::new(value.to_string()).unwrap();
-        unsafe {
-            let output = (self.bridge.command)(input.as_ptr());
-            let result = serde_json::from_slice(CStr::from_ptr(output).to_bytes()).unwrap();
-            (self.bridge.free)(output.cast());
-            result
-        }
     }
     pub fn status(&self) -> Value {
         self.call(json!({"op":"status"}))
@@ -404,7 +348,7 @@ impl Native {
             host.close(pane);
         }
     }
-    /// Show `what` in embed `key`'s own slot, made on first ask; the bridge never sees it.
+    /// Show `what` in embed `key`'s own slot, made on first ask; the pane host never sees it.
     pub fn open_embed(&self, key: &str, what: &Embedded) {
         if let Some(host) = self.host() {
             host.open_embed(key, what);
@@ -462,7 +406,7 @@ pub struct Failure {
     pub message: String,
 }
 
-/// What the host or the bridge says on its own: a browser pane's state (`browser`), its reports
+/// What the host or the pane host says on its own: a browser pane's state (`browser`), its reports
 /// for wheeld (`typed`, `console`), or the answer to a daemon request the view relayed.
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]

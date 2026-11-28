@@ -272,7 +272,7 @@ impl Client {
         self.publish_space_hover();
     }
     /// Measure every main window and the popover for the drag that just started: this window,
-    /// each other main window front to back (the bridge's order; windows off screen after them,
+    /// each other main window front to back (the pane host's order; windows off screen after them,
     /// newest first), and the popover's cards. Little windows are never targets.
     pub(super) fn measure_space_drag(&mut self, cx: &App) {
         if self.space_drag.is_none() || self.space_drag_world.is_some() {
@@ -483,7 +483,7 @@ impl Client {
         let Some(id) = self.open_little(space, cx) else {
             let holder = crate::windows::session_holding(&self.sessions, space).map(|s| s.id.clone());
             match holder {
-                Some(session) => match crate::new_window(cx, &self.bridge, self.endpoint.clone(), self.hidden, Some(session), Some(space.to_owned()), None) {
+                Some(session) => match crate::new_window(cx, self.endpoint.clone(), self.hidden, Some(session), Some(space.to_owned()), None) {
                     Ok(_) => self.log(format!("space drag {space}: torn off into a window of its own")),
                     Err(e) => self.log(format!("space drag {space}: no window opened: {e:#}")),
                 },
@@ -1213,7 +1213,7 @@ impl Client {
             x: f32::from(c.bounds.origin.x), y: f32::from(c.bounds.origin.y), w: f32::from(c.bounds.size.width), h: f32::from(c.bounds.size.height),
         })
     }
-    /// The bridge's hole for the menu or the preview, which sit over the grid's native views.
+    /// The pane host's hole for the menu or the preview, which sit over the grid's native views.
     pub(super) fn sync_sidebar_overlay(&mut self) {
         if self.command_palette.is_some() || self.shortcuts_open || self.settings_open || self.confirmation.is_some() || self.pairing.open || self.procs.open.is_some() || self.queue.open || self.topic.open {
             return;

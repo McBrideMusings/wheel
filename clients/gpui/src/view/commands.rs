@@ -95,7 +95,7 @@ impl Client {
     pub fn action_enabled(&self, id: &str) -> bool {
         self.enabled(id, false)
     }
-    /// `routing` answers for the bridge's chord set: the keyboard may sit in a native pane by a
+    /// `routing` answers for the pane host's chord set: the keyboard may sit in a native pane by a
     /// click GPUI never saw, so a pane action counts as possible while the space has a pane; the
     /// pane itself is resolved when the key arrives.
     fn enabled(&self, id: &str, routing: bool) -> bool {
@@ -131,7 +131,7 @@ impl Client {
             }
         }
     }
-    /// The chords that run an action now: what the bridge hands the GPUI view the keyboard for.
+    /// The chords that run an action now: what the pane host hands the GPUI view the keyboard for.
     pub fn sync_routed(&mut self) {
         let mut chords: Vec<String> = self.keymap.chords.iter().filter(|(id, _)| self.enabled(id, true)).map(|(_, c)| c.text()).collect();
         chords.sort();
@@ -147,7 +147,7 @@ impl Client {
         if !self.action_enabled(&id) {
             return false;
         }
-        // A key that reached the GPUI view from a native pane (the bridge routed it) runs its
+        // A key that reached the GPUI view from a native pane (the pane host routed it) runs its
         // action and, unless the action moved the keyboard, gives the pane its keyboard back.
         let held = self.native.status()["held_before_key"].as_str().filter(|h| !h.is_empty()).map(str::to_owned);
         let before = (self.focus.current.clone(), self.space_id.clone());
@@ -731,7 +731,7 @@ impl Client {
         let Some(space) = self.space_id.clone() else { return };
         self.send(&ClientMsg::Run { req: None, name: name.to_owned(), space: Some(space), focus: false });
     }
-    /// Tell the bridge where the window-wide overlay is, so the native views leave it a hole and
+    /// Tell the pane host where the window-wide overlay is, so the native views leave it a hole and
     /// the GPUI view takes the keyboard while one is open.
     pub(super) fn sync_overlay(&mut self) {
         let open = self.name_edit.is_some() || self.command_palette.is_some() || self.shortcuts_open || self.settings_open || self.confirmation.is_some() || self.pairing.open || self.procs.open.is_some() || self.queue.open || self.topic.open || self.conversations.open.is_some() || self.pane_info.is_some() || self.usage_open || self.title_menu.is_some();

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the client: the Rust binaries, the Swift bridge, the bundled server, and the app bundle.
+"""Build the client: the Rust binaries, the bundled server, and the app bundle.
 
     build.py [release|dev] [--check]
 
@@ -10,12 +10,10 @@ release wheeld as `com.piercemakes.wheel.daemon` on 7420. `dev` makes `target/ap
 items under, so `make deploy-client` and `make deploy-dev` install these bundles as
 `/Applications/Wheel.app` and `/Applications/Wheel Dev.app` (ADR-0040).
 
-The bridge is `native/Bridge.swift` and WheelUI's `KeyEvents.swift`, linked with WheelKit, which
-swiftc compiles from `apple/WheelKit/Sources` (a package with no dependencies) into
-`target/swift/WheelKit.o`; no Xcode build runs. `check_no_swift_ui` fails the build if a symbol of
-the Swift modules WheelUI, WheelLuau, GhosttyKit or GhosttyTerminal, or of libghostty's surface or
-app API, is in the app; GPUI's own Rust Luau and ghostty-vt are expected. CARGO_TARGET_DIR is
-honoured for the client's own crates.
+The app links no Swift and no Xcode build runs. `check_no_swift` fails the build if `wheel-gpui`
+carries a Swift symbol (mangled `$s`) or one of libghostty's surface or app API, or loads the Swift
+runtime; GPUI's own Rust Luau and ghostty-vt are expected. CARGO_TARGET_DIR is honoured for the
+client's own crates.
 
 The server goes in the same way as the Mac app's: `apple/Mac/embed-wheeld.sh`, the Xcode build
 phase, run with the variables Xcode would set (CONFIGURATION Release or Debug picks the variant),
@@ -30,39 +28,27 @@ granted across rebuilds; with no certificate the signature is ad hoc.
 
 `--check` also builds the hidden regression check, `wheel-gpui-check`, and makes
 `target/app/check/<name>.app`: a copy of the bundle with the check beside `wheel-gpui`, signed again.
-The check runs from inside a bundle because it finds the bridge and the server through its own
-path; the bundle that is installed never carries it.
+The check runs from inside a bundle because it finds the server through its own path; the bundle that is installed never carries it.
 """
 import os, pathlib, plistlib, re, shutil, subprocess, sys, tempfile
 
-# Swift modules of the old pane-script path and the Swift terminal; GPUI's own Rust Luau (lua_) and ghostty-vt stay.
-FORBIDDEN = re.compile(r'7WheelUI|9WheelLuau|11GhosttyKit|16GhosttyTerminal|ghostty_surface_|ghostty_app_')
+# Any Swift symbol (each starts `$s`, `_$s` in nm) and libghostty's surface and app API; GPUI's own Rust Luau (lua_) and ghostty-vt stay.
+FORBIDDEN = re.compile(r'\s_?\$s|ghostty_surface_|ghostty_app_')
 def forbidden_symbols(nm_output):
     return [line for line in nm_output.splitlines() if FORBIDDEN.search(line)]
-def check_no_swift_ui(binaries):
-    for binary in binaries:
-        found = forbidden_symbols(subprocess.run(['nm', str(binary)], check=True, capture_output=True, text=True).stdout)
-        if found:
-            sys.exit(f'{binary} carries {len(found)} WheelUI, WheelLuau or Swift Ghostty symbols, e.g. {found[0].strip()}')
-assert forbidden_symbols('0000 T _wheel_native_attach\n0000 T _$s7WheelUI3FooV') == ['0000 T _$s7WheelUI3FooV']
-assert not forbidden_symbols('0000 T _$s8WheelKit8KeyChordV')
-assert not forbidden_symbols('0000 T _lua_pushnil\n0000 T _ghostty_terminal_new')
-
-def build_swift(repo, client, out, dylib):
-    """WheelKit from source into `out`, then the bridge dylib linked with it."""
-    wheelkit = sorted((repo / 'apple/WheelKit/Sources/WheelKit').glob('*.swift'))
-    swiftc = ['turnstile', 'run', '--', 'xcrun', 'swiftc', '-O', '-swift-version', '6']
-    # The package's own warnings are not this build's; only a failure prints.
-    kit = subprocess.run([*swiftc, '-parse-as-library', '-wmo', '-module-name', 'WheelKit', '-emit-module',
-        '-emit-module-path', str(out / 'WheelKit.swiftmodule'), '-c', '-o', str(out / 'WheelKit.o'),
-        *map(str, wheelkit)], capture_output=True, text=True)
-    if kit.returncode:
-        sys.exit(f'WheelKit failed to compile:\n{kit.stderr}')
-    subprocess.run([*swiftc, '-emit-library', '-module-name', 'WheelGpuiBridge', '-I', str(out),
-        str(client / 'native/Bridge.swift'),
-        # How a key event reads as a chord (`KeyChord(event:)`), compiled in so the bridge imports no WheelUI.
-        str(repo / 'apple/WheelUI/Sources/WheelUI/KeyEvents.swift'),
-        str(out / 'WheelKit.o'), '-o', str(dylib)], check=True)
+def swift_libraries(otool_output):
+    # otool -L's first line names the binary itself.
+    return [line.strip() for line in otool_output.splitlines()[1:] if 'libswift' in line]
+def check_no_swift(binary):
+    found = forbidden_symbols(subprocess.run(['nm', str(binary)], check=True, capture_output=True, text=True).stdout)
+    if found:
+        sys.exit(f'{binary} carries {len(found)} Swift or Swift Ghostty symbols, e.g. {found[0].strip()}')
+    libraries = swift_libraries(subprocess.run(['otool', '-L', str(binary)], check=True, capture_output=True, text=True).stdout)
+    if libraries:
+        sys.exit(f'{binary} loads the Swift runtime: {libraries[0]}')
+assert forbidden_symbols('0000 T _wheel_native_attach\n0000 T _$s8WheelKit8KeyChordV\n                 U _$sSSN') == ['0000 T _$s8WheelKit8KeyChordV', '                 U _$sSSN']
+assert not forbidden_symbols('0000 T _lua_pushnil\n0000 T _ghostty_terminal_new\n0000 T __ZN4core3fmt5write17h$u7b$E')
+assert swift_libraries('x:\n\t/usr/lib/swift/libswiftCore.dylib (compatibility version 1.0.0)\n\t/usr/lib/libSystem.B.dylib') == ['/usr/lib/swift/libswiftCore.dylib (compatibility version 1.0.0)']
 
 VARIANTS = dict(
     release=dict(name='Wheel', bundle_id='com.piercemakes.wheel', configuration='Release', icon='AppIcon'),
@@ -82,7 +68,9 @@ repo = client.parents[1]
 target = pathlib.Path(os.environ.get('CARGO_TARGET_DIR', client / 'target'))
 bundle = client / 'target/app' / f"{spec['name']}.app"
 contents = bundle / 'Contents'
-(contents / 'MacOS').mkdir(parents=True, exist_ok=True)
+# MacOS holds only what this build puts there.
+shutil.rmtree(contents / 'MacOS', ignore_errors=True)
+(contents / 'MacOS').mkdir(parents=True)
 (contents / 'Resources').mkdir(exist_ok=True)
 identity = subprocess.run([str(repo / 'tools/signing-identity')], check=True, capture_output=True, text=True).stdout.strip() or '-'
 if identity == '-':
@@ -101,14 +89,8 @@ def sign(path):
     signed = subprocess.run(['codesign', '--force', '--sign', identity, str(path)], capture_output=True, text=True)
     if signed.returncode:
         sys.exit(f'codesign of {path} failed: {signed.stderr.strip()}')
-swift_out = client / 'target/swift'
-swift_out.mkdir(parents=True, exist_ok=True)
-build_swift(repo, client, swift_out, fresh(contents / 'MacOS/libWheelGpuiBridge.dylib'))
-sign(contents / 'MacOS/libWheelGpuiBridge.dylib')
-shutil.copy2(target / 'release/wheel-gpui', fresh(contents / 'MacOS/wheel-gpui'))
+shutil.copy2(target / 'release/wheel-gpui', contents / 'MacOS/wheel-gpui')
 sign(contents / 'MacOS/wheel-gpui')
-# A bundle an earlier build made may still hold the check.
-fresh(contents / 'MacOS/wheel-gpui-check')
 
 # The icon is the asset set beside the client (the DEV band for the dev variant), folded into an .icns:
 # the set's sizes are each iconset entry and its @2x.
@@ -135,7 +117,7 @@ subprocess.run(['bash', str(repo / 'apple/Mac/embed-wheeld.sh')], check=True, en
     CONTENTS_FOLDER_PATH=f'{bundle.name}/Contents', EXPANDED_CODE_SIGN_IDENTITY=identity))
 # The bundle is signed last, after every file inside it is in place and signed.
 sign(bundle)
-check_no_swift_ui([contents / 'MacOS/wheel-gpui', contents / 'MacOS/libWheelGpuiBridge.dylib'])
+check_no_swift(contents / 'MacOS/wheel-gpui')
 if with_check:
     checked = client / 'target/app/check' / bundle.name
     shutil.rmtree(checked, ignore_errors=True)

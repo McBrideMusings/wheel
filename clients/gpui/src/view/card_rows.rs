@@ -1,7 +1,7 @@
 //! Cards in an agent's transcript (`wheel agent card`, wheel-0but.6): a row that draws a pane or an
 //! artifact live where the agent put it. A pane card shows the pane's name, kind and status, and an
 //! agent pane's latest reply as it streams; an artifact card holds the artifact's page in a native
-//! web view the bridge opens under the card's page id, which wheeld serves as it serves a web pane.
+//! web view the pane host opens under the card's page id, which wheeld serves as it serves a web pane.
 use super::*;
 use wheel_proto::{AgentEvent, ArtifactScope, CardRef};
 

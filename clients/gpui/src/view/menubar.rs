@@ -51,7 +51,6 @@ const DETAILS_INDENT: f32 = 46.;
 pub struct MenuBar {
     /// The menu bar item and the Dock tile's badge.
     status: crate::appkit::StatusItem,
-    bridge: Rc<Bridge>,
     endpoint: Endpoint,
     hidden: bool,
     /// The connection's sender; dropping it closes the socket.
@@ -97,7 +96,7 @@ pub struct MenuBar {
 
 /// Make the menu bar item: its own connection over `endpoint`, the status item, and the tasks
 /// that feed it wheeld's frames, its clicks and every change to the app's windows.
-pub fn start(cx: &mut App, bridge: &Rc<Bridge>, endpoint: Endpoint, hidden: bool) -> Entity<MenuBar> {
+pub fn start(cx: &mut App, endpoint: Endpoint, hidden: bool) -> Entity<MenuBar> {
     let (presses, mut pressed) = futures::channel::mpsc::unbounded();
     let status = crate::appkit::StatusItem::new(hidden, presses);
     let (answers, mut answered) = futures::channel::mpsc::unbounded();
@@ -107,7 +106,7 @@ pub fn start(cx: &mut App, bridge: &Rc<Bridge>, endpoint: Endpoint, hidden: bool
     let (send, mut incoming) = crate::connection(&endpoint).subscribe();
     let mut changes = crate::windows::with(|r| r.watch());
     let menu = cx.new(|_| MenuBar {
-        status, bridge: bridge.clone(), endpoint, hidden, send, up: false, link: LinkKind::Connecting, down_reason: None, incompatible: false,
+        status, endpoint, hidden, send, up: false, link: LinkKind::Connecting, down_reason: None, incompatible: false,
         running_source: None, lacks: 0, started: None, remote: None, paired: vec![], status_menu: Value::Null, app_icon: RefCell::default(),
         sessions: vec![], spaces: vec![], perms: vec![], told: None, popover: None, symbols: RefCell::default(), log: vec![],
         status_dots: crate::status::all_ranks(), space_menu: None, dialogs, context_menu: vec![], next_req: 100, closing: None, copying: None,
@@ -430,11 +429,11 @@ impl MenuBar {
     /// Run `act` after this update in window `prefer`'s Client, else the focused window's, else in
     /// one opened on `opening` (session, space) as New Window opens one; `front` brings that window front.
     fn in_window(&mut self, prefer: Option<String>, opening: (Option<String>, Option<String>), front: bool, act: impl FnOnce(&mut Client, &mut Context<Client>) + 'static, cx: &mut Context<Self>) {
-        let (bridge, endpoint, hidden) = (self.bridge.clone(), self.endpoint.clone(), self.hidden);
+        let (endpoint, hidden) = (self.endpoint.clone(), self.hidden);
         cx.defer(move |cx| {
             let handle = match prefer.and_then(|id| crate::window_handle(&id)).or_else(|| focused_client(cx)) {
                 Some(handle) => handle,
-                None => match crate::new_window(cx, &bridge, endpoint, hidden, opening.0, opening.1, None) {
+                None => match crate::new_window(cx, endpoint, hidden, opening.0, opening.1, None) {
                     Ok(handle) => handle,
                     Err(error) => return eprintln!("wheel-gpui: the popover opened no window: {error:#}"),
                 },
@@ -502,10 +501,10 @@ impl MenuBar {
     /// A row's Little Window button (AppModel.runPlace "little", openLittle): open the space in a
     /// little window, or bring its open one front, with or without a main window open.
     fn open_little(&mut self, space: &str, cx: &mut Context<Self>) {
-        let (bridge, endpoint, hidden, sessions, space, menu) = (self.bridge.clone(), self.endpoint.clone(), self.hidden, self.sessions.clone(), space.to_owned(), cx.entity());
+        let (endpoint, hidden, sessions, space, menu) = (self.endpoint.clone(), self.hidden, self.sessions.clone(), space.to_owned(), cx.entity());
         self.log(format!("popover place {space}: little"));
         cx.defer(move |cx| {
-            let (_, line) = super::little::open_little(cx, &bridge, endpoint, hidden, &sessions, &space);
+            let (_, line) = super::little::open_little(cx, endpoint, hidden, &sessions, &space);
             menu.update(cx, |m, _| m.log(line));
         });
     }
@@ -559,7 +558,7 @@ impl MenuBar {
     }
 
     /// A card's Close button (askCloseSession in an alert): closing ends every terminal and agent
-    /// in its spaces, so the bridge asks first; its first button closes the session.
+    /// in its spaces, so the pane host asks first; its first button closes the session.
     fn ask_close_session(&mut self, session: &str) {
         let Some(name) = self.sessions.iter().find(|s| s.id == session).map(|s| s.name.clone()) else { return };
         let informative = menubar::close_warning(&self.sessions, &self.spaces, session);
@@ -703,9 +702,9 @@ impl MenuBar {
     /// New Window (AppModel.newWindow): a main window on the focused window's session, or on
     /// `session`, brought front; the popover closes.
     fn open_window(&mut self, session: Option<String>, cx: &mut Context<Self>) {
-        let (bridge, endpoint, hidden) = (self.bridge.clone(), self.endpoint.clone(), self.hidden);
+        let (endpoint, hidden) = (self.endpoint.clone(), self.hidden);
         cx.defer(move |cx| {
-            if let Err(error) = crate::new_window(cx, &bridge, endpoint, hidden, session, None, None) {
+            if let Err(error) = crate::new_window(cx, endpoint, hidden, session, None, None) {
                 eprintln!("wheel-gpui: New Window failed: {error:#}");
             }
         });
@@ -807,7 +806,7 @@ pub struct Popover {
     hover: Option<String>,
     /// Each session's card frame in the popover, as last laid out: a space drag's targets.
     cards: Rc<RefCell<Vec<CardRect>>>,
-    /// The popover's AppKit view, once drawn, for the bridge to measure and size its window.
+    /// The popover's AppKit view, once drawn, for the pane host to measure and size its window.
     view: Rc<Cell<u64>>,
 }
 

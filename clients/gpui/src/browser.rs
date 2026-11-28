@@ -1,8 +1,8 @@
-//! A browser pane's chrome, drawn by GPUI above the bridge's web view (the Swift client's
+//! A browser pane's chrome, drawn by GPUI above the pane host's web view (the Swift client's
 //! `BrowserBar`, `AddressField` and `BrowserFailure` in BrowserPane.swift): back, forward,
 //! reload or stop, home and the address field; under 360 points only back and the field stay.
-//! The page itself is WheelUI's `BrowserPane` in the bridge; the view here draws from the state
-//! the bridge emits and sends it the presses.
+//! The page itself is the pane host's WKWebView (`appkit/web.rs`); the view here draws from the
+//! state the pane host emits and sends it the presses.
 use crate::{native::BrowserState, view::{Client, Control}};
 use gpui::{Context, MouseButton, div, prelude::*, px, rgb};
 use std::rc::Rc;

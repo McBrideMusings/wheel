@@ -1472,7 +1472,7 @@ impl Client {
         make = make.child(button("Pair a device…", click(cx, |this| this.show_pairing_window())));
         left = left.child(make);
         let qr: gpui::Div = match qr_rows {
-            Some(rows) if rows.is_empty() => div().w(px(220.)).text_xs().text_color(rgb(ORANGE)).child("The bridge could not draw the code."),
+            Some(rows) if rows.is_empty() => div().w(px(220.)).text_xs().text_color(rgb(ORANGE)).child("The pane host could not draw the code."),
             Some(rows) => {
                 let n = rows.len().max(1);
                 let cell = (220. / n as f32).floor().max(1.);

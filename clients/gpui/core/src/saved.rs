@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::path::PathBuf;
 
-/// A frame in the bridge's `frame` coordinates: the content's top left from the main screen's top
+/// A frame in the pane host's `frame` coordinates: the content's top left from the main screen's top
 /// left, then its width and height, in points.
 pub type Frame = [f32; 4];
 

@@ -1,6 +1,6 @@
 //! The native pane host of one window (wheel-kq6t.1): a slot view per native pane, a subview of
 //! GPUI's content view that holds the pane's content: a browser or a plain web page made here
-//! (`web.rs`), or what the bridge adds (an artifact page, a plugin view). Here each slot is placed,
+//! (`web.rs`), or what the pane host adds (an artifact page, a plugin view). Here each slot is placed,
 //! hidden, faded and masked around the cards and the overlay drawn over it, given the keyboard,
 //! and reached by the check's synthetic pointer. A plugin page's `WebView` and `Map` get slots of
 //! their own too, keyed `<host pane>#<node>`: a web page or artifact page from `web.rs`, an
@@ -184,6 +184,8 @@ impl Slot {
 /// One window's slots, by pane id.
 pub struct PaneHost {
     root: Retained<NSView>,
+    /// The window's key routing.
+    keys: Rc<super::keys::Keys>,
     frames: UnboundedSender<String>,
     slots: RefCell<HashMap<String, Retained<Slot>>>,
     /// The rect cut out of every slot while the palette or a sheet is open, the root's coordinates.
@@ -201,11 +203,13 @@ pub struct PaneHost {
 }
 
 impl PaneHost {
-    /// The host of GPUI's content view `root`; a press in a slot goes to `frames`.
-    pub fn new(root: *mut c_void, frames: UnboundedSender<String>) -> Rc<Self> {
+    /// The host of GPUI's content view `root`; a press in a slot goes to `frames`. `hidden` is the
+    /// test mode: no Dock icon, never active, deaf to the pointer.
+    pub fn new(root: *mut c_void, frames: UnboundedSender<String>, hidden: bool) -> Rc<Self> {
         // SAFETY: GPUI's content view of a live window, retained while the host lives.
         let root = unsafe { Retained::retain(root.cast::<NSView>()) }.expect("the window's content view");
         let host = Rc::new(Self {
+            keys: super::keys::Keys::new(root.clone(), hidden),
             root,
             pages: Pages::new(frames.clone()),
             frames,
@@ -273,7 +277,7 @@ impl PaneHost {
         self.overlay.get().into_iter().chain(slot.ivars().holes_top.borrow().iter().map(|a| self.rect_from_top(*a))).collect()
     }
 
-    /// The WKWebView a slot holds, made here or by the bridge.
+    /// The WKWebView a slot holds, made here or by the pane host.
     fn web_view(slot: &Slot) -> Option<Retained<WKWebView>> {
         slot.subviews().firstObject().and_then(|v| v.downcast::<WKWebView>().ok())
     }
@@ -349,6 +353,7 @@ impl Host for PaneHost {
     }
 
     fn detach(&self) {
+        self.keys.detach();
         if let Some(monitor) = self.press_monitor.borrow_mut().take() {
             // SAFETY: the monitor `addLocalMonitorForEventsMatchingMask_handler` returned.
             unsafe { NSEvent::removeMonitor(&monitor) };
@@ -591,6 +596,22 @@ impl Host for PaneHost {
             StreamTouch::Type(characters) => stream.type_characters(characters),
             StreamTouch::Click => stream.click_middle(),
         }
+    }
+
+    fn keymap(&self, chords: Vec<String>) {
+        self.keys.keymap(chords);
+    }
+
+    fn post_key(&self, value: &Value) -> Value {
+        self.keys.post_key(value)
+    }
+
+    fn menu_key(&self, key: &str) -> Value {
+        self.keys.menu_key(key)
+    }
+
+    fn window_status(&self) -> Value {
+        self.keys.status()
     }
 }
 

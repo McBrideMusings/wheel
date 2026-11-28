@@ -84,7 +84,6 @@ class Client:
         self.port = s
         env = dict(self.env, WHEEL_DEBUG_PORT=str(s))
         if self.kind == 'gpui':
-            env['WHEEL_GPUI_BRIDGE'] = str(GPUI_APP / 'Contents/MacOS/libWheelGpuiBridge.dylib')
             command = [str(GPUI_APP / 'Contents/MacOS/wheel-gpui'), '--hidden', '--space', self.space]
         else:
             env['WHEEL_PREFS_SUITE'] = f'wheel.compare.{os.getpid()}.{s}'
@@ -338,8 +337,7 @@ def sizes():
         if app.exists():
             exe = app / binary
             out[name] = dict(app=str(app), bundle_mb=round(du(app), 1), binary_mb=round(exe.stat().st_size / 1048576, 1),
-                             debug_dylib_mb=round(sum(p.stat().st_size for p in app.glob('Contents/MacOS/*.debug.dylib')) / 1048576, 1) or None,
-                             bridge_dylib_mb=round(p.stat().st_size / 1048576, 1) if (p := app / 'Contents/MacOS/libWheelGpuiBridge.dylib').exists() else None)
+                             debug_dylib_mb=round(sum(p.stat().st_size for p in app.glob('Contents/MacOS/*.debug.dylib')) / 1048576, 1) or None)
     return out
 
 
@@ -377,9 +375,9 @@ def markdown(report, kinds):
     lines += ['', '## Runs', '', '| client | rep | load at start | load at idle CPU | load while busy | load at frames |', '|---|---|---|---|---|---|']
     for r in report['runs']:
         lines.append(f"| {r['client']} | {r['rep']} | {r.get('load_at_start')} | {r.get('load_idle')} | {r.get('load_busy')} | {r.get('load_frames')} |")
-    lines += ['', '## Sizes', '', '| build | bundle (MB) | main binary (MB) | bridge dylib (MB) |', '|---|---|---|---|']
+    lines += ['', '## Sizes', '', '| build | bundle (MB) | main binary (MB) |', '|---|---|---|']
     for name, s in report['sizes'].items():
-        lines.append(f"| {name} | {s['bundle_mb']} | {s['binary_mb']} | {s.get('bridge_dylib_mb') or ''} |")
+        lines.append(f"| {name} | {s['bundle_mb']} | {s['binary_mb']} |")
     return '\n'.join(lines) + '\n'
 
 

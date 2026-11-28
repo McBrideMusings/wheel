@@ -24,11 +24,10 @@ fn rig(cx: &mut TestAppContext) -> Rig {
     let (out, sent) = crate::daemon::Outbox::detached();
     let window = cx.update(|cx| {
         crate::init(cx);
-        let bridge = Bridge::stub();
-        let native = Native::new(&bridge);
+        let native = Native::new();
         ClientWindow::open(cx, gpui::WindowOptions::default(), move |_, cx| {
             cx.new(|cx| {
-                let mut client = Client::new(native, bridge, true, "test".into(), out, endpoint, None, None, cx.focus_handle());
+                let mut client = Client::new(native, true, "test".into(), out, endpoint, None, None, cx.focus_handle());
                 client.spaces = vec![Space { id: "s1".into(), name: "s1".into(), cwd: "/tmp".into(), root: Tree::Pane(leaf("p1", "agent", Some("a1"))), status: None, popped: vec![], backgrounded: vec![], frames: Default::default() }];
                 client.space_id = Some("s1".into());
                 client.focus.current = Some("p1".into());

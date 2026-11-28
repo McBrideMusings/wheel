@@ -8,7 +8,7 @@
 //! `WHEEL_HIDDEN=1`) opens the window in test mode: never shown, never key, never active.
 use anyhow::{Result, bail};
 use std::path::PathBuf;
-use wheel_gpui::{daemon::*, native::Bridge};
+use wheel_gpui::daemon::*;
 
 fn main() -> Result<()> {
     let (mut url, mut token_file, mut space) = (None::<String>, std::env::var_os("WHEEL_TOKEN_FILE").map(PathBuf::from), None);
@@ -50,11 +50,10 @@ fn main() -> Result<()> {
             if let Some(crash) = wheel_gpui::crash_guard::start(&wheel_gpui::crash_guard::default_marks_file(), &wheel_gpui::crash_guard::default_reports()) {
                 eprintln!("wheel-gpui: the last run quit while drawing {:?} / {:?}; holding it out", crash.space, crash.pane);
             }
-            let bridge = Bridge::load()?;
-            wheel_gpui::view::start_menu_bar(cx, &bridge, endpoint.clone(), hidden);
+            wheel_gpui::view::start_menu_bar(cx, endpoint.clone(), hidden);
             wheel_gpui::directory::start(cx, endpoint.clone());
             let file = wheel_gpui::saved::default_file(&endpoint.ws, hidden);
-            let windows = wheel_gpui::launch(cx, &bridge, endpoint, space, hidden, file)?;
+            let windows = wheel_gpui::launch(cx, endpoint, space, hidden, file)?;
             if let (Some(debug), Some(window)) = (debug, windows.last()) {
                 wheel_gpui::serve_debug(cx, *window, debug);
             }

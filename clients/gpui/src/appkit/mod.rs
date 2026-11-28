@@ -1,9 +1,10 @@
 //! AppKit from Rust through objc2 (ADR-0056): what the app holds outside every GPUI window, and
-//! where its windows sit on screen. Each piece is a typed Rust call on the main thread, never an op of the Swift bridge's JSON ABI.
+//! where its windows sit on screen. Each piece is a typed Rust call on the main thread, never an op of a JSON ABI.
 pub mod clipboard;
 pub mod dialogs;
 pub mod film;
 pub mod images;
+pub mod keys;
 pub mod live_resize;
 pub mod motion;
 pub mod page_scheme;

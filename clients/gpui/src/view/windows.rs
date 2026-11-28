@@ -50,12 +50,12 @@ impl Client {
             None => windows::with(|r| r.put(self.record())),
         }
     }
-    /// What opening a window like this one needs: the bridge, the endpoint and the test mode.
+    /// What opening a window like this one needs: the pane host, the endpoint and the test mode.
     pub fn is_hidden(&self) -> bool {
         self.hidden
     }
-    pub fn opener(&self) -> (Rc<Bridge>, Endpoint, bool) {
-        (self.bridge.clone(), self.endpoint.clone(), self.hidden)
+    pub fn opener(&self) -> (Endpoint, bool) {
+        (self.endpoint.clone(), self.hidden)
     }
     /// The wheeld this window shows, as the app keys its connection (`Endpoint::server`).
     pub fn server(&self) -> &str {

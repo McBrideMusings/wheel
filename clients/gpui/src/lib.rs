@@ -16,7 +16,7 @@ use anyhow::Result;
 use futures::StreamExt as _;
 use gpui::{App, Bounds, KeyDownEvent, KeyBinding, KeystrokeEvent, NoAction, Window, WindowBounds, WindowOptions, point, prelude::*, px, rgb, rgba, size};
 use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
-use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::atomic::{AtomicU32, Ordering}};
+use std::{cell::RefCell, collections::HashMap, sync::atomic::{AtomicU32, Ordering}};
 use wheel_proto::{ServerMsg, WindowCommand};
 
 static WINDOWS: AtomicU32 = AtomicU32::new(0);
@@ -147,14 +147,13 @@ pub enum Opening {
     Little,
 }
 
-/// Open a client window over `connection_out` and attach the native bridge to it. `hidden` is
+/// Open a client window over `connection_out` and give it its native pane host. `hidden` is
 /// the test mode: the window is never shown, never key, and the application never activates.
 /// The caller feeds the window the connection's events. `frame` is where a restored window goes
-/// (saved.rs), in the bridge's top-left screen coordinates; none opens it at its default place.
+/// (saved.rs), in the pane host's top-left screen coordinates; none opens it at its default place.
 #[allow(clippy::too_many_arguments)]
 pub fn create_window(
     cx: &mut App,
-    bridge: &Rc<native::Bridge>,
     connection_out: crate::daemon::Outbox,
     endpoint: daemon::Endpoint,
     prefer_session: Option<String>,
@@ -167,8 +166,8 @@ pub fn create_window(
     view::server::ensure(cx, endpoint.service.clone(), hidden);
     view::ensure_pairing_copy(cx);
     edit_menu::install(cx);
-    let native = native::Native::new(bridge);
-    let (b, n) = (bridge.clone(), native.clone());
+    let native = native::Native::new();
+    let n = native.clone();
     let window_id = format!("gpui-{}-{}", std::process::id(), WINDOWS.fetch_add(1, Ordering::Relaxed));
     let registered = window_id.clone();
     let little = opening == Opening::Little;
@@ -180,7 +179,7 @@ pub fn create_window(
             (Bounds::centered(None, size(px(w), px(h)), cx), Some(size(px(mw), px(mh))))
         }
     };
-    // A restored window opens at its saved size near its place; the bridge then puts its content's
+    // A restored window opens at its saved size near its place; the pane host then puts its content's
     // top left exactly where it was, as WindowManager puts a displaced window back.
     // A frame whose centre is on no screen now (a display that went) is dropped, as AppKit moves a
     // restored frame onto the screens it can see.
@@ -242,7 +241,7 @@ pub fn create_window(
                     cx.notify();
                 })
                 .detach();
-                let mut client = view::Client::new(n, b, hidden, window_id, connection_out, endpoint, prefer_session, prefer_space, cx.focus_handle());
+                let mut client = view::Client::new(n, hidden, window_id, connection_out, endpoint, prefer_session, prefer_space, cx.focus_handle());
                 client.little = little;
                 client.set_reduce_motion(appkit::motion::on(cx));
                 // A window opened after a choice in Settings › Speech starts with that choice.
@@ -255,7 +254,7 @@ pub fn create_window(
             })
         },
     )?;
-    // The bridge speaks first for a browser pane (its state, its reports) and when it answers a
+    // The pane host speaks first for a browser pane (its state, its reports) and when it answers a
     // daemon request the view relayed: those frames come through this channel.
     let (frames, mut incoming) = futures::channel::mpsc::unbounded::<String>();
     HANDLES.with(|h| h.borrow_mut().insert(registered.clone(), window));
@@ -282,9 +281,7 @@ pub fn create_window(
         let RawWindowHandle::AppKit(handle) = window.window_handle().map_err(|e| anyhow::anyhow!("{e:?}"))?.as_raw() else {
             anyhow::bail!("not an AppKit window")
         };
-        native.set_host(appkit::pane_host::PaneHost::new(handle.ns_view.as_ptr(), frames));
-        // SAFETY: the content view is the window's, and the window's close detaches the bridge first.
-        unsafe { native.attach_to(handle.ns_view.as_ptr(), hidden) };
+        native.set_host(appkit::pane_host::PaneHost::new(handle.ns_view.as_ptr(), frames, hidden), handle.ns_view.as_ptr());
         // Every move and resize is saved with the window (saved.rs).
         cx.observe_window_bounds(window, |client: &mut view::Client, _, _| client.measure_frame()).detach();
         if let Some([x, y, ..]) = frame {
@@ -307,7 +304,7 @@ pub fn create_window(
     Ok(window)
 }
 
-/// How long the snapshot waits for the bridge to draw every native pane it asked for.
+/// How long the snapshot waits for the pane host to draw every native pane it asked for.
 const NATIVE_RENDER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The native views over the window (browser and web pages), each drawn by its WKWebView and
@@ -340,12 +337,12 @@ async fn paste_native_panes(window: view::ClientWindow, frame: &mut image::RgbaI
             futures::future::Either::Left((Err(_), _)) => Err("the render was dropped".into()),
             futures::future::Either::Right(_) => {
                 unanswered.push(id);
-                Err(format!("the bridge did not draw it within {}s", NATIVE_RENDER_WAIT.as_secs()))
+                Err(format!("the pane host did not draw it within {}s", NATIVE_RENDER_WAIT.as_secs()))
             }
         };
         let entry = &status["panes"][pane.as_str()];
         let outcome = drawn.and_then(|png| {
-            let at = rect(&entry["frame_top"]).ok_or("the bridge did not report where it is")?;
+            let at = rect(&entry["frame_top"]).ok_or("the pane host did not report where it is")?;
             let image = image::load_from_memory(&png).map_err(|e| format!("the picture was not a PNG ({e})"))?.to_rgba8();
             let (w, h) = (at[2].round().max(1.) as u32, at[3].round().max(1.) as u32);
             let image = if image.dimensions() == (w, h) { image } else { image::imageops::resize(&image, w, h, image::imageops::FilterType::Triangle) };
@@ -494,8 +491,8 @@ fn debug_server_window(cx: &mut App, window: view::ClientWindow, request: &debug
         Ok(e) => e,
         Err(e) => return ("500 Internal Server Error".to_owned(), debug::error(&format!("{e:#}"))),
     };
-    let Ok((bridge, _, hidden)) = window.read(cx).map(|c| c.opener()) else { return ("404 Not Found".to_owned(), debug::error("the asking window is gone")) };
-    match new_window(cx, &bridge, endpoint, hidden, None, None, None).and_then(|w| Ok(w.read(cx)?.window_id().to_owned())) {
+    let Ok((_, hidden)) = window.read(cx).map(|c| c.opener()) else { return ("404 Not Found".to_owned(), debug::error("the asking window is gone")) };
+    match new_window(cx, endpoint, hidden, None, None, None).and_then(|w| Ok(w.read(cx)?.window_id().to_owned())) {
         Ok(id) => ("200 OK".to_owned(), serde_json::json!({"window": id, "server": server.id})),
         Err(e) => ("500 Internal Server Error".to_owned(), debug::error(&format!("{e:#}"))),
     }
@@ -533,13 +530,12 @@ pub fn serve_debug(cx: &mut App, window: view::ClientWindow, mut server: debug::
 /// window is a separate client of wheeld (ADR-0022): its own socket, its own reported view.
 pub fn open_window(
     cx: &mut App,
-    bridge: &Rc<native::Bridge>,
     endpoint: daemon::Endpoint,
     prefer_session: Option<String>,
     prefer_space: Option<String>,
     hidden: bool,
 ) -> Result<view::ClientWindow> {
-    open_window_as(cx, bridge, endpoint, prefer_session, prefer_space, hidden, Opening::Main, new_window_frame())
+    open_window_as(cx, endpoint, prefer_session, prefer_space, hidden, Opening::Main, new_window_frame())
 }
 
 /// Where a new main window opens: where the last one closed, moved down and right by a title bar
@@ -559,7 +555,6 @@ fn new_window_frame() -> Option<saved::Frame> {
 #[allow(clippy::too_many_arguments)]
 pub fn open_window_as(
     cx: &mut App,
-    bridge: &Rc<native::Bridge>,
     endpoint: daemon::Endpoint,
     prefer_session: Option<String>,
     prefer_space: Option<String>,
@@ -570,7 +565,7 @@ pub fn open_window_as(
     // The window subscribes to its wheeld's one connection; when it closes it reports an empty
     // view and leaves (`Client::shutdown`), so wheeld forgets its view and what only it held.
     let (send, incoming) = connection(&endpoint).subscribe();
-    let window = create_window(cx, bridge, send, endpoint, prefer_session, prefer_space, hidden, opening, frame)?;
+    let window = create_window(cx, send, endpoint, prefer_session, prefer_space, hidden, opening, frame)?;
     pump(cx, window, incoming);
     Ok(window)
 }
@@ -704,8 +699,8 @@ fn run_window_command(cx: &mut App, via: view::ClientWindow, command: &WindowCom
             let held = space.as_deref().map(|s| windows::space_id(s, &spaces)).transpose()?;
             // The session holding the space, else the one the focused window shows.
             let session = held.as_deref().and_then(|space| windows::session_holding(&sessions, space)).map(|s| s.id.clone());
-            let (bridge, endpoint, hidden) = via.read(cx).map(|c| c.opener()).map_err(gone)?;
-            let handle = new_window(cx, &bridge, endpoint, hidden, session, held, name.clone()).map_err(|e| format!("{e:#}"))?;
+            let (endpoint, hidden) = via.read(cx).map(|c| c.opener()).map_err(gone)?;
+            let handle = new_window(cx, endpoint, hidden, session, held, name.clone()).map_err(|e| format!("{e:#}"))?;
             let new_id = handle.read(cx).map(|c| c.window_id().to_owned()).map_err(gone)?;
             Ok(serde_json::json!({"window": new_id}))
         }
@@ -752,11 +747,11 @@ fn run_window_command(cx: &mut App, via: view::ClientWindow, command: &WindowCom
 /// At launch (AppModel.openLaunchWindows): open what `file` saved, per `saved::Saved::launch_plan`,
 /// and keep writing the windows to it. `space` (`--space`) shows that space in the first window.
 /// The handles in the order they opened; the focused window is the last main one.
-pub fn launch(cx: &mut App, bridge: &Rc<native::Bridge>, endpoint: daemon::Endpoint, space: Option<String>, hidden: bool, file: Option<std::path::PathBuf>) -> Result<Vec<view::ClientWindow>> {
+pub fn launch(cx: &mut App, endpoint: daemon::Endpoint, space: Option<String>, hidden: bool, file: Option<std::path::PathBuf>) -> Result<Vec<view::ClientWindow>> {
     let saved = saved::Saved::load(file.as_ref());
     windows::with(|r| r.last_closed = saved.last_closed);
     saved::start(cx, file, saved.restore);
-    let opened = open_saved(cx, bridge, endpoint, space, hidden, &saved);
+    let opened = open_saved(cx, endpoint, space, hidden, &saved);
     if opened.is_err() {
         saved::stop();
     }
@@ -771,7 +766,7 @@ enum Reach {
 }
 
 /// Open the windows `saved` says launch opens.
-pub fn open_saved(cx: &mut App, bridge: &Rc<native::Bridge>, endpoint: daemon::Endpoint, space: Option<String>, hidden: bool, saved: &saved::Saved) -> Result<Vec<view::ClientWindow>> {
+pub fn open_saved(cx: &mut App, endpoint: daemon::Endpoint, space: Option<String>, hidden: bool, saved: &saved::Saved) -> Result<Vec<view::ClientWindow>> {
     let plan = saved.launch_plan();
     eprintln!("wheel-gpui: launch opens {} window(s), restore windows at launch {}", plan.len(), if saved.restore { "on" } else { "off" });
     // A window saved on a paired wheeld opens on it again. One whose wheeld is turned off or has
@@ -828,7 +823,7 @@ pub fn open_saved(cx: &mut App, bridge: &Rc<native::Bridge>, endpoint: daemon::E
             saved::Launch::Main(w) => {
                 // `--space` names a space of this Mac's wheeld.
                 let shown = if w.server.is_none() { space.take().or(w.active) } else { w.active };
-                let handle = open_window_as(cx, bridge, endpoint, w.session, shown, hidden, Opening::Main, w.frame)?;
+                let handle = open_window_as(cx, endpoint, w.session, shown, hidden, Opening::Main, w.frame)?;
                 let _ = handle.update(cx, |client, _, cx| {
                     client.set_sidebar(w.sidebar);
                     client.set_window_name(w.name);
@@ -838,7 +833,7 @@ pub fn open_saved(cx: &mut App, bridge: &Rc<native::Bridge>, endpoint: daemon::E
                 handle
             }
             saved::Launch::Little(l) => {
-                let handle = open_window_as(cx, bridge, endpoint, None, Some(l.space), hidden, Opening::Little, l.frame)?;
+                let handle = open_window_as(cx, endpoint, None, Some(l.space), hidden, Opening::Little, l.frame)?;
                 let _ = handle.update(cx, |client, _, cx| {
                     client.set_pinned(l.pinned);
                     cx.notify();
@@ -857,10 +852,10 @@ pub fn open_saved(cx: &mut App, bridge: &Rc<native::Bridge>, endpoint: daemon::E
 /// New Window, `wheel window new` and the Dock icon (AppModel.newWindow): a main window on
 /// `session`, else the focused window's, showing `space` when one is named, with the focused
 /// window's sidebar and `name`, brought front.
-pub fn new_window(cx: &mut App, bridge: &Rc<native::Bridge>, endpoint: daemon::Endpoint, hidden: bool, session: Option<String>, space: Option<String>, name: Option<String>) -> Result<view::ClientWindow> {
+pub fn new_window(cx: &mut App, endpoint: daemon::Endpoint, hidden: bool, session: Option<String>, space: Option<String>, name: Option<String>) -> Result<view::ClientWindow> {
     // A session id is its wheeld's own: the focused window lends its session only on the same one.
     let (focused, sidebar) = windows::with(|r| (r.focused().filter(|w| w.server == endpoint.server()).and_then(|w| w.session.clone()), r.focused().map(|w| w.sidebar).unwrap_or(true)));
-    let handle = open_window(cx, bridge, endpoint, session.or(focused), space, hidden)?;
+    let handle = open_window(cx, endpoint, session.or(focused), space, hidden)?;
     let _ = handle.update(cx, |client, _, cx| {
         client.set_sidebar(sidebar);
         client.set_window_name(name);

@@ -20,7 +20,7 @@ use gpui::AsyncApp;
 use serde_json::{Value, json};
 use std::{path::PathBuf, time::Duration};
 use wheel_proto::{ClientMsg, ServerMsg};
-use wheel_gpui::{browser::CHROME, daemon::*, header::{Chip, Hit}, layout::Rect, native::{Bridge, Native}, transcript::{Kind, ToolRow}, view::{Client, ClientWindow, Drawn, Link, TITLE}};
+use wheel_gpui::{browser::CHROME, daemon::*, header::{Chip, Hit}, layout::Rect, native::Native, transcript::{Kind, ToolRow}, view::{Client, ClientWindow, Drawn, Link, TITLE}};
 
 /// A connection and the check's one subscriber of it, which the check pumps by hand into the
 /// window it opened over `send`.
@@ -112,7 +112,7 @@ async fn shot(native: &Native, directory: &std::path::Path, cx: &mut AsyncApp) -
     let s = native.status();
     let waiting: Vec<Value> = s["snapshots_waiting"].as_array().cloned().unwrap_or_default().iter()
         .map(|id| { let p = &s["panes"][id.as_str().unwrap_or("")]; json!({"pane": id, "kind": p["kind"], "url": p["url"], "loads": p["loads"], "hidden": p["hidden"]}) }).collect();
-    anyhow::bail!("WK snapshots unanswered after 20 s: {waiting:?}; bridge errors {}", s["errors"])
+    anyhow::bail!("WK snapshots unanswered after 20 s: {waiting:?}; native errors {}", s["errors"])
 }
 fn identity(status: &Value, pane: &str) -> String {
     status["panes"][pane]["view_identity"].as_str().unwrap_or_default().to_owned()
@@ -350,10 +350,9 @@ async fn pump(connection: &mut Connection, ms: u64, layouts: &mut usize, window:
     Ok(())
 }
 
-/// What every step of the check shares: the bridge, the first window's connection and views, the
+/// What every step of the check shares: the pane host, the first window's connection and views, the
 /// count of layouts it received, the fixture's terminal markers and the output folder.
 struct Run {
-    bridge: std::rc::Rc<Bridge>,
     connection: Connection,
     layouts: usize,
     window: ClientWindow,
@@ -493,7 +492,7 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
     let (run, server_updated_report, identities_before, layouts_before_restart, done, request) = older_server(run, native_panes.clone(), cx).await?;
     let (run, server_lifecycle_report, saw_down, down_reason, banner_while_down, typed_after, identities_after, banner_after, final_status) = server_lifecycle_and_restart(run, native_panes.clone(), terms.clone(), webs.clone(), done.clone(), request.clone(), identities_before.clone(), layouts_before_restart.clone(), cx).await?;
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     // From the client's state: a native pane's view frame, a terminal's body and the grid it drew.
     let per_pane = |s: &Value| -> Value {
         let mut panes: serde_json::Map<_, _> = native_panes.iter().map(|(id, kind)| (id.clone(), json!({"kind":kind,"frame":s["panes"][id.as_str()]["bridge"]["frame_top"]}))).collect();
@@ -557,7 +556,7 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
     report["message_menu"] = message_menu_report;
     report["scroll"] = scroll_report;
     // Last: it closes every window.
-    report["menu_bar"] = menu_bar_check(&bridge, &agent_name, &mut connection, &mut layouts, window, &output, cx).await?;
+    report["menu_bar"] = menu_bar_check(&agent_name, &mut connection, &mut layouts, window, &output, cx).await?;
     Ok(report)
 }
 
@@ -565,14 +564,13 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
 /// drawn by GPUI on its body with its own session, keyboard focus by a click, a dropped path and
 /// the `terminal.*` settings restyling the terminal.
 async fn layout_and_terminals(output: PathBuf, cx: &mut AsyncApp) -> Result<(Run, Value, Vec<(String, String)>, Vec<String>, Value, Value, Value, Vec<(String, Rect)>, Vec<(String, bool)>, Vec<(String, bool, bool)>, [f64; 2], Value, Value, bool, Value, PathBuf)> {
-    let bridge = Bridge::load()?;
     let endpoint = Endpoint::new(&default_url(), &default_token_file())?;
     let mut connection = Connection::shared(&endpoint);
     // The windows are saved as the app saves them (saved.rs), to a file of the check's own.
     let saved_file = output.join("saved-windows.json");
     let _ = std::fs::remove_file(&saved_file);
     cx.update(|app| wheel_gpui::saved::start(app, Some(saved_file.clone()), true));
-    let window = cx.update(|app| wheel_gpui::create_window(app, &bridge, connection.send.clone(), endpoint, None, std::env::var("WHEEL_CLIENT_SPACE").ok(), true, wheel_gpui::Opening::Main, None))?;
+    let window = cx.update(|app| wheel_gpui::create_window(app, connection.send.clone(), endpoint, None, std::env::var("WHEEL_CLIENT_SPACE").ok(), true, wheel_gpui::Opening::Main, None))?;
     let native = window.update(cx, |c, _, _| c.native())?;
     let markers: Value = serde_json::from_str(&std::env::var("WHEEL_CLIENT_MARKERS")?)?;
     let mut layouts = 0usize;
@@ -693,14 +691,14 @@ async fn layout_and_terminals(output: PathBuf, cx: &mut AsyncApp) -> Result<(Run
         "other_viewport": viewport(&after_drop, other_term), "look_before": look_before, "look_restyled": look_of(&restyled, target),
         "look_after": look_after, "background": {"dark": dark, "standard": hex(default_bg), "gruvbox": hex(restyled_bg)},
         "grids": terms.iter().map(|t| (t.to_string(), last_grid(&restyled, t))).collect::<serde_json::Map<_, _>>()});
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, first, native_panes, terminals, loaded, before, before_state, rects, aligned, own, click, focused, typed, leaked, terminal_report, saved_file))
+    Ok((Run { connection, layouts, window, native, markers, output }, first, native_panes, terminals, loaded, before, before_state, rects, aligned, own, click, focused, typed, leaked, terminal_report, saved_file))
 }
 
 /// Command-] and command-[ move the keyboard; a divider drag and a window resize hold the
 /// terminals' sizes until they end; another client's ratio change is followed.
 async fn focus_and_resizes(run: Run, terms: Vec<&String>, target: &String, cx: &mut AsyncApp) -> Result<(Run, String, Rect, [f64; 2], [f64; 2], Vec<Value>, Value, Vec<Value>, Value, Value, Option<f64>, std::process::ExitStatus, Value, Value, String)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let snapshot = |cx: &mut AsyncApp| window.update(cx, |c, _, _| {
         let (leaves, dividers) = c.scene();
         json!({"leaves":leaves.iter().map(|p| json!({"id":p.leaf.id,"kind":p.leaf.kind,"label":p.leaf.label,"rect":[p.rect.x,p.rect.y,p.rect.w,p.rect.h],
@@ -724,7 +722,7 @@ async fn focus_and_resizes(run: Run, terms: Vec<&String>, target: &String, cx: &
         _ => after["root_focused"] == true,
     };
     ensure!(client_focus.as_deref() == Some(next.0.as_str()) && next_has_it && !term_focused(&after_state, target),
-        "command-] moved focus to {client_focus:?}, wanted {next:?}: bridge {after}, terminal {}", after_state["panes"][target.as_str()]["terminal"]);
+        "command-] moved focus to {client_focus:?}, wanted {next:?}: native {after}, terminal {}", after_state["panes"][target.as_str()]["terminal"]);
     native.call(json!({"op":"post_key","text":"[","code":33,"command":true}));
     tick(cx, 300).await;
     draw(window, None, cx)?;
@@ -815,13 +813,13 @@ async fn focus_and_resizes(run: Run, terms: Vec<&String>, target: &String, cx: &
     let external_status = client_state(window, cx)?;
     draw(window, Some(output.join("client-external.png")), cx)?;
     shot(&native, &output.join("external"), cx).await?;
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, split, parent, start, moved, drag_steps, drag_settled, window_resize, after_drag, after_status, saved, status, external, external_status, cli))
+    Ok((Run { connection, layouts, window, native, markers, output }, split, parent, start, moved, drag_steps, drag_settled, window_resize, after_drag, after_status, saved, status, external, external_status, cli))
 }
 
 /// The agent pane: a typed message reaches wheeld and the fake agent's turns come back as rows.
 async fn agent_turns(run: Run, rects: Vec<(String, Rect)>, cx: &mut AsyncApp) -> Result<(Run, String, String, Rect, String, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     // The agent pane: a message typed into its composer reaches wheeld, and the fake agent's
     // turns come back as rows: tool calls with their statuses, a thought, an edit's path.
     let agent_pane = std::env::var("WHEEL_CLIENT_AGENT_PANE")?;
@@ -880,7 +878,7 @@ async fn agent_turns(run: Run, rects: Vec<(String, Rect)>, cx: &mut AsyncApp) ->
     let state_after = rows(cx)?.0;
     let agent_report = json!({"pane": agent_pane, "agent": agent_name, "sent_seen_by_wheeld": sent_seen_by_wheeld, "tool_rows": tool_rows, "failed_rows": failed_rows,
         "thought_rows": thought_rows, "diff_paths": diff_paths, "state_after": state_after, "rows_total": rows(cx)?.1.len()});
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, agent_pane, agent_name, agent_rect, cli_path, agent_report))
+    Ok((Run { connection, layouts, window, native, markers, output }, agent_pane, agent_name, agent_rect, cli_path, agent_report))
 }
 
 /// Mirror panes (wheel-eg4e.19.1): `wheel pane mirror` puts a mirror of a terminal and of an agent
@@ -1158,7 +1156,7 @@ async fn markdown_reply(mut run: Run, agent_pane: String, agent_name: String, cl
     // Zoomed, so the reply's first line shows above the composer's two rows.
     set_zoom(&mut run, &agent_pane, true, cx).await?;
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let rows = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.transcripts.get(&agent_name).map(|t| (t.state.clone(), t.rows.clone())).unwrap_or_default());
     // Markdown: a message sent through the CLI comes back echoed as the reply, so its fenced
     // block is drawn as a code block with its language label and syntax colours; the first line
@@ -1230,7 +1228,7 @@ async fn markdown_reply(mut run: Run, agent_pane: String, agent_name: String, cl
     ensure!(clipboard.as_deref() == Some(expected_line.as_str()), "clipboard after Command-C: {clipboard:?}");
     let markdown_report = json!({"code_blocks": code_blocks.len(), "highlighted": code_blocks[0].highlighted, "language": code_blocks[0].language.clone(), "selected_text": selected, "clipboard": clipboard,
         "reply_row": md_row, "wraps": wraps, "pane_right": pane_right, "blocks": drawn.iter().filter(|d| d.row == md_row).map(|d| json!({"kind": d.kind, "text": d.text.clone()})).collect::<Vec<Value>>()});
-    let mut run = Run { bridge, connection, layouts, window, native, markers, output };
+    let mut run = Run { connection, layouts, window, native, markers, output };
     set_zoom(&mut run, &agent_pane, false, cx).await?;
     Ok((run, markdown_report))
 }
@@ -1243,7 +1241,7 @@ async fn inline_image(run: Run, agent_pane: String, agent_name: String, cli_path
     let mut run = run;
     set_zoom(&mut run, &agent_pane, true, cx).await?;
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let png = output.join("inline-image.png");
     image::RgbaImage::from_fn(160, 90, |x, y| image::Rgba([(x * 255 / 160) as u8, (y * 255 / 90) as u8, 160, 255])).save(&png)?;
     let missing = output.join("no-such-image.png");
@@ -1310,7 +1308,7 @@ async fn inline_image(run: Run, agent_pane: String, agent_name: String, cli_path
     ensure!(size(&again, &source) == Some((json!(true), json!(120), json!(60))), "the rewritten PNG should load again at 120x60: {again}");
     ensure!(size(&again, &gone_src) == Some((json!(true), json!(40), json!(30))), "the image written after its reply should load at 40x30: {again}");
     let report = json!({"row": row, "images": listed, "texts": texts, "after_rewrite": again});
-    let mut run = Run { bridge, connection, layouts, window, native, markers, output };
+    let mut run = Run { connection, layouts, window, native, markers, output };
     set_zoom(&mut run, &agent_pane, false, cx).await?;
     Ok((run, report))
 }
@@ -1640,7 +1638,7 @@ async fn chat_links(run: Run, agent_pane: String, agent_name: String, cli_path: 
 /// closes once the card scrolls away.
 async fn transcript_cards(run: Run, agent_pane: String, agent_name: String, cli_path: String, term: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let card = |args: &[&str]| -> Result<()> {
         let mut all = vec!["--url".to_owned(), default_url(), "--token-file".to_owned(), default_token_file().to_string_lossy().into_owned(), "agent".to_owned(), "card".to_owned(), "--agent".to_owned(), agent_pane.clone()];
         all.extend(args.iter().map(|a| a.to_string()));
@@ -1753,14 +1751,14 @@ async fn transcript_cards(run: Run, agent_pane: String, agent_name: String, cli_
     window.update(cx, |c, _, _| c.follow_end(&agent_name))?;
     let report = json!({"rows": rows.iter().map(|(i, c)| json!({"row": i, "card": c})).collect::<Vec<_>>(), "artifact_row": artifact_row, "view": view, "bridge": bridge_entry, "pane_frame": pane_frame, "zoomed_view": zoomed_view, "composite": composite, "missing_refused": refusal, "closed_when_scrolled_away": closed});
     std::fs::write(output.join("cards-report.json"), serde_json::to_string_pretty(&report)?)?;
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, report))
+    Ok((Run { connection, layouts, window, native, markers, output }, report))
 }
 
 /// The footer under the composer: the context meter, the config controls and their menus,
 /// tooltips, and whole items in a narrow pane.
 async fn footer(run: Run, agent_pane: String, agent_name: String, cli_path: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     // The composer row carries the config controls, the mode chip then the model, and the context
     // ring (design §8.1): the ring reads three turns answered, 10,000 tokens each of a 200,000
     // window. The status line under it shows status only: the directory and the agent's home. A click on the ring
@@ -1958,13 +1956,13 @@ async fn footer(run: Run, agent_pane: String, agent_name: String, cli_path: Stri
     let footer_report = json!({"items": footer_before, "raw_text": raw_text, "controls": controls, "model_before": before_set, "model_after": model_after,
         "menu_rows": {"opened": row_opened.1, "after_up": row_up}, "model_keyed": model_keyed, "tooltips": tips,
         "wide": {"items": footer_wide.0, "more": footer_wide.1}, "narrow": {"items": footer_narrow.0, "more": footer_narrow.1, "shot": narrow_crop}});
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, footer_report))
+    Ok((Run { connection, layouts, window, native, markers, output }, footer_report))
 }
 
 /// The pane's status dot and the space chip's marks follow `status_changed`.
 async fn statuses(run: Run, agent_pane: String, agent_name: String, agent_rect: Rect, cli_path: String, cx: &mut AsyncApp) -> Result<(Run, bool, bool, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let rows = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.transcripts.get(&agent_name).map(|t| (t.state.clone(), t.rows.clone())).unwrap_or_default());
     // Statuses: the pane's dot and the space chip's marks follow `status_changed`. A slow turn
     // shows `working`; a permission request shows `needs_you` with the agent's reason until the
@@ -2043,14 +2041,14 @@ async fn statuses(run: Run, agent_pane: String, agent_name: String, agent_rect: 
     let status_report = json!({"at_rest": status_name(&at_rest), "saw_working": saw_working, "marks_while_working": marks_while_working,
         "needs_you": wheel_gpui::status::label(&needs_you), "marks_needing": marks_needing, "after_answer": status_name(&after_answer),
         "dots_setting": window.update(cx, |c, _, _| c.status_dots.iter().copied().collect::<Vec<_>>())?});
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, buttons_inside_short_pane, resolved_from_cli, status_report))
+    Ok((Run { connection, layouts, window, native, markers, output }, buttons_inside_short_pane, resolved_from_cli, status_report))
 }
 
 /// An agent pane shown as its `agent/view` page (wheel-4r73.6), which GPUI runs and draws: while its agent waits
 /// on a request the client draws the agent pane's card above the page and the page under it; Allow on that card
 /// answers the request in wheeld, and the page takes the whole body back.
 async fn agent_view_card(run: Run, agent_pane: String, agent_name: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let replies = |cx: &mut AsyncApp| -> Result<String> { Ok(window.update(cx, |c, _, _| c.transcripts.get(&agent_name).map(|t| t.rows.iter().filter_map(|r| match &r.kind { Kind::Reply(x) => Some(x.clone()), _ => None }).collect::<Vec<_>>().join("\n")).unwrap_or_default())?) };
     let pane_rect = |cx: &mut AsyncApp| -> Result<Rect> {
         window.update(cx, |c, _, _| c.scene().0.into_iter().find(|p| p.leaf.id == agent_pane).map(|p| p.rect))?.ok_or_else(|| anyhow::anyhow!("pane {agent_pane} is not in the grid"))
@@ -2134,13 +2132,13 @@ async fn agent_view_card(run: Run, agent_pane: String, agent_name: String, cx: &
     }
     ensure!(plugin_preview(window, &agent_pane, cx)?.is_null(), "the agent view's script kept running after the native view came back: {}", plugin_preview(window, &agent_pane, cx)?);
     let report = json!({"idle_page": idle, "waiting_page": waiting, "card": [drawn.0, drawn.1, drawn.2, drawn.3], "answered_page": after, "allow": allow_id, "request": perm["id"]});
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, report))
+    Ok((Run { connection, layouts, window, native, markers, output }, report))
 }
 
 /// Permission and question cards: Return allows, a click on each first answer answers.
 async fn perm_cards(run: Run, agent_pane: String, agent_name: String, cli_path: String, cx: &mut AsyncApp) -> Result<(Run, Vec<wheel_gpui::layout::SplitStep>, Value, bool, String, Value, usize, Vec<String>, String)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let rows = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.transcripts.get(&agent_name).map(|t| (t.state.clone(), t.rows.clone())).unwrap_or_default());
     let press = |native: &Native, b: (f32, f32, f32, f32)| {
         let p = [f64::from(b.0 + b.2 / 2.), f64::from(b.1 + b.3 / 2.)];
@@ -2255,13 +2253,13 @@ async fn perm_cards(run: Run, agent_pane: String, agent_name: String, cli_path: 
     }
     ensure!(question_answer == r#"allow answers={"Which color?":"Red","Which size?":"Small"}"#, "clicks on each question's first answer gave {question_answer:?}: cards clicked {clicked:?}, card now {}, presses {:?}, replies {:?}",
         card_now(cx)?, window.update(cx, |c, _, _| c.presses.clone())?, replies_since(&rows(cx)?.1, rows_before_question));
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, splits_above, perm_card, card_shown, answered_by_key, question_card, question_options, clicked, question_answer))
+    Ok((Run { connection, layouts, window, native, markers, output }, splits_above, perm_card, card_shown, answered_by_key, question_card, question_options, clicked, question_answer))
 }
 
 /// The composer's command list, the queue and its actions, Control-Return and Esc.
 async fn composer_and_queue(run: Run, agent_pane: String, agent_name: String, cli_path: String, cx: &mut AsyncApp) -> Result<(Run, Vec<String>, String, Value, String, String, [String; 6], bool, bool, bool, bool, bool, bool)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let rows = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.transcripts.get(&agent_name).map(|t| (t.state.clone(), t.rows.clone())).unwrap_or_default());
     let press = |native: &Native, b: (f32, f32, f32, f32)| {
         let p = [f64::from(b.0 + b.2 / 2.), f64::from(b.1 + b.3 / 2.)];
@@ -2544,7 +2542,7 @@ async fn composer_and_queue(run: Run, agent_pane: String, agent_name: String, cl
         println!("stop by {how}: stopped, draft kept {kept:?}");
         erase(&native, typed.len(), cx).await;
     }
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, commands_listed, by_arrows, co_listed, by_tab, by_click, queue_ids, took_back, cleared_queue, queued_then_sent, saw_sending, control_return_ran, esc_stopped))
+    Ok((Run { connection, layouts, window, native, markers, output }, commands_listed, by_arrows, co_listed, by_tab, by_click, queue_ids, took_back, cleared_queue, queued_then_sent, saw_sending, control_return_ran, esc_stopped))
 }
 
 /// Where the speech models are for the dictation and voice steps (`WHEEL_CHECK_SPEECH_MODELS`, laid
@@ -2583,7 +2581,7 @@ impl Drop for SpeechCleanup {
 async fn speech_settings(run: Run, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     use wheel_gpui::speech::{self, Cmd};
     use wheel_gpui::speech_models::{self, PARAKEET, PARAKEET_V2, SILERO_VAD};
-    let Run { bridge, connection, layouts, window, native, markers, output } = run;
+    let Run { connection, layouts, window, native, markers, output } = run;
     let dir = std::env::temp_dir().join(format!("wheel-gpui-speech-settings-{}", std::process::id()));
     let root = dir.join("models");
     std::fs::create_dir_all(&root)?;
@@ -2654,7 +2652,7 @@ async fn speech_settings(run: Run, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     // Settings opens on the tab it closed on; leave it on General, where this step found it.
     window.update(cx, |c, _, _| { c.settings_tab(wheel_gpui::settings::Tab::General); c.close_settings(); })?;
     let report = json!({"listed": models.len(), "chose": chose["chosen"], "offered": offered["offered"], "downloaded": vad["models"][2]["on_disk"], "removed": !SILERO_VAD.dir(&root).exists()});
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, report))
+    Ok((Run { connection, layouts, window, native, markers, output }, report))
 }
 
 /// Dictation (wheel-e1xk.2): with no model on the Mac the microphone shows what the download
@@ -2663,7 +2661,7 @@ async fn speech_settings(run: Run, cx: &mut AsyncApp) -> Result<(Run, Value)> {
 /// stands in for the microphone through `WHEEL_DICTATION_FILE`; the presses are real mouse events.
 async fn dictation(run: Run, agent_name: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let state = |cx: &mut AsyncApp| -> Result<Value> { Ok(window.update(cx, |c, _, _| c.state_json()["dictation"].clone())?) };
     let drawn = |name: &str, cx: &mut AsyncApp| -> Result<bool> { Ok(window.update(cx, |c, _, _| c.control_bounds(&agent_name, name))?.is_some()) };
     let dir = std::env::temp_dir().join(format!("wheel-gpui-dictation-{}", std::process::id()));
@@ -2703,7 +2701,7 @@ async fn dictation(run: Run, agent_name: String, cx: &mut AsyncApp) -> Result<(R
     ensure!(state(cx)?["phase"] == "idle" && !drawn("dictation download", cx)?, "Cancel left the prompt: {}", state(cx)?);
     let Some(models) = check_models() else {
         let report = json!({"asked": asked["phase"], "prompt": prompt, "transcribed": "not run: WHEEL_CHECK_SPEECH_MODELS names no folder holding the models"});
-        return Ok((Run { bridge, connection, layouts, window, native, markers, output }, report));
+        return Ok((Run { connection, layouts, window, native, markers, output }, report));
     };
 
     // The model on the Mac: record, stop, and the words land in the draft.
@@ -2748,7 +2746,7 @@ async fn dictation(run: Run, agent_name: String, cx: &mut AsyncApp) -> Result<(R
     draw(window, Some(output.join("dictation-done.png")), cx)?;
     window.update(cx, |c, _, _| c.set_draft(&agent_name, String::new()))?;
     let report = json!({"asked": asked["phase"], "prompt": prompt, "listening_note": listening, "draft": draft, "transcribed_ms": started.elapsed().as_millis() as u64});
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, report))
+    Ok((Run { connection, layouts, window, native, markers, output }, report))
 }
 
 /// The round button at the composer's end (wheel-eg4e.19.31) and voice mode behind it
@@ -2758,7 +2756,7 @@ async fn dictation(run: Run, agent_name: String, cx: &mut AsyncApp) -> Result<(R
 /// shrinks to the pill and back, and X closes it and gives the lease back.
 async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let state = |cx: &mut AsyncApp| -> Result<Value> { Ok(window.update(cx, |c, _, _| c.state_json()["voice"].clone())?) };
     let drawn = |name: &str, cx: &mut AsyncApp| -> Result<bool> { Ok(window.update(cx, |c, _, _| c.control_bounds(&agent_name, name))?.is_some()) };
     let bounds = |name: &str, cx: &mut AsyncApp| -> Result<Option<(f32, f32, f32, f32)>> { Ok(window.update(cx, |c, _, _| c.control_bounds(&agent_name, name))?.map(|b| (b.0, b.1, b.2, b.3))) };
@@ -2809,9 +2807,9 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
     draw(window, None, cx)?;
 
     // The layer covers the pane: zoomed, as the full view of a short grid pane is.
-    let mut run = Run { bridge, connection, layouts, window, native, markers, output };
+    let mut run = Run { connection, layouts, window, native, markers, output };
     zoom_pane(&mut run, &agent_pane, true, cx).await?;
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     draw(window, None, cx)?;
 
     // No models: voice names what it would download and waits.
@@ -2839,7 +2837,7 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
     ensure!(state(cx)?["phase"] == "off" && !drawn("voice-layer", cx)?, "X left the asking layer open: {}", state(cx)?);
     let Some(models) = check_models() else {
         let report = json!({"asked": asking["phase"], "turn": "not run: WHEEL_CHECK_SPEECH_MODELS names no folder holding the models"});
-        let mut run = Run { bridge, connection, layouts, window, native, markers, output };
+        let mut run = Run { connection, layouts, window, native, markers, output };
         zoom_pane(&mut run, &agent_pane, false, cx).await?;
         return Ok((run, report));
     };
@@ -2913,7 +2911,7 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
     let closed = state(cx)?;
     ensure!(closed["phase"] == "off" && closed["session"].is_null() && !drawn("voice-layer", cx)? && drawn("voice", cx)?, "X left voice mode open: {closed}");
     let report = json!({"asked": asking["phase"], "phases": seen, "sent": spoken, "caption": v["caption"], "lease_holder": holder, "seconds": seconds});
-    let mut run = Run { bridge, connection, layouts, window, native, markers, output };
+    let mut run = Run { connection, layouts, window, native, markers, output };
     zoom_pane(&mut run, &agent_pane, false, cx).await?;
     Ok((run, report))
 }
@@ -2921,7 +2919,7 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
 /// Attachments: a dropped file and a pasted image become chips and go out as paths.
 async fn attachments(run: Run, agent_pane: String, agent_name: String, cli_path: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let rows = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.transcripts.get(&agent_name).map(|t| (t.state.clone(), t.rows.clone())).unwrap_or_default());
     let press = |native: &Native, b: (f32, f32, f32, f32)| {
         let p = [f64::from(b.0 + b.2 / 2.), f64::from(b.1 + b.3 / 2.)];
@@ -3049,13 +3047,13 @@ async fn attachments(run: Run, agent_pane: String, agent_name: String, cli_path:
     drop(cleanup);
     let attachments_report = json!({"menu_paste": menu_paste, "dropped": dropped[0]["name"], "dropped_detail": dropped[0]["detail"], "pasted_image": image_name, "removed_copy": removed_copy,
         "message": expected_message, "attachment_path_in_message": attachment_path_in_message, "folder_alone_sent": alone_sent});
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, attachments_report))
+    Ok((Run { connection, layouts, window, native, markers, output }, attachments_report))
 }
 
 /// The Conversations popover, the Recent shortcut, and a Codex pane streaming a reply.
 async fn conversations(run: Run, agent_pane: String, agent_name: String, cli_path: String, cx: &mut AsyncApp) -> Result<(Run, &'static str, usize, String, String, bool, Value, usize, bool, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let rows = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.transcripts.get(&agent_name).map(|t| (t.state.clone(), t.rows.clone())).unwrap_or_default());
     let press = |native: &Native, b: (f32, f32, f32, f32)| {
         let p = [f64::from(b.0 + b.2 / 2.), f64::from(b.1 + b.3 / 2.)];
@@ -3250,13 +3248,13 @@ async fn conversations(run: Run, agent_pane: String, agent_name: String, cli_pat
             break;
         }
     }
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, conversations_from, listed, old_id, new_id, new_id_differs, recent_report, resumed_rows, codex_pane_streams, earlier_report))
+    Ok((Run { connection, layouts, window, native, markers, output }, conversations_from, listed, old_id, new_id, new_id_differs, recent_report, resumed_rows, codex_pane_streams, earlier_report))
 }
 
 /// Fork from a reply, and the reply's copy and play buttons.
 async fn fork_and_reply_buttons(run: Run, agent_pane: String, agent_name: String, cli_path: String, cx: &mut AsyncApp) -> Result<(Run, usize, String, usize, Value, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let press = |native: &Native, b: (f32, f32, f32, f32)| {
         let p = [f64::from(b.0 + b.2 / 2.), f64::from(b.1 + b.3 / 2.)];
         native.call(json!({"op":"post_mouse","kind":"down","point":p}));
@@ -3376,14 +3374,14 @@ async fn fork_and_reply_buttons(run: Run, agent_pane: String, agent_name: String
     let fork_rows = fork_rows.len();
     click_pane(&native, &agent_pane, cx)?;
     tick(cx, 300).await;
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, fork_row, fork_text, fork_rows, reply_buttons, fork_report))
+    Ok((Run { connection, layouts, window, native, markers, output }, fork_row, fork_text, fork_rows, reply_buttons, fork_report))
 }
 
 /// The message menu, a 1000-message conversation scrolling within a frame, and the way
 /// back to the terminal.
 async fn message_menu_and_scroll(run: Run, agent_pane: String, agent_name: String, cli_path: String, old_id: String, splits_above: Vec<wheel_gpui::layout::SplitStep>, click: [f64; 2], fork_row: usize, fork_text: String, cx: &mut AsyncApp) -> Result<(Run, Value, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let rows = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.transcripts.get(&agent_name).map(|t| (t.state.clone(), t.rows.clone())).unwrap_or_default());
     let press = |native: &Native, b: (f32, f32, f32, f32)| {
         let p = [f64::from(b.0 + b.2 / 2.), f64::from(b.1 + b.3 / 2.)];
@@ -3672,14 +3670,14 @@ async fn message_menu_and_scroll(run: Run, agent_pane: String, agent_name: Strin
     native.call(json!({"op":"post_mouse","kind":"down","point":click}));
     native.call(json!({"op":"post_mouse","kind":"up","point":click}));
     tick(cx, 300).await;
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, message_menu_report, scroll_report))
+    Ok((Run { connection, layouts, window, native, markers, output }, message_menu_report, scroll_report))
 }
 
 /// The spaces sidebar: rows, the context menu, rename, reorder, a pane moved by its header,
 /// the hover preview, close and the toggle.
 async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, String, String, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     // The spaces sidebar (wheel-ynjo.5). Four more spaces join the first session, so the sidebar
     // lists five rows; then each thing the Swift sidebar does is driven here with real events or
     // the client's own entry points, and the layout wheeld broadcasts shows the result.
@@ -3889,14 +3887,14 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
     native.call(json!({"op":"post_mouse","kind":"down","point":click}));
     native.call(json!({"op":"post_mouse","kind":"up","point":click}));
     tick(cx, 300).await;
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, first_session_id, fixture_space, sidebar_report))
+    Ok((Run { connection, layouts, window, native, markers, output }, first_session_id, fixture_space, sidebar_report))
 }
 
 /// The title row and the bottom row: commands, the mode menu, the session menu, tabs, the
 /// strip and the Usage window.
 async fn title_and_bottom_rows(run: Run, first_session_id: String, fixture_space: String, native_panes: Vec<(String, String)>, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     // The title row and the bottom row (wheel-ynjo.6; ADR-0037, ADR-0034). The fixture's machine
     // file has `build` (a state command: icon, tint and badge every second) and `vpn` entries and
     // hides the pin; the project's file puts `vpn` on the right with its own command and adds
@@ -4041,7 +4039,7 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, fixture_space
     ensure!(!window.update(cx, |c, _, _| c.usage_open)?, "Esc did not close the Usage window");
     let title_report = json!({"order": order, "build": build, "vpn": vpn, "pressed": pressed, "modes": modes_seen, "mode_menu": mode_ids, "session_menu": menu_ids, "tabs": tab_ids, "tab_width": tabs["tabs"]["tab_width"],
         "badge": tabs["connection_badge"], "strip": summary, "meters_after_full": meters, "full_row": full_row});
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, title_report))
+    Ok((Run { connection, layouts, window, native, markers, output }, title_report))
 }
 
 /// The Agents mode's surface (wheel-0but.3), driven with real pointer events: every agent of the
@@ -4053,7 +4051,7 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, fixture_space
 /// "+ Agent" button and the zoom readout never move.
 async fn agents_surface(run: Run, agent_pane: String, agent_name: String, cli_path: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let frames_file = output.join("agent-card-frames.json");
     let prefs_file = output.join("agent-card-prefs.json");
     for f in [&frames_file, &prefs_file] {
@@ -4287,14 +4285,14 @@ async fn agents_surface(run: Run, agent_pane: String, agent_name: String, cli_pa
         "pan": [pan_before, pan_after], "dot_colours": colours, "allow": allow_id, "closed_still_listed": listed.contains(&agent_name), "started": new_pane, "control": control, "readout": readout, "controls_drawn": controls_seen.iter().map(|(state, c)| json!({"state": state, "control": c.0.map(|b| [b.0, b.1, b.2, b.3]), "readout": c.1.map(|b| [b.0, b.1, b.2, b.3])})).collect::<Vec<_>>(), "log": log});
     // Written now, so the step's proof survives a later step's failure.
     std::fs::write(output.join("agents-report.json"), serde_json::to_vec_pretty(&report)?)?;
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, report))
+    Ok((Run { connection, layouts, window, native, markers, output }, report))
 }
 
 /// A second window with its own connection, restored windows, and a space dragged between
 /// windows and onto the desktop.
 async fn second_window_and_space_drags(run: Run, saved_file: PathBuf, native_panes: Vec<(String, String)>, webs: Vec<&String>, cx: &mut AsyncApp) -> Result<(Run, Value, Option<String>, Option<String>, Vec<(String, Option<String>, Option<String>, Option<String>)>, bool, Value, ClientWindow, String, std::rc::Rc<Native>, String, String, Vec<f32>, Vec<f32>, String, PathBuf, [f64; 2], Value, Value, (Vec<String>, Vec<String>), (f32, f32), String, Option<String>, Vec<f32>, Value, (f32, f32), (f32, f32), Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let row_frame = |state: &Value, id: &str| -> Option<[f64; 4]> {
         state["rows"].as_array()?.iter().find(|r| r["id"] == id).map(|r| [r["frame"][0].as_f64().unwrap(), r["frame"][1].as_f64().unwrap(), r["frame"][2].as_f64().unwrap(), r["frame"][3].as_f64().unwrap()])
     };
@@ -4432,7 +4430,7 @@ async fn second_window_and_space_drags(run: Run, saved_file: PathBuf, native_pan
     ensure!(window2_sees["insertion"] == 0 && window2_sees["chip"].is_array() && window1_chip.is_null(), "window 2 does not draw the bar and the chip: it sees {window2_sees}, window 1's chip {window1_chip}");
     // The chip is a window of its own beside the pointer (DragChipWindow), kept on the pointer's
     // screen, and the window under the pointer draws none of its own; its frame is measured
-    // through the bridge, since a hidden check orders no window front.
+    // through the pane host, since a hidden check orders no window front.
     let floats = |cx: &mut AsyncApp| cx.update(|_| wheel_gpui::view::float::state());
     let rect4 = |v: &Value| -> Vec<f32> { v.as_array().map(|a| a.iter().map(|n| n.as_f64().unwrap_or(0.) as f32).collect()).unwrap_or_default() };
     let near = |a: &[f32], b: &[f32]| a.len() == 4 && b.len() == 4 && a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1.);
@@ -4542,18 +4540,18 @@ async fn second_window_and_space_drags(run: Run, saved_file: PathBuf, native_pan
         }
     }
     ensure!(cx.update(|_| wheel_gpui::window_handle(&little_id)).is_none(), "the little window {little_id} did not close");
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, restore, first_session, first_space, both, distinct, hidden_native, second, second_session, native2, id1, id2, f1, f2, dragged, drag_dir, from2, over_window, window2_sees, after_window, desk, little_id, little_owner, little_frame, over_desk_floats, aim, chip_expect, chip_over_window))
+    Ok((Run { connection, layouts, window, native, markers, output }, restore, first_session, first_space, both, distinct, hidden_native, second, second_session, native2, id1, id2, f1, f2, dragged, drag_dir, from2, over_window, window2_sees, after_window, desk, little_id, little_owner, little_frame, over_desk_floats, aim, chip_expect, chip_over_window))
 }
 
 /// A space dragged onto the menu bar popover's session card and between title-row tabs.
 async fn space_drag_to_popover_and_tabs(run: Run, dragged: String, f1: Vec<f32>, f2: Vec<f32>, first_session: Option<String>, from2: [f64; 2], id2: String, native2: std::rc::Rc<Native>, second: ClientWindow, second_session: String, cx: &mut AsyncApp) -> Result<(Run, wheel_gpui::sidebar::DropCard, Value, Vec<String>, Value, Value, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let spaces_of = |c: &Client, session: &str| -> Vec<String> { c.layout_lists().0.into_iter().find(|s| s.id == session).map(|s| s.spaces).unwrap_or_default() };
     let drag_lines = |h: ClientWindow, cx: &mut AsyncApp| -> Result<Vec<String>> { Ok(h.update(cx, |c, _, _| c.toast_log.iter().filter(|l| l.contains("space drag") || l.contains("little window") || l.contains("layout")).rev().take(12).cloned().collect())?) };
     // From window 2 onto the first session's card in the menu bar popover, which is in front of
     // window 1: the space goes first in that session.
-    let menu = app_menu_bar(&bridge, cx)?;
+    let menu = app_menu_bar(cx)?;
     cx.update(|cx| menu.update(cx, |m, _| m.press_item()));
     let mut popover = None;
     for _ in 0..50 {
@@ -4677,13 +4675,13 @@ async fn space_drag_to_popover_and_tabs(run: Run, dragged: String, f1: Vec<f32>,
         })?;
         draw(h, None, cx)?;
     }
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, card, card_hint, onto_tabs_after, over_card, over_tabs, window2_tabs))
+    Ok((Run { connection, layouts, window, native, markers, output }, card, card_hint, onto_tabs_after, over_card, over_tabs, window2_tabs))
 }
 
 /// A pane dragged by its header out of its window, and the second window closing.
 async fn pane_drag_out_of_window(run: Run, f1: Vec<f32>, f2: Vec<f32>, id1: String, id2: String, second: ClientWindow, native2: std::rc::Rc<Native>, second_session: String, first_space: Option<String>, dragged: String, drag_dir: PathBuf, native_panes: Vec<(String, String)>, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let row_frame = |state: &Value, id: &str| -> Option<[f64; 4]> {
         state["rows"].as_array()?.iter().find(|r| r["id"] == id).map(|r| [r["frame"][0].as_f64().unwrap(), r["frame"][1].as_f64().unwrap(), r["frame"][2].as_f64().unwrap(), r["frame"][3].as_f64().unwrap()])
     };
@@ -4944,7 +4942,7 @@ async fn pane_drag_out_of_window(run: Run, f1: Vec<f32>, f2: Vec<f32>, id1: Stri
     pump(&mut connection, 300, &mut layouts, window, cx).await?;
     // The last case closes the second window mid-drag; its connection ends: wheeld forgets its
     // view, the first stays.
-    pane_away["more"] = pane_drag_cases(&first_side, &second_side, &bridge, &mut connection, &mut layouts, cx).await?;
+    pane_away["more"] = pane_drag_cases(&first_side, &second_side, &mut connection, &mut layouts, cx).await?;
     let mut gone = false;
     for _ in 0..60 {
         if reported_views()?.iter().all(|w| w.0 != id2) {
@@ -4956,13 +4954,13 @@ async fn pane_drag_out_of_window(run: Run, f1: Vec<f32>, f2: Vec<f32>, id1: Stri
     ensure!(gone, "wheeld still lists the closed window {id2}: {:?}", reported_views()?);
     ensure!(reported_views()?.iter().any(|w| w.0 == id1), "closing the second window dropped the first's view");
     ensure!(native.status()["panes"].as_object().is_some_and(|p| native_panes.iter().all(|(id, _)| p.contains_key(id))), "the first window lost its views");
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, pane_away))
+    Ok((Run { connection, layouts, window, native, markers, output }, pane_away))
 }
 
 /// `wheel window` and the window menus: rename, new, move, close and Rename Session….
 async fn window_commands(run: Run, first_session: Option<String>, id1: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     // `wheel window` and the window menus (wheel-ynjo.7.2; AppModel+Windows.swift): this app
     // offers to run window commands; wheeld forwards each to the newest window that offered, which
     // answers from the app's list of windows and acts on the others through their handles.
@@ -5130,13 +5128,13 @@ async fn window_commands(run: Run, first_session: Option<String>, id1: String, c
     connection.send.send(wheel_gpui::daemon::frame(&ClientMsg::SessionRename { req: None, session: back, name: old_session_name.clone() }))?;
     pump(&mut connection, 300, &mut layouts, window, cx).await?;
     let windows_report = json!({"ls": listed, "new": new_id, "moved": moved, "closed_last": closed_last, "session_renamed_from": old_session_name});
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, windows_report))
+    Ok((Run { connection, layouts, window, native, markers, output }, windows_report))
 }
 
 /// Little windows: open, the short agent pane, back, the red light and Bring Back.
 async fn little_windows(run: Run, id1: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let window_ls = |out: &str| -> Result<Value> { serde_json::from_str(out).map_err(|e| anyhow::anyhow!("wheel window ls --json printed {out:?}: {e}")) };
     // Little windows (wheel-ynjo.7.5.1; LittleWindow.swift, AppModel+Windows.swift): the space
     // menu's Open in Little Window opens the shown space in a window of its own, owned by this one,
@@ -5258,13 +5256,13 @@ async fn little_windows(run: Run, id1: String, cx: &mut AsyncApp) -> Result<(Run
     ensure!(wait_closed(&brought_id, &mut connection, &mut layouts, cx).await?, "Bring Back left the little window open");
     let little_report = json!({"short_agent_pane": little_short, "space": little_space, "owner": id1, "panes": home_panes, "ls": little_ls["little"], "closed_by": ["back", "red light", "bring back"],
         "pictures": ["client-little-placeholder.png", "client-little-window.png", "client-little-back.png"]});
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, little_report))
+    Ok((Run { connection, layouts, window, native, markers, output }, little_report))
 }
 
 /// Web panes: artifacts under the `wheel-page` scheme, reloads, and the palette's artifacts.
 async fn web_panes(run: Run, webs: Vec<&String>, cli_path: String, before: Value, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     // Web panes: an artifact's page opens under the client's own `wheel-page` scheme, fetched from
     // wheeld with the token in a header (never in the page's address), in a store of its own; the
     // page's script reached wheeld through `.wheel/client.js`; a file written into the folder
@@ -5366,14 +5364,14 @@ async fn web_panes(run: Run, webs: Vec<&String>, cli_path: String, before: Value
     let web_report = json!({"pane": html_pane, "address": address, "http_status": http_status, "store": store, "client_state": seen_text.trim(),
         "loads_before_change": loads_before, "reloads": reloads, "title_after_change": title_after,
         "palette": {"pane": new_pane, "listed": listed, "query": query, "filtered": filtered, "footer": footer_text, "kind_after": kind_after, "opened_address": opened_address}});
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, web_report))
+    Ok((Run { connection, layouts, window, native, markers, output }, web_report))
 }
 
 /// The browser pane: `wheel pane page`, console, eval, dom, shot and record, the address
 /// field, back, and a failed load.
 async fn browser_pane(run: Run, native_panes: Vec<(String, String)>, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let press = |native: &Native, b: (f32, f32, f32, f32)| {
         let p = [f64::from(b.0 + b.2 / 2.), f64::from(b.1 + b.3 / 2.)];
         native.call(json!({"op":"post_mouse","kind":"down","point":p}));
@@ -5600,7 +5598,7 @@ async fn browser_pane(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
             break;
         }
     }
-    ensure!(cleared, "page two did not clear the failure: {:?}\nbridge logs: {}", state_of(cx)?, native.status()["logs"]);
+    ensure!(cleared, "page two did not clear the failure: {:?}\nnative logs: {}", state_of(cx)?, native.status()["logs"]);
     shot(&native, &output.join("browser"), cx).await?;
     let browser_logs = native.status()["logs"].clone();
     let browser_rect = window.update(cx, |c, _, _| c.scene().0.into_iter().find(|p| p.leaf.id == browser_pane).map(|p| [p.rect.x, p.rect.y, p.rect.w, p.rect.h]))?;
@@ -5608,7 +5606,7 @@ async fn browser_pane(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
         "eval": {"sum": eval_out, "title": eval_title, "throw_error": eval_throw_err}, "dom_h1": dom_out, "dom_bytes": dom_all.len(),
         "shot_bytes": shot_bytes.len(), "shot_h1_bytes": element_bytes.len(), "shot_none_error": none_err, "record": {"bytes": movie_bytes, "printed": record_out},
         "typed": {"draft": typed_draft, "moved_to_two": on_two, "back_to_one": back_on_one}, "failure": failure, "cleared": cleared, "logs": browser_logs});
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, browser_report))
+    Ok((Run { connection, layouts, window, native, markers, output }, browser_report))
 }
 
 /// The Wheelhouse plugin panes (Luau scripts fed by the wheelhouse backend) and the component gallery
@@ -5619,7 +5617,7 @@ async fn browser_pane(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
 /// (`Client::plugin_op`, the debug server's `/plugin?action=state`), and the pictures are GPUI's own draw.
 async fn plugin_panes(run: Run, first_session: Option<String>, first_space: Option<String>, native_panes: Vec<(String, String)>, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let (session, pane) = (std::env::var("WHEEL_CLIENT_PLUGINS_SESSION")?, std::env::var("WHEEL_CLIENT_PLUGINS_PANE")?);
     // Each entry is `<plugin>/<pane>`.
     let names: Vec<String> = serde_json::from_str(&std::env::var("WHEEL_CLIENT_PLUGIN_PANES")?)?;
@@ -5878,7 +5876,7 @@ async fn plugin_panes(run: Run, first_session: Option<String>, first_space: Opti
     switch_session(window, first_session.as_deref().unwrap(), cx).await?;
     ensure!(shown(window, cx)? == (first_session.clone(), first_space.clone()), "clicking the first session after the plugin panes did not come back");
     wait(&native, "the first space's views shown after the plugin panes", |st| native_panes.iter().all(|(id, _)| st["panes"][id.as_str()]["hidden"] == false), cx).await?;
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, json!({"pane": pane, "panes": report})))
+    Ok((Run { connection, layouts, window, native, markers, output }, json!({"pane": pane, "panes": report})))
 }
 
 /// One component of a plugin pane's tree as GPUI lists it: (id, type, text).
@@ -5903,7 +5901,7 @@ fn plugin_body(window: ClientWindow, pane: &str, cx: &mut AsyncApp) -> Result<(f
     window.update(cx, |c, _, _| c.control_bounds(pane, "body"))?.ok_or_else(|| anyhow::anyhow!("GPUI drew no page for plugin pane {pane}"))
 }
 
-/// The bridge's `plugin` op on plugin pane `pane` as GPUI runs it (`Client::plugin_op`): `args`
+/// The pane host's `plugin` op on plugin pane `pane` as GPUI runs it (`Client::plugin_op`): `args`
 /// holds `action` and what it reads.
 fn plugin_op(window: ClientWindow, pane: &str, args: Value, cx: &mut AsyncApp) -> Result<Value> {
     window.update(cx, |c, _, cx| c.plugin_op(pane, &args, cx))
@@ -7085,7 +7083,7 @@ async fn dialogs_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
 async fn text_fields(run: Run, native_panes: Vec<(String, String)>, terminal: String, agent_pane: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     use wheel_gpui::{settings::{Layer, Tab, Topic}, view::SettingsEdit};
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let browser = native_panes.iter().find(|p| p.1 == "browser").map(|p| p.0.clone()).ok_or_else(|| anyhow::anyhow!("the fixture has no browser pane"))?;
     let space = window.update(cx, |c, _, _| c.space_id().map(str::to_owned))?.ok_or_else(|| anyhow::anyhow!("the window shows no space"))?;
     let saved = window.update(cx, |_, _, cx| cx.read_from_clipboard())?;
@@ -7173,12 +7171,12 @@ async fn text_fields(run: Run, native_panes: Vec<(String, String)>, terminal: St
     if let Some(item) = saved {
         window.update(cx, |_, _, cx| cx.write_to_clipboard(item))?;
     }
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, json!(report)))
+    Ok((Run { connection, layouts, window, native, markers, output }, json!(report)))
 }
 
 async fn command_palette(run: Run, cli_path: String, terms: Vec<&String>, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     // The command palette, the key bindings and the shortcut sheet (CommandActions.swift,
     // KeyBindings.swift, ShortcutSheet.swift): a bound key pressed while a terminal holds the
     // keyboard runs its action; the palette lists the verbs, the actions and the fixture's
@@ -7378,13 +7376,13 @@ async fn command_palette(run: Run, cli_path: String, terms: Vec<&String>, cx: &m
         "sheet_groups": sheet.iter().map(|g| json!({"name": g.0, "rows": g.1.len()})).collect::<Vec<_>>(), "rebound_key": moved_key,
         "panes": {"before": panes_before.len(), "after_split": after_split.len(), "after_run": after_run.len(), "after_rebind": after_rebind.len(), "after_close": after_close.len()},
         "confirmation": {"title": asked.title, "message": asked.message, "button": asked.button}, "actions": window.update(cx, |c, _, _| c.actions_log.clone())?});
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, commands_report))
+    Ok((Run { connection, layouts, window, native, markers, output }, commands_report))
 }
 
 /// The Settings window and each of its tabs.
 async fn settings_window(run: Run, cli_path: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let post = |native: &Native, ch: char, command: bool| native.call(json!({"op":"post_key","text":ch.to_string(),"code":keycode(ch),"command":command}));
     let config = |args: &[&str]| -> Result<std::process::Output> {
         Ok(std::process::Command::new(&cli_path).args(["--url", &default_url(), "--token-file", &default_token_file().to_string_lossy(), "config"]).args(args).output()?)
@@ -7661,13 +7659,13 @@ async fn settings_window(run: Run, cli_path: String, cx: &mut AsyncApp) -> Resul
         "typed_saved": typed_saved, "cli_write_seen": seen_other, "refusal": refusal, "cleared_to": cleared, "chat": {"switch": bool_key, "written": bool_after, "changed": chat_changed, "toml": chat_toml, "query": chat_query, "rows": chat_rows, "all": chat_all, "reset_keys": reset_keys},
         "project": {"space": project_space, "value": project_value, "machine_unchanged": machine_value_under_project, "topics": project_topics}, "builtins": builtins, "guidance": {"segments": guidance_segments, "opened": guidance_opened},
         "devices": devices_state});
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, settings_report))
+    Ok((Run { connection, layouts, window, native, markers, output }, settings_report))
 }
 
 /// Notices, the pairing window and the quarantine card.
 async fn notices(run: Run, native_panes: Vec<(String, String)>, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     // Notices (Toasts.swift), the pairing window (PairingWindow.swift) and the quarantine card
     // (QuarantineCard.swift). `wheel notify` posts a toast to every client; it names a pane, so
     // the notice gets Focus pane and Close pane after Copy; `--clear` takes it down.
@@ -7816,13 +7814,13 @@ async fn notices(run: Run, native_panes: Vec<(String, String)>, cx: &mut AsyncAp
     let notices_report = json!({"toast": {"text": toast.text, "actions": toast_actions, "stack": stacked, "layout_error": layout_error},
         "pairing": {"qr_rows": pairing_rows, "connected": connected, "events": pairing_events, "closed": pairing_closed},
         "quarantine": {"pane": held, "held": held_hidden}, "log": toast_log});
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, notices_report))
+    Ok((Run { connection, layouts, window, native, markers, output }, notices_report))
 }
 
 /// The debug server's routes and the Processes card.
 async fn debug_server_and_processes(run: Run, terms: Vec<&String>, cx: &mut AsyncApp) -> Result<(Run, wheel_gpui::debug::Server, String, u16, u16, u16, Vec<String>, Value, usize, Value, u64, bool, u16, String)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     // Closing the second window above left `native_panes` as the first window's views; the
     // pane opened from the palette is one more of them.
     // wheeld stops, stays away for 1.5 s and starts again on the same port; tools/check.py does
@@ -7934,7 +7932,7 @@ async fn debug_server_and_processes(run: Run, terms: Vec<&String>, cx: &mut Asyn
     // A hidden window refuses the routes that would show it or feed it input.
     let (front_refused, _) = call!("POST", "/window/front");
     ensure!(front_refused == 403, "a hidden window answered the front route with {front_refused}");
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, debug, bearer, unauthorized, origin_refused, missing, state_keys, sleep_row, lists_seen, card_rows, snapshot_bytes, stopped, front_refused, fixture_space))
+    Ok((Run { connection, layouts, window, native, markers, output }, debug, bearer, unauthorized, origin_refused, missing, state_keys, sleep_row, lists_seen, card_rows, snapshot_bytes, stopped, front_refused, fixture_space))
 }
 
 /// The pane grid: a space of its own, splits, a real header drag, dock, and a popped card.
@@ -7944,7 +7942,7 @@ async fn debug_server_and_processes(run: Run, terms: Vec<&String>, cx: &mut Asyn
 /// and corner drag move and resize it (case 4). Leaving the mode shows the Spaces mode space again.
 async fn orchestrator_mode(run: Run, grid: String, mut debug: wheel_gpui::debug::Server, bearer: String, cx: &mut AsyncApp) -> Result<(Run, wheel_gpui::debug::Server, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let auth: [(&str, &str); 1] = [("Authorization", &bearer)];
     macro_rules! state {
         () => { http(&mut debug, "GET", "/state", &auth, &mut connection, &mut layouts, window, cx).await?.1 };
@@ -8161,12 +8159,12 @@ async fn orchestrator_mode(run: Run, grid: String, mut debug: wheel_gpui::debug:
     ensure!(ok, "wheel space close {space} failed: {err}");
     let report = json!({"dir": dir, "space": space, "pane": pane, "grid": area, "pane_frame": pane_frame, "popped": popped_at, "placed": placed_at, "dragged": want, "listed": listed,
         "sidebar": {"open": sidebar_open, "shown_in_mode": false, "button": sidebar_chip}, "queue": {"item": item, "tray": tray}});
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, debug, report))
+    Ok((Run { connection, layouts, window, native, markers, output }, debug, report))
 }
 
 async fn pane_grid(run: Run, first_session_id: String, mut debug: wheel_gpui::debug::Server, bearer: String, cx: &mut AsyncApp) -> Result<(Run, wheel_gpui::debug::Server, String, String, String, String, [f64; 4], [f64; 4], Vec<String>, Value, [f64; 4], Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let auth: [(&str, &str); 1] = [("Authorization", &bearer)];
     macro_rules! call {
         ($method:literal, $target:expr) => {
@@ -8381,13 +8379,13 @@ async fn pane_grid(run: Run, first_session_id: String, mut debug: wheel_gpui::de
     until!("the third pane back in the grid again", |s: &Value| grid_panes(s).contains(&grid_c));
     let popped_card_report = json!({"pane": grid_c, "grid": area, "before": card_before, "moved": card_moved, "resized": card_resized, "placed": card_placed, "popped_again": card_now(&again),
         "grid_view_holes": holes, "card_native": card_native, "hit_inside_card": hit["pane"], "grid_mask_rects": rects});
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, debug, grid, grid_a, grid_b, grid_c, a, c, menu_ids, docked, area, popped_card_report))
+    Ok((Run { connection, layouts, window, native, markers, output }, debug, grid, grid_a, grid_b, grid_c, a, c, menu_ids, docked, area, popped_card_report))
 }
 
 /// Drops onto and off a card, and the tray.
 async fn card_drops_and_tray(run: Run, mut debug: wheel_gpui::debug::Server, bearer: String, grid: String, grid_a: String, grid_b: String, grid_c: String, area: [f64; 4], cx: &mut AsyncApp) -> Result<(Run, wheel_gpui::debug::Server, Value, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let auth: [(&str, &str); 1] = [("Authorization", &bearer)];
     macro_rules! call {
         ($method:literal, $target:expr) => {
@@ -8571,13 +8569,13 @@ async fn card_drops_and_tray(run: Run, mut debug: wheel_gpui::debug::Server, bea
     ensure!(ok, "wheel pane kind {grid_a} terminal failed: {err}");
     until!("the first pane a terminal again with its size sent", |s: &Value| s["panes"][grid_a.as_str()]["native"] == false
         && s["panes"][grid_a.as_str()]["terminal"]["attached"] == true && !sent_grids(s, &grid_a).is_empty());
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, debug, card_drops_report, tray_report))
+    Ok((Run { connection, layouts, window, native, markers, output }, debug, card_drops_report, tray_report))
 }
 
 /// Zoom and grid motion, Reduce Motion, and a layout change while zoomed.
 async fn zoom(run: Run, mut debug: wheel_gpui::debug::Server, bearer: String, grid: String, grid_a: String, grid_b: String, grid_c: String, cli: String, cx: &mut AsyncApp) -> Result<(Run, wheel_gpui::debug::Server, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let auth: [(&str, &str); 1] = [("Authorization", &bearer)];
     macro_rules! call {
         ($method:literal, $target:expr) => {
@@ -8791,13 +8789,13 @@ async fn zoom(run: Run, mut debug: wheel_gpui::debug::Server, bearer: String, gr
     let mut zoom_report = zoom_report;
     zoom_report["reduced"] = json!({"others": [b_from, c_from], "mid": {"progress": rmid["grid_motion"]["progress"], "opacity": o_mid, "alpha": a_mid_alpha, "zoomed_pane": frame(&rmid, &grid_a)},
         "zoomed": {"opacity": opacity(&rzoomed, &grid_c), "hidden": hidden(&rzoomed, &grid_c)}, "unzoom_mid_opacity": o_back});
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, debug, zoom_report))
+    Ok((Run { connection, layouts, window, native, markers, output }, debug, zoom_report))
 }
 
 /// The pane header's layout and ⋯ menu, Move Pane to New Space, and the debug report.
 async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: String, grid: String, grid_a: String, grid_b: String, cli: String, fixture_space: String, cx: &mut AsyncApp) -> Result<(Run, wheel_gpui::debug::Server, Value, String)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let auth: [(&str, &str); 1] = [("Authorization", &bearer)];
     macro_rules! call {
         ($method:literal, $target:expr) => {
@@ -9142,14 +9140,14 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     until!("Turn Notifications On letting the pane push again", |s: &Value| push_title(s) == "Turn Notifications Off");
     header_report["push"] = json!({"before": push_before, "toggled": true});
     pump(&mut connection, 500, &mut layouts, window, cx).await?;
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, debug, header_report, new_space))
+    Ok((Run { connection, layouts, window, native, markers, output }, debug, header_report, new_space))
 }
 
 /// A wheeld that lacks an op this client knows connects and works, with Restart Server offered;
 /// one at another compatibility level shows which side is behind instead of the window.
 async fn older_server(run: Run, native_panes: Vec<(String, String)>, cx: &mut AsyncApp) -> Result<(Run, Value, Vec<(String, String)>, usize, PathBuf, PathBuf)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     let upstream = format!("{}?token={}", default_url(), std::fs::read_to_string(default_token_file())?.trim());
     // A merely older wheeld (ADR-0050): the fixture daemon behind a proxy that drops `pane_reload`
     // from its `ops` and lowers its protocol. The window over it comes up with the layout, and the
@@ -9162,7 +9160,7 @@ async fn older_server(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
     })?;
     let lacking_endpoint = Endpoint::new(&lacking.url, &default_token_file())?;
     let mut lacking_connection = Connection::open(lacking_endpoint.clone());
-    let lacking_window = cx.update(|app| wheel_gpui::create_window(app, &bridge, lacking_connection.send.clone(), lacking_endpoint, None, None, true, wheel_gpui::Opening::Main, None))?;
+    let lacking_window = cx.update(|app| wheel_gpui::create_window(app, lacking_connection.send.clone(), lacking_endpoint, None, None, true, wheel_gpui::Opening::Main, None))?;
     let mut lacking_layouts = 0usize;
     for _ in 0..100 {
         pump(&mut lacking_connection, 100, &mut lacking_layouts, lacking_window, cx).await?;
@@ -9187,7 +9185,7 @@ async fn older_server(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
     let proxy = OlderProxy::start(&upstream, |status| status["compat"] = json!(wheel_proto::COMPAT - 1))?;
     let older = Endpoint::new(&proxy.url, &default_token_file())?;
     let mut older_connection = Connection::open(older.clone());
-    let older_window = cx.update(|app| wheel_gpui::create_window(app, &bridge, older_connection.send.clone(), older, None, None, true, wheel_gpui::Opening::Main, None))?;
+    let older_window = cx.update(|app| wheel_gpui::create_window(app, older_connection.send.clone(), older, None, None, true, wheel_gpui::Opening::Main, None))?;
     let mut older_layouts = 0usize;
     let mut older_link = Link::Connecting;
     for _ in 0..100 {
@@ -9242,13 +9240,13 @@ async fn older_server(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
     let status_before_restart = native.status();
     let identities_before: Vec<(String, String)> = native_panes.iter().map(|(id, _)| (id.clone(), identity(&status_before_restart, id))).collect();
     let layouts_before_restart = layouts;
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, server_updated_report, identities_before, layouts_before_restart, done, request))
+    Ok((Run { connection, layouts, window, native, markers, output }, server_updated_report, identities_before, layouts_before_restart, done, request))
 }
 
 /// The server lifecycle control, and a wheeld restart every native view survives.
 async fn server_lifecycle_and_restart(run: Run, native_panes: Vec<(String, String)>, terms: Vec<&String>, webs: Vec<&String>, done: PathBuf, request: PathBuf, identities_before: Vec<(String, String)>, layouts_before_restart: usize, cx: &mut AsyncApp) -> Result<(Run, Value, bool, String, String, Value, Vec<(String, String)>, String, Value)> {
     #[allow(unused_variables, unused_mut)]
-    let Run { bridge, mut connection, mut layouts, window, native, markers, output } = run;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
     // The server lifecycle (wheel-ynjo.3): the fixture wheeld is one this app did not install, so
     // the control is the commands kind, the word over it reads Running, and no source line is
     // logged (there is no bundled source to compare). A terminated wheeld sends `stopping` first:
@@ -9323,16 +9321,16 @@ async fn server_lifecycle_and_restart(run: Run, native_panes: Vec<(String, Strin
     ensure!(banner_after.is_empty(), "banner still shown after reconnect: {banner_after}");
     let final_status = native.status();
     ensure!(final_status["visible"] == false && final_status["key_window"] == false && final_status["app_active"] == false, "check took screen/focus");
-    Ok((Run { bridge, connection, layouts, window, native, markers, output }, server_lifecycle_report, saw_down, down_reason, banner_while_down, typed_after, identities_after, banner_after, final_status))
+    Ok((Run { connection, layouts, window, native, markers, output }, server_lifecycle_report, saw_down, down_reason, banner_while_down, typed_after, identities_after, banner_after, final_status))
 }
 
 /// The app's one menu bar item, started the first time a step needs it, as the app starts it at launch.
-fn app_menu_bar(bridge: &std::rc::Rc<Bridge>, cx: &mut AsyncApp) -> Result<gpui::Entity<wheel_gpui::view::MenuBar>> {
+fn app_menu_bar(cx: &mut AsyncApp) -> Result<gpui::Entity<wheel_gpui::view::MenuBar>> {
     if let Some(menu) = cx.update(|_| wheel_gpui::view::menu_bar()) {
         return Ok(menu);
     }
     let endpoint = Endpoint::new(&default_url(), &default_token_file())?;
-    Ok(cx.update(|cx| wheel_gpui::view::start_menu_bar(cx, bridge, endpoint, true)))
+    Ok(cx.update(|cx| wheel_gpui::view::start_menu_bar(cx, endpoint, true)))
 }
 
 /// The menu bar item (wheel-ynjo.7.4.1): its own connection lists every session's spaces, it
@@ -9360,7 +9358,7 @@ async fn restore_check(file: &std::path::Path, frames: (&[f32], &[f32]), session
         "the saved windows do not name both windows at {frames:?} on {sessions:?}: {saved:?}");
     let little_saved = saved.littles.iter().find(|l| l.space == little_space).cloned().ok_or_else(|| anyhow::anyhow!("the saved windows hold no little window on {little_space}: {saved:?}"))?;
     ensure!(little_saved.frame.is_some(), "the little window was saved with no frame: {little_saved:?}");
-    let (bridge, endpoint, hidden) = handles.0.update(cx, |c, _, _| c.opener())?;
+    let (endpoint, hidden) = handles.0.update(cx, |c, _, _| c.opener())?;
     // Every handle `open_saved` returned, measured until each shows its session at its frame.
     async fn settle(opened: &[ClientWindow], want: &[(Option<String>, Option<String>, Option<Vec<f32>>)], cx: &mut AsyncApp) -> Result<Vec<Value>> {
         let near = |a: &[f32], b: &[f32]| a.len() == 4 && b.len() == 4 && a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1.);
@@ -9390,7 +9388,7 @@ async fn restore_check(file: &std::path::Path, frames: (&[f32], &[f32]), session
         Ok(())
     };
     let plan = saved.launch_plan();
-    let opened = cx.update(|app| wheel_gpui::open_saved(app, &bridge, endpoint.clone(), None, hidden, &saved))?;
+    let opened = cx.update(|app| wheel_gpui::open_saved(app, endpoint.clone(), None, hidden, &saved))?;
     ensure!(opened.len() == 3, "opening the saved windows opened {} window(s), not 2 and a little one", opened.len());
     // What each reopened window must show, from the frames this check measured, not from the plan.
     let want: Vec<(Option<String>, Option<String>, Option<Vec<f32>>)> = plan.iter().map(|l| match l {
@@ -9407,7 +9405,7 @@ async fn restore_check(file: &std::path::Path, frames: (&[f32], &[f32]), session
     let off = Saved::load(Some(&file));
     ensure!(!off.restore, "turning Restore windows at launch off left the file at {off:?}");
     let focused_session = off.windows.iter().find(|w| w.focused).and_then(|w| w.session.clone());
-    let one = cx.update(|app| wheel_gpui::open_saved(app, &bridge, endpoint, None, hidden, &off))?;
+    let one = cx.update(|app| wheel_gpui::open_saved(app, endpoint, None, hidden, &off))?;
     ensure!(one.len() == 1, "with the setting off, launch opened {} windows", one.len());
     let collapsed = settle(&one, &[(focused_session.clone(), None, None)], cx).await?;
     close_all(&one, cx)?;
@@ -9424,10 +9422,10 @@ async fn restore_check(file: &std::path::Path, frames: (&[f32], &[f32]), session
         "reopened": reopened, "off": {"restore": off.restore, "focused_session": focused_session, "opened": collapsed}, "file_after": after.windows.len(),
     }))
 }
-async fn menu_bar_check(bridge: &std::rc::Rc<Bridge>, agent: &str, connection: &mut Connection, layouts: &mut usize, window: ClientWindow, output: &std::path::Path, cx: &mut AsyncApp) -> Result<Value> {
+async fn menu_bar_check(agent: &str, connection: &mut Connection, layouts: &mut usize, window: ClientWindow, output: &std::path::Path, cx: &mut AsyncApp) -> Result<Value> {
     // The pairing code this copies goes on the person's pasteboard; theirs comes back when this returns.
     let _pasteboard = wheel_gpui::appkit::clipboard::save();
-    let menu = app_menu_bar(bridge, cx)?;
+    let menu = app_menu_bar(cx)?;
     let state = |cx: &mut AsyncApp| menu.update(cx, |m, cx| m.state_json(cx));
     let mut menu_state = Value::Null;
     for _ in 0..100 {
@@ -10165,7 +10163,7 @@ fn main() -> Result<()> {
 
 // MARK: Pane drags that leave or stay in a window (wheel-ynjo.8.9)
 
-/// A window as the pane drag steps drive it: its handle, bridge half, screen frame and id.
+/// A window as the pane drag steps drive it: its handle, native half, screen frame and id.
 #[derive(Clone)]
 struct Side {
     h: ClientWindow,
@@ -10424,9 +10422,9 @@ async fn pane_drag_over_tabs(src: &Side, dst: &Side, pumper: ClientWindow, conne
 }
 
 /// The menu bar popover's rows are End targets for a pane, and nothing is held over them.
-async fn pane_drag_onto_popover_row(src: &Side, pumper: ClientWindow, bridge: &std::rc::Rc<Bridge>, connection: &mut Connection, layouts: &mut usize, cx: &mut AsyncApp) -> Result<Value> {
+async fn pane_drag_onto_popover_row(src: &Side, pumper: ClientWindow, connection: &mut Connection, layouts: &mut usize, cx: &mut AsyncApp) -> Result<Value> {
     let rig = pane_rig_open(src, pumper, connection, layouts, cx).await?;
-    let menu = app_menu_bar(bridge, cx)?;
+    let menu = app_menu_bar(cx)?;
     cx.update(|cx| menu.update(cx, |m, _| m.press_item()));
     let mut popover = None;
     for _ in 0..50 {
@@ -10577,14 +10575,14 @@ async fn pane_drag_source_closes(src: &Side, dst: &Side, pumper: ClientWindow, c
 }
 
 /// The pane drag cases wheel-ynjo.8.9 adds, in one place; the last closes the second window.
-async fn pane_drag_cases(first: &Side, second: &Side, bridge: &std::rc::Rc<Bridge>, connection: &mut Connection, layouts: &mut usize, cx: &mut AsyncApp) -> Result<Value> {
+async fn pane_drag_cases(first: &Side, second: &Side, connection: &mut Connection, layouts: &mut usize, cx: &mut AsyncApp) -> Result<Value> {
     let pumper = first.h;
     let spare_first = pane_spare_open(first, pumper, connection, layouts, cx).await?;
     let spare_second = pane_spare_open(second, pumper, connection, layouts, cx).await?;
     let restore = pane_hold_then_release(first, second, pumper, connection, layouts, cx).await?;
     let escape = pane_hold_then_escape(first, second, pumper, connection, layouts, cx).await?;
     let tabs = pane_drag_over_tabs(first, second, pumper, connection, layouts, cx).await?;
-    let popover = pane_drag_onto_popover_row(first, pumper, bridge, connection, layouts, cx).await?;
+    let popover = pane_drag_onto_popover_row(first, pumper, connection, layouts, cx).await?;
     let little = pane_drag_in_little_window(first, second, pumper, connection, layouts, cx).await?;
     let closes = pane_drag_source_closes(second, first, pumper, connection, layouts, cx).await?;
     for (space, dir) in [spare_first, spare_second] {

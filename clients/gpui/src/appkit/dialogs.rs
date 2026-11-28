@@ -1,4 +1,4 @@
-//! Context menus, alerts and the folder picker (the Swift bridge's AppNative and Open Folder).
+//! Context menus, alerts and the folder picker (the Swift app's AppNative and Open Folder).
 //! Each opens from the run loop after the call that asked returns, so AppKit's tracking and modal
 //! loops never run inside the client's update; an answer arrives as an [`Answer`] on the channel
 //! `Dialogs::new` is given. A hidden app opens nothing: a menu is only built, and an alert is kept

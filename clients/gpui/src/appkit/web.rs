@@ -1048,7 +1048,7 @@ impl Pages {
         self.waiting.borrow_mut().clear();
     }
 
-    /// Each page's entry for the bridge's `panes` status (what the check reads), and the window's
+    /// Each page's entry for the pane host's `panes` status (what the check reads), and the window's
     /// own: the snapshots still waiting, the browsers' log lines and the pages' errors.
     pub fn report(&self, first_responder: Option<&NSView>) -> (Map<String, Value>, Value) {
         let pages = self.pages.borrow();

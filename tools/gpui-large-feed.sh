@@ -49,7 +49,7 @@ SPACE=$(w space new "$T/proj")
 PANE=$(w pane ls | awk -v s="$SPACE" '$1 == s {print $2; exit}')
 w pane kind "$PANE" plugin --plugin wheelhouse --plugin-pane beads > /dev/null
 WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$PORT/ws" WHEEL_TOKEN_FILE="$T/support/token" \
-  WHEEL_CLIENT_SPACE="$SPACE" WHEEL_GPUI_BRIDGE="$APP/Contents/MacOS/libWheelGpuiBridge.dylib" \
+  WHEEL_CLIENT_SPACE="$SPACE" \
   "$APP/Contents/MacOS/wheel-gpui" --space "$SPACE" > "$T/app.out" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 100); do curl -s -H "Authorization: Bearer $(cat "$T/support/token")" "http://127.0.0.1:$DEBUG/state" > /dev/null 2>&1 && break; sleep 0.2; done

@@ -7,7 +7,7 @@
 # Case 3: Break makes the note feed fail; the pane shows its stderr (with the action's arg) as the
 #         error; Mend clears it.
 #
-#   tools/plugin-commands-pane.sh [path to a Wheel*.app holding wheel-gpui and libWheelGpuiBridge.dylib]
+#   tools/plugin-commands-pane.sh [path to a Wheel*.app holding wheel-gpui]
 #   default: clients/gpui/target/app/Wheel Dev.app
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -52,7 +52,6 @@ w pane kind "$PANE" plugin --plugin cmd --plugin-pane main > /dev/null
 
 env -u WHEEL_SPACE -u WHEEL_PANE WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$PORT/ws" \
   WHEEL_TOKEN_FILE="$T/support/token" WHEEL_CLIENT_SPACE="$SPACE" \
-  WHEEL_GPUI_BRIDGE="$APP/Contents/MacOS/libWheelGpuiBridge.dylib" \
   "$APP/Contents/MacOS/wheel-gpui" --space "$SPACE" > "$T/app.out" 2>&1 &
 PIDS+=($!)
 

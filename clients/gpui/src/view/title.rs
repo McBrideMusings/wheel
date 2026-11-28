@@ -393,7 +393,7 @@ impl Client {
 
     // MARK: Drawing
 
-    /// An SF Symbol as an image the bridge drew, cached by name, size and colour; None for a
+    /// An SF Symbol as an image the pane host drew, cached by name, size and colour; None for a
     /// name the system lacks.
     pub(super) fn symbol(&self, name: &str, size: f32, color: u32) -> Option<gpui::AnyElement> {
         symbol(&self.symbols, name, size, color)

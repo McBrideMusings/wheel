@@ -59,7 +59,7 @@ pub use commands::{Confirmation, Pending};
 pub use title::{BOTTOM, MenuRow, Symbols, TitleMenu, symbol};
 pub use debug::Answer as DebugAnswer;
 pub use settings::{SettingsEdit, SettingsReqs};
-use crate::{browser::{self, CHROME, Press}, command_palette::CommandPalette, daemon::{Endpoint, Event}, focus::Focus, footer, header::{self, Hit}, keymap::Keymap, layout::*, markdown::{self, Block, Mark, Run, Text}, native::{Answer, Bridge, BrowserEvent, BrowserState, Frame, Native}, palette::{self, Palette}, popped::{Card, CardDrag, GRIP, Layer}, status, transcript::{Kind, ToolRow, Transcript}};
+use crate::{browser::{self, CHROME, Press}, command_palette::CommandPalette, daemon::{Endpoint, Event}, focus::Focus, footer, header::{self, Hit}, keymap::Keymap, layout::*, markdown::{self, Block, Mark, Run, Text}, native::{Answer, BrowserEvent, BrowserState, Frame, Native}, palette::{self, Palette}, popped::{Card, CardDrag, GRIP, Layer}, status, transcript::{Kind, ToolRow, Transcript}};
 use gpui::{Anchor, App, Bounds, ClipboardItem, Context, FocusHandle, FollowMode, FontStyle, FontWeight, HighlightStyle, KeyDownEvent, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle, StrikethroughStyle, StyledText, TextLayout, UnderlineStyle, Window, anchored, canvas, deferred, div, list, prelude::*, px, rgb, rgba};
 use wheel_proto::{PluginInfo, TitleButtonInfo, AgentInfo, ArtifactInfo, ClientMsg, NewPaneKind, PaneStatus, RecentDir, ServerMsg};
 use gpui_component::{Root, input::{Input, InputEvent, InputState}};
@@ -124,7 +124,6 @@ pub const HEADER: f32 = header::HEIGHT;
 
 pub struct Client {
     native: Rc<Native>,
-    bridge: Rc<Bridge>,
     /// The test mode the window was opened in; a window this one opens is opened the same way.
     hidden: bool,
     /// The key last pressed in this window with no key-up since: the same key pressed again is
@@ -148,7 +147,7 @@ pub struct Client {
     overrides: HashMap<String, f64>,
     /// The pane each space shows alone (AppModel.zoomedPanes), the grid's running animation, where
     /// the shown grid's panes were drawn last (where the next animation starts), and whether the
-    /// bridge holds the terminals' resizes (`Client::resizes_wanted`).
+    /// pane host holds the terminals' resizes (`Client::resizes_wanted`).
     zoomed: HashMap<String, String>,
     motion: Option<crate::motion::Motion>,
     /// The fraction of its length every grid motion stands at, set by the hidden check to read a
@@ -156,7 +155,7 @@ pub struct Client {
     pub motion_hold: Option<f32>,
     grid_drawn: HashMap<String, Rect>,
     pub terms: terminal::Terms,
-    /// The system's Reduce Motion, as the bridge reports it: a zoom keeps the other panes in
+    /// The system's Reduce Motion, as the pane host reports it: a zoom keeps the other panes in
     /// place and fades them instead of sliding them out (SpaceGrid's `reduceMotion`).
     reduce_motion: bool,
     /// The pane a zoom just put back under Reduce Motion: the others fade in while the grid moves.
@@ -222,7 +221,7 @@ pub struct Client {
     conversations_scroll: ScrollHandle,
     /// The Pane info popover, while one is open.
     pub pane_info: Option<pane_info::PaneInfo>,
-    /// Copy Pane Image: the renders asked of the bridge, what came back, and when the notice goes.
+    /// Copy Pane Image: the renders asked of the pane host, what came back, and when the notice goes.
     pane_images: pane_image::PaneImages,
     /// wheeld's last refusal of a request about an agent's messages, shown under its composer.
     composer_errors: HashMap<String, String>,
@@ -292,7 +291,7 @@ pub struct Client {
     spin_clock: Option<gpui::Task<()>>,
     card_views: HashMap<String, card_rows::CardPlacement>,
     card_panes: HashSet<String>,
-    /// The bridge's overlay is the open footer menu's rect (`sync_sidebar_overlay`).
+    /// The pane host's overlay is the open footer menu's rect (`sync_sidebar_overlay`).
     footer_overlay: bool,
     /// The last presses the window's listeners took, in order, for a failing check to read.
     pub presses: Vec<String>,
@@ -301,7 +300,7 @@ pub struct Client {
     palettes: HashMap<String, Palette>,
     /// The next request id for a reply this window tells apart (`artifact_ls`, `pane_browser_open`).
     next_req: u64,
-    /// Each browser pane's chrome state, as the bridge last emitted it.
+    /// Each browser pane's chrome state, as the pane host last emitted it.
     browsers: HashMap<String, BrowserState>,
     /// The plugin panes and `agent/view` panes whose script this client runs and draws (`plugin.rs`),
     /// each made when its space is first shown and kept until its pane goes.
@@ -344,7 +343,7 @@ pub struct Client {
     pub shortcuts_open: bool,
     /// A destructive step waiting on a yes.
     pub confirmation: Option<Confirmation>,
-    /// The chords the bridge hands the GPUI view the keyboard for, as last sent.
+    /// The chords the pane host hands the GPUI view the keyboard for, as last sent.
     routed: Vec<String>,
     /// The last actions run or refused, in order, for a failing check to read.
     pub actions_log: Vec<String>,
@@ -393,7 +392,7 @@ pub struct Client {
     /// beside the machine's `wheel.toml` (ADR-0054). None until wheeld lists its settings.
     orchestrator_dir: Option<String>,
     session_to_show: Option<String>,
-    /// SF Symbols the bridge drew, by name, size and colour; None for a name the system lacks.
+    /// SF Symbols the pane host drew, by name, size and colour; None for a name the system lacks.
     symbols: Symbols,
     /// The layout ops this window sent and wheeld has not answered; a refusal of one is the layout-error notice.
     layout_reqs: HashSet<u64>,
@@ -562,12 +561,12 @@ impl Link {
 
 impl Client {
     #[allow(clippy::too_many_arguments)]
-    pub fn new(native: Rc<Native>, bridge: Rc<Bridge>, hidden: bool, window_id: String, out: crate::daemon::Outbox, endpoint: Endpoint, prefer_session: Option<String>, prefer_space: Option<String>, handle: FocusHandle) -> Self {
+    pub fn new(native: Rc<Native>, hidden: bool, window_id: String, out: crate::daemon::Outbox, endpoint: Endpoint, prefer_session: Option<String>, prefer_space: Option<String>, handle: FocusHandle) -> Self {
         let toast_sources = crate::toasts::Sources { server_restart_available: server::with(|s| s.control.available()).unwrap_or(false), ..Default::default() };
         let popped_frames = crate::popped::Frames::shared((!hidden).then(|| crate::popped::Frames::default_file(&endpoint.ws)));
         let surface = agents::Surface::new(hidden, &endpoint.ws);
         Self {
-            native, bridge, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), motion: None, motion_hold: None, grid_drawn: HashMap::new(), terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
+            native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), motion: None, motion_hold: None, grid_drawn: HashMap::new(), terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
             popped_frames, card_drag: None, toast_frames: Rc::default(), tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), header_settings_kind: "terminal", tray_open: None, tray_drag: None,
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), placed: HashMap::new(), pages: HashMap::new(), viewport: (1200., 720.), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), highlights: RefCell::default(), images: images::ImageState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
@@ -1078,7 +1077,7 @@ impl Client {
     }
     /// Open another window on this window's wheeld, showing what this one shows.
     pub fn new_window(&self, cx: &mut App) {
-        let _ = crate::open_window(cx, &self.bridge, self.endpoint.clone(), self.session_id.clone(), self.space_id.clone(), self.hidden);
+        let _ = crate::open_window(cx, self.endpoint.clone(), self.session_id.clone(), self.space_id.clone(), self.hidden);
     }
     /// The window is closing: drop its native views, report that it shows nothing (wheeld drops a
     /// window whose view is empty), and leave the connection it shares with the app's other windows.
@@ -1428,7 +1427,7 @@ impl Client {
         self.menu = None;
         self.send(&ClientMsg::AgentConfigSet { req: None, agent: agent.to_owned(), config: config.to_owned(), value: value.to_owned() });
     }
-    /// A browser pane's chrome state, as the bridge last emitted it.
+    /// A browser pane's chrome state, as the pane host last emitted it.
     pub fn browser_state(&self, pane: &str) -> Option<&BrowserState> {
         self.browsers.get(pane)
     }
@@ -1486,14 +1485,14 @@ impl Client {
         }
         self.reduce_motion = on;
     }
-    /// A frame the bridge sent on its own: a browser pane's state is kept for its chrome, its
+    /// A frame the pane host sent on its own: a browser pane's state is kept for its chrome, its
     /// reports go to wheeld as this connection's requests, and an answer to a relayed daemon
     /// request goes back as the reply wheeld waits for.
     pub fn on_native(&mut self, frame: &str) {
         let frame: Frame = match serde_json::from_str(frame) {
             Ok(frame) => frame,
             Err(error) => {
-                eprintln!("wheel-gpui: a frame from the bridge was not understood ({error}): {frame}");
+                eprintln!("wheel-gpui: a frame from the pane host was not understood ({error}): {frame}");
                 self.press(format!("bad native frame: {error}"));
                 return;
             }
@@ -2162,7 +2161,7 @@ impl Client {
     /// put each on its pane's body, hide the views of panes in other spaces, and close the views
     /// of panes no space has any more.
     /// A view in a layer has every card above it cut out of it, and its own card's resize corner.
-    /// The plugin panes and `agent/view` panes shown get their scripts here, as the bridge opened
+    /// The plugin panes and `agent/view` panes shown get their scripts here, as the pane host opened
     /// the views it was shown; each keeps running while its space is hidden.
     fn sync_native(&mut self, layers: &[Layer]) {
         self.native_panes.clear();
@@ -3364,7 +3363,7 @@ fn config_control(pane: &str, agent: &str, option: &wheel_proto::ConfigOption, m
         }));
     }
     if menu == Some(option.id.as_str()) {
-        // Its bounds go to the bridge's overlay, so a card's page view in the transcript never covers it.
+        // Its bounds go to the pane host's overlay, so a card's page view in the transcript never covers it.
         let mut list = div().relative().flex().flex_col().min_w(px(120.)).rounded_sm().bg(rgb(0x22302a)).border_1().border_color(rgb(0x3d5247)).py_1().text_xs().text_color(rgb(0xd9e8e1))
             .child(recorded(agent, &format!("menu:{}", option.id), controls))
             .child(div().px_2().py_1().text_color(rgb(0x8fa89b)).child(option.name.clone()));

@@ -598,7 +598,7 @@ pub(super) fn drop_target(agent: Option<&str>, over: bool, on_drop: fn(&mut Clie
 }
 
 /// The + at the start of the composer row (the phone's `AttachMenu`, design §8.6 K1), `icon`
-/// the SF Symbol the bridge drew ("+" until it has). A press opens its menu above it, `items` in
+/// the SF Symbol the pane host drew ("+" until it has). A press opens its menu above it, `items` in
 /// order with the row `at` lit for the arrow keys.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn plus_button(agent: &str, open: bool, at: usize, items: &[PlusAction], icon: Option<gpui::AnyElement>, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
@@ -615,7 +615,7 @@ pub(super) fn plus_button(agent: &str, open: bool, at: usize, items: &[PlusActio
         .child(icon.unwrap_or_else(|| div().child("+").into_any_element()))
         .child(recorded(agent, "plus", controls));
     if open {
-        // Recorded as `menu:+`, so the bridge's overlay lets it over a card's page view, as a config menu is.
+        // Recorded as `menu:+`, so the pane host's overlay lets it over a card's page view, as a config menu is.
         let mut list = div().relative().flex().flex_col().min_w(px(140.)).rounded_sm().bg(rgb(0x22302a)).border_1().border_color(rgb(0x3d5247)).py_1().text_xs().text_color(rgb(0xd9e8e1))
             .child(recorded(agent, &format!("menu:{PLUS_MENU}"), controls));
         for (row, action) in items.iter().copied().enumerate() {
