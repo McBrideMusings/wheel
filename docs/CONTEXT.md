@@ -42,7 +42,7 @@ The agent voice mode talks to: the one `agent_voice` names while its connection 
 _Avoid_: voice agent (that is the other one)
 
 **Voice agent**:
-A tool-less process of the voiced agent's harness, on that harness's voice model (Claude: `haiku`), that wheeld runs while voice mode is on and that speaks for the voiced agent: a sentence or two on each message the person sends and on each finished reply. It is no pane, no agent and never resumed; what it says streams to the voice lease holder as `voice_said` and never enters the transcript (ADR-0059).
+A tool-less process of the voiced agent's harness, on that harness's voice model (Claude: `haiku`), that wheeld runs while voice mode is on and that speaks for the voiced agent: a sentence or two on each message the person sends and on each finished reply, and at most a short line on what the voiced agent writes or runs partway through its turn. It is no pane, no agent and never resumed; what it says streams to the voice lease holder as `voice_said` and never enters the transcript (ADR-0059).
 _Avoid_: speaker, narrator
 
 **Artifact**:

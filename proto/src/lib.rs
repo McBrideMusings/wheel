@@ -2546,7 +2546,8 @@ pub enum ServerMsg {
     /// What the voice agent says for the voiced agent `agent` (ADR-0059), sent as it streams to the
     /// connection that holds the `voice` lease: `text` is a chunk to append, spoken for the voiced
     /// agent's turn `turn`, and `ms` the milliseconds since the person's message of that turn was
-    /// sent. `done` (with no text) ends what it says for one message or reply. Never part of the
+    /// sent. `done` (with no text) ends what it says for one feed: a message, a step of the turn or its reply;
+    /// a feed it says nothing about sends no event at all. Never part of the
     /// voiced agent's transcript.
     VoiceSaid {
         agent: String,
