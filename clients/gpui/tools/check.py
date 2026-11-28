@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Hidden regression check: the client against a fixture wheeld. Never shows a window."""
-import hashlib, json, pathlib, plistlib, re, shutil, subprocess, sys, time
+import hashlib, json, os, pathlib, plistlib, re, shutil, subprocess, sys, time
 
 here = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(here))
@@ -43,6 +43,18 @@ def app_bundle():
                 icon=plist['CFBundleIconFile'], signed=True, authority=next((l.split('=', 1)[1] for l in signer.splitlines() if l.startswith('Authority=')), 'ad hoc'))
 
 
+def progress(log_path):
+    """The host's latest output: host.log's size and the newest file it wrote in the results folder."""
+    newest = (0.0, 'nothing')
+    for entry in os.scandir(out):
+        try:
+            if entry.is_file():
+                newest = max(newest, (entry.stat().st_mtime, entry.name))
+        except FileNotFoundError:  # restart.request goes while the folder is read
+            pass
+    return pathlib.Path(log_path).stat().st_size, newest[1], newest[0]
+
+
 with fixture() as (env, info):
     env.update(WHEEL_MUTE='1', WHEEL_CLIENT_RESULTS=str(out),
                # What Restart Server runs for a wheeld the client did not install: the check reads the two files.
@@ -56,11 +68,18 @@ with fixture() as (env, info):
     with (out / 'host.log').open('w') as log:
         process = subprocess.Popen([str(host)], env=env, stdout=log, stderr=log)
         try:
-            deadline = time.time() + 420
+            # The limit counts from the host's last sign of progress, so a run slowed by machine load finishes and a hung one fails.
+            quiet_limit, last_seen, last_progress, next_look = 120, None, time.time(), 0.0
             while process.poll() is None:
-                if time.time() > deadline:
-                    process.kill()
-                    raise TimeoutError('client check timed out')
+                now = time.time()
+                if now >= next_look:
+                    next_look = now + 1
+                    seen = progress(log.name)
+                    if seen != last_seen:
+                        last_seen, last_progress = seen, now
+                    elif now - last_progress > quiet_limit:
+                        process.kill()
+                        raise TimeoutError(f'client check made no progress for {quiet_limit} s; last written: {seen[1]}')
                 request = out / 'restart.request'
                 if request.exists():
                     down_for = float(request.read_text())
