@@ -1,6 +1,5 @@
-//! The window's commands: which action each key runs (apple/Mac/Sources/KeyBindings.swift and
-//! KeyActions.swift), what each action does here, the command palette's operations
-//! (CommandActions.swift's AppModel extension), the shortcut sheet and the confirmations a
+//! The window's commands: which action each key runs, what each action does here,
+//! the command palette's operations, the shortcut sheet and the confirmations a
 //! close asks. The palette, a key and a check all run an action through `run_action`, so an
 //! action has one procedure.
 use super::*;
@@ -703,8 +702,7 @@ impl Client {
             Item::Target { .. } | Item::NewSpaceMode | Item::Verb(_) | Item::Missing { .. } => {}
         }
     }
-    /// Open Folder: the system folder picker, and a space for the folder chosen, as the Swift app
-    /// makes one. A hidden app shows no picker.
+    /// Open Folder: the system folder picker, and a space for the folder chosen. A hidden app shows no picker.
     fn choose_folder(&mut self, cx: &mut App) {
         if self.hidden {
             self.note_action("open-folder: no folder picker in a hidden app".into());
@@ -817,7 +815,7 @@ pub fn command_palette_overlay(palette: &CommandPalette, field: gpui::AnyElement
         }))
         .child(card)
 }
-/// A glyph per row kind, standing in for the Swift app's SF Symbols.
+/// A glyph per row kind.
 fn icon(item: &Item) -> &'static str {
     match item {
         Item::Action { .. } => "⌘",

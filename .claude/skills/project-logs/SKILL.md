@@ -58,22 +58,9 @@ window, say the window used in UTC beside their local time, and filter on the pr
 
 ## Mac app — this Mac
 
-- **File:** `~/Library/Logs/<instance>/WheelMac.log`, beside the bundled server's `wheeld.log`
-  (`wheel` installed, `wheel-dev` for a dev build); an app launched with `WHEEL_URL` writes
-  `WheelMac.log` in `WHEEL_TOKEN_FILE`'s folder instead. `open` hands the app the environment of
-  the shell that ran it, so an app relaunched by a plain `open` in a Wheel pane inherits
-  `WHEEL_URL` and `WHEEL_TOKEN_FILE` and writes `~/Library/Application Support/wheel/WheelMac.log`
-  (`/state` `log_path` says which file a running app uses; check it before fetching). Also mirrored to the unified log
-  (subsystem `com.piercemakes.wheel`, category `app`). The debug server's `/state` `log_path`
-  names the file.
-- **Fetch:** Loki `source="app", client="mac"` (above), `grep '^2026-10-22T14'
-  ~/Library/Logs/<instance>/WheelMac.log`, or
-  `log show --info --last 2h --predicate 'subsystem == "com.piercemakes.wheel"'` (without `--info` it shows none of them).
-- **Retention:** past 10 MB the file rolls to `WheelMac.log.1`; `WheelMac.log.sent` holds how far
-  wheeld has it. The unified log ages out on the OS's schedule.
 - **The GPUI client** (`clients/gpui`, installed as `Wheel.app` and `Wheel Dev.app` by
   `make deploy-client` and `deploy-dev`, ADR-0040) writes no `WheelMac.log` and ships nothing to
-  Loki: the file above is the Swift app's. Its lines are kept in memory, the last 200 each, and
+  Loki. Its lines are kept in memory, the last 200 each, and
   read with `WHEEL_DEBUG_PORT` set from `GET /state`'s `log` arrays (the window's, its `server`
   block's and the menu bar's); the menu bar's also go to stderr (`wheel-gpui: <line>`), which an
   app opened from Finder loses.
@@ -82,9 +69,8 @@ window, say the window used in UTC beside their local time, and filter on the pr
 
 - **Files:** `~/Library/Logs/wheel/deploy-release.log` (`make deploy-client`) and
   `deploy-dev.log` (`make deploy-dev`), one UTC-stamped line per step: staged, stopping (with
-  pids), installed, launched; the Swift Release build's xcodebuild output goes to
-  `deploy-<variant>-xcodebuild.log` and the GPUI client's build (`clients/gpui/tools/build.py`)
-  to `deploy-<variant>-build.log`, both replaced each run. `~/Library/Logs/wheel/restart-server.log` holds each `make restart-server`
+  pids), installed, launched; the client's build (`clients/gpui/tools/build.py`) output goes to
+  `deploy-<variant>-build.log`, replaced each run. `~/Library/Logs/wheel/restart-server.log` holds each `make restart-server`
   and `restart-server-dev`: the service, the pid before and after, and the executable the new
   one runs.
 - **Fetch:** `grep '^2026-10-30T14' ~/Library/Logs/wheel/deploy-release.log`; the deploy and

@@ -1,6 +1,6 @@
-//! The request an agent pane shows above its composer (the Swift client's `PermissionCard`,
-//! `PermissionChoices` and `QuestionChoices` in `apple/WheelUI/Sources/WheelUI/PermissionViews.swift`
-//! and `apple/Mac/Sources/ChatView.swift`): which request, which buttons in which order, which key
+//! The request an agent pane shows above its composer (the iOS app draws the same request with
+//! `PermissionCard`, `PermissionChoices` and `QuestionChoices` in
+//! `apple/WheelUI/Sources/WheelUI/PermissionViews.swift`): which request, which buttons in which order, which key
 //! answers it, and how tall the card is so the transcript above it shrinks by exactly that much.
 
 use crate::transcript::{Kind, Row, ToolRow, action};
@@ -177,7 +177,7 @@ pub fn tool_line(perm: &PermInfo, rows: &[Row]) -> Option<ToolLine> {
 
 /// A tool call's content as lines (WheelUI's `ContentItem`): text line by line, a diff as its path
 /// then `- ` and `+ ` lines, content this client cannot show as one line. All of it: the card's
-/// middle scrolls when it is taller than the pane has room for, as the Swift card's does.
+/// middle scrolls when it is taller than the pane has room for.
 pub fn content_lines(content: &[ToolContent]) -> Vec<ContentLine> {
     let line = |text: String, look: Look| ContentLine { text, look };
     let mut out = vec![];

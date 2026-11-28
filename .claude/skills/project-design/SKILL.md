@@ -1,6 +1,6 @@
 ---
 name: project-design
-description: "wheel: how to design or change any element, screen, layout or flow in the Mac and iOS apps (SwiftUI/AppKit), the chat transcript, or an artifact page — read DESIGN.md, follow its Layout, Chat and Artifacts rules, render every state in the real app with tools/shots.sh, lint. Read before building or changing anything a user sees in wheel."
+description: "wheel: how to design or change any element, screen, layout or flow in the Mac (GPUI) and iOS (SwiftUI) apps, the chat transcript, or an artifact page — read DESIGN.md, follow its Layout, Chat and Artifacts rules, render every state in the real app with tools/shots.sh, lint. Read before building or changing anything a user sees in wheel."
 ---
 
 # wheel — design
@@ -28,7 +28,7 @@ against it; it holds no design itself.
    every section.
 6. **Lint**: `tools/lint.sh` exits 0.
 
-`tools/shots.sh` needs `make build-client` (the Debug app in `WHEEL_DERIVED_DATA`) and
+`tools/shots.sh` needs the GPUI app (`python3 clients/gpui/tools/build.py`, or one named by `WHEEL_MAC_APP`) and
 `cargo build`, the same as `project-verify`'s Mac checks, whose `lib.sh` and `mac-lib.sh` it
 sources. It runs its own daemon and app and never touches the person's running Wheel.
 

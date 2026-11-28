@@ -1,7 +1,7 @@
-//! The Settings window (apple/Mac/Sources/SettingsWindow.swift and the tab files beside it), drawn
+//! The Settings window, drawn
 //! as a window-wide overlay: a tab bar across the top and the chosen tab's page under it. Every
 //! page reads and writes the daemon's settings (`settings_ls`, `setting_set`, `setting_unset`), so
-//! a change here shows in the Swift app and the other way round through the `settings` broadcast.
+//! a change here shows in every other client, and theirs here, through the `settings` broadcast.
 use super::*;
 use crate::settings::{self as model, BuiltinAction, Field, Layer, Model, Tab, Topic};
 use wheel_proto::{OnEdited, SettingKind};

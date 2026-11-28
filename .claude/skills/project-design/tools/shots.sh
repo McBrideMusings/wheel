@@ -6,7 +6,7 @@
 #   window : no-spaces, empty-pane, grid (a terminal beside an agent), sidebar-open
 #   chat   : empty, finished, working, request
 #
-# Runs its own daemon and the Debug app from `make build-client` (project-verify's mac-lib.sh),
+# Runs its own daemon and the GPUI app from `python3 clients/gpui/tools/build.py` (project-verify's mac-lib.sh),
 # never touching the person's Wheel. PNGs go to $WHEEL_SHOTS, default
 # /private/tmp/claude/wheel/shots/<surface>-<state>-<theme>.png.
 set -uo pipefail

@@ -1,9 +1,9 @@
-//! The Settings window's model (apple/Mac/Sources/SettingsWindow.swift's `SettingsModel`,
-//! WheelKit's `SettingTopics.swift`, `SettingSections.swift` and `SettingsToml.swift`): wheel's
+//! The Settings window's model (the iOS app's counterparts are WheelKit's `SettingTopics.swift`,
+//! `SettingSections.swift` and `SettingsToml.swift`): wheel's
 //! settings as the daemon resolved them for one project, each carrying this machine's value and
 //! that project's, and per field what the person typed and not saved and what the daemon refused.
 //! The daemon names every key, its help and its default; nothing here knows a key by name except
-//! the few the Swift window also singles out (`terminal.shell`, `logs.push_url`, `status.dots`).
+//! the few the window singles out (`terminal.shell`, `logs.push_url`, `status.dots`).
 use std::collections::{HashMap, HashSet};
 use wheel_proto::{AgentHome, AgentInfo, BuiltinInfo, DeviceInfo, EditedFile, GuidanceFile, HomeState, HostAccess, LogShipping, LoginPath, SettingInfo, SettingKind, UsageBoard};
 
@@ -309,7 +309,7 @@ fn bytes(n: u64) -> String {
 }
 
 /// A unix-millisecond time as the local clock reads it (`HH:MM:SS`), as `Date.formatted(time:
-/// .standard)` writes it in the Swift window.
+/// .standard)` writes it in Swift.
 fn clock_time(ms: u64) -> String {
     let t = (ms / 1000) as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
@@ -589,7 +589,7 @@ impl Default for CommandLine {
 
 impl CommandLine {
     /// Read what `wheel install` printed (`code`, its stdout or stderr) against the login PATH
-    /// wheeld reported, as the Swift model does.
+    /// wheeld reported.
     pub fn read(&mut self, code: i32, text: &str, login: Option<&LoginPath>) {
         self.running = false;
         if code == 0 && let Some(colon) = text.find(':') {

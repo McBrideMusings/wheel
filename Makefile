@@ -3,10 +3,9 @@
 # deploy-client replaces the app and leaves wheeld running, restart-server is its own step.
 
 ROOT := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
-WHEEL_DERIVED_DATA ?= $(ROOT)/DerivedData
 PROJECT_TOOLS := $(ROOT)/.claude/skills/project-verify/tools
 
-.PHONY: help build-server build-client dev test test-rust test-fast test-wheelkit test-wheelui test-wheelluau test-scripts vet fmt kill \
+.PHONY: help build-server dev test test-rust test-fast test-wheelkit test-wheelui test-wheelluau test-scripts vet fmt kill \
 	deploy-client deploy-dev restart-server restart-server-dev deploy-linux restart-server-linux deploy-phone ios-check \
 	grid-motion idle-chat lsregister-prune icon-render
 
@@ -15,11 +14,6 @@ help: ## List the targets
 
 build-server: ## Build wheeld and the wheel CLI (cargo, debug)
 	cd $(ROOT) && cargo build
-
-build-client: ## Build the Debug Mac app into WHEEL_DERIVED_DATA (xcodegen, then xcodebuild)
-	cd $(ROOT) && xcodegen generate --spec apple/project.yml --project apple
-	xcodebuild -project $(ROOT)/apple/Wheel.xcodeproj -scheme Wheel -configuration Debug \
-		-derivedDataPath "$(WHEEL_DERIVED_DATA)" COMPILATION_CACHING=YES CODE_SIGN_IDENTITY="$$($(ROOT)/tools/signing-identity)" CODE_SIGN_STYLE=Manual PROVISIONING_PROFILE_SPECIFIER= build
 
 dev: ## Run wheeld from source on its default port
 	cd $(ROOT) && cargo run --bin wheeld
@@ -83,7 +77,7 @@ deploy-phone: ## Build the phone app, install it on the device in WHEEL_IOS_DEVI
 ios-check: ## Build the phone app for the simulator and run the iOS check scripts against it
 	bash $(PROJECT_TOOLS)/ios-checks.sh
 
-grid-motion: ## Measure a divider drag and zoom toggles on a 2x2 terminal grid (needs make build-client)
+grid-motion: ## Measure a divider drag and zoom toggles on a 2x2 terminal grid (needs python3 clients/gpui/tools/build.py)
 	bash $(PROJECT_TOOLS)/grid-motion.sh
 
 idle-chat: ## Check the installed Mac app and wheeld are quiet (run after a client deploy)

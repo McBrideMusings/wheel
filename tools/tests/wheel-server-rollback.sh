@@ -4,7 +4,7 @@
 #   bash tools/tests/wheel-server-rollback.sh
 set -euo pipefail
 
-SRC="$(cd "$(dirname "$0")/../.." && pwd)/apple/Mac/wheel-server.sh"
+SRC="$(cd "$(dirname "$0")/../.." && pwd)/clients/gpui/server/wheel-server.sh"
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 export HOME="$T/home"

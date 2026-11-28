@@ -1,8 +1,8 @@
 #!/bin/bash
-# Render apple/Mac/ServerIcon/ServerIcon.svg to ServerIcon.icns, the icon of Wheel Server.app.
+# Render clients/gpui/server/ServerIcon.svg to ServerIcon.icns, the icon of Wheel Server.app.
 # Change the colours in the SVG, run this, and commit both files.
 set -euo pipefail
-DIR="$(cd "$(dirname "$0")/../apple/Mac/ServerIcon" && pwd)"
+DIR="$(cd "$(dirname "$0")/../clients/gpui/server" && pwd)"
 SET="$(mktemp -d)/ServerIcon.iconset"
 mkdir -p "$SET"
 for size in 16 32 128 256 512; do

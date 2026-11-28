@@ -7,13 +7,13 @@
 #      with none one idle character, and after a character swap the new clip. A page that fails to
 #      start (a broken .glb) shows its error as text.
 # Run it once per appearance (WHEEL_APPEARANCE=light|dark); WHEEL_SHOTS=<dir> keeps the PNGs. Part 2
-# needs the Mac app (WHEEL_DERIVED_DATA) and is skipped, said so, when there is none.
+# needs the Mac app (WHEEL_MAC_APP) and is skipped, said so, when there is none.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 SHOTS="${WHEEL_SHOTS:-$SCR/shots}"
 APPEARANCE="${WHEEL_APPEARANCE:-light}"
 mkdir -p "$SHOTS"
 HAVE_APP=0
-[ -d "${WHEEL_DERIVED_DATA:-$REPO/DerivedData}/Build/Products/Debug/Wheel.app" ] && HAVE_APP=1
+[ -d "${WHEEL_MAC_APP:-$REPO/clients/gpui/target/app/Wheel.app}" ] && HAVE_APP=1
 if [ "$HAVE_APP" = 1 ]; then
   source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"
   trap 'app_cleanup; cleanup' EXIT
@@ -55,7 +55,7 @@ w agent wait "$AGENT" --timeout 20 >/dev/null 2>&1
 
 # --- 2. the pane ---------------------------------------------------------------------------------
 if [ "$HAVE_APP" = 0 ]; then
-  echo "skipped part 2: no Mac app in ${WHEEL_DERIVED_DATA:-$REPO/DerivedData}"
+  echo "skipped part 2: no Mac app at ${WHEEL_MAC_APP:-$REPO/clients/gpui/target/app/Wheel.app}"
   finish
 fi
 prefs_reset

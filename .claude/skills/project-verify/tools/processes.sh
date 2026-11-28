@@ -25,7 +25,7 @@ eq "the row says how it started" "$(row .how)" "typed in the terminal"
 check "the text form lists it too" sh -c "'$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' space ps '$S' | grep -q 'sleep 4243'"
 check "space kill refuses a pid outside the space" sh -c "! '$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' space kill '$S' 1"
 
-if [ -d "${WHEEL_DERIVED_DATA:-$CHECKS_DIR/../../../../DerivedData}/Build/Products/Debug/Wheel.app" ]; then
+if [ -d "$APP" ]; then
   launch_app
   wait_st '.windows | length == 1' 20
   app_post "/procs?space=$S&action=list" >/dev/null

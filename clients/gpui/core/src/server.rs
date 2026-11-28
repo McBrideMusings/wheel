@@ -1,7 +1,6 @@
-//! The server as the client carries and controls it: DaemonService.swift (the wheeld in the
-//! bundle and the launch agent `wheel-server.sh` runs it as), ServerControl.swift (how a restart
-//! runs, the restart window and the rollback that follows a wheeld that never answers again) and
-//! the words the header and the notices use. A client that meets a wheeld lacking ops it knows, or
+//! The server as the client carries and controls it: the wheeld in the bundle and the launch
+//! agent `wheel-server.sh` runs it as, how a restart runs, the restart window and the rollback
+//! that follows a wheeld that never answers again, and the words the header and the notices use. A client that meets a wheeld lacking ops it knows, or
 //! one whose running source is not the bundled one, offers Restart Server; it never restarts
 //! wheeld on its own (ADR-0020, ADR-0050). Every command here blocks, so `view/toasts.rs` runs
 //! them on a thread and reads the outcome at the next tick. Stop Server and Start Server from
@@ -19,7 +18,7 @@ pub const NO_ROLLBACK: &str = "This server was started by something other than W
 pub const RESTART_WINDOW_MS: u64 = 10_000;
 pub const ROLLBACK_COUNTDOWN_MS: u64 = 10_000;
 
-/// The wheeld this app carries (`apple/Mac/embed-wheeld.sh` puts it in the bundle, `tools/build.py`
+/// The wheeld this app carries (`clients/gpui/tools/embed-wheeld.sh` puts it in the bundle, `tools/build.py`
 /// runs that for this app): which daemon instance it is, where it listens, the source it was built
 /// from, and the script that copies it out of the bundle and runs it as its own launch agent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,7 +125,7 @@ impl Control {
         }
     }
     /// Run `op`; Ok with the script's last line (empty for a command), Err with why not, in the
-    /// Swift client's words.
+    /// the words the notices use.
     pub fn run(&self, op: Op) -> Result<String, String> {
         match self {
             Control::LaunchAgent(service) => service.run(op.verb()),
@@ -180,7 +179,7 @@ fn run(command: Option<&str>) -> Result<String, String> {
 /// or the running one lacks `lacks` ops this client knows (AppModel.serverRestartWaiting). Either
 /// way it is an offer: the window works with the running one (ADR-0050).
 /// `running` is the `status` host's source, None before that wheeld answered a `status` (then the
-/// source says nothing yet, as Swift's `serverSources` is nil without a host) and empty for a
+/// source says nothing yet) and empty for a
 /// wheeld that predates the hash.
 pub fn restart_waiting(connected: bool, running: Option<&str>, bundled: Option<&str>, lacks: usize) -> bool {
     connected && (matches!((running, bundled), (Some(r), Some(b)) if r != b) || lacks > 0)

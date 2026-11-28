@@ -2,7 +2,7 @@
 # § Web-server app in a pane (wheel-t5yu): an `app` entry whose program serves HTTP shows in a web
 # pane of the Mac app through the daemon's proxy. A page that streams server-sent events updates
 # without a reload, the pane's text equals a direct load of the program's own address, and a
-# stopped app shows a page saying it is not running. Needs `make build-client` and jq. With
+# stopped app shows a page saying it is not running. Needs `python3 clients/gpui/tools/build.py` and jq. With
 # WHEEL_SHOTS set, keeps app-proxy-<page|stopped>.png.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"

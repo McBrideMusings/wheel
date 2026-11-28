@@ -11,7 +11,7 @@ Two layers run separately (ADR-0020): the **client** (`/Applications/Wheel.app`,
 
 | Changed | Steps |
 | --- | --- |
-| `apple/` only (Mac app, WheelKit, WheelUI) | 1 |
+| `clients/gpui/` only (the Mac app) | 1 |
 | `cli/` | 1 (the running server finds `Helpers/wheel` by path, so it uses the new one at once) |
 | `daemon/`, `proto/`, `Cargo.lock` | 1, then 2 (each also stages and restarts the Linux host) |
 | `daemon/src/wheel.css`, `daemon/src/client.js` | 1, then 2 (compiled into `wheeld`) |
@@ -21,7 +21,7 @@ Two layers run separately (ADR-0020): the **client** (`/Applications/Wheel.app`,
 
 ## The order
 
-1. **Client:** `make deploy-client` (runner: `wheel: deploy`). Builds the Swift Release objects and the GPUI client on them (ADR-0040) and swaps `/Applications/Wheel.app`; the running app, its terminals and the agent that ran it stay up until the swap. The new app compares the running `wheeld`'s source hash with the bundled one and offers Restart Server when they differ. Confirm: `pgrep -fx /Applications/Wheel.app/Contents/MacOS/wheel-gpui` shows a process started after the install, the `wheeld` pid is unchanged, and `wheel status --json`'s `host.source` against `plutil -extract SourceHash raw /Applications/Wheel.app/Contents/Resources/WheelDaemon.plist` says whether the app offers a restart (different) or not (same). The step ends with `make deploy-linux` (below), whose last line names the Linux host's state.
+1. **Client:** `make deploy-client` (runner: `wheel: deploy`). Builds the GPUI client (`clients/gpui/tools/build.py release`, ADR-0040) and swaps `/Applications/Wheel.app`; the running app, its terminals and the agent that ran it stay up until the swap. The new app compares the running `wheeld`'s source hash with the bundled one and offers Restart Server when they differ. Confirm: `pgrep -fx /Applications/Wheel.app/Contents/MacOS/wheel-gpui` shows a process started after the install, the `wheeld` pid is unchanged, and `wheel status --json`'s `host.source` against `plutil -extract SourceHash raw /Applications/Wheel.app/Contents/Resources/WheelDaemon.plist` says whether the app offers a restart (different) or not (same). The step ends with `make deploy-linux` (below), whose last line names the Linux host's state.
 2. **Server, only when step 1 left it `different` and the person said yes:** `make restart-server` (it runs the installed app's `Resources/wheel-server.sh restart`: Current moves to the new version, the agent restarts). It ends every terminal and agent; the person decides when. Confirm `~/Library/Logs/wheel/restart-server.log` shows an old and a new pid, and `wheel status --json`'s `host.source` equals the installed `WheelDaemon.plist`'s `SourceHash`. The detached restart then runs `make restart-server-linux` (below) and writes its lines to the same log.
 3. **Built-in artifacts, after step 2:** built-ins are compiled into `wheeld` and installed as copies in `~/.wheel/artifacts/`. A starting `wheeld` brings every installed built-in that is behind up to date when none of its files was edited; one with an edited file stays as it is, and `wheel artifact builtin ls` lists it as `edited`. For that one run `wheel artifact builtin update <name>` (it shows the diff), then `--replace-edited` to take the shipped page or `--keep-edited` to keep the edit. `wheel artifact new --renderer <built-in>` reports a stale built-in renderer as a problem.
 4. **Phone, last:** `make deploy-phone` (needs `WHEEL_IOS_DEVICE`).

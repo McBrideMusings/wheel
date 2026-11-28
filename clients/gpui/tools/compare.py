@@ -1,25 +1,24 @@
 #!/usr/bin/env python3
-"""Side by side numbers for the two Mac clients against one fixture wheeld (wheel-ynjo.19).
+"""Startup, memory, CPU and frame numbers for the GPUI Mac client against one fixture wheeld (wheel-ynjo.19).
 
-    compare.py [--reps 3] [--clients swift,gpui] [--out DIR] [--phases startup,memory,cpu,working,frames]
+    compare.py [--reps 3] [--out DIR] [--phases startup,memory,cpu,working,frames]
 
-One fixture wheeld (`fixture.py`) serves both clients, one run after the other, interleaved
-(swift, gpui, swift, gpui, ...). Every run builds its own space on that wheeld: two agent panes
-(the fake agent), a terminal, a popped-out terminal, an artifact pane and a browser pane. The
-client opens hidden (Swift: `WHEEL_DEBUG_PORT` test mode; GPUI: `--hidden`), connects to it, and
-the script reads, per run:
+One fixture wheeld (`fixture.py`) serves every run, one after the other. Every run builds its own
+space on that wheeld: two agent panes (the fake agent), a terminal, a popped-out terminal, an
+artifact pane and a browser pane. The client opens hidden (`--hidden`, with `WHEEL_DEBUG_PORT` set),
+connects to it, and the script reads, per run:
 
   startup   process launch to a connected client whose space is drawn (see `ready_*`)
   memory    RSS (ps) and phys_footprint (footprint) idle after settle, after 40 replies, at the end
   cpu       idle mean over 10 s, and mean over the last 20 s of 36 s in which the agent replies
             every 2 s while ten characters a second are typed into its composer (perf-chat.sh)
   working   mean CPU over 20 s while both agents sit in a turn that sends nothing (the working arc turns)
-  frames    a 2.5 s window resize sweep: Swift reports `/metrics` (display-link gaps, main-thread
-            CPU), GPUI reports `/measure/sweep` (the time of each `Window::draw`, one per 16 ms step)
+  frames    a 2.5 s window resize sweep: `/measure/sweep` reports the gap between frames and the
+            time of each `Window::draw`, one per 16 ms step
 
 Each reading carries `uptime`'s load averages. Needs the repo's debug wheeld, `wheel`, wheel-fake-agent,
-and wheel-runner (`cargo build -p wheeld -p wheel-cli -p wheel-runner`), the
-GPUI app (`python3 clients/gpui/tools/build.py`) and the optimized Debug Mac app (`make compare-swift`).
+and wheel-runner (`cargo build -p wheeld -p wheel-cli -p wheel-runner`) and the
+GPUI app (`python3 clients/gpui/tools/build.py`).
 Writes results.json and results.md under --out. Never touches the installed Wheel.app or its wheeld.
 """
 import argparse, json, os, pathlib, re, statistics, subprocess, sys, threading, time, urllib.parse, urllib.request
@@ -30,9 +29,6 @@ from fixture import fixture  # noqa: E402
 
 REPO = here.parents[2]
 GPUI_APP = here.parent / 'target/app/Wheel.app'
-# The Swift app's debug server is compiled only into its Debug configuration, so the app measured is
-# that configuration built optimized (`make compare-swift`), set against the optimized GPUI build.
-SWIFT_APP = REPO / 'DerivedData-compare-opt.noindex/Build/Products/Debug/Wheel.app'
 MSG = '''## Reply N
 
 Prose with `inline code`, a path apple/Mac/Sources/AppModel.swift:120, a missing one missing/fileN.swift:9 and **bold** text long enough to wrap across lines in a narrow pane.
@@ -83,12 +79,7 @@ class Client:
         s = socket_free_port()
         self.port = s
         env = dict(self.env, WHEEL_DEBUG_PORT=str(s))
-        if self.kind == 'gpui':
-            command = [str(GPUI_APP / 'Contents/MacOS/wheel-gpui'), '--hidden', '--space', self.space]
-        else:
-            env['WHEEL_PREFS_SUITE'] = f'wheel.compare.{os.getpid()}.{s}'
-            self.suite = env['WHEEL_PREFS_SUITE']
-            command = [str(SWIFT_APP / 'Contents/MacOS/Wheel')]
+        command = [str(GPUI_APP / 'Contents/MacOS/wheel-gpui'), '--hidden', '--space', self.space]
         self.started = time.monotonic()
         self.proc = subprocess.Popen(command, env=env, stdout=log, stderr=log)
 
@@ -104,8 +95,6 @@ class Client:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait()
-        if self.kind == 'swift' and getattr(self, 'suite', None):
-            subprocess.run(['defaults', 'delete', self.suite], capture_output=True)
 
 
 def socket_free_port():
@@ -150,37 +139,18 @@ def ready_gpui(client, agent_pane):
     return s['connection'] == 'connected' and s.get('frames', 0) >= 1 and bool(pane and pane.get('visible'))
 
 
-def ready_swift(client, agent_pane):
-    s = client.state()
-    return s['connection'] == 'connected' and agent_pane in s.get('panes', {}) and s['active'] == client.space if 'active' in s else False
-
-
 def startup(client, agent_pane, timeout=60):
     """Seconds from launch to connected and the measured space's agent pane drawn."""
-    focused = False
     while time.monotonic() - client.started < timeout:
         if client.proc.poll() is not None:
             raise RuntimeError(f'{client.kind} exited with {client.proc.returncode}')
         try:
-            if client.kind == 'swift':
-                s = client.state()
-                if s.get('connection') == 'connected' and not focused:
-                    client.http('POST', '/focus', space=client.space)
-                    focused = True
-                    continue
-                if focused and wait_swift_drawn(s, client, agent_pane):
-                    return time.monotonic() - client.started
-            elif ready_gpui(client, agent_pane):
+            if ready_gpui(client, agent_pane):
                 return time.monotonic() - client.started
         except Exception:
             pass
         time.sleep(0.02)
     raise TimeoutError(f'{client.kind} did not show the space within {timeout} s')
-
-
-def wait_swift_drawn(state, client, agent_pane):
-    pane = state.get('panes', {}).get(agent_pane)
-    return bool(pane) and state.get('connection') == 'connected' and pane.get('visible', True) is not False and pane.get('frame', pane.get('rect', True)) not in (None, [0, 0, 0, 0])
 
 
 def run_cli(env, *args, timeout=60):
@@ -229,9 +199,6 @@ def activity(client, env, agent, agent_session, seconds=36):
             stop.wait(max(0, 2 - (time.monotonic() - t)))
 
     def type_loop():
-        if client.kind == 'swift':
-            client.http('POST', '/agent/typing', agent=agent_session, chars=int(seconds * 10), per_second=10)
-            return
         client.http('POST', '/agent/focus', agent=agent_session)
         for n in range(int(seconds * 10)):
             if stop.is_set():
@@ -263,19 +230,11 @@ def working(client, env, agents, seconds=20):
 
 
 def frames(client):
-    if client.kind == 'gpui':
-        report = client.http('POST', '/measure/sweep', timeout=60, seconds=2.5, by=300)
-        gap, draw = report['frame_gap_ms'], report['draw_ms']
-        return dict(kind='gap between frames (one Window::draw per 16 ms resize step)', frames=report['frames'], wall_s=round(report['wall_s'], 2),
-                    p50_ms=round(gap['median'], 2), p95_ms=round(gap['p95'], 2), max_ms=round(gap['max'], 2), over_34ms=gap['over_34'],
-                    draw_p50_ms=round(draw['median'], 2), draw_p95_ms=round(draw['p95'], 2), draw_max_ms=round(draw['max'], 2))
-    window = client.state()['windows'][0]['id']
-    client.http('POST', '/metrics', action='start')
-    client.http('POST', '/windows', action='sweep', window=window, seconds=2.5, by=300)
-    time.sleep(3.3)
-    report = client.http('POST', '/metrics', action='stop')
-    f = report['frame_ms']
-    return dict(kind='display-link gap per frame (GridMetrics, main thread)', frames=report['frames'], duration_ms=report['duration_ms'], p50_ms=f['p50'], p95_ms=f['p95'], max_ms=f['max'], over_34ms=f['over_34ms'], main_cpu_ms=report['main_cpu_ms'])
+    report = client.http('POST', '/measure/sweep', timeout=60, seconds=2.5, by=300)
+    gap, draw = report['frame_gap_ms'], report['draw_ms']
+    return dict(kind='gap between frames (one Window::draw per 16 ms resize step)', frames=report['frames'], wall_s=round(report['wall_s'], 2),
+                p50_ms=round(gap['median'], 2), p95_ms=round(gap['p95'], 2), max_ms=round(gap['max'], 2), over_34ms=gap['over_34'],
+                draw_p50_ms=round(draw['median'], 2), draw_p95_ms=round(draw['p95'], 2), draw_max_ms=round(draw['max'], 2))
 
 
 def one_run(kind, rep, env, info, scratch, phases):
@@ -314,8 +273,6 @@ def one_run(kind, rep, env, info, scratch, phases):
             if 'memory' in phases:
                 time.sleep(3)
                 run['mem_end'] = memory(client, scratch)
-            if client.kind == 'swift':
-                run['swift_requests'] = {k: v for k, v in json.loads(run_cli(env, 'status', '--json')).get('requests', {}).items() if k.startswith('mac ')}
         finally:
             client.stop()
             try:
@@ -331,9 +288,7 @@ def du(path):
 
 def sizes():
     out = {}
-    swift_release = REPO / 'DerivedData-deploy-release.noindex/Build/Products/Release/Wheel.app'
-    for name, app, binary in [('swift_measured_debug_O', SWIFT_APP, 'Contents/MacOS/Wheel'), ('swift_release', swift_release, 'Contents/MacOS/Wheel'),
-                              ('gpui_release', GPUI_APP, 'Contents/MacOS/wheel-gpui')]:
+    for name, app, binary in [('gpui_release', GPUI_APP, 'Contents/MacOS/wheel-gpui')]:
         if app.exists():
             exe = app / binary
             out[name] = dict(app=str(app), bundle_mb=round(du(app), 1), binary_mb=round(exe.stat().st_size / 1048576, 1),
@@ -364,7 +319,7 @@ def summarize(runs, kinds):
 
 
 def markdown(report, kinds):
-    lines = [f"# Swift vs GPUI, one fixture wheeld (wheel-ynjo.19)", '', f"Run at {report['started']}; {report['reps']} runs per client, interleaved. Cells are median (min-max). Machine load averages per run are in results.json.", '']
+    lines = [f"# GPUI client, one fixture wheeld (wheel-ynjo.19)", '', f"Run at {report['started']}; {report['reps']} runs. Cells are median (min-max). Machine load averages per run are in results.json.", '']
     lines += ['| measure | ' + ' | '.join(kinds) + ' |', '|---|' + '---|' * len(kinds)]
     for label, _ in METRICS:
         cells = []
@@ -384,11 +339,10 @@ def markdown(report, kinds):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--reps', type=int, default=3)
-    ap.add_argument('--clients', default='swift,gpui')
     ap.add_argument('--phases', default='startup,memory,cpu,working,frames')
     ap.add_argument('--out', default='/private/tmp/claude/wheel/compare')
     args = ap.parse_args()
-    kinds, phases = args.clients.split(','), set(args.phases.split(','))
+    kinds, phases = ['gpui'], set(args.phases.split(','))
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     scratch = out / 'scratch'
