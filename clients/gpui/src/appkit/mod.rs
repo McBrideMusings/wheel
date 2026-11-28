@@ -8,6 +8,7 @@ pub mod live_resize;
 pub mod motion;
 pub mod page_scheme;
 pub mod pane_host;
+pub mod panels;
 pub mod status_item;
 pub mod video_stream;
 pub mod web;

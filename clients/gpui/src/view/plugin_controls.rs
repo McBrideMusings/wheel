@@ -1,7 +1,7 @@
 //! The rest of WheelUI's components drawn by GPUI (wheel-4d1o.3): Table, Form, Section,
 //! LabeledContent, Grid, ZStack, the presented Modal, Alert and ConfirmationDialog, Popover, the
-//! value controls (ChoicePicker, CheckBox, Stepper, Slider, ColorPicker, DateTimeInput), Tabs,
-//! Menu, Toolbar, the navigation and split views, ViewThatFits, Gauge, Chart, ShareLink,
+//! value controls (ChoicePicker, CheckBox, Stepper, Slider, ColorPicker, which opens the colour panel, DateTimeInput), Tabs,
+//! Menu, Toolbar, the navigation and split views, ViewThatFits, Gauge, Chart, ShareLink (the share picker),
 //! PasteButton and the Unsupported placeholder, with the defaults `SystemControls.swift`,
 //! `Basics.swift` and `Table.swift` give them. Canvas and the embeds, VideoStream among them, draw elsewhere.
 use super::plugin::{Entry, Fit, Pick};
@@ -232,10 +232,16 @@ impl Draw<'_> {
             "Slider" => self.slider(n, outer, cx),
             "ColorPicker" => {
                 let swatch = n.value().and_then(Json::as_str).and_then(hex).unwrap_or((ACCENT << 8) | 0xff);
-                // hack: draws the colour well only; NSColorPanel is wheel-4d1o.9.
-                div().flex().flex_row().items_center().gap(px(8.)).child(Self::label(n.string("title").unwrap_or("").to_owned()))
-                    .child(div().w(px(44.)).h(px(22.)).p(px(3.)).rounded(px(5.)).bg(rgba(CONTROL_BG)).child(div().size_full().rounded(px(3.)).bg(rgba(swatch))))
-                    .into_any_element()
+                let mut well = div().id(el_id(self.pane, &n.id, "well")).relative().w(px(44.)).h(px(22.)).p(px(3.)).rounded(px(5.)).bg(rgba(CONTROL_BG))
+                    .child(div().size_full().rounded(px(3.)).bg(rgba(swatch))).child(recorded(self.pane, &format!("{}#well", n.id), self.controls));
+                if !inner.disabled {
+                    let (pane, id) = (self.pane.to_owned(), n.id.clone());
+                    well = well.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                        this.plugin_color_open(&pane, &id, cx);
+                        cx.notify();
+                    }));
+                }
+                div().flex().flex_row().items_center().gap(px(8.)).child(Self::label(n.string("title").unwrap_or("").to_owned())).child(well).into_any_element()
             }
             "DateTimeInput" => {
                 let value = n.value().map(json_text).unwrap_or_default();
@@ -287,8 +293,8 @@ impl Draw<'_> {
             "Canvas" => self.canvas(n, outer, cx),
             "ShareLink" => {
                 let title = n.string("title").unwrap_or("Share").to_owned();
-                // hack: draws the button; the sharing picker is wheel-4d1o.9.
-                self.push_button(n, "square.and.arrow.up", title, inner, None, cx)
+                let (pane, id) = (self.pane.to_owned(), n.id.clone());
+                self.push_button(n, "square.and.arrow.up", title, inner, Some(Box::new(move |this: &mut Client, _: &mut Context<Client>| this.plugin_share(&pane, &id))), cx)
             }
             "PasteButton" => {
                 let (pane, id) = (self.pane.to_owned(), n.id.clone());

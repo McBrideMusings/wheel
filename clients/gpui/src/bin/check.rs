@@ -6734,7 +6734,9 @@ async fn stream_embeds_in_gpui(connection: &mut Connection, layouts: &mut usize,
 /// (wheel-4d1o.3) run before the reload: a header click sorts the view-sorted Table and flips
 /// it, and leaves the page-sorted one as sent; the Modal's trigger opens its sheet and Done
 /// closes it; the table rows' ViewThatFits choose their wide child at the pane's width and
-/// their stacked one at 420 points.
+/// their stacked one at 420 points. Case 8 (wheel-4d1o.9): the ColorPicker's well opens the
+/// colour panel, whose colour reaches the node as uppercase hex, and the ShareLink builds the share
+/// picker with its URL.
 async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, window: ClientWindow, output: &std::path::Path, pane: &str, cx: &mut AsyncApp) -> Result<Value> {
     let preview = |window: ClientWindow, cx: &mut AsyncApp| plugin_preview(window, pane, cx);
     ensure!(window.update(cx, |c, _, _| c.preview_plugin(pane))?, "preview_plugin found no plugin pane {pane}");
@@ -6875,6 +6877,49 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     window.update(cx, |c, _, _| c.plugin_preview_width(pane, None))?;
     draw(window, None, cx)?;
     ensure!(unstacked.is_empty(), "drawn at 420 points every table row should stack: {} of {} did not, first {:?}", unstacked.len(), fit_rows.len(), unstacked.first());
+    // Case 8 (wheel-4d1o.9): a click on the ColorPicker's well points the colour panel at it
+    // showing #3478F6, and a colour set on the panel reaches the node through the panel's own
+    // target and action as uppercase #RRGGBB; a press on the ShareLink builds the share picker
+    // with its item as a URL.
+    let drawn_of = |kind: &str, tag: &str, cx: &mut AsyncApp| -> Result<String> {
+        for (id, ..) in ours.iter().filter(|(_, k, _)| k == kind) {
+            if drawn_copy(window, &format!("{id}{tag}"), cx)? {
+                return Ok(id.clone());
+            }
+        }
+        anyhow::bail!("GPUI drew none of the gallery's {kind}s")
+    };
+    let press_shown = |id: &str, cx: &mut AsyncApp| -> Result<()> {
+        scroll_to(window, 0., cx)?;
+        let at = window.update(cx, |c, _, _| c.control_bounds(pane, id))?.ok_or_else(|| anyhow::anyhow!("GPUI drew no {id}"))?;
+        scroll_to(window, (at.1 - body.1 - 40.).max(0.), cx)?;
+        press_recorded(window, pane, id, cx)
+    };
+    scroll_to(window, 0., cx)?;
+    let color = drawn_of("ColorPicker", "#well", cx)?;
+    press_shown(&format!("{color}#well"), cx)?;
+    let opened = preview(window, cx)?["color_panel"].clone();
+    ensure!(opened["component"] == color.as_str() && opened["open"] == true && opened["color"] == "#3478F6" && opened["shows_alpha"] == true,
+        "a click on {color}'s well should open the colour panel on it showing #3478F6 with opacity: {opened}");
+    let sent = plugin_op(window, pane, json!({"action": "color_panel", "value": "#ff6b35"}), cx)?;
+    ensure!(sent["ok"] == true, "the colour panel refused #ff6b35: {sent}");
+    let mut picked = Value::Null;
+    for _ in 0..50 {
+        pump(connection, 50, layouts, window, cx).await?;
+        draw(window, None, cx)?;
+        picked = preview(window, cx)?["color_panel"].clone();
+        if picked["value"] == "#FF6B35" {
+            break;
+        }
+    }
+    ensure!(picked["value"] == "#FF6B35" && picked["color"] == "#FF6B35", "#ff6b35 set on the colour panel should write #FF6B35 to {color}: {picked}");
+    scroll_to(window, 0., cx)?;
+    let share = drawn_of("ShareLink", "", cx)?;
+    press_shown(&share, cx)?;
+    let shared = preview(window, cx)?["share"].clone();
+    ensure!(shared["component"] == share.as_str() && shared["items"] == json!([{"url": "https://apple.com"}]),
+        "a press on {share} should build the share picker with the URL https://apple.com: {shared}");
+    scroll_to(window, 0., cx)?;
     // Case 4: `wheel pane reload` runs the script from the top.
     let restarts = preview(window, cx)?["restarts"].as_u64().unwrap_or(0);
     let (ok, _, err) = run_pumped(&["pane", "reload", pane], connection, layouts, window, cx).await?;
@@ -6894,7 +6939,8 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     eprintln!("wheel-gpui: the gallery in GPUI: {} components, {pages} pages, {} classes", ours.len(), classes.len());
     Ok(json!({"components": ours.len(), "pages": pages, "classes": classes, "field": field, "pressed": pressed, "restarts": reloaded["restarts"],
         "sorted": {"table": viewed, "by_title": sorted, "page_sorted": paged}, "modal": {"id": modal, "trigger": trigger, "sheet": sheet_png},
-        "fits": {"rows": fit_rows.len(), "pane_width": body.2, "at_420": fits_png}}))
+        "fits": {"rows": fit_rows.len(), "pane_width": body.2, "at_420": fits_png},
+        "color_picker": {"id": color, "opened": opened, "picked": picked}, "share_link": {"id": share, "picker": shared}}))
 }
 
 /// The fixture's `dialogs` pane drawn by GPUI (wheel-4d1o.3), whose script owns what SwiftUI

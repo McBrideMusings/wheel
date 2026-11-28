@@ -127,6 +127,17 @@ pub struct Menus {
     built: Vec<Json>,
 }
 
+/// The colour panel (made at the first ColorPicker opened, its picks answering through a channel)
+/// and the ColorPicker it writes to as (pane, node id), and the share picker last opened with its
+/// pane and ShareLink.
+#[derive(Default)]
+pub struct Panels {
+    color: Option<crate::appkit::panels::ColorPanel>,
+    color_for: Option<(String, String)>,
+    share: crate::appkit::panels::Share,
+    share_for: Option<(String, String)>,
+}
+
 /// A scroll of the pane's page asked from outside the pointer: to an edge, or by a distance in
 /// points (positive is down).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -621,6 +632,46 @@ impl Client {
         }
     }
 
+    /// A click on ColorPicker `id`'s well: the colour panel shows the node's colour (opacity per
+    /// `supportsOpacity`, default true) and writes each colour picked to the node, until a later well takes it.
+    pub fn plugin_color_open(&mut self, pane: &str, id: &str, cx: &mut Context<Self>) {
+        let Some(n) = self.plugins.get(pane).and_then(|h| h.pane.tree.node(id)) else { return };
+        let hex = n.value().and_then(Json::as_str).filter(|v| crate::appkit::panels::hex_rgb(v).is_some()).map(str::to_owned)
+            .unwrap_or_else(|| format!("#{:06X}", super::plugin_draw::ACCENT));
+        let alpha = n.bool("supportsOpacity").unwrap_or(true);
+        if self.plugin_panels.color.is_none() {
+            let (tx, mut rx) = futures::channel::mpsc::unbounded();
+            self.plugin_panels.color = Some(crate::appkit::panels::ColorPanel::new(self.hidden, tx));
+            cx.spawn(async move |this, cx| {
+                use futures::StreamExt;
+                while let Some(hex) = rx.next().await {
+                    if this.update(cx, |c, cx| { c.plugin_color_picked(hex, cx); cx.notify(); }).is_err() {
+                        break;
+                    }
+                }
+            }).detach();
+        }
+        self.plugin_panels.color.as_ref().unwrap().open(&hex, alpha);
+        self.plugin_panels.color_for = Some((pane.to_owned(), id.to_owned()));
+    }
+
+    /// The colour panel sent `hex`: the ColorPicker it serves takes it as its value.
+    fn plugin_color_picked(&mut self, hex: String, cx: &mut App) {
+        if let Some((pane, id)) = self.plugin_panels.color_for.clone() {
+            self.plugin_set(&pane, &id, Json::String(hex), cx);
+        }
+    }
+
+    /// A press on ShareLink `id`: the share picker opens under where the link was drawn, with its
+    /// `item`. SwiftUI's ShareLink drops `subject` and `message` on the Mac, so they go nowhere here either.
+    pub fn plugin_share(&mut self, pane: &str, id: &str) {
+        let Some(n) = self.plugins.get(pane).and_then(|h| h.pane.tree.node(id)) else { return };
+        let item = n.string("item").unwrap_or("").to_owned();
+        let at = self.control_bounds(pane, id).map_or([0.; 4], |(x, y, w, h)| [x, y, w, h].map(f64::from));
+        self.plugin_panels.share.open(self.native.ns_view(), at, &item, self.hidden);
+        self.plugin_panels.share_for = Some((pane.to_owned(), id.to_owned()));
+    }
+
     /// Draws previewed pane `pane` at `width` instead of the pane's own, for a check; None goes back.
     pub fn plugin_preview_width(&mut self, pane: &str, width: Option<f32>) -> bool {
         let Some(host) = self.plugins.get_mut(pane) else { return false };
@@ -637,7 +688,9 @@ impl Client {
 
     /// The `plugin` op on plugin pane `pane` (the debug server's `/plugin`, the check): `args.action`
     /// is `state`, `press`, `hover`, `set`, `raise`, `scroll`, `agent_send`, `stream_key` or
-    /// `stream_click`, with `component`, `value`, `key`, `context`, `to` and `dy`. The reply is `ok`
+    /// `stream_click`, with `component`, `value`, `key`, `context`, `to` and `dy`, or `color_panel`, whose
+    /// `value` (`#RRGGBB`) is set on the colour panel serving one of the pane's ColorPickers, as a
+    /// person's pick sets it. The reply is `ok`
     /// and the pane's state ([`Client::plugin_state`]), or `ok` false and a `message` when no plugin
     /// pane `pane` runs here.
     pub fn plugin_op(&mut self, pane: &str, args: &Json, cx: &mut Context<Self>) -> Json {
@@ -667,6 +720,7 @@ impl Client {
                 _ => false,
             },
             "stream_click" => component.is_some_and(|c| self.plugin_stream_touch(pane, &c, &wheel_gpui_core::native::StreamTouch::Click)),
+            "color_panel" => value.is_some_and(|v| self.plugin_panels.color_for.as_ref().is_some_and(|(p, _)| p == pane) && self.plugin_panels.color.as_ref().is_some_and(|c| c.pick(&v))),
             _ => true,
         };
         cx.notify();
@@ -723,6 +777,17 @@ impl Client {
             "canvases": host.canvases.borrow().iter().map(|(id, c)| (id.clone(), c.borrow().json())).collect::<serde_json::Map<_, _>>(),
             "embeds": self.plugin_embeds_json(pane),
             "menu": self.plugin_menu.open.as_ref().filter(|(p, _)| p == pane).map(|_| self.plugin_menu.built.clone()),
+            "color_panel": self.plugin_panels.color_for.as_ref().filter(|(at, _)| at == pane).map(|(_, id)| {
+                let mut v = self.plugin_panels.color.as_ref().map_or(Json::Null, |c| c.state());
+                v["component"] = id.clone().into();
+                v["value"] = p.tree.node(id).and_then(|n| n.value()).cloned().unwrap_or(Json::Null);
+                v
+            }),
+            "share": self.plugin_panels.share_for.as_ref().filter(|(at, _)| at == pane).map(|(_, id)| {
+                let mut v = self.plugin_panels.share.state();
+                v["component"] = id.clone().into();
+                v
+            }),
         })
     }
 }
