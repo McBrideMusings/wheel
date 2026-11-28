@@ -155,7 +155,7 @@ struct PaneMenu: View {
 }
 
 /// The artifacts a pane in this space may show, project first then machine.
-private struct ArtifactPicker: View {
+struct ArtifactPicker: View {
     let model: PhoneModel
     let pick: (ArtifactInfo) -> Void
     @Environment(\.dismiss) private var dismiss

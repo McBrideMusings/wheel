@@ -32,6 +32,10 @@ struct SpaceCarousel: View {
     @State private var settingsOpen = false
     @State private var settingsTab: SettingsTab = .global
     @State private var settingsProject: String?
+    /// The on-screen keyboard is up: the pane pill hides (HANDOFF.md §4.1).
+    @State private var keyboardUp = false
+    /// The pane pill's + asked for an artifact to open beside the shown pane.
+    @State private var pickingArtifact = false
 
     var body: some View {
         GeometryReader { geo in
@@ -82,6 +86,21 @@ struct SpaceCarousel: View {
                         PinSheetView(model: model, space: space, sheet: sheet, pane: pane) { kindView($0) }
                     }
                 }
+                // The pill's place under the pages; the pill itself is the overlay below.
+                if showsPill(pages: pages) {
+                    Color.clear.frame(height: Racks.Pill.top + Racks.Pill.height + Racks.Pill.bottom)
+                }
+            }
+            // The pill sits a fixed distance from the screen's bottom edge, whatever the safe area says, and never
+            // rides up with a rising keyboard in the moment before the keyboard's notice hides it.
+            .ignoresSafeArea(.container, edges: showsPill(pages: pages) ? .bottom : [])
+            .overlay(alignment: .bottom) {
+                if showsPill(pages: pages) {
+                    pill(pages: pages)
+                        .padding(.bottom, Racks.Pill.bottom)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                        .ignoresSafeArea([.container, .keyboard], edges: .bottom)
+                }
             }
             .onChange(of: trayIDs) { _, ids in trayChanged(ids) }
             .onChange(of: pinnedIDs) { old, new in pinsChanged(from: old, to: new) }
@@ -98,6 +117,13 @@ struct SpaceCarousel: View {
             }
             .onChange(of: shownPageName(pages: pages), initial: true) { _, name in Log.info("page name: \(name ?? "none")") }
             .onChange(of: panesOpen) { _, open in Log.info("panes list \(open ? "open" : "closed"): \(panes.count) panes") }
+            .modifier(KeyboardWatch(up: $keyboardUp))
+            .sheet(isPresented: $pickingArtifact) {
+                ArtifactPicker(model: model) { info in
+                    pickingArtifact = false
+                    if let beside = besidePane { model.newPane(beside: beside, .artifact(info)) }
+                }
+            }
         }
         // Another mode or space shows its pages, never the list.
         // Back in Spaces, the page the space showed last.
@@ -124,10 +150,6 @@ struct SpaceCarousel: View {
             if let space = model.activeSpace, let new, new != Pages.trayID, new != space.focus { model.focus(space: space.id, pane: new) }
         }
         .task { await driveFromEnvironment() }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
-            let top = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect)?.minY ?? 0
-            Log.info("keyboard up, top \(Int(top.rounded()))")
-        }
         .sheet(isPresented: $settingsOpen) {
             SettingsView(model: model, servers: servers, tab: $settingsTab, project: $settingsProject)
         }
@@ -398,6 +420,59 @@ struct SpaceCarousel: View {
     }
 
     private func go(_ id: String) { withAnimation { page = id } }
+
+    /// The pill shows over a space's pages, never over the panes list or while the keyboard is up.
+    private func showsPill(pages: Pages) -> Bool {
+        showsPages && !panesOpen && !keyboardUp && !pages.pageIDs.isEmpty
+    }
+
+    /// The pane pill: one item per page (in Orchestrator mode the chat first, then the panes it shows), the tray's
+    /// page last, and a + whose menu makes a pane beside the shown one.
+    private func pill(pages: Pages) -> some View {
+        let space = model.activeSpace
+        let needs = { (id: String) in if case .needsYou = model.paneStatus(id) { true } else { false } }
+        var items = pages.panes.map { pane in
+            PillItem(id: pane.id,
+                     glyph: PillItem.glyph(pane.kind,
+                                           plugin: model.pluginPanes[pane.id] != nil, chat: pane.id == model.orchestratorPane),
+                     label: space.map { model.pageName(pane.id, in: $0) } ?? pane.id,
+                     needsYou: needs(pane.id))
+        }
+        if !pages.tray.isEmpty {
+            items.append(PillItem(id: Pages.trayID, glyph: .symbol("tray"), label: "Backgrounded panes", needsYou: trayNeedsYou(pages.tray)))
+        }
+        let shown = pages.pageIDs.contains(page ?? "") ? page : pages.pageIDs.first
+        return PanePill(items: items, selected: shown) { id in
+            Log.info("pane pill: tap \(id)")
+            // Set without an animation: an animated jump in the paged TabView can come to rest a page past the target.
+            page = id
+        } menu: {
+            ForEach(AgentInfo.pickable(model.agents), id: \.name) { agent in
+                Button { newPane(.agent(agent.name)) } label: { AgentLogo.label(agent.name.capitalized, agent: agent.name) }
+            }
+            Button("Terminal", systemImage: "terminal") { newPane(.terminal) }
+                .accessibilityIdentifier("new pane terminal")
+            Button("Browser", systemImage: "globe") { newPane(.browser) }
+                .accessibilityIdentifier("new pane browser")
+            Button("Artifact…", systemImage: "doc.text") {
+                model.listArtifacts()
+                pickingArtifact = true
+            }
+            .accessibilityIdentifier("new pane artifact")
+        }
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { rect in
+            let screen = KeyboardWatch.screenSize
+            Log.info("pane pill at \(Int(rect.minX)),\(Int(rect.minY)) \(Int(rect.width))x\(Int(rect.height)) on a \(Int(screen.width))x\(Int(screen.height)) screen, \(items.count) items")
+        }
+    }
+
+    /// The pane a new pane from the pill goes beside: the one on screen, else the space's focus.
+    private var besidePane: String? { shownPane(pages: pages) ?? model.activeSpace?.focus }
+
+    private func newPane(_ kind: PhoneModel.NewPane) {
+        guard let beside = besidePane else { return }
+        model.newPane(beside: beside, kind)
+    }
 
     /// Under Orchestrator mode's title: the current topic's line on every page, which opens its notes, then the
     /// shown page's name on every page but the chat (whose model menu is on its composer).
@@ -931,4 +1006,51 @@ private struct ServerPrompts: ViewModifier {
                 Text("The phone stops connecting to it. Pairing again takes a new code from that server.")
             }
     }
+}
+
+/// Keeps `up` true while an on-screen keyboard covers part of the screen, for the pane pill to hide (HANDOFF.md §4.1).
+private struct KeyboardWatch: ViewModifier {
+    @Binding var up: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
+                let frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? .zero
+                let responder = FirstResponder.find()
+                Log.info("keyboard up, top \(Int(frame.minY.rounded())), for \(responder.map { String(describing: type(of: $0)) } ?? "none")")
+                // Only a text field's keyboard counts: an opening menu takes first responder and posts this notice too,
+                // and hiding the pill then would close the + menu. A hardware keyboard reports a frame below the screen.
+                up = responder is UIKeyInput && Self.coversScreen(frame)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in up = false }
+            .onChange(of: up) { _, up in Log.info("pane pill \(up ? "hidden: keyboard up" : "shown")") }
+    }
+
+    /// The screen's size in points; zero before a scene connects.
+    static var screenSize: CGSize {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.first?.screen.bounds.size ?? .zero
+    }
+
+    private static func coversScreen(_ frame: CGRect) -> Bool {
+        let height = screenSize.height
+        return frame.height > 0 && (height == 0 || frame.minY < height)
+    }
+}
+
+/// The view that holds the keyboard, for the log line that says which view raised it.
+@MainActor enum FirstResponder {
+    private static weak var found: UIResponder?
+
+    static func find() -> UIResponder? {
+        found = nil
+        UIApplication.shared.sendAction(#selector(UIResponder.wheelReportFirstResponder), to: nil, from: nil, for: nil)
+        return found
+    }
+
+    fileprivate static func report(_ responder: UIResponder) { found = responder }
+}
+
+extension UIResponder {
+    @MainActor @objc fileprivate func wheelReportFirstResponder() { FirstResponder.report(self) }
 }
