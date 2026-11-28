@@ -843,6 +843,12 @@ impl Driver {
         if let Some(model) = &self.launch.model {
             params["model"] = json!(model);
         }
+        if self.launch.voice_agent {
+            // A voice agent only speaks: nothing it runs may write or ask, and its thread is never kept.
+            params["approvalPolicy"] = json!("never");
+            params["sandbox"] = json!("read-only");
+            params["ephemeral"] = json!(true);
+        }
         params
     }
 

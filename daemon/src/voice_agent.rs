@@ -20,6 +20,9 @@ use crate::agent::Agent;
 use crate::driver::{self, Conversation, DriverEvent, DriverHandle, Launch};
 use crate::resume::Harness;
 
+/// How long a voice agent's process may take to be ready before `agent_voice` gives up on it.
+const READY_WITHIN: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The voice agent's brief, which replaces its harness's own instructions.
 pub(crate) const VOICE_BRIEF: &str = include_str!("voice-agent.md");
 
@@ -39,15 +42,18 @@ impl Drop for VoiceAgent {
 }
 
 impl VoiceAgent {
-    /// Start a voice agent for `voiced`, streaming what it says to `out`. Refused for a harness
-    /// with no voice model.
-    pub(crate) fn start(voiced: &Arc<Agent>, out: mpsc::Sender<ServerMsg>) -> Result<VoiceAgent, String> {
+    /// Start a voice agent for `voiced`, streaming what it says to `out`, once its process is up.
+    /// Refused for a harness with no voice model, and when the process ends before it is ready
+    /// (a harness that does not know the model ends so).
+    pub(crate) async fn start(voiced: &Arc<Agent>, out: mpsc::Sender<ServerMsg>) -> Result<VoiceAgent, String> {
         let harness = voiced.harness();
         let model = driver::voice_model(harness).ok_or_else(|| format!("{} has no voice mode", harness.name()))?;
         // A folder of its own, so no project's files or instructions reach it.
         let cwd = std::env::temp_dir().join("wheel-voice-agent");
         std::fs::create_dir_all(&cwd).map_err(|e| format!("could not make {}: {e}", cwd.display()))?;
-        let handle = driver::launch(Launch {
+        // Heard from now, so what the person says while the process starts is spoken once it is up.
+        let heard = voiced.subscribe();
+        let mut handle = driver::launch(Launch {
             agent: harness,
             command: voiced.command().to_owned(),
             cwd,
@@ -62,8 +68,29 @@ impl VoiceAgent {
             voice_agent: true,
         })?;
         let pid = handle._group.0;
+        let options = tokio::time::timeout(READY_WITHIN, async {
+            loop {
+                match handle.events.recv().await {
+                    Some(DriverEvent::Ready { options, .. }) => return Ok(options),
+                    Some(DriverEvent::Exited { error }) => {
+                        return Err(error.unwrap_or_else(|| "the voice agent's process ended as it started".into()))
+                    }
+                    Some(_) => {}
+                    None => return Err("the voice agent's process ended as it started".into()),
+                }
+            }
+        })
+        .await
+        .map_err(|_| format!("the voice agent was not ready within {} s", READY_WITHIN.as_secs()))??;
+        let offered = options.iter().find(|o| o.id == "model").and_then(|o| match &o.kind {
+            ConfigKind::Select { choices, .. } => Some(choices.iter().any(|c| c.value == model)),
+            _ => None,
+        });
+        if offered == Some(false) {
+            tracing::warn!(agent = %voiced.name, model, "the voice agent's harness does not list its voice model");
+        }
         tracing::info!(agent = %voiced.name, pid, model, "voice agent started");
-        let task = tokio::spawn(run(voiced.name.clone(), model, voiced.subscribe(), handle, out));
+        let task = tokio::spawn(run(voiced.name.clone(), heard, handle, out));
         Ok(VoiceAgent { harness, model, pid, task })
     }
 
@@ -213,7 +240,6 @@ fn ms(since: Instant) -> u64 {
 
 async fn run(
     agent: String,
-    model: &'static str,
     mut heard: broadcast::Receiver<StampedEvent>,
     mut voice: DriverHandle,
     out: mpsc::Sender<ServerMsg>,
@@ -221,7 +247,6 @@ async fn run(
     let mut listener = Listener::default();
     let mut queue: VecDeque<Feed> = VecDeque::new();
     let mut speaking: Option<Speaking> = None;
-    let mut ready = false;
     // The turn of the person's latest message: feeds about older turns are stale.
     let mut newest = 0;
     loop {
@@ -248,16 +273,6 @@ async fn run(
                 Err(broadcast::error::RecvError::Closed) => return,
             },
             event = voice.events.recv() => match event {
-                Some(DriverEvent::Ready { options, .. }) => {
-                    ready = true;
-                    let offered = options.iter().find(|o| o.id == "model").and_then(|o| match &o.kind {
-                        ConfigKind::Select { choices, .. } => Some(choices.iter().any(|c| c.value == model)),
-                        _ => None,
-                    });
-                    if offered == Some(false) {
-                        tracing::warn!(%agent, model, "the voice agent's harness does not list its voice model");
-                    }
-                }
                 Some(DriverEvent::Transcript(AgentEvent::Text { text })) => {
                     if let Some(s) = speaking.as_mut().filter(|s| !s.dropped) {
                         // A turn that says nothing but blank space sends nothing at all.
@@ -291,7 +306,7 @@ async fn run(
                 None => return,
             },
         }
-        if ready && speaking.is_none() {
+        if speaking.is_none() {
             if let Some(feed) = queue.pop_front() {
                 if voice.input.prompt(feed.prompt()).is_err() {
                     return;

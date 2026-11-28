@@ -84,7 +84,8 @@ pub struct Launch {
 pub fn voice_model(agent: Harness) -> Option<&'static str> {
     match agent {
         Harness::Claude => Some("haiku"),
-        Harness::Codex | Harness::Pi => None,
+        Harness::Codex => Some("gpt-6.1-terra"),
+        Harness::Pi => None,
     }
 }
 

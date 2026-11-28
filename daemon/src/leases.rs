@@ -74,13 +74,12 @@ impl Leases {
 
     /// Run `f` while `peer` holds `key`, with the table locked so the holder cannot change meanwhile;
     /// refused when it does not hold it.
-    pub(crate) fn while_held(&self, key: &str, peer: SocketAddr, f: impl FnOnce()) -> Result<(), String> {
+    pub(crate) fn while_held<T>(&self, key: &str, peer: SocketAddr, f: impl FnOnce() -> T) -> Result<T, String> {
         let held = self.held.lock().unwrap();
         if held.get(key) != Some(&peer) {
             return Err(format!("this connection does not hold the {key} lease"));
         }
-        f();
-        Ok(())
+        Ok(f())
     }
 
     /// Every held key and its holder's id, for `status`.
@@ -112,25 +111,35 @@ impl crate::server::AppState {
 
     /// Name the agent voice mode talks to, or clear it; only the `voice` holder may (ADR-0055). A
     /// named agent gets a voice agent speaking for it to `out`, the holder's connection (ADR-0059).
-    pub(crate) fn agent_voice(
+    /// `call` is this call's number from `voice_calls`; a later call wins over one still starting.
+    pub(crate) async fn agent_voice(
         &self,
+        call: u64,
         agent: Option<&str>,
         peer: SocketAddr,
         out: &tokio::sync::mpsc::Sender<wheel_proto::ServerMsg>,
     ) -> Result<(), String> {
+        use std::sync::atomic::Ordering;
         let agent = agent.map(|a| self.resolve_agent(a).map(|r| r.agent)).transpose()?;
         // Checked before the voice agent starts, so a refusal starts nothing.
         self.leases.while_held("voice", peer, || {})?;
         let next = match agent {
             Some(agent) => {
-                let voice = crate::voice_agent::VoiceAgent::start(&agent, out.clone())?;
+                let voice = crate::voice_agent::VoiceAgent::start(&agent, out.clone()).await?;
                 Some(Voiced { peer, agent, voice })
             }
             None => None,
         };
         // Checked again under the table's lock, so a takeover cannot land between the check and
-        // the mark; a voice agent started for a lost lease is dropped, which ends it.
-        self.leases.while_held("voice", peer, || self.set_voiced(next))
+        // the mark; a voice agent started for a lost lease, or for a call a later one replaced
+        // while it started, is dropped, which ends it.
+        self.leases.while_held("voice", peer, || {
+            if self.voice_calls.load(Ordering::SeqCst) != call {
+                return Err("a later agent_voice replaced this one".to_owned());
+            }
+            self.set_voiced(next);
+            Ok(())
+        })?
     }
 
     /// Move the voice line to `next`, turning it off on the agent that had it.

@@ -6,8 +6,13 @@
 //! event when a turn begins, `user_message` and `agent_message` events for what was said, and a
 //! `task_complete` (or `turn_aborted`) event when it ends. Resuming an id with no rollout is an
 //! error, as Codex's is. `turn/interrupt` stops the running turn.
-//! `model/list` offers `fake-codex` and the hidden `fake-codex-mini`; `thread/start` answers with
-//! the `model` it was given, `fake-codex` without one.
+//! `model/list` offers `fake-codex`, the hidden `fake-codex-mini` and `gpt-6.1-terra` (left out
+//! when started with `--no-terra`); `thread/start` answers with the `model` it was given,
+//! `fake-codex` without one.
+//!
+//! An ephemeral `thread/start` with `developerInstructions` is a voice agent's thread, refused
+//! unless it is read-only and never asks. Each of its turns answers `Voice says: <the prompt's
+//! second line>.`, after 3 s when the prompt contains "slow voice", and keeps no rollout.
 //!
 //! Each `turn/start` prompt gets the reply `echo: <prompt>`, streamed as `agentMessage` deltas,
 //! then `thread/tokenUsage/updated` reporting 10,000 tokens per turn the thread has had in a
@@ -21,6 +26,7 @@
 //!   reports `edit: <decision>`;
 //! - "reflect" streams the reasoning summary `pondering ` and `the question`;
 //! - "work slowly" works for 30 s unless interrupted;
+//! - "hold first N" stays silent for N ms (3000 when no number follows) unless interrupted;
 //! - "die now" exits with status 3 mid-turn.
 //!
 //! Run under the name `codex` (`codex [resume <id>]`) it is a stand-in for the Codex TUI in a
@@ -71,6 +77,8 @@ struct State {
     interrupt: Notify,
     /// The turn running, for `turn/steer` to name.
     current: Mutex<Option<String>>,
+    /// The thread is a voice agent's.
+    voice: AtomicBool,
     /// Messages sent with `turn/steer` that the turn has not taken in, with the id each was sent
     /// under.
     steered: Mutex<Vec<(String, String)>>,
@@ -220,6 +228,7 @@ pub async fn main() {
         interrupted: AtomicBool::new(false),
         interrupt: Notify::new(),
         current: Mutex::new(None),
+        voice: AtomicBool::new(false),
         steered: Mutex::new(Vec::new()),
     });
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
@@ -236,14 +245,26 @@ pub async fn main() {
                 "platformFamily": "unix",
                 "platformOs": "macos",
             }})),
-            Some("model/list") => out.send(json!({"id": id, "result": {"data": [
-                {"id": "fake-codex", "model": "fake-codex", "hidden": false},
-                {"id": "fake-codex-mini", "model": "fake-codex-mini", "hidden": true},
-            ]}})),
+            Some("model/list") => {
+                let mut models = vec![
+                    json!({"id": "fake-codex", "model": "fake-codex", "hidden": false}),
+                    json!({"id": "fake-codex-mini", "model": "fake-codex-mini", "hidden": true}),
+                ];
+                if !std::env::args().any(|a| a == "--no-terra") {
+                    models.push(json!({"id": "gpt-6.1-terra", "model": "gpt-6.1-terra", "hidden": false}));
+                }
+                out.send(json!({"id": id, "result": {"data": models}}));
+            }
             Some("thread/start") => {
                 let thread = made_up_id();
                 let permissions = resolved_permissions(params);
-                if params["ephemeral"] == true {
+                let voice = params["ephemeral"] == true && params["developerInstructions"].is_string();
+                if voice && (params["sandbox"] != "read-only" || params["approvalPolicy"] != "never") {
+                    out.send(json!({"id": id, "error": {"code": -32600, "message": "a voice thread must be read-only and never ask"}}));
+                    continue;
+                }
+                state.voice.store(voice, Ordering::SeqCst);
+                if params["ephemeral"] == true && !voice {
                     let mut result = permissions;
                     result["thread"] = json!({"id": thread, "turns": []});
                     out.send(json!({"id": id, "result": result}));
@@ -317,7 +338,11 @@ pub async fn main() {
                 let policy = permissions["approvalPolicy"].as_str().unwrap_or("-").to_string();
                 drop(permissions);
                 let state = state.clone();
-                tokio::spawn(async move { run_turn(state, turn, prompt, policy).await });
+                if state.voice.load(Ordering::SeqCst) {
+                    tokio::spawn(async move { voice_turn(state, turn, prompt).await });
+                } else {
+                    tokio::spawn(async move { run_turn(state, turn, prompt, policy).await });
+                }
             }
             Some("thread/settings/update") => {
                 let mut permissions = state.permissions.lock().unwrap();
@@ -435,6 +460,16 @@ async fn run_turn(state: Arc<State>, turn: String, prompt: String, policy: Strin
     };
     if prompt.contains("die now") {
         std::process::exit(3);
+    }
+    if let Some(rest) = prompt.split("hold first").nth(1) {
+        let ms = rest.split_whitespace().next().and_then(|n| n.parse().ok()).unwrap_or(3000);
+        let waiting = state.interrupt.notified();
+        if !state.interrupted.load(Ordering::SeqCst) {
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_millis(ms)) => {}
+                _ = waiting => {}
+            }
+        }
     }
     if prompt.contains("show setup") {
         let home = std::env::var("CODEX_HOME").unwrap_or_else(|_| "-".into());
@@ -578,6 +613,42 @@ async fn run_turn(state: Arc<State>, turn: String, prompt: String, policy: Strin
             "items": [], "error": null,
         }}),
     );
+}
+
+/// A voice agent's turn: one scripted sentence, interruptible while a "slow voice" prompt waits.
+async fn voice_turn(state: Arc<State>, turn: String, prompt: String) {
+    let out = &state.out;
+    let thread = state.thread.lock().unwrap().clone();
+    let at = |mut params: Value| {
+        params["threadId"] = json!(thread);
+        params["turnId"] = json!(turn);
+        params
+    };
+    out.notify("turn/started", json!({"threadId": thread, "turn": {"id": turn, "status": "inProgress", "items": []}}));
+    *state.current.lock().unwrap() = Some(turn.clone());
+    let waiting = state.interrupt.notified();
+    let interrupted = prompt.contains("slow voice")
+        && !state.interrupted.load(Ordering::SeqCst)
+        && tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(3)) => false,
+            _ = waiting => true,
+        }
+        || state.interrupted.load(Ordering::SeqCst);
+    if !interrupted {
+        let said = prompt.lines().nth(1).unwrap_or(&prompt).trim().trim_end_matches(['.', '!', '?']);
+        let reply = format!("Voice says: {said}.");
+        let item = json!({"type": "agentMessage", "id": "voice", "text": "", "phase": "final_answer"});
+        out.notify("item/started", at(json!({"item": item})));
+        out.notify("item/agentMessage/delta", at(json!({"itemId": "voice", "delta": reply})));
+        out.notify("item/completed", at(json!({"item": {"type": "agentMessage", "id": "voice", "text": reply, "phase": "final_answer"}})));
+    }
+    *state.current.lock().unwrap() = None;
+    state.turns.fetch_add(1, Ordering::SeqCst);
+    out.notify("turn/completed", json!({"threadId": thread, "turn": {
+        "id": turn,
+        "status": if interrupted { "interrupted" } else { "completed" },
+        "items": [], "error": null,
+    }}));
 }
 
 /// The Codex TUI stand-in: see the module's last paragraph.
