@@ -305,7 +305,7 @@ impl Draw<'_> {
                     cx.notify();
                 }));
             }
-            field = field.child(cell).child(seg.after());
+            field = field.child(cell).child(if i + 1 < segs.len() { seg.after() } else { "" });
         }
         let half = |up: bool, sym: &str, cx: &mut Context<Client>| {
             let mut h = div().id(el_id(self.pane, &n.id, if up { "up" } else { "down" })).h(px(11.)).w(px(14.)).flex().items_center().justify_center()
