@@ -35,6 +35,10 @@ pub struct PluginHost {
     pub(super) sorts: HashMap<String, (String, bool)>,
     /// Each DateTimeInput's selected segment and the digits typed into it.
     pub(super) dates: HashMap<String, super::plugin_date::DateEdit>,
+    /// Each split view's part sizes along it after a divider drag, by node id, which the parts
+    /// keep in proportion; and the divider press a drag moves from.
+    pub(super) splits: HashMap<String, Vec<f32>>,
+    split_press: Option<SplitPress>,
     /// The row each Table's last plain or ⌘ click selected, where a shift-click's range starts.
     pub(super) anchors: HashMap<String, String>,
     pub(super) fits: Rc<RefCell<HashMap<String, Fit>>>,
@@ -58,6 +62,16 @@ pub struct PluginHost {
     /// pointer or the script's held hover), as WheelUI's `PaneHoverProbe.lit`.
     pub(super) hovered: HashSet<String>,
     pub(super) lit: RefCell<std::collections::BTreeSet<String>>,
+}
+
+/// A press on a split view's divider: the split's node id, the divider, the pointer along the
+/// split, and the parts' drawn sizes and minimums then.
+struct SplitPress {
+    id: String,
+    divider: usize,
+    at: f32,
+    sizes: Vec<f32>,
+    mins: Vec<f32>,
 }
 
 /// The child a ViewThatFits drew, at what width, and that child's height there.
@@ -221,6 +235,7 @@ impl PluginHost {
         self.open.retain(|id| tree.node(id).is_some());
         self.tabs.retain(|id, _| tree.node(id).is_some());
         self.sorts.retain(|id, _| tree.node(id).is_some());
+        self.splits.retain(|id, _| tree.node(id).is_some());
         self.dates.retain(|id, _| tree.node(id).is_some_and(|n| n.component == "DateTimeInput"));
         self.anchors.retain(|id, _| tree.node(id).is_some());
         self.hovered.retain(|id| tree.node(id).is_some());
@@ -524,6 +539,28 @@ impl Client {
         if let Some(h) = self.plugins.get_mut(pane) && !h.open.remove(id) {
             h.open.insert(id.to_owned());
         }
+    }
+
+    /// A press at `at` along split view `id` on its divider `divider`: the drag that follows
+    /// moves from the parts' sizes as last drawn.
+    pub fn plugin_split_press(&mut self, pane: &str, id: &str, divider: usize, at: f32) {
+        let Some(host) = self.plugins.get_mut(pane) else { return };
+        let Some(n) = host.pane.tree.node(id) else { return };
+        let across = n.component == "HSplitView";
+        let parts: Vec<_> = n.parts().into_iter().filter_map(|k| host.pane.tree.node(k)).collect();
+        let mins = parts.iter().map(|k| super::plugin_controls::split_min(k, across)).collect();
+        let controls = self.controls.borrow();
+        let drawn = |k: usize| controls.iter().rev().find(|c| c.agent == pane && c.id == format!("{id}#part{k}")).map(|c| f32::from(if across { c.bounds.size.width } else { c.bounds.size.height }));
+        let Some(sizes) = (0..parts.len()).map(drawn).collect::<Option<Vec<f32>>>() else { return };
+        host.split_press = Some(SplitPress { id: id.to_owned(), divider, at, sizes, mins });
+    }
+
+    /// The pointer at `at` along split view `id` while its divider `divider` is dragged.
+    pub fn plugin_split_move(&mut self, pane: &str, id: &str, divider: usize, at: f32) {
+        let Some(host) = self.plugins.get_mut(pane) else { return };
+        let Some(p) = host.split_press.as_ref().filter(|p| p.id == id && p.divider == divider) else { return };
+        let sizes = super::plugin_controls::split_drag(&p.sizes, divider, at - p.at, &p.mins);
+        host.splits.insert(id.to_owned(), sizes);
     }
 
     /// A header click on Table `id`'s column `key`: the page sorts when it has a `sortAction`,

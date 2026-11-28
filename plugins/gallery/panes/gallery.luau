@@ -504,6 +504,8 @@ local function system_class()
         } },
         { "HSplitView, VSplitView", "HSplitView, VSplitView", {
             { "horizontal", put("HSplitView", { txt("left"), txt("right") }, { modifiers = { { frame = { height = 60 } } } }) },
+            -- A part's frame minWidth is the least its divider leaves it.
+            { "part minWidth 120", put("HSplitView", { txt("at least 120", nil, { modifiers = { { frame = { minWidth = 120 } } } }), txt("right") }, { modifiers = { { frame = { height = 60 } } } }) },
             { "vertical", put("VSplitView", { txt("top"), txt("bottom") }, { modifiers = { { frame = { height = 100 } } } }) },
         } },
         { "Toolbar", "toolbar", {

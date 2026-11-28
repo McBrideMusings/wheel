@@ -6946,6 +6946,40 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     let typed = date_now(cx)?;
     ensure!(typed["segment"] == "hour" && typed["value"] == "2026-11-07T21:30:00", "9 typed into {date}'s hour of 2:30 PM should write 2026-11-07T21:30:00: {typed}");
     scroll_to(window, 0., cx)?;
+    // Case 10 (wheel-4d1o.9): the "horizontal" HSplitView (left, right) drags as NSSplitView's
+    // does: its divider, pressed and dragged 40 points right through the window's own mouse
+    // dispatch, makes the left part 40 points wider and the right 40 narrower; dragged far left,
+    // the left part stops at its minimum, 0 for a Text with no frame, as SwiftUI's does.
+    let split = drawn_of("HSplitView", "#divider0", cx)?;
+    let at = window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{split}#divider0")))?.ok_or_else(|| anyhow::anyhow!("GPUI drew no {split}#divider0"))?;
+    scroll_to(window, (at.1 - body.1 - 40.).max(0.), cx)?;
+    let split_parts = |cx: &mut AsyncApp| -> Result<[(f32, f32, f32, f32); 3]> {
+        draw(window, None, cx)?;
+        let get = |tag: &str, cx: &mut AsyncApp| window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{split}#{tag}")))?.ok_or_else(|| anyhow::anyhow!("GPUI drew no {split}#{tag}"));
+        Ok([get("part0", cx)?, get("part1", cx)?, get("divider0", cx)?])
+    };
+    let drag_divider = |to: f32, cx: &mut AsyncApp| -> Result<()> {
+        let [.., d] = split_parts(cx)?;
+        let (x, y) = (d.0 + d.2 / 2., d.1 + d.3 / 2.);
+        let at = |x: f32| gpui::point(gpui::px(x), gpui::px(y));
+        let step = if to > x { 3. } else { -3. };
+        for (kind, x, pressed) in [("move", x, false), ("down", x, false), ("move", x + step, true), ("move", to, true), ("up", to, false)] {
+            gpui_input(window.into(), mouse(kind, at(x), pressed), cx)?;
+            draw(window, None, cx)?;
+        }
+        Ok(())
+    };
+    let [left0, right0, divider0] = split_parts(cx)?;
+    ensure!(left0.2 > 60. && (left0.2 - right0.2).abs() <= 1., "{split}'s parts should start in equal shares: left {left0:?} right {right0:?}");
+    drag_divider(divider0.0 + divider0.2 / 2. + 40., cx)?;
+    let [left1, right1, _] = split_parts(cx)?;
+    ensure!((left1.2 - left0.2 - 40.).abs() <= 1. && (right0.2 - right1.2 - 40.).abs() <= 1.,
+        "dragging {split}'s divider 40 points right should make the left part 40 wider and the right 40 narrower: left {} to {}, right {} to {}", left0.2, left1.2, right0.2, right1.2);
+    drag_divider(body.0 - 200., cx)?;
+    let [left2, right2, _] = split_parts(cx)?;
+    ensure!(left2.2 <= 0.5 && (right2.2 - (left0.2 + right0.2)).abs() <= 1.,
+        "dragging {split}'s divider far left should stop the left part at its minimum of 0: left {} right {}", left2.2, right2.2);
+    scroll_to(window, 0., cx)?;
     // Case 4: `wheel pane reload` runs the script from the top.
     let restarts = preview(window, cx)?["restarts"].as_u64().unwrap_or(0);
     let (ok, _, err) = run_pumped(&["pane", "reload", pane], connection, layouts, window, cx).await?;

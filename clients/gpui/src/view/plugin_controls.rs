@@ -246,21 +246,7 @@ impl Draw<'_> {
             }
             // The title goes to the window's toolbar, which a pane does not have.
             "NavigationStack" => greedy(div().flex().flex_col(), outer).children(self.part(n, 0).map(|c| self.node(c, col(inner), cx))).into_any_element(),
-            "HSplitView" | "VSplitView" => {
-                let across = n.component == "HSplitView";
-                // hack: the parts share the space equally; dragging a divider is wheel-4d1o.9.
-                let mut s = greedy(div().flex(), outer);
-                s = if across { s.flex_row() } else { s.flex_col().flex_1().min_h_0() };
-                for (i, k) in self.kids(n.parts()).into_iter().enumerate() {
-                    if i > 0 {
-                        let line = div().bg(rgba(pane_color("separator").unwrap()));
-                        s = s.child(if across { line.w(px(1.)).self_stretch() } else { line.h(px(1.)).self_stretch() });
-                    }
-                    let slot = div().flex_1().min_w_0().min_h_0().flex().flex_col();
-                    s = s.child(slot.child(self.node(k, Env { in_row: false, ..inner }, cx)));
-                }
-                s.into_any_element()
-            }
+            "HSplitView" | "VSplitView" => self.split(n, inner, outer, cx),
             "Gauge" => self.gauge(n, outer),
             "Chart" => self.chart(n, outer),
             "Canvas" => self.canvas(n, outer, cx),
@@ -554,6 +540,57 @@ impl Draw<'_> {
             .on_drag(SliderDrag, |_, _, _, cx| cx.new(|_| gpui::Empty))
             .on_drag_move(cx.listener(move |this, e: &gpui::DragMoveEvent<SliderDrag>, _, cx| moved(this, e.event.position.x, cx)));
         greedy(div().flex().flex_row().items_center().gap(px(8.)), outer).child(Self::label(n.string("label").unwrap_or("").to_owned())).child(area).into_any_element()
+    }
+
+    /// HSplitView or VSplitView as NSSplitView draws SwiftUI's: the parts in equal shares until a
+    /// divider is dragged, then in the dragged sizes' proportions at any size, each at least its
+    /// minimum, with a 1 pt divider between each two.
+    fn split(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+        let across = n.component == "HSplitView";
+        let kids = self.kids(n.parts());
+        let sizes = self.host.splits.get(&n.id).filter(|s| s.len() == kids.len());
+        let mut s = greedy(div().flex(), outer);
+        s = if across { s.flex_row() } else { s.flex_col().flex_1().min_h_0() };
+        for (i, k) in kids.into_iter().enumerate() {
+            if i > 0 {
+                s = s.child(self.split_divider(n, i - 1, across, cx));
+            }
+            let min = split_min(k, across);
+            // The sizes are flex weights, so the layout keeps their proportions as the pane resizes.
+            let slot = div().relative().flex_1().flex_grow(sizes.map_or(1., |s| s[i])).flex().flex_col().overflow_hidden();
+            let slot = if across { slot.min_w(px(min)).min_h_0() } else { slot.min_h(px(min)).min_w_0() };
+            s = s.child(slot.child(self.node(k, Env { in_row: false, ..inner }, cx)).child(recorded(self.pane, &format!("{}#part{i}", n.id), self.controls)));
+        }
+        s.into_any_element()
+    }
+
+    /// The line between parts `divider` and `divider + 1` of split view `n`, and the wider strip
+    /// around it that a press drags with the resize cursor, as NSSplitView's thin divider.
+    fn split_divider(&self, n: &ViewNode, divider: usize, across: bool, cx: &mut Context<Client>) -> gpui::Div {
+        let line = div().relative().flex_none().self_stretch().bg(rgba(pane_color("separator").unwrap()));
+        let line = if across { line.w(px(1.)) } else { line.h(px(1.)) };
+        let hit = div().id(el_id(self.pane, &n.id, &format!("divider{divider}"))).absolute();
+        let hit = if across {
+            hit.top_0().bottom_0().left(px(-SPLIT_REACH)).w(px(1. + 2. * SPLIT_REACH)).cursor_ew_resize()
+        } else {
+            hit.left_0().right_0().top(px(-SPLIT_REACH)).h(px(1. + 2. * SPLIT_REACH)).cursor_ns_resize()
+        };
+        let along = move |p: gpui::Point<Pixels>| f32::from(if across { p.x } else { p.y });
+        let (pane, id) = (self.pane.to_owned(), n.id.clone());
+        let drag = SplitDrag { pane: pane.clone(), id: id.clone(), divider };
+        let (down_pane, down_id) = (pane.clone(), id.clone());
+        let hit = hit.child(recorded(self.pane, &format!("{}#divider{divider}", n.id), self.controls))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, _| this.plugin_split_press(&down_pane, &down_id, divider, along(e.position))))
+            .on_drag(drag, |_, _, _, cx| cx.new(|_| gpui::Empty))
+            // Every split's divider hears every split drag; only the one pressed moves.
+            .on_drag_move(cx.listener(move |this, e: &gpui::DragMoveEvent<SplitDrag>, _, cx| {
+                let d = e.drag(cx);
+                if d.pane == pane && d.id == id && d.divider == divider {
+                    this.plugin_split_move(&pane, &id, divider, along(e.event.position));
+                    cx.notify();
+                }
+            }));
+        line.child(hit)
     }
 
     fn choice(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
@@ -900,6 +937,39 @@ fn align(name: &str) -> (fn(gpui::Div) -> gpui::Div, fn(gpui::Div) -> gpui::Div)
 /// What a Slider's drag carries: nothing, it only keeps the drag going outside the slider.
 struct SliderDrag;
 
+/// The split view divider a drag moves: its pane, its split view's node and its index.
+struct SplitDrag {
+    pane: String,
+    id: String,
+    divider: usize,
+}
+
+/// How far either side of its 1 pt line a split view's divider takes a press: NSSplitView's thin
+/// divider under SwiftUI's HSplitView starts a drag 2 pt either side of it, and not 3 pt.
+const SPLIT_REACH: f32 = 2.;
+
+/// The least a split view's part `k` keeps along the split: its frame's `minWidth` (HSplitView)
+/// or `minHeight` (VSplitView), else 0, as SwiftUI's split views drag a flexible part to nothing.
+pub(super) fn split_min(k: &ViewNode, across: bool) -> f32 {
+    let key = if across { "minWidth" } else { "minHeight" };
+    k.modifiers().filter_map(|m| m.get("frame")?.get(key)?.as_f64()).fold(0., f64::max) as f32
+}
+
+/// A split view's part sizes after divider `i` (between parts `i` and `i + 1`) moves `delta`
+/// points: only those two parts change, and neither goes under its minimum.
+pub(super) fn split_drag(sizes: &[f32], i: usize, delta: f32, mins: &[f32]) -> Vec<f32> {
+    let mut out = sizes.to_vec();
+    if i + 1 >= sizes.len() {
+        return out;
+    }
+    let min = |k: usize| mins.get(k).copied().unwrap_or(0.);
+    let (lo, hi) = (min(i) - sizes[i], sizes[i + 1] - min(i + 1));
+    let d = if lo <= hi { delta.clamp(lo, hi) } else { 0. };
+    out[i] += d;
+    out[i + 1] -= d;
+    out
+}
+
 /// ViewThatFits as SwiftUI lays it out: each child measured at its ideal size, the first that
 /// fits the space offered drawn.
 struct Fits {
@@ -1031,5 +1101,18 @@ mod tests {
         assert_eq!(hex("#FF8800"), Some(0xff8800ff));
         assert_eq!(hex("FF8800"), None);
         assert_eq!(hex("#F80"), None);
+    }
+
+    #[test]
+    fn a_split_divider_moves_its_two_parts_within_their_minimums() {
+        assert_eq!(split_drag(&[200., 200.], 0, 40., &[0., 0.]), [240., 160.]);
+        assert_eq!(split_drag(&[200., 200.], 0, -500., &[0., 0.]), [0., 400.]);
+        assert_eq!(split_drag(&[200., 200.], 0, -500., &[140., 100.]), [140., 260.]);
+        assert_eq!(split_drag(&[200., 200.], 0, 500., &[140., 100.]), [300., 100.]);
+        // Parts that cannot both keep their minimums stay where they are.
+        assert_eq!(split_drag(&[200., 200.], 0, 40., &[140., 280.]), [200., 200.]);
+        // Only the divider's neighbours change; a divider past the last part moves nothing.
+        assert_eq!(split_drag(&[100., 100., 100.], 1, 30., &[]), [100., 130., 70.]);
+        assert_eq!(split_drag(&[100., 100.], 1, 30., &[]), [100., 100.]);
     }
 }
