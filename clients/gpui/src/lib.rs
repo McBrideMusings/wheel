@@ -306,6 +306,8 @@ pub fn create_window(
 
 /// How long the snapshot waits for the pane host to draw every native pane it asked for.
 const NATIVE_RENDER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long `/web/eval` waits for a page's script.
+const EVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The native views over the window (browser and web pages), each drawn by its WKWebView and
 /// pasted over `frame` at its place, except where the window cuts it (a card over it, the
@@ -403,6 +405,21 @@ pub async fn answer_debug(window: view::ClientWindow, request: &debug::Request, 
             let mut body = state;
             body["taken"] = serde_json::Value::Bool(taken);
             Ok(("200 OK".to_owned(), body))
+        }
+        view::DebugAnswer::Eval(id, result) => {
+            let timer = cx.background_executor().timer(EVAL_WAIT);
+            Ok(match futures::future::select(result, timer).await {
+                futures::future::Either::Left((Ok(Ok(text)), _)) => match serde_json::from_str::<serde_json::Value>(&text) {
+                    Ok(value) => ("200 OK".to_owned(), serde_json::json!({"result": value})),
+                    Err(e) => ("500 Internal Server Error".to_owned(), debug::error(&format!("the page's result was not JSON ({e}): {text}"))),
+                },
+                futures::future::Either::Left((Ok(Err(message)), _)) => ("422 Unprocessable Entity".to_owned(), debug::error(&message)),
+                futures::future::Either::Left((Err(_), _)) => ("500 Internal Server Error".to_owned(), debug::error("the script's answer was dropped")),
+                futures::future::Either::Right(_) => {
+                    window.update(cx, |client, _, _| client.forget_snapshot_renders(&[id]))?;
+                    ("504 Gateway Timeout".to_owned(), debug::error(&format!("the page did not answer within {} s", EVAL_WAIT.as_secs())))
+                }
+            })
         }
         view::DebugAnswer::Snapshot(target) => {
             let any: gpui::AnyWindowHandle = window.into();

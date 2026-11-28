@@ -35,6 +35,8 @@ pub struct PaneImages {
     until: Option<u64>,
     /// Renders the debug window snapshot waits on, each answered down its channel.
     snapshots: HashMap<u64, futures::channel::oneshot::Sender<Result<Vec<u8>, String>>>,
+    /// Scripts the debug server's `/web/eval` waits on: the result as JSON text, or the page's error.
+    evals: HashMap<u64, futures::channel::oneshot::Sender<Result<String, String>>>,
 }
 
 impl PaneImages {
@@ -47,8 +49,12 @@ impl PaneImages {
     pub fn render_plugin(&mut self, id: Option<u64>, pane: &str) {
         self.plugin_shots.push((id, pane.to_owned()));
     }
-    /// Keep the answer to render `id` when it was asked here; false when it is wheeld's.
+    /// Keep the answer to render or script `id` when it was asked here; false when it is wheeld's.
     pub fn answered(&mut self, id: u64, result: Result<String, String>) -> bool {
+        if let Some(waiter) = self.evals.remove(&id) {
+            let _ = waiter.send(result);
+            return true;
+        }
         let decode = |result: Result<String, String>| result.and_then(|b64| base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| format!("the picture was not a PNG ({e})")));
         if let Some(waiter) = self.snapshots.remove(&id) {
             let _ = waiter.send(decode(result));
@@ -83,11 +89,22 @@ impl Client {
         }).collect();
         (status, renders)
     }
-    /// Stop waiting for snapshot renders no view answered.
+    /// Stop waiting for snapshot renders and scripts no view answered.
     pub fn forget_snapshot_renders(&mut self, ids: &[u64]) {
         for id in ids {
             self.pane_images.snapshots.remove(id);
+            self.pane_images.evals.remove(id);
         }
+    }
+    /// Run `js` in web or browser pane `pane`'s page for the debug server: its id, and the channel
+    /// its result (JSON text) or the page's error comes down.
+    pub fn eval_for_debug(&mut self, pane: &str, js: &str) -> (u64, futures::channel::oneshot::Receiver<Result<String, String>>) {
+        let (send, receive) = futures::channel::oneshot::channel();
+        let id = OWN | self.pane_images.next;
+        self.pane_images.next += 1;
+        self.pane_images.evals.insert(id, send);
+        self.native.inspect(id, pane, "eval", Some(js));
+        (id, receive)
     }
     /// Draw `pane` and put its PNG on the clipboard once it is drawn.
     pub fn copy_pane_image(&mut self, pane: &str) {

@@ -11,11 +11,12 @@ use serde_json::{Value, json};
 /// What a request came to: an answer, a snapshot the caller draws once the view is free
 /// (drawing re-enters the view, which cannot happen while it is being updated), or keystrokes the
 /// caller sends through the window as a real key goes, so they reach whatever holds the keyboard
-/// (the composer's input among them).
+/// (the composer's input among them), or a script run in a page, whose result the caller waits on.
 pub enum Answer {
     Done(String, Value),
     Snapshot(String),
     Keys(Vec<gpui::Keystroke>),
+    Eval(u64, futures::channel::oneshot::Receiver<Result<String, String>>),
 }
 
 fn ok(body: Value) -> Answer {
@@ -56,6 +57,17 @@ impl Client {
             "/window/snapshot" => {
                 let Some(target) = q("path") else { return refuse(BAD, "path is required") };
                 return Answer::Snapshot(target);
+            }
+            // Body `{"pane": "p3", "js": "…"}`: the script's result in the pane's page, as `{"result": …}`.
+            "/web/eval" => {
+                let body: Value = serde_json::from_str(&request.body).unwrap_or_default();
+                let (Some(pane), Some(js)) = (body["pane"].as_str(), body["js"].as_str()) else { return refuse(BAD, "the body is {\"pane\": <id>, \"js\": <script>}") };
+                if !self.opened.get(pane).is_some_and(|kind| kind.starts_with("web:") || kind == "browser") {
+                    return refuse(MISSING, &format!("pane {pane} shows no artifact page or web page"));
+                }
+                self.log(format!("debug: web eval on {pane}"));
+                let (id, result) = self.eval_for_debug(pane, js);
+                return Answer::Eval(id, result);
             }
             "/key" => {
                 let Some(keys) = q("keys") else { return refuse(BAD, "keys=<chord> is required") };
