@@ -293,6 +293,7 @@ impl Client {
         self.orchestrator_dir = None;
         self.agent_reqs.clear();
         self.split_reqs.clear();
+        self.duplicates.clear();
         // Not Connecting: the new subscription's `Up` runs the reset a reconnect runs.
         self.link = Link::Down("switching servers".into());
         self.publish();

@@ -20,11 +20,15 @@ pub struct HeaderMenuItem {
 /// The width and row height the header menu draws with.
 pub const MENU_W: f32 = 300.0;
 pub const MENU_ROW_H: f32 = 22.0;
-/// The side of one header button and the gap between two.
-const BUTTON: f32 = 18.0;
-const BUTTON_GAP: f32 = 2.0;
-/// The header's padding at each end, and the status dot with its gap after the buttons.
-const HEADER_PAD: f32 = 8.0;
+/// The side of one header button, the gap between two, and the glyph's size (D-Main: 22 pt
+/// buttons with 13 pt glyphs in `pane.chromeIcon`).
+const BUTTON: f32 = 22.0;
+const BUTTON_GAP: f32 = 0.0;
+const GLYPH: f32 = 13.0;
+/// The title line's padding at each end (D-Main: 10 pt before the tile, 6 pt after the last
+/// button), and the status dot with its gap after the buttons.
+pub const HEADER_LEAD: f32 = 10.0;
+const HEADER_PAD: f32 = 6.0;
 const DOT: f32 = 14.0;
 /// The title's ideal width: a header that would squeeze it below this drops controls instead.
 const TITLE_MIN: f32 = 64.0;
@@ -56,7 +60,16 @@ fn buttons_width(n: usize) -> f32 {
     n as f32 * BUTTON + n.saturating_sub(1) as f32 * BUTTON_GAP
 }
 
-/// One button the header draws: a control, or the pane menu (`menu`).
+/// What a duplicated pane's new pane is given once wheeld has made it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Duplicate {
+    Agent(String),
+    Terminal,
+    Browser(Option<String>),
+    Empty,
+}
+
+/// One button the header draws.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HeaderButton {
     pub id: &'static str,
@@ -219,7 +232,7 @@ impl Client {
         if leaf.kind == "browser" && layout.in_menu(Control::Browser, kind, level) {
             items.extend(browser_items("Browser ▸ "));
         }
-        for control in [Control::Conversations, Control::Info, Control::Screenshot, Control::Pop, Control::Background, Control::SwitchView, Control::Zoom] {
+        for control in [Control::Conversations, Control::Info, Control::Screenshot, Control::Pop, Control::Background, Control::SwitchView, Control::Duplicate, Control::Zoom] {
             if !layout.in_menu(control, kind, level) {
                 continue;
             }
@@ -234,6 +247,7 @@ impl Client {
                         items.push(item("switch-view".into(), switch_title(view).into(), true));
                     }
                 }
+                Control::Duplicate => items.push(item("duplicate".into(), "Duplicate".into(), true)),
                 Control::Zoom => {
                     let (enabled, zoomed) = self.zoom_button(pane);
                     items.push(item("zoom".into(), if zoomed { "Unzoom Pane (⇧⌘↩)" } else { "Zoom Pane (⇧⌘↩)" }.into(), enabled));
@@ -295,6 +309,7 @@ impl Client {
                 let req = self.send_layout_req(|req| ClientMsg::PaneSplit { req: Some(req), pane, dir: Some(dir), focus: false, site: None });
                 self.split_reqs.insert(req);
             }
+            "duplicate" => self.duplicate_pane(&pane),
             "pop" => self.toggle_site(&pane, PaneSite::Popped),
             "background" => self.toggle_site(&pane, PaneSite::Backgrounded),
             "zoom" => self.toggle_zoom(&pane),
@@ -344,6 +359,23 @@ impl Client {
                 }
             }
         }
+    }
+    /// Split `pane` right and show the same thing in the new pane: the same agent harness, a
+    /// shell, or the same page. Any other kind leaves the new pane empty.
+    pub fn duplicate_pane(&mut self, pane: &str) {
+        let Some(leaf) = self.leaf(pane) else { return };
+        let page = self.browsers.get(pane).map(|b| b.url.clone()).filter(|u| !u.is_empty()).or(leaf.url.clone());
+        let copy = match (leaf.kind.as_str(), leaf.harness.clone()) {
+            ("agent", Some(harness)) => Duplicate::Agent(harness),
+            ("terminal", _) => Duplicate::Terminal,
+            ("browser", _) => Duplicate::Browser(page),
+            _ => Duplicate::Empty,
+        };
+        self.log(format!("pane {pane}: duplicate as {copy:?}"));
+        let pane = pane.to_owned();
+        let req = self.send_layout_req(|req| ClientMsg::PaneSplit { req: Some(req), pane, dir: Some(wheel_proto::Dir::Right), focus: false, site: None });
+        self.split_reqs.insert(req);
+        self.duplicates.insert(req, copy);
     }
     /// Run `id` when the pane's header offers it enabled, as a button or in the menu open for it
     /// (the one its ⋯ button would open when none is); false when it does not.
@@ -420,9 +452,6 @@ impl Client {
         let popped = self.site_of(pane) == Some(PaneSite::Popped);
         let mut out = vec![];
         for control in self.header_layout.borrow().layout.bar(kind, level) {
-            if control == Control::Close {
-                out.push(HeaderButton { id: "menu", symbol: "ellipsis", label: "Pane menu", enabled: true, on: false });
-            }
             // The switch is drawn only for a pane with another view.
             if control == Control::SwitchView && other_view.is_none() {
                 continue;
@@ -438,15 +467,13 @@ impl Client {
                 Control::Info => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Pane info", enabled: true, on: false },
                 Control::SplitRight => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Split Right", enabled: true, on: false },
                 Control::SplitDown => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Split Down", enabled: true, on: false },
+                Control::Duplicate => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Duplicate", enabled: true, on: false },
                 Control::Pop => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Pop out", enabled: true, on: popped },
                 Control::Background => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Background", enabled: true, on: false },
-                Control::Zoom if zoomed => HeaderButton { id: control.id(), symbol: "arrow.down.right.and.arrow.up.left", label: "Unzoom Pane (⇧⌘↩)", enabled: zoom_enabled, on: true },
-                Control::Zoom => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Zoom Pane (⇧⌘↩)", enabled: zoom_enabled, on: false },
+                Control::Zoom if zoomed => HeaderButton { id: control.id(), symbol: "arrow.down.right.and.arrow.up.left", label: "Restore Pane (⇧⌘↩)", enabled: zoom_enabled, on: true },
+                Control::Zoom => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Maximize Pane (⇧⌘↩)", enabled: zoom_enabled, on: false },
                 Control::Close => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Close Pane", enabled: true, on: false },
             });
-        }
-        if !out.iter().any(|b| b.id == "menu") {
-            out.push(HeaderButton { id: "menu", symbol: "ellipsis", label: "Pane menu", enabled: true, on: false });
         }
         out
     }
@@ -455,17 +482,15 @@ impl Client {
     pub(super) fn header_buttons(&self, pane: &str, level: u8, cx: &mut Context<Self>) -> gpui::Div {
         let mut row = div().flex().items_center().gap(px(BUTTON_GAP)).flex_none();
         for button in self.header_buttons_at(pane, level) {
-            let colour = if button.on { 0x7fb89a } else if !button.enabled { 0x55665d } else { 0xb7cbc1 };
-            let icon = self.symbol(button.symbol, 11., colour).unwrap_or_else(|| div().text_xs().child(button.symbol).into_any_element());
+            let colour = if button.on { crate::racks::ACCENT } else if !button.enabled { crate::racks::LINE_DIVIDER } else { crate::racks::PANE_CHROME_ICON };
+            let icon = self.symbol(button.symbol, GLYPH, colour).unwrap_or_else(|| div().text_xs().child(button.symbol).into_any_element());
             let (pane, id, enabled) = (pane.to_owned(), button.id, button.enabled);
             row = row.child(div().id(gpui::ElementId::Name(format!("hdr-{id}-{pane}").into())).w(px(BUTTON)).h(px(BUTTON)).rounded_sm().flex().items_center().justify_center().cursor_pointer()
-                .hover(|s| s.bg(rgb(0x31483e))).child(icon)
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                .hover(|s| s.bg(rgb(crate::racks::SURFACE_CONTROL))).tooltip(crate::tooltip::tip(button.label)).child(icon)
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     this.focus_pane(&pane);
-                    if id == "menu" {
-                        this.open_pane_menu(&pane, f32::from(e.position.x) - MENU_W + BUTTON, f32::from(e.position.y) + 10., level);
-                    } else if enabled {
+                    if enabled {
                         this.log(format!("pane header {pane}: {id}"));
                         this.run_header_menu(id, &pane);
                     }
@@ -546,6 +571,15 @@ impl Client {
     pub fn on_pane_reply(&mut self, message: &ServerMsg) -> bool {
         match message {
             ServerMsg::Created { req, id, .. } if self.split_reqs.remove(req) => {
+                match self.duplicates.remove(req) {
+                    Some(Duplicate::Agent(agent)) => self.send(&ClientMsg::PaneStart { req: None, pane: id.clone(), kind: wheel_proto::StartKind::Agent, message: None, agent: Some(agent), model: None, permission_mode: None, sandbox: None, dir: None }),
+                    Some(Duplicate::Terminal) => self.set_kind(id, NewPaneKind::Terminal),
+                    Some(Duplicate::Browser(url)) => {
+                        let pane = id.clone();
+                        self.send_layout(|req| ClientMsg::PaneSetKind { req: Some(req), pane, kind: NewPaneKind::Browser, artifact: None, scope: None, url, home: None, plugin: None });
+                    }
+                    Some(Duplicate::Empty) | None => {}
+                }
                 self.pending_focus = Some((None, Some(id.clone()), super::settings::now_ms()));
                 self.retry_pending_focus();
                 true

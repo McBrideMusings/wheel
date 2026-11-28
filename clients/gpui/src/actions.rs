@@ -32,6 +32,8 @@ pub fn fixed() -> Vec<Action> {
         action("command-palette", "Command Palette…", Some("cmd+k")),
         action("shortcuts", "Keyboard Shortcuts", Some("cmd+slash")),
         action("toggle-sidebar", "Toggle Sidebar", Some("ctrl+cmd+s")),
+        action("processes", "Processes", None),
+        action("pin-on-top", "Pin on Top", None),
         action("mode-spaces", "Show Spaces", Some("opt+cmd+1")),
         action("mode-agents", "Show Agents", Some("opt+cmd+2")),
         action("mode-orchestrator", "Show Orchestrator", Some("opt+cmd+3")),
@@ -68,6 +70,12 @@ pub fn agent_actions(agents: &[(String, String)]) -> Vec<Action> {
     agents.iter().map(|(name, title)| Action { id: format!("pane-agent-{name}"), title: format!("Start {title} in This Pane"), keys: None }).collect()
 }
 
+/// One row per `[[title.button]]` entry of the active space that has a command (ADR-0060): the
+/// palette is where Spaces and Agents mode offer them. `buttons` are (id, tip).
+pub fn title_button_actions(buttons: &[(String, String)]) -> Vec<Action> {
+    buttons.iter().map(|(id, tip)| Action { id: format!("title-{id}"), title: if tip.is_empty() { id.clone() } else { tip.clone() }, keys: None }).collect()
+}
+
 /// One "Run" row per `[runner]` command of the active space. Only the palette lists these, so
 /// no key is bound to one: which runners there are changes with the space.
 pub fn runner_actions(runners: &[String]) -> Vec<Action> {
@@ -88,7 +96,7 @@ pub fn shortcut_groups() -> Vec<(&'static str, Vec<String>)> {
         ("Panes", ["split-right", "split-down", "close-pane", "focus-previous", "focus-next", "focus-left", "focus-right", "focus-up", "focus-down",
             "resize-left", "resize-right", "resize-up", "resize-down", "equalize-splits", "zoom-pane"].map(String::from).to_vec()),
         ("Spaces", spaces),
-        ("Windows", ["new-window", "close-window", "rename-window", "open-folder", "toggle-sidebar", "mode-spaces", "mode-agents", "mode-orchestrator", "settings", "command-palette", "shortcuts"].map(String::from).to_vec()),
+        ("Windows", ["new-window", "close-window", "rename-window", "open-folder", "toggle-sidebar", "processes", "pin-on-top", "mode-spaces", "mode-agents", "mode-orchestrator", "settings", "command-palette", "shortcuts"].map(String::from).to_vec()),
         ("Agent", vec!["switch-view".into()]),
     ]
 }

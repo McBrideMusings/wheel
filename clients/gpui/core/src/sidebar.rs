@@ -100,9 +100,6 @@ pub enum SpaceDropTarget {
     /// Between `window`'s sidebar rows: `index` counts the rows above the bar, in the list as it
     /// was before the drag.
     Sidebar { window: String, index: usize },
-    /// Between `window`'s tabs while its sidebar is hidden: `index` counts the tabs left of the
-    /// bar.
-    Tabs { window: String, index: usize },
     /// A window's body: the space goes to the end of the window's session.
     Window(String),
     /// A session's card in the menu bar popover: `index` counts the card's rows above the bar.
@@ -121,10 +118,6 @@ pub struct DropWindow {
     pub sidebar: Option<Rect>,
     /// The sidebar's rows, top to bottom.
     pub rows: Vec<Rect>,
-    /// The tab strip's rectangle while the window shows tabs instead of a sidebar.
-    pub tab_strip: Option<Rect>,
-    /// The tabs, left to right, at their place in the strip, scrolled out of it or not.
-    pub tabs: Vec<Rect>,
     /// A little window: under the pointer it takes nothing, and a space drag passes through it.
     pub little: bool,
     /// The session's spaces in order, one per row or tab.
@@ -165,11 +158,6 @@ fn index_above(rows: &[Rect], y: f32) -> usize {
     rows.iter().position(|r| y < r.y + r.h / 2.0).unwrap_or(rows.len())
 }
 
-/// The bar goes left of the first rectangle whose middle is right of `x`, else after the last.
-pub fn index_left(tabs: &[Rect], x: f32) -> usize {
-    tabs.iter().position(|r| x < r.x + r.w / 2.0).unwrap_or(tabs.len())
-}
-
 /// What releasing at (`x`, `y`) would do (SpaceDropping.target). `windows` runs front to back
 /// and the first under the pointer decides; the popover, when open, is in front of them all.
 pub fn space_target(x: f32, y: f32, windows: &[DropWindow], popover: Option<&DropPopover>) -> SpaceDropTarget {
@@ -184,17 +172,14 @@ pub fn space_target(x: f32, y: f32, windows: &[DropWindow], popover: Option<&Dro
     let Some(window) = windows.iter().find(|w| !w.little && contains(w.frame, x, y)) else { return SpaceDropTarget::Desktop };
     match window.sidebar {
         Some(bar) if contains(bar, x, y) => SpaceDropTarget::Sidebar { window: window.id.clone(), index: index_above(&window.rows, y) },
-        _ => match window.tab_strip {
-            Some(strip) if contains(strip, x, y) => SpaceDropTarget::Tabs { window: window.id.clone(), index: index_left(&window.tabs, x) },
-            _ => SpaceDropTarget::Window(window.id.clone()),
-        },
+        _ => SpaceDropTarget::Window(window.id.clone()),
     }
 }
 
 /// The words under a space drag (SpaceDropping.hint).
 pub fn space_hint(target: &SpaceDropTarget, space: &str, session_name: impl Fn(&str) -> String, window_title: impl Fn(&str) -> String) -> String {
     match target {
-        SpaceDropTarget::Sidebar { window, .. } | SpaceDropTarget::Tabs { window, .. } => format!("Place “{space}” here in “{}”", window_title(window)),
+        SpaceDropTarget::Sidebar { window, .. } => format!("Place “{space}” here in “{}”", window_title(window)),
         SpaceDropTarget::Window(window) => format!("Move “{space}” to “{}”", window_title(window)),
         SpaceDropTarget::Card { session, .. } => format!("Move “{space}” to the “{}” session", session_name(session)),
         SpaceDropTarget::Desktop => format!("Release to open “{space}” in a little window"),
@@ -297,10 +282,7 @@ pub fn pane_target(x: f32, y: f32, windows: &[DropWindow], popover: Option<&Drop
     if window.little {
         return if window.shown.is_some() && window.shown.as_deref() == home { PaneTarget::Home(window.id.clone()) } else { PaneTarget::Nothing };
     }
-    let (strip, slots) = match window.sidebar {
-        Some(bar) => (Some(bar), &window.rows),
-        None => (window.tab_strip, &window.tabs),
-    };
+    let (strip, slots) = (window.sidebar, &window.rows);
     if strip.is_some_and(|r| contains(r, x, y)) {
         for (space, slot) in window.spaces.iter().zip(slots) {
             if contains(*slot, x, y) {
@@ -441,24 +423,7 @@ mod tests {
     fn window(id: &str, x: f32, sidebar: bool) -> DropWindow {
         let frame = Rect { x, y: 0., w: 1200., h: 720. };
         let bar = Rect { x: x + 10., y: 32., w: WIDTH, h: 600. };
-        DropWindow { id: id.into(), frame, sidebar: sidebar.then_some(bar), rows: rows(&ids(3), bar).into_iter().map(|r| r.rect).collect(), tab_strip: None, tabs: vec![], little: false, spaces: ids(3), shown: Some("s1".into()), layers: vec![] }
-    }
-
-    #[test]
-    fn a_window_without_its_sidebar_takes_the_space_between_its_tabs() {
-        let mut w = window("w1", 0., false);
-        // Three tabs 100 wide from x 80; the third starts past the strip's right edge.
-        w.tab_strip = Some(Rect { x: 80., y: 0., w: 240., h: 32. });
-        w.tabs = (0..3).map(|i| Rect { x: 80. + i as f32 * 100., y: 4., w: 100., h: 24. }).collect();
-        let w = [w];
-        assert_eq!(space_target(100., 16., &w, None), SpaceDropTarget::Tabs { window: "w1".into(), index: 0 });
-        assert_eq!(space_target(140., 16., &w, None), SpaceDropTarget::Tabs { window: "w1".into(), index: 1 });
-        assert_eq!(space_target(250., 16., &w, None), SpaceDropTarget::Tabs { window: "w1".into(), index: 2 });
-        // Below the strip the body takes it.
-        assert_eq!(space_target(140., 400., &w, None), SpaceDropTarget::Window("w1".into()));
-        assert_eq!(index_left(&w[0].tabs, 500.), 3);
-        assert_eq!(index_left(&[], 500.), 0);
-        assert_eq!(space_hint(&SpaceDropTarget::Tabs { window: "w1".into(), index: 1 }, "x", |s| s.to_owned(), |_| "T".into()), "Place “x” here in “T”");
+        DropWindow { id: id.into(), frame, sidebar: sidebar.then_some(bar), rows: rows(&ids(3), bar).into_iter().map(|r| r.rect).collect(), little: false, spaces: ids(3), shown: Some("s1".into()), layers: vec![] }
     }
 
     #[test]

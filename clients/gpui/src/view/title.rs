@@ -1,11 +1,12 @@
-//! The title row and the bottom row as drawn and driven (TitleRow.swift, SessionMenu.swift,
-//! SpacesView.swift's SpaceTabs, ContentView.swift's ConnectionBadge, UsageViews.swift):
-//! icon buttons in fixed slots with the `[[title.button]]` entries wheeld merged for the space
-//! (ADR-0037), the session and mode menus under their buttons, the space tabs while the sidebar
-//! is hidden; along the bottom edge the connection badge and the usage strip (ADR-0034), whose
-//! gauge opens the Usage window over the grid.
+//! The title row and the bottom row as drawn and driven: in Spaces and Agents mode the host/space
+//! pill with its switcher, the session tab pill with the focused pane's ⋯ menu, and the eye, ⌘ and
+//! + (ADR-0060); in Orchestrator mode icon buttons in fixed slots with the `[[title.button]]`
+//! entries wheeld merged for the space and the session and mode menus under their buttons; along
+//! the bottom edge the connection badge and the usage strip (ADR-0034), whose gauge opens the
+//! Usage window over the grid.
 use super::*;
 use super::settings::{ACCENT, BOX, DIM, LINE, PANEL, TEXT, button, click};
+use crate::racks;
 use crate::strip::{self, Item};
 use gpui::{Image, ImageFormat, ImageSource, TextRun, img, relative};
 use serde_json::{Value, json};
@@ -29,6 +30,8 @@ pub enum TitleMenu {
     Mode,
     /// The title's own menu: Rename Space… and Rename Window….
     Title,
+    /// The host/space pill's menu: the session's spaces, then the session menu's rows.
+    Switcher,
 }
 
 /// One row of a title menu.
@@ -82,6 +85,18 @@ pub fn session_rows(groups: &[crate::directory::Group], shown: &Shown) -> Vec<Me
     rows
 }
 
+/// The host/space pill's rows: the session's spaces (`space:<id>`, the shown one checked), then
+/// the session menu's rows under a separator.
+pub fn switcher_rows(spaces: &[(String, String)], shown: Option<&str>, session: Vec<MenuRow>) -> Vec<MenuRow> {
+    let mut rows: Vec<MenuRow> = spaces.iter().map(|(id, name)| MenuRow { id: format!("space:{id}"), title: name.clone(), enabled: true, checked: Some(id.as_str()) == shown, divided: false, heading: None }).collect();
+    let first = rows.len();
+    rows.extend(session);
+    if let Some(row) = rows.get_mut(first).filter(|_| first > 0) {
+        row.divided = true;
+    }
+    rows
+}
+
 /// The named colours a `state` command's `tint` and a server's `host.color` may name (macOS's dark
 /// system colours); anything else draws in the primary colour.
 pub fn tint(name: Option<&str>) -> Option<u32> {
@@ -128,17 +143,21 @@ impl Client {
 
     /// The row as laid out for the window's current size and state.
     pub fn title_row(&self) -> header::Row {
-        let spaces: Vec<(String, String)> = self.session_spaces().iter().map(|s| (s.id.clone(), s.name.clone())).collect();
-        let plugins = self.space_id.as_ref().and_then(|s| self.title_buttons.get(s)).cloned().unwrap_or_default();
         let name = match self.space() {
             Some(space) => space.name.clone(),
             None if matches!(self.link, Link::Incompatible { .. }) => "Wheel".into(),
             None => "waiting for wheeld".into(),
         };
-        // The title shows while the sidebar is open, and while its name field is up.
-        let queue = self.queue.queue();
-        let topic = self.shown_topic().map(|t| t.title.as_str());
-        header::row(self.viewport.0, self.sidebar_open || self.renaming_window(), &plugins, &spaces, self.space_id.as_deref(), &name, self.pinned, &self.mode, queue.as_ref().map(|q| (q.count, q.tone.as_str())), topic, self.server_mark().as_ref())
+        if self.mode == "orchestrator" {
+            let plugins = self.space_id.as_ref().and_then(|s| self.title_buttons.get(s)).cloned().unwrap_or_default();
+            let queue = self.queue.queue();
+            let topic = self.shown_topic().map(|t| t.title.as_str());
+            return header::orchestrator_row(self.viewport.0, &plugins, self.space_id.is_some(), &name, self.pinned, queue.as_ref().map(|q| (q.count, q.tone.as_str())), topic, self.server_mark().as_ref());
+        }
+        let host = crate::directory::groups().into_iter().find(|g| g.key == self.server()).map_or_else(|| self.server().to_owned(), |g| g.name);
+        let pane = self.focus.current.as_deref().and_then(|id| self.leaf(id)).map(|leaf| (header::tile_mark(&leaf.kind, leaf.harness.as_deref()).to_owned(), self.pane_label(&leaf)));
+        let needs_you = self.session_spaces().iter().flat_map(|s| s.shown()).any(|l| matches!(l.status, Some(PaneStatus::NeedsYou { .. })));
+        header::row(self.viewport.0, &header::Shown { space: name, host, pane, agents_mode: self.mode == "agents", needs_you })
     }
     /// The row's chips: every button, tab and the title, with the rectangle a check presses.
     pub fn header_chips(&self) -> Vec<header::Chip> {
@@ -200,17 +219,30 @@ impl Client {
     }
     /// A press on a chip of the row.
     pub fn press_title(&mut self, hit: &Hit) {
-        self.press(format!("title {}", header::frame_id(hit).unwrap_or_else(|| match hit { Hit::Space(id) => format!("tab {id}"), _ => "title".into() })));
+        self.press(format!("title {}", header::frame_id(hit).unwrap_or_else(|| "title".into())));
         // A press on any other control dismisses an open menu, as a press outside a menu does.
-        if !matches!(hit, Hit::SessionMenu | Hit::Mode) {
+        if !matches!(hit, Hit::SessionMenu | Hit::Mode | Hit::Host) {
             self.close_title_menu();
         }
         match hit {
+            Hit::Host => self.toggle_title_menu(TitleMenu::Switcher),
+            Hit::SessionPill => {}
+            Hit::SessionActions => {
+                let at = self.header_chips().into_iter().find(|c| c.hit == Hit::SessionActions).map(|c| c.rect);
+                match (self.focus.current.clone(), at) {
+                    (Some(pane), Some(r)) => {
+                        // At the pane's own header level, so the menu offers what a narrow header dropped from its bar.
+                        let level = self.header_level(&pane);
+                        self.open_pane_menu(&pane, r.x, r.y + r.h + 4., level);
+                    }
+                    _ => self.log("title session-actions: no focused pane".into()),
+                }
+            }
+            Hit::Eye => self.set_mode(if self.mode == "agents" { "spaces" } else { "agents" }),
             Hit::Sidebar => self.toggle_sidebar(),
             Hit::SessionMenu => self.toggle_title_menu(TitleMenu::Session),
             Hit::Mode => self.toggle_title_menu(TitleMenu::Mode),
             Hit::Plugin(id) => self.press_plugin(&id.clone()),
-            Hit::Space(id) => self.select_space(&id.clone()),
             Hit::Title => {}
             Hit::Processes => self.toggle_processes(),
             Hit::Queue => self.toggle_queue(),
@@ -325,6 +357,10 @@ impl Client {
     /// and Close Session… (SessionMenu.swift); or the modes with the current one checked.
     pub fn title_menu_rows(&self, menu: TitleMenu) -> Vec<MenuRow> {
         match menu {
+            TitleMenu::Switcher => {
+                let spaces: Vec<(String, String)> = self.session_spaces().iter().map(|s| (s.id.clone(), s.name.clone())).collect();
+                switcher_rows(&spaces, self.space_id.as_deref(), self.title_menu_rows(TitleMenu::Session))
+            }
             TitleMenu::Session => session_rows(&crate::directory::groups(), &Shown { server: self.server(), session: self.session_id.as_deref(), up: self.link == Link::Up, sessions: &self.sessions }),
             TitleMenu::Title => vec![
                 MenuRow { id: "rename-space".into(), title: "Rename Space…".into(), enabled: self.space_id.is_some(), checked: false, divided: false, heading: None },
@@ -354,6 +390,8 @@ impl Client {
                 Some((_, session)) => self.select_session(session),
                 None => self.select_session(rest),
             }
+        } else if let Some(space) = id.strip_prefix("space:") {
+            self.select_space(space);
         } else if id == "add-server" {
             self.begin_add_server();
         } else if let Some(server) = id.strip_prefix("new-session:").filter(|s| *s != self.server()) {
@@ -399,72 +437,52 @@ impl Client {
         symbol(&self.symbols, name, size, color)
     }
 
-    /// The row: its buttons, the title or the tabs, and the open menu.
+    /// The row: its pills and buttons, or the Orchestrator row's buttons and title.
     pub(super) fn title_element(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         let row = self.title_row();
         let (w, _) = self.viewport;
-        let mut bar = div().absolute().left_0().top_0().w(px(w)).h(px(header::HEIGHT)).bg(rgb(0x0e1311));
-        if let Some(track) = row.track {
-            bar = bar.child(div().absolute().left(px(track.x)).top(px(track.y)).w(px(track.w)).h(px(track.h)).rounded(px(9.)).bg(rgb(0x1a2420))
-                // A pane dragged over the strip's room makes a new space here: the strip is outlined,
-                // in a layer of its own so nothing in it moves.
-                .when(self.pane_is_over_new_space(), |d| d.child(div().absolute().left_0().top_0().size_full().rounded(px(9.)).border_2().border_color(rgb(super::sidebar::ACCENT)))));
-        }
-        let dragged = self.space_drag.as_ref().map(|d| d.space.clone());
-        let tab_bar = self.space_drag_tab_bar().and_then(|i| {
-            // Left of the tab at the drop, or right of the last; kept inside the track.
-            let x = match row.tabs.get(i) { Some(t) => t.x, None => row.tabs.last().map(|t| t.x + t.w)? };
-            let track = row.track?;
-            let x = x.clamp(track.x + 1.5, track.x + track.w - 1.5);
-            row.tabs.first().map(|t| Rect { x: x - 1.5, y: t.y, w: 3., h: t.h })
-        });
+        let mut bar = div().absolute().left_0().top_0().w(px(w)).h(px(header::HEIGHT)).bg(rgb(racks::WINDOW_BG));
         for chip in row.chips {
             let (r, hit) = (chip.rect, chip.hit.clone());
             let mut el = div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).flex().items_center().justify_center().overflow_hidden().whitespace_nowrap();
             match &chip.hit {
-                Hit::Space(id) => {
-                    let dots = self.spaces.iter().find(|s| &s.id == id).and_then(|s| status::space_dots(s, &self.status_dots));
-                    // A space in a little window draws its tab dimmed (AppModel.isDimmed).
-                    let away = self.little_showing(id).is_some();
-                    // The tab a space drag holds draws dimmed, as its sidebar row does.
-                    let held = dragged.as_deref() == Some(id.as_str());
-                    // A pane held over the tab outlines it in a layer of its own, so nothing in the tab moves.
-                    let pane_over = self.pane_is_over(id);
-                    let renaming = self.rename.as_ref().filter(|rn| &rn.space == id && rn.pane.is_none()).cloned();
-                    let group = format!("tab:{id}");
-                    el = el.group(group.clone()).when(pane_over, |d| d.child(div().absolute().left_0().top_0().size_full().rounded(px(7.)).border_2().border_color(rgb(super::sidebar::ACCENT)))).when(held, |d| d.opacity(0.4)).when(away && !held, |d| d.opacity(super::little::AWAY_OPACITY)).rounded(px(7.)).px_2().gap_1().cursor_pointer().bg(rgb(if chip.active { ACCENT } else { 0x1a2420 }))
-                        .text_color(rgb(if chip.active { TEXT } else { DIM }));
-                    el = match &renaming {
-                        Some(rn) => el.child(div().flex_1().min_w(px(0.)).h(px(20.)).px(px(4.)).rounded_sm().bg(rgb(0x0e1311)).border_1().border_color(rgb(super::sidebar::ACCENT)).overflow_hidden().whitespace_nowrap().text_xs().text_color(rgb(TEXT)).flex().items_center().child(format!("{}▏", rn.draft))),
-                        None => el.child(div().overflow_hidden().whitespace_nowrap().child(chip.label.clone())).children(dots),
+                Hit::Host => {
+                    // Globe, then the space's name over the host's (D-Main), each cut at the end.
+                    el = el.justify_start().gap(px(8.)).pl(px(10.)).pr(px(12.)).rounded(px(header::PILL_H / 2.)).bg(rgb(racks::TITLEBAR_HOST_PILL)).cursor_pointer()
+                        .children(self.symbol("globe", 13., racks::TEXT_CODE))
+                        .child(div().flex().flex_col().min_w(px(0.)).overflow_hidden().line_height(px(13.))
+                            .child(div().overflow_hidden().text_ellipsis().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_PRIMARY)).child(chip.label.clone()))
+                            .child(div().overflow_hidden().text_ellipsis().text_size(px(10.5)).text_color(rgb(racks::TEXT_SECONDARY)).child(chip.detail.clone())));
+                }
+                Hit::SessionPill => {
+                    // The focused pane's tile and name; the ••• sits over the pill's right end as its own chip.
+                    let tile = (!chip.icon.is_empty()).then(|| div().w(px(22.)).h(px(22.)).flex_none().rounded(px(6.)).bg(rgb(racks::SURFACE_RAISED)).flex().items_center().justify_center()
+                        .text_size(px(8.)).font_weight(FontWeight::BOLD).text_color(rgb(racks::TEXT_PRIMARY)).child(chip.icon.clone()));
+                    el = el.justify_start().gap(px(8.)).pl(px(6.)).pr(px(6. + header::ACTIONS_W + 8.)).rounded(px(header::PILL_H / 2.)).bg(rgb(racks::TITLEBAR_SESSION_PILL))
+                        .children(tile);
+                    // Spaces mode draws no window title, so Rename Window's field takes the pill's name.
+                    el = if self.renaming_window() {
+                        el.child(div().flex_1().min_w(px(0.)).overflow_hidden().child(self.window_title_element(&chip.label)))
+                    } else {
+                        el.child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().text_size(px(13.)).text_color(rgb(if chip.label.is_empty() { racks::TEXT_TERTIARY } else { racks::TEXT_PRIMARY }))
+                            .child(if chip.label.is_empty() { "No pane".to_owned() } else { chip.label.clone() }))
                     };
-                    // The sidebar row's close button, over the end of the name while the tab is hovered
-                    // or active; a space in a little window shows its way back instead.
-                    if renaming.is_none() {
-                        let close_id = id.clone();
-                        let close = div().absolute().right(px(4.)).top(px((r.h - 18.) / 2.)).w(px(18.)).h(px(18.)).rounded(px(5.)).flex().items_center().justify_center()
-                            .bg(rgb(if chip.active { ACCENT } else { 0x1a2420 })).hover(|s| s.bg(rgb(0x2a3832))).text_xs().text_color(rgb(DIM)).cursor_pointer()
-                            .child(if away { "↩" } else { "×" })
-                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                if away {
-                                    this.press(format!("back space {close_id}"));
-                                    this.bring_back(&close_id, cx);
-                                } else {
-                                    this.press(format!("close space {close_id}"));
-                                    this.ask_close_space(&close_id);
-                                }
-                                cx.notify();
-                            }));
-                        el = el.child(if chip.active || away { close } else { close.invisible().group_hover(group, |s| s.visible()) });
+                }
+                Hit::SessionActions => {
+                    el = el.rounded(px(header::ACTIONS_W / 2.)).text_size(px(11.)).text_color(rgb(if chip.enabled { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY })).child("•••");
+                    if chip.enabled {
+                        el = el.cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)));
                     }
-                    // A right press or a control-click opens the space's menu, as on a sidebar row.
-                    let menu_id = id.clone();
-                    el = el.on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.open_space_menu(&menu_id, f32::from(e.position.x), f32::from(e.position.y));
-                        cx.notify();
-                    }));
+                }
+                Hit::Eye | Hit::Palette | Hit::NewSpace if r.w == header::ROUND => {
+                    // A round 32 pt button; the eye fills with the accent in Agents mode and carries the needs-you dot.
+                    let fill = if chip.active { racks::ACCENT } else { racks::TITLEBAR_BUTTON };
+                    let face: gpui::AnyElement = match &chip.hit {
+                        Hit::Palette => div().text_size(px(15.)).line_height(px(15.)).text_color(rgb(racks::TEXT_PRIMARY)).child("⌘").into_any_element(),
+                        _ => self.symbol(&chip.icon, 13., racks::TEXT_PRIMARY).unwrap_or_else(|| div().child(chip.icon.clone()).into_any_element()),
+                    };
+                    el = el.rounded(px(header::ROUND / 2.)).bg(rgb(fill)).cursor_pointer().child(face)
+                        .when(chip.dot, |d| d.child(div().absolute().top(px(2.)).right(px(2.)).w(px(8.)).h(px(8.)).rounded(px(4.)).bg(rgb(racks::NEEDS_YOU))));
                 }
                 Hit::Topic => {
                     // The topic line (the phone's `TopicLine`): a document icon, the title cut at the end, a chevron.
@@ -518,62 +536,28 @@ impl Client {
                 }
             }
             if chip.pressable {
-                el = el.on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                    if let Hit::Space(id) = &hit {
-                        // A press inside the tab's own name field edits it, never shows or drags.
-                        if this.rename.as_ref().is_some_and(|rn| &rn.space == id && rn.pane.is_none()) {
-                            cx.stop_propagation();
-                            return;
-                        }
-                        if e.modifiers.control {
-                            cx.stop_propagation();
-                            this.open_space_menu(id, f32::from(e.position.x), f32::from(e.position.y));
-                            cx.notify();
-                            return;
-                        }
-                        // A press on another tab ends a rename, as a press on another sidebar row does.
-                        if this.rename.is_some() {
-                            this.cancel_rename();
-                        }
-                    }
+                el = el.on_mouse_down(MouseButton::Left, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                     this.press_title(&hit);
-                    // A press on a tab that then moves drags its space, as a sidebar row's does.
-                    if let Hit::Space(id) = &hit
-                        && this.space_drag.is_none()
-                    {
-                        this.space_press = Some((id.clone(), f32::from(e.position.x), f32::from(e.position.y)));
-                    }
                     cx.stop_propagation();
                     cx.notify();
                 }));
             }
             bar = bar.child(el);
         }
-        if let Some(r) = tab_bar {
-            // The sidebar's bar colour, which stands out against the active tab's fill.
-            bar = bar.child(div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).rounded_full().bg(rgb(super::sidebar::ACCENT)));
-        }
         bar
     }
 
-    /// What the title row puts over the window: the open menu and a tab's rename refusal. The
+    /// What the title row puts over the window: the open menu. The
     /// root adds them after the grid and the sidebar, so neither draws over them or takes their presses.
     pub(super) fn title_overlays(&self, cx: &mut Context<Self>) -> Vec<gpui::Div> {
-        let mut out: Vec<gpui::Div> = self.title_menu_element(cx).into_iter().collect();
-        let refusal = self.rename.as_ref().filter(|rn| rn.pane.is_none()).and_then(|rn| Some((rn.space.clone(), rn.error.clone()?)));
-        if let Some((space, err)) = refusal
-            && let Some(r) = self.title_row().chips.into_iter().find(|c| c.hit == Hit::Space(space.clone())).map(|c| c.rect)
-        {
-            out.push(div().absolute().left(px(r.x + 6.)).top(px(r.y + r.h + 2.)).w(px(r.w.max(180.))).text_xs().text_color(rgb(super::sidebar::RED)).child(err));
-        }
-        out
+        self.title_menu_element(cx).into_iter().collect()
     }
 
     /// The open menu's card and its rows, each at its rectangle under the menu's button; what
     /// the element draws and a check presses.
     pub fn title_menu_placed(&self) -> Option<(Rect, Vec<(MenuRow, Rect)>)> {
         let menu = self.title_menu?;
-        let anchor = self.header_chips().into_iter().find(|c| c.hit == match menu { TitleMenu::Session => Hit::SessionMenu, TitleMenu::Mode => Hit::Mode, TitleMenu::Title => Hit::Title })?.rect;
+        let anchor = self.header_chips().into_iter().find(|c| c.hit == match menu { TitleMenu::Session => Hit::SessionMenu, TitleMenu::Mode => Hit::Mode, TitleMenu::Title => Hit::Title, TitleMenu::Switcher => Hit::Host })?.rect;
         let width = MENU_W;
         // A menu under a button near the right edge opens leftward to stay inside the window.
         let left = anchor.x.min(self.viewport.0 - width - 8.).max(0.);
@@ -970,9 +954,8 @@ impl Client {
         let row = self.title_row();
         json!({
             "buttons": self.title_buttons.iter().map(|(space, list)| (space.clone(), json!(list))).collect::<serde_json::Map<_, _>>(),
-            "row": row.chips.iter().map(|c| json!({"id": header::frame_id(&c.hit).unwrap_or_else(|| match &c.hit { Hit::Space(id) => format!("tab:{id}"), _ => "title".into() }), "label": c.label, "icon": c.icon, "badge": c.badge, "tint": c.tint, "enabled": c.enabled, "pressable": c.pressable, "active": c.active, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]})).collect::<Vec<_>>(),
-            "tabs": row.track.map(|t| json!({"track": [t.x, t.y, t.w, t.h], "tab_width": row.tab_width, "scrolls": row.scrolls})),
-            "menu": self.title_menu.map(|m| json!({"kind": match m { TitleMenu::Session => "session", TitleMenu::Mode => "mode", TitleMenu::Title => "title" },
+            "row": row.chips.iter().map(|c| json!({"id": header::frame_id(&c.hit).unwrap_or_else(|| "title".into()), "label": c.label, "icon": c.icon, "badge": c.badge, "tint": c.tint, "enabled": c.enabled, "pressable": c.pressable, "active": c.active, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]})).collect::<Vec<_>>(),
+            "menu": self.title_menu.map(|m| json!({"kind": match m { TitleMenu::Session => "session", TitleMenu::Mode => "mode", TitleMenu::Title => "title", TitleMenu::Switcher => "switcher" },
                 "rows": self.title_menu_placed().map(|(_, rows)| rows.iter().map(|(r, rect)| json!({"id": r.id, "title": r.title, "enabled": r.enabled, "checked": r.checked, "heading": r.heading.is_some(), "mark": r.heading.as_ref().map(|(icon, color)| json!({"icon": icon, "color": color})), "frame": [rect.x, rect.y, rect.w, rect.h]})).collect::<Vec<_>>()).unwrap_or_default()})),
             "mode": self.mode,
             "pinned": self.pinned,

@@ -1,5 +1,5 @@
 //! Wheel's GPUI client: a window over wheeld, drawn in Rust.
-pub use wheel_gpui_core::{artifact_page, cards, chat_links, command_palette, composer, conversations, crash_guard, daemon, debug, dictation, earlier, focus, footer, grid_drop, header, layout, markdown, menubar, motion, native, pairing, palette, pane_header, perms, popped, procs, queue, running, server, servers, settings, sidebar, speech_models, speech_settings, spoken, strip, toasts, topic, transcript, tray, voice, windows};
+pub use wheel_gpui_core::{artifact_page, cards, chat_links, command_palette, composer, conversations, crash_guard, daemon, debug, dictation, earlier, focus, footer, grid_drop, header, layout, markdown, menubar, motion, native, pairing, palette, pane_header, perms, popped, procs, queue, racks, running, server, servers, settings, sidebar, speech_models, speech_settings, spoken, strip, toasts, topic, transcript, tray, voice, windows};
 pub mod actions;
 pub mod appkit;
 pub mod browser;
@@ -854,7 +854,7 @@ pub fn open_saved(cx: &mut App, endpoint: daemon::Endpoint, space: Option<String
 /// window's sidebar and `name`, brought front.
 pub fn new_window(cx: &mut App, endpoint: daemon::Endpoint, hidden: bool, session: Option<String>, space: Option<String>, name: Option<String>) -> Result<view::ClientWindow> {
     // A session id is its wheeld's own: the focused window lends its session only on the same one.
-    let (focused, sidebar) = windows::with(|r| (r.focused().filter(|w| w.server == endpoint.server()).and_then(|w| w.session.clone()), r.focused().map(|w| w.sidebar).unwrap_or(true)));
+    let (focused, sidebar) = windows::with(|r| (r.focused().filter(|w| w.server == endpoint.server()).and_then(|w| w.session.clone()), r.focused().map(|w| w.sidebar).unwrap_or(false)));
     let handle = open_window(cx, endpoint, session.or(focused), space, hidden)?;
     let _ = handle.update(cx, |client, _, cx| {
         client.set_sidebar(sidebar);

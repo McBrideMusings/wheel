@@ -114,7 +114,8 @@ impl From<ClientWindow> for gpui::AnyWindowHandle {
     }
 }
 
-pub const TITLE: f32 = 22.0;
+/// A pane's title line (D-Main).
+pub const TITLE: f32 = crate::racks::desktop::PANE_TITLE_LINE;
 /// How a window whose wheeld dropped draws its last state.
 pub const DOWN_OPACITY: f32 = 0.5;
 /// Where a native view was last put: its rect, whether it was hidden, and the holes cut in it.
@@ -455,6 +456,8 @@ pub struct Client {
     /// The header splits sent whose new pane gets the focus once made (AppModel.split's
     /// `showing: .pane`).
     split_reqs: HashSet<u64>,
+    /// The splits Duplicate asked for, by request id, with what each new pane is given.
+    duplicates: HashMap<u64, panes::Duplicate>,
     /// The row under the pointer and since when (unix ms); the preview shown; when the pointer left a row.
     hover: Option<(String, u64)>,
     pub preview: Option<String>,
@@ -579,7 +582,7 @@ impl Client {
             session_show_req: None, orchestrator_dir: None, session_to_show: None, symbols: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], procs: crate::procs::Procs::default(), queue: crate::queue::Tray::default(), topic: crate::topic::Line::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
-            sidebar_open: true, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, message_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pending_focus: None, split_reqs: HashSet::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
+            sidebar_open: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, message_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
             window_name: None, name_edit: None, pending_show: None, title_set: String::new(), little: false, pump: None,
         }
     }
@@ -2512,8 +2515,8 @@ impl Client {
             }
             other => div().child(format!("unimplemented: {other} pane\n{}", p.leaf.label)),
         } };
-        div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).bg(rgb(0x17201c))
-            .border_1().border_color(rgb(if self.focus.current.as_ref() == Some(&p.leaf.id) { 0x7fb89a } else { 0x2c3d34 }))
+        div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).bg(rgb(crate::racks::PANE_BG)).rounded(px(crate::racks::desktop::PANE_RADIUS)).overflow_hidden()
+            .border_1().border_color(rgb(if self.focus.current.as_ref() == Some(&p.leaf.id) { crate::racks::PANE_BORDER_FOCUSED } else { crate::racks::PANE_BORDER }))
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let id = p.leaf.id.clone();
                 // A press in an agent pane's transcript band starts a pointer selection.
@@ -2545,7 +2548,7 @@ impl Client {
                     cx.notify();
                 }
             }))
-            .child(div().h(px(TITLE)).w(px(r.w)).px_2().bg(rgb(0x22302a)).text_xs().flex().items_center().justify_between().overflow_hidden()
+            .child(div().h(px(TITLE)).w(px(r.w)).pl(px(panes::HEADER_LEAD)).pr(px(6.)).gap(px(7.)).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(rgb(crate::racks::TEXT_PRIMARY)).flex().items_center().justify_between().overflow_hidden()
                 .on_mouse_down(MouseButton::Left, cx.listener({
                     let (id, label, origin) = (p.leaf.id.clone(), self.pane_label(&p.leaf), (r.x, r.y));
                     move |this, e: &MouseDownEvent, _, cx| {
@@ -2590,6 +2593,9 @@ impl Client {
                         cx.notify();
                     }
                 }))
+                .child(div().w(px(crate::racks::desktop::PANE_TILE)).h(px(crate::racks::desktop::PANE_TILE)).flex_none().rounded(px(4.)).bg(rgb(crate::racks::SURFACE_RAISED))
+                    .flex().items_center().justify_center().text_size(px(6.)).font_weight(FontWeight::BOLD).text_color(rgb(crate::racks::TEXT_PRIMARY))
+                    .child(header::tile_mark(&p.leaf.kind, p.leaf.harness.as_deref())))
                 .child({
                     // With an error beside it the title keeps its own width and the error gives way first.
                     let failed = self.plugin_error(&p.leaf).is_some();
