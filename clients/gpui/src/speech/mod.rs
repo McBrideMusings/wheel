@@ -40,6 +40,8 @@ pub enum Cmd {
     VoiceSent,
     /// The agent's finished reply, as Markdown.
     VoiceSpeak(String),
+    /// A chunk of what the voice agent says for the voiced agent's turn (`voice_said`).
+    VoiceSaid { turn: u64, text: String, done: bool },
     /// Settings › Speech: download (or redownload), remove, cancel, and pick the speech-to-text
     /// model, each naming a model by its folder.
     ModelDownload(&'static str),
@@ -214,6 +216,10 @@ impl Speech {
                 let effects = self.voice.speak(&reply);
                 self.run_voice(effects);
             }
+            Cmd::VoiceSaid { turn, text, done } => {
+                let effects = self.voice.voice_said(turn, &text, done);
+                self.run_voice(effects);
+            }
             Cmd::ModelDownload(folder) | Cmd::ModelRemove(folder) | Cmd::ModelChoose(folder) if speech_models::named(folder).is_none() => {
                 log(format!("settings: no model in folder {folder}"));
                 return false;
@@ -330,17 +336,14 @@ impl Speech {
             }
             Event::SpeechBuffer { speech, buffer } => {
                 let done = self.voice_audio.as_mut().and_then(|a| a.play(speech, buffer, &self.tx));
-                if let Some(speech) = done {
-                    self.voice.spoke(speech);
-                } else {
-                    return false;
-                }
+                let Some(speech) = done else { return false };
+                let effects = self.voice.spoke(speech);
+                self.run_voice(effects);
             }
             Event::BufferPlayed { speech } => {
-                match self.voice_audio.as_mut().and_then(|a| a.played(speech)) {
-                    Some(speech) => self.voice.spoke(speech),
-                    None => return false,
-                }
+                let Some(speech) = self.voice_audio.as_mut().and_then(|a| a.played(speech)) else { return false };
+                let effects = self.voice.spoke(speech);
+                self.run_voice(effects);
             }
         }
         true
