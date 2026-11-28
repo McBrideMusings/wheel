@@ -82,6 +82,9 @@
 //! the prompt contains "slow voice" (an `interrupt` meanwhile ends the turn with nothing said), and
 //! with `--no-session-persistence` it keeps no transcript.
 //!
+//! "narrate" writes `Looking at the parser.`, waits 1.5 s, reads `src/parser.rs` as call "call-8",
+//! waits 1.5 s more, then replies `The parser is fine.`; an interrupt in a wait ends the turn there.
+//!
 //! "write rewritten" streams `See a.rs, then go.` and sends a whole message reading
 //! `See /w/a.rs , then go.`, as a display hook leaves it.
 //!
@@ -728,6 +731,19 @@ async fn answer(turn: &mut Turn, args: &Args, text: &str) {
         turn.tool("call-7", "Read", json!({"file_path": "src/mid.rs"}));
         turn.tool_done("call-7", "fn mid() {}");
         turn.say("closing words");
+        return;
+    }
+    if text.contains("narrate") {
+        turn.say("Looking at the parser.");
+        if !turn.pause(1500).await {
+            return out_of_time(turn);
+        }
+        turn.tool("call-8", "Read", json!({"file_path": "src/parser.rs"}));
+        if !turn.pause(1500).await {
+            return out_of_time(turn);
+        }
+        turn.tool_done("call-8", "fn parse() {}");
+        turn.say("The parser is fine.");
         return;
     }
     if text.contains("write rewritten") {

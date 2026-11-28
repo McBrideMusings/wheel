@@ -180,6 +180,8 @@ pub struct AppState {
     /// (`agent_voice`), and the voice agent speaking for it; cleared when that lease leaves the
     /// connection.
     pub(crate) voiced: Mutex<Option<crate::leases::Voiced>>,
+    /// Counts `agent_voice` calls, so a voice agent still starting yields to a later call.
+    pub(crate) voice_calls: std::sync::atomic::AtomicU64,
     /// One queue per event hook, so each runs its events in order (`crate::hooks`).
     pub(crate) hook_runs: crate::hooks::Runs,
     /// A pane agent's failed build or test command, as (agent, command), for the event hooks
@@ -418,6 +420,7 @@ impl AppState {
             agent_timing: Mutex::new(AgentTiming::default()),
             leases: Default::default(),
             voiced: Mutex::new(None),
+            voice_calls: Default::default(),
             hook_runs: Default::default(),
             build_failures: broadcast::channel(64).0,
             agent_events: broadcast::channel(256).0,
@@ -1848,10 +1851,23 @@ async fn handle(
             }
             Err(message) => Some(failed(req, message)),
         },
-        ClientMsg::AgentVoice { req, agent } => match state.agent_voice(agent.as_deref(), peer, out) {
-            Ok(()) => req.map(|req| ServerMsg::Ok { req }),
-            Err(message) => Some(failed(req, message)),
-        },
+        ClientMsg::AgentVoice { req, agent } => {
+            // On a task of its own: a voice agent can take seconds to be ready. Numbered here, so
+            // calls are ordered as they arrived.
+            let call = state.voice_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            let state = state.clone();
+            let out = out.clone();
+            tokio::spawn(async move {
+                let reply = match state.agent_voice(call, agent.as_deref(), peer, &out).await {
+                    Ok(()) => req.map(|req| ServerMsg::Ok { req }),
+                    Err(message) => Some(failed(req, message)),
+                };
+                if let Some(reply) = reply {
+                    let _ = out.send(reply).await;
+                }
+            });
+            None
+        }
         ClientMsg::AgentCancel { req, agent } => {
             match state
                 .resolve_agent(&agent)
