@@ -202,6 +202,7 @@ local function inputs_class()
         } },
         { "Slider", "Slider", {
             { "min 0, max 10, value 4", put("Slider", nil, { label = "Volume", value = 4, min = 0, max = 10 }) },
+            { "two in a Column: dragging one moves only that one", col({ put("Slider", nil, { label = "Bass", value = 2, min = 0, max = 10 }), put("Slider", nil, { label = "Treble", value = 8, min = 0, max = 10 }) }) },
         } },
         { "DateTimeInput", "DatePicker", {
             { "date", put("DateTimeInput", nil, { label = "Due", value = "2026-11-06", enableDate = true, enableTime = false }) },

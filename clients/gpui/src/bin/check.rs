@@ -6980,6 +6980,36 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     ensure!(left2.2 <= 0.5 && (right2.2 - (left0.2 + right0.2)).abs() <= 1.,
         "dragging {split}'s divider far left should stop the left part at its minimum of 0: left {} right {}", left2.2, right2.2);
     scroll_to(window, 0., cx)?;
+    // Case 11 (wheel-4d1o.14): of the "two in a Column" Sliders (Bass 2, Treble 8), Bass dragged
+    // across its track through the window's own mouse dispatch moves to near its maximum, and
+    // every other Slider keeps its value: GPUI hands a drag-move to every Slider's listener.
+    let sliders = |cx: &mut AsyncApp| -> Result<serde_json::Map<String, Value>> {
+        Ok(preview(window, cx)?["sliders"].as_object().cloned().unwrap_or_default())
+    };
+    let before = sliders(cx)?;
+    let bass = before.iter().filter(|(_, v)| v.as_f64() == Some(2.)).map(|(id, _)| id.clone())
+        .find(|id| drawn_copy(window, &format!("{id}#track"), cx).unwrap_or(false))
+        .ok_or_else(|| anyhow::anyhow!("GPUI drew no Bass Slider (value 2): {before:?}"))?;
+    let treble_drawn = before.iter().filter(|(_, v)| v.as_f64() == Some(8.))
+        .any(|(id, _)| drawn_copy(window, &format!("{id}#track"), cx).unwrap_or(false));
+    ensure!(treble_drawn, "GPUI drew no Treble Slider (value 8) beside {bass}: {before:?}");
+    let track = window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{bass}#track")))?.ok_or_else(|| anyhow::anyhow!("GPUI drew no {bass}#track"))?;
+    scroll_to(window, (track.1 - body.1 - 40.).max(0.), cx)?;
+    draw(window, None, cx)?;
+    let track = window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{bass}#track")))?.ok_or_else(|| anyhow::anyhow!("GPUI drew no {bass}#track"))?;
+    let y = track.1 + track.3 / 2.;
+    let at = |x: f32| gpui::point(gpui::px(x), gpui::px(y));
+    let (from, to) = (track.0 + track.2 * 0.2, track.0 + track.2 * 0.9);
+    for (kind, x, pressed) in [("move", from, false), ("down", from, false), ("move", from + 3., true), ("move", to, true), ("up", to, false)] {
+        gpui_input(window.into(), mouse(kind, at(x), pressed), cx)?;
+        draw(window, None, cx)?;
+    }
+    let after = sliders(cx)?;
+    let dragged = after.get(&bass).and_then(Value::as_f64).unwrap_or(f64::NAN);
+    ensure!((dragged - 9.).abs() <= 0.5, "Bass ({bass}) dragged to 90% of its track should read about 9: {dragged}");
+    let moved: Vec<_> = after.iter().filter(|(id, v)| **id != bass && before.get(*id) != Some(*v)).collect();
+    ensure!(moved.is_empty(), "dragging {bass} moved other Sliders too: {moved:?} (before {before:?})");
+    scroll_to(window, 0., cx)?;
     // Case 4: `wheel pane reload` runs the script from the top.
     let restarts = preview(window, cx)?["restarts"].as_u64().unwrap_or(0);
     let (ok, _, err) = run_pumped(&["pane", "reload", pane], connection, layouts, window, cx).await?;
@@ -7001,7 +7031,7 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
         "sorted": {"table": viewed, "by_title": sorted, "page_sorted": paged}, "modal": {"id": modal, "trigger": trigger, "sheet": sheet_png},
         "fits": {"rows": fit_rows.len(), "pane_width": body.2, "at_420": fits_png},
         "color_picker": {"id": color, "opened": opened, "picked": picked}, "share_link": {"id": share, "picker": shared},
-        "date_time_input": {"id": date, "stepped": stepped, "typed": typed}}))
+        "date_time_input": {"id": date, "stepped": stepped, "typed": typed}, "sliders": {"dragged": bass, "to": dragged}}))
 }
 
 /// The fixture's `dialogs` pane drawn by GPUI (wheel-4d1o.3), whose script owns what SwiftUI

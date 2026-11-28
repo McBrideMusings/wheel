@@ -804,6 +804,7 @@ impl Client {
             "fields": host.fields.iter().map(|(id, (_, _, text))| (id.clone(), Json::String(text.clone()))).collect::<serde_json::Map<_, _>>(),
             "open": host.open.iter().collect::<Vec<_>>(),
             "fits": host.fits.borrow().iter().map(|(id, f)| (id.clone(), serde_json::json!({"choice": f.choice, "width": f.width, "height": f.height}))).collect::<serde_json::Map<_, _>>(),
+            "sliders": p.tree.all().filter(|n| n.component == "Slider").map(|n| (n.id.clone(), n.value().cloned().unwrap_or(Json::Null))).collect::<serde_json::Map<_, _>>(),
             "dates": p.tree.all().filter(|n| n.component == "DateTimeInput").map(|n| {
                 let edit = host.dates.get(&n.id);
                 let segs = super::plugin_date::segs(n.bool("enableDate").unwrap_or(true), n.bool("enableTime").unwrap_or(false));

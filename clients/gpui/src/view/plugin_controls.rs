@@ -542,11 +542,18 @@ impl Draw<'_> {
         };
         let set = Rc::new(set);
         let (down, moved) = (set.clone(), set);
+        let (drag_pane, drag_id) = (self.pane.to_owned(), n.id.clone());
         // A drag keeps tracking outside the slider until the button comes up, as AppKit's does.
         let area = div().id(el_id(self.pane, &n.id, "slider")).flex_1().min_w(px(60.)).py(px(8.)).child(track.child(recorded(self.pane, &track_id, self.controls)))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| down(this, e.position.x, cx)))
-            .on_drag(SliderDrag, |_, _, _, cx| cx.new(|_| gpui::Empty))
-            .on_drag_move(cx.listener(move |this, e: &gpui::DragMoveEvent<SliderDrag>, _, cx| moved(this, e.event.position.x, cx)));
+            .on_drag(SliderDrag { pane: self.pane.to_owned(), id: n.id.clone() }, |_, _, _, cx| cx.new(|_| gpui::Empty))
+            // Every Slider hears every slider drag; only the one pressed moves.
+            .on_drag_move(cx.listener(move |this, e: &gpui::DragMoveEvent<SliderDrag>, _, cx| {
+                let d = e.drag(cx);
+                if d.pane == drag_pane && d.id == drag_id {
+                    moved(this, e.event.position.x, cx);
+                }
+            }));
         greedy(div().flex().flex_row().items_center().gap(px(8.)), outer).child(Self::label(n.string("label").unwrap_or("").to_owned())).child(area).into_any_element()
     }
 
@@ -942,8 +949,11 @@ fn align(name: &str) -> (fn(gpui::Div) -> gpui::Div, fn(gpui::Div) -> gpui::Div)
     (h, v)
 }
 
-/// What a Slider's drag carries: nothing, it only keeps the drag going outside the slider.
-struct SliderDrag;
+/// The Slider a drag moves: its pane and its node. The drag keeps tracking outside the slider.
+struct SliderDrag {
+    pane: String,
+    id: String,
+}
 
 /// The split view divider a drag moves: its pane, its split view's node and its index.
 struct SplitDrag {
