@@ -953,9 +953,7 @@ private struct BackgroundedPage<Content: View>: View {
             List(tray, id: \.id) { pane in
                 Button { Log.info("tray: open \(pane.id)"); open = pane.id } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: paneSymbol(pane.kind))
-                            .foregroundStyle(Color.secondary)
-                            .frame(width: 24)
+                        PaneIcon(kind: pane.kind)
                         Text(model.mirror(pane.id)?.title ?? PhoneCommands.paneName(pane.kind, status: nil) ?? pane.id)
                             .foregroundStyle(.primary)
                             .lineLimit(1)
@@ -978,6 +976,22 @@ func paneSymbol(_ kind: PaneKind) -> String {
     case .web, .browser: "globe"
     case .empty: "square.dashed"
     case .unknown: "questionmark.square.dashed"
+    }
+}
+
+/// A pane's icon in a phone list: the agent's logo for an agent pane, else the kind's symbol.
+struct PaneIcon: View {
+    let kind: PaneKind
+
+    var body: some View {
+        Group {
+            if case let .agent(_, harness, _) = kind {
+                AgentLogo(agent: harness).frame(width: 20, height: 20)
+            } else {
+                Image(systemName: paneSymbol(kind)).foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 24)
     }
 }
 

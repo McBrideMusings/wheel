@@ -71,9 +71,7 @@ struct PanesList: View {
         let name = model.activeSpace.map { model.pageName(pane.id, in: $0) } ?? pane.id
         return Button { open(pane.id) } label: {
             HStack(spacing: 12) {
-                Image(systemName: paneSymbol(pane.kind))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 24)
+                PaneIcon(kind: pane.kind)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name).font(.body).foregroundStyle(.primary).lineLimit(1)
                     Text(detail(pane, status: status)).font(.footnote).foregroundStyle(.secondary)
