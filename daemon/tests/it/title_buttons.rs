@@ -14,6 +14,16 @@ impl Drop for Scratch {
     }
 }
 
+/// Kills wheeld when dropped, so a test that fails part-way leaves no daemon running.
+struct Daemon(std::process::Child);
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// True while `pid` is a process that has not exited (a zombie counts as exited).
 fn running(pid: &str) -> bool {
     let out = Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
@@ -45,7 +55,7 @@ fn a_state_command_in_flight_dies_with_wheeld() {
         "next_id": 2,
     });
     std::fs::write(dir.0.join("spaces.json"), saved.to_string()).unwrap();
-    let mut daemon = Command::new(env!("CARGO_BIN_EXE_wheeld"))
+    let mut daemon = Daemon(Command::new(env!("CARGO_BIN_EXE_wheeld"))
         .args(["--listen", "127.0.0.1:0"])
         .arg("--log-dir")
         .arg(&dir.0)
@@ -55,7 +65,7 @@ fn a_state_command_in_flight_dies_with_wheeld() {
         .arg(dir.0.join("wheel.toml"))
         .stderr(Stdio::null())
         .spawn()
-        .unwrap();
+        .unwrap());
 
     let started = Instant::now();
     let sleep = loop {
@@ -63,15 +73,14 @@ fn a_state_command_in_flight_dies_with_wheeld() {
             break pid.trim().to_string();
         }
         if started.elapsed() > Duration::from_secs(60) {
-            let _ = daemon.kill();
             panic!("the state command never ran");
         }
         std::thread::sleep(Duration::from_millis(20));
     };
     assert!(running(&sleep));
 
-    daemon.kill().unwrap();
-    daemon.wait().unwrap();
+    daemon.0.kill().unwrap();
+    daemon.0.wait().unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     while running(&sleep) {
         if Instant::now() > deadline {
