@@ -1698,16 +1698,15 @@ async fn transcript_cards(run: Run, agent_pane: String, agent_name: String, cli_
         }
         let allow = window.update(cx, |c, _, _| c.state_json()["panes"][agent_pane.as_str()]["perm_card"]["buttons"].as_array()
             .and_then(|b| b.iter().find(|b| b["prominent"] == true).and_then(|b| b["id"].as_str().map(str::to_owned))))?;
-        // The card holds the request card whole, whose Allow records `perm:<option>` as the one above the composer does:
-        // the press goes to the one inside the card's `card-perm:<row>` bounds.
-        if let (Some(&(ix, _)), Some(allow)) = (rows.get(1), allow) {
+        // The pane card holds no request card: the request is answered from the one above the composer, and no card
+        // draws a second Allow.
+        if let (Some(_), Some(allow)) = (rows.get(1), allow) {
             let drawn = window.update(cx, |c, _, _| c.controls_drawn(&agent_name))?;
-            let inside = |a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)| a.0 >= b.0 && a.1 >= b.1 && a.0 + a.2 <= b.0 + b.2 + 0.5 && a.1 + a.3 <= b.1 + b.3 + 0.5;
-            if let Some((_, card)) = drawn.iter().find(|(id, _)| *id == format!("card-perm:{ix}")) {
-                if let Some((_, b)) = drawn.iter().find(|(id, b)| *id == format!("perm:{allow}") && inside(*b, *card)) {
-                    card_allow = Some((format!("perm:{allow} in card-perm:{ix}"), *b));
-                    break;
-                }
+            let allows: Vec<_> = drawn.iter().filter(|(id, _)| *id == format!("perm:{allow}")).collect();
+            ensure!(!drawn.iter().any(|(id, _)| id.starts_with("card-perm:")), "a pane card drew a request card: {drawn:?}");
+            if let [(_, b)] = allows.as_slice() {
+                card_allow = Some((format!("perm:{allow} above the composer"), *b));
+                break;
             }
         }
     }
@@ -1718,7 +1717,7 @@ async fn transcript_cards(run: Run, agent_pane: String, agent_name: String, cli_
             c.controls_drawn(&agent_name).into_iter().filter(|(id, _)| id.starts_with("card")).collect::<Vec<_>>(),
             (c.state_json()["panes"][agent_pane.as_str()]["kind"].clone(), c.state_json()["panes"][agent_pane.as_str()]["agent"].clone(), c.column_scroll(&agent_name)),
         ))?;
-        anyhow::bail!("the agent's pane card drew no Allow for its request; cards {:?}; agent {agent_name} pane {agent_pane} leaf {leaf:?}; perms {perms:?}; perm_card {buttons}; card controls {drawn:?}", cards(cx).ok());
+        anyhow::bail!("the agent pane drew no single Allow above its composer for the request; cards {:?}; agent {agent_name} pane {agent_pane} leaf {leaf:?}; perms {perms:?}; perm_card {buttons}; card controls {drawn:?}", cards(cx).ok());
     };
     let (card_allow, b) = card_allow;
     let p = [f64::from(b.0 + b.2 / 2.), f64::from(b.1 + b.3 / 2.)];
@@ -1779,6 +1778,20 @@ async fn transcript_cards(run: Run, agent_pane: String, agent_name: String, cli_
         other => anyhow::bail!("the third card is not the artifact: {other:?}"),
     };
     ensure!(matches!(&rows[0].1, wheel_proto::CardRef::Pane { pane } if *pane == term), "{rows:?}");
+    window.update(cx, |c, _, _| c.follow_end(&agent_name))?;
+    // An artifact card is a link: no page until it is clicked.
+    let link = format!("card-link:{artifact_row}");
+    for _ in 0..20 {
+        window.update(cx, |c, _, _| c.reveal(&agent_name, artifact_row))?;
+        draw(window, None, cx)?;
+        if window.update(cx, |c, _, _| c.control_bounds(&agent_name, &link))?.is_some() {
+            break;
+        }
+        tick(cx, 50).await;
+    }
+    let closed = window.update(cx, |c, _, _| c.state_json()["card_views"].clone())?;
+    ensure!(!closed.as_array().is_some_and(|v| v.iter().any(|v| v["id"] == json!(page_id))), "an unclicked artifact card opened its page: {closed}");
+    press_named(&native, window, &agent_name, &link, cx).await?;
     window.update(cx, |c, _, _| c.follow_end(&agent_name))?;
     let mut views = Value::Null;
     for _ in 0..50 {

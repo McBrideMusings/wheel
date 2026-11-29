@@ -1070,6 +1070,18 @@ final class PhoneModel {
         browse(pane, browser.urlText)
     }
 
+    /// The agents of the agent panes `chat`'s transcript carries cards for: their requests show above its composer.
+    func cardedAgents(in chat: AgentChat) -> Set<String> {
+        let panes = Set(chat.transcript.rows.compactMap { row -> String? in
+            if case let .card(.pane(pane)) = row.kind { pane } else { nil }
+        })
+        guard !panes.isEmpty else { return [] }
+        return Set(spaces.flatMap(\.allPanes).compactMap { info -> String? in
+            guard panes.contains(info.id), case let .agent(agent, _, _) = info.kind else { return nil }
+            return agent
+        })
+    }
+
     /// The page of artifact card `id`, which wheeld serves as it serves a web pane's: opened and loaded when its card
     /// comes on screen.
     func cardPage(_ id: String, artifact: ArtifactRef, space: String?) -> WebPane? {

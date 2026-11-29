@@ -2,10 +2,10 @@ import SwiftUI
 import WheelKit
 import WheelUI
 
-/// A card an agent put in its transcript (`wheel agent card`), drawn live from what the phone holds: a pane card names
-/// the pane, its space and status, shows an agent's latest reply and the request it waits on (the request card the
-/// agent's own pane draws), and opens the pane; an
-/// artifact card holds the artifact's page.
+/// A card an agent put in its transcript (`wheel agent card`), drawn live from what the phone holds: a pane card is one
+/// line naming the pane, its space and status, over the last line of an agent's latest reply, and opens the pane (the
+/// request that agent waits on shows above the composer); an artifact card is a link that opens the artifact's page in a
+/// sheet.
 struct ChatCard: View {
     let model: PhoneModel
     let agent: String
@@ -35,7 +35,7 @@ private struct PaneCard: View {
     let pane: String
 
     /// The most lines of the agent's latest reply the card shows, as on the Mac.
-    private static let replyLines = 4
+    private static let replyLines = 1
 
     var body: some View {
         if let space = model.spaces.first(where: { $0.allPanes.contains { $0.id == pane } }),
@@ -76,13 +76,9 @@ private struct PaneCard: View {
                 .accessibilityIdentifier("card open \(pane)")
             }
             if !reply.isEmpty {
-                Text(reply).font(ChatFont.line).foregroundStyle(.secondary).lineLimit(Self.replyLines)
+                Text(reply).font(ChatFont.meta).foregroundStyle(.secondary).lineLimit(Self.replyLines)
             } else if let status {
                 Text(status.label).font(ChatFont.meta).foregroundStyle(.secondary)
-            }
-            // The request card above a composer, whole: what a person reads before answering, and its thumb-safe buttons.
-            if let perm {
-                PermissionCard(perm: perm, count: 1, answer: { model.answer($0, $1) })
             }
         }
         .onChange(of: drawn, initial: true) { _, drawn in Log.info("card in \(agent): \(drawn)") }
@@ -104,24 +100,51 @@ private struct ArtifactCard: View {
     let id: String
     let artifact: ArtifactRef
     let space: String?
-    @State private var web: WebPane?
-
-    /// The page's height in the column, as on the Mac.
-    private static let pageHeight: CGFloat = 240
+    @State private var open = false
 
     var body: some View {
-        CardFrame {
-            Text("artifact · \(artifact.name) (\(artifact.scope.rawValue))").font(ChatFont.meta).foregroundStyle(.secondary)
+        Button {
+            Log.info("card in \(agent): open artifact \(artifact.name) page \(id)")
+            open = true
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "doc.richtext")
+                Text(artifact.name).font(ChatFont.line).lineLimit(1)
+                Text("artifact · \(artifact.scope.rawValue)").font(ChatFont.meta).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.tint)
+        .padding(.vertical, 4)
+        .accessibilityIdentifier("card link \(id)")
+        .onAppear { Log.info("card in \(agent): artifact \(artifact.name) link page \(id)") }
+        .sheet(isPresented: $open) {
+            ArtifactSheet(model: model, id: id, artifact: artifact, space: space)
+        }
+    }
+}
+
+/// An artifact card's page, opened from its link: the whole sheet, until it is dismissed.
+private struct ArtifactSheet: View {
+    let model: PhoneModel
+    let id: String
+    let artifact: ArtifactRef
+    let space: String?
+    @State private var web: WebPane?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
             Group {
                 if let web { WebBody(web: web) } else { Color.clear }
             }
-            .frame(height: Self.pageHeight)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .navigationTitle(artifact.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .onAppear {
-            web = model.cardPage(id, artifact: artifact, space: space)
-            Log.info("card in \(agent): artifact \(artifact.name) page \(id)")
-        }
+        .onAppear { web = model.cardPage(id, artifact: artifact, space: space) }
         .onDisappear {
             model.cardPageHidden(id)
             web = nil

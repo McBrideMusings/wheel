@@ -23,6 +23,9 @@ struct AgentPane: View {
 
     var body: some View {
         let mine = model.perms.filter { $0.agent == chat.name }
+        // A carded agent's requests wait above this composer too, after this agent's own.
+        let carded = model.cardedAgents(in: chat)
+        let asking = mine + model.perms.filter { $0.agent != chat.name && carded.contains($0.agent) }
         let tray = model.trays[pane]
         VStack(spacing: 0) {
             if !orchestrator {
@@ -51,14 +54,15 @@ struct AgentPane: View {
                 }
             }
             .overlay { TaskFullView(chat: chat) { model.readTaskOutput(chat, task: $0) } }
-            StatusLine(waiting: !mine.isEmpty, tasks: chat.footer?.tasks.count ?? 0) { tasksOpen = true }
+            StatusLine(waiting: !asking.isEmpty, tasks: chat.footer?.tasks.count ?? 0) { tasksOpen = true }
                 .padding(.horizontal, Racks.Space.chatSide)
             if let notice = chat.notice {
                 Notice(text: notice) { model.dismissNotice(chat) }
                     .padding([.horizontal, .top], 10)
             }
-            if let perm = mine.first {
-                PermissionCard(perm: perm, count: mine.count, answer: model.answer)
+            if let perm = asking.first {
+                PermissionCard(perm: perm, count: asking.count, answer: model.answer,
+                               asker: perm.agent == chat.name ? nil : "\(perm.agent) \(perm.isQuestion ? "asks" : "wants to run")")
                     .padding(.horizontal, Racks.Space.bottomSide)
                     .padding(.top, Racks.Space.gap)
             }

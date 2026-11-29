@@ -37,6 +37,12 @@ pub fn waiting<'a>(perms: &'a [PermInfo], agent: &str) -> Option<(usize, &'a Per
     perms.iter().enumerate().find(|(_, p)| p.agent == agent).map(|(i, p)| (i + 1, p))
 }
 
+/// The request an agent pane shows above its composer: `own`'s oldest, else the oldest of any agent
+/// in `carded` (the agents whose panes the pane's transcript carries cards for), with its place.
+pub fn for_composer<'a>(perms: &'a [PermInfo], own: &str, carded: &[&str]) -> Option<(usize, &'a PermInfo)> {
+    waiting(perms, own).or_else(|| perms.iter().enumerate().find(|(_, p)| carded.contains(&p.agent.as_str())).map(|(i, p)| (i + 1, p)))
+}
+
 /// The three answers the keyboard gives a permission card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
@@ -378,5 +384,14 @@ mod tests {
             ("b.rs (new file)".into(), Look::Plain), ("+ w".into(), Look::Added)]);
         let long = ToolContent::Text { text: (0..20).map(|i| i.to_string()).collect::<Vec<_>>().join("\n") };
         assert_eq!(content_lines(&[long]).len(), 20, "every line shows; the card's middle scrolls");
+    }
+
+    #[test]
+    fn the_composer_shows_its_own_request_before_a_carded_agents() {
+        let perm = |id: &str, agent: &str| serde_json::from_value::<PermInfo>(serde_json::json!({"id": id, "agent": agent, "title": "t", "options": []})).unwrap();
+        let perms = vec![perm("a", "beta"), perm("b", "lead"), perm("c", "gamma")];
+        assert_eq!(for_composer(&perms, "lead", &["beta"]).map(|(n, p)| (n, p.id.as_str())), Some((2, "b")));
+        assert_eq!(for_composer(&perms, "solo", &["gamma", "beta"]).map(|(n, p)| (n, p.id.as_str())), Some((1, "a")));
+        assert!(for_composer(&perms, "solo", &[]).is_none());
     }
 }

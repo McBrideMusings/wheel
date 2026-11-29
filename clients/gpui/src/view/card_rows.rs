@@ -1,8 +1,9 @@
-//! Cards in an agent's transcript (`wheel agent card`, wheel-0but.6): a row that draws a pane or an
-//! artifact live where the agent put it. A pane card shows the pane's name, kind and status, an Open
-//! button that shows the pane, an agent pane's latest reply as it streams, and the request that
-//! agent waits on with its buttons; an artifact card holds the artifact's page in a native web view
-//! the pane host opens under the card's page id, which wheeld serves as it serves a web pane.
+//! Cards in an agent's transcript (`wheel agent card`, wheel-0but.6): a row that names a pane or an
+//! artifact where the agent put it. A pane card is one line (the pane's status, kind and name, its
+//! space, an Open button that shows it) over the last line of an agent pane's latest reply; the
+//! request that agent waits on is drawn above the composer (`composer_perm`). An artifact card is a
+//! link: a click opens the artifact's page under it, in a native web view the pane host opens under
+//! the card's page id, which wheeld serves as it serves a web pane, and a second click closes it.
 use super::*;
 use crate::perms;
 use crate::tooltip::tip;
@@ -11,7 +12,7 @@ use wheel_proto::{AgentEvent, ArtifactScope, CardRef};
 /// The height of an artifact card's page in the column, in points.
 pub const PAGE_H: f32 = 240.;
 /// The most lines of an agent's latest reply a pane card shows.
-const REPLY_LINES: usize = 4;
+const REPLY_LINES: usize = 1;
 
 /// Where an artifact card's page slot was painted, and the clip the list painted it inside.
 #[derive(Clone, Debug, PartialEq)]
@@ -93,19 +94,31 @@ impl Client {
                     .child(open);
                 let mut el = frame.child(line);
                 if let Some(text) = leaf.agent.as_ref().and_then(|a| self.transcripts.get(a)).and_then(latest_reply) {
-                    el = el.child(div().text_color(rgb(0xb9cbc2)).child(text));
+                    el = el.child(div().text_xs().text_color(rgb(0xb9cbc2)).truncate().child(text));
                 } else if let Some(status) = &leaf.status {
                     el = el.child(div().text_xs().text_color(rgb(0x8fa89b)).child(status::label(status)));
-                }
-                // The request card the pane's own agent pane draws, whole: what a person reads before answering, and its buttons.
-                if let Some((position, perm)) = leaf.agent.as_deref().filter(|_| leaf.kind == "agent").and_then(|a| perms::waiting(&self.perms, a)) {
-                    let tool = self.perm_tool(perm);
-                    let card = super::perms::perm_card(perm, tool.as_ref(), position, self.perms.len(), false, perms::height(perm, tool.as_ref()), &self.controls, cx);
-                    el = el.child(div().relative().child(card).child(recorded(agent, &format!("card-perm:{ix}"), &self.controls)));
                 }
                 el
             }
             CardRef::Artifact { id, name, scope, space } => {
+                let open = self.card_open.contains(id);
+                let target = id.clone();
+                let link = div().id(gpui::ElementId::Name(format!("card-link-{agent}-{ix}").into())).relative().flex().items_center().gap_2().cursor_pointer()
+                    .child(div().text_color(rgb(0x7fc4a0)).hover(|s| s.underline()).child(format!("{} {name}", if open { "▾" } else { "▸" })))
+                    .child(div().text_xs().text_color(rgb(0x6f8a7c)).child(format!("artifact · {}", scope.name())))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        this.press(format!("card link {target}"));
+                        if !this.card_open.remove(&target) {
+                            this.card_open.insert(target.clone());
+                        }
+                        cx.stop_propagation();
+                        cx.notify();
+                    }))
+                    .tooltip(tip(if open { "Close the page" } else { "Open the page here" }))
+                    .child(recorded(agent, &format!("card-link:{ix}"), &self.controls));
+                if !open {
+                    return div().px_2().py_1().child(link);
+                }
                 let slot = CardSlot { id: id.clone(), name: name.clone(), scope: *scope, space: space.clone(), bounds: Bounds::default(), clip: Bounds::default() };
                 let (slots, last, drew_in) = (self.card_slots.clone(), self.card_last.clone(), self.card_slots.scope());
                 let page = canvas(
@@ -121,7 +134,7 @@ impl Client {
                     },
                     |_, _, _, _| (),
                 ).w_full().h(px(PAGE_H));
-                frame.child(head(format!("artifact · {name} ({})", scope.name()))).child(page)
+                frame.child(link).child(page)
             }
             CardRef::Unknown => frame.child(head("card".into())).child(div().text_color(rgb(0x8fa89b)).child("A card this version of Wheel does not draw.")),
         }
