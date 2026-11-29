@@ -464,6 +464,15 @@ async fn measure_sweep(window: view::ClientWindow, request: &debug::Request, cx:
     let (seconds, by) = (num("seconds", 2.5), num("by", 300.));
     let any: gpui::AnyWindowHandle = window.into();
     let Ok(start) = window.update(cx, |_, w, _| w.viewport_size()) else { return debug::error("no window") };
+    // A person's drag holds the window's terminal resizes until the edge is let go (`live_resize`).
+    let hold = |on: bool, cx: &mut gpui::AsyncApp| {
+        let _ = window.update(cx, |client, _, cx| {
+            appkit::live_resize::stand_in(on.then_some(true), cx);
+            client.set_live_resize(on);
+            cx.notify();
+        });
+    };
+    hold(true, cx);
     let began = std::time::Instant::now();
     let (mut draws, mut gaps) = (vec![], vec![]);
     let mut last = began;
@@ -489,6 +498,16 @@ async fn measure_sweep(window: view::ClientWindow, request: &debug::Request, cx:
         let due = began + std::time::Duration::from_secs_f64((draws.len() as f64) / 60.);
         cx.background_executor().timer(due.saturating_duration_since(std::time::Instant::now())).await;
     }
+    // A person lets go of the edge once the window shows its last size, so the hold ends only
+    // after a frame drawn at the size AppKit applied (it can land after the draw that asked).
+    for _ in 0..50 {
+        if window.update(cx, |_, w, _| w.viewport_size() == start).unwrap_or(true) {
+            break;
+        }
+        cx.background_executor().timer(std::time::Duration::from_millis(10)).await;
+    }
+    let _ = any.update(cx, |_, w, cx| w.draw(cx).clear());
+    hold(false, cx);
     let stats = |v: &[f64]| {
         let mut s = v.to_vec();
         s.sort_by(|a, b| a.partial_cmp(b).unwrap());
@@ -496,6 +515,50 @@ async fn measure_sweep(window: view::ClientWindow, request: &debug::Request, cx:
         serde_json::json!({"median": at(0.5), "p95": at(0.95), "max": at(1.), "over_34": s.iter().filter(|m| **m > 34.).count()})
     };
     serde_json::json!({"frames": draws.len(), "wall_s": began.elapsed().as_secs_f64(), "draw_ms": stats(&draws), "frame_gap_ms": stats(&gaps)})
+}
+
+/// `POST /agent/typing?agent=&chars=300&per_second=10`: a person typing into `agent`'s composer,
+/// one key every 1/`per_second` s through the window as a real key goes (`a`, a space every sixth),
+/// until `chars` are typed. Answers at once, so a recording sees no request per key.
+fn debug_typing(window: view::ClientWindow, request: &debug::Request, cx: &mut gpui::AsyncApp) -> (String, serde_json::Value) {
+    let Some(agent) = request.query.get("agent").cloned() else { return ("400 Bad Request".to_owned(), debug::error("agent=<name> is required")) };
+    let chars = request.query.get("chars").and_then(|v| v.parse::<usize>().ok()).unwrap_or(300);
+    let per_second = request.query.get("per_second").and_then(|v| v.parse::<f64>().ok()).filter(|n| *n > 0.).unwrap_or(10.);
+    match window.update(cx, |client, _, cx| {
+        let focused = client.focus_agent(&agent);
+        cx.notify();
+        focused
+    }) {
+        Ok(true) => {}
+        Ok(false) => return ("404 Not Found".to_owned(), debug::error("no agent pane shows that agent")),
+        Err(_) => return ("404 Not Found".to_owned(), debug::error("the asking window is gone")),
+    }
+    let any: gpui::AnyWindowHandle = window.into();
+    let interval = std::time::Duration::from_secs_f64(1. / per_second);
+    cx.spawn(async move |cx| {
+        for n in 0..chars {
+            cx.background_executor().timer(interval).await;
+            let (key, ch) = if n % 6 == 5 { ("space", " ") } else { ("a", "a") };
+            let keystroke = gpui::Keystroke { modifiers: gpui::Modifiers::default(), key: key.to_owned(), key_char: Some(ch.to_owned()) };
+            if any.update(cx, |_, w, cx| w.dispatch_keystroke(keystroke, cx)).is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+    ("200 OK".to_owned(), serde_json::json!({}))
+}
+
+/// `POST /window/size?w=&h=`: the window's content takes that size in points, so a check
+/// measures at a known size.
+fn debug_window_size(window: view::ClientWindow, request: &debug::Request, cx: &mut gpui::AsyncApp) -> (String, serde_json::Value) {
+    let num = |name: &str| request.query.get(name).and_then(|v| v.parse::<f32>().ok()).filter(|n| *n >= 100.);
+    let (Some(w), Some(h)) = (num("w"), num("h")) else { return ("400 Bad Request".to_owned(), debug::error("w= and h= (at least 100) are required")) };
+    let any: gpui::AnyWindowHandle = window.into();
+    match any.update(cx, |_, win, _| win.resize(gpui::size(gpui::px(w), gpui::px(h)))) {
+        Ok(()) => ("200 OK".to_owned(), serde_json::json!({"w": w, "h": h})),
+        Err(_) => ("404 Not Found".to_owned(), debug::error("the asking window is gone")),
+    }
 }
 
 /// `POST /servers/pair?name=` with the code `wheel remote pair` prints as the body: pairs with that
@@ -539,6 +602,11 @@ pub fn serve_debug(cx: &mut App, home: view::ClientWindow, mut server: debug::Se
             if request.method == "POST" && request.path == "/measure/sweep" {
                 let report = measure_sweep(window, &request, cx).await;
                 request.respond(("200 OK".to_owned(), report));
+                continue;
+            }
+            if request.method == "POST" && matches!(request.path.as_str(), "/agent/typing" | "/window/size") {
+                let answer = if request.path == "/agent/typing" { debug_typing(window, &request, cx) } else { debug_window_size(window, &request, cx) };
+                request.respond(answer);
                 continue;
             }
             if request.method == "POST" && request.path == "/servers/pair" {
