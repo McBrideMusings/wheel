@@ -49,8 +49,9 @@ fn append(file: &Path, artifact: &str, event: ArtifactEvent) -> Result<(), Strin
         .map_err(|e| format!("append to {}: {e}", file.display()))
 }
 
-/// The history of `artifact` in `file`: its lines since the last time it was made, so a name
-/// deleted and made again starts over. A line that does not parse is skipped.
+/// The history of `artifact` in `file`: its lines since its entry was last made or deleted, so a
+/// name deleted and made again, or added by hand, starts over. A line that does not parse is
+/// skipped.
 fn history(file: &Path, artifact: &str) -> Vec<ArtifactEvent> {
     let Ok(text) = std::fs::read_to_string(file) else {
         return Vec::new();
@@ -60,10 +61,14 @@ fn history(file: &Path, artifact: &str) -> Vec<ArtifactEvent> {
         if line.artifact != artifact {
             continue;
         }
-        if line.event.action == ArtifactAction::Made {
-            events.clear();
+        match line.event.action {
+            ArtifactAction::Removed => events.clear(),
+            ArtifactAction::Made => {
+                events.clear();
+                events.push(line.event);
+            }
+            ArtifactAction::Changed => events.push(line.event),
         }
-        events.push(line.event);
     }
     events
 }
@@ -140,21 +145,43 @@ impl AppState {
         let Some((space_cwd, mut event)) = self.author(pane, ArtifactAction::Changed) else {
             return;
         };
-        let Ok((all, _)) = self.artifact_ls_in(&space_cwd) else {
-            return;
-        };
-        let Some((info, file)) = all.iter().find_map(|a| {
-            (!a.dir.is_empty()).then_some(())?;
-            Some((a, real.strip_prefix(&a.dir).ok()?.display().to_string()))
-        }) else {
+        let Some((scope, artifact, file)) = self.artifact_owning(&space_cwd, &real) else {
             return;
         };
         event.file = Some(file);
         let file = event.file.clone();
-        if let Err(e) = append(&log_file(info.scope, &space_cwd, &self.machine_file), &info.name, event) {
-            tracing::warn!(artifact = %info.name, error = %e, "artifact change not logged");
+        if let Err(e) = append(&log_file(scope, &space_cwd, &self.machine_file), &artifact, event) {
+            tracing::warn!(%artifact, error = %e, "artifact change not logged");
         }
-        tracing::debug!(%pane, artifact = %info.name, ?file, us = started.elapsed().as_micros(), "artifact change logged");
+        tracing::debug!(%pane, %artifact, ?file, us = started.elapsed().as_micros(), "artifact change logged");
+    }
+
+    /// Log that the entry `artifact` in registry `file` (a space's `wheel.toml`, or this
+    /// machine's) was deleted, so a name made again starts a history of its own.
+    pub(crate) fn artifact_removed(&self, file: &Path, artifact: &str) {
+        let log = if file == self.machine_file {
+            log_file(ArtifactScope::Machine, "", &self.machine_file)
+        } else {
+            let cwd = file.parent().map(|d| d.display().to_string()).unwrap_or_default();
+            log_file(ArtifactScope::Project, &cwd, &self.machine_file)
+        };
+        // Nothing to start over from when the scope never logged anything.
+        if !log.exists() {
+            return;
+        }
+        let event = ArtifactEvent {
+            at: now_secs(),
+            action: ArtifactAction::Removed,
+            pane: String::new(),
+            pane_name: None,
+            agent: None,
+            harness: None,
+            conversation: None,
+            file: None,
+        };
+        if let Err(e) = append(&log, artifact, event) {
+            tracing::warn!(%artifact, error = %e, "artifact removal not logged");
+        }
     }
 
     /// What the log holds about `artifact` in `scope`, for a space whose directory is `cwd`.
@@ -193,6 +220,8 @@ mod tests {
         assert_eq!(agents("b"), ["w3"]);
         append(&log, "a", event(ArtifactAction::Made, "w4")).unwrap();
         assert_eq!(agents("a"), ["w4"]);
+        append(&log, "a", event(ArtifactAction::Removed, "-")).unwrap();
+        assert!(agents("a").is_empty());
         assert!(history(&dir.path().join("none"), "a").is_empty());
     }
 }

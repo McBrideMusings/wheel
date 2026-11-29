@@ -1299,7 +1299,38 @@ impl AppState {
                 file.display()
             ));
         }
+        self.artifact_removed(file, name);
         Ok(())
+    }
+
+    /// The artifact a space whose directory is `cwd` can show that owns file `real` (its real
+    /// path), and the path below the artifact's folder: the deepest folder artifact holding it, or
+    /// a single-file artifact when `real` is that file. A page registered from one file does not
+    /// own the folder it sits in.
+    pub(crate) fn artifact_owning(&self, cwd: &str, real: &Path) -> Option<(ArtifactScope, String, String)> {
+        let mut best: Option<(usize, ArtifactScope, String, String)> = None;
+        for scope in SCOPE_ORDER {
+            let file = self.artifact_registry(scope, cwd);
+            let Ok(all) = entries(&file) else {
+                continue;
+            };
+            for (name, value) in all {
+                let entry = Entry::read(&file, value);
+                let Ok(Located { root, page, .. }) = entry.locate() else {
+                    continue;
+                };
+                let folder = entry.path.as_ref().is_some_and(|p| p.is_dir());
+                let below = match real.strip_prefix(&root) {
+                    Ok(below) if folder || below == Path::new(&page) => below.display().to_string(),
+                    _ => continue,
+                };
+                let depth = root.components().count();
+                if best.as_ref().is_none_or(|b| depth > b.0) {
+                    best = Some((depth, scope, name, below));
+                }
+            }
+        }
+        best.map(|(_, scope, name, below)| (scope, name, below))
     }
 
     /// Delete every artifact whose lifetime is over: one that expired, or one whose agent pane is

@@ -4249,6 +4249,7 @@ fn print_artifact(a: &wheel_proto::ArtifactInfo) {
         let verb = match e.action {
             wheel_proto::ArtifactAction::Made => "made".to_string(),
             wheel_proto::ArtifactAction::Changed => format!("changed {}", e.file.as_deref().unwrap_or("?")),
+            wheel_proto::ArtifactAction::Removed => "removed".to_string(),
         };
         println!("  {verb} {} by {}", utc(e.at.saturating_mul(1000)), author(e));
     }

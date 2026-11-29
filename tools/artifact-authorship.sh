@@ -64,6 +64,23 @@ DIR_A=$(as_pane "$A" artifact new art-a 2> /dev/null)
 DIR_B=$(as_pane "$B" artifact new art-b 2> /dev/null)
 [ -d "$DIR_A" ] && [ -d "$DIR_B" ] && pass "both agents made an artifact" || fail "artifact new: '$DIR_A' '$DIR_B'"
 
+# A page registered from one file at the project's top owns that file, not the folder around it.
+printf '<p>report</p>\n' > "$T/proj/report.html"
+w artifact add "$T/proj/report.html" --space "$SPACE" > /dev/null 2>&1
+w agent send "$A" "write file $T/proj/notes.txt" > /dev/null 2>&1
+w agent send "$A" "write file $T/proj/report.html" > /dev/null 2>&1
+w artifact show report --space "$SPACE" --json > "$T/report.json"
+python3 - "$T/report.json" <<'PY2' && pass "a single-file artifact logs a write to its file and none to the folder around it" || fail "single-file artifact: $(cat "$T/report.json")"
+import json, sys
+files = [e.get("file") for e in json.load(open(sys.argv[1])).get("history", [])]
+assert files == ["report.html"], files
+PY2
+# A name removed and registered again does not inherit the old maker.
+w artifact remove report --space "$SPACE" > /dev/null 2>&1
+w artifact add "$T/proj/report.html" --space "$SPACE" > /dev/null 2>&1
+[ -z "$(w artifact show report --space "$SPACE" --json | python3 -c 'import json,sys; print(json.load(sys.stdin).get("history") or "")')" ] \
+  && pass "a removed and re-added artifact starts with no history" || fail "re-added artifact kept its history"
+
 python3 - "$ROUNDS" "$A" "$B" "$DIR_A" "$DIR_B" > "$T/truth.tsv" <<'PYEOF'
 import random, sys
 rounds, a, b, da, db = int(sys.argv[1]), *sys.argv[2:]

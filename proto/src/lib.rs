@@ -348,6 +348,9 @@ pub struct ArtifactEvent {
 pub enum ArtifactAction {
     Made,
     Changed,
+    /// Its entry was deleted; the history of a name made again starts after it. Only in the
+    /// log, never in a history.
+    Removed,
 }
 
 /// One built-in artifact: a page wheeld carries in its binary and installs, at machine scope, into
