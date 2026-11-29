@@ -1589,9 +1589,9 @@ async fn chat_links(run: Run, agent_pane: String, agent_name: String, cli_path: 
     }
     let splits_after = window.update(cx, |c, _, _| c.splits_to(&agent_pane).into_iter().map(|s| format!("{}:{}:{}:{:.3}", s.id, if s.horizontal { "h" } else { "v" }, if s.first { "first" } else { "second" }, s.ratio)).collect::<Vec<_>>())?;
     ensure!(frames_after == frames_before && splits_after == splits_before, "the links step left the grid changed: frames before {frames_before:?}, after {frames_after:?}; splits above {agent_pane} before {splits_before:?}, after {splits_after:?}; zoom {}", window.update(cx, |c, _, _| c.state_json()["grid_motion"].clone())?);
-    // Cost: a layout broadcast that changes no chip, and a turn that names files already answered
-    // (its new rows ask about them again, with the same answers), leave every reply's links and
-    // every row's height as they were: the generation stays, no column is measured again.
+    // Cost: a layout broadcast that changes no chip, and a turn that names files already answered,
+    // leave every reply's links and every row's height as they were: the generation stays, no
+    // column is measured again.
     let counts = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.state_json()["links"].clone());
     let (before, layouts_before) = (counts(cx)?, run.layouts);
     let split = window.update(cx, |c, _, _| c.splits_to(&agent_pane).first().map(|s| (s.id.clone(), s.ratio)))?;
@@ -1618,9 +1618,13 @@ async fn chat_links(run: Run, agent_pane: String, agent_name: String, cli_path: 
     ensure!(answered, "no reply to the second links message");
     let after = counts(cx)?;
     let cost = json!({"layouts": run.layouts - layouts_before, "generation": after["generation"].as_u64().unwrap_or(0) - before["generation"].as_u64().unwrap_or(0),
-        "remeasured": after["remeasured"].as_u64().unwrap_or(0) - before["remeasured"].as_u64().unwrap_or(0), "relinked": after["relinked"].as_u64().unwrap_or(0) - before["relinked"].as_u64().unwrap_or(0)});
+        "remeasured": after["remeasured"].as_u64().unwrap_or(0) - before["remeasured"].as_u64().unwrap_or(0), "relinked": after["relinked"].as_u64().unwrap_or(0) - before["relinked"].as_u64().unwrap_or(0),
+        "asked": after["asked"].as_u64().unwrap_or(0) - before["asked"].as_u64().unwrap_or(0), "sweeps": after["sweeps"].as_u64().unwrap_or(0) - before["sweeps"].as_u64().unwrap_or(0)});
     std::fs::write(output.join("links-cost.json"), cost.to_string())?;
     ensure!(cost["layouts"].as_u64().unwrap_or(0) > 0 && cost["generation"] == 0 && cost["remeasured"] == 0, "links cost over a turn and a layout: {cost}");
+    // The second turn names only files answered before, so wheeld is asked nothing, unless the
+    // minute's sweep fell inside it.
+    ensure!(cost["asked"] == 0 || cost["sweeps"].as_u64().unwrap_or(0) > 0, "links asked wheeld again over a turn naming only answered files: {cost}");
     let mut report = report;
     report["cost"] = cost;
     Ok((run, report))

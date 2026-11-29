@@ -73,6 +73,8 @@ pub struct Transcript {
     changed: Option<usize>,
     /// The rows were replaced whole (an attach) since the view last took it.
     replaced: bool,
+    /// How many times an attach replaced the rows.
+    pub attaches: u64,
 }
 
 /// What a right-click on a message offers (WheelUI's `MessageMenu.swift`): its two copies, then,
@@ -112,10 +114,23 @@ impl MessageAction {
 }
 
 impl Transcript {
-    /// How many tool calls have finished: what may have made or removed a file the transcript
-    /// names, so the files it links and shows are asked about again when this changes.
-    pub fn tools_done(&self) -> usize {
-        self.rows.iter().filter(|r| matches!(&r.kind, Kind::Tool { status, .. } if is_final(status))).count()
+    /// Each finished tool call's id and the text it names files in (title, what it ran on, its
+    /// text output and the paths it changed): what may have made or removed a file, so the files
+    /// these texts name are asked about again.
+    pub fn tools_done(&self) -> impl Iterator<Item = (&str, String)> + '_ {
+        self.rows.iter().filter_map(|r| match &r.kind {
+            Kind::Tool { id, title, status, content, detail, .. } if is_final(status) => {
+                let mut text = vec![title.as_str()];
+                text.extend(detail.as_deref());
+                text.extend(content.iter().filter_map(|c| match c {
+                    ToolContent::Text { text } => Some(text.as_str()),
+                    ToolContent::Diff { path, .. } => Some(path.as_str()),
+                    _ => None,
+                }));
+                Some((id.as_str(), text.join("\n")))
+            }
+            _ => None,
+        })
     }
     /// Row `ix`'s Markdown source when it is a message (`messageTexts`): the person's message as
     /// typed, or the agent's reply. None for every other row, which opens no message menu.
@@ -134,6 +149,7 @@ impl Transcript {
                 self.rows.clear();
                 self.touch(0);
                 self.replaced = true;
+                self.attaches += 1;
                 self.tool_rows.clear();
                 self.plan_row = None;
                 self.queued_turns.clear();
@@ -812,6 +828,17 @@ mod tests {
         assert_eq!(kinds(&t), vec![&user("hi", false), &Kind::Reply("hello".into()),
             &Kind::Tool { id: "c1".into(), title: "ls".into(), kind: "execute".into(), status: "completed".into(), content: vec![], detail: None }]);
         assert!(!t.rows[2].open);
+    }
+
+    #[test]
+    fn tools_done_names_each_finished_call_once_with_its_files() {
+        let mut t = Transcript::default();
+        ev(&mut t, json!({"kind":"tool_call","id":"c1","title":"Edit src/a.rs","tool_kind":"edit","status":"running"}));
+        ev(&mut t, json!({"kind":"tool_call","id":"c2","title":"ls","tool_kind":"execute","status":"running"}));
+        assert_eq!(t.tools_done().count(), 0);
+        ev(&mut t, json!({"kind":"tool_update","id":"c1","status":"completed","content":[{"type":"diff","path":"src/b.rs","new_text":"x"},{"type":"text","text":"wrote docs/c.md"}]}));
+        let done: Vec<(&str, String)> = t.tools_done().collect();
+        assert_eq!(done, vec![("c1", "Edit src/a.rs\nsrc/b.rs\nwrote docs/c.md".to_owned())]);
     }
 
     #[test]

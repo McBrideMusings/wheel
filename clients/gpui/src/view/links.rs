@@ -17,9 +17,16 @@ pub struct LinkState {
     /// Files a frame found that wheeld has not been asked about yet.
     asks: RefCell<Vec<(String, String)>>,
     reqs: HashMap<u64, (String, String)>,
-    /// Each agent's row count when its directory's answers were last taken.
-    /// Each agent's finished tool calls when its files were last asked about (`Transcript::tools_done`).
-    tools_seen: HashMap<String, usize>,
+    /// Each agent's attach count and the finished tool calls already taken from it
+    /// (`Transcript::tools_done`), by call id.
+    tools_seen: HashMap<String, (u64, HashSet<String>)>,
+    /// Directories where a tool call finished since the last sweep (`SWEEP`).
+    dirty: HashSet<String>,
+    /// When the last sweep asked again about files answered before.
+    swept: Option<std::time::Instant>,
+    /// Files asked about and sweeps taken, for `/state` `links`.
+    pub(super) asked: u64,
+    pub(super) sweeps: u64,
     /// Moves when what a link shows changed (a probe's answer, a pane's chip, an agent's space
     /// or directory, a setting), so a reply's cached links are made again.
     generation: Cell<u64>,
@@ -76,8 +83,8 @@ impl Client {
         self.spaces.iter().find_map(|s| s.all().find(|l| l.id == id)).map(|l| format!("{id} · {}", self.pane_label(l)))
     }
     /// Run `make` with what the client knows about `agent`'s chat: its settings and the files and
-    /// panes a text names. A file not asked about yet is queued for wheeld.
-    fn with_knowledge<R>(&self, agent: &str, make: impl FnOnce(&Settings, &Knowledge) -> R) -> R {
+    /// panes a text names. With `ask`, a file not asked about yet is queued for wheeld.
+    fn with_knowledge<R>(&self, agent: &str, ask: bool, make: impl FnOnce(&Settings, &Knowledge) -> R) -> R {
         let place = self.agent_place(agent);
         let settings = self.link_settings(place.as_ref().map(|p| p.0.as_str()));
         let dir = place.map(|p| p.2).unwrap_or_default();
@@ -85,6 +92,9 @@ impl Client {
             let key = (dir.clone(), path.to_owned());
             if let Some(p) = self.links.probes.borrow().get(&key) {
                 return p.clone();
+            }
+            if !ask {
+                return Probe::Unknown;
             }
             self.links.probes.borrow_mut().insert(key.clone(), Probe::Unknown);
             self.links.asks.borrow_mut().push(key);
@@ -96,12 +106,16 @@ impl Client {
     /// A plain text of `agent`'s transcript with its links.
     pub(super) fn linked_text(&self, agent: &str, text: &str) -> Text {
         let plain = Text { text: text.to_owned(), runs: vec![] };
-        self.with_knowledge(agent, |s, k| chat_links::link_text(&plain, s, k, &mut vec![]))
+        self.with_knowledge(agent, true, |s, k| chat_links::link_text(&plain, s, k, &mut vec![]))
     }
-    /// A reply's blocks with their links.
-    pub(super) fn linked_blocks(&self, agent: &str, blocks: &[Block]) -> Vec<Block> {
+    /// A reply's blocks with their links. While the reply `streaming`, its last block may end in
+    /// half a path, so its files are not asked about until the reply ends.
+    pub(super) fn linked_blocks(&self, agent: &str, blocks: &[Block], streaming: bool) -> Vec<Block> {
         self.links.relinked.set(self.links.relinked.get() + 1);
-        self.with_knowledge(agent, |s, k| chat_links::link_blocks(blocks, s, k, &mut vec![]))
+        let done = if streaming { blocks.len().saturating_sub(1) } else { blocks.len() };
+        let mut out = self.with_knowledge(agent, true, |s, k| chat_links::link_blocks(&blocks[..done], s, k, &mut vec![]));
+        out.extend(self.with_knowledge(agent, false, |s, k| chat_links::link_blocks(&blocks[done..], s, k, &mut vec![])));
+        out
     }
     /// Move the generation when what links read from the layout changed: a pane's chip, or an
     /// agent's space or directory.
@@ -114,27 +128,67 @@ impl Client {
             self.links.moved();
         }
     }
-    /// Ask wheeld about the files the last frame found. A transcript whose tool call finished (it
-    /// may have made or removed a file) asks again about its directory's files, keeping each
-    /// answer until the new one comes.
+    /// Ask wheeld about the files the last frame found. A tool call that finished (it may have
+    /// made or removed a file) asks again about the answered files its row names. Every `SWEEP`
+    /// the files found are asked about again, and so is every answered file of a directory where
+    /// a tool call finished since the last sweep; each answer stays until the new one comes.
     pub(super) fn ask_probes(&mut self) {
+        const SWEEP: std::time::Duration = std::time::Duration::from_secs(60);
         self.read_layout();
-        let grown: Vec<(String, usize)> = self.transcripts.iter()
-            .filter_map(|(agent, t)| { let done = t.tools_done(); (self.links.tools_seen.get(agent) != Some(&done)).then(|| (agent.clone(), done)) }).collect();
-        for (agent, rows) in grown {
-            self.links.tools_seen.insert(agent.clone(), rows);
-            if let Some((_, _, dir)) = self.agent_place(&agent) {
-                let known: Vec<(String, String)> = self.links.probes.borrow().iter().filter(|((d, _), p)| *d == dir && **p != Probe::Unknown).map(|(k, _)| k.clone()).collect();
-                let waiting: HashSet<(String, String)> = self.links.reqs.values().cloned().collect();
-                self.links.asks.borrow_mut().extend(known.into_iter().filter(|k| !waiting.contains(k)));
+        let mut again: HashSet<(String, String)> = HashSet::new();
+        let agents: Vec<String> = self.transcripts.keys().cloned().collect();
+        for agent in agents {
+            let Some((space, _, dir)) = self.agent_place(&agent) else { continue };
+            let t = &self.transcripts[&agent];
+            let (attaches, seen) = self.links.tools_seen.entry(agent.clone()).or_default();
+            // The calls an attach brought are history: taken without asking. A re-attach marks the
+            // directory, as calls may have finished while the client was away.
+            if *attaches != t.attaches {
+                if *attaches > 0 {
+                    self.links.dirty.insert(dir.clone());
+                }
+                *attaches = t.attaches;
+                *seen = t.tools_done().map(|(id, _)| id.to_owned()).collect();
+                continue;
+            }
+            let fresh: Vec<String> = t.tools_done().filter_map(|(id, text)| seen.insert(id.to_owned()).then_some(text)).collect();
+            if fresh.is_empty() {
+                continue;
+            }
+            self.links.dirty.insert(dir.clone());
+            let settings = self.link_settings(Some(&space));
+            let (unknown, no_pane) = (|_: &str| Probe::Unknown, |_: &str| None);
+            for text in fresh {
+                let mut files = vec![];
+                chat_links::link_text(&Text { text, runs: vec![] }, &settings, &Knowledge { file: &unknown, pane: &no_pane }, &mut files);
+                again.extend(files.into_iter().map(|path| (dir.clone(), path)));
             }
         }
+        let now = std::time::Instant::now();
+        let sweep = match self.links.swept {
+            Some(at) => now.duration_since(at) >= SWEEP,
+            None => {
+                self.links.swept = Some(now);
+                false
+            }
+        };
+        if sweep {
+            self.links.swept = Some(now);
+            self.links.sweeps += 1;
+            let dirty = std::mem::take(&mut self.links.dirty);
+            again.extend(self.links.probes.borrow().iter().filter(|((d, _), p)| matches!(p, Probe::Found(_)) || dirty.contains(d)).map(|(k, _)| k.clone()));
+        }
+        let waiting: HashSet<(String, String)> = self.links.reqs.values().cloned().collect();
+        let answered = |k: &(String, String)| self.links.probes.borrow().get(k).is_some_and(|p| *p != Probe::Unknown);
+        let again: Vec<(String, String)> = again.into_iter().filter(|k| answered(k) && !waiting.contains(k)).collect();
+        self.links.asks.borrow_mut().extend(again);
         let asks: Vec<(String, String)> = self.links.asks.borrow_mut().drain(..).collect();
         if asks.is_empty() || self.link != Link::Up {
             // Unasked, they are asked again once the link is up; a file answered before keeps its answer.
             self.links.probes.borrow_mut().retain(|key, p| *p != Probe::Unknown || !asks.contains(key));
             return;
         }
+        self.links.asked += asks.len() as u64;
         for (dir, path) in asks {
             let req = self.req();
             self.links.reqs.insert(req, (dir.clone(), path.clone()));

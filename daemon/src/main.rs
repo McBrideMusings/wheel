@@ -144,6 +144,27 @@ fn main() -> anyhow::Result<()> {
         .block_on(run(args))
 }
 
+/// Raises the soft open-file limit to the hard limit, since launchd and systemd start wheeld at
+/// 256 and 1024, and every agent holds a pty and pipes. Returns the soft limit before and after.
+fn raise_open_file_limit() -> std::io::Result<(u64, u64)> {
+    let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let from = lim.rlim_cur;
+    // Capped at macOS's OPEN_MAX (10240): macOS refuses an unlimited soft limit, Linux one past
+    // fs.nr_open, and every shell and agent wheeld starts inherits the value.
+    let want = lim.rlim_max.min(10240);
+    if want <= from {
+        return Ok((from, from));
+    }
+    lim.rlim_cur = want;
+    if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &lim) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok((from, want))
+}
+
 /// `wheeld pair`: a client of the running wheeld, asking it the two things a pairing code holds.
 async fn pair(
     listen: &str,
@@ -225,6 +246,10 @@ async fn run(args: Args) -> anyhow::Result<()> {
         .with(fmt::layer().with_writer(file_writer).with_ansi(false))
         .with(fmt::layer().with_writer(std::io::stderr))
         .init();
+    match raise_open_file_limit() {
+        Ok((from, to)) => tracing::info!(from, to, "open-file limit"),
+        Err(e) => tracing::warn!(error = %e, "open-file limit left as it was"),
+    }
 
     let token_path = args.token_file.unwrap_or_else(|| support.join("token"));
     let token = load_token(&token_path)?;
@@ -329,5 +354,21 @@ async fn run(args: Args) -> anyhow::Result<()> {
             tracing::info!(signal = %signal, "wheeld stopping");
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_open_file_limit_rises_from_launchds_256() {
+        let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) }, 0);
+        lim.rlim_cur = 256;
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &lim) }, 0);
+        let (from, to) = super::raise_open_file_limit().unwrap();
+        assert_eq!(from, 256);
+        assert!(to > 256, "raised to {to}");
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) }, 0);
+        assert_eq!(lim.rlim_cur, to);
     }
 }
