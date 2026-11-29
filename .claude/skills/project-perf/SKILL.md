@@ -39,7 +39,7 @@ since start) gives the app's own requests.
 | --- | --- | --- | --- |
 | seconds until CPU under 10% after connecting | 30 | 1 | 10 (wheel-652w) |
 | idle CPU, mean of 10 s | 5% | 0.3% | |
-| CPU while typing and replying, mean of 20 s | 50% | 4.1% | 10% (wheel-3q2k) |
+| CPU while typing and replying, mean of 20 s | 10% | 4.1% (6 spaces of 40 replies: 4.4%) | |
 | app requests per reply, `mac log` left out | 3 | 0.7 (all `file_peek`) | |
 
 A client that asks again on every redraw shows in requests per reply: the reply-link code

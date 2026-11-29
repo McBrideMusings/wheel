@@ -119,6 +119,6 @@ if [ -n "${WHEEL_SHOTS:-}" ]; then mkdir -p "$WHEEL_SHOTS"; echo "$TABLE" >"$WHE
 
 check "the app settles under 10% CPU within 30 s of connecting" test "$settle" -le 30
 check "idle CPU stays under 5%" awk -v c="$idle" 'BEGIN { exit !(c < 5) }'
-check "typing and replies keep the app under 50% CPU" awk -v c="$busy" 'BEGIN { exit !(c < 50) }'
+check "typing and replies keep the app under 10% CPU" awk -v c="$busy" 'BEGIN { exit !(c < 10) }'
 check "at most 3 requests per reply while an agent replies and a person types" awk -v c="$PER_REPLY" 'BEGIN { exit !(c <= 3) }'
 finish
