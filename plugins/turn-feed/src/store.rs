@@ -195,7 +195,7 @@ impl Store {
             _ => {}
         }
         if let Some(p) = pick {
-            if p.as_str().map_or(true, str::is_empty) {
+            if p.as_str().is_none_or(str::is_empty) {
                 problems.push("pick must be an option id".into());
             }
         }

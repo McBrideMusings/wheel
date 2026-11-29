@@ -1970,7 +1970,7 @@ async fn an_agent_in_a_turn_when_wheeld_stops_is_told_once_that_the_turn_ended()
     drop(ws);
     // As wheeld does on SIGTERM: the stop's save, then the agents end with the process.
     first.abort();
-    assert_eq!(saved_mid_turn(&state_file), [busy_pane.clone()]);
+    assert_eq!(saved_mid_turn(&state_file), [busy_pane.as_str()]);
 
     let (url, _, second) = start_daemon_with(fake, Some(state_file.clone())).await;
     let mut ws = connect(&url).await;
@@ -2244,7 +2244,7 @@ async fn a_pane_keeps_its_visited_conversations_in_order_and_reads_a_past_one() 
     attach(&mut ws, &agent, 900).await;
     agent_reply(&mut ws, &agent, "hello").await;
     let first = saved_conversation(&state_file).expect("the pane saved its conversation");
-    assert_eq!(saved_visited(&state_file), [first.clone()]);
+    assert_eq!(saved_visited(&state_file), [first.as_str()]);
 
     let second = switch_of(&mut ws, &agent, 901, None).await.expect("a new conversation");
     agent_reply(&mut ws, &agent, "second").await;

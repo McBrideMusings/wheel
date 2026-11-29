@@ -124,6 +124,9 @@ pub(crate) struct Report {
 /// no answer for a kept agent's home.
 const KEPT_AGENT_RETRY_MOST: Duration = Duration::from_secs(300);
 
+/// A connection watching a space's processes: the space and where its updates go.
+type ProcsWatcher = (String, mpsc::WeakSender<ServerMsg>);
+
 pub struct AppState {
     started: Instant,
     /// This wheeld's id (`identity::load_or_create`); empty only when the support directory
@@ -153,7 +156,7 @@ pub struct AppState {
     agent_homes: crate::agent_homes::AgentHomes,
     /// Each connection watching a space's processes (`procs_watch`), and whether the one sampler
     /// that serves them all is running.
-    pub(crate) procs_watchers: Mutex<(Vec<(String, mpsc::WeakSender<ServerMsg>)>, bool)>,
+    pub(crate) procs_watchers: Mutex<(Vec<ProcsWatcher>, bool)>,
     /// How many times the sampler scanned the process table, for the tests.
     pub(crate) procs_scans: AtomicU64,
     /// The last status built and when its build began, shared by callers that asked before then.
@@ -751,7 +754,7 @@ impl AppState {
             let (me, term) = (self.me.clone(), id.clone());
             move |title| {
                 if let Some(state) = me.upgrade() {
-                    state.retitle(title, |kind| matches!(kind, wheel_proto::PaneKind::Terminal { term: t, .. } if *t == term));
+                    state.retitle(title, |_, kind| matches!(kind, wheel_proto::PaneKind::Terminal { term: t, .. } if *t == term));
                 }
             }
         });
@@ -2919,7 +2922,7 @@ async fn handle(
                 let since = since_ms.map(|ms| wheel_proto::unix_ms_now().saturating_sub(ms));
                 let (lines, rx) = run.tail(since, follow);
                 let ended = !follow || rx.is_none();
-                let Some(req) = req else { return None };
+                let req = req?;
                 let key = format!("stream:{req}");
                 let first = ServerMsg::StreamLines { req, lines, ended };
                 if let Some(mut rx) = rx {
@@ -4027,6 +4030,46 @@ async fn stream_agent(
     }
 }
 
+/// Answer `diagram`: `source` laid out in `palette` and drawn at `scale`, or why it did not lay out.
+fn diagram(req: u64, source: &str, p: wheel_proto::DiagramPalette, scale: f32) -> ServerMsg {
+    let palette = wheel_diagrams::Palette {
+        background: p.background,
+        fill: p.fill,
+        fill_alt: p.fill_alt,
+        ground: p.ground,
+        border: p.border,
+        cluster_border: p.cluster_border,
+        line: p.line,
+        text: p.text,
+    };
+    let drawn = wheel_diagrams::layout(source, &palette)
+        .and_then(|(svg, width, height)| Ok((wheel_diagrams::png(&svg, scale)?, width, height)));
+    match drawn {
+        Ok((png, width, height)) => {
+            tracing::info!(req, bytes = source.len(), png = png.len(), width, height, "diagram");
+            ServerMsg::Diagram { req, png: Some(encode_bytes(&png)), width, height, error: None }
+        }
+        Err(error) => {
+            tracing::info!(req, bytes = source.len(), error, "diagram did not lay out");
+            ServerMsg::Diagram { req, png: None, width: 0., height: 0., error: Some(error) }
+        }
+    }
+}
+
+/// Answer `svg_image`: a reply's SVG drawn at `scale`, or why it did not draw.
+fn svg_image(req: u64, svg: &str, scale: f32) -> ServerMsg {
+    match wheel_diagrams::svg_png(svg, scale) {
+        Ok((png, width, height)) => {
+            tracing::info!(req, bytes = svg.len(), png = png.len(), width, height, "svg image");
+            ServerMsg::Diagram { req, png: Some(encode_bytes(&png)), width, height, error: None }
+        }
+        Err(error) => {
+            tracing::info!(req, bytes = svg.len(), error, "svg image did not draw");
+            ServerMsg::Diagram { req, png: None, width: 0., height: 0., error: Some(error) }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4139,45 +4182,5 @@ mod tests {
             other => panic!("expected the refusal, got {other:?}"),
         }
         tokio::time::timeout(Duration::from_secs(5), forward).await.unwrap().unwrap();
-    }
-}
-
-/// Answer `diagram`: `source` laid out in `palette` and drawn at `scale`, or why it did not lay out.
-fn diagram(req: u64, source: &str, p: wheel_proto::DiagramPalette, scale: f32) -> ServerMsg {
-    let palette = wheel_diagrams::Palette {
-        background: p.background,
-        fill: p.fill,
-        fill_alt: p.fill_alt,
-        ground: p.ground,
-        border: p.border,
-        cluster_border: p.cluster_border,
-        line: p.line,
-        text: p.text,
-    };
-    let drawn = wheel_diagrams::layout(source, &palette)
-        .and_then(|(svg, width, height)| Ok((wheel_diagrams::png(&svg, scale)?, width, height)));
-    match drawn {
-        Ok((png, width, height)) => {
-            tracing::info!(req, bytes = source.len(), png = png.len(), width, height, "diagram");
-            ServerMsg::Diagram { req, png: Some(encode_bytes(&png)), width, height, error: None }
-        }
-        Err(error) => {
-            tracing::info!(req, bytes = source.len(), error, "diagram did not lay out");
-            ServerMsg::Diagram { req, png: None, width: 0., height: 0., error: Some(error) }
-        }
-    }
-}
-
-/// Answer `svg_image`: a reply's SVG drawn at `scale`, or why it did not draw.
-fn svg_image(req: u64, svg: &str, scale: f32) -> ServerMsg {
-    match wheel_diagrams::svg_png(svg, scale) {
-        Ok((png, width, height)) => {
-            tracing::info!(req, bytes = svg.len(), png = png.len(), width, height, "svg image");
-            ServerMsg::Diagram { req, png: Some(encode_bytes(&png)), width, height, error: None }
-        }
-        Err(error) => {
-            tracing::info!(req, bytes = svg.len(), error, "svg image did not draw");
-            ServerMsg::Diagram { req, png: None, width: 0., height: 0., error: Some(error) }
-        }
     }
 }

@@ -168,12 +168,13 @@ impl Client {
         let Some(now) = self.site_of(pane) else { return };
         self.set_site(pane, if now == site { PaneSite::Grid } else { site });
     }
-    /// Put `pane` at `site` outright (AppModel.setSite); nothing when it is there already.
-    pub fn set_site(&mut self, pane: &str, site: PaneSite) {
-        let Some(now) = self.site_of(pane).filter(|now| *now != site) else { return };
+    /// Put `pane` at `site` outright (AppModel.setSite), returning the request sent; nothing when
+    /// it is there already.
+    pub fn set_site(&mut self, pane: &str, site: PaneSite) -> Option<u64> {
+        let now = self.site_of(pane).filter(|now| *now != site)?;
         self.log(format!("pane {pane}: {} -> {}", now.name(), site.name()));
         let pane = pane.to_owned();
-        self.send_layout(|req| ClientMsg::PaneSetSite { req: Some(req), pane, site });
+        Some(self.send_layout_req(|req| ClientMsg::PaneSetSite { req: Some(req), pane, site }))
     }
 
     // MARK: The chat / terminal switch

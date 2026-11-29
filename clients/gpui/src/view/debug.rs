@@ -440,6 +440,32 @@ impl Client {
                 self.posted.clear();
                 None
             }
+            // The tray chip dragged from where it sits and let go at `x`,`y` (window points), as a person's drag does.
+            "/tray/drop" => {
+                let num = |name: &str| q(name).and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite());
+                let (Some(x), Some(y)) = (num("x"), num("y")) else { return refuse(BAD, "x= and y= are required") };
+                let Some(chip) = self.tray_chip_rect() else { return refuse(MISSING, "the space has no tray chip") };
+                self.tray_press(chip.x + chip.w / 2., chip.y + chip.h / 2.);
+                self.tray_move(x, y);
+                self.tray_release(x, y);
+                cx.notify();
+                return ok(self.tray_json());
+            }
+            // The tray chip's click (`/tray/toggle`), and a press on a row (`/tray/row?pane=&site=grid|popped`).
+            "/tray/toggle" => {
+                self.toggle_tray();
+                return ok(self.tray_json());
+            }
+            "/tray/row" => {
+                let site = match q("site").as_deref() {
+                    Some("grid") => wheel_proto::PaneSite::Grid,
+                    Some("popped") => wheel_proto::PaneSite::Popped,
+                    _ => return refuse(BAD, "site is grid or popped"),
+                };
+                let Some(pane) = q("pane").filter(|p| self.site_of(p).is_some()) else { return refuse(MISSING, "pane= names no pane of this window") };
+                self.tray_choose(&pane, site);
+                return ok(self.tray_json());
+            }
             // The sidebar toggle and its rows: `open` is true, false or toggle; `space` clicks that space's row.
             "/sidebar" => {
                 let open = match q("open").as_deref() {

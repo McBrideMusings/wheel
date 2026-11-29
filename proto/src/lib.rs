@@ -4035,6 +4035,8 @@ pub const PANE_NAME_CHARS: usize = 200;
 /// A split tree, after Ghostty's: every leaf is a pane, every inner node splits its area in two.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "node", rename_all = "snake_case")]
+// A layout holds a few dozen nodes, and boxing `kind` would change every match on a pane.
+#[allow(clippy::large_enum_variant)]
 pub enum Node {
     Pane {
         id: String,
@@ -4053,7 +4055,8 @@ pub enum Node {
         #[serde(rename = "pane_name", default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
         /// The title the pane's program set: a terminal's OSC 0/2 title, an agent pane's
-        /// conversation title. Live: wheeld drops it on restore and the program sets it again.
+        /// conversation title, a plugin pane's `title` in its manifest. Live: wheeld drops it on
+        /// restore and the program sets it again.
         #[serde(rename = "pane_title", default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
         /// The pane sends no push of its own (`pane_push`). Saved with the pane, kept when it
@@ -4936,6 +4939,8 @@ impl UnknownPane {
 /// The kinds this build knows, as they appear on the wire.
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+// Lives only while one pane (de)serializes, so its size costs nothing.
+#[allow(clippy::large_enum_variant)]
 enum KnownPaneKind {
     Empty,
     Terminal {

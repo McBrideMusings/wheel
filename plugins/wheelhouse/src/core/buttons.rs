@@ -83,7 +83,7 @@ pub fn named<'a>(files: &'a [File], path: &[&str]) -> Vec<(String, &'a Item)> {
 /// The table at `path` from the last of `files` that writes one; none when that one holds
 /// `enabled = false`.
 pub fn table<'a>(files: &'a [File], path: &[&str]) -> Option<&'a Item> {
-    files.iter().filter_map(|f| at(&f.doc, path)).last().filter(|t| enabled(t))
+    files.iter().filter_map(|f| at(&f.doc, path)).next_back().filter(|t| enabled(t))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -120,6 +120,7 @@ pub fn scripts_of(files: &[File], table: &str) -> Vec<Script> {
 /// Run the list button `name` of `scripts` over `ids`: the shell runs in `dir` with `var` (BEAD_IDS,
 /// ISSUE_NUMBERS) holding the ids space separated, plus `env`, for the pane `pane`. The words for
 /// the page on success; an error for a button neither file wrote, an empty list or a failed run.
+#[allow(clippy::too_many_arguments)]
 pub fn run_list(scripts: &[Script], name: &str, ids: &[String], var: &str, env: &[(&str, &str)], dir: &str, pane: &str, what: &str) -> Result<String, String> {
     let Some(sc) = scripts.iter().find(|x| x.name == name) else {
         return Err(format!("no list button {name}"));

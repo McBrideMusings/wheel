@@ -24,10 +24,7 @@ impl Client {
         let area = self.grid_area();
         let (x, y) = match self.tray_drag.as_ref().filter(|d| d.moved) {
             Some(d) => (d.at.0 - tray::SIZE / 2., d.at.1 - tray::SIZE / 2.),
-            None => {
-                let (x, y) = self.tray_store.borrow().place.origin(area.w, area.h);
-                (area.x + x, area.y + y)
-            }
+            None => self.tray_store.borrow().place.origin(area, self.viewport),
         };
         Some(Rect { x, y, w: tray::SIZE, h: tray::SIZE })
     }
@@ -49,6 +46,7 @@ impl Client {
     }
     /// The list closes, as a click away from a popover closes it.
     pub fn close_tray(&mut self) {
+        self.tray_move = None;
         if let Some(space) = self.tray_open.take() {
             self.log(format!("tray list {space}: closed"));
         }
@@ -57,7 +55,7 @@ impl Client {
     pub fn tray_is_open(&self) -> bool {
         self.tray_open.is_some() && self.tray_open == self.space_id && !self.tray_panes().is_empty()
     }
-    fn toggle_tray(&mut self) {
+    pub(super) fn toggle_tray(&mut self) {
         if self.tray_is_open() {
             self.close_tray();
         } else if let Some(space) = self.space_id.clone().filter(|_| !self.tray_panes().is_empty()) {
@@ -88,15 +86,29 @@ impl Client {
         if self.tray_panes().is_empty() {
             return;
         }
-        let area = self.grid_area();
-        let place = Place::nearest(x - area.x, y - area.y, area.w, area.h);
+        let place = Place::nearest(x, y, self.grid_area(), self.viewport);
         self.tray_store.borrow_mut().set(place);
         self.log(format!("tray chip: {}", place.text()));
     }
-    /// A tray row: the pane goes to `site`, and the list closes.
+    /// A tray row: the pane goes to `site`. The list closes once wheeld has moved it, and stays
+    /// open when the pane is there already or wheeld refuses (its refusal shows as a toast).
     pub fn tray_choose(&mut self, pane: &str, site: PaneSite) {
-        self.close_tray();
-        self.set_site(pane, site);
+        self.tray_move = self.set_site(pane, site);
+        if self.tray_move.is_none() {
+            self.log(format!("tray row {pane}: already {}, the list stays open", site.name()));
+        }
+    }
+    /// wheeld's answer to a layout request: the tray row's move closes the list, its refusal keeps it.
+    pub(super) fn tray_answered(&mut self, req: u64, refused: bool) {
+        if self.tray_move != Some(req) {
+            return;
+        }
+        if refused {
+            self.tray_move = None;
+            self.log("tray row: the move was refused, the list stays open".to_owned());
+        } else {
+            self.close_tray();
+        }
     }
     /// The chip and, while open, the list, over the grid and its cards.
     pub(super) fn tray_elements(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
@@ -158,7 +170,7 @@ impl Client {
             let pop = row.map(|r| Rect { x: r.x + r.w - tray::POP_INSET - tray::POP, y: r.y + (tray::ROW - tray::POP) / 2., w: tray::POP, h: tray::POP });
             json!({"pane": l.id, "title": tray::title(l), "icon": tray::icon(&l.kind), "frame": row.map(at), "pop": pop.map(at)})
         }).collect();
-        json!({"chip": self.tray_chip_rect().map(at), "open": list.is_some(), "badge": self.tray_needs_you(), "place": tray::edge_name(place.edge), "along": place.along,
-            "list": list.map(at), "rows": rows, "dragging": self.tray_drag.as_ref().map(|d| d.moved)})
+        json!({"chip": self.tray_chip_rect().map(at), "open": list.is_some(), "badge": self.tray_needs_you(), "place": tray::edge_name(place.edge), "anchor": tray::anchor_name(place.anchor), "offset": place.offset,
+            "list": list.map(at), "rows": rows, "dragging": self.tray_drag.as_ref().map(|d| d.moved), "moving": self.tray_move})
     }
 }

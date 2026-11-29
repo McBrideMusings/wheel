@@ -6203,8 +6203,6 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
             background,
         } => {
             let site = site_flag(pop, background);
-            if site.is_some() || dir.is_none() {
-            }
             create(conn, |req| ClientMsg::PaneOpen {
                 req: Some(req),
                 pane,
@@ -6226,8 +6224,6 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
             background,
         } => {
             let site = site_flag(pop, background);
-            if site.is_some() {
-            }
             create(conn, |req| ClientMsg::PaneRun {
                 req: Some(req),
                 pane,
@@ -6251,8 +6247,6 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
             background,
         } => {
             let site = site_flag(pop, background);
-            if site.is_some() {
-            }
             let req = conn.req();
             let msg = ClientMsg::PaneSplit {
                 req: Some(req),
@@ -7534,8 +7528,7 @@ mod older_server_tests {
         let err = conn
             .call(ClientMsg::Status { req: Some(1) }, 1)
             .await
-            .err()
-            .expect("a reply arrived")
+            .expect_err("a reply arrived")
             .to_string();
         assert!(err.contains("no reply from daemon within 10s"), "{err}");
         assert!(started.elapsed() < Duration::from_secs(11), "waited {:?}", started.elapsed());
@@ -7557,8 +7550,7 @@ mod older_server_tests {
         let err = conn
             .call_within(ClientMsg::Status { req: Some(1) }, 1, Duration::from_secs(1))
             .await
-            .err()
-            .expect("a reply arrived")
+            .expect_err("a reply arrived")
             .to_string();
         assert!(err.contains("no reply from daemon within 1s"), "{err}");
         assert!(started.elapsed() < Duration::from_secs(3), "waited {:?}", started.elapsed());

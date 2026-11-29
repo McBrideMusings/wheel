@@ -26,7 +26,7 @@ pub fn run(args: Args) -> anyhow::Result<()> {
     if let Some(e) = &snap.error {
         anyhow::bail!("{e}");
     }
-    let rows: Vec<&Pr> = snap.prs.iter().filter(|p| args.bucket.as_deref().map_or(true, |b| b == p.bucket)).collect();
+    let rows: Vec<&Pr> = snap.prs.iter().filter(|p| args.bucket.as_deref().is_none_or(|b| b == p.bucket)).collect();
     if args.json {
         println!("{}", serde_json::to_string_pretty(&rows)?);
     } else {

@@ -5,10 +5,12 @@ set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../../../.." && pwd)"
 DD="${WHEEL_IOS_DERIVED_DATA:-$root/DerivedData-ios}"
+# One SwiftPM clone directory for every checkout: each keeps its own DerivedData (a shared one locks build.db).
+SPM="${WHEEL_SPM_CLONES:-$HOME/Library/Developer/Xcode/SharedSourcePackages/wheel}"
 
 xcodegen generate --spec "$root/apple/project.yml" --project "$root/apple" || exit 1
 xcodebuild -project "$root/apple/Wheel.xcodeproj" -scheme WheelPhone -configuration Debug \
-  -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DD" build || exit 1
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DD" -clonedSourcePackagesDirPath "$SPM" build || exit 1
 export WHEEL_IOS_APP="$DD/Build/Products/Debug-iphonesimulator/Wheel.app"
 [ -d "$WHEEL_IOS_APP" ] || { echo "no app at $WHEEL_IOS_APP" >&2; exit 1; }
 

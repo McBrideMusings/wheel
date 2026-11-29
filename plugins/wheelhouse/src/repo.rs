@@ -312,7 +312,7 @@ fn classify(top: &str, b: &Branch, remote: Option<&str>) -> (Option<&'static str
         return (None, lo);
     }
     let ahead_of_upstream = match (&b.upstream, b.upstream_gone) {
-        (Some(u), false) => git::counts(top, &b.branch, u).map_or(false, |c| c.0 > 0),
+        (Some(u), false) => git::counts(top, &b.branch, u).is_some_and(|c| c.0 > 0),
         _ => false,
     };
     let dead = if b.upstream_gone {
@@ -374,7 +374,7 @@ fn branch_rows(top: &str, dir: &str, remote: Option<&str>, default: &Option<Stri
             continue;
         }
         let name = f[0];
-        if default.as_deref().map_or(false, |d| name == d.rsplit('/').next().unwrap_or(d)) {
+        if default.as_deref().is_some_and(|d| name == d.rsplit('/').next().unwrap_or(d)) {
             continue;
         }
         let (ahead, behind) = match default.as_deref().and_then(|d| git::counts(top, name, d)) {

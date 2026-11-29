@@ -134,8 +134,11 @@ fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
+/// A file's last lines, its size and its last write in ms since the epoch.
+type Tail = (Vec<String>, u64, Option<u64>);
+
 /// The file's last lines, size and time of last write; none while it does not exist.
-fn tail_file(path: &Path) -> std::io::Result<Option<(Vec<String>, u64, Option<u64>)>> {
+fn tail_file(path: &Path) -> std::io::Result<Option<Tail>> {
     let meta = match std::fs::metadata(path) {
         Ok(meta) => meta,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),

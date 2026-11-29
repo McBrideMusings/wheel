@@ -443,7 +443,7 @@ fn run_screen(
                         ghostty_vt::Event::TitleChanged(raw) => Some(clean_title(&raw)),
                         _ => None,
                     })
-                    .last();
+                    .next_back();
                 if let Some(set) = set.filter(|set| *set != title) {
                     title = set.clone();
                     on_title(set);
