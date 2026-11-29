@@ -196,6 +196,13 @@ impl Client {
                 self.take_usage_board(board);
                 true
             }
+            ServerMsg::StripChanged { space, strip } => {
+                match strip {
+                    Some(text) => self.strips.insert(space.clone(), text.clone()),
+                    None => self.strips.remove(space),
+                };
+                true
+            }
             ServerMsg::Created { req, id, .. } if self.session_show_req == Some(*req) => {
                 self.session_show_req = None;
                 self.session_to_show = Some(id.clone());
@@ -709,6 +716,10 @@ impl Client {
         let now = now_unix();
         let mut row = div().absolute().left(px(header::MARGIN)).top(px(h - BOTTOM + 6.)).w(px(w - 2. * header::MARGIN)).h(px(22.)).flex().items_center().gap(px(12.)).overflow_hidden().whitespace_nowrap().text_sm();
         row = row.child(div().flex().items_center().gap_1().flex_none().text_xs().text_color(rgb(DIM)).children(self.symbol(badge_icon, 11., DIM)).child(badge_text));
+        // A `[strip] command` fills the row in place of the usage strip (ADR-0034).
+        if let Some(runs) = self.strip_line() {
+            return row.child(div().flex_1().min_w_0().overflow_hidden().text_color(rgb(DIM)).child(styled_line(&runs)));
+        }
         let mut strip_el = div().flex().items_center().gap(px(strip::SPACING)).flex_none().px(px(4.));
         for item in items.iter().take(shown) {
             strip_el = strip_el.child(match item {
@@ -954,6 +965,8 @@ impl Client {
         let row = self.title_row();
         json!({
             "buttons": self.title_buttons.iter().map(|(space, list)| (space.clone(), json!(list))).collect::<serde_json::Map<_, _>>(),
+            "strips": self.strips.iter().map(|(space, text)| (space.clone(), json!(text))).collect::<serde_json::Map<_, _>>(),
+            "strip_line": self.strip_line().map(|runs| runs.iter().map(|r| r.text.as_str()).collect::<String>()),
             "row": row.chips.iter().map(|c| json!({"id": header::frame_id(&c.hit).unwrap_or_else(|| "title".into()), "label": c.label, "icon": c.icon, "badge": c.badge, "tint": c.tint, "enabled": c.enabled, "pressable": c.pressable, "active": c.active, "dot": c.dot, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]})).collect::<Vec<_>>(),
             "menu": self.title_menu.map(|m| json!({"kind": match m { TitleMenu::Session => "session", TitleMenu::Mode => "mode", TitleMenu::Title => "title", TitleMenu::Switcher => "switcher" },
                 "rows": self.title_menu_placed().map(|(_, rows)| rows.iter().map(|(r, rect)| json!({"id": r.id, "title": r.title, "enabled": r.enabled, "checked": r.checked, "heading": r.heading.is_some(), "mark": r.heading.as_ref().map(|(icon, color)| json!({"icon": icon, "color": color})), "frame": [rect.x, rect.y, rect.w, rect.h]})).collect::<Vec<_>>()).unwrap_or_default()})),

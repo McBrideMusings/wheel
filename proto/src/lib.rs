@@ -2381,6 +2381,10 @@ pub enum ServerMsg {
         /// group.
         #[serde(default)]
         streams: Vec<StreamStatus>,
+        /// What each space's `[strip] command` last printed, by space id (ADR-0034); a space
+        /// with no command is not listed and its row draws the built-in strip.
+        #[serde(default)]
+        strips: Vec<StripText>,
     },
     TermOpened {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2997,6 +3001,13 @@ pub enum ServerMsg {
         space: String,
         buttons: Vec<TitleButtonInfo>,
     },
+    /// A space's `[strip] command` printed a new line, failed, or was set or removed; `strip`
+    /// none means the space's row draws the built-in strip again (ADR-0034). Sent to every client.
+    StripChanged {
+        space: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        strip: Option<StripText>,
+    },
     /// The groups `StreamLs` asked for, in group name order.
     Streams {
         req: u64,
@@ -3250,6 +3261,7 @@ impl ServerMsg {
             | ServerMsg::PageData { .. }
             | ServerMsg::UsageChanged { .. }
             | ServerMsg::TitleButtonsChanged { .. }
+            | ServerMsg::StripChanged { .. }
             | ServerMsg::DevicesChanged { .. }
             | ServerMsg::Paired { .. }
             | ServerMsg::DeviceConnected { .. }
@@ -4296,6 +4308,22 @@ pub struct AgentFooter {
     /// command is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub header_zone: Option<ZoneText>,
+}
+
+/// What a space's `[strip] command` last printed (ADR-0034): the window's bottom row draws `line`
+/// with its ANSI colours.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StripText {
+    pub space: String,
+    pub command: String,
+    /// The last non-empty line the command printed, ANSI escapes kept; when it printed nothing
+    /// and failed, could not start or ran too long, why, so the row says it.
+    pub line: String,
+    /// The command's exit status; none when it did not start, ran too long or was killed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit: Option<i32>,
+    /// How many times it has run since wheeld started or the command last changed.
+    pub runs: u64,
 }
 
 /// The lines a zone command printed, ANSI escapes kept, and how many lines the zone reserves

@@ -76,6 +76,7 @@ mod stream_time;
 #[cfg(test)]
 mod test_support;
 mod streams;
+mod strip;
 mod uploads;
 mod web;
 mod zone;

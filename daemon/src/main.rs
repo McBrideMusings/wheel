@@ -342,6 +342,7 @@ async fn start(
     );
     state.log_agents();
     state.start_title_buttons();
+    state.start_strips();
     if let Some(listen) = state.remote_listen() {
         // Not fatal: a port already taken must not take the local listener down with it.
         if let Err(e) = wheeld::remote::start(&state, &listen, &support).await {

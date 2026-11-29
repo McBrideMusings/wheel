@@ -96,6 +96,10 @@ enum Command {
     /// reset time, length), billing, email, source and age, then the rows the usage strip shows.
     /// Exits 3 when any account's reading is stale or missing.
     Usage,
+    /// The window's bottom row (ADR-0034): the built-in usage strip, for a `[strip] command` to
+    /// print or include.
+    #[command(subcommand)]
+    Strip(StripCommand),
     /// Remote access to the daemon.
     #[command(subcommand)]
     Remote(RemoteCommand),
@@ -193,6 +197,16 @@ enum TitleCommand {
         /// The space; the space of the calling pane, else required.
         #[arg(long)]
         space: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum StripCommand {
+    /// The built-in usage strip from the last readings: one row per metered window, or with
+    /// --text the whole strip as one line in ANSI colours, as a `[strip] command` prints it.
+    Usage {
+        #[arg(long)]
+        text: bool,
     },
 }
 
@@ -2776,6 +2790,59 @@ fn print_strip(board: &wheel_proto::UsageBoard) {
     for agent in board.agents.iter().filter(|a| !a.shown) {
         println!("agent: {} not shown", agent.id);
     }
+}
+
+/// `wheel strip usage`: the built-in strip from the readings wheeld holds, asking it to read only
+/// the logins that are due, so a `[strip] command` that runs it often adds no reads.
+async fn strip_usage(conn: &mut Conn, text: bool) -> Result<(), Fail> {
+    let req = conn.req();
+    let ServerMsg::Usage { board, .. } = conn
+        .call_within(ClientMsg::Usage { req: Some(req), due_only: true }, req, Duration::from_secs(30))
+        .await?
+    else {
+        return Err(Fail::Other("unexpected reply to usage".into()));
+    };
+    if text {
+        println!("{}", strip_text(&board));
+    } else {
+        print_strip(&board);
+    }
+    Ok(())
+}
+
+/// The built-in strip as one line: each shown login's name (its folder too when its agent has
+/// two or more logins), then each metered window as a five-cell bar, its percentage coloured
+/// green, yellow or red, and its id; dim where the reading is stale.
+fn strip_text(board: &wheel_proto::UsageBoard) -> String {
+    const DIM: &str = "\x1b[2m";
+    const RESET: &str = "\x1b[0m";
+    let mut parts = Vec::new();
+    for agent in board.agents.iter().filter(|a| a.shown) {
+        if agent.accounts.is_empty() {
+            parts.push(format!("{DIM}{}: {}{RESET}", agent.name, agent.why.as_deref().unwrap_or("no reading")));
+        }
+        for account in &agent.accounts {
+            let name = if agent.accounts.len() > 1 { format!("{} {}", agent.name, account.name) } else { agent.name.clone() };
+            let info = &account.usage;
+            let Some(reading) = &info.reading else {
+                parts.push(format!("{DIM}{name}: {}{RESET}", info.why.as_deref().unwrap_or("no reading")));
+                continue;
+            };
+            let stale = info.kind == wheel_proto::UsageKind::Stale;
+            let mut part = format!("{DIM}{name}{RESET}");
+            for meter in board.meters.iter().filter(|m| m.agent == agent.id) {
+                let Some(w) = reading.windows.iter().find(|w| w.id == meter.window) else { continue };
+                let cells = ((w.pct.clamp(0., 100.) / 20.).round()) as usize;
+                let colour = if stale { DIM } else if w.pct >= 85. { "\x1b[31m" } else if w.pct >= 60. { "\x1b[33m" } else { "\x1b[32m" };
+                part.push_str(&format!(" {colour}{}{}{RESET} {colour}{:.0}%{RESET} {DIM}{}{RESET}", "▮".repeat(cells), "▯".repeat(5 - cells), w.pct, w.id));
+            }
+            if stale {
+                part.push_str(&format!(" {DIM}stale{RESET}"));
+            }
+            parts.push(part);
+        }
+    }
+    parts.join("   ")
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -6941,6 +7008,7 @@ async fn run() -> ExitCode {
             Command::Install { .. } | Command::Server(_) => unreachable!("handled before connecting"),
             Command::Status { .. } => status(&mut conn).await,
             Command::Usage => usage(&mut conn).await,
+            Command::Strip(StripCommand::Usage { text }) => strip_usage(&mut conn, text).await,
             Command::Notify {
                 text,
                 level,
@@ -7637,5 +7705,15 @@ mod older_server_tests {
             .to_string();
         assert!(err.contains("does not handle `pane_reload`"), "{err}");
         conn.send(&ClientMsg::Status { req: Some(10) }).await.unwrap();
+    }
+}
+
+#[cfg(test)]
+mod strip_text_tests {
+    #[test]
+    fn the_strip_line_has_each_metered_window_and_says_stale() {
+        let board: wheel_proto::UsageBoard = serde_json::from_str(r#"{"agents": [{"accounts": [{"dirs": ["/h/.claude"], "id": "a1", "name": ".claude", "usage": {"age_secs": 900, "kind": "stale", "reading": {"billing": "Max", "extra_usage": false, "read_at": 1, "windows": [{"id": "weekly", "label": "Weekly", "length_secs": 604800, "pct": 62.0, "resets_at": "2026-12-02T07:00:00+00:00"}]}, "source": "s", "why": "old"}}], "id": "claude", "name": "Claude", "readable": true, "shown": true}, {"accounts": [], "id": "codex", "name": "Codex", "readable": false, "shown": true, "why": "not detected"}], "meters": [{"agent": "claude", "level": "meter", "window": "5h"}, {"agent": "claude", "level": "full", "window": "weekly"}], "labels": []}"#).unwrap();
+        let line = super::strip_text(&board);
+        assert_eq!(line, "\x1b[2mClaude\x1b[0m \x1b[2m▮▮▮▯▯\x1b[0m \x1b[2m62%\x1b[0m \x1b[2mweekly\x1b[0m \x1b[2mstale\x1b[0m   \x1b[2mCodex: not detected\x1b[0m");
     }
 }

@@ -224,8 +224,29 @@ impl Drop for Group {
 /// Run `command` and keep the first `keep` lines it printed. A command that cannot start, runs
 /// past [`LIMIT`] or fails without printing shows why in its one line, so the person sees it.
 async fn print(command: &str, cwd: &std::path::Path, env: &[(String, String)], input: &[u8], keep: usize, zone: Zone) -> Vec<String> {
-    use tokio::io::AsyncReadExt;
     let table = zone.table();
+    match shell(command, cwd, env, input, table).await {
+        Err(why) => vec![why],
+        Ok((out, status, err)) => {
+            let lines = lines_of(&out, keep);
+            let Some(status) = status.filter(|s| !s.success() && lines.is_empty()) else { return lines };
+            vec![failure(table, status, &err)]
+        }
+    }
+}
+
+/// The one line a command that failed without printing shows: its status and its error output's
+/// first line.
+pub(crate) fn failure(table: &str, status: std::process::ExitStatus, err: &[u8]) -> String {
+    let why = lines_of(err, 1).pop().unwrap_or_default();
+    format!("{table}.command failed ({status}){}", if why.is_empty() { String::new() } else { format!(": {why}") })
+}
+
+/// Run `command` through `/bin/sh -c` in `cwd` with `env`, `input` on its stdin, for at most
+/// [`LIMIT`]: what it printed on stdout, its exit (none when it was still printing at [`CAP`]) and
+/// its error output. An error is why it did not run to the end, `table` naming the setting.
+pub(crate) async fn shell(command: &str, cwd: &std::path::Path, env: &[(String, String)], input: &[u8], table: &str) -> Result<(Vec<u8>, Option<std::process::ExitStatus>, Vec<u8>), String> {
+    use tokio::io::AsyncReadExt;
     let mut child = match Command::new("/bin/sh")
         .arg("-c")
         .arg(command)
@@ -239,7 +260,7 @@ async fn print(command: &str, cwd: &std::path::Path, env: &[(String, String)], i
         .spawn()
     {
         Ok(child) => child,
-        Err(e) => return vec![format!("{table}.command did not start: {e}")],
+        Err(e) => return Err(format!("{table}.command did not start: {e}")),
     };
     let _group = child.id().map(Group);
     let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
@@ -265,19 +286,14 @@ async fn print(command: &str, cwd: &std::path::Path, env: &[(String, String)], i
     })
     .await;
     match ran {
-        Err(_) => vec![format!("{table}.command ran past {} s and was stopped", LIMIT.as_secs())],
-        Ok(Err(e)) => vec![format!("{table}.command: {e}")],
-        Ok(Ok((out, status, err))) => {
-            let lines = lines_of(&out, keep);
-            let Some(status) = status.filter(|s| !s.success() && lines.is_empty()) else { return lines };
-            let why = lines_of(&err, 1).pop().unwrap_or_default();
-            vec![format!("{table}.command failed ({status}){}", if why.is_empty() { String::new() } else { format!(": {why}") })]
-        }
+        Err(_) => Err(format!("{table}.command ran past {} s and was stopped", LIMIT.as_secs())),
+        Ok(Err(e)) => Err(format!("{table}.command: {e}")),
+        Ok(Ok(done)) => Ok(done),
     }
 }
 
 /// The first `keep` lines of `bytes`, each without its line end.
-fn lines_of(bytes: &[u8], keep: usize) -> Vec<String> {
+pub(crate) fn lines_of(bytes: &[u8], keep: usize) -> Vec<String> {
     String::from_utf8_lossy(bytes).lines().take(keep).map(|l| l.trim_end_matches('\r').to_owned()).collect()
 }
 

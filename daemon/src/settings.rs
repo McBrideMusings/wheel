@@ -511,7 +511,7 @@ fn machine_only(id: &str) -> bool {
 /// refused, naming the keys that do exist. A key in a `wheel.toml` that is not one of these is a
 /// key wheel never reads, which `wheel config ls` cannot report because it reports settings, not
 /// file contents — so a typo in a hand-written file is silent, and finding it is reading the file.
-const KEYS: [Key; 77] = [
+const KEYS: [Key; 79] = [
     Key {
         id: HOMEPAGE,
         accepts: Accepts::Page,
@@ -932,6 +932,18 @@ const KEYS: [Key; 77] = [
         accepts: Accepts::Int(0, 86400),
         default: "0",
         help: "How often, in seconds, chat.header.command runs again; 0 runs it only when the pane changes.",
+    },
+    Key {
+        id: "strip.command",
+        accepts: Accepts::Shell,
+        default: "",
+        help: "A command whose last printed line, ANSI colours kept, fills the window's bottom row in place of the usage strip. It runs through /bin/sh -c in the space's directory, with a JSON context (space, panes, agents, usage board) on stdin, when the space, its agents or the usage board change and every strip.every seconds. `wheel strip usage --text` prints the usage strip as such a line.",
+    },
+    Key {
+        id: "strip.every",
+        accepts: Accepts::Int(0, 86400),
+        default: "0",
+        help: "How often, in seconds, strip.command runs again; 0 runs it only when the space, its agents or the usage board change.",
     },
     Key {
         id: "code.theme",

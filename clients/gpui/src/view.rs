@@ -404,6 +404,12 @@ pub struct Client {
     /// The `[[title.button]]` entries wheeld merged for each space (ADR-0037), and the spaces asked.
     pub title_buttons: HashMap<String, Vec<TitleButtonInfo>>,
     title_asked: HashSet<String>,
+    /// What each space's `[strip] command` last printed (ADR-0034), by space id; a space not here
+    /// draws the built-in usage strip.
+    pub strips: HashMap<String, wheel_proto::StripText>,
+    /// The shown strip line as last read through the terminal emulator, with the line,
+    /// appearance and look it was read for.
+    strip_cache: RefCell<Option<ZoneCached>>,
     /// The menu open under a title-row button.
     pub title_menu: Option<TitleMenu>,
     /// What the body draws: one of `header::MODES`' ids (`WindowMode`).
@@ -611,7 +617,7 @@ impl Client {
             keymap: Keymap::default(), keybind: String::new(), runners: vec![], runners_space: None, command_palette: None, recent_dirs: vec![], palette_artifacts: vec![], palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, routed: vec![], actions_log: vec![], close_window_requested: false,
             settings_open: false, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), settings_status_poll: false, settings_edit: None, command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, running: Default::default(),
-            posted: vec![], toast_sources, title_buttons: HashMap::new(), title_asked: HashSet::new(), title_menu: None, mode: "spaces".into(), spaces_mode_space: None, surface, pinned: false, usage_open: false, usage_refreshing: false,
+            posted: vec![], toast_sources, title_buttons: HashMap::new(), title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, mode: "spaces".into(), spaces_mode_space: None, surface, pinned: false, usage_open: false, usage_refreshing: false,
             session_show_req: None, orchestrator_dir: None, session_to_show: None, symbols: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], toasts_all: false, procs: crate::procs::Procs::default(), queue: crate::queue::Tray::default(), topic: crate::topic::Line::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
@@ -628,7 +634,8 @@ impl Client {
         match event {
             Event::Message(message) => match crate::layout::parse_layout(&message) {
                 Some(layout) => {
-                    if let ServerMsg::Status { agents, perms, uptime_secs, .. } = message.as_ref() {
+                    if let ServerMsg::Status { agents, perms, uptime_secs, strips, .. } = message.as_ref() {
+                        self.strips = strips.iter().map(|s| (s.space.clone(), s.clone())).collect();
                         let offer = message.offer();
                         let new_offer = self.server_offer != offer;
                         if new_offer && let Some(offer) = &offer {
@@ -1423,6 +1430,22 @@ impl Client {
         let runs = footer::zone_runs(&zone.lines, &look, dark);
         self.zone_cache.borrow_mut().insert(key, (zone.lines.clone(), dark, look, runs.clone()));
         Some(runs)
+    }
+    /// What the shown space's `[strip] command` printed, as styled runs; none while the row draws
+    /// the built-in usage strip.
+    pub fn strip_line(&self) -> Option<Vec<footer::ZoneRun>> {
+        let space = self.space_id.as_deref()?;
+        let lines = vec![self.strips.get(space)?.line.clone()];
+        let look = self.terms.looks.get(space).cloned().unwrap_or_default();
+        let dark = self.terms.dark;
+        if let Some((cached, d, l, runs)) = self.strip_cache.borrow().as_ref()
+            && *cached == lines && *d == dark && *l == look {
+            return runs.first().cloned();
+        }
+        let runs = footer::zone_runs(&lines, &look, dark);
+        let first = runs.first().cloned();
+        *self.strip_cache.borrow_mut() = Some((lines, dark, look, runs));
+        first
     }
     /// The footer's items for `agent` as the last frame drew them, (item, text), in order: the
     /// ones that fit the pane's width, and whether the "…" stood for the rest.
@@ -3533,6 +3556,11 @@ fn footer_row(pane: &str, agent: &str, t: Option<&Transcript>, footer: FooterRow
 
 /// One line a zone command printed, in its ANSI colours over the zone's own grey.
 pub(crate) fn zone_line(runs: &[footer::ZoneRun]) -> gpui::Div {
+    div().flex_none().h(px(ZONE_LINE)).overflow_hidden().child(styled_line(runs))
+}
+
+/// A command's printed line as text in its ANSI colours, at the size and colour around it.
+pub(crate) fn styled_line(runs: &[footer::ZoneRun]) -> StyledText {
     let text: String = runs.iter().map(|r| r.text.as_str()).collect();
     let mut at = 0;
     let highlights = runs.iter().map(|r| {
@@ -3549,7 +3577,7 @@ pub(crate) fn zone_line(runs: &[footer::ZoneRun]) -> gpui::Div {
         };
         (range, style)
     }).collect::<Vec<_>>();
-    div().flex_none().h(px(ZONE_LINE)).overflow_hidden().child(StyledText::new(text).with_highlights(highlights))
+    StyledText::new(text).with_highlights(highlights)
 }
 
 /// The config options the composer row carries, in the agent's order but the one it files under

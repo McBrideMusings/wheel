@@ -278,6 +278,8 @@ pub struct AppState {
     pub(crate) runner_feeds: Mutex<HashMap<String, crate::runner_feed::Feed>>,
     /// Each space's title-row buttons: the `state` output seen and the list clients were told (ADR-0037).
     pub(crate) title_buttons: Mutex<crate::title_buttons::Buttons>,
+    /// What each space's `[strip] command` last printed, by space id (`strip.rs`).
+    pub(crate) strips: Mutex<HashMap<String, wheel_proto::StripText>>,
     /// The merged streams started since this daemon began, by space and group (ADR-0030).
     pub(crate) streams: crate::streams::Streams,
     /// This state, for callbacks an agent runs later and for a task that saves the layout after
@@ -467,6 +469,7 @@ impl AppState {
             apps: Mutex::new(crate::app::Apps::new()),
             runner_feeds: Mutex::new(HashMap::new()),
             title_buttons: Mutex::new(crate::title_buttons::Buttons::default()),
+            strips: Mutex::new(HashMap::new()),
             streams: Default::default(),
             me: me.clone(),
             renderers: Default::default(),
@@ -641,10 +644,15 @@ impl AppState {
     /// The environment for the agent in `pane` of `space`: where `wheel` reaches this daemon, and a
     /// `PATH` that finds it. Empty when this daemon has no address to give.
     pub(crate) fn agent_env(&self, pane: &str) -> Vec<(String, String)> {
+        self.command_env(Some(pane))
+    }
+
+    /// The environment an agent pane's command gets, for `pane` or for none (a space's strip).
+    pub(crate) fn command_env(&self, pane: Option<&str>) -> Vec<(String, String)> {
         let Some(control) = self.control.lock().unwrap().clone() else {
             return Vec::new();
         };
-        let mut env = crate::shell::env(&control, &self.instance_dir, Some(pane));
+        let mut env = crate::shell::env(&control, &self.instance_dir, pane);
         env.push(("WHEEL_AGENT_PANE".into(), "1".into()));
         env.push((
             "PATH".into(),
@@ -1119,6 +1127,7 @@ impl AppState {
             logs: Box::new(self.logship.status(&self.push_url())),
             host: Box::new(host),
             streams: self.streams.statuses(),
+            strips: self.strips(),
         }
     }
 
