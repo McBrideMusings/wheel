@@ -349,14 +349,11 @@ async fn turn(state: Arc<State>, prompt: String) {
         state.event(json!({"type": "tool_execution_end", "toolCallId": "call-3", "toolName": "bash", "result": {"content": [{"type": "text", "text": text}]}, "isError": aborted}));
     }
     // Messages queued during the turn are taken in after its tool call, into the same run.
-    while !aborted {
-        let next = {
-            let mut queue = state.queue.lock().unwrap();
-            (!queue.is_empty()).then(|| queue.remove(0))
-        };
-        let Some(next) = next else {
-            break;
-        };
+    let take = || {
+        let mut queue = state.queue.lock().unwrap();
+        (!queue.is_empty()).then(|| queue.remove(0))
+    };
+    while let Some(next) = if aborted { None } else { take() } {
         state.queue_update();
         let user = json!({"role": "user", "content": [{"type": "text", "text": next}]});
         state.keep(user.clone());

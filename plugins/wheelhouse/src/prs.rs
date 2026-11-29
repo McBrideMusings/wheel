@@ -105,7 +105,7 @@ fn login(a: &Value) -> Option<&str> {
 }
 
 fn bot(a: &Value) -> bool {
-    a["__typename"] == "Bot" || login(a).map_or(false, |l| l.ends_with("[bot]"))
+    a["__typename"] == "Bot" || login(a).is_some_and(|l| l.ends_with("[bot]"))
 }
 
 fn eq(a: Option<&str>, b: Option<&str>) -> bool {
@@ -133,13 +133,13 @@ fn replied(me: &str, n: &Value, since: i64) -> bool {
         if !cs.iter().any(|c| is_me(&c["author"], me)) {
             continue;
         }
-        if cs.iter().any(|c| !is_me(&c["author"], me) && !bot(&c["author"]) && ts(&c["createdAt"]).map_or(false, |t| t > since)) {
+        if cs.iter().any(|c| !is_me(&c["author"], me) && !bot(&c["author"]) && ts(&c["createdAt"]).is_some_and(|t| t > since)) {
             return true;
         }
     }
     let mention = format!("@{}", me.to_lowercase());
     nodes(n, "comments").iter().any(|c| {
-        !is_me(&c["author"], me) && !bot(&c["author"]) && ts(&c["createdAt"]).map_or(false, |t| t > since)
+        !is_me(&c["author"], me) && !bot(&c["author"]) && ts(&c["createdAt"]).is_some_and(|t| t > since)
             && c["body"].as_str().unwrap_or("").to_lowercase().contains(&mention)
     })
 }
@@ -160,7 +160,7 @@ fn my_state(me: &str, n: &Value) -> &'static str {
         let t = ts(&r["submittedAt"]);
         bump(t);
         if let (Some(t), Some(s @ ("APPROVED" | "CHANGES_REQUESTED"))) = (t, r["state"].as_str()) {
-            if verdict.map_or(true, |(v, _)| t > v) {
+            if verdict.is_none_or(|(v, _)| t > v) {
                 verdict = Some((t, s));
             }
         }
@@ -179,7 +179,7 @@ fn my_state(me: &str, n: &Value) -> &'static str {
     }
     let Some(latest) = latest else { return "not-reviewed" };
     if let Some(c) = nodes(n, "commits").first() {
-        if ts(&c["commit"]["committedDate"]).map_or(false, |t| t > latest) {
+        if ts(&c["commit"]["committedDate"]).is_some_and(|t| t > latest) {
             return "updated";
         }
     }
@@ -237,7 +237,7 @@ fn author_class(n: &Value) -> &'static str {
     if let Some(c) = nodes(n, "commits").first() {
         bump(&mut mine, ts(&c["commit"]["committedDate"]));
     }
-    let after = |x: Option<i64>| x.map_or(false, |x| mine.map_or(true, |m| x > m));
+    let after = |x: Option<i64>| x.is_some_and(|x| mine.is_none_or(|m| x > m));
     if after(formal) {
         "changes-requested"
     } else if after(informal) {

@@ -1100,7 +1100,7 @@ impl Driver {
                             "the agent does not know the model {model}; it offers {offered:?}, or a full model id starting claude-"
                         );
                         tracing::warn!(pid = self.pid, %model, %error, "agent started on an unknown model");
-                        self.emit(DriverEvent::Exited { error: Some(error) });
+                        self.emit(DriverEvent::Refused(error));
                         return Ok(());
                     }
                 }
@@ -1673,7 +1673,7 @@ fn reply_excerpt(text: &str) -> String {
         .char_indices()
         .filter(|&(i, c)| i >= 100 && matches!(c, '.' | '!' | '?') && (i + 1 == cut.len() || cut[i + 1..].starts_with(' ')))
         .map(|(i, _)| i + 1)
-        .last();
+        .next_back();
     let end = sentence.or_else(|| cut.rfind(' ')).unwrap_or(cut.len());
     let mut out = cut[..end].trim_end().to_string();
     loop {

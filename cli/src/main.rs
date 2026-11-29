@@ -2918,14 +2918,14 @@ async fn term_open(conn: &mut Conn, cwd: Option<String>, cols: u16, rows: u16) -
     }
 }
 
-/// The space a command acts on: `--space` as given, else the `WHEEL_SPACE` a page run carries,
+/// The space a command acts on: `--space` (an id or a unique name), else the `WHEEL_SPACE` a page run carries,
 /// else the space that holds `WHEEL_PANE` right now (it moves with the pane), else None: the
 /// daemon has no active space to fall back on, so a call that needs one fails naming `--space`.
 /// An empty `--space` or `WHEEL_SPACE` counts as unset: `--space "$WHEEL_SPACE"` in an agent,
 /// which wheeld starts without `WHEEL_SPACE`, expands to `--space ""`.
 async fn default_space(conn: &mut Conn, space: Option<String>) -> Result<Option<String>, Fail> {
     if let Some(space) = given_space(space, std::env::var("WHEEL_SPACE").ok()) {
-        return Ok(Some(space));
+        return resolve_space(conn, &space).await.map(Some);
     }
     let Ok(pane) = std::env::var("WHEEL_PANE") else {
         return Ok(None);
@@ -4150,7 +4150,8 @@ fn status_words(status: Option<&wheel_proto::PaneStatus>) -> String {
             waiting,
             reason: Some(reason),
         }) => format!("needs_you  waiting {waiting}  {reason}"),
-        Some(PaneStatus::Stopped) => "stopped".into(),
+        Some(PaneStatus::Stopped { reason: None }) => "stopped".into(),
+        Some(PaneStatus::Stopped { reason: Some(reason) }) => format!("stopped  {reason}"),
         Some(PaneStatus::Working) => "working".into(),
         Some(PaneStatus::Done) => "done".into(),
         Some(PaneStatus::Idle) => "idle".into(),
@@ -5705,6 +5706,7 @@ async fn session(conn: &mut Conn, command: SessionCommand) -> Result<(), Fail> {
 }
 
 /// The id of the space named by `text`, an id or a name; says which names it could have meant.
+/// No match or several fail as a refusal (exit 6), the same as an unknown id wheeld refuses.
 async fn resolve_space(conn: &mut Conn, text: &str) -> Result<String, Fail> {
     let req = conn.req();
     let ServerMsg::Status { spaces, .. } =
@@ -5718,7 +5720,7 @@ async fn resolve_space(conn: &mut Conn, text: &str) -> Result<String, Fail> {
     let named: Vec<_> = spaces.iter().filter(|s| s.name == text).collect();
     match named.as_slice() {
         [one] => Ok(one.id.clone()),
-        [] => Err(Fail::Other(format!(
+        [] => Err(Fail::Daemon(format!(
             "no space {text}; the spaces are {}",
             spaces
                 .iter()
@@ -5726,7 +5728,7 @@ async fn resolve_space(conn: &mut Conn, text: &str) -> Result<String, Fail> {
                 .collect::<Vec<_>>()
                 .join(", ")
         ))),
-        many => Err(Fail::Other(format!(
+        many => Err(Fail::Daemon(format!(
             "{} spaces are named {text}; use one of their ids: {}",
             many.len(),
             many.iter()
@@ -6201,8 +6203,6 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
             background,
         } => {
             let site = site_flag(pop, background);
-            if site.is_some() || dir.is_none() {
-            }
             create(conn, |req| ClientMsg::PaneOpen {
                 req: Some(req),
                 pane,
@@ -6224,8 +6224,6 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
             background,
         } => {
             let site = site_flag(pop, background);
-            if site.is_some() {
-            }
             create(conn, |req| ClientMsg::PaneRun {
                 req: Some(req),
                 pane,
@@ -6249,8 +6247,6 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
             background,
         } => {
             let site = site_flag(pop, background);
-            if site.is_some() {
-            }
             let req = conn.req();
             let msg = ClientMsg::PaneSplit {
                 req: Some(req),
@@ -7532,8 +7528,7 @@ mod older_server_tests {
         let err = conn
             .call(ClientMsg::Status { req: Some(1) }, 1)
             .await
-            .err()
-            .expect("a reply arrived")
+            .expect_err("a reply arrived")
             .to_string();
         assert!(err.contains("no reply from daemon within 10s"), "{err}");
         assert!(started.elapsed() < Duration::from_secs(11), "waited {:?}", started.elapsed());
@@ -7555,8 +7550,7 @@ mod older_server_tests {
         let err = conn
             .call_within(ClientMsg::Status { req: Some(1) }, 1, Duration::from_secs(1))
             .await
-            .err()
-            .expect("a reply arrived")
+            .expect_err("a reply arrived")
             .to_string();
         assert!(err.contains("no reply from daemon within 1s"), "{err}");
         assert!(started.elapsed() < Duration::from_secs(3), "waited {:?}", started.elapsed());

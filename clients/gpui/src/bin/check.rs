@@ -8545,13 +8545,16 @@ async fn card_drops_and_tray(run: Run, mut debug: wheel_gpui::debug::Server, bea
     until!("both panes back in the grid", |s: &Value| grid_panes(s).contains(&grid_b) && grid_panes(s).contains(&grid_c) && s["tray"]["chip"].is_null());
     let (code, _) = call!("POST", format!("/panemenu?action=run&pane={grid_c}&item=background"));
     ensure!(code == 200, "background got {code}");
-    // The tray (wheel-ynjo.8.5): the chip at its place on the grid's right edge, cut out of the
+    // The tray (wheel-ynjo.8.5): the chip at its place half way down the grid's right edge, cut out of the
     // grid's browser; a click opens its list, a drag pins it to another edge, a row brings the pane back.
     let trayed = until!("the third pane backgrounded with the tray chip shown", |s: &Value| site_list(s, "backgrounded") == json!([grid_c]) && s["tray"]["chip"].is_array());
     let chip = four(&trayed["tray"]["chip"]);
-    ensure!(trayed["tray"]["place"] == "right" && trayed["tray"]["rows"][0]["pane"] == grid_c.as_str() && trayed["tray"]["rows"][0]["title"] == "Terminal" && trayed["tray"]["open"] == false,
+    ensure!(trayed["tray"]["place"] == "right" && trayed["tray"]["anchor"] == "middle" && trayed["tray"]["rows"][0]["pane"] == grid_c.as_str() && trayed["tray"]["rows"][0]["title"] == "Terminal" && trayed["tray"]["open"] == false,
         "the tray reads {}", trayed["tray"]);
-    ensure!((chip[0] + chip[2] + 8. - (area[0] + area[2])).abs() < 0.5, "the chip {chip:?} is not on the grid's right edge {area:?}");
+    let (_, geometry) = call!("GET", "/geometry");
+    let viewport_h = geometry["viewport"][1].as_f64().unwrap_or_default();
+    ensure!((chip[0] + chip[2] + 8. - (area[0] + area[2])).abs() < 0.5 && (chip[1] + chip[3] / 2. - viewport_h / 2.).abs() < 0.5,
+        "the chip {chip:?} is not half way down the grid's right edge {area:?} in a window {viewport_h} high");
     let tray_holes = until!("the chip cut out of the grid browser", |s: &Value| s["panes"][grid_a.as_str()]["bridge"]["holes"].as_array().is_some_and(|h| h.len() == 1 && near(four(&h[0]), chip)));
     let chip_hit = native.call(json!({"op":"hit","point":[chip[0] + chip[2] / 2., chip[1] + chip[3] / 2.]}));
     ensure!(chip_hit["pane"].is_null(), "a press on the chip lands in pane {}, not on the chip", chip_hit["pane"]);

@@ -1257,14 +1257,14 @@ impl AppState {
 
     /// Put the title a program set on every pane `shows` picks, and tell every client. Not saved
     /// on its own: the restore drops titles, and the program sets its title again.
-    pub(crate) fn retitle(&self, title: Option<String>, shows: impl Fn(&PaneKind) -> bool) {
+    pub(crate) fn retitle(&self, title: Option<String>, shows: impl Fn(&str, &PaneKind) -> bool) {
         let spaces = &mut *self.spaces.lock().unwrap();
         let mut changed = false;
         for space in &mut spaces.spaces {
             for tree in space.trees_mut() {
                 each_leaf_mut(tree, &mut |leaf| {
                     if let Node::Pane { id, title: held, kind, .. } = leaf {
-                        if shows(kind) && *held != title {
+                        if shows(id, kind) && *held != title {
                             tracing::info!(pane = %id, title = title.as_deref().unwrap_or("-"), "pane title");
                             *held = title.clone();
                             changed = true;
@@ -2347,6 +2347,7 @@ impl AppState {
     /// Make `pane` an agent pane, send its agent `message` if there is one, and wait for it to
     /// be ready. Returns the agent's name and state; an error carries whether the pane is now
     /// an agent pane, which a caller that made the pane for this start keeps.
+    #[allow(clippy::too_many_arguments)]
     async fn start_agent(
         &self,
         space: &str,
@@ -2415,22 +2416,32 @@ impl AppState {
         // A pane that closed while the agent spawned ends the agent it was given.
         self.install(pane, new, None).map_err(|e| (e, false))?;
         let live = self.agent(&name).map_err(|e| (e, true))?;
+        let could_not_start = |e: String| {
+            tracing::warn!(%space, %pane, %name, error = %e, "agent could not start");
+            (
+                format!(
+                    "agent {name} in pane {pane} could not start: {e}. Its pane stays open showing the error; wheel pane close removes it"
+                ),
+                true,
+            )
+        };
         if let Some(message) = message {
-            live.send(message).map_err(|e| (e, true))?;
+            if let Err(e) = live.send(message) {
+                // A start the agent refused can give up before its first message reaches it; the
+                // refusal is why the start failed. Giving up settles the start right after.
+                if matches!(live.state(), AgentState::GaveUp { .. }) {
+                    if let Err(why) = live.started().await {
+                        return Err(could_not_start(why));
+                    }
+                }
+                return Err((e, true));
+            }
         }
         tracing::info!(%space, %pane, %name, "agent started");
         let start_wait = self.agent_timing.lock().unwrap().start_wait;
         match tokio::time::timeout(start_wait, live.started()).await {
             Ok(Ok(())) => tracing::info!(%name, "agent ready"),
-            Ok(Err(e)) => {
-                tracing::warn!(%space, %pane, %name, error = %e, "agent could not start");
-                return Err((
-                    format!(
-                        "agent {name} in pane {pane} could not start: {e}. Its pane stays open showing the error; wheel pane close removes it"
-                    ),
-                    true,
-                ));
-            }
+            Ok(Err(e)) => return Err(could_not_start(e)),
             Err(_) => {
                 tracing::info!(%name, wait_ms = start_wait.as_millis() as u64, "agent still starting")
             }
@@ -3225,7 +3236,7 @@ impl AppState {
                 let event = events.recv().await;
                 let Some(state) = me.upgrade() else { return };
                 match event {
-                    Ok(ServerMsg::AgentTitle { agent, title }) => state.retitle(title, |kind| {
+                    Ok(ServerMsg::AgentTitle { agent, title }) => state.retitle(title, |_, kind| {
                         matches!(kind, PaneKind::Agent { agent: a, .. } if *a == agent)
                     }),
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {

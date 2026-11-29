@@ -17,7 +17,7 @@ pub const AGENT_DOT_LIMIT: usize = 4;
 pub fn rank(status: &PaneStatus) -> &'static str {
     match status {
         PaneStatus::NeedsYou { .. } => "needs_you",
-        PaneStatus::Stopped => "stopped",
+        PaneStatus::Stopped { .. } => "stopped",
         PaneStatus::Working => "working",
         PaneStatus::Done => "done",
         PaneStatus::Idle => "idle",
@@ -30,12 +30,13 @@ fn order(status: &PaneStatus) -> usize {
 }
 
 /// The mark's tooltip and what a screen reader reads: "Needs you, 2 waiting", "Needs you: Bash:
-/// make test", "Stopped", "Working", "Done", "Idle".
+/// make test", "Stopped: agent ended", "Stopped", "Working", "Done", "Idle".
 pub fn label(status: &PaneStatus) -> String {
     match status {
         PaneStatus::NeedsYou { reason: Some(reason), .. } => format!("Needs you: {reason}"),
         PaneStatus::NeedsYou { waiting, reason: None } => format!("Needs you, {waiting} waiting"),
-        PaneStatus::Stopped => "Stopped".into(),
+        PaneStatus::Stopped { reason: Some(reason) } => format!("Stopped: {reason}"),
+        PaneStatus::Stopped { reason: None } => "Stopped".into(),
         PaneStatus::Working => "Working".into(),
         PaneStatus::Done => "Done".into(),
         PaneStatus::Idle => "Idle".into(),
@@ -47,7 +48,7 @@ pub fn caption(status: &PaneStatus) -> Option<String> {
     match status {
         PaneStatus::NeedsYou { reason: Some(reason), .. } => Some(reason.clone()),
         PaneStatus::NeedsYou { waiting, reason: None } => Some(format!("{waiting} waiting")),
-        PaneStatus::Stopped => Some("stopped".into()),
+        PaneStatus::Stopped { .. } => Some("stopped".into()),
         PaneStatus::Working | PaneStatus::Done | PaneStatus::Idle => None,
     }
 }
@@ -85,7 +86,7 @@ pub const GREEN: u32 = 0x30d158;
 pub fn colour(status: &PaneStatus) -> u32 {
     match status {
         PaneStatus::NeedsYou { .. } => ORANGE,
-        PaneStatus::Stopped => RED,
+        PaneStatus::Stopped { .. } => RED,
         PaneStatus::Working | PaneStatus::Done => BLUE,
         PaneStatus::Idle => GREEN,
     }
@@ -108,7 +109,9 @@ mod tests {
         assert_eq!(label(&PaneStatus::NeedsYou { waiting: 2, reason: None }), "Needs you, 2 waiting");
         assert_eq!(label(&PaneStatus::NeedsYou { waiting: 1, reason: Some("Bash: make test".into()) }), "Needs you: Bash: make test");
         assert_eq!(label(&PaneStatus::Working), "Working");
-        assert_eq!(caption(&PaneStatus::Stopped).as_deref(), Some("stopped"));
+        assert_eq!(caption(&PaneStatus::Stopped { reason: Some("agent ended".into()) }).as_deref(), Some("stopped"));
+        assert_eq!(label(&PaneStatus::Stopped { reason: Some("agent ended".into()) }), "Stopped: agent ended");
+        assert_eq!(label(&PaneStatus::Stopped { reason: None }), "Stopped");
         assert_eq!(caption(&PaneStatus::NeedsYou { waiting: 3, reason: None }).as_deref(), Some("3 waiting"));
         assert_eq!(caption(&PaneStatus::Idle), None);
     }

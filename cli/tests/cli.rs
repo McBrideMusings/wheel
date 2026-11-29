@@ -338,6 +338,9 @@ async fn an_unknown_id_or_a_ratio_out_of_range_exits_6() {
         vec!["pane", "ratio", &split, "0.95"],
         vec!["space", "close", "s999"],
         vec!["space", "focus", "s999"],
+        vec!["space", "rename", "s999", "x"],
+        vec!["artifact", "new", "z", "--space", "s999"],
+        vec!["artifact", "new", "z", "--space", "no-such-name"],
     ] {
         let o = wheel(&d, &args).await;
         assert_eq!(
@@ -1140,6 +1143,30 @@ async fn a_command_defaults_to_the_space_holding_wheel_pane_now() {
         forced.starts_with(b.to_str().unwrap()),
         "{forced} is under {b:?}"
     );
+    let rows: serde_json::Value =
+        serde_json::from_str(&ok(&d, &["space", "ls", "--json"]).await).unwrap();
+    let name_b = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == space_b.as_str())
+        .unwrap()["name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let by_name = in_pane(vec!["artifact", "new", "z", "--space", &name_b]).await;
+    assert!(
+        by_name.starts_with(b.to_str().unwrap()),
+        "{by_name} is under {b:?}"
+    );
+    // A name two spaces share names neither: the refusal lists their ids.
+    let c = root.join("c");
+    std::fs::create_dir_all(&c).unwrap();
+    ok(&d, &["space", "new", c.to_str().unwrap(), "--name", &name_b]).await;
+    let twice = wheel(&d, &["artifact", "new", "w", "--space", &name_b]).await;
+    assert_eq!(twice.status.code(), Some(6));
+    let err = String::from_utf8_lossy(&twice.stderr).into_owned();
+    assert!(err.contains("use one of their ids") && err.contains(&space_b), "{err}");
     assert_ne!(space_a, space_b);
 }
 

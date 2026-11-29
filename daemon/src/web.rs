@@ -30,6 +30,10 @@ use crate::server::{AppState, Listener};
 /// Changes this close together send one `pane_reload`: an editor's save is often several writes.
 pub(crate) const DEBOUNCE: Duration = Duration::from_millis(200);
 
+/// The longest a burst of changes that never goes quiet holds its reader back: a folder being
+/// filled reloads its page at most this often.
+pub(crate) const SETTLE_MOST: Duration = Duration::from_secs(2);
+
 /// The cookie a page's own requests (its stylesheets, scripts, images) carry the token in, since
 /// only the URL a client opens has `?token=`.
 const COOKIE: &str = "wheel_token";
@@ -503,19 +507,17 @@ impl AppState {
                         }
                     } => {
                         // A save is often several writes; one read covers them.
-                        tokio::time::sleep(DEBOUNCE).await;
                         if let Some((_, rx)) = registry.as_mut() {
-                            while rx.try_recv().is_ok() {}
+                            crate::fswatch::settle(rx, DEBOUNCE, SETTLE_MOST).await;
                         }
                         check = true;
                         continue;
                     }
                 };
-                tokio::time::sleep(DEBOUNCE).await;
+                // Reload once the folder has been quiet for DEBOUNCE: a script filling it writes
+                // file after file, and each would reload the page.
                 let mut events = vec![event];
-                while let Ok(more) = rx.try_recv() {
-                    events.push(more);
-                }
+                events.extend(crate::fswatch::settle(&mut rx, DEBOUNCE, SETTLE_MOST).await);
                 // A hidden file is never served, so `.git` churn or an editor's swap file does not
                 // reload the page; the rename onto the real name does.
                 let shown = events

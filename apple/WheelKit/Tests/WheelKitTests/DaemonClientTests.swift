@@ -44,6 +44,11 @@ private final class FakeSocket: DaemonSocket, @unchecked Sendable {
 private struct TokenError: Error {}
 
 @MainActor
+private final class Waits {
+    var all: [Duration] = []
+}
+
+@MainActor
 private final class Harness {
     var sockets: [FakeSocket] = []
     var connects: [ServerMsg] = []
@@ -51,12 +56,13 @@ private final class Harness {
     var states: [DaemonClient.Connection] = []
     let client: DaemonClient
 
-    init(token: @escaping @Sendable () async throws -> String = { "tok" }, pairingAs: String? = nil, logTimeout: Duration = .seconds(30)) {
+    init(token: @escaping @Sendable () async throws -> String = { "tok" }, pairingAs: String? = nil, logTimeout: Duration = .seconds(30), logWait: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
         var made: ((FakeSocket) -> Void)?
         client = DaemonClient(
             endpoint: DaemonEndpoint(url: URL(string: "ws://127.0.0.1:7499/ws")!, token: token, pairingAs: pairingAs),
             retryDelay: .milliseconds(20),
             logTimeout: logTimeout,
+            logWait: logWait,
             logBatchDelay: .milliseconds(5),
             makeSocket: { url in
                 let socket = FakeSocket(url: url)
@@ -431,19 +437,22 @@ struct AppLogTests {
         #expect(log.pending() == nil)
     }
 
-    /// A wheeld that never answers is sent the batch again after 1, 2 and 4 timeouts, not after every one.
+    /// A wheeld that never answers is sent the batch again after 1, 2, 4, 8 and 16 timeouts, and
+    /// never waits longer than 16.
     @Test func anUnansweredLogRequestIsRetriedWithBackoff() async throws {
         let log = AppLog(url: try tempLog(), client: "mac")
-        let h = Harness(logTimeout: .milliseconds(30))
+        let waits = Waits()
+        // Each wait is recorded and returns at once, so the order of waits is tested, not the scheduler.
+        let h = Harness(logTimeout: .milliseconds(30), logWait: { waits.all.append($0); await Task.yield() })
         h.client.appLog = log
         log.write("only line")
         h.client.start()
         await h.until { h.sockets.first?.sent.count == 1 }
         let socket = try #require(h.sockets.first)
         try h.answerProbe(socket)
-        try? await Task.sleep(for: .milliseconds(135))
-        // Sent at 0, 30 and 90 ms; a constant 30 ms wait would also have sent at 60 and 120.
-        #expect((2...3).contains(logFrames(socket).count))
+        await h.until { waits.all.count >= 7 }
+        #expect(Array(waits.all.prefix(7)) == [30, 60, 120, 240, 480, 480, 480].map { Duration.milliseconds($0) })
+        #expect(logFrames(socket).count >= 7)
     }
 
     /// A batch wheeld refuses is skipped, so the lines written after it still go on the next connection.

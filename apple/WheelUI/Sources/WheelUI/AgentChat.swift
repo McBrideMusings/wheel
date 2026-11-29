@@ -52,16 +52,10 @@ public final class AgentChat: ObservableObject {
     @Published public private(set) var items: [ChatItem] = []
     /// The line of the turn the agent is working on, drawn after the turn's last item.
     public private(set) var live: LiveTurnModel?
-    /// Where in `items` the live line sits: after the running turn, above the messages queued behind it.
-    private var liveAt = 0
-
-    /// `items` with the running turn's live line in its place.
-    public var displayItems: [ChatItem] {
-        guard let live else { return items }
-        var shown = items
-        shown.insert(.live(live), at: min(liveAt, shown.count))
-        return shown
-    }
+    /// `items` with the running turn's live line in its place: after the running turn, above the
+    /// messages queued behind it. Built with `items`, so a redraw reads it without copying the
+    /// transcript.
+    public private(set) var displayItems: [ChatItem] = []
     /// How many times `rows` was reassigned and how many row objects were told to redraw, for the
     /// state query: a streamed chunk adds one to `rowUpdates` and nothing to `listUpdates`.
     public private(set) var listUpdates = 0
@@ -445,13 +439,17 @@ public final class AgentChat: ObservableObject {
             func isQueued(_ item: ChatItem) -> Bool {
                 if case let .row(row) = item, case .user(_, true) = row.row.kind { true } else { false }
             }
-            if case .user(_, true) = source[user].kind {
-                liveAt = (items.firstIndex { $0.id == model.id } ?? items.count - 1) + 1
+            let liveAt = if case .user(_, true) = source[user].kind {
+                (items.firstIndex { $0.id == model.id } ?? items.count - 1) + 1
             } else {
-                liveAt = items.firstIndex(where: isQueued) ?? items.count
+                items.firstIndex(where: isQueued) ?? items.count
             }
+            var shown = items
+            shown.insert(.live(model), at: min(liveAt, shown.count))
+            displayItems = shown
         } else {
             live = nil
+            displayItems = items
         }
         listUpdates += 1
     }

@@ -78,5 +78,5 @@ sleep 1
 shoot working-hidden
 
 w config unset status.dots --machine >/dev/null
-check "unsetting it draws every rank again" wait_plog "status.dots = needs_you,stopped,working,idle" 20
+check "unsetting it draws every rank again" wait_plog "status.dots = needs_you,stopped,working,done,idle" 20
 finish

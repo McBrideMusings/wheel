@@ -485,6 +485,32 @@ mod listing_tests {
     }
 
     #[test]
+    fn a_conversation_is_gone_only_when_its_store_was_read_and_lacks_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = crate::test_support::scratch();
+        assert!(conversation_gone(Harness::Codex, &home, "/work/x", "t1"), "no sessions directory");
+        let day = home.join("sessions/2026/11/10");
+        write(&day.join("rollout-2026-t1.jsonl"), &[serde_json::json!({})]);
+        assert!(!conversation_gone(Harness::Codex, &home, "/work/x", "t1"));
+        assert!(conversation_gone(Harness::Codex, &home, "/work/x", "t2"));
+        std::fs::set_permissions(&day, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let unreadable = conversation_gone(Harness::Codex, &home, "/work/x", "t2");
+        std::fs::set_permissions(&day, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!unreadable, "an unreadable directory may hold it");
+
+        assert!(conversation_gone(Harness::Pi, &home, "/work/x", "p1"), "no session directory");
+        let dir = pi_session_dir(&home, "/work/x", None);
+        let header = |id: &str, cwd: &str| serde_json::json!({"type":"session","id":id,"cwd":cwd});
+        write(&dir.join("a.jsonl"), &[header("p1", "/work/x")]);
+        write(&dir.join("b.jsonl"), &[header("p2", "/work/other")]);
+        assert!(!conversation_gone(Harness::Pi, &home, "/work/x", "p1"));
+        assert!(conversation_gone(Harness::Pi, &home, "/work/x", "p2"), "another directory's session");
+        std::fs::set_permissions(dir.join("b.jsonl"), std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(!conversation_gone(Harness::Pi, &home, "/work/x", "p2"), "an unreadable file may be it");
+        assert!(!conversation_gone(Harness::Claude, &home, "/work/x", "c1"), "Claude's store is read elsewhere");
+    }
+
+    #[test]
     fn codex_lists_this_directorys_conversations_titled_by_the_first_real_prompt() {
         let home = crate::test_support::scratch();
         let day = home.join("sessions/2026/11/10");
@@ -697,6 +723,74 @@ fn walk_for(dir: &Path, conversation: &str) -> bool {
                     .is_some_and(|n| n.contains(conversation))
             }
         })
+}
+
+/// Whether the store under `home` certainly lacks Codex or pi conversation `id` for `cwd`, so no
+/// later start can reopen it: the store's directory is not there, or every file in it was read and
+/// none is the conversation. A directory or file that could not be read leaves it possibly there.
+pub(crate) fn conversation_gone(kind: Harness, home: &Path, cwd: &str, id: &str) -> bool {
+    let absent = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+    match kind {
+        Harness::Claude => false,
+        Harness::Codex => match codex_holds(&home.join("sessions"), id) {
+            Ok(found) => !found,
+            Err(e) => absent(&e),
+        },
+        Harness::Pi => {
+            let dir = pi_session_dir(home, cwd, std::env::var_os("PI_CODING_AGENT_SESSION_DIR").as_deref());
+            match pi_holds(&dir, cwd, id) {
+                Ok(found) => !found,
+                Err(e) => absent(&e),
+            }
+        }
+    }
+}
+
+/// Whether a file under `dir` carries Codex conversation `id` in its name; an error when any
+/// directory under it could not be read. A subdirectory removed during the walk holds nothing.
+fn codex_holds(dir: &Path, id: &str) -> std::io::Result<bool> {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            match codex_holds(&path, id) {
+                Ok(true) => return Ok(true),
+                Ok(false) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        } else if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.contains(id)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether `dir` holds a pi conversation file whose header names `id` and `cwd`; an error when the
+/// directory or one of its conversation files could not be read. A file removed during the scan is
+/// not the conversation.
+fn pi_holds(dir: &Path, cwd: &str, id: &str) -> std::io::Result<bool> {
+    use std::io::BufRead;
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let file = match std::fs::File::open(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        let Some(first) = std::io::BufReader::new(file).lines().next().transpose()? else {
+            continue;
+        };
+        let Ok(header) = serde_json::from_str::<serde_json::Value>(&first) else {
+            continue;
+        };
+        if header["type"] == "session" && header["id"] == id && header["cwd"] == cwd {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The line typed into a restored shell to resume `agent`. The agent's data directory is named

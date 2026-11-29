@@ -4446,7 +4446,7 @@ async fn term_text(ws: &mut Ws, term: &str, marker: &str) -> String {
         ClientMsg::TermAttach {
             req: Some(60),
             id: term.into(),
-            whole_lines: false,
+            whole_lines: true,
         },
     )
     .await;
@@ -6146,15 +6146,19 @@ async fn a_focus_request_tells_every_client_and_changes_no_state() {
         ))
         .await
         .unwrap();
-        for who in [&mut ws, &mut watcher] {
-            loop {
+        // The asker's reply and the broadcast reach it in either order, so it reads both; the
+        // watcher asked nothing and gets only the broadcast.
+        for (who, asked) in [(&mut ws, true), (&mut watcher, false)] {
+            let (mut shown_yet, mut replied) = (false, !asked);
+            while !(shown_yet && replied) {
                 match recv(who).await {
                     ServerMsg::SpaceFocused { space: shown, pane: shown_pane } => {
                         assert_eq!(shown, space);
                         assert_eq!(shown_pane, asked_pane);
-                        break;
+                        shown_yet = true;
                     }
-                    ServerMsg::Spaces { .. } | ServerMsg::Ok { .. } => {}
+                    ServerMsg::Ok { req: 7 } if asked => replied = true,
+                    ServerMsg::Spaces { .. } => {}
                     other => panic!("unexpected {other:?}"),
                 }
             }
@@ -7038,7 +7042,7 @@ async fn an_artifact_verb_with_no_space_is_refused_naming_space() {
 /// and carries the error as the setting's problem; a write wheeld made itself is not sent twice.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hand_edit_of_wheel_toml_reaches_a_connected_client() {
-    let base = std::env::temp_dir().join(format!("wheel-watch-test-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("wheel-toml-edit-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let project = base.join("proj");
     std::fs::create_dir_all(&project).unwrap();
@@ -8122,6 +8126,9 @@ async fn a_plugin_pane_resolves_serves_its_script_and_pushes_a_save() {
         find_kind(&id_of(&spaces, &space_a).root, &pane_a),
         Some(PaneKind::Plugin { plugin, pane, .. }) if plugin == "demo" && pane == "main"
     ));
+    // The pane's title is the manifest's title for it.
+    let title_of = |spaces: &[SpaceInfo]| name_and_title_of(&id_of(spaces, &space_a).root, &pane_a).and_then(|(_, t)| t);
+    assert_eq!(title_of(&spaces).as_deref(), Some("Main"));
 
     // The script is read now; a pane that is not a plugin pane is refused.
     match call(&mut ws, ClientMsg::PluginSource { req: Some(43), pane: pane_a.clone() }).await {
@@ -8175,6 +8182,26 @@ async fn a_plugin_pane_resolves_serves_its_script_and_pushes_a_save() {
         }
         other => panic!("expected plugin_source, got {other:?}"),
     }
+
+    // A new title in the manifest becomes the pane's title.
+    std::fs::write(package.join("wheel-plugin.toml"), plugin_manifest("demo").replace("\"Main\"", "\"Renamed\"")).unwrap();
+    let renamed = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let ServerMsg::Spaces { spaces, .. } = recv(&mut ws).await {
+                if title_of(&spaces).as_deref() == Some("Renamed") {
+                    return;
+                }
+            }
+        }
+    });
+    assert!(renamed.await.is_ok(), "no layout carried the manifest's new title");
+    // The pane's script record changed with its title, so clients are sent it again.
+    assert_eq!(next_push(&mut ws, &pane_a).await, "-- two");
+
+    // Another plugin pane in the same pane takes that pane's title.
+    ok(&mut ws, set_plugin(&pane_a, Some(("sample", "counter")))).await;
+    let (spaces, _) = layout(&mut ws).await;
+    assert_eq!(title_of(&spaces).as_deref(), Some("Sample counter"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

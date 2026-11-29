@@ -422,7 +422,7 @@ fn build<'a>(ix: &Ix<'a>, ui: &Ui) -> Vec<RowOut<'a>> {
             .iter()
             .copied()
             .filter(|b| {
-                b.parent.as_deref().map_or(true, |p| !ix.by_id.contains_key(p))
+                b.parent.as_deref().is_none_or(|p| !ix.by_id.contains_key(p))
                     && (ix.kids.contains_key(b.id.as_str()) || b.kind == "epic" || b.kind == "milestone")
             })
             .collect(),

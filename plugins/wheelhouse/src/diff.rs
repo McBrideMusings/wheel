@@ -178,7 +178,7 @@ fn parent_candidates(top: &str, default: &Option<String>) -> Vec<(i64, String, S
     let refs = git::quiet(top, &["for-each-ref", "--no-contains=HEAD", "--sort=-committerdate", "--count=25", "--format=%(refname:short)", "refs/heads", "refs/remotes"]);
     let mut out = vec![];
     for r in refs.lines() {
-        if r.ends_with("/HEAD") || Some(r) == own.as_deref() || own.as_deref().map_or(false, |o| r.ends_with(&format!("/{o}"))) {
+        if r.ends_with("/HEAD") || Some(r) == own.as_deref() || own.as_deref().is_some_and(|o| r.ends_with(&format!("/{o}"))) {
             continue;
         }
         let mb = git::quiet(top, &["merge-base", r, "HEAD"]).trim().to_string();

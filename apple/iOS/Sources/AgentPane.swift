@@ -32,13 +32,7 @@ struct AgentPane: View {
             TranscriptView(
                 chat: chat,
                 empty: orchestrator ? "Message the orchestrator." : "Give this agent a task.",
-                permissions: PermissionQueue(
-                    waiting: Set(mine.compactMap(\.toolCall)),
-                    places: Dictionary(model.perms.enumerated().compactMap { index, perm in
-                        perm.toolCall.map { ($0, index + 1) }
-                    }, uniquingKeysWith: { first, _ in first }),
-                    count: model.perms.count
-                ),
+                permissions: PermissionQueue(agent: chat.name, perms: model.perms),
                 look: model.appearance(forAgent: chat.name),
                 earlier: model.earlier(for: pane)
             )

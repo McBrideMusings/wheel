@@ -1458,22 +1458,22 @@ async fn an_agent_whose_directory_is_gone_gives_up_and_says_why() {
     let (_, pane) = space(&url, dir.to_str().unwrap()).await;
     std::fs::remove_dir(&dir).unwrap();
 
-    // Five failed starts with the quick backoff between them.
+    // A folder that is gone stays gone on every restart, so the first failed start ends it.
     let reply = pane_start_reply(&url, &pane, "first task").await;
     let ServerMsg::Error { message: text, .. } = reply else {
         panic!("{reply:?}")
     };
     assert!(
-        text.contains("could not start: gave up after 5 tries")
-            && text.contains("is not a directory"),
+        text.contains("could not start: ") && text.contains("is not a directory."),
         "{text}"
     );
+    assert!(!text.contains("gave up after"), "{text}");
     let agent = text.split_whitespace().nth(1).unwrap();
     let layout = layout(&url).await;
     let state = &layout["spaces"][0]["root"]["state"];
     assert_eq!(layout["spaces"][0]["root"]["agent"], agent, "{layout}");
     assert_eq!(state["phase"], "gave_up", "{layout}");
-    assert_eq!(state["tries"], 5, "{layout}");
+    assert_eq!(state["tries"], 1, "{layout}");
     assert!(
         state["message"]
             .as_str()
@@ -1500,7 +1500,7 @@ async fn an_agent_whose_directory_is_gone_gives_up_and_says_why() {
                 ..
             } => {
                 assert!(
-                    message.contains(&format!("agent {agent} is gave_up after 5 tries")),
+                    message.contains(&format!("agent {agent} is gave_up after 1 tries")),
                     "{message}"
                 );
                 break;
@@ -1970,7 +1970,7 @@ async fn an_agent_in_a_turn_when_wheeld_stops_is_told_once_that_the_turn_ended()
     drop(ws);
     // As wheeld does on SIGTERM: the stop's save, then the agents end with the process.
     first.abort();
-    assert_eq!(saved_mid_turn(&state_file), [busy_pane.clone()]);
+    assert_eq!(saved_mid_turn(&state_file), [busy_pane.as_str()]);
 
     let (url, _, second) = start_daemon_with(fake, Some(state_file.clone())).await;
     let mut ws = connect(&url).await;
@@ -2120,6 +2120,19 @@ fn saved_conversation(state_file: &std::path::Path) -> Option<String> {
         .map(ToString::to_string)
 }
 
+/// The conversation id the pane saves once it lets go of `old`, waiting up to five seconds.
+async fn saved_in_place_of(state_file: &std::path::Path, old: &str) -> Option<String> {
+    let mut now = saved_conversation(state_file);
+    for _ in 0..50 {
+        if now.as_deref() != Some(old) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        now = saved_conversation(state_file);
+    }
+    now
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_lists_its_conversations_and_a_new_one_resets_every_clients_transcript() {
     let dir = Scratch::new("agent-store-agents");
@@ -2231,7 +2244,7 @@ async fn a_pane_keeps_its_visited_conversations_in_order_and_reads_a_past_one() 
     attach(&mut ws, &agent, 900).await;
     agent_reply(&mut ws, &agent, "hello").await;
     let first = saved_conversation(&state_file).expect("the pane saved its conversation");
-    assert_eq!(saved_visited(&state_file), [first.clone()]);
+    assert_eq!(saved_visited(&state_file), [first.as_str()]);
 
     let second = switch_of(&mut ws, &agent, 901, None).await.expect("a new conversation");
     agent_reply(&mut ws, &agent, "second").await;
@@ -4653,7 +4666,7 @@ async fn a_restarted_daemon_resumes_the_codex_panes_thread() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_codex_thread_that_will_not_reopen_leaves_only_the_notice() {
+async fn a_codex_thread_that_is_gone_leaves_only_the_notice_and_saves_the_new_one() {
     let dir = Scratch::new("codex-lost");
     let (agent, thread) = codex_pane_that_answered(&dir.0).await;
     std::fs::remove_dir_all(dir.0.join("codex-home").join("sessions")).unwrap();
@@ -4666,12 +4679,14 @@ async fn a_codex_thread_that_will_not_reopen_leaves_only_the_notice() {
     let (notice, events) = notice_when_up(&mut ws, &agent).await;
     assert_eq!(notice, wheel_proto::AGENT_NOT_REOPENED);
     assert_eq!(events, []);
-    // A new thread runs the agent, and the saved one is kept for the next start.
+    // A new thread runs the agent, and the pane saves it in place of the one that is gone.
     let text = reply(&mut ws, &agent, "show setup").await;
     assert!(!text.contains(&format!("thread={thread}")), "{text:?}");
-    let saved: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(dir.0.join("spaces.json")).unwrap()).unwrap();
-    assert_eq!(saved["spaces"][0]["root"]["conversation"], thread);
+    let now = saved_in_place_of(&dir.0.join("spaces.json"), &thread).await;
+    assert!(
+        now.as_ref().is_some_and(|id| id != &thread),
+        "the pane still holds the dead thread {thread}: {now:?}"
+    );
 }
 
 async fn pi_agent(url: &str) -> String {
@@ -4913,7 +4928,7 @@ async fn a_resumed_pi_pane_shows_its_context_before_a_new_turn_and_compaction_cl
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_pi_session_that_is_gone_leaves_only_the_notice() {
+async fn a_pi_session_that_is_gone_leaves_only_the_notice_and_saves_the_new_one() {
     let dir = Scratch::new("pi-lost");
     let (agent, id) = pi_pane_that_answered(&dir.0).await;
     std::fs::remove_dir_all(dir.0.join("pi-home").join("sessions")).unwrap();
@@ -4928,6 +4943,12 @@ async fn a_pi_session_that_is_gone_leaves_only_the_notice() {
     assert_eq!(events, []);
     let text = reply(&mut ws, &agent, "show setup").await;
     assert!(!text.contains(&format!("session={id}")), "{text:?}");
+    // The pane saves the new session in place of the one that is gone.
+    let now = saved_in_place_of(&dir.0.join("spaces.json"), &id).await;
+    assert!(
+        now.as_ref().is_some_and(|saved| saved != &id),
+        "the pane still holds the dead session {id}: {now:?}"
+    );
 }
 
 /// Read `status_changed` messages from `ws` until one for `pane` carries `want`; every message read
@@ -5064,22 +5085,44 @@ async fn an_agent_that_gives_up_leaves_its_pane_and_space_stopped() {
     std::fs::remove_dir(&dir).unwrap();
     let mut watcher = connect(&url).await;
     pane_start_reply(&url, &pane, "first task").await;
-    let mut seen = Vec::new();
-    status_until(
-        &mut watcher,
-        &pane,
-        Some(wheel_proto::PaneStatus::Stopped),
-        &mut seen,
-    )
-    .await;
-    assert_eq!(
-        seen.last().unwrap().2,
-        Some(wheel_proto::PaneStatus::Stopped)
-    );
+    // The pane is stopped through every restart, and carries the message the agent gave up with.
+    let mut reason = None;
+    loop {
+        match recv(&mut watcher).await {
+            ServerMsg::AgentStateChanged {
+                state: wheel_proto::AgentState::GaveUp { message, .. },
+                ..
+            } => {
+                let line = message.lines().map(str::trim).find(|l| !l.is_empty());
+                reason = Some(line.expect("the agent gave up with no message").to_owned());
+            }
+            ServerMsg::StatusChanged {
+                pane: Some(changed),
+                status: Some(wheel_proto::PaneStatus::Stopped { reason: Some(got) }),
+                space_status,
+                ..
+            } if changed == pane && reason.as_ref() == Some(&got) => {
+                assert_eq!(
+                    space_status,
+                    Some(wheel_proto::PaneStatus::Stopped { reason: Some(got) })
+                );
+                break;
+            }
+            _ => {}
+        }
+        // The last restart's failure can carry the same message as giving up, which changes no status.
+        if let Some(reason) = &reason {
+            let listed = layout(&url).await;
+            if listed["spaces"][0]["status"] == serde_json::json!({"kind": "stopped", "reason": reason}) {
+                break;
+            }
+        }
+    }
+    let reason = reason.expect("the agent gave up");
     let listed = layout(&url).await;
     assert_eq!(
         listed["spaces"][0]["status"],
-        serde_json::json!({"kind": "stopped"}),
+        serde_json::json!({"kind": "stopped", "reason": reason}),
         "{listed}"
     );
 }
@@ -5260,9 +5303,8 @@ async fn a_local_commands_output_shows_as_a_text_row() {
 #[tokio::test(flavor = "multi_thread")]
 async fn pane_start_runs_the_agent_on_the_model_asked_for_and_status_shows_it() {
     let fake = env!("CARGO_BIN_EXE_wheel-fake-agent");
-    // A refused model goes through the restart backoff before the start fails (wheel-2fjs);
-    // quick() shortens that wait, which this test does not check.
-    let (url, _, daemon) = start_daemon_timed(fake, None, quick()).await;
+    // The product's restart backoff, so a refusal that went through it would take 15 s.
+    let (url, _, daemon) = start_daemon_with(fake, None).await;
     let (_, pane) = space(&url, "/tmp").await;
     let mut ws = connect(&url).await;
     let started = client_op(
@@ -5294,9 +5336,10 @@ async fn pane_start_runs_the_agent_on_the_model_asked_for_and_status_shows_it() 
     assert!(text.contains("model: sonnet"), "{text:?}");
     assert_eq!(layout(&url).await["spaces"][0]["root"]["model"], "sonnet");
 
-    // A model the agent does not offer fails the start with the agent's reason, and the pane that
-    // was started with it keeps no agent.
+    // A model the agent does not offer fails the start at once with the agent's reason, and the
+    // pane that was started with it keeps no agent.
     let (_, other) = space(&url, "/tmp").await;
+    let asked = std::time::Instant::now();
     send(
         &mut ws,
         ClientMsg::PaneStart {
@@ -5323,12 +5366,15 @@ async fn pane_start_runs_the_agent_on_the_model_asked_for_and_status_shows_it() 
                 message.contains("does not know the model no-such-model"),
                 "{message}"
             );
+            assert!(!message.contains("gave up after"), "a refusal is not retried: {message}");
             break;
         }
     }
+    assert!(asked.elapsed() < Duration::from_secs(5), "the refusal took {:?}", asked.elapsed());
     // Codex is asked for its model list first, so an unknown one fails the start too, and a
     // known one shows in the listing.
     let (_, third) = space(&url, "/tmp").await;
+    let asked = std::time::Instant::now();
     send(
         &mut ws,
         ClientMsg::PaneStart {
@@ -5355,9 +5401,11 @@ async fn pane_start_runs_the_agent_on_the_model_asked_for_and_status_shows_it() 
                 message.contains("does not know the model no-such-model"),
                 "{message}"
             );
+            assert!(!message.contains("gave up after"), "a refusal is not retried: {message}");
             break;
         }
     }
+    assert!(asked.elapsed() < Duration::from_secs(5), "the refusal took {:?}", asked.elapsed());
     let started = client_op(
         &mut ws,
         9323,

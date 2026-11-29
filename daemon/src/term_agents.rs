@@ -66,7 +66,7 @@ impl AppState {
                 (pane, PaneKind::Terminal { term, agent, .. }) => (
                     pane.to_string(),
                     term.clone(),
-                    agent.as_ref().and_then(|a| a.context.clone()),
+                    agent.as_ref().and_then(|a| a.context),
                 ),
                 _ => return None,
             }

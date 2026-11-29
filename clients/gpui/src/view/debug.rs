@@ -305,6 +305,27 @@ impl Client {
                 self.log(format!("pane click {} at {},{}", under.as_deref().unwrap_or("nothing"), point.0, point.1));
                 return Answer::Click(self.native(), under, point);
             }
+            "/link" => {
+                let (Some(agent), Some(label)) = (q("agent"), q("label")) else { return refuse(BAD, "agent=, label= and do=hover|click|reveal|open are required") };
+                let found = self.drawn.borrow().iter().filter(|d| d.agent == agent).find_map(|d| {
+                    let (range, address) = d.links.iter().find(|(r, _)| d.text[r.clone()] == label)?;
+                    Some(super::links::Hover { agent: d.agent.clone(), row: d.row, block: d.block, range: range.clone(), address: address.clone() })
+                });
+                let Some(hover) = found else { return refuse(MISSING, "no drawn link of that agent has that label") };
+                let keys = q("keys").unwrap_or_default();
+                let held = crate::chat_links::Held { command: keys.contains("command"), shift: keys.contains("shift"), option: keys.contains("option"), control: keys.contains("control") };
+                match q("do").as_deref() {
+                    Some("hover") => {
+                        self.links.hover = Some(hover);
+                        self.invalidate_bodies(cx);
+                        cx.notify();
+                    }
+                    Some("click") => self.open_link(&agent, &hover.address, held, cx),
+                    Some(action @ ("reveal" | "open")) => self.file_card_action(&agent, &hover.address, action == "reveal", cx),
+                    _ => return refuse(BAD, "do is hover, click, reveal or open"),
+                }
+                None
+            }
             "/pane/close" | "/pane/focused" => {
                 let Some(pane) = q("pane") else { return refuse(BAD, "pane= is required") };
                 if path == "/pane/close" { self.ask_close_pane(&pane) } else { self.focus_pane(&pane) }
@@ -418,6 +439,32 @@ impl Client {
             "/toast/clear" => {
                 self.posted.clear();
                 None
+            }
+            // The tray chip dragged from where it sits and let go at `x`,`y` (window points), as a person's drag does.
+            "/tray/drop" => {
+                let num = |name: &str| q(name).and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite());
+                let (Some(x), Some(y)) = (num("x"), num("y")) else { return refuse(BAD, "x= and y= are required") };
+                let Some(chip) = self.tray_chip_rect() else { return refuse(MISSING, "the space has no tray chip") };
+                self.tray_press(chip.x + chip.w / 2., chip.y + chip.h / 2.);
+                self.tray_move(x, y);
+                self.tray_release(x, y);
+                cx.notify();
+                return ok(self.tray_json());
+            }
+            // The tray chip's click (`/tray/toggle`), and a press on a row (`/tray/row?pane=&site=grid|popped`).
+            "/tray/toggle" => {
+                self.toggle_tray();
+                return ok(self.tray_json());
+            }
+            "/tray/row" => {
+                let site = match q("site").as_deref() {
+                    Some("grid") => wheel_proto::PaneSite::Grid,
+                    Some("popped") => wheel_proto::PaneSite::Popped,
+                    _ => return refuse(BAD, "site is grid or popped"),
+                };
+                let Some(pane) = q("pane").filter(|p| self.site_of(p).is_some()) else { return refuse(MISSING, "pane= names no pane of this window") };
+                self.tray_choose(&pane, site);
+                return ok(self.tray_json());
             }
             // The sidebar toggle and its rows: `open` is true, false or toggle; `space` clicks that space's row.
             "/sidebar" => {
@@ -930,6 +977,12 @@ impl Client {
         out["link_opacity"] = json!(self.link_opacity());
         out["orchestrator"] = self.orchestrator_json();
         out["last_link"] = json!(self.links.last);
+        out["link_cards"] = json!({"drawn": self.links.cards.get().0, "unplaced": self.links.cards.get().1});
+        out["link_settings"] = json!(self.links.settings.iter().map(|(space, l)| json!({"space": space, "open_os": l.open_os, "modifier": format!("{:?}", l.modifier)})).collect::<Vec<_>>());
+        out["link_hover"] = json!(self.links.hover.as_ref().map(|h| {
+            let card = self.card_rect(h).map(|r| [f32::from(r.origin.x), f32::from(r.origin.y), f32::from(r.size.width), f32::from(r.size.height)]);
+            json!({"agent": h.agent, "row": h.row, "block": h.block, "address": h.address, "card": card, "text": super::links::card_text(&h.address)})
+        }));
         out["links"] = json!({"generation": self.links.generation(), "relinked": self.links.relinked.get(), "remeasured": self.links.remeasured.get(), "asked": self.links.asked, "sweeps": self.links.sweeps});
         out["card_views"] = self.card_views_json();
         out["fields"] = self.fields_json();

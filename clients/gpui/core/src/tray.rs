@@ -20,17 +20,37 @@ pub const POP_INSET: f32 = 12.;
 /// How far a press on the chip goes before it drags the chip instead of clicking it.
 pub const DRAG_DISTANCE: f32 = 6.;
 
-/// Which edge of the grid the chip is pinned to, and where along it (0 at the edge's start, 1 at its end).
+/// The point along an edge the chip keeps its distance from: the window's start (left or top),
+/// its middle, or its end (right or bottom). Measured on the window, not the grid, so a sidebar
+/// that opens or closes moves the chip only when the grid's edge reaches it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Anchor {
+    Start,
+    Middle,
+    End,
+}
+
+const ANCHORS: [(Anchor, &str); 3] = [(Anchor::Start, "start"), (Anchor::Middle, "middle"), (Anchor::End, "end")];
+
+/// Which edge of the grid the chip is pinned to, and where along it: `offset` points from its
+/// anchor to the chip's centre (towards the window's middle from Start or End, rightward or
+/// downward from Middle). A resize keeps that distance, clamped to fit the grid.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Place {
     pub edge: Dir,
-    pub along: f32,
+    pub anchor: Anchor,
+    pub offset: f32,
 }
 
+/// Half way down the right edge, where the chip has always started.
 impl Default for Place {
     fn default() -> Self {
-        Self { edge: Dir::Right, along: 0.5 }
+        Self { edge: Dir::Right, anchor: Anchor::Middle, offset: 0. }
     }
+}
+
+pub fn anchor_name(anchor: Anchor) -> &'static str {
+    ANCHORS.iter().find(|a| a.0 == anchor).map_or("middle", |a| a.1)
 }
 
 pub fn edge_name(edge: Dir) -> &'static str {
@@ -43,36 +63,55 @@ pub fn edge_name(edge: Dir) -> &'static str {
 }
 
 impl Place {
-    /// A place in the text form the Swift client's `TrayPlace.save` uses, `<edge>:<along>`; None
-    /// for anything else. This client keeps it in its own file.
+    /// A place in this client's text form, `<edge>:<anchor>:<offset>`; None for anything else.
     pub fn parse(text: &str) -> Option<Self> {
-        let (edge, along) = text.trim().split_once(':')?;
+        let mut parts = text.trim().split(':');
+        let (edge, anchor, offset) = (parts.next()?, parts.next()?, parts.next()?);
+        if parts.next().is_some() {
+            return None;
+        }
         let edge = [Dir::Left, Dir::Right, Dir::Up, Dir::Down].into_iter().find(|d| edge_name(*d) == edge)?;
-        let along: f32 = along.parse().ok().filter(|a: &f32| a.is_finite())?;
-        Some(Self { edge, along: along.clamp(0., 1.) })
+        let anchor = ANCHORS.iter().find(|a| a.1 == anchor)?.0;
+        let offset: f32 = offset.parse().ok().filter(|o: &f32| o.is_finite())?;
+        Some(Self { edge, anchor, offset })
     }
     pub fn text(&self) -> String {
-        format!("{}:{}", edge_name(self.edge), self.along)
+        format!("{}:{}:{}", edge_name(self.edge), anchor_name(self.anchor), self.offset)
     }
-    /// The chip's top left corner in a grid `w` by `h` (grid coordinates).
-    pub fn origin(&self, w: f32, h: f32) -> (f32, f32) {
-        let x = (w - SIZE - 2. * MARGIN).max(0.) * self.along + MARGIN;
-        let y = (h - SIZE - 2. * MARGIN).max(0.) * self.along + MARGIN;
+    /// The chip's top left corner (window coordinates) on `grid`, in a window `window` wide and high.
+    pub fn origin(&self, grid: Rect, window: (f32, f32)) -> (f32, f32) {
+        let side = matches!(self.edge, Dir::Left | Dir::Right);
+        let (span, lo, len) = if side { (window.1, grid.y, grid.h) } else { (window.0, grid.x, grid.w) };
+        let centre = match self.anchor {
+            Anchor::Start => self.offset,
+            Anchor::Middle => span / 2. + self.offset,
+            Anchor::End => span - self.offset,
+        };
+        // The chip stays inside the grid's margin; a grid too small for it starts at the margin.
+        let first = lo + MARGIN;
+        let along = (centre - SIZE / 2.).min(lo + len - MARGIN - SIZE).max(first);
         match self.edge {
-            Dir::Left => (MARGIN, y),
-            Dir::Right => (w - SIZE - MARGIN, y),
-            Dir::Up => (x, MARGIN),
-            Dir::Down => (x, h - SIZE - MARGIN),
+            Dir::Left => (grid.x + MARGIN, along),
+            Dir::Right => (grid.x + grid.w - SIZE - MARGIN, along),
+            Dir::Up => (along, grid.y + MARGIN),
+            Dir::Down => (along, grid.y + grid.h - SIZE - MARGIN),
         }
     }
-    /// The edge nearest (`x`, `y`) in a grid `w` by `h`, and where along it the point falls.
-    pub fn nearest(x: f32, y: f32, w: f32, h: f32) -> Self {
-        let gaps = [(Dir::Left, x), (Dir::Right, w - x), (Dir::Up, y), (Dir::Down, h - y)];
+    /// The place a drop at (`x`, `y`) (window coordinates) makes: the grid's edge nearest it, and
+    /// its distance along that edge from the nearest of the window's start, middle and end.
+    pub fn nearest(x: f32, y: f32, grid: Rect, window: (f32, f32)) -> Self {
+        let (gx, gy) = (x - grid.x, y - grid.y);
+        let gaps = [(Dir::Left, gx), (Dir::Right, grid.w - gx), (Dir::Up, gy), (Dir::Down, grid.h - gy)];
         let edge = gaps.iter().fold(gaps[0], |best, g| if g.1 < best.1 { *g } else { best }).0;
         let side = matches!(edge, Dir::Left | Dir::Right);
-        let span = if side { h } else { w } - SIZE - 2. * MARGIN;
-        let pos = if side { y } else { x } - SIZE / 2. - MARGIN;
-        Self { edge, along: if span > 0. { (pos / span).clamp(0., 1.) } else { 0.5 } }
+        // The drop puts the chip's centre where the pointer let go, as far as the grid allows.
+        let span = if side { window.1 } else { window.0 };
+        let dropped = Self { edge, anchor: Anchor::Start, offset: if side { y } else { x } };
+        let (ox, oy) = dropped.origin(grid, window);
+        let centre = if side { oy } else { ox } + SIZE / 2.;
+        let (anchor, offset) = [(Anchor::Start, centre), (Anchor::Middle, centre - span / 2.), (Anchor::End, span - centre)]
+            .into_iter().fold((Anchor::Start, centre), |best, a| if a.1.abs() < best.1.abs() { a } else { best });
+        Self { edge, anchor, offset }
     }
 }
 
@@ -171,32 +210,74 @@ mod tests {
         Leaf { id: "p".into(), kind: kind.into(), label: String::new(), term: None, url: None, scope: None, agent: None, harness: None, name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false }
     }
 
-    #[test]
-    fn a_place_reads_back_the_edge_colon_along_form() {
-        assert_eq!(Place::parse("left:0.25"), Some(Place { edge: Dir::Left, along: 0.25 }));
-        assert_eq!(Place::parse("down:7"), Some(Place { edge: Dir::Down, along: 1. }));
-        assert_eq!(Place::parse("middle:0.5"), None);
-        assert_eq!(Place::parse("up:NaN"), None);
-        assert_eq!(Place::parse(&Place { edge: Dir::Up, along: 0.75 }.text()), Some(Place { edge: Dir::Up, along: 0.75 }));
+    const WINDOW: (f32, f32) = (1016., 676.);
+    /// The grid in a 1016 by 676 window: 40 under the title row, 36 over the bottom row, 8 in from
+    /// the sides; with the sidebar open its left edge moves to 236.
+    const GRID: Rect = Rect { x: 8., y: 40., w: 1000., h: 600. };
+    const WITH_SIDEBAR: Rect = Rect { x: 236., y: 40., w: 772., h: 600. };
+    fn place(edge: Dir, anchor: Anchor, offset: f32) -> Place {
+        Place { edge, anchor, offset }
     }
 
     #[test]
-    fn the_chip_sits_on_its_edge_inside_the_margin() {
-        assert_eq!(Place::default().origin(1000., 600.), (958., 283.));
-        assert_eq!(Place { edge: Dir::Left, along: 0. }.origin(1000., 600.), (8., 8.));
-        assert_eq!(Place { edge: Dir::Down, along: 1. }.origin(1000., 600.), (958., 558.));
-        assert_eq!(Place { edge: Dir::Up, along: 0.5 }.origin(1000., 600.), (483., 8.));
+    fn a_place_reads_back_its_edge_anchor_and_offset() {
+        assert_eq!(Place::parse("left:start:120"), Some(place(Dir::Left, Anchor::Start, 120.)));
+        assert_eq!(Place::parse("down:middle:-40.5"), Some(place(Dir::Down, Anchor::Middle, -40.5)));
+        assert_eq!(Place::parse("right:0.5"), None);
+        assert_eq!(Place::parse("up:centre:0"), None);
+        assert_eq!(Place::parse("up:end:NaN"), None);
+        assert_eq!(Place::parse("up:end:3:4"), None);
+        let p = place(Dir::Up, Anchor::End, 75.25);
+        assert_eq!(Place::parse(&p.text()), Some(p));
     }
 
     #[test]
-    fn a_drop_picks_the_nearest_edge_and_the_spot_along_it() {
-        assert_eq!(Place::nearest(990., 300., 1000., 600.), Place { edge: Dir::Right, along: 0.5 });
-        assert_eq!(Place::nearest(500., 595., 1000., 600.).edge, Dir::Down);
-        assert_eq!(Place::nearest(0., 5., 1000., 600.), Place { edge: Dir::Left, along: 0. });
-        // A drop puts the chip's centre where the pointer let go.
-        let p = Place::nearest(500., 10., 1000., 600.);
-        let (x, _) = p.origin(1000., 600.);
-        assert!((x + SIZE / 2. - 500.).abs() < 0.01, "{p:?} puts the chip at {x}");
+    fn the_chip_sits_half_way_down_the_right_edge_by_default() {
+        let (x, y) = Place::default().origin(GRID, WINDOW);
+        assert_eq!((x, y + SIZE / 2.), (8. + 1000. - SIZE - MARGIN, 338.));
+        assert_eq!(place(Dir::Left, Anchor::Start, 0.).origin(GRID, WINDOW), (16., 48.));
+        assert_eq!(place(Dir::Right, Anchor::End, 0.).origin(GRID, WINDOW), (966., 598.));
+    }
+
+    #[test]
+    fn a_resize_keeps_the_chip_its_distance_from_its_anchor() {
+        let bigger = (1416., 876.);
+        let grid = Rect { x: 8., y: 40., w: 1400., h: 800. };
+        // From the end: the same distance from the window's right edge.
+        let end = place(Dir::Down, Anchor::End, 100.);
+        assert_eq!(WINDOW.0 - end.origin(GRID, WINDOW).0, bigger.0 - end.origin(grid, bigger).0);
+        // From the start: the same distance from the top, on the right edge.
+        let start = place(Dir::Right, Anchor::Start, 200.);
+        assert_eq!(start.origin(GRID, WINDOW).1, start.origin(grid, bigger).1);
+        // From the middle: the same distance from the middle.
+        let mid = place(Dir::Up, Anchor::Middle, -60.);
+        assert_eq!(mid.origin(GRID, WINDOW).0 - WINDOW.0 / 2., mid.origin(grid, bigger).0 - bigger.0 / 2.);
+        // A window too small for the distance keeps the chip inside the grid's margin.
+        let small = Rect { x: 8., y: 40., w: 200., h: 600. };
+        assert_eq!(place(Dir::Down, Anchor::End, 300.).origin(small, (216., 676.)).0, 8. + MARGIN);
+    }
+
+    #[test]
+    fn the_sidebar_moves_the_chip_only_where_the_grid_edge_reaches_it() {
+        for p in [Place::default(), place(Dir::Down, Anchor::End, 100.), place(Dir::Up, Anchor::Start, 400.), place(Dir::Right, Anchor::Middle, 30.)] {
+            assert_eq!(p.origin(GRID, WINDOW), p.origin(WITH_SIDEBAR, WINDOW), "{p:?}");
+        }
+        // A chip near the left is held inside the grid while the sidebar is open, and comes back.
+        let left = place(Dir::Down, Anchor::Start, 60.);
+        assert_eq!(left.origin(WITH_SIDEBAR, WINDOW).0, 236. + MARGIN);
+        assert_eq!(left.origin(GRID, WINDOW).0, 60. - SIZE / 2.);
+    }
+
+    #[test]
+    fn a_drop_picks_the_nearest_edge_and_anchor() {
+        assert_eq!(Place::nearest(1000., 340., GRID, WINDOW), place(Dir::Right, Anchor::Middle, 2.));
+        assert_eq!(Place::nearest(900., 630., GRID, WINDOW), place(Dir::Down, Anchor::End, 116.));
+        assert_eq!(Place::nearest(150., 50., GRID, WINDOW), place(Dir::Up, Anchor::Start, 150.));
+        // A drop in a corner holds the chip inside the margin, measured from that corner.
+        assert_eq!(Place::nearest(0., 0., GRID, WINDOW), place(Dir::Up, Anchor::Start, 8. + MARGIN + SIZE / 2.));
+        // The chip's centre lands where the pointer let go.
+        let p = Place::nearest(600., 45., GRID, WINDOW);
+        assert_eq!(p.origin(GRID, WINDOW).0 + SIZE / 2., 600.);
     }
 
     #[test]

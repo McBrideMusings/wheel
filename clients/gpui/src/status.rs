@@ -28,7 +28,7 @@ pub fn dot_with(status: &PaneStatus, shown: &HashSet<&'static str>, id: impl Int
             None => slot.child(arc(id)),
         }.into_any_element()),
         PaneStatus::NeedsYou { .. } => div().w(px(9.)).h(px(9.)).rounded_full().bg(rgb(ORANGE)),
-        PaneStatus::Stopped => div().w(px(9.)).h(px(9.)).rounded_full().border(px(1.8)).border_color(rgb(RED)),
+        PaneStatus::Stopped { .. } => div().w(px(9.)).h(px(9.)).rounded_full().border(px(1.8)).border_color(rgb(RED)),
         PaneStatus::Done => div().w(px(9.)).h(px(9.)).rounded_full().bg(rgb(BLUE)),
         PaneStatus::Idle => div().w(px(9.)).h(px(9.)).rounded_full().bg(rgb(GREEN)),
     };

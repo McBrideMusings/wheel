@@ -254,10 +254,10 @@ pub fn workers(events: &[Event]) -> Vec<Worker> {
         if matches!(e.event.as_str(), "finished" | "landed" | "parked" | "failed" | "reopened") {
             w.in_flight = false;
         }
-        if matches!(e.event.as_str(), "finished" | "landed" | "parked" | "failed" | "reopened" | "ready" | "rejected" | "signed" | "declined") {
-            if e.event != "finished" || w.outcome.is_none() {
-                w.outcome = Some((e.event.clone(), e.at, e.detail.clone()));
-            }
+        if matches!(e.event.as_str(), "finished" | "landed" | "parked" | "failed" | "reopened" | "ready" | "rejected" | "signed" | "declined")
+            && (e.event != "finished" || w.outcome.is_none())
+        {
+            w.outcome = Some((e.event.clone(), e.at, e.detail.clone()));
         }
     }
     out

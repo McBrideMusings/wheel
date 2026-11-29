@@ -459,9 +459,10 @@ struct ProtocolTests {
 
     @Test func decodesAToastAndItsClearing() throws {
         guard case let .toast(id, level, text, pane) = try ServerMsg.decode(#"{"ev":"toast","id":"n1","level":"error","text":"it broke","pane":"p4"}"#) else { Issue.record("wrong case"); return }
-        #expect(id == "n1" && level == "error" && text == "it broke" && pane == "p4")
-        guard case let .toast(_, _, _, bare) = try ServerMsg.decode(#"{"ev":"toast","id":"n2","level":"notice","text":"hi"}"#) else { Issue.record("wrong case"); return }
-        #expect(bare == nil)
+        #expect(id == "n1" && level == .error && text == "it broke" && pane == "p4")
+        guard case let .toast(_, news, _, bare) = try ServerMsg.decode(#"{"ev":"toast","id":"n2","level":"notice","text":"hi"}"#) else { Issue.record("wrong case"); return }
+        #expect(news == .notice && bare == nil)
+        #expect(throws: DecodingError.self) { try ServerMsg.decode(#"{"ev":"toast","id":"n3","level":"loud","text":"hi"}"#) }
         guard case let .toastClear(gone) = try ServerMsg.decode(#"{"ev":"toast_clear","id":"n1"}"#) else { Issue.record("wrong case"); return }
         #expect(gone == "n1")
     }

@@ -375,7 +375,7 @@ public final class ChatLinkResolver {
         case let .loadImage(url):
             ChatImageRegistry.shared.loadRemote(url, agent: agent, row: row)
         case let .web(url):
-            perform(look.links.web == .system ? .openInSystemBrowser(url) : .openPage(url), agent)
+            perform(look.links.open == .os ? .openInSystemBrowser(url) : .openPage(url), agent)
         }
     }
 }
