@@ -396,12 +396,15 @@ pub async fn answer_debug(window: view::ClientWindow, request: &debug::Request, 
         view::DebugAnswer::Keys(keys) => {
             let any: gpui::AnyWindowHandle = window.into();
             let taken = any.update(cx, |_, window, cx| keys.into_iter().map(|k| window.dispatch_keystroke(k, cx)).fold(false, |a, b| a | b))?;
-            let state = window.update(cx, |client, _, cx| {
+            // A key that closed its window (⇧⌘W) was taken: the window has no state left to report.
+            let Ok(state) = window.update(cx, |client, _, cx| {
                 // A dispatched keystroke has no key-up: the next one is a new press, never a repeat.
                 client.key_down = None;
                 cx.notify();
                 client.state_json()
-            })?;
+            }) else {
+                return Ok(("200 OK".to_owned(), serde_json::json!({"taken": taken, "closed": true})));
+            };
             let mut body = state;
             body["taken"] = serde_json::Value::Bool(taken);
             Ok(("200 OK".to_owned(), body))
@@ -522,10 +525,16 @@ fn debug_server_window(cx: &mut App, window: view::ClientWindow, request: &debug
     }
 }
 
-/// Answer the debug server's requests against `window` until the window closes or the server stops.
-pub fn serve_debug(cx: &mut App, window: view::ClientWindow, mut server: debug::Server) {
+/// Answer the debug server's requests until the server stops. A request that names no window goes
+/// to `home` while it is open, else to the main window that was key last; a request whose window
+/// is gone gets an error and the server keeps answering.
+pub fn serve_debug(cx: &mut App, home: view::ClientWindow, mut server: debug::Server) {
     cx.spawn(async move |cx| {
         while let Some(request) = server.requests.next().await {
+            let Some(window) = cx.update(|cx| if home.read(cx).is_ok() { Some(home) } else { view::focused_client(cx) }) else {
+                request.respond(("404 Not Found".to_owned(), debug::error("no window is open")));
+                continue;
+            };
             // Measure mode (wheel-ynjo.19): a resize sweep that times every frame's draw.
             if request.method == "POST" && request.path == "/measure/sweep" {
                 let report = measure_sweep(window, &request, cx).await;
@@ -543,7 +552,7 @@ pub fn serve_debug(cx: &mut App, window: view::ClientWindow, mut server: debug::
             match answer_debug(window, &request, cx).await {
                 Ok(answer) => request.respond(answer),
                 Err(_) if request.expired() => {}
-                Err(_) => return,
+                Err(e) => request.respond(("404 Not Found".to_owned(), debug::error(&format!("{e:#}")))),
             }
         }
     })
