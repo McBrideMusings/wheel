@@ -926,6 +926,7 @@
                         {
                           "key" : "branch",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : "fix\/text-fields-input",
                           "text" : "fix\/text-fields-input"
                         },
@@ -938,6 +939,7 @@
                         {
                           "key" : "vs",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 3,
                           "text" : "+3 -252",
                           "tone" : "muted"
@@ -945,6 +947,7 @@
                         {
                           "key" : "pr",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 0,
                           "text" : ""
                         },
@@ -956,6 +959,7 @@
                         {
                           "key" : "upstream",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : "aaaaaa\/aaa\/aaaa-aaaaaa-aaaaa: up to date",
                           "text" : "aaaaaa\/aaa\/aaaa-aaaaaa-aaaaa: up to date",
                           "tone" : "muted"
@@ -967,10 +971,11 @@
                           "tone" : "ok"
                         },
                         {
-                          "chip" : true,
                           "key" : "delete",
+                          "size" : 12,
                           "text" : "safe",
-                          "tone" : "ok"
+                          "tone" : "ok",
+                          "weight" : "semibold"
                         },
                         {
                           "key" : "updated",
@@ -997,6 +1002,7 @@
                         {
                           "key" : "branch",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : "aaa\/aaaaaa-aaaa-aaaaaaaaaaaa",
                           "text" : "aaa\/aaaaaa-aaaa-aaaaaaaaaaaa"
                         },
@@ -1009,6 +1015,7 @@
                         {
                           "key" : "vs",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 2,
                           "text" : "+2 -603",
                           "tone" : "muted"
@@ -1016,6 +1023,7 @@
                         {
                           "key" : "pr",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 0,
                           "text" : ""
                         },
@@ -1027,6 +1035,7 @@
                         {
                           "key" : "upstream",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : "aaaaaa\/aaa\/aaaaaa-aaaa-aaaaaaaaaaaa: up to date",
                           "text" : "aaaaaa\/aaa\/aaaaaa-aaaa-aaaaaaaaaaaa: up to date",
                           "tone" : "muted"
@@ -1038,10 +1047,11 @@
                           "tone" : "ok"
                         },
                         {
-                          "chip" : true,
                           "key" : "delete",
+                          "size" : 12,
                           "text" : "safe",
-                          "tone" : "ok"
+                          "tone" : "ok",
+                          "weight" : "semibold"
                         },
                         {
                           "key" : "updated",
@@ -1068,6 +1078,7 @@
                         {
                           "key" : "branch",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : "aaaa\/aaaaa-aa4a.20.1-aaaaaaa-aaaaa",
                           "text" : "aaaa\/aaaaa-aa4a.20.1-aaaaaaa-aaaaa"
                         },
@@ -1080,6 +1091,7 @@
                         {
                           "key" : "vs",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 2,
                           "text" : "+2 -201",
                           "tone" : "muted"
@@ -1087,6 +1099,7 @@
                         {
                           "key" : "pr",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 0,
                           "text" : ""
                         },
@@ -1098,6 +1111,7 @@
                         {
                           "key" : "upstream",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : "aaaaaa\/aaaa\/aaaaa-aa4a.20.1-aaaaaaa-aaaaa: up to date",
                           "text" : "aaaaaa\/aaaa\/aaaaa-aa4a.20.1-aaaaaaa-aaaaa: up to date",
                           "tone" : "muted"
@@ -1109,10 +1123,11 @@
                           "tone" : "ok"
                         },
                         {
-                          "chip" : true,
                           "key" : "delete",
+                          "size" : 12,
                           "text" : "safe",
-                          "tone" : "ok"
+                          "tone" : "ok",
+                          "weight" : "semibold"
                         },
                         {
                           "key" : "updated",
@@ -1139,6 +1154,7 @@
                         {
                           "key" : "branch",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : "chore\/remove-read-aloud",
                           "text" : "chore\/remove-read-aloud"
                         },
@@ -1151,6 +1167,7 @@
                         {
                           "key" : "vs",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 1,
                           "text" : "+1 -28",
                           "tone" : "muted"
@@ -1158,6 +1175,7 @@
                         {
                           "key" : "pr",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 0,
                           "text" : ""
                         },
@@ -1169,6 +1187,7 @@
                         {
                           "key" : "upstream",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : "aaaaaa\/aaaaa\/aaaaaa-aaaa-aaaaa: up to date",
                           "text" : "aaaaaa\/aaaaa\/aaaaaa-aaaa-aaaaa: up to date",
                           "tone" : "muted"
@@ -1180,10 +1199,11 @@
                           "tone" : "ok"
                         },
                         {
-                          "chip" : true,
                           "key" : "delete",
+                          "size" : 12,
                           "text" : "safe",
-                          "tone" : "ok"
+                          "tone" : "ok",
+                          "weight" : "semibold"
                         },
                         {
                           "key" : "updated",
@@ -1210,6 +1230,7 @@
                         {
                           "key" : "branch",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : "design-refs",
                           "text" : "design-refs"
                         },
@@ -1222,6 +1243,7 @@
                         {
                           "key" : "vs",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 19,
                           "text" : "+19 -2067",
                           "tone" : "muted"
@@ -1229,6 +1251,7 @@
                         {
                           "key" : "pr",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 0,
                           "text" : ""
                         },
@@ -1240,6 +1263,7 @@
                         {
                           "key" : "upstream",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : "up to date",
                           "text" : "up to date",
                           "tone" : "muted"
@@ -1251,10 +1275,11 @@
                           "tone" : "ok"
                         },
                         {
-                          "chip" : true,
                           "key" : "delete",
+                          "size" : 12,
                           "text" : "safe",
-                          "tone" : "ok"
+                          "tone" : "ok",
+                          "weight" : "semibold"
                         },
                         {
                           "key" : "updated",
@@ -1281,6 +1306,7 @@
                         {
                           "key" : "branch",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : "aaa\/aaaaaaaa-aaaaa-aaaaaa",
                           "text" : "aaa\/aaaaaaaa-aaaaa-aaaaaa"
                         },
@@ -1293,6 +1319,7 @@
                         {
                           "key" : "vs",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 3,
                           "text" : "+3 -160",
                           "tone" : "muted"
@@ -1300,6 +1327,7 @@
                         {
                           "key" : "pr",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 0,
                           "text" : ""
                         },
@@ -1311,6 +1339,7 @@
                         {
                           "key" : "upstream",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : "aaaaaa\/aaa\/aaaaaaaa-aaaaa-aaaaaa: up to date",
                           "text" : "aaaaaa\/aaa\/aaaaaaaa-aaaaa-aaaaaa: up to date",
                           "tone" : "muted"
@@ -1322,10 +1351,11 @@
                           "tone" : "ok"
                         },
                         {
-                          "chip" : true,
                           "key" : "delete",
+                          "size" : 12,
                           "text" : "safe",
-                          "tone" : "ok"
+                          "tone" : "ok",
+                          "weight" : "semibold"
                         },
                         {
                           "key" : "updated",
@@ -1352,6 +1382,7 @@
                         {
                           "key" : "branch",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : "aaaa\/aaaaa-a1aa.2-aaaaaaaa-aaa-aaaaa",
                           "text" : "aaaa\/aaaaa-a1aa.2-aaaaaaaa-aaa-aaaaa"
                         },
@@ -1364,6 +1395,7 @@
                         {
                           "key" : "vs",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 3,
                           "text" : "+3 -160",
                           "tone" : "muted"
@@ -1371,6 +1403,7 @@
                         {
                           "key" : "pr",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 0,
                           "text" : ""
                         },
@@ -1382,6 +1415,7 @@
                         {
                           "key" : "upstream",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : "aaaaaa\/aaaa\/aaaaa-a1aa.2-aaaaaaaa-aaa-aaaaa: up to date",
                           "text" : "aaaaaa\/aaaa\/aaaaa-a1aa.2-aaaaaaaa-aaa-aaaaa: up to date",
                           "tone" : "muted"
@@ -1393,10 +1427,11 @@
                           "tone" : "ok"
                         },
                         {
-                          "chip" : true,
                           "key" : "delete",
+                          "size" : 12,
                           "text" : "safe",
-                          "tone" : "ok"
+                          "tone" : "ok",
+                          "weight" : "semibold"
                         },
                         {
                           "key" : "updated",
@@ -1423,6 +1458,7 @@
                         {
                           "key" : "branch",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : "aaaaa\/aaaaa-a8aa.2-aaaa-aaaa",
                           "text" : "aaaaa\/aaaaa-a8aa.2-aaaa-aaaa"
                         },
@@ -1435,6 +1471,7 @@
                         {
                           "key" : "vs",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 1,
                           "text" : "+1 -158",
                           "tone" : "muted"
@@ -1442,6 +1479,7 @@
                         {
                           "key" : "pr",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 0,
                           "text" : ""
                         },
@@ -1453,6 +1491,7 @@
                         {
                           "key" : "upstream",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : "aaaaaa\/aaaaa\/aaaaa-a8aa.2-aaaa-aaaa: up to date",
                           "text" : "aaaaaa\/aaaaa\/aaaaa-a8aa.2-aaaa-aaaa: up to date",
                           "tone" : "muted"
@@ -1464,10 +1503,11 @@
                           "tone" : "ok"
                         },
                         {
-                          "chip" : true,
                           "key" : "delete",
+                          "size" : 12,
                           "text" : "safe",
-                          "tone" : "ok"
+                          "tone" : "ok",
+                          "weight" : "semibold"
                         },
                         {
                           "key" : "updated",
@@ -1494,6 +1534,7 @@
                         {
                           "key" : "branch",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : "aaaaaaaaaa-aaaaaaaa-aaaaaaaa",
                           "text" : "aaaaaaaaaa-aaaaaaaa-aaaaaaaa"
                         },
@@ -1506,6 +1547,7 @@
                         {
                           "key" : "vs",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 2,
                           "text" : "+2 -170",
                           "tone" : "muted"
@@ -1513,6 +1555,7 @@
                         {
                           "key" : "pr",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 0,
                           "text" : ""
                         },
@@ -1524,6 +1567,7 @@
                         {
                           "key" : "upstream",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : "aaaaaa\/aaaaaaaaaa-aaaaaaaa-aaaaaaaa: up to date",
                           "text" : "aaaaaa\/aaaaaaaaaa-aaaaaaaa-aaaaaaaa: up to date",
                           "tone" : "muted"
@@ -1535,10 +1579,11 @@
                           "tone" : "ok"
                         },
                         {
-                          "chip" : true,
                           "key" : "delete",
+                          "size" : 12,
                           "text" : "safe",
-                          "tone" : "ok"
+                          "tone" : "ok",
+                          "weight" : "semibold"
                         },
                         {
                           "key" : "updated",
@@ -1565,6 +1610,7 @@
                         {
                           "key" : "branch",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : "aaaa\/aaaaa-a1aa.2-aaaaaaaa-aaaaaaaaa",
                           "text" : "aaaa\/aaaaa-a1aa.2-aaaaaaaa-aaaaaaaaa"
                         },
@@ -1577,6 +1623,7 @@
                         {
                           "key" : "vs",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 2,
                           "text" : "+2 -193",
                           "tone" : "muted"
@@ -1584,6 +1631,7 @@
                         {
                           "key" : "pr",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 0,
                           "text" : ""
                         },
@@ -1595,6 +1643,7 @@
                         {
                           "key" : "upstream",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : "aaaaaa\/aaaa\/aaaaa-a1aa.2-aaaaaaaa-aaaaaaaaa: up to date",
                           "text" : "aaaaaa\/aaaa\/aaaaa-a1aa.2-aaaaaaaa-aaaaaaaaa: up to date",
                           "tone" : "muted"
@@ -1606,10 +1655,11 @@
                           "tone" : "ok"
                         },
                         {
-                          "chip" : true,
                           "key" : "delete",
+                          "size" : 12,
                           "text" : "safe",
-                          "tone" : "ok"
+                          "tone" : "ok",
+                          "weight" : "semibold"
                         },
                         {
                           "key" : "updated",
@@ -1636,6 +1686,7 @@
                         {
                           "key" : "branch",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : "feat\/phone-ota",
                           "text" : "feat\/phone-ota"
                         },
@@ -1648,6 +1699,7 @@
                         {
                           "key" : "vs",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 1,
                           "text" : "+1 -217",
                           "tone" : "muted"
@@ -1655,6 +1707,7 @@
                         {
                           "key" : "pr",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 0,
                           "text" : ""
                         },
@@ -1666,6 +1719,7 @@
                         {
                           "key" : "upstream",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : "up to date",
                           "text" : "up to date",
                           "tone" : "muted"
@@ -1677,10 +1731,11 @@
                           "tone" : "ok"
                         },
                         {
-                          "chip" : true,
                           "key" : "delete",
+                          "size" : 12,
                           "text" : "safe",
-                          "tone" : "ok"
+                          "tone" : "ok",
+                          "weight" : "semibold"
                         },
                         {
                           "key" : "updated",
@@ -1707,6 +1762,7 @@
                         {
                           "key" : "branch",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : "aaaa\/aaaaa-4a1a.1-aaaa-aaaaaaa",
                           "text" : "aaaa\/aaaaa-4a1a.1-aaaa-aaaaaaa"
                         },
@@ -1719,6 +1775,7 @@
                         {
                           "key" : "vs",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 1,
                           "text" : "+1 -0",
                           "tone" : "muted"
@@ -1726,6 +1783,7 @@
                         {
                           "key" : "pr",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 0,
                           "text" : ""
                         },
@@ -1737,6 +1795,7 @@
                         {
                           "key" : "upstream",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : "origin\/main: aaaaa 1",
                           "text" : "origin\/main: aaaaa 1",
                           "tone" : "muted"

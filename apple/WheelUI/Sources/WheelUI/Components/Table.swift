@@ -221,22 +221,36 @@ private struct PaneTableCell: View {
         let cell = index.map { cells[$0] } ?? [:]
         return HStack(spacing: 0) {
             if column["tree"]?.boolValue == true {
-                Color.clear.frame(width: CGFloat(r["depth"]?.numberValue ?? 0) * 18, height: 1)
+                // The Table's `indent` is the points each level of `depth` moves the row in.
+                Color.clear.frame(width: CGFloat(r["depth"]?.numberValue ?? 0) * CGFloat(table.props["indent"]?.numberValue ?? 0), height: 1)
                 if r["kids"]?.boolValue == true {
                     Button(r["collapsed"]?.boolValue == true ? "▸" : "▾") {
                         tree.raise(table, foldAction, ["path": .string(r["path"]?.stringValue ?? "")])
                     }
-                    .buttonStyle(.borderless).frame(width: 16)
-                } else { Color.clear.frame(width: 16, height: 1) }
+                    .buttonStyle(.borderless)
+                } else { Button("▾") {}.buttonStyle(.borderless).hidden() }
             }
             if let view = index.flatMap({ row.embedded["cells.\($0).view"] }) {
                 PaneNodeView(node: view, tree: tree)
             } else {
                 Text(cell["text"]?.text ?? "")
-                    // Point sizes, not text styles: a text style is 17 pt on a phone and 13 pt on a Mac.
-                    .font(cell["mono"]?.boolValue == true ? .system(size: 11, design: .monospaced) : cell["chip"]?.boolValue == true ? .system(size: 12, weight: .semibold) : .system(size: 13))
+                    .modifier(CellFont(cell: cell))
                     .foregroundStyle(Self.color(cell, dim: r["dim"]?.boolValue == true))
                     .lineLimit(1).truncationMode(.tail)
+            }
+        }
+    }
+
+    /// A cell's `size`, `weight` and `mono` as SwiftUI's `font(.system(size:weight:design:))`; what it leaves out comes from the Table's font.
+    private struct CellFont: ViewModifier {
+        let cell: [String: JSONValue]
+        func body(content: Content) -> some View {
+            let mono = cell["mono"]?.boolValue == true
+            let weight = cell["weight"]?.stringValue.map { WheelUI.fontWeight($0) }
+            if let size = cell["size"]?.numberValue {
+                content.font(.system(size: CGFloat(size), weight: weight ?? .regular, design: mono ? .monospaced : .default))
+            } else {
+                content.fontWeight(weight).fontDesign(mono ? .monospaced : nil)
             }
         }
     }

@@ -58,7 +58,7 @@ func paneColor(_ name: String?) -> Color? {
     }
 }
 
-private func fontWeight(_ name: String?) -> Font.Weight {
+func fontWeight(_ name: String?) -> Font.Weight {
     switch name {
     case "ultraLight": return .ultraLight
     case "thin": return .thin

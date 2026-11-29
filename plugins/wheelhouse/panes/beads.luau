@@ -464,6 +464,7 @@ local function table_node(ix, st, rows, total, cut)
     local t = {
         component = "Table",
         columns = columns,
+        indent = 18,
         sections = { { title = "", count = #rows, rows = out } },
         rowAction = { type = "select_bead" },
         foldAction = { type = "toggle_path" },
@@ -571,7 +572,7 @@ local function detail(ix, st, id)
     table.insert(c, section("Depends on", ix.blockers))
     table.insert(c, section("Unlocks", ix.unlocked))
     if ix.kids[b.id] then table.insert(c, section("Children", ix.children)) end
-    local body = kit.box("v", c, { spacing = 12, align = "start" })
+    local body = kit.box("v", c, { spacing = 12, align = "start", padding = 18 })
     -- The button sits in the card's footer beside Close, with the last run's result before it.
     local footer = {}
     local act = act_of(ix, b)
@@ -655,9 +656,9 @@ local function more_sheet(more)
         table.insert(rows, {
             id = r.id, path = r.id, depth = 0, menu = {},
             cells = {
-                { key = "id", text = r.id, mono = true, tone = "muted" },
-                { key = "title", text = r.title },
-                { key = "status", text = r.word, chip = true, tone = r.tone },
+                kit.cell(r.id, { key = "id", mono = true, tone = "muted" }),
+                kit.cell(r.title, { key = "title" }),
+                kit.cell(r.word, { key = "status", chip = true, tone = r.tone }),
             },
         })
     end
@@ -673,7 +674,7 @@ local function more_sheet(more)
     })
     return ui.Modal{
         presented = true, dismissAction = { type = "graph_escape" },
-        ui.Column{ spacing = 8, kit.label(more.title or "", { size = 13, weight = "semibold" }), t },
+        ui.Column{ spacing = 8, modifiers = { { padding = 18 } }, kit.label(more.title or "", { size = 13, weight = "semibold" }), t },
     }
 end
 

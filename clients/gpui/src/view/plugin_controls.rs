@@ -409,11 +409,12 @@ impl Draw<'_> {
         let found = cell_of(row, key);
         let mut out = div().flex().flex_row().items_center().min_w_0();
         if c.get("tree").and_then(Json::as_bool) == Some(true) {
-            out = out.child(div().w(px(row.number("depth").unwrap_or(0.) as f32 * 18.)).flex_none());
+            // The Table's `indent` is the points each level of `depth` moves the row in.
+            out = out.child(div().w(px((row.number("depth").unwrap_or(0.) * table.number("indent").unwrap_or(0.)) as f32)).flex_none());
             if row.bool("kids") == Some(true) {
                 let (pane, id, path) = (self.pane.to_owned(), table.id.clone(), row.string("path").unwrap_or("").to_owned());
                 let fold = table.action("foldAction");
-                out = out.child(div().id(el_id(self.pane, &row.id, "fold")).w(px(16.)).flex_none().cursor_pointer().child(if row.bool("collapsed") == Some(true) { "▸" } else { "▾" })
+                out = out.child(div().id(el_id(self.pane, &row.id, "fold")).flex_none().cursor_pointer().child(if row.bool("collapsed") == Some(true) { "▸" } else { "▾" })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !fold.is_empty() {
                             this.plugin_raise(&pane, &id, fold, &json!({"path": path}), cx);
@@ -422,7 +423,7 @@ impl Draw<'_> {
                         cx.notify();
                     })));
             } else {
-                out = out.child(div().w(px(16.)).flex_none());
+                out = out.child(div().flex_none().invisible().child("▾"));
             }
         }
         if let Some(view) = found.and_then(|(i, _)| self.embedded(row, &format!("cells.{i}.view"))) {
@@ -431,13 +432,16 @@ impl Draw<'_> {
         let cell = found.map(|(_, c)| c.clone()).unwrap_or_default();
         let text = cell.get("text").map(json_text).unwrap_or_default();
         let mut t = div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(rgba(tone(&cell, row.bool("dim") == Some(true)))).child(text);
-        t = if cell.get("mono").and_then(Json::as_bool) == Some(true) {
-            t.text_size(px(11.)).font_family("Menlo")
-        } else if cell.get("chip").and_then(Json::as_bool) == Some(true) {
-            t.text_size(px(12.)).font_weight(FontWeight::SEMIBOLD)
-        } else {
-            t.text_size(px(13.))
-        };
+        // A cell's `size`, `weight` and `mono` set its font; what it leaves out comes from the Table's.
+        if let Some(size) = cell.get("size").and_then(Json::as_f64) {
+            t = t.text_size(px(size as f32));
+        }
+        if let Some(w) = cell.get("weight").and_then(Json::as_str) {
+            t = t.font_weight(super::plugin_draw::weight(Some(w)));
+        }
+        if cell.get("mono").and_then(Json::as_bool) == Some(true) {
+            t = t.font_family("Menlo");
+        }
         out.child(t).into_any_element()
     }
 
@@ -850,7 +854,7 @@ impl Draw<'_> {
 
     fn presented(&self, n: &ViewNode, env: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
         let dismiss = !n.action("dismissAction").is_empty();
-        let mut content = div().id(el_id(self.pane, &n.id, "content")).flex().flex_col().items_start().gap(px(8.)).p(px(18.)).when(dismiss, |d| d.pr(px(40.))).overflow_y_scroll();
+        let mut content = div().id(el_id(self.pane, &n.id, "content")).flex().flex_col().items_start().gap(px(8.)).when(dismiss, |d| d.pr(px(22.))).overflow_y_scroll();
         for k in self.kids(n.parts()) {
             content = content.child(self.node(k, env, cx));
         }
@@ -888,7 +892,7 @@ impl Draw<'_> {
             }));
         let bar = div().flex().flex_row().items_center().h(px(38.)).px(px(10.)).border_b_1().border_color(rgba(pane_color("separator").unwrap()))
             .child(div().flex_1()).child(div().font_weight(FontWeight::SEMIBOLD).child(n.string("title").unwrap_or("").to_owned())).child(div().flex_1().flex().justify_end().child(done));
-        let card = div().id(el_id(self.pane, &n.id, "sheet")).occlude().flex().flex_col().min_w(px(380.)).min_h(px(420.)).max_h_full().rounded(px(10.)).bg(rgb(0x2a2a2a)).border_1().border_color(rgba(0xffffff1a)).shadow_xl()
+        let card = div().id(el_id(self.pane, &n.id, "sheet")).occlude().flex().flex_col().max_h_full().rounded(px(10.)).bg(rgb(0x2a2a2a)).border_1().border_color(rgba(0xffffff1a)).shadow_xl()
             .child(bar).child(div().flex().flex_col().items_start().flex_1().children(content)).child(recorded(self.pane, &format!("{}#sheet", n.id), self.controls));
         div().absolute().inset_0().child(self.scrim(n, 0x00000033, false, cx)).child(div().absolute().inset_0().flex().flex_col().items_center().pt(px(8.)).child(card)).into_any_element()
     }

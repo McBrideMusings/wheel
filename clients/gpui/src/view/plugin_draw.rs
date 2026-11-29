@@ -35,7 +35,7 @@ pub fn pane_color(name: &str) -> Option<u32> {
 }
 
 /// A weight name (`fontWeight` in Modifiers.swift); anything else is regular.
-fn weight(name: Option<&str>) -> FontWeight {
+pub(super) fn weight(name: Option<&str>) -> FontWeight {
     FontWeight(match name {
         Some("ultraLight") => 100.,
         Some("thin") => 200.,
@@ -318,7 +318,6 @@ impl Draw<'_> {
                     None => div().into_any_element(),
                 };
                 let boxed = div().px(px(10.)).py(px(8.)).rounded(px(8.)).bg(rgba(0x8e8e9329)).border_1().border_color(rgba(0x8e8e9373)).child(field);
-                let boxed = if n.string("variant") == Some("longText") { boxed.min_h(px(60.)) } else { boxed };
                 greedy(boxed, outer).into_any_element()
             }
             "List" => self.list(n, inner, outer, cx),
@@ -328,20 +327,10 @@ impl Draw<'_> {
                 title::symbol(self.symbols, name, inner.size, inner.color >> 8).unwrap_or_else(|| div().into_any_element())
             }
             "Image" => {
+                // Its size and shape are the page's `frame` and `clipShape`.
                 let Some(url) = n.string("url") else { return div().into_any_element() };
-                let max = match n.string("variant") {
-                    Some("icon") => Some(24.),
-                    Some("avatar") => Some(40.),
-                    Some("smallFeature") => Some(50.),
-                    Some("mediumFeature") => Some(150.),
-                    Some("largeFeature") => Some(400.),
-                    _ => None,
-                };
                 let fit = if n.string("fit") == Some("cover") { gpui::ObjectFit::Cover } else { gpui::ObjectFit::Contain };
-                let image = gpui::img(url.to_owned()).object_fit(fit).w_full();
-                let image = if n.string("variant") == Some("avatar") { image.rounded(px(20.)) } else { image };
-                let frame = div().child(image);
-                match max { Some(m) => greedy(frame.max_w(px(m)), outer), None => greedy(frame, outer) }.into_any_element()
+                greedy(div().child(gpui::img(url.to_owned()).object_fit(fit).w_full()), outer).into_any_element()
             }
             "Link" => {
                 let Some(dest) = n.string("destination").filter(|d| has_scheme(d)) else { return div().into_any_element() };

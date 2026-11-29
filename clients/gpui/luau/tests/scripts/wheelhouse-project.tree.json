@@ -631,6 +631,7 @@
                             {
                               "key" : "id",
                               "mono" : true,
+                              "size" : 11,
                               "text" : "wheel-0but"
                             },
                             {
@@ -640,6 +641,7 @@
                             {
                               "key" : "progress",
                               "mono" : true,
+                              "size" : 11,
                               "tabular" : true,
                               "text" : "5\/17"
                             },
@@ -664,6 +666,7 @@
                             {
                               "key" : "id",
                               "mono" : true,
+                              "size" : 11,
                               "text" : "wheel-0dxm"
                             },
                             {
@@ -673,6 +676,7 @@
                             {
                               "key" : "progress",
                               "mono" : true,
+                              "size" : 11,
                               "tabular" : true,
                               "text" : "1\/2"
                             },
@@ -697,6 +701,7 @@
                             {
                               "key" : "id",
                               "mono" : true,
+                              "size" : 11,
                               "text" : "wheel-0ee"
                             },
                             {
@@ -706,6 +711,7 @@
                             {
                               "key" : "progress",
                               "mono" : true,
+                              "size" : 11,
                               "tabular" : true,
                               "text" : "1\/13"
                             },
@@ -730,6 +736,7 @@
                             {
                               "key" : "id",
                               "mono" : true,
+                              "size" : 11,
                               "text" : "wheel-16sk"
                             },
                             {
@@ -739,6 +746,7 @@
                             {
                               "key" : "progress",
                               "mono" : true,
+                              "size" : 11,
                               "tabular" : true,
                               "text" : "1\/4"
                             },
@@ -763,6 +771,7 @@
                             {
                               "key" : "id",
                               "mono" : true,
+                              "size" : 11,
                               "text" : "wheel-2aln"
                             },
                             {
@@ -772,6 +781,7 @@
                             {
                               "key" : "progress",
                               "mono" : true,
+                              "size" : 11,
                               "tabular" : true,
                               "text" : "18\/21"
                             },
@@ -796,6 +806,7 @@
                             {
                               "key" : "id",
                               "mono" : true,
+                              "size" : 11,
                               "text" : "wheel-32cu"
                             },
                             {
@@ -805,6 +816,7 @@
                             {
                               "key" : "progress",
                               "mono" : true,
+                              "size" : 11,
                               "tabular" : true,
                               "text" : "2\/7"
                             },
@@ -829,6 +841,7 @@
                             {
                               "key" : "id",
                               "mono" : true,
+                              "size" : 11,
                               "text" : "wheel-3mvm"
                             },
                             {
@@ -838,6 +851,7 @@
                             {
                               "key" : "progress",
                               "mono" : true,
+                              "size" : 11,
                               "tabular" : true,
                               "text" : "1\/1"
                             },
@@ -862,6 +876,7 @@
                             {
                               "key" : "id",
                               "mono" : true,
+                              "size" : 11,
                               "text" : "wheel-4d1o"
                             },
                             {
@@ -871,6 +886,7 @@
                             {
                               "key" : "progress",
                               "mono" : true,
+                              "size" : 11,
                               "tabular" : true,
                               "text" : "0\/7"
                             },
@@ -895,6 +911,7 @@
                             {
                               "key" : "id",
                               "mono" : true,
+                              "size" : 11,
                               "text" : "wheel-4ltr"
                             },
                             {
@@ -904,6 +921,7 @@
                             {
                               "key" : "progress",
                               "mono" : true,
+                              "size" : 11,
                               "tabular" : true,
                               "text" : "2\/2"
                             },
@@ -928,6 +946,7 @@
                             {
                               "key" : "id",
                               "mono" : true,
+                              "size" : 11,
                               "text" : "wheel-4xon"
                             },
                             {
@@ -937,6 +956,7 @@
                             {
                               "key" : "progress",
                               "mono" : true,
+                              "size" : 11,
                               "tabular" : true,
                               "text" : "2\/5"
                             },
@@ -961,6 +981,7 @@
                             {
                               "key" : "id",
                               "mono" : true,
+                              "size" : 11,
                               "text" : "wheel-7bjs"
                             },
                             {
@@ -970,6 +991,7 @@
                             {
                               "key" : "progress",
                               "mono" : true,
+                              "size" : 11,
                               "tabular" : true,
                               "text" : "2\/10"
                             },
@@ -994,6 +1016,7 @@
                             {
                               "key" : "id",
                               "mono" : true,
+                              "size" : 11,
                               "text" : "wheel-9jv0"
                             },
                             {
@@ -1003,6 +1026,7 @@
                             {
                               "key" : "progress",
                               "mono" : true,
+                              "size" : 11,
                               "tabular" : true,
                               "text" : "2\/5"
                             },

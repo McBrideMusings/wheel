@@ -151,7 +151,7 @@ local function modal(st, issue)
         end
         table.insert(c, kit.box("v", shown, { padding = { 10, 12 }, fill = "soft", radius = 8, align = "start", spacing = 6 }))
     end
-    local body = kit.box("v", c, { spacing = 12, align = "start" })
+    local body = kit.box("v", c, { spacing = 12, align = "start", padding = 18 })
     local footer = {
         kit.label(if st.said then st.said else "", { tone = if st.said_bad then "bad" else "ok", weight = "semibold" }),
     }

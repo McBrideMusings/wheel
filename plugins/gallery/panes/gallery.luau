@@ -160,7 +160,7 @@ local function content_class()
             { "material names", icons({ "check", "close", "add", "delete", "edit", "home" }) },
         } },
         { "Image, Video, AudioPlayer", "Image, VideoPlayer", {
-            { "each needs a URL; not shown", secondary("Image variants: icon, avatar, smallFeature, mediumFeature, largeFeature, header") },
+            { "each needs a URL; not shown", secondary("Image takes url and fit (contain, cover); VideoPlayer takes url. Each is as large as the frame it is given: a frame modifier sizes it and clipShape rounds it, the client sets neither.") },
         } },
     })
 end
@@ -183,7 +183,7 @@ local function inputs_class()
     return klass("Selection and input", "Values the person sets.", {
         { "TextField", "TextField, SecureField, TextEditor", {
             { "shortText: a filled box with a border", put("TextField", nil, { label = "Name", value = "", variant = "shortText" }) },
-            { "longText", put("TextField", nil, { label = "Notes", value = "", variant = "longText" }) },
+            { "longText: a TextEditor, as tall as its text; frame minHeight 60 here", put("TextField", nil, { label = "Notes", value = "", variant = "longText", modifiers = { { frame = { minHeight = 60 } } } }) },
             { "number", put("TextField", nil, { label = "Count", value = "12", variant = "number" }) },
             { "obscured", put("TextField", nil, { label = "Token", value = "secret", variant = "obscured" }) },
         } },
@@ -321,13 +321,13 @@ local function nav_class()
             } }) },
         } },
         { "Modal", "sheet", {
-            { "button opens content in a sheet with a title bar and Done (`title`)",
+            { "button opens content in a sheet with a title bar and Done (`title`); the sheet is as large as its content, here padding 20 and frame minWidth 380, minHeight 420",
                 put("Modal", nil, {
                     title = "Details",
                     trigger = button(txt("Open")),
-                    content = col({ txt("Modal title", "h3"), txt("The modal's content.") }, { modifiers = { { padding = 20 } } }),
+                    content = col({ txt("Modal title", "h3"), txt("The modal's content.") }, { modifiers = { { padding = 20 }, { frame = { minWidth = 380, minHeight = 420, alignment = "topLeading" } } } }),
                 }) },
-            { "presented true: dims its own pane and draws a card as wide as the pane inside a 24 pt margin, with a Close icon in the top right corner (a click on the dimmed pane and Esc close it too; the footer holds only actions); dismissAction is raised on close; actions (component ids) draw in the footer left of Close; not shown",
+            { "presented true: dims its own pane and draws a card as wide as the pane inside a 24 pt margin, with a Close icon in the top right corner that the content keeps 22 pt clear of, and no padding of its own: the page pads the content (a click on the dimmed pane and Esc close it too; the footer holds only actions); dismissAction is raised on close; actions (component ids) draw in the footer left of Close; not shown",
                 secondary("Modal with presented=true, dismissAction and actions: [button ids], children are the card's content.") },
         } },
     })
@@ -538,7 +538,11 @@ end
 local function sample_row(id, number, title, tone, view)
     local title_cell = { key = "title", text = title, view = view }
     if tone then title_cell.tone = tone end
-    return { id = id, path = id, depth = 0, cells = { { key = "id", text = id .. "-" .. number, mono = true, sort = number }, title_cell } }
+    return { id = id, path = id, depth = 0, cells = { { key = "id", text = id .. "-" .. number, mono = true, size = 11, sort = number }, title_cell } }
+end
+
+local function tree_row(id, depth, kids, cells)
+    return { id = id, path = id, depth = depth, kids = kids, collapsed = false, cells = cells }
 end
 
 local function table_class()
@@ -577,6 +581,21 @@ local function table_class()
                         sample_row("c", 3, "Selected by the page"),
                     } } },
                     sort = { key = "id", asc = true }, empty = "None", modifiers = { { frame = { height = 160 } } },
+                }) },
+            { "a tree column (tree: true) draws each row's fold control (▾, ▸ when collapsed; a click raises foldAction with its {path}) and moves it in depth × indent points (indent 18 here); a cell's size, weight and mono set its font, and what it leaves out comes from the Table's font (13 pt here): mono size 11, size 12 weight semibold, plain",
+                put("Table", nil, {
+                    rowAction = act(), foldAction = act(), indent = 18,
+                    columns = {
+                        { key = "title", label = "Title", tree = true },
+                        { key = "id", label = "ID", width = 90 },
+                        { key = "state", label = "State", width = 80 },
+                    },
+                    sections = { { title = "", count = 3, rows = {
+                        tree_row("p", 0, true, { { key = "title", text = "Parent" }, { key = "id", text = "w-1", mono = true, size = 11 }, { key = "state", text = "open", size = 12, weight = "semibold", tone = "ok" } }),
+                        tree_row("c", 1, true, { { key = "title", text = "Child" }, { key = "id", text = "w-1.1", mono = true, size = 11 }, { key = "state", text = "blocked", size = 12, weight = "semibold", tone = "warn" } }),
+                        tree_row("g", 2, false, { { key = "title", text = "Grandchild, no fold" }, { key = "id", text = "w-1.1.1", mono = true, size = 11 }, { key = "state", text = "done" } }),
+                    } } },
+                    empty = "None", modifiers = { { frame = { height = 130 } } },
                 }) },
         } },
     })
