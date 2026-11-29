@@ -292,6 +292,17 @@ public struct PermissionQueue: Equatable {
         self.places = places
         self.count = count
     }
+
+    /// `agent`'s requests among every pending one, in wheeld's order; another agent's never count.
+    public init(agent: String, perms: [PermInfo]) {
+        let mine = perms.filter { $0.agent == agent }
+        self.init(
+            waiting: Set(mine.compactMap(\.toolCall)),
+            places: Dictionary(mine.enumerated().compactMap { index, perm in perm.toolCall.map { ($0, index + 1) } },
+                               uniquingKeysWith: { first, _ in first }),
+            count: mine.count
+        )
+    }
 }
 
 /// What `TranscriptView` reads off its scroll view to tell whether it was at the end before the
