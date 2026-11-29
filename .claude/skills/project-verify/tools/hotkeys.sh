@@ -170,10 +170,9 @@ wait_st '.keymap["split-right"] == "⌘D"' 10
 eq "⌘D is Split Right again" "$(st '.keymap["split-right"]')" "⌘D"
 check "the app's action log has the split" sh -c "echo '$(st -c .actions_log)' | grep -q split-right"
 
-# ⇧⌘W closes the window; its spaces run on in the background. The window that closes ends the debug
-# server's answers (the server dies with a window it was asked to close), so the result is read with
-# `wheel window ls`. The app's first window is switched, through the host pill's switcher, to an empty session and the second one,
-# which shows the spaces, is the one closed.
+# ⇧⌘W closes the window; its spaces run on in the background. The app's first window is switched,
+# through the host pill's switcher, to an empty session and the second one, which shows the spaces,
+# is the one closed. The debug server keeps answering after the window a request went to closes.
 W1="$(win_ids | head -1)"
 NS="$(w session new Other)"
 W2="$(w window new)"
@@ -181,8 +180,15 @@ wait_st ".window_info.windows.windows | map(.id) | index(\"$W2\") != null" 10
 app_post "/title?id=host&window=$W1" >/dev/null
 app_post "/titlemenu?action=select&item=session:$NS&window=$W1" >/dev/null
 wait_st ".window_info.windows.windows[] | select(.id == \"$W1\") | .session == \"$NS\"" 10
-app_post "/key?keys=shift%2Bcmd%2Bw&window=$W2" >/dev/null || true
+eq "⇧⌘W is taken" "$(app_post "/key?keys=shift%2Bcmd%2Bw&window=$W2" | jq -r .taken)" "true"
 wins() { w window ls --json | jq -r "$1"; }
 check "the window closes" poll 10 sh -c "[ \"\$('$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' window ls --json | jq '.windows | length')\" = 1 ]"
 eq "⇧⌘W closes the window and its spaces go to the background" "$(wins '.background | length')" "2"
+eq "the debug server still answers for the window left" "$(st '.window')" "$W1"
+# The launch window closing moves requests that name no window to the main window key last.
+W3="$(w window new)"
+wait_st ".window_info.windows.windows | map(.id) | index(\"$W3\") != null" 10
+app_post "/key?keys=shift%2Bcmd%2Bw&window=$W1" >/dev/null
+check "the launch window closes" poll 10 sh -c "[ \"\$('$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' window ls --json | jq '.windows | length')\" = 1 ]"
+eq "a request naming no window goes to the window left" "$(st '.window')" "$W3"
 finish
