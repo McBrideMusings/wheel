@@ -152,12 +152,9 @@ fn raise_open_file_limit() -> std::io::Result<(u64, u64)> {
         return Err(std::io::Error::last_os_error());
     }
     let from = lim.rlim_cur;
-    // macOS refuses a soft limit above kern.maxfilesperproc, so an unlimited hard limit is
-    // capped at OPEN_MAX (10240), as Go's runtime does.
-    let mut want = lim.rlim_max;
-    if cfg!(target_os = "macos") {
-        want = want.min(10240);
-    }
+    // Capped at macOS's OPEN_MAX (10240): macOS refuses an unlimited soft limit, Linux one past
+    // fs.nr_open, and every shell and agent wheeld starts inherits the value.
+    let want = lim.rlim_max.min(10240);
     if want <= from {
         return Ok((from, from));
     }
