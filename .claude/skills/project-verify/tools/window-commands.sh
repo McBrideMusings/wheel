@@ -17,7 +17,7 @@ eq "the space is renamed" "$(w space ls | jq -r --arg s "$A" '.spaces[] | select
 expect_exit 0 "a space is renamed by its name" w space rename plex "plex-db"
 eq "the new name is found by name" "$(w space ls | jq -r --arg s "$A" '.spaces[] | select(.id==$s) | .name')" "plex-db"
 expect_exit_out 6 "needs a name" "an empty name is refused by the daemon" w space rename "$A" "  "
-expect_exit_out 1 "no space nope; the spaces are" "an unknown space says which spaces exist" w space rename nope x
+expect_exit_out 6 "no space nope; the spaces are" "an unknown space says which spaces exist" w space rename nope x
 restart_daemon
 eq "the name survives a daemon restart" "$(w space ls | jq -r --arg s "$A" '.spaces[] | select(.id==$s) | .name')" "plex-db"
 
