@@ -916,17 +916,32 @@ impl Client {
             }
         }
     }
+    /// A background space has no window to keep an empty pane in, so it goes with its last pane
+    /// (ADR-0014); wheeld refuses the close when something started in it since this layout. Sent
+    /// with no request: nobody asked for it, so a refusal is no layout error to show.
+    fn close_emptied(&mut self, old: &[Space]) {
+        let server = self.server().to_owned();
+        let closes = crate::windows::with(|r| {
+            let found = crate::windows::emptied(r, &server, &self.sessions, old, &self.spaces);
+            r.claim_emptied(&server, &self.spaces, found)
+        });
+        for id in closes {
+            self.log(format!("background space {id} lost its last pane; closing it"));
+            self.send(&ClientMsg::SpaceClose { req: None, id, if_empty: true });
+        }
+    }
     /// The daemon's layout replaces ours, dragged ratios included.
     pub fn apply(&mut self, mut layout: Layout, keep_statuses: bool) {
         if keep_statuses {
             layout.keep_statuses(&self.spaces);
         }
         let old_root = self.space().map(|s| s.root.clone());
-        self.spaces = layout.spaces;
+        let old_spaces = std::mem::replace(&mut self.spaces, layout.spaces);
         crate::windows::with(|r| r.keep_placed(self.server(), &self.spaces));
         self.awaiting_layout = false;
         self.sync_card_agents();
         self.sessions = layout.sessions;
+        self.close_emptied(&old_spaces);
         let dragged = std::mem::take(&mut self.overrides);
         self.animate_layout(old_root, &dragged);
         if self.follow_little_space() {

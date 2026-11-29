@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# One step fails against the GPUI app until wheel-9yu6.15 is fixed.
 # § 4 Background spaces (ADR-0014): `wheel space new --background` makes a space that runs with no
 # window and leaves the screen alone; the Mac app closes a background space once its last pane
 # closes, and nothing else. Nothing but an explicit focus shows a space or focuses a pane, and a
