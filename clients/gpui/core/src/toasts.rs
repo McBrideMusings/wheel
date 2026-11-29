@@ -1,10 +1,10 @@
 //! The notices over the window (Toasts.swift): one shape for every notice, a stack of at most
-//! three at the bottom right, and the order they come in. The model is pure; `view/toasts.rs`
+//! three at the bottom right with a count of the rest, and the order they come in. The model is pure; `view/toasts.rs`
 //! draws it.
 use wheel_proto::NoticeLevel;
 
-/// How a notice reads: green for news, orange for a warning, red for an error.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How a notice reads: green for news, orange for a warning, red for an error. Ordered by weight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
     Notice,
     Warning,
@@ -111,8 +111,40 @@ impl Toast {
     }
 }
 
-/// The most notices on screen at once; the newest wait behind them.
+/// The most notices on screen at once; the newest wait behind them, counted by `Hidden`.
 pub const LIMIT: usize = 3;
+
+/// The notices past `LIMIT`, summed up in the pill on top of the stack, so none waits unseen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hidden {
+    pub count: usize,
+    pub errors: usize,
+    pub warnings: usize,
+    /// The heaviest level among them: the pill's colour.
+    pub level: Level,
+}
+
+impl Hidden {
+    /// What the pill says while they are hidden: "+2 more", "+3 more · 1 error, 1 warning".
+    pub fn label(&self) -> String {
+        let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+        let mut kinds = vec![];
+        if self.errors > 0 {
+            kinds.push(plural(self.errors, "error"));
+        }
+        if self.warnings > 0 {
+            kinds.push(plural(self.warnings, "warning"));
+        }
+        if kinds.is_empty() { format!("+{} more", self.count) } else { format!("+{} more · {}", self.count, kinds.join(", ")) }
+    }
+}
+
+/// The notices of `list` past `LIMIT`, or none when every one fits.
+pub fn hidden(list: &[Toast]) -> Option<Hidden> {
+    let rest = list.get(LIMIT..).filter(|r| !r.is_empty())?;
+    let count = |level| rest.iter().filter(|t| t.level == level).count();
+    Some(Hidden { count: rest.len(), errors: count(Level::Error), warnings: count(Level::Warning), level: rest.iter().map(|t| t.level).max()? })
+}
 
 /// What the stack is built from, beyond what was posted.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -255,6 +287,20 @@ mod tests {
         let down = Sources { unreachable: Some("refused".into()), ..Sources::default() };
         let list = stack(&down, &[], |_| false);
         assert_eq!((list[0].id.as_str(), list[0].text.as_str(), list[0].closable), ("unreachable", "wheeld unreachable: refused. Retrying every 2 seconds.", false));
+    }
+
+    #[test]
+    fn counts_the_notices_past_the_limit() {
+        let toast = |id: &str, level| Toast::posted(id.into(), level, id.into(), None);
+        let mut list: Vec<Toast> = (0..LIMIT).map(|i| toast(&format!("n{i}"), Level::Notice)).collect();
+        assert_eq!(hidden(&list), None, "a full stack hides nothing");
+        list.push(toast("n3", Level::Notice));
+        assert_eq!(hidden(&list).map(|h| (h.label(), h.level)), Some(("+1 more".into(), Level::Notice)));
+        list.push(toast("e", Level::Error));
+        list.push(toast("w", Level::Warning));
+        list.push(toast("e2", Level::Error));
+        let more = hidden(&list).unwrap();
+        assert_eq!((more.count, more.level, more.label()), (4, Level::Error, "+4 more · 2 errors, 1 warning".into()));
     }
 
     #[test]

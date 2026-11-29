@@ -419,6 +419,11 @@ impl Client {
                 self.posted.clear();
                 None
             }
+            // A click on the pill on top of the stack: open every notice past the limit, or close them again.
+            "/toast/more" => {
+                self.toggle_toasts_all();
+                None
+            }
             // The tray chip's click (`/tray/toggle`), and a press on a row (`/tray/row?pane=&site=grid|popped`).
             "/tray/toggle" => {
                 self.toggle_tray();
@@ -941,6 +946,8 @@ impl Client {
             "bridge": {"visible": native["visible"], "key_window": native["key_window"], "app_active": native["app_active"], "root_focused": native["root_focused"], "errors": native["errors"]},
         });
         out["window_server"] = json!(self.server());
+        out["toasts_hidden"] = json!(crate::toasts::hidden(&self.toasts()).map(|h| json!({"count": h.count, "label": h.label(), "level": h.level.name()})));
+        out["toasts_all"] = json!(self.toasts_all);
         out["directory"] = json!(crate::directory::groups().iter().map(|g| json!({"server": g.key, "name": g.name, "color": g.color, "platform": g.platform, "up": g.up, "sessions": g.sessions.iter().map(|(id, name)| json!({"id": id, "name": name})).collect::<Vec<_>>()})).collect::<Vec<_>>());
         out["link_opacity"] = json!(self.link_opacity());
         out["orchestrator"] = self.orchestrator_json();
