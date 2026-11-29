@@ -348,6 +348,44 @@ impl Client {
         if self.settings.command_line.running {
             self.redraw_in(200, cx);
         }
+        self.look_for_grant_since_start(cx);
+    }
+
+    /// While the local server cannot open a guarded folder, asks the system log whether macOS
+    /// recorded a change to its access after it started. A look over a long uptime takes seconds,
+    /// so one runs at a time, at most every 10 s, and the answer clears once the folders open.
+    fn look_for_grant_since_start(&mut self, cx: &mut Context<Self>) {
+        let done = self.grant_look.lock().unwrap().take();
+        if let Some(changed) = done {
+            if changed != self.grant_since_start {
+                self.log(format!("folder access: macOS changed the server's access since it started: {changed}"));
+            }
+            self.grant_since_start = changed;
+        }
+        let denied = self.on_local_server() && self.settings.host.as_ref().is_some_and(|h| h.folders.iter().any(|f| !f.allowed && !f.waiting));
+        if !denied {
+            self.grant_since_start = false;
+            return;
+        }
+        // The thread holds the other reference to the slot until it ends.
+        if std::sync::Arc::strong_count(&self.grant_look) > 1 {
+            self.redraw_in(500, cx);
+            return;
+        }
+        let now = now_ms();
+        if self.grant_since_start || self.grant_looked_at.is_some_and(|at| now.saturating_sub(at) < 10_000) {
+            return;
+        }
+        let id = super::server::with(|s| s.control.service().map(|s| s.label.clone())).flatten();
+        let (Some(started), Some(id)) = (self.server_started, id) else { return };
+        self.grant_looked_at = Some(now);
+        let args = model::grant_log_args(&id, now.saturating_sub(started) / 1000 + 1);
+        let slot = self.grant_look.clone();
+        std::thread::spawn(move || {
+            let changed = std::process::Command::new("/usr/bin/log").args(args).stderr(std::process::Stdio::null()).output().is_ok_and(|out| model::grant_changed(&String::from_utf8_lossy(&out.stdout)));
+            *slot.lock().unwrap() = Some(changed);
+        });
+        self.redraw_in(500, cx);
     }
 
     /// Redraw the window after `ms`, once: the countdown and the running command have no event
@@ -840,7 +878,7 @@ impl Client {
                     if self.restart_waiting() {
                         form = form.child(titled("Server", self.server_box(cx)));
                     }
-                    form = form.child(self.command_line_box(cx)).child(self.folder_access_box()).child(self.status_dots_box(cx));
+                    form = form.child(self.command_line_box(cx)).child(self.folder_access_box(cx)).child(self.status_dots_box(cx));
                 }
                 Topic::Agents => form = form.child(self.agents_box()),
                 Topic::Usage => form = form.child(self.usage_agents_box(cx)).child(self.usage_labels_box(cx)),
@@ -968,7 +1006,7 @@ impl Client {
         titled("Command line", boxed(rows))
     }
 
-    fn folder_access_box(&self) -> gpui::Div {
+    fn folder_access_box(&self, cx: &mut Context<Self>) -> gpui::Div {
         let mut col = div().flex().flex_col().gap_1().px_3().py_2().text_xs();
         match &self.settings.host {
             Some(host) => {
@@ -977,7 +1015,11 @@ impl Client {
                     let (word, colour) = if folder.allowed { ("allowed", GREEN) } else if folder.waiting { ("waiting for permission", ORANGE) } else { ("denied", ORANGE) };
                     col = col.child(div().flex().gap_3().text_sm().child(div().w(px(96.)).child(name)).child(div().text_color(rgb(colour)).child(word)));
                 }
-                if host.folders.iter().any(|f| !f.allowed && !f.waiting) {
+                let restartable = super::server::with(|s| s.control.available()).unwrap_or(false);
+                if host.folders.iter().any(|f| !f.allowed && !f.waiting) && self.grant_since_start && restartable {
+                    col = col.child(div().text_color(rgb(DIM)).child("Folder access was changed after the server started, and a running server keeps the access it started with. Restart the server to apply it. That ends every terminal and agent."))
+                        .child(div().flex().child(button("Restart Server", click(cx, |this| this.restart_server()))));
+                } else if host.folders.iter().any(|f| !f.allowed && !f.waiting) {
                     col = col.child(div().text_color(rgb(DIM)).child("Terminals and agents in Wheel get “Operation not permitted” there, because macOS charges their access to the server. Switch Wheel Server on under Privacy & Security › Files & Folders, then restart the server so it picks the grant up:"))
                         .child(div().font_family("Menlo").child(host.exe.clone()));
                 }

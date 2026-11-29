@@ -327,6 +327,21 @@ fn clock_time(ms: u64) -> String {
     format!("{:02}:{:02}:{:02}", tm.tm_hour, tm.tm_min, tm.tm_sec)
 }
 
+/// The `/usr/bin/log show` arguments that list tccd's changes to a privacy grant (Full Disk Access
+/// or one guarded folder) for the program whose bundle id is `bundle_id`, over the last `secs`.
+pub fn grant_log_args(bundle_id: &str, secs: u64) -> Vec<String> {
+    let predicate = format!(
+        "subsystem == \"com.apple.TCC\" AND eventMessage CONTAINS \"kTCCServiceSystemPolicy\" AND eventMessage CONTAINS \"type=Modify\" AND eventMessage CONTAINS \"{bundle_id}\""
+    );
+    ["show", "--last", &secs.to_string(), "--style", "compact", "--predicate", &predicate].map(String::from).to_vec()
+}
+
+/// Whether `log show`'s output from [`grant_log_args`] holds a grant change: its header line alone
+/// means none.
+pub fn grant_changed(out: &str) -> bool {
+    out.lines().any(|line| line.contains("type=Modify"))
+}
+
 /// The Folder access box's title (`FolderAccessSettings.title`).
 pub fn folder_access_title(host: &HostAccess) -> String {
     let name = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
@@ -1117,6 +1132,15 @@ mod tests {
         assert_eq!(builtin_action(&b(Some(3), &[])), BuiltinAction::UpToDate);
         assert_eq!(builtin_versions(&b(Some(2), &[])), "Version 2 installed · 3 available");
         assert_eq!(builtin_versions(&b(None, &[])), "Version 3 · not installed");
+    }
+
+    #[test]
+    fn a_grant_change_is_read_from_the_log_query_for_the_server() {
+        let args = grant_log_args("com.piercemakes.wheel.daemon", 90);
+        assert_eq!(&args[..3], ["show", "--last", "90"]);
+        assert!(args.last().unwrap().contains("CONTAINS \"com.piercemakes.wheel.daemon\""), "{args:?}");
+        assert!(!grant_changed("Timestamp               Ty Process[PID:TID]\n"));
+        assert!(grant_changed("Timestamp               Ty Process[PID:TID]\n2026-11-29 06:00:00.000 Df tccd[178:1] [com.apple.TCC:access] Update Access Record: kTCCServiceSystemPolicyDesktopFolder for com.piercemakes.wheel.daemon to 2 (type=Modify)\n"));
     }
 
     #[test]

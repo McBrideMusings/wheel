@@ -112,7 +112,7 @@ impl Client {
 
     /// Whether this window's wheeld is the one this app carries and controls; a paired remote
     /// wheeld is restarted and updated on its own machine, never from here.
-    fn on_local_server(&self) -> bool {
+    pub(super) fn on_local_server(&self) -> bool {
         self.endpoint.remote.is_none()
     }
     /// The source hash of the wheeld this app carries; None for a bare binary, another daemon,

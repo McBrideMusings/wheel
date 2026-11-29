@@ -380,6 +380,13 @@ pub struct Client {
     pub settings_edit: Option<SettingsEdit>,
     /// What the bundled `wheel install` printed, from the thread that ran it, until the next render reads it.
     command_line_result: std::sync::Arc<std::sync::Mutex<Option<(i32, String)>>>,
+    /// macOS logged a change to the server's folder access after it started, while it reports a
+    /// folder denied: a running server keeps the access it started with, so only a restart applies it.
+    pub grant_since_start: bool,
+    /// When the last look in the system log for that started (unix ms), and its answer from the
+    /// thread that ran it until the next render reads it.
+    grant_looked_at: Option<u64>,
+    grant_look: std::sync::Arc<std::sync::Mutex<Option<bool>>>,
     /// The QR modules last drawn for a pairing payload.
     qr_cache: Option<(String, Vec<String>)>,
     /// A file the Settings window opens for editing at the next render, which has the app to open it with.
@@ -599,7 +606,7 @@ impl Client {
             browsers: HashMap::new(), plugins: HashMap::new(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_menu: Default::default(), plugin_panels: Default::default(), agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), runners: vec![], runners_space: None, command_palette: None, recent_dirs: vec![], palette_artifacts: vec![], palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, routed: vec![], actions_log: vec![], close_window_requested: false,
-            settings_open: false, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), settings_status_poll: false, settings_edit: None, command_line_result: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, running: Default::default(),
+            settings_open: false, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), settings_status_poll: false, settings_edit: None, command_line_result: std::sync::Arc::default(), grant_since_start: false, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, running: Default::default(),
             posted: vec![], toast_sources, title_buttons: HashMap::new(), title_asked: HashSet::new(), title_menu: None, mode: "spaces".into(), spaces_mode_space: None, surface, pinned: false, usage_open: false, usage_refreshing: false,
             session_show_req: None, orchestrator_dir: None, session_to_show: None, symbols: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], procs: crate::procs::Procs::default(), queue: crate::queue::Tray::default(), topic: crate::topic::Line::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
