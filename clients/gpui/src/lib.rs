@@ -299,7 +299,7 @@ pub fn create_window(
     cx.spawn(async move |cx| {
         while let Some(frame) = incoming.next().await {
             if window.update(cx, |client, _, cx| {
-                client.on_native(&frame);
+                client.on_native(&frame, cx);
                 cx.notify();
             }).is_err() {
                 return;

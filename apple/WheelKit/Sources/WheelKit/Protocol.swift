@@ -930,6 +930,12 @@ public enum SettingKind: String, Sendable, Equatable, Decodable {
     case text, choice, int, float, bool, ordered
 }
 
+/// How a toast reads: green news, an orange warning, a red error (wheeld's `NoticeLevel`). A level
+/// outside the three fails the toast's decoding rather than reading as news.
+public enum NoticeLevel: String, Sendable, Equatable, Decodable {
+    case notice, warning, error
+}
+
 /// Which layer a setting's value came from: this project's `wheel.toml` wins over this machine's,
 /// key by key, and the built-in default is what neither sets.
 public enum SettingOrigin: String, Sendable, Equatable, Decodable {
@@ -1335,9 +1341,9 @@ public enum ServerMsg: Sendable {
     /// (`notice` set) or has come down (nil). The daemon keeps it in memory only: it is never a
     /// transcript line, and a client attaching while it is up is sent it again.
     case agentNotice(agent: String, notice: String?)
-    /// A toast every attached client shows (`wheel notify`): `level` is `notice`, `warning` or
-    /// `error`; `pane` names the pane it is about, when one. The daemon keeps nothing of it.
-    case toast(id: String, level: String, text: String, pane: String?)
+    /// A toast every attached client shows (`wheel notify`); `pane` names the pane it is about,
+    /// when one. The daemon keeps nothing of it.
+    case toast(id: String, level: NoticeLevel, text: String, pane: String?)
     /// The toast `id` is taken down.
     case toastClear(id: String)
     /// wheeld received SIGTERM or SIGINT and is about to close this connection; it did not crash.
@@ -1542,7 +1548,7 @@ extension ServerMsg: Decodable {
         case "agent_notice":
             self = .agentNotice(agent: try c.decode(String.self, forKey: .agent), notice: try c.decodeIfPresent(String.self, forKey: .notice))
         case "toast":
-            self = .toast(id: try c.decode(String.self, forKey: .id), level: try c.decode(String.self, forKey: .level),
+            self = .toast(id: try c.decode(String.self, forKey: .id), level: try c.decode(NoticeLevel.self, forKey: .level),
                           text: try c.decode(String.self, forKey: .text), pane: try c.decodeIfPresent(String.self, forKey: .pane))
         case "toast_clear":
             self = .toastClear(id: try c.decode(String.self, forKey: .id))

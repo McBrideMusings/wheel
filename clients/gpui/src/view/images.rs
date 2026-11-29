@@ -240,9 +240,9 @@ pub(super) fn image_el(src: &str, alt: &str, texts: &mut Texts, cx: &mut Context
             div().child(div().id(gpui::ElementId::Name(format!("chat-image-{}-{}-{src}", texts.agent, texts.row).into())).cursor_pointer()
                 .when(!alt.is_empty(), |d| d.tooltip(crate::tooltip::tip(alt)))
                 .child(gpui::img(gpui::ImageSource::Image(image)).w(px(w)).h(px(h)).max_w_full().object_fit(gpui::ObjectFit::Contain))
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    this.open_link(&agent, &address, false, cx);
+                    this.open_link(&agent, &address, super::links::held(&e.modifiers), cx);
                     cx.notify();
                 })))
         }

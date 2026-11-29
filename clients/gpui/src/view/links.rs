@@ -1,16 +1,17 @@
 //! The transcript's links (`crate::chat_links`): which settings a chat reads, the files wheeld
-//! is asked about, and what a click does. A plain click opens a link in Wheel (a page or a file in
-//! a browser pane beside the chat, a pane focused, an artifact beside the chat); Command-click
-//! opens a page or a file with the system's default app instead.
+//! is asked about, and what a click does. A page or a file opens where `links.open` says (in
+//! Wheel: a browser pane beside the chat), the other place with `links.modifier` held; a pane
+//! link focuses the pane and an artifact opens beside the chat. A page's own links that leave it
+//! (a web pane's or a browser pane's) follow the same rule (`open_page_link`).
 use super::*;
-use crate::chat_links::{self, Knowledge, Probe, Settings, Target};
+use crate::chat_links::{self, Held, Knowledge, Probe, Settings, Target};
 use serde_json::{Value, json};
 use std::cell::Cell;
 
 /// What the client knows and is waiting for about the links of every transcript.
 #[derive(Default)]
 pub struct LinkState {
-    /// `chat.links.*` as resolved for each space; `None` is the machine's.
+    /// `chat.links.*` and `links.*` as resolved for each space; `None` is the machine's.
     pub settings: HashMap<Option<String>, Settings>,
     /// Each (directory, path) asked about, and the answer.
     probes: RefCell<HashMap<(String, String), Probe>>,
@@ -37,15 +38,42 @@ pub struct LinkState {
     /// because the generation moved: counts for `/state` `links`.
     pub(super) relinked: Cell<u64>,
     pub(super) remeasured: Cell<u64>,
-    /// A click the last frame resolved to a link: (agent, address, with Command).
-    pub(super) pending: Option<(String, String, bool)>,
-    /// Command was down at the last release.
-    pub(super) up_command: bool,
-    /// The pointer is over a link.
-    pub(super) hover: bool,
+    /// A click the last frame resolved to a link: (agent, address, the keys held).
+    pub(super) pending: Option<(String, String, Held)>,
+    /// The keys held at the last release.
+    pub(super) up_keys: Held,
+    /// The link under the pointer, or whose card the pointer is in.
+    pub(super) hover: Option<Hover>,
+    /// Where the pointer last moved to.
+    pub(super) pointer: Option<Point<Pixels>>,
+    /// Cards drawn over a hovered link, and frames that had a hover but found no place for its
+    /// card: counts for `/state` `link_cards`.
+    pub(super) cards: Cell<(u64, u64)>,
     /// What the last click on a link did, for `/state`.
     pub last: Option<Value>,
 }
+/// A transcript link the pointer is over: the text it is in and its byte range there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hover {
+    pub agent: String,
+    pub row: usize,
+    pub block: usize,
+    pub range: std::ops::Range<usize>,
+    pub address: String,
+}
+
+/// The card over a hovered link: its width, the padding round it and the height of its rows.
+pub(super) const CARD_W: f32 = 340.;
+const CARD_PAD: f32 = 6.;
+const CARD_LINE: f32 = 18.;
+pub(super) const CARD_BUTTON_H: f32 = 22.;
+const CARD_GAP: f32 = 4.;
+
+/// The keys of `m` as a link click reads them.
+pub(super) fn held(m: &gpui::Modifiers) -> Held {
+    Held { command: m.platform, shift: m.shift, option: m.alt, control: m.control }
+}
+
 impl LinkState {
     pub fn generation(&self) -> u64 {
         self.generation.get()
@@ -72,7 +100,7 @@ impl Client {
     }
     /// Take one resolved setting for `space`.
     pub(super) fn link_setting(&mut self, space: Option<&str>, key: &str, value: &str) {
-        if key.starts_with("chat.links.") {
+        if key.starts_with("chat.links.") || key.starts_with("links.") {
             let base = self.link_settings(space);
             self.links.settings.entry(space.map(str::to_owned)).or_insert(base).apply(key, value);
             self.links.moved();
@@ -213,15 +241,67 @@ impl Client {
         let at = d.layout.index_for_position(point).ok()?;
         d.links.iter().find(|(r, _)| r.contains(&at)).map(|(_, a)| a.clone())
     }
-    /// Whether the pointer at `point` is over any transcript link.
-    pub(super) fn over_link(&self, point: Point<Pixels>) -> bool {
+    /// The transcript link under `point`, from the last frame's texts.
+    fn link_under(&self, point: Point<Pixels>) -> Option<Hover> {
         let drawn = self.drawn.borrow();
-        drawn.iter().filter(|d| !d.links.is_empty() && d.layout.bounds().contains(&point)).any(|d| {
-            d.layout.index_for_position(point).ok().is_some_and(|at| d.links.iter().any(|(r, _)| r.contains(&at)))
+        drawn.iter().filter(|d| !d.links.is_empty() && d.layout.bounds().contains(&point)).find_map(|d| {
+            let at = d.layout.index_for_position(point).ok()?;
+            let (range, address) = d.links.iter().find(|(r, _)| r.contains(&at))?;
+            Some(Hover { agent: d.agent.clone(), row: d.row, block: d.block, range: range.clone(), address: address.clone() })
         })
     }
-    /// Do what a click on `address` in `agent`'s chat does; `system` is Command held.
-    pub(super) fn open_link(&mut self, agent: &str, address: &str, system: bool, cx: &mut Context<Self>) {
+    /// The card's place for `hover` in the last frame: above the line the link starts on (below it
+    /// when the window's top would cut it), inside the text's column. None when the link's text is not drawn.
+    pub(super) fn card_rect(&self, hover: &Hover) -> Option<Bounds<Pixels>> {
+        let drawn = self.drawn.borrow();
+        let d = drawn.iter().find(|d| d.agent == hover.agent && d.row == hover.row && d.block == hover.block && d.links.iter().any(|(r, _)| *r == hover.range))?;
+        let at = d.layout.position_for_index(hover.range.start)?;
+        let height = px(card_height(&hover.address));
+        let y = if at.y >= height { at.y - height } else { at.y + d.layout.line_height() };
+        // Kept inside the text's own column, so it never runs over the pane beside it.
+        let text = d.layout.bounds();
+        let x = at.x.min(text.right() - px(CARD_W)).max(text.left());
+        Some(Bounds { origin: gpui::point(x, y), size: gpui::size(px(CARD_W), height) })
+    }
+    /// What the pointer at `point` hovers: the link under it, else the hovered link whose card it
+    /// is in, so the pointer can move from a link onto its card's buttons.
+    pub(super) fn hover_at(&self, point: Point<Pixels>) -> Option<Hover> {
+        // The card lies over the transcript: a link under it never takes the hover from it.
+        self.links.hover.clone().filter(|h| self.card_rect(h).is_some_and(|r| r.contains(&point))).or_else(|| self.link_under(point))
+    }
+    /// The card over the hovered link: what it opens in full, and for a file the Reveal in Finder
+    /// and Open buttons. It lies over the transcript and moves nothing.
+    pub(super) fn link_card(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let hover = self.links.hover.clone()?;
+        let (drawn, lost) = self.links.cards.get();
+        let Some(rect) = self.card_rect(&hover) else {
+            self.links.cards.set((drawn, lost + 1));
+            return None;
+        };
+        self.links.cards.set((drawn + 1, lost));
+        let line = div().h(px(CARD_LINE)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_xs().text_color(rgb(0xd9e8e1)).child(card_text(&hover.address));
+        let mut card = div().id("link-card").occlude().absolute().left(rect.origin.x).top(rect.origin.y).w(rect.size.width).h(rect.size.height)
+            .p(px(CARD_PAD)).flex().flex_col().gap(px(CARD_GAP)).rounded_md().bg(rgb(0x1a2621)).border_1().border_color(rgb(0x2f4239))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(line);
+        if matches!(Target::from_address(&hover.address), Some(Target::File { .. })) {
+            let mut buttons = div().flex().gap(px(CARD_GAP));
+            for (id, label, width, reveal) in [("link-card-reveal", "Reveal in Finder", 120., true), ("link-card-open", "Open", 64., false)] {
+                let (agent, address) = (hover.agent.clone(), hover.address.clone());
+                buttons = buttons.child(div().id(id).flex_none().w(px(width)).h(px(CARD_BUTTON_H)).flex().items_center().justify_center().rounded_sm()
+                    .bg(rgb(0x22302a)).hover(|s| s.bg(rgb(0x2c3d35))).cursor_pointer().text_xs().child(label)
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.file_card_action(&agent, &address, reveal, cx);
+                        cx.notify();
+                    })));
+            }
+            card = card.child(buttons);
+        }
+        Some(card.into_any_element())
+    }
+    /// Do what a click on `address` in `agent`'s chat does with `keys` held.
+    pub(super) fn open_link(&mut self, agent: &str, address: &str, keys: Held, cx: &mut Context<Self>) {
         let Some(target) = Target::from_address(address) else {
             self.log(format!("link from {agent}: {address} is no link"));
             return;
@@ -230,7 +310,8 @@ impl Client {
         let settings = self.link_settings(place.as_ref().map(|p| p.0.as_str()));
         // A run or copy address carries the process's key, which never goes to the log.
         let shown = match &target { Target::Run(_) => "run".to_owned(), Target::Copy(_) => "copy".to_owned(), _ => address.to_owned() };
-        let mut record = json!({"agent": agent, "address": shown, "command": system});
+        let system = settings.opens_in_os(keys);
+        let mut record = json!({"agent": agent, "address": shown, "keys": keys, "os": system});
         // A page or a file the system opens; a hidden check app records it and opens nothing.
         let system_open = |this: &mut Self, url: String, record: &mut Value, cx: &mut Context<Self>| {
             record["opened"] = json!("system");
@@ -251,17 +332,14 @@ impl Client {
         };
         match target {
             Target::Web(url) => {
-                if system || settings.web_system {
+                if system {
                     system_open(self, url, &mut record, cx);
                 } else {
                     beside(self, Some(url), None, &mut record);
                 }
             }
             Target::File { path, line } => {
-                let path = match (&place, path.starts_with('/') || path.starts_with('~')) {
-                    (Some((_, _, dir)), false) => format!("{}/{path}", dir.trim_end_matches('/')),
-                    _ => path,
-                };
+                let path = in_dir(place.as_ref().map(|p| p.2.as_str()), path);
                 if system && chat_links::runs_when_opened(&path) {
                     // Opening an app or a script runs it: Finder shows it instead.
                     record["opened"] = json!("reveal");
@@ -309,5 +387,95 @@ impl Client {
         }
         self.log(format!("link from {agent}: {record}"));
         self.links.last = Some(record);
+    }
+    /// A file card's button on `address` in `agent`'s chat: Reveal in Finder selects the file in
+    /// Finder, Open opens it with its default app (an app or a script is revealed instead, as
+    /// opening runs it).
+    pub(super) fn file_card_action(&mut self, agent: &str, address: &str, reveal: bool, cx: &mut Context<Self>) {
+        let Some(Target::File { path, .. }) = Target::from_address(address) else { return };
+        let path = in_dir(self.agent_place(agent).as_ref().map(|p| p.2.as_str()), path);
+        let reveal = reveal || chat_links::runs_when_opened(&path);
+        let mut record = json!({"agent": agent, "address": address, "card": true, "opened": if reveal { "reveal" } else { "system" }});
+        if reveal {
+            record["url"] = json!(path);
+        } else {
+            record["url"] = json!(chat_links::file_url(&path, None));
+        }
+        if self.hidden {
+            record["skipped"] = json!(true);
+        } else if reveal {
+            cx.reveal_path(std::path::Path::new(&chat_links::expand_home(&path)));
+        } else {
+            cx.open_url(&chat_links::file_url(&path, None));
+        }
+        self.log(format!("link card from {agent}: {record}"));
+        self.links.last = Some(record);
+    }
+    /// A link that leaves pane `pane`'s page (`BrowserEvent::Link`), clicked with `keys` held: it
+    /// opens where `links.open` says. In Wheel, a browser pane goes to it itself and a web pane
+    /// opens it in a browser pane beside it; an address that is no web page always goes to the
+    /// system.
+    pub(super) fn open_page_link(&mut self, pane: &str, url: &str, keys: Held, cx: &mut Context<Self>) {
+        let Some((space, kind)) = self.spaces.iter().find_map(|s| s.all().find(|l| l.id == pane).map(|l| (s.id.clone(), l.kind.clone()))) else {
+            self.log(format!("page link from {pane}, which no space holds: {url}"));
+            return;
+        };
+        let settings = self.link_settings(Some(&space));
+        let web = matches!(Target::from_address(url), Some(Target::Web(_)));
+        let os = !web || settings.opens_in_os(keys);
+        let mut record = json!({"pane": pane, "url": url, "keys": keys, "os": os});
+        if os {
+            // Opening an app or a script runs it: Finder shows it instead.
+            let runs = match Target::from_address(url) {
+                Some(Target::File { path, .. }) => chat_links::runs_when_opened(&path).then_some(path),
+                _ => None,
+            };
+            record["opened"] = json!(if runs.is_some() { "reveal" } else { "system" });
+            if self.hidden {
+                record["skipped"] = json!(true);
+            } else if let Some(path) = runs {
+                cx.reveal_path(std::path::Path::new(&chat_links::expand_home(&path)));
+            } else {
+                cx.open_url(url);
+            }
+        } else if kind == "browser" {
+            record["opened"] = json!("here");
+            self.native.browser(pane, "opened", json!({"url": url}));
+        } else {
+            record["opened"] = json!("pane");
+            record["beside"] = json!(pane);
+            let (pane, url) = (pane.to_owned(), url.to_owned());
+            self.send_layout(|req| ClientMsg::PaneOpen { req: Some(req), pane, dir: Some(wheel_proto::Dir::Right), url: Some(url), home: None, artifact: None, scope: None, focus: false, site: None });
+        }
+        self.log(format!("page link from {pane}: {record}"));
+        self.links.last = Some(record);
+    }
+}
+
+/// `path` made absolute from `dir` when it is relative.
+fn in_dir(dir: Option<&str>, path: String) -> String {
+    match dir {
+        Some(dir) if !path.starts_with('/') && !path.starts_with('~') => format!("{}/{path}", dir.trim_end_matches('/')),
+        _ => path,
+    }
+}
+
+/// The height of the card over a link to `address`: its address line, and a file's buttons.
+pub(super) fn card_height(address: &str) -> f32 {
+    let file = matches!(Target::from_address(address), Some(Target::File { .. }));
+    CARD_PAD * 2. + CARD_LINE + if file { CARD_GAP + CARD_BUTTON_H } else { 0. }
+}
+
+/// What a link's card says it opens: a file's path and line, a command a run link runs, and
+/// otherwise the address. A run or copy address's key is never shown.
+pub(super) fn card_text(address: &str) -> String {
+    match Target::from_address(address) {
+        Some(Target::File { path, line }) => line.map_or(path.clone(), |l| format!("{path}:{l}")),
+        Some(Target::Run(command)) => format!("Run: {command}"),
+        Some(Target::Copy(_)) => "Copy to the clipboard".to_owned(),
+        Some(Target::Pane(id)) => format!("Pane {id}"),
+        Some(Target::Space(name)) => format!("Space {name}"),
+        Some(Target::Artifact(name)) => format!("Artifact {name}"),
+        _ => address.to_owned(),
     }
 }

@@ -24,10 +24,7 @@ impl Client {
         let area = self.grid_area();
         let (x, y) = match self.tray_drag.as_ref().filter(|d| d.moved) {
             Some(d) => (d.at.0 - tray::SIZE / 2., d.at.1 - tray::SIZE / 2.),
-            None => {
-                let (x, y) = self.tray_store.borrow().place.origin(area.w, area.h);
-                (area.x + x, area.y + y)
-            }
+            None => self.tray_store.borrow().place.origin(area, self.viewport),
         };
         Some(Rect { x, y, w: tray::SIZE, h: tray::SIZE })
     }
@@ -89,8 +86,7 @@ impl Client {
         if self.tray_panes().is_empty() {
             return;
         }
-        let area = self.grid_area();
-        let place = Place::nearest(x - area.x, y - area.y, area.w, area.h);
+        let place = Place::nearest(x, y, self.grid_area(), self.viewport);
         self.tray_store.borrow_mut().set(place);
         self.log(format!("tray chip: {}", place.text()));
     }
@@ -174,7 +170,7 @@ impl Client {
             let pop = row.map(|r| Rect { x: r.x + r.w - tray::POP_INSET - tray::POP, y: r.y + (tray::ROW - tray::POP) / 2., w: tray::POP, h: tray::POP });
             json!({"pane": l.id, "title": tray::title(l), "icon": tray::icon(&l.kind), "frame": row.map(at), "pop": pop.map(at)})
         }).collect();
-        json!({"chip": self.tray_chip_rect().map(at), "open": list.is_some(), "badge": self.tray_needs_you(), "place": tray::edge_name(place.edge), "along": place.along,
+        json!({"chip": self.tray_chip_rect().map(at), "open": list.is_some(), "badge": self.tray_needs_you(), "place": tray::edge_name(place.edge), "anchor": tray::anchor_name(place.anchor), "offset": place.offset,
             "list": list.map(at), "rows": rows, "dragging": self.tray_drag.as_ref().map(|d| d.moved), "moving": self.tray_move})
     }
 }

@@ -389,6 +389,28 @@ final class PhoneModel {
     /// server takes, and the message that names the files is `agent_send`.
     var canAttach: Bool { isConnected && serverOffer.has("agent_send") }
 
+    /// The ops this app sends that the connected wheeld lacks: it is older than this app, and what
+    /// needs them stays hidden until it restarts (ADR-0050).
+    var serverLacks: [String] { isConnected ? serverOffer.lacks : [] }
+
+    /// The notice that wheeld is older than this app shows until closed; it comes back when what
+    /// wheeld lacks changes, as the Mac's does for a new server.
+    var showsServerBehind: Bool { !serverLacks.isEmpty && closedLacks != serverLacks.joined(separator: " ") }
+
+    /// Close the notice for what wheeld lacks now.
+    func closeServerBehind() {
+        closedLacks = serverLacks.joined(separator: " ")
+        Log.info("server notice closed: wheeld lacks \(serverLacks.joined(separator: ", "))")
+    }
+
+    /// What wheeld lacked when the notice was last closed, kept per server; cleared once wheeld lacks
+    /// nothing, so the same lack later shows the notice again.
+    private var closedLacks: String? {
+        get { access(keyPath: \.closedLacks); return UserDefaults.standard.string(forKey: serverBehindKey) }
+        set { withMutation(keyPath: \.closedLacks) { UserDefaults.standard.set(newValue, forKey: serverBehindKey) } }
+    }
+    private var serverBehindKey: String { "serverBehind.\(pairing?.url.absoluteString ?? "")" }
+
 
     /// The upload client for the connected Mac, with this device's current credential.
     private func uploads() -> Uploads? {
@@ -662,10 +684,18 @@ final class PhoneModel {
         switch msg {
         case let .status(_, _, _, _, _, perms, spaces, agents, _, _, _, host, offer, sessions):
             if let host { named(host) }
+            var offer = offer
+            #if DEBUG
+            // `WHEEL_DROP_OPS=a,b` plays a wheeld older than this app: one that does not list those ops.
+            if let drop = ProcessInfo.processInfo.environment["WHEEL_DROP_OPS"] {
+                offer.ops.subtract(drop.split(separator: ",").map(String.init))
+            }
+            #endif
             if serverOffer != offer {
-                Log.info("server protocol \(offer.protocolVersion), level \(offer.compat), this app's \(ServerOffer.clientCompat); attachments \(offer.has("agent_send") ? "offered" : "hidden")")
+                Log.info("server protocol \(offer.protocolVersion), level \(offer.compat), this app's \(ServerOffer.clientCompat); attachments \(offer.has("agent_send") ? "offered" : "hidden"); lacks \(offer.lacks.isEmpty ? "nothing" : offer.lacks.joined(separator: ", "))")
             }
             serverOffer = offer
+            if offer.lacks.isEmpty, closedLacks != nil { closedLacks = nil }
             offerBrowsers()
             self.agents = agents
             // An unsolicited status means this connection missed daemon-wide events.
@@ -744,7 +774,7 @@ final class PhoneModel {
             logins[pane] = PaneHeaderInfo(folder: fields.first { $0.label == "Directory" }?.value, login: login)
             Log.info("pane \(pane) info (\(kind)): \(fields.count) fields")
         case let .toast(id, level, _, _):
-            Log.info("toast \(id) (\(level)) not shown: the phone has no toast surface")
+            Log.info("toast \(id) (\(level.rawValue)) not shown: the phone has no toast surface")
         case .toastClear, .stopping:
             break
         case let .agentNotice(agent, notice):

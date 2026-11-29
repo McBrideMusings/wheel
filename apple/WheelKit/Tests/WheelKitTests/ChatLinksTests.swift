@@ -105,10 +105,10 @@ import Testing
             SettingInfo(key: "chat.links.files", value: "off", origin: .default, default: "pane", help: ""),
             SettingInfo(key: "chat.links.file_label", value: "full", origin: .default, default: "name", help: ""),
             SettingInfo(key: "chat.links.panes", value: "false", origin: .default, default: "true", help: ""),
-            SettingInfo(key: "chat.links.web", value: "system", origin: .default, default: "pane", help: ""),
+            SettingInfo(key: "links.open", value: "os", origin: .default, default: "wheel", help: ""),
         ]
         let links = ChatAppearance(settings: list).links
-        #expect(links.files == .off && links.fileLabel == .full && !links.panes && links.web == .system)
+        #expect(links.files == .off && links.fileLabel == .full && !links.panes && links.open == .os)
     }
 
     @Test func linkLookDefaultsToUnderlinedInTheLinkColour() {

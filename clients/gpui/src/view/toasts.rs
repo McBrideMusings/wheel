@@ -3,7 +3,7 @@
 //! the models are `crate::toasts`, `crate::pairing` and `crate::crash_guard`.
 use super::*;
 use super::settings::{BOX, DIM, LINE, PANEL, TEXT, button, checkbox, click, now_ms};
-use crate::{pairing::{self, Pairing}, toasts::{Act, Dismiss, LIMIT, Level, Toast, stack}};
+use crate::{pairing::{self, Pairing}, toasts::{Act, Dismiss, LIMIT, Level, Toast, hidden, stack}};
 
 impl Client {
     // MARK: Notices
@@ -356,7 +356,7 @@ impl Client {
 
     /// The notices, bottom right over the window. They overlay the grid, so one coming or going
     /// moves nothing under it.
-    pub(super) fn toast_stack(&self, width: f32, height: f32, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn toast_stack(&mut self, width: f32, height: f32, cx: &mut Context<Self>) -> gpui::Div {
         // Each toast's frame, known only once it is laid out, is kept for the native views' holes.
         // A change draws the window again, after this frame (a refresh during prepaint does nothing),
         // so the next frame cuts it.
@@ -373,10 +373,27 @@ impl Client {
                     });
                 }
             });
-        for toast in self.toasts().into_iter().take(LIMIT) {
+        let list = self.toasts();
+        let more = hidden(&list);
+        // Opening lasts while notices are hidden; once they all fit, the next overflow starts folded.
+        self.toasts_all &= more.is_some();
+        let shown = if self.toasts_all { list.len() } else { LIMIT };
+        // hack: every notice shows once opened, so a stack taller than the window runs off its top; scroll it if that happens.
+        // The count sits on top of the stack, clear of the window's bottom row.
+        if let Some(more) = more {
+            let label = if self.toasts_all { "Show fewer".to_owned() } else { more.label() };
+            column = column.child(div().id("toast.more").bg(rgb(0x1d2823)).rounded_full().shadow_lg().child(pill_base(label, more.level.colour()))
+                .on_mouse_down(MouseButton::Left, click(cx, |this| this.toggle_toasts_all())));
+        }
+        for toast in list.into_iter().take(shown) {
             column = column.child(toast_view(toast, width, cx));
         }
         column
+    }
+
+    /// The pill on top of the stack: open every notice past the limit, or fold them back.
+    pub fn toggle_toasts_all(&mut self) {
+        self.toasts_all = !self.toasts_all;
     }
 
     /// The pairing window: the code, who connected, Copy code and Copy image, and the details.

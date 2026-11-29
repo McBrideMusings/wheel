@@ -23,6 +23,31 @@ public struct ServerOffer: Equatable, Sendable {
 
     public func has(_ op: String) -> Bool { ops.contains(op) }
 
+    /// Every op this app's `ClientMsg` sends; ProtocolTests holds it to the encoder's op names.
+    public static let known: Set<String> = [
+        "agent_attach", "agent_cancel", "agent_clear_queue", "agent_config_set",
+        "agent_conversation_history", "agent_conversation_ls", "agent_conversation_new",
+        "agent_conversation_resume", "agent_detach", "agent_fork", "agent_homes", "agent_notice_dismiss",
+        "agent_send", "agent_send_now", "agent_unsend", "agent_voice", "artifact_ls", "builtin_install",
+        "builtin_ls", "builtin_remove", "builtin_update", "client_ls", "device_list", "device_revoke",
+        "diagram", "dir_list", "dir_roots", "feed_subscribe", "feed_unsubscribe", "file_image", "file_peek",
+        "focus", "guidance_ls", "guidance_path", "inspected", "lease_claim", "lease_release", "log",
+        "page_unwatch", "page_watch", "pairing_cancel", "pairing_issue", "pane_browser_open", "pane_close",
+        "pane_console", "pane_home", "pane_info", "pane_move", "pane_open", "pane_push", "pane_run",
+        "pane_set_kind", "pane_set_site", "pane_split", "pane_start", "pane_swap", "pane_view",
+        "perm_answer", "plugin_action", "plugin_embed", "plugin_source", "plugin_stream", "proc_stop",
+        "push_register", "recorded", "remote_info", "render_offer", "render_refused", "rendered", "run",
+        "runner_ls", "session_close", "session_move", "session_new", "session_rename", "setting_set",
+        "setting_unset", "settings_file_ensure", "settings_ls", "space_close", "space_create", "space_procs",
+        "space_recent", "space_rename", "split_ratio", "status", "svg_image", "task_output", "term_attach",
+        "term_close", "term_detach", "term_input", "term_open", "term_resize", "title_button_ls",
+        "title_button_press", "usage", "view", "window_answer", "window_offer",
+    ]
+
+    /// The ops this app sends that the server did not list, sorted: a server older than this app
+    /// lacks them and serves everything else (ADR-0050). Empty before a server answered.
+    public var lacks: [String] { ops.isEmpty ? [] : Self.known.subtracting(ops).sorted() }
+
     /// Why this app cannot talk to the server at all, naming which side is behind; nil when the
     /// levels match.
     public var mismatch: String? {

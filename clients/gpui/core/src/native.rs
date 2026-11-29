@@ -428,6 +428,9 @@ pub enum BrowserEvent {
     /// The connection of video stream embed `pane` to `socket` ended, `why` in the words its note
     /// shows; `shown` says it showed a picture first.
     StreamEnded { pane: String, socket: String, why: String, #[serde(default)] shown: bool },
+    /// A link in `pane`'s page leaves it: a new window, a click outside an artifact's folder, or
+    /// a click with a key held. The view decides where `url` opens (`links.open`).
+    Link { pane: String, url: String, #[serde(default)] keys: crate::chat_links::Held },
 }
 /// The answer to `render_pane` or `inspect_pane` `id`.
 #[derive(Debug, Deserialize)]

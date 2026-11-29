@@ -92,7 +92,7 @@ impl Client {
             body = body.child(div().text_color(rgb(DIM)).child("No notes yet"));
         } else {
             let dir = self.orchestrator_dir.clone().unwrap_or_default();
-            let mut texts = Texts { agent: "topic-notes".into(), row: 0, next: 0, selection: None, drawn: &self.drawn, kept: None, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, dir };
+            let mut texts = Texts { agent: "topic-notes".into(), row: 0, next: 0, selection: None, hover: None, drawn: &self.drawn, kept: None, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, dir };
             for block in crate::markdown::parse(&topic.notes) {
                 body = body.child(match &block {
                     // A notes heading labels its section, as M8 draws it: body size, semibold and dimmed, so the

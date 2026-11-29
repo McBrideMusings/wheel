@@ -327,6 +327,7 @@ impl TlsListener {
                         tokio::time::timeout(Duration::from_secs(10), acceptor.accept(tcp)).await;
                     match handshake {
                         Ok(Ok(io)) => {
+                            tracing::debug!(%peer, "remote connection accepted");
                             let _ = tx.send((Held { io, _slot: slot }, peer)).await;
                         }
                         Ok(Err(e)) => {
