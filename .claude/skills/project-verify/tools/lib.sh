@@ -65,8 +65,11 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# A check runs its own wheeld, where the pane and space of a Wheel pane that ran it name nothing.
-unset WHEEL_PANE WHEEL_AGENT_PANE WHEEL_SPACE
+# A check runs its own wheeld, where the pane, space and daemon of a Wheel pane that ran it name
+# nothing (a `wheel` call without --url would reach the person's wheeld); a script sets its own.
+unset WHEEL_PANE WHEEL_AGENT_PANE WHEEL_SPACE WHEEL_ENV WHEEL_URL WHEEL_TOKEN_FILE WHEEL_HOOKS_DIR WHEEL_BRIEF_FILE WHEEL_BIN
+# Text checks cut and match characters, not bytes, whatever locale the caller has (an agent's is C).
+export LC_ALL=en_US.UTF-8
 # The CLI against this script's daemon.
 w() { "$WHEEL" --url "ws://127.0.0.1:$PORT/ws" --token-file "$INST/token" "$@"; }
 TOKEN() { cat "$INST/token"; }
