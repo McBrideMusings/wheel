@@ -16,8 +16,12 @@ FAKE_AGENT="$BIN/wheel-fake-agent"
 for c in plutil curl perl pgrep git; do
   command -v "$c" >/dev/null || { echo "these checks need $c (macOS)" >&2; exit 2; }
 done
+# Cargo decides freshness, so a binary older than its source is rebuilt, never run (0.7s when fresh).
+command -v cargo >/dev/null || { echo "these checks need cargo to build $BIN" >&2; exit 2; }
+(cd "$REPO" && cargo build -q -p wheeld -p wheel-cli --bins) ||
+  { echo "cargo build -p wheeld -p wheel-cli --bins failed in $REPO" >&2; exit 2; }
 for f in "$WHEELD" "$WHEEL" "$FAKE_AGENT"; do
-  [ -x "$f" ] || { echo "missing $f: run cargo build in $REPO first" >&2; exit 2; }
+  [ -x "$f" ] || { echo "missing $f after cargo build in $REPO" >&2; exit 2; }
 done
 
 SCR="$(mktemp -d "${TMPDIR:-/tmp}/wheel-check.XXXXXX")"
