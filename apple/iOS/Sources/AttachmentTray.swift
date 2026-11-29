@@ -45,6 +45,8 @@ final class AttachmentTray {
     var paths: [String] { items.compactMap(\.stored?.path) }
 
     var ready: Bool { items.allSatisfy { $0.chip.state == .ready } }
+    /// No chip is still uploading: each is ready or has failed.
+    var settled: Bool { !items.contains { if case .uploading = $0.chip.state { true } else { false } } }
 
     /// Add a file the person picked, already in the form it is sent in.
     func add(_ data: Data, name: String, isImage: Bool) {

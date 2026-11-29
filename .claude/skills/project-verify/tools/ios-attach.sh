@@ -51,7 +51,7 @@ launch() { xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1; : >"$PLOG";
 code="$(w remote pair --address 127.0.0.1)"
 launch SIMCTL_CHILD_WHEEL_PAIR_JSON="$code"
 check "the phone pairs" poll 40 plog "connected to wss://127.0.0.1:$RPORT/ws"
-check "8: a protocol-3 server offers attachments" poll 20 plog "server protocol 3, this app's 3; attachments offered"
+check "8: a server at this app's level offers attachments" poll 20 plog "level \([0-9]*\), this app's \1; attachments offered"
 
 # 1, 2, 4: a photo and a note, uploaded and shown as ready chips.
 launch SIMCTL_CHILD_WHEEL_ATTACH="$FILES/IMG_2041.HEIC,$FILES/notes.txt"

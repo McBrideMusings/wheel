@@ -627,7 +627,7 @@ struct SpaceCarousel: View {
             if let agent = firstAgent(), model.canAttach, let tray = model.trays[agent.pane] {
                 let pane = agent.pane
                 for path in paths.split(separator: ",") { AttachmentMedia.addFile(URL(fileURLWithPath: String(path)), to: tray) }
-                for _ in 0 ..< 120 where !tray.ready { try? await Task.sleep(for: .milliseconds(500)) }
+                for _ in 0 ..< 120 where !tray.settled { try? await Task.sleep(for: .milliseconds(500)) }
                 Log.info("attachments in \(pane): \(tray.chips.map { "\($0.name)=\($0.state)" }.joined(separator: ", "))")
                 if let n = env["WHEEL_ATTACH_REMOVE"].flatMap(Int.init), tray.chips.indices.contains(n - 1) {
                     tray.remove(tray.chips[n - 1].id)
