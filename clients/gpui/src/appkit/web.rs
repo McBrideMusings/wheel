@@ -1246,6 +1246,23 @@ impl Pages {
     }
 }
 
+/// A page opens a window only from a click or a key the person pressed, never on its own, so a
+/// script cannot keep sending the system browser pages (`links.open = os`).
+fn no_popups_unasked(configuration: &WKWebViewConfiguration) {
+    unsafe { configuration.preferences().setJavaScriptCanOpenWindowsAutomatically(false) };
+}
+
+/// The keys held when `action` was asked for.
+fn held_of(action: &WKNavigationAction) -> Held {
+    let flags = unsafe { action.modifierFlags() };
+    Held {
+        command: flags.contains(NSEventModifierFlags::Command),
+        shift: flags.contains(NSEventModifierFlags::Shift),
+        option: flags.contains(NSEventModifierFlags::Option),
+        control: flags.contains(NSEventModifierFlags::Control),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1276,22 +1293,5 @@ mod tests {
     #[test]
     fn literals_quote_as_javascript() {
         assert_eq!(literal("a\"b\n"), "\"a\\\"b\\n\"");
-    }
-}
-
-/// A page opens a window only from a click or a key the person pressed, never on its own, so a
-/// script cannot keep sending the system browser pages (`links.open = os`).
-fn no_popups_unasked(configuration: &WKWebViewConfiguration) {
-    unsafe { configuration.preferences().setJavaScriptCanOpenWindowsAutomatically(false) };
-}
-
-/// The keys held when `action` was asked for.
-fn held_of(action: &WKNavigationAction) -> Held {
-    let flags = unsafe { action.modifierFlags() };
-    Held {
-        command: flags.contains(NSEventModifierFlags::Command),
-        shift: flags.contains(NSEventModifierFlags::Shift),
-        option: flags.contains(NSEventModifierFlags::Option),
-        control: flags.contains(NSEventModifierFlags::Control),
     }
 }
