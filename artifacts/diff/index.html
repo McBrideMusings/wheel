@@ -63,7 +63,7 @@
   const out = document.getElementById("out");
   const comments = [];
   let pick = null; // {file, side, start, end}
-  let editing = null; // the comment being written: {file, side, start, end}
+  let editing = null; // the comment being written: {file, side, start, end, text}
   const LINES = 20; // lines one "Show" reveals
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -219,6 +219,8 @@
     card.append(el("div", "where", where({ path: f.newPath || f.name, side: sel.side, startLine: sel.start, endLine: sel.end })));
     const text = el("textarea");
     text.setAttribute("aria-label", "Comment");
+    text.value = sel.text || "";
+    text.addEventListener("input", () => { sel.text = text.value; });
     const actions = el("div", "actions");
     const cancel = el("button", null, "Cancel");
     cancel.type = "button";
@@ -250,7 +252,8 @@
       pick = { file: f, side, start: n, end: n };
     }
     const others = [editing && editing.file].filter((x) => x && x !== f);
-    editing = pick;
+    // The words typed so far stay when the pick moves.
+    editing = { ...pick, text: editing ? editing.text : "" };
     drawFile(f);
     others.forEach(drawFile);
   }

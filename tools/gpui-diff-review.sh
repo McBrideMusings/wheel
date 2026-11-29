@@ -12,6 +12,8 @@
 # Case 6: a range comment (new 31-33, by + and shift-+), a one-line comment on a deleted line
 #         (old 50) and a note come back from `wheel artifact state <pane> review` with their
 #         snippets.
+# Case 7: words typed in a comment box stay when Show all redraws the file.
+# Case 8: a new file (hunk -0,0 +1,5) draws its five lines and no gap row.
 #
 #   tools/gpui-diff-review.sh [path to wheel-gpui]
 #   default: clients/gpui/target/debug/wheel-gpui
@@ -65,6 +67,8 @@ b = open(p + "/b.txt").read().splitlines()
 b[4] = "b five"
 open(p + "/b.txt", "w").write("\n".join(b) + "\n")
 PY
+printf 'c 1\nc 2\nc 3\nc 4\nc 5\n' > "$P/c.txt"
+git -C "$P" add -N c.txt
 git -C "$P" diff > "$T/change.patch"
 cp "$T/change.patch" "$P/change.patch"
 sed -i '' 's/^b five$/b FIVE/' "$P/b.txt"
@@ -82,10 +86,10 @@ echo "space $SPACE: pane $PANE, post $POST_DIR"
 if python3 - "$POST_DIR/snapshot.json" "$P" <<'PY'
 import json, sys
 files = json.load(open(sys.argv[1]))["files"]
-assert sorted(files) == ["b.txt", "src/a.rs"], sorted(files)
+assert sorted(files) == ["b.txt", "c.txt", "src/a.rs"], sorted(files)
 assert files["src/a.rs"] == open(sys.argv[2] + "/src/a.rs").read()
 PY
-then pass "1 snapshot.json holds src/a.rs and b.txt, as they were at artifact new"
+then pass "1 snapshot.json holds src/a.rs, b.txt and c.txt, as they were at artifact new"
 else fail "1 snapshot.json: $(ls "$POST_DIR") $(cat "$T/post.txt")"; fi
 
 env -u WHEEL_SPACE -u WHEEL_PANE WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$PORT/ws" \
@@ -114,8 +118,8 @@ const row=(f,k,n)=>[...sec(f).querySelectorAll(".row."+k)].find(r=>r.querySelect
 const btn=(root,t)=>[...root.querySelectorAll("button")].find(b=>b.textContent===t);'
 js() { evaljs "$PANE" "{ $HELP $1 }"; }
 
-wait_eval "$PANE" 'document.readyState + " " + document.querySelectorAll("section").length' "complete 2" > "$T/ready.txt" \
-  || fail "page never drew two files: $(cat "$T/ready.txt")"
+wait_eval "$PANE" 'document.readyState + " " + document.querySelectorAll("section").length' "complete 3" > "$T/ready.txt" \
+  || fail "page never drew three files: $(cat "$T/ready.txt")"
 
 # Case 2
 G=$(js 'JSON.stringify(gaps("src/a.rs"))')
@@ -155,6 +159,16 @@ assert r["note"] == "looks fine", r
 PY
 then pass "6 review: $(tr -d '\n' < "$T/review.json")"
 else fail "6 review: $(cat "$T/review.json")"; fi
+
+# Case 7
+js 'row("src/a.rs","add",32).querySelector(".g button").click(); const c=sec("src/a.rs").querySelector(".card textarea"); c.value="half a thought"; c.dispatchEvent(new Event("input")); "ok"' > /dev/null
+js 'btn(sec("src/a.rs").querySelectorAll(".gap")[0],"Show all").click(); "ok"' > /dev/null
+G=$(js 'JSON.stringify([sec("src/a.rs").querySelector(".card textarea")?.value, sec("src/a.rs").querySelectorAll(".gap").length])')
+case "$G" in *'half a thought'*) pass "7 draft kept through Show all: $G" ;; *) fail "7 draft lost: $G" ;; esac
+
+# Case 8
+G=$(js 'JSON.stringify([gaps("c.txt").length, sec("c.txt").querySelectorAll(".row.add").length, row("c.txt","add",5)?.querySelector(".t").textContent])')
+case "$G" in *'[0,5,'*'+c 5'*) pass "8 new file: $G" ;; *) fail "8 new file: $G" ;; esac
 
 curl -s -H "$AUTH" -X POST "http://127.0.0.1:$DEBUG/window/snapshot?path=$T/after.png" > /dev/null
 echo "snapshot $T/after.png"

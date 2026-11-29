@@ -4357,19 +4357,18 @@ fn patch_snapshot(files: &[wheel_proto::PostFile]) -> Result<Option<Scratch>, Fa
         return Ok(None);
     }
     let here = std::env::current_dir().map_err(|e| Fail::Other(format!("this directory: {e}")))?;
-    let root = std::process::Command::new("git")
-        .args(["rev-parse", "--show-toplevel"])
-        .current_dir(&here)
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()))
+    // The checkout's top: the nearest folder up from here holding `.git` (a folder, or the file
+    // a linked worktree has).
+    let root = here
+        .ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .map(Path::to_path_buf)
         .unwrap_or(here);
     let mut paths: Vec<String> = Vec::new();
     for patch in patches {
-        let text = std::fs::read_to_string(&patch.from)
+        let bytes = std::fs::read(&patch.from)
             .map_err(|e| Fail::Other(format!("{}: {e}", patch.from)))?;
-        for path in patched_paths(&text) {
+        for path in patched_paths(&String::from_utf8_lossy(&bytes)) {
             if !paths.contains(&path) {
                 paths.push(path);
             }
@@ -4428,15 +4427,20 @@ fn patched_paths(patch: &str) -> Vec<String> {
 }
 
 /// Each path's contents under `root` that is a UTF-8 file of at most a megabyte, up to 100 files
-/// and 10 MB in all.
+/// and 10 MB in all. A path whose real location, links followed, is outside `root` is skipped, so a
+/// patch naming a link to a key elsewhere never copies the key.
 fn snapshot_of(root: &Path, paths: &[String]) -> serde_json::Map<String, serde_json::Value> {
     let mut out = serde_json::Map::new();
+    let Ok(root) = root.canonicalize() else { return out };
     let mut total = 0;
     for path in paths {
         if out.len() == SNAPSHOT_FILES {
             break;
         }
-        let file = root.join(path);
+        let Ok(file) = root.join(path).canonicalize() else { continue };
+        if !file.starts_with(&root) {
+            continue;
+        }
         let Ok(meta) = std::fs::metadata(&file) else { continue };
         if !meta.is_file() || meta.len() > SNAPSHOT_FILE_BYTES || total + meta.len() > SNAPSHOT_BYTES {
             continue;
@@ -7532,15 +7536,19 @@ mod patch_snapshot_tests {
     }
 
     #[test]
-    fn reads_utf8_files_under_the_root_and_skips_missing_and_binary_ones() {
+    fn reads_utf8_files_under_the_root_and_skips_missing_binary_and_escaping_ones() {
         let root = std::env::temp_dir().join(format!("wheel-snapshot-test-{}", std::process::id()));
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(root.join("src/a.rs"), "one\ntwo\n").unwrap();
         std::fs::write(root.join("bin"), [0xff, 0xfe]).unwrap();
-        let paths = ["src/a.rs", "bin", "missing"].map(String::from);
+        let outside = root.with_extension("outside");
+        std::fs::write(&outside, "secret\n").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("key")).unwrap();
+        let paths = ["src/a.rs", "bin", "missing", "key"].map(String::from);
         let got = snapshot_of(&root, &paths);
         std::fs::remove_dir_all(&root).unwrap();
-        assert_eq!(got.len(), 1);
+        std::fs::remove_file(&outside).unwrap();
+        assert_eq!(got.len(), 1, "{got:?}");
         assert_eq!(got["src/a.rs"], "one\ntwo\n");
     }
 }
