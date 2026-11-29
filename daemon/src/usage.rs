@@ -1619,6 +1619,40 @@ mod tests {
     }
 
     #[test]
+    fn a_signed_out_login_names_its_item_and_the_case() {
+        let dir = std::env::temp_dir().join(format!("wheel-signed-out-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let login = Login {
+            service: "Claude Code-credentials".into(),
+            dir: Some(dir.clone()),
+            in_keychain: false,
+        };
+        let item = format!("{}/.credentials.json", dir.display());
+        let message = |raw: &str| {
+            std::fs::write(dir.join(".credentials.json"), raw).unwrap();
+            match read_login(&login) {
+                Err(UsageFailure::NotLoggedIn(message)) => message,
+                other => panic!("not signed out: {:?}", other.err()),
+            }
+        };
+        let no_token = message("{}");
+        assert!(
+            no_token.starts_with(&format!("signed out: {item} holds no readable token")),
+            "{no_token}"
+        );
+        let expired = message(r#"{"claudeAiOauth":{"accessToken":"t","expiresAt":1000}}"#);
+        assert!(
+            expired.starts_with(&format!("signed out: {item} expired at unix ms 1000")),
+            "{expired}"
+        );
+        assert!(
+            expired.contains(&format!("open Claude Code with {}", dir.display())),
+            "{expired}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn an_idle_account_with_no_five_hour_window_has_no_5h_window() {
         // A session-group limit beside a null five_hour does not stand in: null is no window.
         let raw = parse_usage(
