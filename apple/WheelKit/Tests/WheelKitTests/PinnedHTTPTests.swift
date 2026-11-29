@@ -63,4 +63,34 @@ extension PinnedHTTPTests {
         #expect(events.first == .head(status: 200, headers: ["Content-Length": "2"]))
         #expect(body(events) == "hi")
     }
+
+    @Test func aFramedHTTP11AnswerKeepsItsConnectionAndOneThatSaysCloseOrRunsToTheEndDoesNot() throws {
+        var kept = HTTPResponseReader()
+        _ = try kept.feed(Data("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi".utf8))
+        #expect(kept.keepsConnection)
+        var closing = HTTPResponseReader()
+        _ = try closing.feed(Data("HTTP/1.1 200 OK\r\nConnection: Keep-Alive, close\r\nContent-Length: 2\r\n\r\nhi".utf8))
+        #expect(!closing.keepsConnection)
+        var unframed = HTTPResponseReader()
+        _ = try unframed.feed(Data("HTTP/1.1 200 OK\r\n\r\nhi".utf8))
+        #expect(!unframed.keepsConnection)
+        var old = HTTPResponseReader()
+        _ = try old.feed(Data("HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nhi".utf8))
+        #expect(!old.keepsConnection)
+    }
+
+    @Test func theAnswerToAHeadRequestEndsAtItsHead() throws {
+        var reader = HTTPResponseReader(bodyless: true)
+        let events = try reader.feed(Data("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n".utf8))
+        #expect(events == [.head(status: 200, headers: ["Content-Length": "10"]), .end])
+        #expect(reader.keepsConnection)
+    }
+
+    @Test func aKeptConnectionsRequestAsksNoClose() throws {
+        let request = URLRequest(url: URL(string: "https://10.0.0.2:7430/artifacts/p1/a.png")!)
+        let kept = String(decoding: try #require(PinnedHTTPCallHead.of(request)), as: UTF8.self)
+        #expect(!kept.contains("Connection:"))
+        let closing = String(decoding: try #require(PinnedHTTPCallHead.of(request, closing: true)), as: UTF8.self)
+        #expect(closing.contains("\r\nConnection: close\r\n"))
+    }
 }
