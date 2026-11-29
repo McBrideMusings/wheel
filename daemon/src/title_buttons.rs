@@ -4,12 +4,12 @@
 //! wheeld parses the entries, runs `state` on its `every` timer, runs `command` on a press, and
 //! tells every client when a space's list changes. The client only draws it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use wheel_proto::{ServerMsg, SettingOrigin, TitleButtonInfo, TitleSide};
+use wheel_proto::{ServerMsg, SettingOrigin, SpaceInfo, TitleButtonInfo, TitleSide};
 
 use crate::server::AppState;
 use crate::settings::FILE;
@@ -188,6 +188,9 @@ pub(crate) fn info(entry: &Entry, printed: Option<&Printed>) -> TitleButtonInfo 
 pub(crate) struct Buttons {
     seen: HashMap<(String, String), Seen>,
     told: HashMap<String, Vec<TitleButtonInfo>>,
+    /// Entries read ahead for a space about to be made, by its real folder, so the layout that
+    /// first lists it can be preceded by its list without reading a file under the spaces lock.
+    ahead: HashMap<String, Vec<Entry>>,
     /// Buttons whose `command` is running, so a second press waits for it.
     pressing: HashSet<(String, String)>,
     /// The id the next `state` run gets.
@@ -243,6 +246,63 @@ impl AppState {
             .iter()
             .map(|e| info(e, printed_for(&buttons.seen, &id, e)))
             .collect())
+    }
+
+    /// Every space's buttons now, by space id, for the `status` reply.
+    pub(crate) async fn title_button_lists(&self) -> BTreeMap<String, Vec<TitleButtonInfo>> {
+        let spaces: Vec<(String, String)> =
+            self.spaces.lock().unwrap().spaces.iter().map(|s| (s.id.clone(), s.cwd.clone())).collect();
+        let machine = self.machine_file();
+        // Reading a project folder can stall on a guarded or synced volume.
+        let Ok(resolved) = tokio::task::spawn_blocking(move || resolve_all(&machine, &spaces)).await
+        else {
+            return BTreeMap::new();
+        };
+        let buttons = self.title_buttons.lock().unwrap();
+        resolved
+            .into_iter()
+            .map(|(id, _, entries)| {
+                let list = entries.iter().map(|e| info(e, printed_for(&buttons.seen, &id, e))).collect();
+                (id, list)
+            })
+            .collect()
+    }
+
+    /// Read the entries of a space about to be made in `cwd`, off the runtime's threads, for
+    /// [`Self::announce_title_buttons`]. [`Self::forget_title_buttons_ahead`] drops them after.
+    pub(crate) async fn read_title_buttons_ahead(&self, cwd: &str) {
+        let cwd = crate::spaces::real_dir(cwd);
+        let machine = self.machine_file();
+        let dir = cwd.clone();
+        // Reading a project folder can stall on a guarded or synced volume.
+        if let Ok(entries) = tokio::task::spawn_blocking(move || resolve(&machine, &dir)).await {
+            self.title_buttons.lock().unwrap().ahead.insert(cwd, entries);
+        }
+    }
+
+    pub(crate) fn forget_title_buttons_ahead(&self, cwd: &str) {
+        self.title_buttons.lock().unwrap().ahead.remove(&crate::spaces::real_dir(cwd));
+    }
+
+    /// Send `title_buttons_changed` for each of `spaces` its clients were never told about whose
+    /// entries were read ahead, so the layout that first lists a new space reaches a client after
+    /// its buttons and its row draws whole from its first frame. Called with the spaces lock held,
+    /// just before that layout goes out; it reads no file. A space made another way gets its list
+    /// from the next pass of the loop.
+    pub(crate) fn announce_title_buttons(&self, spaces: &[SpaceInfo]) {
+        let mut buttons = self.title_buttons.lock().unwrap();
+        for space in spaces {
+            if buttons.told.contains_key(&space.id) {
+                continue;
+            }
+            let Some(entries) = buttons.ahead.remove(&space.cwd) else {
+                continue;
+            };
+            let list: Vec<TitleButtonInfo> =
+                entries.iter().map(|e| info(e, printed_for(&buttons.seen, &space.id, e))).collect();
+            buttons.told.insert(space.id.clone(), list.clone());
+            let _ = self.global.send(ServerMsg::TitleButtonsChanged { space: space.id.clone(), buttons: list });
+        }
     }
 
     /// Run button `id`'s `command` in the space's directory, detached; its exit is logged. Refused

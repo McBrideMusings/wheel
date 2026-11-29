@@ -1116,6 +1116,7 @@ impl AppState {
             watches: self.watches(),
             refreshes: self.refreshes().await,
             usage_board: Box::new(self.usage_board()),
+            title_buttons: self.title_button_lists().await,
             agents,
             shell_integration: self.shell_problem.lock().unwrap().clone(),
             login_path: self.login_path.lock().unwrap().clone(),
@@ -2093,9 +2094,12 @@ async fn handle(
                 Err("a space with no window cannot be shown; give focus or background, not both"
                     .to_string())
             } else {
-                state
-                    .space_create(cwd, name, background, pane.as_deref(), session.as_deref())
-                    .map(|s| s.id)
+                state.read_title_buttons_ahead(&cwd).await;
+                let made = state
+                    .space_create(cwd.clone(), name, background, pane.as_deref(), session.as_deref())
+                    .map(|s| s.id);
+                state.forget_title_buttons_ahead(&cwd);
+                made
             };
             if let (true, Ok(id)) = (focus, &made) {
                 let _ = state.focus_requested(Some(id), None);

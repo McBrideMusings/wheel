@@ -2358,6 +2358,10 @@ pub enum ServerMsg {
         /// Every coding agent's usage as the strip and the Usage window show it.
         #[serde(default)]
         usage_board: Box<UsageBoard>,
+        /// Each space's title-row buttons by space id, as `title_buttons` lists them, so a client
+        /// draws a space's row whole from its first frame.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        title_buttons: std::collections::BTreeMap<String, Vec<TitleButtonInfo>>,
         /// Every agent the daemon knows, with whether its program was found, sorted by name.
         #[serde(default)]
         agents: Vec<AgentInfo>,
@@ -2992,7 +2996,8 @@ pub enum ServerMsg {
         buttons: Vec<TitleButtonInfo>,
     },
     /// A space's title-row buttons changed: the files changed or a `state` command printed
-    /// something new. Sent to every client.
+    /// something new. Sent to every client, and for a space `space_create` makes before the `spaces` broadcast
+    /// that first lists it.
     TitleButtonsChanged {
         space: String,
         buttons: Vec<TitleButtonInfo>,

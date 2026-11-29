@@ -947,6 +947,7 @@ impl AppState {
     /// Send the layout to every client without writing it: for a change a restart need not keep,
     /// such as an agent's context figure, which the next save carries and the agent reports again.
     fn broadcast_layout(&self, spaces: &Spaces) {
+        self.announce_title_buttons(&spaces.spaces);
         let _ = self.global.send(ServerMsg::Spaces {
             spaces: spaces.spaces.clone(),
             sessions: spaces.sessions.clone(),

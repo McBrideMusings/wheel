@@ -650,7 +650,16 @@ impl Client {
                     let fresh = matches!(message.as_ref(), ServerMsg::Status { .. });
                     self.apply(layout, !fresh);
                     self.prune_plugins();
-                    self.ask_title_buttons(fresh);
+                    // A wheeld that carries the lists in `status` needs no asking; an older one is asked.
+                    let carried = match message.as_ref() {
+                        ServerMsg::Status { title_buttons, .. } if !title_buttons.is_empty() => {
+                            self.title_buttons = title_buttons.clone().into_iter().collect();
+                            self.title_asked = title_buttons.keys().cloned().collect();
+                            true
+                        }
+                        _ => false,
+                    };
+                    self.ask_title_buttons(fresh && !carried);
                     self.ask_plugins(true);
                     self.show_made_session();
                     if fresh {

@@ -94,6 +94,7 @@ async fn call_json(ws: &mut Ws, msg: serde_json::Value) -> ServerMsg {
             // a reply can arrive behind one. A test that wants one reads it with `recv` itself.
             ServerMsg::Spaces { .. }
             | ServerMsg::SpaceFocused { .. }
+            | ServerMsg::TitleButtonsChanged { .. }
             | ServerMsg::PaneReload { .. }
             | ServerMsg::PaneConsoleAppended { .. }
             | ServerMsg::ArtifactGone { .. }
@@ -199,6 +200,11 @@ async fn changes_reach_every_client_and_the_last_pane_leaves_an_empty_one() {
     let mut watcher = connect(&url).await;
 
     let space = created(&mut ws, new_space("/tmp")).await;
+    // A new space's title-row buttons go out just before the layout that lists it.
+    let ServerMsg::TitleButtonsChanged { space: told, .. } = recv(&mut watcher).await else {
+        panic!("watcher gets the new space's title buttons first")
+    };
+    assert_eq!(told, space);
     let ServerMsg::Spaces { spaces, .. } = recv(&mut watcher).await else {
         panic!("watcher gets the new layout")
     };

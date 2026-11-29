@@ -218,3 +218,51 @@ async fn a_project_folder_made_after_wheeld_started_is_watched() {
         "a button in a project folder made after wheeld started never reached the client"
     );
 }
+
+/// The next frame on `ws` that `want` picks, within `limit`; every frame read on the way.
+async fn frames_until(ws: &mut Ws, limit: Duration, want: impl Fn(&serde_json::Value) -> bool) -> Vec<serde_json::Value> {
+    let deadline = tokio::time::Instant::now() + limit;
+    let mut seen = vec![];
+    while let Ok(Some(Ok(frame))) = tokio::time::timeout_at(deadline, ws.next()).await {
+        let Message::Text(text) = frame else { continue };
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let done = want(&value);
+        seen.push(value);
+        if done {
+            return seen;
+        }
+    }
+    panic!("no wanted frame within {limit:?}; saw {seen:?}");
+}
+
+fn ids(buttons: &serde_json::Value) -> Vec<String> {
+    buttons.as_array().unwrap().iter().map(|b| b["id"].as_str().unwrap().to_owned()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_space_reaches_a_client_with_its_buttons_already_known() {
+    let (dir, _daemon, mut ws) = start("first-frame", "true").await;
+
+    // `status` carries every space's list, so the first frame showing `s1` has its buttons.
+    ws.send(Message::Text(serde_json::json!({"op": "status", "req": 7}).to_string().into())).await.unwrap();
+    let frames = frames_until(&mut ws, Duration::from_secs(10), |v| v["req"] == 7).await;
+    let status = frames.last().unwrap();
+    assert_eq!(ids(&status["title_buttons"]["s1"]), ["probe"], "status: {status}");
+
+    // A new space whose project adds an entry: its list goes out before the layout listing it.
+    let other = dir.0.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("wheel.toml"), "[[title.button]]\nid = 'deploy'\nicon = 'bolt'\ncommand = 'true'\n").unwrap();
+    let create = serde_json::json!({"op": "space_create", "req": 8, "cwd": other, "background": true});
+    ws.send(Message::Text(create.to_string().into())).await.unwrap();
+    let frames = frames_until(&mut ws, Duration::from_secs(10), |v| {
+        v["ev"] == "spaces" && v["spaces"].as_array().unwrap().iter().any(|s| s["id"] != "s1")
+    })
+    .await;
+    let space = frames.last().unwrap()["spaces"].as_array().unwrap().iter().find(|s| s["id"] != "s1").unwrap()["id"].clone();
+    let told = frames
+        .iter()
+        .find(|v| v["ev"] == "title_buttons_changed" && v["space"] == space)
+        .unwrap_or_else(|| panic!("no title_buttons_changed for {space} before the layout listing it: {frames:?}"));
+    assert_eq!(ids(&told["buttons"]), ["probe", "deploy"], "{told}");
+}
