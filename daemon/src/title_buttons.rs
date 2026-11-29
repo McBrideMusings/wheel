@@ -275,7 +275,7 @@ impl AppState {
             return Ok(());
         };
         tokio::spawn(async move {
-            match run(&command, &cwd, &key.0, PRESS_TIMEOUT).await {
+            match run(&command, &cwd, &key.0, PRESS_TIMEOUT, &state.warden).await {
                 Ok((status, _)) => {
                     tracing::info!(space = %key.0, button = %key.1, %status, "title button command finished")
                 }
@@ -377,7 +377,7 @@ impl AppState {
                 return;
             };
             tokio::spawn(async move {
-                let printed = match run(&command, &cwd, &space, STATE_TIMEOUT).await {
+                let printed = match run(&command, &cwd, &space, STATE_TIMEOUT, &state.warden).await {
                     Ok((0, out)) => {
                         let line = out.lines().rev().find(|l| !l.trim().is_empty());
                         match line.map(serde_json::from_str::<Printed>) {
@@ -411,15 +411,18 @@ impl AppState {
     }
 }
 
-/// Run `command` through `/bin/sh -c` in `cwd`, as the leader of its own process group; its exit
-/// code and the first [`OUTPUT_CAP`] bytes of stdout. After `limit` the whole group is killed, so a
-/// `state` that backgrounds or pipes into something leaves nothing running.
+/// Run `command` through `/bin/sh -c` in `cwd`, in a warden-led process group
+/// ([`crate::refresh::Group`]); its exit code and the first [`OUTPUT_CAP`] bytes of stdout. The
+/// whole group is killed when the command ends or after `limit`, so a `state` that backgrounds or
+/// pipes into something leaves nothing running, and the warden kills it if wheeld exits mid-run.
 async fn run(
     command: &str,
     cwd: &str,
     space: &str,
     limit: Duration,
+    warden: &Path,
 ) -> Result<(i32, String), String> {
+    let mut group = crate::refresh::Group::arm(space, warden).await?;
     let mut child = tokio::process::Command::new("/bin/sh")
         .arg("-c")
         .arg(command)
@@ -429,10 +432,10 @@ async fn run(
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
-        .process_group(0)
+        .process_group(group.pgid)
+        .kill_on_drop(true)
         .spawn()
         .map_err(|e| e.to_string())?;
-    let pid = child.id().ok_or("the command ended before it started")?;
     let out = child.stdout.take().ok_or("no stdout")?;
     let read = async {
         let mut buf = Vec::new();
@@ -446,8 +449,7 @@ async fn run(
     };
     let result = tokio::time::timeout(limit, read).await;
     // Whatever is left of the group, a finished command's background children included.
-    // SAFETY: killpg takes a plain process group id and touches no memory of ours.
-    unsafe { libc::killpg(pid as i32, libc::SIGKILL) };
+    group.kill();
     result.map_err(|_| format!("ran longer than {} s", limit.as_secs()))?
 }
 
