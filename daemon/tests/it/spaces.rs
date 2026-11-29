@@ -8980,3 +8980,31 @@ async fn a_quiet_pane_stays_quiet_through_a_kind_change_until_its_push_is_on() {
         other => panic!("expected an error, got {other:?}"),
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreadable_layout_is_moved_aside_and_wheeld_starts_empty() {
+    let dir = std::env::temp_dir().join(format!("wheel-unreadable-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let state_file = dir.join("spaces.json");
+    std::fs::write(&state_file, "{\"spaces\": [{\"id\": 7}]").unwrap();
+    let state = wheeld::AppState::new(
+        "/dev/null".into(),
+        TOKEN.into(),
+        dir.clone(),
+        env!("CARGO_BIN_EXE_wheeld").into(),
+    );
+    state.restore_spaces(state_file.clone()).await.unwrap();
+    assert!(state.spaces().spaces.is_empty());
+    let aside: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.starts_with("spaces.json.unreadable-"))
+        .collect();
+    assert_eq!(aside.len(), 1, "{aside:?}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join(&aside[0])).unwrap(),
+        "{\"spaces\": [{\"id\": 7}]"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
