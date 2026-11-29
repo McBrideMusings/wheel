@@ -2415,22 +2415,32 @@ impl AppState {
         // A pane that closed while the agent spawned ends the agent it was given.
         self.install(pane, new, None).map_err(|e| (e, false))?;
         let live = self.agent(&name).map_err(|e| (e, true))?;
+        let could_not_start = |e: String| {
+            tracing::warn!(%space, %pane, %name, error = %e, "agent could not start");
+            (
+                format!(
+                    "agent {name} in pane {pane} could not start: {e}. Its pane stays open showing the error; wheel pane close removes it"
+                ),
+                true,
+            )
+        };
         if let Some(message) = message {
-            live.send(message).map_err(|e| (e, true))?;
+            if let Err(e) = live.send(message) {
+                // A start the agent refused can give up before its first message reaches it; the
+                // refusal is why the start failed. Giving up settles the start right after.
+                if matches!(live.state(), AgentState::GaveUp { .. }) {
+                    if let Err(why) = live.started().await {
+                        return Err(could_not_start(why));
+                    }
+                }
+                return Err((e, true));
+            }
         }
         tracing::info!(%space, %pane, %name, "agent started");
         let start_wait = self.agent_timing.lock().unwrap().start_wait;
         match tokio::time::timeout(start_wait, live.started()).await {
             Ok(Ok(())) => tracing::info!(%name, "agent ready"),
-            Ok(Err(e)) => {
-                tracing::warn!(%space, %pane, %name, error = %e, "agent could not start");
-                return Err((
-                    format!(
-                        "agent {name} in pane {pane} could not start: {e}. Its pane stays open showing the error; wheel pane close removes it"
-                    ),
-                    true,
-                ));
-            }
+            Ok(Err(e)) => return Err(could_not_start(e)),
             Err(_) => {
                 tracing::info!(%name, wait_ms = start_wait.as_millis() as u64, "agent still starting")
             }
