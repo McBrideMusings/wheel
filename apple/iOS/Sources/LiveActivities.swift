@@ -75,13 +75,33 @@ final class LiveActivities {
     private func follow(_ activity: Activity<WheelActivityAttributes>, servers: ServerList) {
         guard followed.insert(activity.id).inserted else { return }
         let attributes = activity.attributes
-        Log.info("live activity \(activity.id) for session \(attributes.session) on server \(attributes.server)")
-        Task {
-            for await data in activity.pushTokenUpdates {
-                servers.activityToken(Self.hex(data), server: attributes.server, session: attributes.session)
-            }
-            followed.remove(activity.id)
+        let id = activity.id
+        Log.info("live activity \(id) for session \(attributes.session) on server \(attributes.server)")
+        // A session has one activity: another for it (a start wheeld sent again after a restart)
+        // replaces it, so the older one ends here, where its token is still known.
+        let older = Activity<WheelActivityAttributes>.activities
+            .filter { $0.id != id && $0.attributes.server == attributes.server && $0.attributes.session == attributes.session }
+            .map(\.id)
+        for old in older {
+            Log.info("live activity \(old) replaced by \(id); ending it")
+            Task.detached { await Self.end(id: old) }
         }
+        Task {
+            var last: String?
+            for await data in activity.pushTokenUpdates {
+                let token = Self.hex(data)
+                last = token
+                servers.activityToken(token, server: attributes.server, session: attributes.session)
+            }
+            // The activity ended: its token goes, so a reconnect never registers it again.
+            if let last { servers.activityEnded(token: last, server: attributes.server, session: attributes.session) }
+            followed.remove(id)
+        }
+    }
+
+    private nonisolated static func end(id: String) async {
+        guard let activity = Activity<WheelActivityAttributes>.activities.first(where: { $0.id == id }) else { return }
+        await activity.end(nil, dismissalPolicy: .immediate)
     }
 
     private static func hex(_ data: Data) -> String {

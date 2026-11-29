@@ -426,6 +426,12 @@ final class PhoneModel {
         }
     }
 
+    /// An activity ended: its token is not sent again, unless another activity of the session
+    /// already replaced it.
+    func forgetActivityToken(_ token: String, session: String) {
+        if activityTokens[session] == token { activityTokens[session] = nil }
+    }
+
     private func registerActivities() {
         guard let client, serverOffer.has("activity_register") else { return }
         if let activityStart { client.send(.activityRegister(req: client.req(), token: activityStart, session: nil)) }

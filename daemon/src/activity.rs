@@ -29,6 +29,9 @@ use crate::settings::PUSH_LIVE_ACTIVITY;
 const SETTLE: Duration = Duration::from_millis(300);
 /// The type name of the phone's `ActivityAttributes`, which a push-to-start names.
 const ATTRIBUTES_TYPE: &str = "WheelActivityAttributes";
+/// How long after a push Apple did not take the follower sends again, so an end that failed
+/// still ends the activity when nothing else changes.
+const RETRY: Duration = Duration::from_secs(30);
 
 /// Wakes the follower when a phone registers a token.
 #[derive(Default)]
@@ -211,28 +214,30 @@ struct Book {
 }
 
 impl AppState {
-    async fn activity_sync(&self, book: &mut Book) {
-        if !self.setting(PUSH_LIVE_ACTIVITY, None).is_ok_and(|v| v == "true") {
-            return;
-        }
+    /// Send each activity what changed. True when a push failed and should be tried again.
+    async fn activity_sync(&self, book: &mut Book) -> bool {
         let devices = self.devices.activity_tokens();
         if devices.is_empty() {
-            return;
+            return false;
         }
-        let Ok(config) = self.push_config() else { return };
+        let Ok(config) = self.push_config() else { return false };
         let jwt = match self.push_jwt(&config) {
             Ok(jwt) => jwt,
             Err(why) => {
                 tracing::warn!(%why, "live activity not sent");
-                return;
+                return false;
             }
         };
-        let spaces = self.spaces();
-        let perms = self.perms.list();
-        let now = {
+        // Turned off, every running activity ends and none starts.
+        let now = if self.setting(PUSH_LIVE_ACTIVITY, None).is_ok_and(|v| v == "true") {
+            let spaces = self.spaces();
+            let perms = self.perms.list();
             let book = self.statuses.lock().unwrap();
             contents(&spaces, &|p| book.pane(p).cloned(), &perms)
+        } else {
+            BTreeMap::new()
         };
+        let mut retry = false;
         let secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
@@ -298,13 +303,15 @@ impl AppState {
                         book.sent.remove(&key);
                     }
                     Outcome::Failed(why) => {
-                        tracing::warn!(%device, %session, event, %why, "live activity not sent");
+                        tracing::warn!(%device, %session, event, %why, "live activity not sent; trying again");
+                        retry = true;
                     }
                 }
             }
         }
         // A session that stopped before its activity said its token ends once the token arrives.
         book.starting.retain(|(_, session)| now.contains_key(session));
+        retry
     }
 }
 
@@ -313,8 +320,10 @@ pub(crate) fn follow(state: Arc<AppState>) {
     let mut events = state.global.subscribe();
     tokio::spawn(async move {
         let mut book = Book::default();
+        let mut retry = false;
         loop {
             tokio::select! {
+                () = tokio::time::sleep(RETRY), if retry => {}
                 event = events.recv() => match event {
                     Ok(ServerMsg::StatusChanged { .. }
                     | ServerMsg::Spaces { .. }
@@ -327,8 +336,8 @@ pub(crate) fn follow(state: Arc<AppState>) {
                 () = state.activity.poke.notified() => {}
             }
             tokio::time::sleep(SETTLE).await;
-            while let Ok(_) = events.try_recv() {}
-            state.activity_sync(&mut book).await;
+            while events.try_recv().is_ok() {}
+            retry = state.activity_sync(&mut book).await;
         }
     });
 }

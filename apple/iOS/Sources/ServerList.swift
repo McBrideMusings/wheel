@@ -128,6 +128,10 @@ final class ServerList {
         model.activityToken(token, session: session)
     }
 
+    func activityEnded(token: String, server: String, session: String) {
+        servers.first(where: { $0.serverId == server })?.forgetActivityToken(token, session: session)
+    }
+
     /// The island's Deny or Allow, sent to the wheeld the request is waiting on.
     func answer(server: String, request: String, allow: Bool) async {
         guard let model = servers.first(where: { $0.serverId == server }) else {
