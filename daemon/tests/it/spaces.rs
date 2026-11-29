@@ -1253,17 +1253,36 @@ async fn a_web_pane_serves_its_artifact_and_reloads_on_change() {
     assert_eq!(http_get(&addr, &page, &bearer).await.0, 200);
     assert_eq!(http_get(&addr, &page, "").await.0, 401, "no token");
     // A video player loads its file in byte ranges: each range gets only its bytes, never the
-    // whole file again, and the answer stays out of every cache.
+    // whole file again.
     let (status, response) = http_get(&addr, &page, &format!("{cookie}Range: bytes=3-5\r\n")).await;
     assert_eq!(status, 206, "{response}");
     assert!(response.contains("content-range: bytes 3-5/10\r\n"), "{response}");
-    assert!(response.contains("cache-control: no-store\r\n"), "{response}");
     assert!(response.ends_with("\r\n\r\none"), "{response}");
     let (status, response) = http_get(&addr, &page, &format!("{cookie}Range: bytes=50-\r\n")).await;
     assert_eq!(status, 416, "a range past the end: {response}");
+    // A file is kept by the web view but asked for again on every use, and the copy it holds is
+    // answered 304 with no body while the file is unchanged.
     let (_, response) = http_get(&addr, &page, &cookie).await;
     assert!(response.contains("accept-ranges: bytes\r\n"), "{response}");
-    assert!(response.contains("cache-control: no-store\r\n"), "{response}");
+    assert!(response.contains("cache-control: no-cache\r\n"), "{response}");
+    let tag = response
+        .lines()
+        .find_map(|l| l.strip_prefix("etag: "))
+        .expect("an etag")
+        .to_string();
+    let held = format!("{cookie}If-None-Match: {tag}\r\n");
+    let (status, response) = http_get(&addr, &page, &held).await;
+    assert_eq!(status, 304, "{response}");
+    assert!(response.ends_with("\r\n\r\n"), "no body: {response}");
+    let (status, _) = http_get(&addr, &page, &format!("{cookie}If-None-Match: \"other\"\r\n")).await;
+    assert_eq!(status, 200, "another version");
+    // A range of an older version is answered with the whole file.
+    let stale = format!("{cookie}Range: bytes=3-5\r\nIf-Range: \"other\"\r\n");
+    let (status, response) = http_get(&addr, &page, &stale).await;
+    assert_eq!(status, 200, "{response}");
+    assert!(response.ends_with("\r\n\r\n<p>one</p>"), "{response}");
+    let fresh = format!("{cookie}Range: bytes=3-5\r\nIf-Range: {tag}\r\n");
+    assert_eq!(http_get(&addr, &page, &fresh).await.0, 206);
     let refusals = [
         (
             format!("/artifacts/{pane}/../../etc/hosts"),
@@ -1336,6 +1355,42 @@ async fn a_web_pane_serves_its_artifact_and_reloads_on_change() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     while let Ok(Some(_)) = tokio::time::timeout(Duration::from_millis(50), watcher.next()).await {}
     std::fs::write(data.join("rows.json"), "{\"n\":2}").unwrap();
+    loop {
+        if let ServerMsg::PaneReload { pane: changed } = recv(&mut watcher).await {
+            assert_eq!(changed, pane);
+            break;
+        }
+    }
+    // A refresh writing through a temporary file renamed onto the name reloads for new bytes; one
+    // that writes the same bytes again, straight or that way, reloads nothing.
+    let through_tmp = |body: &str| {
+        std::fs::write(data.join("rows.json.tmp"), body).unwrap();
+        std::fs::rename(data.join("rows.json.tmp"), data.join("rows.json")).unwrap();
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    while let Ok(Some(_)) = tokio::time::timeout(Duration::from_millis(50), watcher.next()).await {}
+    through_tmp("{\"n\":3}");
+    loop {
+        if let ServerMsg::PaneReload { pane: changed } = recv(&mut watcher).await {
+            assert_eq!(changed, pane);
+            break;
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    while let Ok(Some(_)) = tokio::time::timeout(Duration::from_millis(50), watcher.next()).await {}
+    std::fs::write(data.join("rows.json"), "{\"n\":3}").unwrap();
+    through_tmp("{\"n\":3}");
+    std::fs::write(site.join("index.html"), "<p>two</p>").unwrap();
+    let quiet = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if let ServerMsg::PaneReload { pane: changed } = recv(&mut watcher).await {
+                break changed;
+            }
+        }
+    })
+    .await;
+    assert!(quiet.is_err(), "the same bytes reloaded the page: {quiet:?}");
+    std::fs::write(data.join("rows.json"), "{\"n\":4}").unwrap();
     loop {
         if let ServerMsg::PaneReload { pane: changed } = recv(&mut watcher).await {
             assert_eq!(changed, pane);
