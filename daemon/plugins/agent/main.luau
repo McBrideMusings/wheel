@@ -33,8 +33,10 @@ local function view(state, data)
     local status, stale = read(data, "wheel.agent.status", params)
     local events = read(data, "wheel.agent.transcript", params)
     local requests = read(data, "wheel.agent.requests", params)
+    -- 13 pt, the Mac's body size, on every platform, so the pane reads the same on a phone.
     return ui.Column{
         spacing = 0,
+        modifiers = { { font = { size = 13 } } },
         children = {
             status_header.view(pane, status, stale),
             transcript.view(events, requests),

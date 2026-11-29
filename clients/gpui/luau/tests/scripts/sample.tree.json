@@ -2,8 +2,15 @@
   "children" : [
     {
       "component" : "Text",
-      "text" : "Count 2",
-      "variant" : "h2"
+      "modifiers" : [
+        {
+          "font" : {
+            "size" : 20,
+            "weight" : "bold"
+          }
+        }
+      ],
+      "text" : "Count 2"
     },
     {
       "action" : {

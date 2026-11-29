@@ -52,7 +52,12 @@ function M.view(state)
         value = state.draft or "",
         variant = "shortText",
         on_change = { type = "draft" },
-        modifiers = { { frame = { minWidth = 120, maxWidth = "infinity" } } },
+        -- A filled, bordered box, so the field reads as something to tap on a dark page.
+        modifiers = {
+            { textFieldStyle = "plain" }, { padding = { vertical = 8, horizontal = 10 } }, { background = "controlBackground" },
+            { clipShape = { cornerRadius = 8 } }, { overlay = { stroke = "separator", cornerRadius = 8 } },
+            { frame = { minWidth = 120, maxWidth = "infinity" } },
+        },
     }
     local send = ui.Button{
         child = ui.Text{ text = "Send", modifiers = { { frame = { minWidth = 48 } } } },

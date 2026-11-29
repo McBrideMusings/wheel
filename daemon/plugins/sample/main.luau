@@ -15,7 +15,7 @@ end
 local function view(state, data)
     return ui.Column{
         modifiers = { { padding = 16 } },
-        ui.Text{ text = "Count " .. state.count, variant = "h2" },
+        ui.Text{ text = "Count " .. state.count, modifiers = { { font = { size = 20, weight = "bold" } } } },
         ui.Button{ child = ui.Text("Add one"), action = { type = "add" } },
         ui.TextField{ label = "Name", value = state.name, on_change = { type = "name" } },
         ui.Text(if state.name == "" then "Type a name" else "Hello, " .. state.name),
