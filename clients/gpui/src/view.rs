@@ -27,6 +27,7 @@ mod messages;
 pub use menubar::{MenuBar, Popover, focused_client, menu_bar, reopen, start as start_menu_bar};
 pub use little::{MIN_SIZE as LITTLE_MIN_SIZE, SIZE as LITTLE_SIZE};
 mod pane_image;
+mod rem;
 mod pane_info;
 mod pairing_copy;
 mod panes;
@@ -257,6 +258,8 @@ pub struct Client {
     pending_up: bool,
     /// The transcripts' links: settings, file probes, the click waiting for a frame.
     pub links: links::LinkState,
+    /// `chat.font.size` as resolved for each space (`None`: the machine's), in points.
+    pub chat_fonts: HashMap<Option<String>, f32>,
     /// Each reply row's blocks with their links, made again only when its text or what its links show changed.
     parsed: Parsed,
     /// Syntax colours by (language, code), kept across frames while a block streams in.
@@ -586,7 +589,7 @@ impl Client {
             native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), motion: None, motion_hold: None, grid_drawn: HashMap::new(), terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
             popped_frames, card_drag: None, toast_frames: Rc::default(), tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), header_settings_kind: "terminal", tray_open: None, tray_drag: None,
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), placed: HashMap::new(), pages: HashMap::new(), viewport: (1200., 720.), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
-            drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), highlights: RefCell::default(), images: images::ImageState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
+            drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_fonts: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), footer_items: HashMap::new(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, footer_shown: RefCell::default(), zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), spinners: HashMap::new(), spinners_seen: HashSet::new(), spin_clock: None, motion_clock: None, card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), footer_overlay: false, presses: vec![], palettes: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: HashMap::new(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_menu: Default::default(), plugin_panels: Default::default(), agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), runners: vec![], runners_space: None, command_palette: None, recent_dirs: vec![], palette_artifacts: vec![], palette_reqs: commands::PaletteReqs::default(),
@@ -760,6 +763,11 @@ impl Client {
                                     // Machine-wide: the keys follow Ghostty's one setting.
                                     "keybind" if space.is_none() => self.set_keybind(&s.value),
                                     key if key.starts_with("chat.links.") => self.link_setting(space.as_deref(), key, &s.value),
+                                    "chat.font.size" => {
+                                        if let Some(size) = crate::transcript::chat_font_size(&s.value) {
+                                            self.chat_fonts.insert(space.clone(), size);
+                                        }
+                                    }
                                     key => {
                                         // `agent.<name>.home` changes the home the footer shows; the
                                         // agent list that carries it comes with the next `status`.
@@ -1714,6 +1722,11 @@ impl Client {
         let top = column.state.logical_scroll_top();
         Some((top.item_ix.saturating_sub(self.earlier_len(agent)), f32::from(top.offset_in_item), column.state.is_following_tail()))
     }
+    /// The size `agent`'s transcript draws at: its space's `chat.font.size`, else the machine's.
+    pub(super) fn chat_font(&self, agent: &str) -> f32 {
+        let space = self.agent_place(agent).map(|p| p.0);
+        self.chat_fonts.get(&space).or_else(|| self.chat_fonts.get(&None)).copied().unwrap_or(crate::transcript::CHAT_FONT_SIZE)
+    }
     /// Tell each agent's column which of its rows changed since the last frame, so the list lays
     /// out those rows again and keeps the measured heights of the rest. A transcript replaced from
     /// its first row (an attach, a resume) follows the stream again from its end.
@@ -1728,6 +1741,7 @@ impl Client {
             // transcript's, `e` items further down the list.
             let earlier = self.earlier_shape(&agent);
             let e = earlier.0;
+            let font = self.chat_font(&agent);
             let Some(t) = self.transcripts.get_mut(&agent) else { continue };
             let changed = t.take_changed();
             let replaced = t.take_replaced();
@@ -1736,7 +1750,7 @@ impl Client {
             let column = self.columns.entry(agent.clone()).or_insert_with(|| {
                 let state = ListState::new(0, ListAlignment::Bottom, px(OVERDRAW));
                 state.set_follow_mode(FollowMode::Tail);
-                Column { state, count: 0, queue: composer::QueueView::default(), reply_ends: vec![], links: 0, earlier: (0, 0) }
+                Column { state, count: 0, queue: composer::QueueView::default(), reply_ends: vec![], links: 0, earlier: (0, 0), font }
             });
             if column.earlier != earlier && !replaced {
                 column.state.splice(0..column.earlier.0, e);
@@ -1750,6 +1764,12 @@ impl Client {
                 column.links = generation;
                 from = 0;
                 self.links.remeasured.set(self.links.remeasured.get() + 1);
+            }
+            // Another text size changes every row's height, the earlier conversations' too.
+            if column.font != font {
+                column.font = font;
+                column.state.remeasure_items(0..e);
+                from = 0;
             }
             // A turn that ends gives its last reply the buttons' line, which makes that row taller.
             let reply_ends = t.turn_ends();
@@ -2453,8 +2473,9 @@ impl Client {
         let composer_h = fit.height;
         let input = agent.map(|a| self.composer_input(a, window, cx));
         let t = agent.and_then(|a| self.transcripts.get(a));
-        let column = agent.and_then(|a| self.columns.get(a).map(|c| (a.to_owned(), c.state.clone()))).map(|(a, state)| {
-            list(state, cx.processor(move |this, ix, _, cx| this.column_item(&a, ix, cx))).size_full()
+        let column = agent.and_then(|a| self.columns.get(a).map(|c| (a.to_owned(), c.state.clone(), c.font))).map(|(a, state, font)| {
+            rem::RemScope::new(px(crate::transcript::chat_rem(font))).size_full()
+                .child(list(state, cx.processor(move |this, ix, _, cx| this.column_item(&a, ix, cx))).size_full())
         });
         let focused = self.keyboard_target().as_ref() == Some(&p.leaf.id);
         let items = footer_items(&self.footer_items_for(self.space_id.as_deref()), t.unwrap_or(&EMPTY), Some(&p.leaf), &self.agents);
@@ -3202,6 +3223,8 @@ struct Column {
     links: u64,
     /// The earlier conversations' items as last laid out (`Client::earlier_shape`).
     earlier: (usize, u64),
+    /// The `chat.font.size` the rows were measured at (`Client::chat_font`).
+    font: f32,
 }
 /// How far past the visible rows the column lays out, in points, so a scroll finds them ready.
 const OVERDRAW: f32 = 600.;
@@ -3243,7 +3266,7 @@ struct Composer<'a> {
 /// An agent pane's body: its label and state, the transcript column (`column`, the list of its
 /// rows, or `empty` while it has none), and the composer with the draft. Files dropped on the composer or its chips attach.
 #[allow(clippy::too_many_arguments)]
-fn agent_pane(label: &str, pane: &str, agent: Option<&str>, t: Option<&Transcript>, focused: bool, column: Option<gpui::List>, empty: Option<gpui::Div>, height: f32, card: Option<gpui::Div>, card_h: f32, list: Option<gpui::Div>, tasks: running::TaskParts, attach: Attach, composer: Composer,
+fn agent_pane(label: &str, pane: &str, agent: Option<&str>, t: Option<&Transcript>, focused: bool, column: Option<rem::RemScope>, empty: Option<gpui::Div>, height: f32, card: Option<gpui::Div>, card_h: f32, list: Option<gpui::Div>, tasks: running::TaskParts, attach: Attach, composer: Composer,
     footer: FooterRow, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Div {
     let state = t.map(|t| t.state.as_str()).unwrap_or("connecting");
     let col = div().id(gpui::ElementId::Name(format!("transcript-{pane}").into()))

@@ -827,6 +827,9 @@ impl Client {
                     entry["footer"] = self.running_json(agent);
                     entry["composer"] = self.composer_json(agent, leaf.harness.as_deref().unwrap_or(""));
                     entry["zones"] = self.zones_json(agent);
+                    // The size the transcript is told to draw at, and the size its first drawn message or reply was laid out at.
+                    let drawn = self.drawn.borrow().iter().find(|d| d.agent == *agent && matches!(d.kind, "reply" | "user")).and_then(|d| d.layout.line_layouts().first().map(|l| f32::from(l.unwrapped_layout.font_size)));
+                    entry["chat"] = json!({"font_size": self.chat_font(agent), "drawn_font_size": drawn});
                     entry["conversation_error"] = json!(self.conversations.errors.get(agent));
                 }
                 panes.insert(leaf.id.clone(), entry);

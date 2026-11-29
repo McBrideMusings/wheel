@@ -653,8 +653,36 @@ fn without_inbox(text: &str) -> String {
     format!("{}{}", &text[..open], &text[close..]).trim().to_string()
 }
 
+/// `chat.font.size`'s default (`daemon/src/settings.rs`).
+pub const CHAT_FONT_SIZE: f32 = 14.;
+/// The transcript's body text in rems (`text_sm`).
+const BODY_REMS: f32 = 0.875;
+
+/// `chat.font.size` in points, or none when it is not a size wheeld accepts (10 to 22).
+pub fn chat_font_size(value: &str) -> Option<f32> {
+    value.trim().parse::<f32>().ok().filter(|s| (10. ..=22.).contains(s))
+}
+
+/// The rem size that draws the transcript's body text at `size` points; everything else in it
+/// (tool lines, times, headings, gaps) is in rems too and keeps its proportion to the body.
+pub fn chat_rem(size: f32) -> f32 {
+    size / BODY_REMS
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn chat_font_size_reads_wheelds_range_and_draws_the_body_at_it() {
+        use super::{CHAT_FONT_SIZE, chat_font_size, chat_rem};
+        assert_eq!(chat_font_size("18"), Some(18.));
+        assert_eq!(chat_font_size(" 10 "), Some(10.));
+        assert_eq!(chat_font_size("9"), None);
+        assert_eq!(chat_font_size("23"), None);
+        assert_eq!(chat_font_size("big"), None);
+        // The default draws as the window's own rem did before the setting was read.
+        assert_eq!(chat_rem(CHAT_FONT_SIZE), 16.);
+        assert_eq!(chat_rem(21.) * 0.875, 21.);
+    }
     #[test]
     fn the_inbox_block_stays_out_of_the_person_s_words() {
         let sent = "what happened?\n\n<wheel-inbox automated=\"true\">\nwheeld attached these.\n2026-11-22T23:39:18.515Z finished: w11206 finished its turn\n</wheel-inbox>";
