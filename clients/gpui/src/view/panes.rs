@@ -304,6 +304,11 @@ impl Client {
         let req = self.send_layout_req(|req| ClientMsg::PaneSplit { req: Some(req), pane, dir: Some(dir), focus: false, site: None });
         self.split_reqs.insert(req);
     }
+    /// A pane this window asked for takes the keyboard as soon as a layout holds it.
+    pub(super) fn focus_once_placed(&mut self, pane: &str) {
+        self.pending_focus = Some((None, Some(pane.to_owned()), super::settings::now_ms()));
+        self.retry_pending_focus();
+    }
     /// Run a pane menu item, as the menu, the header's buttons and the debug route do.
     pub fn run_header_menu(&mut self, id: &str, pane: &str) {
         self.close_pane_menu();
@@ -584,8 +589,7 @@ impl Client {
                     }
                     Some(Duplicate::Empty) | None => {}
                 }
-                self.pending_focus = Some((None, Some(id.clone()), super::settings::now_ms()));
-                self.retry_pending_focus();
+                self.focus_once_placed(id);
                 true
             }
             _ => false,

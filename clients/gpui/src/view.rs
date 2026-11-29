@@ -140,6 +140,10 @@ pub struct Client {
     session_id: Option<String>,
     /// The last (session, space, pane) reported to wheeld.
     reported: Option<(Option<String>, Option<String>, Option<String>)>,
+    /// The space the keyboard last followed, and the pane each space last had it on: a switch
+    /// to another space takes the keyboard off the hidden one's pane (`follow_space_focus`).
+    focused_space: Option<String>,
+    space_focus: HashMap<String, String>,
     out: crate::daemon::Outbox,
     endpoint: Endpoint,
     /// The task feeding this window its subscription's events (`crate::pump`); a new one drops it.
@@ -579,7 +583,7 @@ impl Client {
         let popped_frames = crate::popped::Frames::shared((!hidden).then(|| crate::popped::Frames::default_file(&endpoint.ws)));
         let surface = agents::Surface::new(hidden, &endpoint.ws);
         Self {
-            native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), motion: None, motion_hold: None, grid_drawn: HashMap::new(), terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
+            native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), motion: None, motion_hold: None, grid_drawn: HashMap::new(), terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
             popped_frames, card_drag: None, toast_frames: Rc::default(), tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), header_settings_kind: "terminal", tray_open: None, tray_drag: None,
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), placed: HashMap::new(), pages: HashMap::new(), viewport: (1200., 720.), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), highlights: RefCell::default(), images: images::ImageState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
@@ -1105,18 +1109,48 @@ impl Client {
     }
     /// Tell wheeld what this window shows (ADR-0022) when it differs from the last report.
     fn sync_view(&mut self) {
+        if self.follow_space_focus() {
+            return;
+        }
         self.publish();
         if self.link != Link::Up {
             return;
         }
         // A pane is reported only while it is one of the space shown.
         let pane = self.focus.current.clone().filter(|p| self.space().is_some_and(|s| s.shown().any(|l| &l.id == p)));
+        if let (Some(space), Some(pane)) = (&self.space_id, &pane) {
+            self.space_focus.insert(space.clone(), pane.clone());
+        }
         let now = (self.session_id.clone(), self.space_id.clone(), pane);
         if now.0.is_none() && now.1.is_none() || self.reported.as_ref() == Some(&now) {
             return;
         }
         self.send(&ClientMsg::View { req: None, window: self.window_id.clone(), session: now.0.clone(), space: now.1.clone(), pane: now.2.clone() });
         self.reported = Some(now);
+    }
+    /// The window switched from one space to another (not its first space shown): a keyboard left
+    /// on a pane no longer drawn goes to the pane the new space last had it on, else its first
+    /// drawn pane. True when that ran `sync_view` already.
+    fn follow_space_focus(&mut self) -> bool {
+        if self.focused_space == self.space_id {
+            return false;
+        }
+        let switched = self.focused_space.is_some();
+        self.focused_space = self.space_id.clone();
+        let drawn: Vec<String> = self.scene().0.into_iter().map(|p| p.leaf.id).collect();
+        if !switched || self.focus.current.as_ref().is_some_and(|p| drawn.contains(p)) {
+            return false;
+        }
+        let remembered = self.space_id.as_ref().and_then(|s| self.space_focus.get(s)).filter(|p| drawn.contains(p));
+        match remembered.or(drawn.first()).cloned() {
+            Some(pane) => self.focus_pane(&pane),
+            None => {
+                self.focus.current = None;
+                self.native.focus("");
+                self.sync_view();
+            }
+        }
+        true
     }
     /// Open another window on this window's wheeld, showing what this one shows.
     pub fn new_window(&self, cx: &mut App) {

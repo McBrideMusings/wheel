@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# The two artifact-row steps fail against the GPUI app until wheel-9yu6.19 is fixed.
 # § The command palette's pane and artifact rows (wheel-6d7g): the palette lists the panes of every
 # space and the active space's artifacts; running a pane row focuses that pane (in its own space),
 # running an artifact row adds a web pane right of the focused pane. The rows are read from /state as
@@ -53,9 +52,14 @@ check "running a pane row closes the palette" wait_st '.palette.open == false' 5
 settle
 eq "the pane is the focused pane of its space" "$(focused)" "$TARGET"
 
-# Running the artifact row splits right of the focused pane and shows it.
+# Running the artifact row splits right of the focused pane and shows it. A click on the
+# space's row switches to it (the row is hit only while the sidebar shows), and the keyboard
+# goes with it to a pane of that space.
+app_post "/sidebar?open=true&quiet=1" >/dev/null
 app_post "/spacetap?space=$S2" >/dev/null
-settle
+check "a click on the other space's row shows it" wait_st --arg s "$S2" '.active == $s' 5
+S2PANES="$(w space ls | jq -c --arg s "$S2" '[.spaces[] | select(.id == $s)][0] | [.. | objects | select(.id? and .kind?) | .id]')"
+check "the keyboard moves to a pane of the space shown" wait_st --argjson p "$S2PANES" '.focus_key as $f | $p | index($f) != null' 5
 BEFORE="$(w space ls | jq --arg s "$S2" '[.spaces[] | select(.id == $s)][0] | [.. | objects | select(.kind? == "web")] | length')"
 palette "action=open&mode=root"
 palette "action=type&text=status"
