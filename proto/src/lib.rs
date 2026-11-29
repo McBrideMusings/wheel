@@ -4055,7 +4055,8 @@ pub enum Node {
         #[serde(rename = "pane_name", default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
         /// The title the pane's program set: a terminal's OSC 0/2 title, an agent pane's
-        /// conversation title. Live: wheeld drops it on restore and the program sets it again.
+        /// conversation title, a plugin pane's `title` in its manifest. Live: wheeld drops it on
+        /// restore and the program sets it again.
         #[serde(rename = "pane_title", default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
         /// The pane sends no push of its own (`pane_push`). Saved with the pane, kept when it

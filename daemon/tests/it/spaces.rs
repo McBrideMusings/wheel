@@ -8126,6 +8126,9 @@ async fn a_plugin_pane_resolves_serves_its_script_and_pushes_a_save() {
         find_kind(&id_of(&spaces, &space_a).root, &pane_a),
         Some(PaneKind::Plugin { plugin, pane, .. }) if plugin == "demo" && pane == "main"
     ));
+    // The pane's title is the manifest's title for it.
+    let title_of = |spaces: &[SpaceInfo]| name_and_title_of(&id_of(spaces, &space_a).root, &pane_a).and_then(|(_, t)| t);
+    assert_eq!(title_of(&spaces).as_deref(), Some("Main"));
 
     // The script is read now; a pane that is not a plugin pane is refused.
     match call(&mut ws, ClientMsg::PluginSource { req: Some(43), pane: pane_a.clone() }).await {
@@ -8179,6 +8182,19 @@ async fn a_plugin_pane_resolves_serves_its_script_and_pushes_a_save() {
         }
         other => panic!("expected plugin_source, got {other:?}"),
     }
+
+    // A new title in the manifest becomes the pane's title.
+    std::fs::write(package.join("wheel-plugin.toml"), plugin_manifest("demo").replace("\"Main\"", "\"Renamed\"")).unwrap();
+    let renamed = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let ServerMsg::Spaces { spaces, .. } = recv(&mut ws).await {
+                if title_of(&spaces).as_deref() == Some("Renamed") {
+                    return;
+                }
+            }
+        }
+    });
+    assert!(renamed.await.is_ok(), "no layout carried the manifest's new title");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

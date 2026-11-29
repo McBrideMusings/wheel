@@ -1257,14 +1257,14 @@ impl AppState {
 
     /// Put the title a program set on every pane `shows` picks, and tell every client. Not saved
     /// on its own: the restore drops titles, and the program sets its title again.
-    pub(crate) fn retitle(&self, title: Option<String>, shows: impl Fn(&PaneKind) -> bool) {
+    pub(crate) fn retitle(&self, title: Option<String>, shows: impl Fn(&str, &PaneKind) -> bool) {
         let spaces = &mut *self.spaces.lock().unwrap();
         let mut changed = false;
         for space in &mut spaces.spaces {
             for tree in space.trees_mut() {
                 each_leaf_mut(tree, &mut |leaf| {
                     if let Node::Pane { id, title: held, kind, .. } = leaf {
-                        if shows(kind) && *held != title {
+                        if shows(id, kind) && *held != title {
                             tracing::info!(pane = %id, title = title.as_deref().unwrap_or("-"), "pane title");
                             *held = title.clone();
                             changed = true;
@@ -1898,6 +1898,8 @@ impl AppState {
             }
             *title = None;
         }
+        // The watch reads a plugin pane's script and title again, whatever the pane showed before.
+        self.plugin_seen.lock().unwrap().remove(pane);
         if let Some((artifact, cwd)) = &watching {
             self.show_artifact(pane, artifact, cwd);
         }
@@ -3236,7 +3238,7 @@ impl AppState {
                 let event = events.recv().await;
                 let Some(state) = me.upgrade() else { return };
                 match event {
-                    Ok(ServerMsg::AgentTitle { agent, title }) => state.retitle(title, |kind| {
+                    Ok(ServerMsg::AgentTitle { agent, title }) => state.retitle(title, |_, kind| {
                         matches!(kind, PaneKind::Agent { agent: a, .. } if *a == agent)
                     }),
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {

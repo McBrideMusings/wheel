@@ -450,6 +450,8 @@ fn find_pane<'a>(package: &'a Package, pane_id: &str) -> Result<&'a PluginPaneIn
 pub struct Script {
     /// `<plugin>/<script>`, naming the script in error messages.
     pub chunk: String,
+    /// The manifest's `title` for the pane, which wheeld shows as the pane's title.
+    pub title: String,
     pub source: String,
     pub modules: BTreeMap<String, String>,
 }
@@ -510,6 +512,7 @@ fn read_script(package: &Package, pane: &PluginPaneInfo) -> Result<Script, Strin
     }
     Ok(Script {
         chunk,
+        title: pane.title.clone(),
         source,
         modules,
     })
@@ -822,6 +825,7 @@ impl AppState {
             let known = self.plugin_seen.lock().unwrap().contains_key(&p.pane);
             if !known {
                 if let Ok(script) = self.plugin_script(&p.cwd, &p.plugin, &p.plugin_pane) {
+                    self.retitle(Some(script.title.clone()), |id, kind| id == p.pane && matches!(kind, PaneKind::Plugin { .. }));
                     self.plugin_seen
                         .lock()
                         .unwrap()
@@ -909,6 +913,7 @@ impl AppState {
                 }
                 seen.insert(p.pane.clone(), script.clone());
             }
+            self.retitle(Some(script.title.clone()), |id, kind| id == p.pane && matches!(kind, PaneKind::Plugin { .. }));
             tracing::info!(pane = %p.pane, chunk = %script.chunk, bytes = script.source.len(), modules = script.modules.len(), "plugin script changed; sent to clients");
             let _ = self.global.send(ServerMsg::PluginSource {
                 req: None,
