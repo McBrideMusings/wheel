@@ -314,6 +314,11 @@ struct State {
     refusal: Mutex<Option<String>>,
     interrupted: AtomicBool,
     interrupt: Notify,
+    /// How many user messages the reader has read; each `Prompt` carries its place in that count.
+    read: AtomicU64,
+    /// Whether a turn runs, and the `read` count at an interrupt that came while none ran: that
+    /// interrupt is for a prompt already read and not yet started, so its turn starts interrupted.
+    gate: Mutex<(bool, Option<u64>)>,
     /// The ids of messages read from stdin and not taken in yet.
     waiting: Mutex<HashSet<String>>,
     /// The id of a "slow start" prompt that has not been taken in yet: an interrupt now drops it.
@@ -328,6 +333,8 @@ struct Prompt {
     uuid: Option<String>,
     /// `priority: "now"`: it interrupts the running turn and starts its own.
     now: bool,
+    /// Its place among the user messages read, from 1.
+    seq: u64,
 }
 
 impl State {
@@ -1065,6 +1072,8 @@ async fn main() {
         refusal: Mutex::new(None),
         interrupted: AtomicBool::new(false),
         interrupt: Notify::new(),
+        read: AtomicU64::new(0),
+        gate: Mutex::new((false, None)),
         waiting: Mutex::new(HashSet::new()),
         starting: Mutex::new(None),
         prompt_hooks: Mutex::new(Vec::new()),
@@ -1103,7 +1112,8 @@ async fn main() {
                         reader_state.interrupted.store(true, Ordering::SeqCst);
                         reader_state.interrupt.notify_waiters();
                     }
-                    let _ = prompts.send(Prompt { text, uuid, now });
+                    let seq = reader_state.read.fetch_add(1, Ordering::SeqCst) + 1;
+                    let _ = prompts.send(Prompt { text, uuid, now, seq });
                 }
                 Some("control_request") => {
                     control(&reader_out, &reader_state, &message);
@@ -1148,6 +1158,7 @@ async fn main() {
     // to take into the running turn.
     let mut ahead: VecDeque<Prompt> = VecDeque::new();
     loop {
+        state.gate.lock().unwrap().0 = false;
         let next = match ahead.pop_front() {
             Some(next) => next,
             None => match prompts_rx.recv().await {
@@ -1169,14 +1180,25 @@ async fn main() {
                         "session_id": session,
                         "result": "",
                     }));
+                    // The interrupt that dropped it is spent; the prompts behind it run.
+                    state.gate.lock().unwrap().1 = None;
                     continue;
                 }
             }
         }
+        let seq = next.seq;
         let Some(text) = taken(&out, &state, &session, next) else {
+            state.gate.lock().unwrap().1 = None;
             continue;
         };
-        state.interrupted.store(false, Ordering::SeqCst);
+        {
+            // An interrupt read after this prompt and before its turn began is for this turn.
+            let mut gate = state.gate.lock().unwrap();
+            if !gate.1.take().is_some_and(|read| read >= seq) {
+                state.interrupted.store(false, Ordering::SeqCst);
+            }
+            gate.0 = true;
+        }
         let mut turn = Turn {
             out: out.clone(),
             state: state.clone(),
@@ -1324,7 +1346,12 @@ fn control(out: &Out, state: &State, message: &Value) {
             }
         }
         Some("interrupt") => {
+            let mut gate = state.gate.lock().unwrap();
+            if !gate.0 {
+                gate.1 = Some(state.read.load(Ordering::SeqCst));
+            }
             state.interrupted.store(true, Ordering::SeqCst);
+            drop(gate);
             // A prompt not taken in yet is dropped, and named, as Claude Code does.
             let held: Vec<String> = state
                 .starting
