@@ -1,9 +1,10 @@
 #!/bin/bash
-# Writes $WHEEL_DATA_DIR/sessions.json for the page: {"at": <unix s>, "sessions": [{"id", "project",
-# "state"}]}, newest first, at most config.json's "max" long. "state" is "working", or "waiting" for a
-# Wheel agent pane with an open permission request. Needs jq; the "wheel" source and a
+# Writes $WHEEL_DATA_DIR/sessions.json, what sessions.js turns into the page's rows: {"at": <unix s>,
+# "source", "transcripts": [{"id", "project"}] newest first, "status" and "perms" (the raw replies of
+# `wheel status --json` and `wheel perm list`), "error", "wheel_error"}. Reads and writes JSON with
+# /usr/bin/plutil, so it needs nothing the Mac does not carry; the "wheel" source and a
 # "session:<pane or session name>" source also need the wheel CLI (WHEEL_BIN, else wheel on PATH).
-# A failure is written to sessions.json as an "error" next to the sessions found, so the page shows it.
+# A failure is written as "error" (or "wheel_error" for the wheel CLI) so the page shows it.
 #
 # config.json "source":
 #   all             every *.jsonl under "roots" written in the last 20 s; its project is the cwd field
@@ -16,18 +17,31 @@ wheel="${WHEEL_BIN:-wheel}"
 window=20
 errors=""
 note() { errors="${errors:+$errors; }$1"; }
+get() { plutil -extract "$1" raw -o - "$2" 2>/dev/null; } # get <keypath> <file or ->: one value, or exit 1
 
-source="$(jq -r '.source // "all"' "$cfg" 2>/dev/null)" || { source=all; note "config.json is unreadable"; }
-max="$(jq -r '.max // 8' "$cfg" 2>/dev/null || echo 8)"
-roots="$(jq -r '(.roots // ["$HOME/.claude/projects"])[]' "$cfg" 2>/dev/null || echo '$HOME/.claude/projects')"
+printf '{"at":%s}' "$(date +%s)" >"$out.tmp"
+put() { plutil -insert "$@" "$out.tmp"; } # put <keypath> <-type> [value]
 
-rows=""   # one JSON object per line
+if [ -r "$cfg" ] && plutil -convert json -o /dev/null "$cfg" 2>/dev/null; then
+  source="$(get source "$cfg")" || source=all
+  roots=""
+  if plutil -extract roots json -o /dev/null "$cfg" 2>/dev/null; then
+    i=0
+    while root="$(get "roots.$i" "$cfg")"; do roots="$roots$root"$'\n'; i=$((i + 1)); done
+  else
+    roots='$HOME/.claude/projects'
+  fi
+else
+  source=all; roots='$HOME/.claude/projects'; note "config.json is unreadable"
+fi
 
 transcripts() { # transcripts <only session id or empty>: rows for transcripts written in the window, newest first
-  local ref only="$1" root file id project found=""
+  local ref only="$1" root file id project line found="" n=0
+  put transcripts -array
   ref="$(mktemp)"
   touch -t "$(date -v-"${window}"S +%Y%m%d%H%M.%S)" "$ref"
   while IFS= read -r root; do
+    [ -n "$root" ] || continue
     root="${root/#\$HOME/$HOME}"; root="${root/#\~/$HOME}"
     [ -d "$root" ] || continue
     # A session's subagents write <session>/subagents/agent-*.jsonl; they are not sessions of their own.
@@ -39,45 +53,33 @@ transcripts() { # transcripts <only session id or empty>: rows for transcripts w
     [ -n "$file" ] || continue
     id="$(basename "$file" .jsonl)"
     [ -z "$only" ] || [ "$id" = "$only" ] || continue
-    project="$(head -n 50 "$file" | jq -r '.cwd? // empty' 2>/dev/null | head -n 1)"
+    project=""
+    while IFS= read -r line; do
+      project="$(printf %s "$line" | get cwd -)" && [ -n "$project" ] && break
+      project=""
+    done < <(head -n 50 "$file")
     [ -n "$project" ] || continue
-    rows="$rows$(jq -nc --arg id "$id" --arg project "$project" '{id: $id, project: $project, state: "working"}')
-"
+    put "transcripts.$n" -dictionary && put "transcripts.$n.id" -string "$id" && put "transcripts.$n.project" -string "$project"
+    n=$((n + 1))
   done < <(printf %s "$found" | sort -rn | cut -d' ' -f2-)
 }
 
-panes() { # panes <only pane or session name or empty>: rows for agent panes
-  local status perms only="$1"
-  status="$("$wheel" status --json 2>&1)" && perms="$("$wheel" perm list 2>&1)" \
-    && printf %s "$status" | jq -e . >/dev/null 2>&1 && printf %s "$perms" | jq -e . >/dev/null 2>&1 \
-    || { note "wheel status or perm list failed"; return 1; }
-  rows="$rows$(jq -nc --argjson status "$status" --argjson perms "$perms" --arg only "$only" '
-    [ $perms[].agent ] as $asking
-    | [ $status.spaces[] | .cwd as $cwd | .root | .. | objects | select(.kind == "agent")
-        | select($only == "" or .id == $only or .agent == $only)
-        | { id: .agent, project: $cwd,
-            state: (if ([.agent] | inside($asking)) then "waiting"
-                    elif .state.phase == "busy" then "working" else empty end) } ]
-    | .[]')
-"
-  return 0
+panes() { # the raw status and permission list sessions.js reads agent panes from
+  local status perms
+  if status="$("$wheel" status --json 2>&1)" && perms="$("$wheel" perm list 2>&1)" \
+    && put status -json "$status" 2>/dev/null && put perms -json "$perms" 2>/dev/null; then
+    return 0
+  fi
+  put wheel_error -string "wheel status or perm list failed"
 }
 
 case "$source" in
   all) transcripts "" ;;
-  wheel) panes "" ;;
-  session:*)
-    target="${source#session:}"
-    before="$errors"
-    panes "$target" || true
-    if [ -z "$rows" ]; then
-      transcripts "$target"
-      [ -z "$rows" ] || errors="$before" # the transcript answers; the pane lookup failing is not news
-    fi
-    ;;
+  wheel) panes ;;
+  session:*) put only -string "${source#session:}"; panes; transcripts "${source#session:}" ;;
   *) note "source $source is not all, wheel or session:<id>" ;;
 esac
 
-printf %s "$rows" | jq -cs --argjson at "$(date +%s)" --argjson max "$max" --arg error "$errors" '
-  { at: $at, sessions: (reduce .[] as $s ([]; if any(.[]; .id == $s.id) then . else . + [$s] end) | .[0:$max]) }
-  + (if $error == "" then {} else {error: $error} end)' >"$out.tmp" && mv "$out.tmp" "$out"
+put source -string "$source"
+[ -z "$errors" ] || put error -string "$errors"
+mv "$out.tmp" "$out"

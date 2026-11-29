@@ -7,6 +7,7 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 command -v jq >/dev/null || { echo "this check needs jq" >&2; exit 2; }
 command -v python3 >/dev/null || { echo "this check needs python3 (the fake relay)" >&2; exit 2; }
+command -v node >/dev/null || { echo "this check needs node (to run review.js)" >&2; exit 2; }
 
 RPORT="$(pick_port)"
 cat >"$SCR/relay.py" <<'PY'
@@ -20,7 +21,7 @@ class H(http.server.BaseHTTPRequestHandler):
           {"id": "8", "chat_id": "companion:wheel-review", "created_at": "2026-10-28T03:00:00Z",
            "content": "Tonight:\n```json\n{\"suggestions\":[{\"id\":\"n8-1\",\"title\":\"Alias git status\",\"evidence\":\"ran 14 times\"},{\"title\":\"No id\",\"evidence\":\"e\"}]}\n```"},
           {"id": "7", "chat_id": "companion:wheel-review", "created_at": "2026-10-27T03:00:00Z",
-           "content": "{\"suggestions\":[{\"id\":\"n7-1\",\"title\":\"Older\",\"evidence\":\"x\"}]}"}]}
+           "content": "{\"suggestions\":[null,{\"id\":\"n7-1\",\"title\":\"Older\",\"evidence\":\"x\"}]}"}]}
         s.send_response(200); s.send_header('content-type', 'application/json'); s.end_headers()
         s.wfile.write(json.dumps(body).encode())
     def log_message(*a): pass
@@ -37,16 +38,18 @@ w space new "$SCR/proj" >/dev/null
 P="$(w space ls | jget spaces.0.root.id)"
 B="$(BASE)/artifacts/$P"
 DATA="$INST/panes/$P/review.json"
+# night <js expression over the nights review.js makes of review.json>, as the page reads it
+night() { node --input-type=module -e "import { readFileSync } from 'node:fs'; import { nightsOf } from '$REPO/artifacts/usage-review/review.js'; const nights = nightsOf(JSON.parse(readFileSync('$DATA', 'utf8'))); console.log($1);"; }
 expect_exit 0 "a web pane opens it" w pane kind "$P" web --artifact usage-review --scope machine
 eq "the page is served: 200" "$(curl -s -o /dev/null -w '%{http_code}' -L -c "$SCR/jar" "$B/index.html?token=$(TOKEN)")" "200"
 check "and talks to the page channel" sh -c "curl -s -b '$SCR/jar' '$B/' | grep -q 'wheel.flag'"
 
 w artifact refresh "$P" >/dev/null
 check "the refresh wrote review.json" poll 20 test -s "$DATA"
-eq "the newest night comes first" "$(jq -r '.nights[0].message' "$DATA")" "8"
-eq "only the review chat's messages are read" "$(jq -r '.nights | length' "$DATA")" "2"
-eq "a suggestion without an id is keyed by message and position" "$(jq -r '.nights[0].suggestions[1].id' "$DATA")" "8.2"
-eq "evidence reaches the page" "$(jq -r '.nights[0].suggestions[0].evidence' "$DATA")" "ran 14 times"
+eq "the newest night comes first" "$(night 'nights[0].message')" "8"
+eq "only the review chat's messages are read" "$(night 'nights.length')" "2"
+eq "a suggestion without an id is keyed by message and position" "$(night 'nights[0].suggestions[1].id')" "8.2"
+eq "evidence reaches the page" "$(night 'nights[0].suggestions[0].evidence')" "ran 14 times"
 
 flag() { curl -s -o /dev/null -w '%{http_code}' -b "$SCR/jar" -H 'content-type: application/json' -d "$1" "$B/.wheel/review-flag"; }
 eq "a verdict that is not good or bad is refused: 400" "$(flag '{"id":"n8-1","verdict":"meh"}')" "400"
@@ -55,7 +58,10 @@ check "usage.jsonl holds the review.flag line" poll 20 sh -c "jq -e 'select(.op 
 echo "     $(grep review.flag "$INST/usage.jsonl")"
 
 w artifact refresh "$P" >/dev/null
-check "the next refresh shows the verdict" poll 20 sh -c "[ \"\$(jq -r '.nights[0].suggestions[0].verdict' '$DATA')\" = bad ]"
-eq "and its note" "$(jq -r '.nights[0].suggestions[0].note' "$DATA")" "I already alias it"
+check "the next refresh shows the verdict" poll 20 bash -c "$(declare -f night); DATA='$DATA' REPO='$REPO'; [ \"\$(night 'nights[0].suggestions[0].verdict')\" = bad ]"
+eq "and its note" "$(night 'nights[0].suggestions[0].note')" "I already alias it"
+mkdir -p "$SCR/nojq" && printf '#!/bin/sh\necho "jq called: $*" >&2\nexit 127\n' >"$SCR/nojq/jq" && chmod +x "$SCR/nojq/jq"
+env PATH="$SCR/nojq:/usr/bin:/bin" WHEEL_DATA_DIR="$INST/panes/$P" RELAY_URL="http://127.0.0.1:$RPORT" RELAY_API_KEY=relay-key /bin/sh "$REPO/artifacts/usage-review/refresh.sh"
+eq "with a failing jq first on PATH the refresh still shows the verdict" "$(night 'nights[0].suggestions[0].verdict')" "bad"
 
 finish

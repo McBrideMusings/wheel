@@ -24,6 +24,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './vendor/GLTFLoader.js';
 import { clone as cloneSkinned } from './vendor/utils/SkeletonUtils.js';
+import { sessionsOf } from './sessions.js';
 
 const POLL_MS = 5000;
 const FADE_S = 0.6;
@@ -156,10 +157,10 @@ function reconcile() {
 async function poll() {
   try {
     const data = await json('data/sessions.json');
-    const sessions = (data.sessions || []).slice(0, max);
+    const { sessions, error } = sessionsOf(data, max);
     wanted = sessions.length ? sessions : [{ id: IDLE_ID, project: '', state: 'idle' }];
     const stale = Date.now() / 1000 - data.at > 6 * POLL_MS / 1000; // the refresh stopped writing
-    showError(data.error || (stale ? 'sessions.json is stale: the refresh command is not running' : ''));
+    showError(error || (stale ? 'sessions.json is stale: the refresh command is not running' : ''));
     reconcile();
   } catch (e) {
     showError(String(e.message || e));

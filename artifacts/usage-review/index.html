@@ -45,7 +45,9 @@ button:disabled { opacity: .6; cursor: progress; }
 <div id="app"></div>
 </main>
 <script src=".wheel/client.js"></script>
-<script>
+<script type="module">
+import { nightsOf } from './review.js';
+
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const evidenceText = e => typeof e === 'string' ? e : JSON.stringify(e, null, 2);
 
@@ -100,7 +102,7 @@ fetch('data/review.json?t=' + Date.now(), { cache: 'no-store' })
   .then(r => { if (!r.ok) throw new Error(`data/review.json answered ${r.status}`); return r.json(); })
   .then(j => {
     if (j.error) throw new Error(j.error);
-    nights = j.nights || [];
+    nights = nightsOf(j);
     render();
   })
   .catch(err => { document.getElementById('app').innerHTML = `<div class="err">${esc(err.message)}. Run <code>wheel artifact refresh</code> from the pane.</div>`; });
