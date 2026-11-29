@@ -1140,7 +1140,9 @@ mod tests {
         assert_eq!(&args[..3], ["show", "--last", "90"]);
         assert!(args.last().unwrap().contains("CONTAINS \"com.piercemakes.wheel.daemon\""), "{args:?}");
         assert!(!grant_changed("Timestamp               Ty Process[PID:TID]\n"));
-        assert!(grant_changed("Timestamp               Ty Process[PID:TID]\n2026-11-29 06:00:00.000 Df tccd[178:1] [com.apple.TCC:access] Update Access Record: kTCCServiceSystemPolicyDesktopFolder for com.piercemakes.wheel.daemon to 2 (type=Modify)\n"));
+        // The line tccd wrote when Wheel Server's Desktop grant was switched off and on (2026-11-29); an
+        // off and an on read the same, which is fine: the look runs only while a folder is refused.
+        assert!(grant_changed("Timestamp               Ty Process[PID:TID]\n2026-11-29 13:25:25.494 Df tccd[556:66cd6b4] [com.apple.TCC:events] Publishing <TCCDEvent: type=Modify, service=kTCCServiceSystemPolicyDesktopFolder, identifier_type=Bundle ID, identifier=com.piercemakes.wheel.daemon> to 4 subscribers: {\n"));
     }
 
     #[test]
