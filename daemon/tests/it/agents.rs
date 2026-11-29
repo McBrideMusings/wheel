@@ -2836,6 +2836,65 @@ async fn send_now_interrupts_a_codex_turn_that_waits_on_a_permission() {
     assert!(said.contains("echo: two"), "{said:?}");
 }
 
+/// A Codex turn running "hold first 1500 permission" with "two" steered into it (Send now while it
+/// runs), then stopped on the permission request: real Codex discards a steered message its
+/// interrupted turn never read.
+async fn codex_steered_then_blocked(ws: &mut Ws, url: &str) -> String {
+    let agent = codex_agent(url).await;
+    attach(ws, &agent, 1).await;
+    queue(ws, &agent, "hold first 1500 permission", 2).await;
+    until_turn_start(ws, 1).await;
+    queue(ws, &agent, "two", 3).await;
+    let now = ClientMsg::AgentSendNow { req: Some(4), agent: agent.clone(), turn: 2 };
+    assert_eq!(ok_or_error(ws, now, 4).await, ServerMsg::Ok { req: 4 });
+    perm_from(ws, &agent).await;
+    agent
+}
+
+fn said_in(events: &[AgentEvent]) -> String {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn send_now_on_a_steered_codex_message_whose_turn_waits_on_a_permission_runs_it_once() {
+    let url = start_daemon().await;
+    let mut ws = connect(&url).await;
+    let agent = codex_steered_then_blocked(&mut ws, &url).await;
+    let now = ClientMsg::AgentSendNow { req: Some(5), agent: agent.clone(), turn: 2 };
+    assert_eq!(ok_or_error(&mut ws, now, 5).await, ServerMsg::Ok { req: 5 });
+    let events = events_until_ended(&mut ws, &[1, 2]).await;
+    assert!(
+        events.iter().any(|e| matches!(e, AgentEvent::TurnEnd { turn: 1, stop_reason } if stop_reason == "cancelled")),
+        "{events:?}"
+    );
+    assert_eq!(said_in(&events).matches("echo: two").count(), 1, "{events:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_codex_turn_stopped_with_a_steered_message_unread_runs_it_next_instead_of_stalling() {
+    let url = start_daemon().await;
+    let mut ws = connect(&url).await;
+    let agent = codex_agent(&url).await;
+    attach(&mut ws, &agent, 1).await;
+    queue(&mut ws, &agent, "think then hold", 2).await;
+    // Its first thought means Codex has named the turn, so the steer below reaches it.
+    until_thinking(&mut ws).await;
+    queue(&mut ws, &agent, "two", 3).await;
+    let now = ClientMsg::AgentSendNow { req: Some(4), agent: agent.clone(), turn: 2 };
+    assert_eq!(ok_or_error(&mut ws, now, 4).await, ServerMsg::Ok { req: 4 });
+    // Steered into the held turn, then the turn is stopped before it reads the message.
+    let cancel = ClientMsg::AgentCancel { req: Some(5), agent: agent.clone() };
+    assert_eq!(ok_or_error(&mut ws, cancel, 5).await, ServerMsg::Ok { req: 5 });
+    let events = events_until_ended(&mut ws, &[1, 2]).await;
+    assert_eq!(said_in(&events).matches("echo: two").count(), 1, "{events:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_wait_on_an_agent_pane_reports_its_state_by_pane_id_or_agent_name() {
     let url = start_daemon().await;
