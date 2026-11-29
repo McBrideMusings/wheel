@@ -332,6 +332,8 @@ pub struct AgentConfig {
     /// Called with the command when a build or test command the agent ran fails
     /// ([`build_command`]), for the event hooks (`crate::hooks`).
     pub on_build_failed: Option<OnBuildFailed>,
+    /// The upload directory, made before the agent starts ([`Launch::uploads`]).
+    pub uploads: Option<PathBuf>,
 }
 
 /// What waits in the queue under a turn: a message for the agent, or a reload of its pane.
@@ -1705,6 +1707,7 @@ impl Agent {
             permissions,
             voice: self.voice.clone(),
             voice_agent: false,
+            uploads: config.uploads.clone(),
         });
         if let Ok(agent) = &launched {
             self.agent_pid.store(agent._group.0, Ordering::SeqCst);

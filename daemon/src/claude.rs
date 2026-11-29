@@ -243,6 +243,11 @@ fn arguments(launch: &Launch, fork_at: Option<&str>) -> Vec<String> {
             }
         }
     }
+    // Claude Code asks before reading a file outside its directories; an uploaded file is the
+    // person's own, sent for the agent to read. It must exist when the agent starts to count.
+    if let (Some(dir), false) = (&launch.uploads, launch.voice_agent) {
+        args.extend(["--add-dir".into(), dir.display().to_string()]);
+    }
     if let Some(model) = &launch.model {
         args.extend(["--model".into(), model.clone()]);
     }
@@ -1987,6 +1992,7 @@ mod tests {
             permissions: Default::default(),
             voice: Default::default(),
             voice_agent: false,
+            uploads: None,
         };
         let cut = super::arguments(&launch(1), Some("a1b"));
         let at = cut.iter().position(|a| a == "--resume-session-at").unwrap();
@@ -2016,12 +2022,35 @@ mod tests {
             permissions: Default::default(),
             voice: Default::default(),
             voice_agent: false,
+            uploads: None,
         };
         let args = super::arguments(&launch, None);
         let at = args.iter().position(|a| a == "--allowedTools").unwrap();
         assert_eq!(args[at + 1], super::ALLOWED);
         let at = args.iter().position(|a| a == "--disallowedTools").unwrap();
         assert_eq!(args[at + 1], super::DISALLOWED);
+    }
+
+    #[test]
+    fn an_agent_may_read_uploads_without_asking() {
+        use crate::driver::{Conversation, Launch};
+        let launch = Launch {
+            agent: crate::resume::Harness::Claude,
+            command: "claude".into(),
+            cwd: "/tmp".into(),
+            config_dir: None,
+            brief: None,
+            env: Vec::new(),
+            conversation: Conversation::New("c".into()),
+            model: None,
+            permissions: Default::default(),
+            voice: Default::default(),
+            voice_agent: false,
+            uploads: Some("/support/uploads".into()),
+        };
+        let args = super::arguments(&launch, None);
+        let at = args.iter().position(|a| a == "--add-dir").expect("--add-dir");
+        assert_eq!(args[at + 1], "/support/uploads");
     }
 
     #[test]
@@ -2039,6 +2068,7 @@ mod tests {
             permissions: Default::default(),
             voice: Default::default(),
             voice_agent: true,
+            uploads: Some("/u/p1".into()),
         };
         let args = super::arguments(&launch, None);
         let after = |flag: &str| args.iter().position(|a| a == flag).map(|at| args[at + 1].as_str());
@@ -2047,7 +2077,7 @@ mod tests {
         assert_eq!(after("--system-prompt"), Some("speak"));
         assert_eq!(after("--model"), Some("haiku"));
         assert!(args.iter().any(|a| a == "--no-session-persistence") && args.iter().any(|a| a == "--strict-mcp-config"));
-        assert!(!args.iter().any(|a| a == "--allowedTools" || a == "--append-system-prompt"), "{args:?}");
+        assert!(!args.iter().any(|a| a == "--allowedTools" || a == "--append-system-prompt" || a == "--add-dir"), "{args:?}");
     }
 
     #[test]
@@ -2067,6 +2097,7 @@ mod tests {
             permissions: Default::default(),
             voice: Default::default(),
             voice_agent: false,
+            uploads: None,
         };
         let denies = |rules: &str| {
             std::fs::write(dir.join(".claude/settings.json"), format!(r#"{{"permissions":{{"allow":{rules}}}}}"#)).unwrap();

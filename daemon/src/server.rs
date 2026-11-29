@@ -834,6 +834,7 @@ impl AppState {
             restart: self.agent_timing.lock().unwrap().restart,
             model,
             permissions,
+            uploads: self.agent_uploads_dir(),
             on_build_failed: Some(Arc::new({
                 let failures = self.build_failures.clone();
                 let agent = name.to_string();

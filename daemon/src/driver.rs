@@ -77,6 +77,9 @@ pub struct Launch {
     /// it has no tools, no settings, hooks or MCP servers of its own, and its conversation is
     /// never saved.
     pub voice_agent: bool,
+    /// The directory panes' uploads go under (`crate::uploads`), which the agent may read without
+    /// asking: it lies outside `cwd`, and the paths of files the phone sends point into it.
+    pub uploads: Option<PathBuf>,
 }
 
 /// The model `agent` runs its voice agent on, in the agent's own words; none when it has no voice

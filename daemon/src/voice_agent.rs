@@ -66,6 +66,7 @@ impl VoiceAgent {
             permissions: Default::default(),
             voice: Default::default(),
             voice_agent: true,
+            uploads: None,
         })?;
         let pid = handle._group.0;
         let options = tokio::time::timeout(READY_WITHIN, async {

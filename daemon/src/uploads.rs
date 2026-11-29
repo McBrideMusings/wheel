@@ -153,6 +153,21 @@ impl AppState {
         Ok(self.uploads_root().join(pane))
     }
 
+    /// The directory every pane's uploads go under, made now so an agent may be given it to read:
+    /// Claude Code drops an `--add-dir` that does not exist when it starts, and a pane's own
+    /// directory is renamed away when the content the agent replaces is dropped, after the agent
+    /// starts. None when it cannot be made.
+    pub(crate) fn agent_uploads_dir(&self) -> Option<PathBuf> {
+        let dir = self.uploads_root();
+        match std::fs::create_dir_all(&dir) {
+            Ok(()) => Some(dir),
+            Err(e) => {
+                tracing::warn!(dir = %dir.display(), error = %e, "cannot make the upload directory");
+                None
+            }
+        }
+    }
+
     /// Delete everything uploaded to `pane`. Called with the spaces lock held, so the directory is
     /// renamed away at once and the tree deleted on a thread of its own.
     pub(crate) fn drop_uploads(&self, pane: &str) {

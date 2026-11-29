@@ -5802,6 +5802,42 @@ async fn a_file_put_to_an_agent_pane_is_stored_for_its_agent_and_goes_with_the_p
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_agent_may_read_the_upload_directory_which_exists_when_it_starts() {
+    // The agent command records the arguments wheeld gives it, then runs the fake agent.
+    let scratch = std::env::temp_dir().join(format!("wheel-upload-dir-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).unwrap();
+    let (script, args) = (scratch.join("agent.sh"), scratch.join("args"));
+    // It also writes whether the directory after --add-dir existed as it started.
+    let existed = scratch.join("existed");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nprev=\nfor a in \"$@\"; do if [ \"$prev\" = --add-dir ]; then if [ -d \"$a\" ]; then echo yes; else echo no; fi > '{}'; fi; prev=$a; done\nexec '{}' \"$@\"\n",
+            args.display(),
+            existed.display(),
+            env!("CARGO_BIN_EXE_wheel-fake-agent")
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let (url, addr, _daemon) = start_daemon_with(script.to_str().unwrap(), None).await;
+    let (pane, _agent) = agent_pane(&url, None).await;
+    assert_eq!(std::fs::read_to_string(&existed).unwrap_or_default().trim(), "yes", "--add-dir named a directory missing at start");
+    // An upload once the agent runs lands inside the directory it was given.
+    let bearer = format!("Authorization: Bearer {TOKEN}\r\n");
+    let (status, body) = http(addr, "PUT", &format!("/uploads/{pane}/a.txt"), &bearer, b"a").await;
+    assert_eq!(status, 201, "{body}");
+    let stored: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let given = std::fs::read_to_string(&args).unwrap();
+    let given: Vec<&str> = given.lines().collect();
+    let at = given.iter().position(|a| *a == "--add-dir").unwrap_or_else(|| panic!("no --add-dir in {given:?}"));
+    let dir = std::path::Path::new(given[at + 1]);
+    assert!(dir.ends_with("uploads") && dir.is_dir(), "{dir:?}");
+    assert!(std::path::Path::new(stored["path"].as_str().unwrap()).starts_with(dir), "{stored} is outside {dir:?}");
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_turn_the_agent_starts_itself_holds_it_busy_until_it_ends() {
     let url = start_daemon().await;
     let mut ws = connect(&url).await;
