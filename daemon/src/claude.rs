@@ -1100,7 +1100,7 @@ impl Driver {
                             "the agent does not know the model {model}; it offers {offered:?}, or a full model id starting claude-"
                         );
                         tracing::warn!(pid = self.pid, %model, %error, "agent started on an unknown model");
-                        self.emit(DriverEvent::Exited { error: Some(error) });
+                        self.emit(DriverEvent::Refused(error));
                         return Ok(());
                     }
                 }

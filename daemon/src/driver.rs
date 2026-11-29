@@ -181,6 +181,9 @@ pub enum DriverEvent {
     TurnDropped,
     /// The process ended: `None` when it exited cleanly, else why it stopped.
     Exited { error: Option<String> },
+    /// The agent refused the start in a way every restart repeats (it does not offer the model
+    /// asked for); its process is of no further use.
+    Refused(String),
 }
 
 /// What an agent sends its agent process.

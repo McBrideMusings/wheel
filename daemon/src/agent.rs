@@ -507,14 +507,18 @@ impl Agent {
                     inner.running = None;
                     inner.unsent = None;
                 }
-                let message = match result {
+                let (message, refused) = match result {
                     Ok(()) => {
                         tracing::info!(agent = %name, "agent program exited");
-                        "the agent exited".to_string()
+                        ("the agent exited".to_string(), false)
                     }
-                    Err(e) => {
+                    Err(Stop::Crashed(e)) => {
                         tracing::error!(agent = %name, error = %e, "agent failed");
-                        e
+                        (e, false)
+                    }
+                    Err(Stop::Refused(e)) => {
+                        tracing::error!(agent = %name, error = %e, "agent refused its start");
+                        (e, true)
                     }
                 };
                 failures = if run.ready_this_run.swap(false, Ordering::SeqCst) {
@@ -522,9 +526,14 @@ impl Agent {
                 } else {
                     failures + 1
                 };
-                if failures >= restart.tries {
+                // A refusal would come back on every restart, so it ends the start at once.
+                if refused || failures >= restart.tries {
                     tracing::error!(agent = %name, %pane, tries = failures, error = %message, "agent gave up");
-                    let gave_up = format!("gave up after {failures} tries: {message}");
+                    let gave_up = if refused {
+                        message.clone()
+                    } else {
+                        format!("gave up after {failures} tries: {message}")
+                    };
                     // Nothing will run the messages still waiting; a client attaching later sees
                     // them gone, not queued forever.
                     let mut inner = run.inner.lock().unwrap();
@@ -1755,14 +1764,14 @@ impl Agent {
         queue: &mut Queue,
         steered: &mut Steered,
         merged: &mut Vec<u64>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Stop> {
         // A process that stopped took the messages it held with it; they go first in the next.
         for (turn, text) in steered.drain(..).rev() {
             queue.push_front((turn, Waiting::Prompt(text)));
         }
         // An agent started in a missing directory fails in ways that differ per agent; say why.
         if !config.cwd.is_dir() {
-            return Err(format!("{} is not a directory", config.cwd.display()));
+            return Err(Stop::Refused(format!("{} is not a directory", config.cwd.display())));
         }
         // Keep the effective permissions before dropping this process's controls, so a crash or
         // conversation switch retains the selected reviewer, policy and sandbox/profile.
@@ -1832,7 +1841,7 @@ impl Agent {
                 let id = match (&ready.conversation, &conversation) {
                     (Some(id), _) => id.clone(),
                     (None, Conversation::Fork { id, .. }) if config.agent == Harness::Claude => id.clone(),
-                    _ => return Err("the agent did not name the conversation it forked".into()),
+                    _ => return Err(Stop::Crashed("the agent did not name the conversation it forked".into())),
                 };
                 if reads_store {
                     // Claude Code writes the copy's transcript with its first message, so the
@@ -1852,7 +1861,7 @@ impl Agent {
                     history = ready.history;
                 }
                 if history.is_none() {
-                    return Err(format!("the conversation the fork copies could not be read for {id}"));
+                    return Err(format!("the conversation the fork copies could not be read for {id}").into());
                 }
                 (agent, ready.options, conversation.named(id), ready.context)
             }
@@ -1862,7 +1871,7 @@ impl Agent {
                 // refuses the launch; that is the same failure as an agent that will not open it.
                 let opened = match self.launch(config, conversation.clone(), self.permissions()) {
                     Ok(mut agent) => wait_ready(&mut agent).await.map(|ready| (agent, ready)),
-                    Err(e) => Err(e),
+                    Err(e) => Err(Stop::Crashed(e)),
                 };
                 match opened {
                     Ok((agent, ready)) => {
@@ -1874,9 +1883,11 @@ impl Agent {
                             ready.context,
                         )
                     }
+                    // A refusal a new conversation would repeat ends the start here.
+                    Err(Stop::Refused(e)) => return Err(Stop::Refused(e)),
                     // A conversation the store holds but the agent will not open: this cannot tell
                     // a damaged transcript from a passing failure, so the id stays saved.
-                    Err(e) => {
+                    Err(Stop::Crashed(e)) => {
                         tracing::warn!(agent = %self.name, conversation = %id, error = %e, "agent resume failed");
                         history = None;
                         let conversation = Conversation::New(claude::new_conversation_id());
@@ -1990,7 +2001,7 @@ impl Agent {
                     self.save_on_first_prompt(config);
                     tracing::info!(agent = %self.name, turn, chars = text.len(), "prompt start");
                     if agent.input.prompt(text).is_err() {
-                        return Err(exit_reason(&mut agent).await);
+                        return Err(exit_reason(&mut agent).await.into());
                     }
                     running = Some(turn);
                     continue;
@@ -2006,7 +2017,7 @@ impl Agent {
                         if agent.steers && agent.withdraws && running.is_some() && queue.is_empty() {
                             tracing::info!(agent = %self.name, turn, "prompt steered into the running turn");
                             if agent.input.steer(turn, text.clone()).is_err() {
-                                return Err(exit_reason(&mut agent).await);
+                                return Err(exit_reason(&mut agent).await.into());
                             }
                             steered.push((turn, text));
                         } else {
@@ -2035,7 +2046,7 @@ impl Agent {
                                     // and since it cannot give it back, it was kept here until now.
                                     tracing::info!(agent = %self.name, turn, "queued message steered now");
                                     if agent.input.steer(*turn, text.clone()).is_err() {
-                                        return Err(exit_reason(&mut agent).await);
+                                        return Err(exit_reason(&mut agent).await.into());
                                     }
                                     steered.push((*turn, text.clone()));
                                     continue;
@@ -2045,7 +2056,7 @@ impl Agent {
                             if running.is_some() || unprompted {
                                 tracing::info!(agent = %self.name, turn, "queued message sent now: turn interrupted");
                                 if agent.input.cancel().is_err() {
-                                    return Err(exit_reason(&mut agent).await);
+                                    return Err(exit_reason(&mut agent).await.into());
                                 }
                             }
                         } else if let Some(at) = steered
@@ -2059,12 +2070,12 @@ impl Agent {
                             tracing::info!(agent = %self.name, turn, "steered message sent now: turn interrupted");
                             queue.push_front((turn, Waiting::Prompt(text)));
                             if agent.input.cancel().is_err() {
-                                return Err(exit_reason(&mut agent).await);
+                                return Err(exit_reason(&mut agent).await.into());
                             }
                         } else if steered.iter().any(|(t, _)| *t == turn) {
                             tracing::info!(agent = %self.name, turn, "steered message sent now");
                             if agent.input.send_now(turn).is_err() {
-                                return Err(exit_reason(&mut agent).await);
+                                return Err(exit_reason(&mut agent).await.into());
                             }
                         }
                     }
@@ -2073,7 +2084,7 @@ impl Agent {
                         let held = steered.len();
                         steered.retain(|(turn, _)| !turns.contains(turn));
                         if steered.len() != held && agent.input.withdraw(turns.clone()).is_err() {
-                            return Err(exit_reason(&mut agent).await);
+                            return Err(exit_reason(&mut agent).await.into());
                         }
                         self.set_state(if running.is_some() || unprompted {
                             AgentState::Busy { queued: queue.len() + steered.len() }
@@ -2086,7 +2097,7 @@ impl Agent {
                         // A cancelled turn's open permission requests are answered as withdrawn.
                         perms.drop_agent(&self.name);
                         if agent.input.cancel().is_err() {
-                            return Err(exit_reason(&mut agent).await);
+                            return Err(exit_reason(&mut agent).await.into());
                         }
                     }
                     Some(Cmd::CancelSelfStarted) => {
@@ -2094,7 +2105,7 @@ impl Agent {
                             tracing::info!(agent = %self.name, "cancel of the turn the agent started");
                             perms.drop_agent(&self.name);
                             if agent.input.cancel().is_err() {
-                                return Err(exit_reason(&mut agent).await);
+                                return Err(exit_reason(&mut agent).await.into());
                             }
                         }
                     }
@@ -2132,7 +2143,8 @@ impl Agent {
                 },
                 event = agent.events.recv() => match event {
                     None => return Ok(()),
-                    Some(DriverEvent::Exited { error }) => return error.map_or(Ok(()), Err),
+                    Some(DriverEvent::Exited { error }) => return error.map_or(Ok(()), |e| Err(Stop::Crashed(e))),
+                    Some(DriverEvent::Refused(error)) => return Err(Stop::Refused(error)),
                     Some(DriverEvent::Transcript(event)) => {
                         if let (Some(failed), Some(command)) = (&config.on_build_failed, self.failed_build(&event)) {
                             failed(&command);
@@ -2351,7 +2363,7 @@ impl Agent {
         let mut agent = self.launch(config, conversation.clone(), permissions.clone())?;
         let ready = wait_ready(&mut agent).await.map_err(|e| {
             tracing::warn!(agent = %self.name, conversation = ?conversation, error = %e, "conversation change failed");
-            e
+            e.to_string()
         })?;
         let load_ms = started.elapsed().as_millis() as u64;
         let id = ready
@@ -2439,8 +2451,31 @@ struct Ready {
     context: Option<Option<ContextUse>>,
 }
 
+/// Why an agent process stopped before or while it ran.
+#[derive(Debug)]
+enum Stop {
+    /// It crashed or exited; a restart may get past it.
+    Crashed(String),
+    /// It refused the start in a way every restart repeats: a model it does not offer, a
+    /// working directory that does not exist.
+    Refused(String),
+}
+
+impl From<String> for Stop {
+    fn from(message: String) -> Self {
+        Stop::Crashed(message)
+    }
+}
+
+impl std::fmt::Display for Stop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Stop::Crashed(message) | Stop::Refused(message)) = self;
+        f.write_str(message)
+    }
+}
+
 /// Wait for a new agent process to be ready, returning what it reports, or why it stopped first.
-async fn wait_ready(agent: &mut DriverHandle) -> Result<Ready, String> {
+async fn wait_ready(agent: &mut DriverHandle) -> Result<Ready, Stop> {
     let mut context = None;
     loop {
         match agent.events.recv().await {
@@ -2458,9 +2493,10 @@ async fn wait_ready(agent: &mut DriverHandle) -> Result<Ready, String> {
             }
             Some(DriverEvent::Context(reported)) => context = Some(reported),
             Some(DriverEvent::Exited { error }) => {
-                return Err(error.unwrap_or_else(|| "the agent exited before it was ready".into()))
+                return Err(Stop::Crashed(error.unwrap_or_else(|| "the agent exited before it was ready".into())))
             }
-            None => return Err("the agent exited before it was ready".into()),
+            Some(DriverEvent::Refused(error)) => return Err(Stop::Refused(error)),
+            None => return Err(Stop::Crashed("the agent exited before it was ready".into())),
             Some(other) => tracing::info!(event = ?other, "agent event before ready dropped"),
         }
     }

@@ -76,6 +76,7 @@ impl VoiceAgent {
                     Some(DriverEvent::Exited { error }) => {
                         return Err(error.unwrap_or_else(|| "the voice agent's process ended as it started".into()))
                     }
+                    Some(DriverEvent::Refused(error)) => return Err(error),
                     Some(_) => {}
                     None => return Err("the voice agent's process ended as it started".into()),
                 }

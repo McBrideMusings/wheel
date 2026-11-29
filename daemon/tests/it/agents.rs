@@ -1458,22 +1458,22 @@ async fn an_agent_whose_directory_is_gone_gives_up_and_says_why() {
     let (_, pane) = space(&url, dir.to_str().unwrap()).await;
     std::fs::remove_dir(&dir).unwrap();
 
-    // Five failed starts with the quick backoff between them.
+    // A folder that is gone stays gone on every restart, so the first failed start ends it.
     let reply = pane_start_reply(&url, &pane, "first task").await;
     let ServerMsg::Error { message: text, .. } = reply else {
         panic!("{reply:?}")
     };
     assert!(
-        text.contains("could not start: gave up after 5 tries")
-            && text.contains("is not a directory"),
+        text.contains("could not start: ") && text.contains("is not a directory."),
         "{text}"
     );
+    assert!(!text.contains("gave up after"), "{text}");
     let agent = text.split_whitespace().nth(1).unwrap();
     let layout = layout(&url).await;
     let state = &layout["spaces"][0]["root"]["state"];
     assert_eq!(layout["spaces"][0]["root"]["agent"], agent, "{layout}");
     assert_eq!(state["phase"], "gave_up", "{layout}");
-    assert_eq!(state["tries"], 5, "{layout}");
+    assert_eq!(state["tries"], 1, "{layout}");
     assert!(
         state["message"]
             .as_str()
@@ -1500,7 +1500,7 @@ async fn an_agent_whose_directory_is_gone_gives_up_and_says_why() {
                 ..
             } => {
                 assert!(
-                    message.contains(&format!("agent {agent} is gave_up after 5 tries")),
+                    message.contains(&format!("agent {agent} is gave_up after 1 tries")),
                     "{message}"
                 );
                 break;
@@ -5260,9 +5260,8 @@ async fn a_local_commands_output_shows_as_a_text_row() {
 #[tokio::test(flavor = "multi_thread")]
 async fn pane_start_runs_the_agent_on_the_model_asked_for_and_status_shows_it() {
     let fake = env!("CARGO_BIN_EXE_wheel-fake-agent");
-    // A refused model goes through the restart backoff before the start fails (wheel-2fjs);
-    // quick() shortens that wait, which this test does not check.
-    let (url, _, daemon) = start_daemon_timed(fake, None, quick()).await;
+    // The product's restart backoff, so a refusal that went through it would take 15 s.
+    let (url, _, daemon) = start_daemon_with(fake, None).await;
     let (_, pane) = space(&url, "/tmp").await;
     let mut ws = connect(&url).await;
     let started = client_op(
@@ -5294,9 +5293,10 @@ async fn pane_start_runs_the_agent_on_the_model_asked_for_and_status_shows_it() 
     assert!(text.contains("model: sonnet"), "{text:?}");
     assert_eq!(layout(&url).await["spaces"][0]["root"]["model"], "sonnet");
 
-    // A model the agent does not offer fails the start with the agent's reason, and the pane that
-    // was started with it keeps no agent.
+    // A model the agent does not offer fails the start at once with the agent's reason, and the
+    // pane that was started with it keeps no agent.
     let (_, other) = space(&url, "/tmp").await;
+    let asked = std::time::Instant::now();
     send(
         &mut ws,
         ClientMsg::PaneStart {
@@ -5323,12 +5323,15 @@ async fn pane_start_runs_the_agent_on_the_model_asked_for_and_status_shows_it() 
                 message.contains("does not know the model no-such-model"),
                 "{message}"
             );
+            assert!(!message.contains("gave up after"), "a refusal is not retried: {message}");
             break;
         }
     }
+    assert!(asked.elapsed() < Duration::from_secs(5), "the refusal took {:?}", asked.elapsed());
     // Codex is asked for its model list first, so an unknown one fails the start too, and a
     // known one shows in the listing.
     let (_, third) = space(&url, "/tmp").await;
+    let asked = std::time::Instant::now();
     send(
         &mut ws,
         ClientMsg::PaneStart {
@@ -5355,9 +5358,11 @@ async fn pane_start_runs_the_agent_on_the_model_asked_for_and_status_shows_it() 
                 message.contains("does not know the model no-such-model"),
                 "{message}"
             );
+            assert!(!message.contains("gave up after"), "a refusal is not retried: {message}");
             break;
         }
     }
+    assert!(asked.elapsed() < Duration::from_secs(5), "the refusal took {:?}", asked.elapsed());
     let started = client_op(
         &mut ws,
         9323,

@@ -701,9 +701,9 @@ impl Driver {
                 if let Some(model) = &self.launch.model {
                     if !self.models.iter().any(|m| m.id == *model) {
                         let offered: Vec<&str> = self.models.iter().map(|m| m.id.as_str()).collect();
-                        return Err(format!(
-                            "the agent does not know the model {model}; it offers {offered:?}"
-                        ));
+                        let error = format!("the agent does not know the model {model}; it offers {offered:?}");
+                        self.emit(DriverEvent::Refused(error.clone()));
+                        return Err(error);
                     }
                 }
                 self.open_thread().await
