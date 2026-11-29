@@ -289,7 +289,7 @@ impl AppState {
     }
 
     /// Start the loop that keeps every space's buttons current: each second it reads both files
-    /// and starts the `state` commands that are due, and sends `title_buttons_changed` for a space
+    /// and starts the `state` commands that are due in spaces some client's window shows, and sends `title_buttons_changed` for a space
     /// whose list is not the one its clients were last told. Call once, inside the tokio runtime.
     pub fn start_title_buttons(&self) {
         let Some(state) = self.me.upgrade() else {
@@ -320,6 +320,9 @@ impl AppState {
         else {
             return;
         };
+        // A space no window shows runs no `state` command; once one shows it, its stale `ran`
+        // makes it due on the next tick.
+        let shown = self.shown_spaces();
         let mut due: Vec<(String, String, String, String, u64)> = Vec::new();
         let mut changed: Vec<(String, Vec<TitleButtonInfo>)> = Vec::new();
         {
@@ -346,7 +349,7 @@ impl AppState {
                         || seen
                             .ran
                             .is_none_or(|t| t.elapsed() >= Duration::from_secs(e.every));
-                    if stale && seen.running.is_none() {
+                    if stale && seen.running.is_none() && shown.contains(space) {
                         if seen.command != *command {
                             seen.printed = None;
                         }

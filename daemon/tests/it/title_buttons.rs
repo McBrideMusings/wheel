@@ -1,9 +1,18 @@
-//! A title button's `state` command dies with wheeld: one still running when wheeld is killed is
-//! killed by its warden rather than left orphaned.
+//! A title button's `state` command runs only for a space some client's window shows, and dies with
+//! wheeld: one still running when wheeld is killed is killed by its warden rather than left
+//! orphaned.
 
-use std::path::PathBuf;
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+
+use futures_util::SinkExt;
+use tokio::net::TcpStream;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+
+type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// A scratch directory removed when the test ends, failed or not.
 struct Scratch(PathBuf);
@@ -31,20 +40,25 @@ fn running(pid: &str) -> bool {
     !stat.trim().is_empty() && !stat.trim_start().starts_with('Z')
 }
 
-#[test]
-fn a_state_command_in_flight_dies_with_wheeld() {
-    let dir = Scratch(std::env::temp_dir().join(format!("wheeld-title-{}", std::process::id())));
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+/// The scratch directory of the test called `name`.
+fn scratch(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("wheeld-title-{name}-{}", std::process::id()))
+}
+
+/// A scratch directory holding a machine file with one `[[title.button]]` whose `state` is
+/// `state`, and a saved layout of one space `s1`; wheeld started on it, and a connection to it.
+async fn start(name: &str, state: &str) -> (Scratch, Daemon, Ws) {
+    let dir = Scratch(scratch(name));
     let _ = std::fs::remove_dir_all(&dir.0);
     let project = dir.0.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    let pid_file = dir.0.join("sleep.pid");
-    // The state command backgrounds a long sleep, records its pid, and waits on it.
     std::fs::write(
         dir.0.join("wheel.toml"),
-        format!(
-            "[[title.button]]\nid = 'slow'\nicon = 'clock'\nstate = 'sleep 47 & echo $! > {}; wait'\nevery = 1\n",
-            pid_file.display()
-        ),
+        format!("[[title.button]]\nid = 'probe'\nicon = 'clock'\nstate = '{state}'\nevery = 1\n"),
     )
     .unwrap();
     let saved = serde_json::json!({
@@ -55,28 +69,84 @@ fn a_state_command_in_flight_dies_with_wheeld() {
         "next_id": 2,
     });
     std::fs::write(dir.0.join("spaces.json"), saved.to_string()).unwrap();
-    let mut daemon = Daemon(Command::new(env!("CARGO_BIN_EXE_wheeld"))
-        .args(["--listen", "127.0.0.1:0"])
-        .arg("--log-dir")
-        .arg(&dir.0)
-        .arg("--support-dir")
-        .arg(&dir.0)
-        .arg("--machine-file")
-        .arg(dir.0.join("wheel.toml"))
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap());
-
+    let port = free_port();
+    let daemon = Daemon(
+        Command::new(env!("CARGO_BIN_EXE_wheeld"))
+            .args(["--listen", &format!("127.0.0.1:{port}")])
+            .arg("--log-dir")
+            .arg(&dir.0)
+            .arg("--support-dir")
+            .arg(&dir.0)
+            .arg("--machine-file")
+            .arg(dir.0.join("wheel.toml"))
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let log = dir.0.join("wheeld.log");
     let started = Instant::now();
-    let sleep = loop {
-        if let Some(pid) = std::fs::read_to_string(&pid_file).ok().filter(|p| !p.trim().is_empty()) {
-            break pid.trim().to_string();
+    while !std::fs::read_to_string(&log).is_ok_and(|t| t.contains("spaces restored")) {
+        assert!(started.elapsed() < Duration::from_secs(60), "wheeld never started");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let token = std::fs::read_to_string(dir.0.join("token")).unwrap();
+    let url = format!("ws://127.0.0.1:{port}/ws?token={}", token.trim());
+    let ws = tokio_tungstenite::connect_async(url).await.unwrap().0;
+    (dir, daemon, ws)
+}
+
+/// Report that window `w1` shows `space` (or nothing, with `None`).
+async fn view(ws: &mut Ws, space: Option<&str>) {
+    let frame = serde_json::json!({"op": "view", "req": 1, "window": "w1", "space": space});
+    ws.send(Message::Text(frame.to_string().into())).await.unwrap();
+}
+
+/// Wait up to `limit` for `path` to hold something; its text, or `None`.
+async fn written(path: &Path, limit: Duration) -> Option<String> {
+    let started = Instant::now();
+    while started.elapsed() < limit {
+        if let Some(text) = std::fs::read_to_string(path).ok().filter(|t| !t.trim().is_empty()) {
+            return Some(text);
         }
-        if started.elapsed() > Duration::from_secs(60) {
-            panic!("the state command never ran");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    None
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_state_command_runs_only_while_a_window_shows_its_space() {
+    // Inside the scratch directory `start` makes, so it goes with it.
+    let marks = scratch("shown").join("marks");
+    let (_dir, _daemon, mut ws) = start("shown", &format!("echo ran >> {}", marks.display())).await;
+
+    // Three ticks with no window: nothing runs.
+    assert_eq!(written(&marks, Duration::from_secs(3)).await, None, "an unshown space ran its state");
+
+    // A window shows the space: its state runs within a tick or two.
+    view(&mut ws, Some("s1")).await;
+    assert!(written(&marks, Duration::from_secs(10)).await.is_some(), "the shown space never ran its state");
+
+    // The window shows nothing again: at most the run already in flight lands, then nothing.
+    view(&mut ws, None).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let settled = std::fs::read_to_string(&marks).unwrap().lines().count();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let after = std::fs::read_to_string(&marks).unwrap().lines().count();
+    assert_eq!(after, settled, "the space kept running its state after no window showed it");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_state_command_in_flight_dies_with_wheeld() {
+    let pid_file = scratch("warden").join("sleep.pid");
+    // The state command backgrounds a long sleep, records its pid, and waits on it.
+    let (_dir, mut daemon, mut ws) =
+        start("warden", &format!("sleep 47 & echo $! > {}; wait", pid_file.display())).await;
+    view(&mut ws, Some("s1")).await;
+    let sleep = written(&pid_file, Duration::from_secs(60))
+        .await
+        .expect("the state command never ran")
+        .trim()
+        .to_string();
     assert!(running(&sleep));
 
     daemon.0.kill().unwrap();
@@ -87,6 +157,6 @@ fn a_state_command_in_flight_dies_with_wheeld() {
             let _ = Command::new("kill").args(["-9", &sleep]).status();
             panic!("sleep {sleep} outlived wheeld");
         }
-        std::thread::sleep(Duration::from_millis(50));
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
