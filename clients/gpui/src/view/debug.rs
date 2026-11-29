@@ -419,6 +419,17 @@ impl Client {
                 self.posted.clear();
                 None
             }
+            // The tray chip dragged from where it sits and let go at `x`,`y` (window points), as a person's drag does.
+            "/tray/drop" => {
+                let num = |name: &str| q(name).and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite());
+                let (Some(x), Some(y)) = (num("x"), num("y")) else { return refuse(BAD, "x= and y= are required") };
+                let Some(chip) = self.tray_chip_rect() else { return refuse(MISSING, "the space has no tray chip") };
+                self.tray_press(chip.x + chip.w / 2., chip.y + chip.h / 2.);
+                self.tray_move(x, y);
+                self.tray_release(x, y);
+                cx.notify();
+                return ok(self.tray_json());
+            }
             // The sidebar toggle and its rows: `open` is true, false or toggle; `space` clicks that space's row.
             "/sidebar" => {
                 let open = match q("open").as_deref() {
