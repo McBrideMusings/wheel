@@ -8,9 +8,10 @@
 use super::{main_thread, page_scheme::PageScheme};
 use base64::Engine as _;
 use block2::{DynBlock, RcBlock};
+use dispatch2::{DispatchObject as _, DispatchQueue, DispatchRetained, DispatchSource, DispatchTime, _dispatch_source_type_timer};
 use futures::channel::mpsc::UnboundedSender;
 use objc2::{
-    DefinedClass, MainThreadOnly, Message as _, define_class, msg_send,
+    DefinedClass, MainThreadOnly, Message as _, define_class, msg_send, sel,
     rc::Retained,
     runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject},
 };
@@ -31,6 +32,7 @@ use std::{
     collections::{BTreeSet, HashMap, VecDeque},
     ffi::c_void,
     rc::{Rc, Weak},
+    time::{Duration, Instant},
 };
 
 /// The name the console script posts to (`BrowserConsole.handlerName`).
@@ -97,6 +99,8 @@ struct Page {
     /// Each finished load's title.
     loads: Vec<String>,
     reloads: u64,
+    /// When the page last loaded again because its content process ended.
+    lost_at: Option<Instant>,
     /// The main frame's last HTTP status.
     status: Option<isize>,
     /// The page's visible text after the last load.
@@ -115,6 +119,23 @@ pub struct Pages {
     waiting: RefCell<BTreeSet<String>>,
     /// wheeld's socket address and token, as the last artifact open named them, for every page's scheme handler.
     daemon: RefCell<Option<(String, String)>>,
+    /// The GPU processes WebKit last named for these pages, and the timer that looks again.
+    gpu: RefCell<BTreeSet<i32>>,
+    gpu_watch: RefCell<Option<DispatchRetained<DispatchSource>>>,
+}
+
+impl Drop for Pages {
+    /// A resumed dispatch source runs until cancelled, whoever still holds it.
+    fn drop(&mut self) {
+        if let Some(source) = self.gpu_watch.take() {
+            source.cancel();
+        }
+    }
+}
+
+thread_local! {
+    /// GPU processes WebKit gave up on that this app stopped, so every window's pages reload once.
+    static ABANDONED: RefCell<BTreeSet<i32>> = RefCell::default();
 }
 
 pub struct DelegateIvars {
@@ -165,6 +186,13 @@ define_class!(
                 p.failed(&self.ivars().pane, error, true);
             }
         }
+
+        #[unsafe(method(webViewWebContentProcessDidTerminate:))]
+        fn content_terminated(&self, _web: &WKWebView) {
+            if let Some(p) = self.pages() {
+                p.content_ended(&self.ivars().pane);
+            }
+        }
     }
 
     unsafe impl WKUIDelegate for PageDelegate {
@@ -206,6 +234,25 @@ impl PageDelegate {
     fn pages(&self) -> Option<Rc<Pages>> {
         self.ivars().pages.upgrade()
     }
+}
+
+/// The pid of `view`'s web content process (`gpu` false) or GPU process (`gpu` true), from
+/// WKWebView's private `_webProcessIdentifier` and `_gpuProcessIdentifier`; 0 when it has none
+/// or this WebKit lacks the getter.
+fn process_id(view: &WKWebView, gpu: bool) -> i32 {
+    let selector = if gpu { sel!(_gpuProcessIdentifier) } else { sel!(_webProcessIdentifier) };
+    if !view.respondsToSelector(selector) {
+        return 0;
+    }
+    // SAFETY: both are `- (pid_t)` getters with no arguments, checked present above.
+    unsafe { if gpu { msg_send![view, _gpuProcessIdentifier] } else { msg_send![view, _webProcessIdentifier] } }
+}
+
+/// Whether `pid` is a running WebKit GPU process, so a pid reused by another program is never stopped.
+fn is_gpu_process(pid: i32) -> bool {
+    let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    let n = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+    n > 0 && path[..n as usize].ends_with(b"/com.apple.WebKit.GPU")
 }
 
 /// `f` run once by a block WebKit may hold as `Fn`.
@@ -339,7 +386,7 @@ pub fn shot_page(view: &WKWebView, full: bool, done: impl FnOnce(Result<Vec<u8>,
 
 impl Pages {
     pub fn new(frames: UnboundedSender<String>) -> Rc<Self> {
-        Rc::new_cyclic(|me| Self {
+        let pages = Rc::new_cyclic(|me| Self {
             me: me.clone(),
             frames,
             pages: RefCell::default(),
@@ -347,7 +394,53 @@ impl Pages {
             errors: RefCell::default(),
             waiting: RefCell::default(),
             daemon: RefCell::default(),
-        })
+            gpu: RefCell::default(),
+            gpu_watch: RefCell::default(),
+        });
+        pages.watch_gpu();
+        pages
+    }
+
+    /// Look at WebKit's GPU process every 5 s. WebKit tells the app nothing when it gives up on an
+    /// unresponsive GPU process, and when its own signal to stop it is refused the process runs on
+    /// while every page that drew through it stays blank (wheel-awdd).
+    fn watch_gpu(&self) {
+        let me = self.me.clone();
+        let tick = RcBlock::new(move || {
+            if let Some(me) = me.upgrade() {
+                me.check_gpu();
+            }
+        });
+        // SAFETY: a timer source on the main queue, where `Pages` lives; dispatch copies the block.
+        let source = unsafe { DispatchSource::new(&raw const _dispatch_source_type_timer as *mut _, 0, 0, Some(DispatchQueue::main())) };
+        const SECOND: u64 = 1_000_000_000;
+        source.set_timer(DispatchTime::NOW, 5 * SECOND, SECOND);
+        unsafe { source.set_event_handler_with_block(RcBlock::as_ptr(&tick)) };
+        source.resume();
+        *self.gpu_watch.borrow_mut() = Some(source);
+    }
+
+    /// A GPU process the pages drew through that none names any more and that still runs was
+    /// given up on by WebKit: stop it, and load every page again so each draws through a new one.
+    /// One that crashed needs nothing; WebKit reconnects its pages.
+    fn check_gpu(&self) {
+        let now: BTreeSet<i32> = self.pages.borrow().values().map(|p| process_id(&p.view, true)).filter(|&pid| pid > 0).collect();
+        let was = self.gpu.replace(now.clone());
+        let mut lost = None;
+        for &pid in was.difference(&now) {
+            if is_gpu_process(pid) && unsafe { libc::kill(pid, libc::SIGKILL) } == 0 {
+                eprintln!("wheel-gpui: WebKit gave up on its GPU process {pid}, which still ran; stopped it");
+                ABANDONED.with_borrow_mut(|a| a.insert(pid));
+            }
+            if ABANDONED.with_borrow(|a| a.contains(&pid)) {
+                lost = Some(pid);
+            }
+        }
+        let Some(pid) = lost else { return };
+        let panes: Vec<String> = self.pages.borrow().keys().cloned().collect();
+        for pane in panes {
+            self.lost(&pane, &format!("WebKit's GPU process {pid} stopped answering"));
+        }
     }
 
     pub(super) fn daemon(&self) -> Option<(String, String)> {
@@ -465,7 +558,7 @@ impl Pages {
         });
         self.pages
             .borrow_mut()
-            .insert(pane.to_owned(), Page { view, delegate, browser: model, artifact: None, embedded: false, url: url.to_owned(), loads: vec![], reloads: 0, status: None, text: None });
+            .insert(pane.to_owned(), Page { view, delegate, browser: model, artifact: None, embedded: false, url: url.to_owned(), loads: vec![], reloads: 0, lost_at: None, status: None, text: None });
         if browser {
             self.go(pane, url);
         } else if let (Some(view), Some(target)) = (self.view(pane), url_of(url)) {
@@ -500,7 +593,7 @@ impl Pages {
         slot.addSubview(&view);
         self.pages
             .borrow_mut()
-            .insert(key.to_owned(), Page { view, delegate, browser: None, artifact: None, embedded: true, url: url.to_owned(), loads: vec![], reloads: 0, status: None, text: None });
+            .insert(key.to_owned(), Page { view, delegate, browser: None, artifact: None, embedded: true, url: url.to_owned(), loads: vec![], reloads: 0, lost_at: None, status: None, text: None });
         if let (Some(view), Some(target)) = (self.view(key), url_of(url)) {
             unsafe { drop(view.loadRequest(&NSURLRequest::requestWithURL(&target))) };
         }
@@ -542,7 +635,7 @@ impl Pages {
         let url = artifact_page::page_url(id);
         self.pages.borrow_mut().insert(
             pane.to_owned(),
-            Page { view, delegate, browser: None, artifact: Some(Artifact { key, id: id.to_owned(), store, scheme }), embedded: false, url: url.clone(), loads: vec![], reloads: 0, status: None, text: None },
+            Page { view, delegate, browser: None, artifact: Some(Artifact { key, id: id.to_owned(), store, scheme }), embedded: false, url: url.clone(), loads: vec![], reloads: 0, lost_at: None, status: None, text: None },
         );
         self.load_page(pane);
     }
@@ -728,6 +821,31 @@ impl Pages {
             unsafe { drop(view.reload()) };
         }
         true
+    }
+
+    /// `pane`'s web content process ended. A page whose process ends again within 10 s of loading
+    /// again this way ends it itself (out of memory, a crash on load), so it is left blank.
+    fn content_ended(&self, pane: &str) {
+        let again = self.pages.borrow().get(pane).and_then(|p| p.lost_at).is_some_and(|t| t.elapsed() < Duration::from_secs(10));
+        if again {
+            let line = format!("web pane {pane} stays blank: its web content process ended again within 10 s of reloading");
+            eprintln!("wheel-gpui: {line}");
+            self.log(line);
+            return;
+        }
+        if let Some(page) = self.pages.borrow_mut().get_mut(pane) {
+            page.lost_at = Some(Instant::now());
+        }
+        self.lost(pane, "its web content process ended");
+    }
+
+    /// `pane`'s page stopped drawing because a WebKit process it drew through is gone: load it
+    /// again, which starts the processes it needs, and say so once in the app's log.
+    fn lost(&self, pane: &str, why: &str) {
+        let line = format!("web pane {pane} reloads: {why}");
+        eprintln!("wheel-gpui: {line}");
+        self.log(line);
+        self.reload(pane);
     }
 
     /// A browser's view changed a property its chrome shows.
@@ -1060,7 +1178,8 @@ impl Pages {
                 let focused = first_responder.is_some_and(|r| std::ptr::eq(r, view) || r.isDescendantOf(view));
                 let mut entry = json!({"kind": if p.browser.is_some() { "browser" } else { "web" }, "focused": focused,
                     "view_identity": format!("{:p}", Retained::as_ptr(&p.view)), "url": p.url, "loads": p.loads, "reloads": p.reloads,
-                    "status": p.status, "text": p.text.clone().unwrap_or_default()});
+                    "status": p.status, "text": p.text.clone().unwrap_or_default(),
+                    "web_pid": process_id(&p.view, false), "gpu_pid": process_id(&p.view, true)});
                 if let Some(a) = &p.artifact {
                     entry["store"] = json!(a.store);
                     entry["page"] = json!(a.id);
@@ -1102,6 +1221,13 @@ mod tests {
     fn an_embedded_page_goes_only_to_web_and_about() {
         assert!(embedded_scheme("http") && embedded_scheme("HTTPS") && embedded_scheme("about"));
         assert!(!embedded_scheme("file") && !embedded_scheme("wheel-page") && !embedded_scheme("mailto"));
+    }
+
+    #[test]
+    fn only_a_webkit_gpu_process_is_one_to_stop() {
+        assert!(!is_gpu_process(std::process::id() as i32));
+        assert!(!is_gpu_process(1));
+        assert!(!is_gpu_process(0));
     }
 
     #[test]
