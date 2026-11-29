@@ -248,6 +248,19 @@ fn process_id(view: &WKWebView, gpu: bool) -> i32 {
     unsafe { if gpu { msg_send![view, _gpuProcessIdentifier] } else { msg_send![view, _webProcessIdentifier] } }
 }
 
+/// A pane's WKWebView. WebKit counts a page in a window other windows cover as hidden: its
+/// `requestAnimationFrame` stops and a snapshot draws no WebGL or canvas animation. A pane the
+/// grid shows is shown, so the private `_setWindowOcclusionDetectionEnabled:` is turned off; it is
+/// read when the view joins a window, so it is set before the view goes in its slot.
+fn pane_view(configuration: &WKWebViewConfiguration) -> Retained<WKWebView> {
+    let view = unsafe { WKWebView::initWithFrame_configuration(WKWebView::alloc(main_thread()), NSRect::ZERO, configuration) };
+    if view.respondsToSelector(sel!(_setWindowOcclusionDetectionEnabled:)) {
+        // SAFETY: a `- (void)_setWindowOcclusionDetectionEnabled:(BOOL)` setter, checked present above.
+        let _: () = unsafe { msg_send![&*view, _setWindowOcclusionDetectionEnabled: false] };
+    }
+    view
+}
+
 /// Whether `pid` is a running WebKit GPU process, so a pid reused by another program is never stopped.
 fn is_gpu_process(pid: i32) -> bool {
     let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
@@ -531,7 +544,7 @@ impl Pages {
                 controller.addScriptMessageHandler_name(ProtocolObject::from_ref(&*delegate), &NSString::from_str(CONSOLE));
             }
         }
-        let view = unsafe { WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), NSRect::ZERO, &configuration) };
+        let view = pane_view(&configuration);
         unsafe {
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             if browser {
@@ -584,7 +597,7 @@ impl Pages {
         let mtm = main_thread();
         let delegate = PageDelegate::new(key, self.me.clone());
         let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
-        let view = unsafe { WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), NSRect::ZERO, &configuration) };
+        let view = pane_view(&configuration);
         unsafe {
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             view.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
@@ -628,7 +641,7 @@ impl Pages {
         let scheme = PageScheme::new(pane, id, self.me.clone());
         unsafe { configuration.setURLSchemeHandler_forURLScheme(Some(ProtocolObject::from_ref(&*scheme)), &NSString::from_str(artifact_page::SCHEME)) };
         let delegate = PageDelegate::new(pane, self.me.clone());
-        let view = unsafe { WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), NSRect::ZERO, &configuration) };
+        let view = pane_view(&configuration);
         unsafe { view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
         view.setFrame(slot.bounds());
         slot.addSubview(&view);
