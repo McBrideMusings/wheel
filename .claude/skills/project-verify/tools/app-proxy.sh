@@ -34,7 +34,6 @@ w space new "$PROJ" >/dev/null
 launch_app
 wait_st '.connection == "connected"' 20
 P="$(w space ls | jget spaces.0.root.id)"
-[ -z "${WHEEL_SHOTS:-}" ] || app_post "/window/front" >/dev/null
 shot() { [ -z "${WHEEL_SHOTS:-}" ] || { sleep 2; w pane shot "$P" "$WHEEL_SHOTS/app-proxy-$1.png" >/dev/null; }; }
 eval_js() { curl -s -X POST -H "Authorization: Bearer $(TOKEN)" -d "$(jq -cn --arg pane "$P" --arg js "$1" '{pane: $pane, js: $js}')" "http://127.0.0.1:$DEBUG_PORT/web/eval" | jq -r .result; }
 
