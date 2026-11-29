@@ -482,3 +482,35 @@ fn the_diff_pane_names_a_file_beyond_the_drawn_limit_and_says_how_many_are_left_
     assert_eq!(stream.children.len(), 201);
     same(&prop(&stream, "scrollTo"), json!(201));
 }
+
+#[test]
+fn the_swarm_counts_put_each_worker_in_one_cell_and_add_up_to_launched() {
+    let worker = |bead: &str, extra: Json| {
+        let mut w = json!({"bead": bead, "model": "sonnet", "worktree": "", "in_flight": false, "stuck": false, "acts": []});
+        w.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        w
+    };
+    let workers = vec![
+        worker("w-1", json!({"in_flight": true})),
+        worker("w-2", json!({"in_flight": true, "stuck": true})),
+        worker("w-3", json!({"outcome": "landed"})),
+        worker("w-4", json!({"outcome": "parked"})),
+        worker("w-5", json!({"outcome": "failed"})),
+        worker("w-6", json!({"outcome": "reopened"})),
+        worker("w-7", json!({"outcome": "signed"})),
+        worker("w-8", json!({"outcome": "declined"})),
+        worker("w-9", json!({})),
+    ];
+    let value = json!({"loaded": true, "state": "live", "started_clock": "10:00", "workers": workers, "events": []});
+    let work = json!({"loaded": true, "name": "wheel", "agents": [], "error": null});
+    let h = host(move |n, _| match n { "wheelhouse.swarm" => value.clone(), "wheelhouse.work" => work.clone(), _ => Json::Null }, rec());
+    let mut rt = PaneRuntime::new(&read(&format!("{WHEELHOUSE}/panes/swarm.luau")), modules_of(WHEELHOUSE), "pane", Limits::default(), h).unwrap();
+    let texts = page_texts(&mut rt);
+    let cell = |label: &str| {
+        let at = texts.iter().position(|t| t == label).unwrap_or_else(|| panic!("no {label} cell in {texts:?}"));
+        texts[at - 1].parse::<usize>().unwrap()
+    };
+    let counts: Vec<usize> = ["In flight", "Stuck", "Landed", "Parked", "Failed", "Other"].iter().map(|l| cell(l)).collect();
+    assert_eq!(counts, vec![1, 1, 1, 1, 1, 4]);
+    assert_eq!(cell("Launched"), counts.iter().sum::<usize>());
+}
