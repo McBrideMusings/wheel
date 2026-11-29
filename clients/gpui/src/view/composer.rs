@@ -16,6 +16,39 @@ pub(super) fn chips_height(tray: Option<&Tray>) -> f32 {
     if tray.is_some_and(|t| !t.is_empty()) { CHIPS } else { 0. }
 }
 
+/// The hint line above the composer, while `chat.composer.hint` says anything.
+const HINT: f32 = 20.;
+/// The row of snippet buttons above the composer, while `chat.snippets` lists any.
+const SNIPPETS: f32 = 26.;
+
+/// The hint line above the composer; none for an empty hint, which reserves nothing.
+pub(super) fn hint_line(hint: &str) -> Option<gpui::Div> {
+    (!hint.is_empty()).then(|| div().flex_none().h(px(HINT - 4.)).mt_1().text_xs().text_color(rgb(0x8fa89b)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(hint.to_owned()))
+}
+
+/// The `chat.snippets` buttons above `agent`'s composer in `pane`, one line, the ones that do not fit
+/// clipped; none for an empty list. A click inserts the snippet's text at the cursor and sends nothing.
+/// Recorded as `snippet:<label>`.
+pub(super) fn snippet_row(agent: &str, pane: &str, snippets: &[composer::Snippet], controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> Option<gpui::Div> {
+    if snippets.is_empty() {
+        return None;
+    }
+    let mut row = div().flex_none().h(px(SNIPPETS - 4.)).mt_1().flex().items_center().gap(px(6.)).overflow_hidden().child(recorded(agent, "snippets", controls));
+    for (i, snippet) in snippets.iter().enumerate() {
+        let (a, p, text) = (agent.to_owned(), pane.to_owned(), snippet.text.clone());
+        row = row.child(div().id(gpui::ElementId::Name(format!("snippet-{agent}-{i}").into())).relative().flex_none().h(px(SNIPPETS - 4.)).flex().items_center().px_2().rounded(px(6.)).bg(rgb(0x24302a))
+            .text_xs().text_color(rgb(0xd9e8e1)).whitespace_nowrap().cursor_pointer().tooltip(crate::tooltip::tip(&snippet.text))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.insert_snippet(&a, &p, &text, window, cx);
+                cx.notify();
+            }))
+            .child(snippet.label.clone())
+            .child(recorded(agent, &format!("snippet:{}", snippet.label), controls)));
+    }
+    Some(row)
+}
+
 /// The lines the composer grows to before a longer draft scrolls inside it.
 const COMPOSER_LINES: usize = 10;
 /// The composer box around its lines: `py_1` above and below, and the 1 px border.
@@ -151,7 +184,7 @@ impl Client {
 
     /// `agent`'s composer input, made on first use holding its draft, and given any text the
     /// client set since it was drawn last. An edit in it copies into `drafts`.
-    pub(super) fn composer_input(&mut self, agent: &str, window: &mut Window, cx: &mut Context<Self>) -> gpui::Entity<InputState> {
+    pub(super) fn composer_input(&mut self, agent: &str, placeholder: &str, window: &mut Window, cx: &mut Context<Self>) -> gpui::Entity<InputState> {
         let draft = self.drafts.get(agent).cloned().unwrap_or_default();
         let input = match self.inputs.get(agent) {
             Some(input) => input.clone(),
@@ -176,6 +209,10 @@ impl Client {
                 input
             }
         };
+        if self.composer_placeholders.get(agent).map(String::as_str) != Some(placeholder) {
+            self.composer_placeholders.insert(agent.to_owned(), placeholder.to_owned());
+            input.update(cx, |state, cx| state.set_placeholder(placeholder.to_owned(), window, cx));
+        }
         if self.stale_inputs.remove(agent) && input.read(cx).value() != draft.as_str() {
             input.update(cx, |state, cx| {
                 // Text goes in by `insert`, which leaves the caret after it.
@@ -184,6 +221,29 @@ impl Client {
             });
         }
         input
+    }
+
+    /// A snippet button was clicked: its text goes in `agent`'s draft at the cursor, the keyboard
+    /// goes to the pane, and nothing is sent.
+    pub(super) fn insert_snippet(&mut self, agent: &str, pane: &str, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.press(format!("snippet {agent}"));
+        self.focus_pane(pane);
+        let Some(input) = self.inputs.get(agent).cloned() else { return };
+        // `insert` changes the text silently, so the draft is copied here, not by the input's Change.
+        let value = input.update(cx, |state, cx| {
+            state.insert(text.to_owned(), window, cx);
+            state.value().to_string()
+        });
+        self.drafts.insert(agent.to_owned(), value);
+        self.draft_edited(agent);
+    }
+
+    /// The room above `agent`'s composer box: the hint line, the snippet row and the chips, each
+    /// only while it shows.
+    pub(super) fn above_composer_height(&self, agent: Option<&str>) -> f32 {
+        let Some(a) = agent else { return 0. };
+        let look = self.composer_look_for(self.space_id.as_deref());
+        chips_height(self.attachments.get(a)) + if look.hint.is_empty() { 0. } else { HINT } + if look.snippets.is_empty() { 0. } else { SNIPPETS }
     }
 
     /// The input that holds the keyboard, a composer's or a field's, if one does.

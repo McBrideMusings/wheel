@@ -85,6 +85,11 @@ pub(crate) enum Accepts {
     /// Link patterns, a list of entries: [`crate::link_patterns`]. Stored as JSON, written in a
     /// file as an array of tables.
     Patterns,
+    /// Composer snippets, a list of `{label, text}` entries: [`crate::snippets`]. Stored and
+    /// written as `Patterns` is.
+    Snippets,
+    /// One line of text for people: at most 200 characters with no control characters, or nothing.
+    Line,
     /// Some of the given words, comma separated, each at most once, in the order the person
     /// wants them; nothing for none.
     Ordered(&'static [&'static str]),
@@ -122,6 +127,8 @@ impl Accepts {
             Accepts::Float(min, max) => float(value, min, max),
             Accepts::Bool => boolean(value),
             Accepts::Patterns => crate::link_patterns::take(value),
+            Accepts::Snippets => crate::snippets::take(value),
+            Accepts::Line => line(value),
             Accepts::Ordered(words) => ordered(value, words),
             Accepts::Shell => Ok(value.trim().to_string()),
         }
@@ -175,7 +182,7 @@ impl Accepts {
                 .parse::<bool>()
                 .map(Into::into)
                 .unwrap_or_else(|_| value.into()),
-            Accepts::Patterns => crate::link_patterns::to_toml(value),
+            Accepts::Patterns | Accepts::Snippets => crate::link_patterns::to_toml(value),
             // A choice of widths, such as 560, is a number in the file.
             Accepts::Choice(_) => value
                 .parse::<i64>()
@@ -286,6 +293,15 @@ fn font(value: &str) -> Result<String, String> {
     match value.chars().count() <= 80 && value.chars().all(plain) {
         true => Ok(value.to_string()),
         false => Err("a font family is a name of at most 80 characters: letters, digits, spaces and - _ . , + & ' ( )".into()),
+    }
+}
+
+/// One line of text for people, or nothing.
+fn line(value: &str) -> Result<String, String> {
+    let value = value.trim();
+    match value.chars().count() <= 200 && !value.chars().any(char::is_control) {
+        true => Ok(value.to_string()),
+        false => Err("a line is at most 200 characters with no control characters".into()),
     }
 }
 
@@ -511,7 +527,7 @@ fn machine_only(id: &str) -> bool {
 /// refused, naming the keys that do exist. A key in a `wheel.toml` that is not one of these is a
 /// key wheel never reads, which `wheel config ls` cannot report because it reports settings, not
 /// file contents — so a typo in a hand-written file is silent, and finding it is reading the file.
-const KEYS: [Key; 77] = [
+const KEYS: [Key; 80] = [
     Key {
         id: HOMEPAGE,
         accepts: Accepts::Page,
@@ -879,6 +895,24 @@ const KEYS: [Key; 77] = [
         help: "Your own links in a reply: a list of entries, each a regular expression `match` and an `action` of open (a `url`), run (a `command`, in a new terminal pane beside the chat) or copy; $0, $1… stand for the match and its groups.",
     },
     Key {
+        id: "chat.composer.placeholder",
+        accepts: Accepts::Line,
+        default: "",
+        help: "The grey text an agent's empty composer shows; nothing for none.",
+    },
+    Key {
+        id: "chat.composer.hint",
+        accepts: Accepts::Line,
+        default: "",
+        help: "A line above an agent's composer; nothing for no line.",
+    },
+    Key {
+        id: "chat.snippets",
+        accepts: Accepts::Snippets,
+        default: "[]",
+        help: "Buttons above an agent's composer: a list of entries, each a `label` and the `text` a click inserts at the cursor, sending nothing.",
+    },
+    Key {
         id: "chat.images.inline",
         accepts: Accepts::Bool,
         default: "true",
@@ -1107,10 +1141,13 @@ fn file(path: &Path) -> Layer {
         let Some(value) = at(&table, k.id) else {
             continue;
         };
-        if let (Accepts::Patterns, toml::Value::Array(items)) = (k.accepts, value) {
-            let (kept, problems) = crate::link_patterns::from_file(items);
+        if let (Accepts::Patterns | Accepts::Snippets, toml::Value::Array(items)) = (k.accepts, value) {
+            let (kept, problems) = match k.accepts {
+                Accepts::Snippets => crate::snippets::from_file(items),
+                _ => crate::link_patterns::from_file(items),
+            };
             if !problems.is_empty() {
-                tracing::warn!(path = %path.display(), key = k.id, ?problems, "a wheel.toml has link patterns wheel does not take; they are skipped");
+                tracing::warn!(path = %path.display(), key = k.id, ?problems, "a wheel.toml has list entries wheel does not take; they are skipped");
                 layer
                     .problems
                     .insert(k.id, format!("{}: {}", path.display(), problems.join("; ")));

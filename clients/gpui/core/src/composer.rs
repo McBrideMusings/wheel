@@ -367,9 +367,55 @@ pub fn stamp_now() -> String {
     format!("{:04}{:02}{:02}-{:02}{:02}{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
 }
 
+/// One `chat.snippets` entry: a button above the composer that inserts `text` at the cursor.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Snippet {
+    pub label: String,
+    pub text: String,
+}
+
+/// What a space's settings put around its agents' composers: `chat.composer.placeholder`,
+/// `chat.composer.hint` and `chat.snippets`. Empty draws nothing and reserves no room.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Look {
+    pub placeholder: String,
+    pub hint: String,
+    pub snippets: Vec<Snippet>,
+}
+
+impl Look {
+    /// Take one setting; false for a key that is not the composer's.
+    pub fn apply(&mut self, key: &str, value: &str) -> bool {
+        match key {
+            "chat.composer.placeholder" => self.placeholder = value.to_owned(),
+            "chat.composer.hint" => self.hint = value.to_owned(),
+            "chat.snippets" => self.snippets = snippets(value),
+            _ => return false,
+        }
+        true
+    }
+}
+
+/// The entries of a `chat.snippets` value, which wheeld has already checked; anything else is none.
+pub fn snippets(value: &str) -> Vec<Snippet> {
+    let Ok(serde_json::Value::Array(items)) = serde_json::from_str(value) else { return Vec::new() };
+    items.iter().filter_map(|i| Some(Snippet { label: i.get("label")?.as_str()?.to_owned(), text: i.get("text")?.as_str()?.to_owned() })).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_look_takes_the_composer_keys_and_only_those() {
+        let mut look = Look::default();
+        assert!(look.apply("chat.snippets", r#"[{"label":"Review","text":"Review the diff."},{"label":"x"}]"#));
+        assert!(look.apply("chat.composer.hint", "Be brief."));
+        assert!(!look.apply("chat.links.color", "text"));
+        assert_eq!(look.snippets, vec![Snippet { label: "Review".into(), text: "Review the diff.".into() }]);
+        assert_eq!(look.hint, "Be brief.");
+        assert!(snippets("not json").is_empty());
+    }
 
     #[test]
     fn the_right_button_stops_a_turn_sends_a_draft_and_otherwise_opens_voice() {

@@ -279,6 +279,11 @@ pub struct Client {
     /// What the line under an agent's composer shows, in order: `chat.footer.items`, as the
     /// daemon resolved it for each space it was asked about (`None` is the machine-wide list).
     pub footer_items: HashMap<Option<String>, Vec<String>>,
+    /// The placeholder, hint and snippets around an agent's composer, resolved per space as
+    /// `footer_items` is.
+    pub composer_looks: HashMap<Option<String>, crate::composer::Look>,
+    /// The placeholder each agent's composer input was last given.
+    composer_placeholders: HashMap<String, String>,
     /// The agents wheeld lists, for the home each harness keeps its login in.
     agents: Vec<AgentInfo>,
     /// The panes whose context meter reads the raw figures rather than the percent.
@@ -606,7 +611,7 @@ impl Client {
             popped_frames, card_drag: None, toast_frames: Rc::default(), tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), header_settings_kind: "terminal", tray_open: None, tray_drag: None, tray_move: None,
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), placed: HashMap::new(), pages: HashMap::new(), viewport: (1200., 720.), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_fonts: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
-            status_dots: status::all_ranks(), footer_items: HashMap::new(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, footer_shown: RefCell::default(), zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), spinners: HashMap::new(), spinners_seen: HashSet::new(), spin_clock: None, motion_clock: None, metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), footer_overlay: false, presses: vec![], palettes: HashMap::new(), next_req: 100_000,
+            status_dots: status::all_ranks(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, footer_shown: RefCell::default(), zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), spinners: HashMap::new(), spinners_seen: HashSet::new(), spin_clock: None, motion_clock: None, metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), footer_overlay: false, presses: vec![], palettes: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: HashMap::new(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_menu: Default::default(), plugin_panels: Default::default(), agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), runners: vec![], runners_space: None, command_palette: None, recent_dirs: vec![], palette_artifacts: vec![], palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, routed: vec![], actions_log: vec![], close_window_requested: false,
@@ -775,6 +780,9 @@ impl Client {
                                     "status.dots" => self.status_dots = status::listed(&s.value),
                                     "chat.footer.items" => {
                                         self.footer_items.insert(space.clone(), footer::items(&s.value));
+                                    }
+                                    key if key.starts_with("chat.composer.") || key == "chat.snippets" => {
+                                        self.composer_looks.entry(space.clone()).or_default().apply(key, &s.value);
                                     }
                                     // Machine-wide: the keys follow Ghostty's one setting.
                                     "keybind" if space.is_none() => self.set_keybind(&s.value),
@@ -1053,6 +1061,10 @@ impl Client {
     fn footer_items_for(&self, space: Option<&str>) -> Vec<String> {
         self.footer_items.get(&space.map(str::to_owned)).or_else(|| self.footer_items.get(&None)).cloned()
             .unwrap_or_else(|| footer::DEFAULT_ITEMS.iter().map(|s| s.to_string()).collect())
+    }
+    /// The composer look for `space`: the space's, else the machine's, else none.
+    pub(super) fn composer_look_for(&self, space: Option<&str>) -> crate::composer::Look {
+        self.composer_looks.get(&space.map(str::to_owned)).or_else(|| self.composer_looks.get(&None)).cloned().unwrap_or_default()
     }
     /// The spaces of the session shown, in the session's order; every space when wheeld lists
     /// no sessions.
@@ -2494,7 +2506,8 @@ impl Client {
         let extras = composer_extras_for(window, agent.and_then(|a| self.transcripts.get(a)), raw, r.w);
         let fit = self.composer_fit_for(window, agent, r.w);
         let composer_h = fit.height;
-        let input = agent.map(|a| self.composer_input(a, window, cx));
+        let look = self.composer_look_for(self.space_id.as_deref());
+        let input = agent.map(|a| self.composer_input(a, &look.placeholder, window, cx));
         let t = agent.and_then(|a| self.transcripts.get(a));
         let column = agent.and_then(|a| self.columns.get(a).map(|c| (a.to_owned(), c.state.clone(), c.font))).map(|(a, state, font)| {
             rem::RemScope::new(px(crate::transcript::chat_rem(font))).size_full()
@@ -2530,7 +2543,9 @@ impl Client {
         let tasks = self.task_parts(&p.leaf.id, agent, cx);
         let zone = agent.and_then(|a| self.zone_lines(a, false));
         let footer = FooterRow { items, more, harness: harness.to_owned(), zone, height: footer_height(t) };
-        let chips_h = composer::chips_height(agent.and_then(|a| self.attachments.get(a)));
+        let chips_h = self.above_composer_height(agent);
+        let hint = agent.and_then(|_| composer::hint_line(&look.hint));
+        let snippets = agent.and_then(|a| composer::snippet_row(a, &p.leaf.id, &look.snippets, &self.controls, cx));
         let chips = agent.zip(agent.and_then(|a| self.attachments.get(a))).filter(|(_, tray)| !tray.is_empty()).map(|(a, tray)| composer::attachment_chips(a, tray, || title::symbol(&self.symbols, "doc", 14., 0x8fa89b), &self.controls, cx));
         let plus = agent.map(|a| {
             let items = self.plus_items(a);
@@ -2551,7 +2566,7 @@ impl Client {
         let config = agent.filter(|_| extras.config).map(|a| row_config(t).into_iter().map(|o| config_control(&p.leaf.id, a, o, menu.as_deref(), self.menu_at, &self.controls, cx).h(px(composer::ROW_BUTTON))).collect()).unwrap_or_default();
         let ring = agent.map(|a| context_ring(&p.leaf.id, a, t, raw, extras.figure, harness, &self.controls, cx));
         let over = cx.has_active_drag() && agent.is_some_and(|a| self.file_drag.as_ref().is_some_and(|(held, _)| held == a));
-        (agent_pane(&p.leaf.label, &p.leaf.id, agent, t, focused, column, empty, body, card, card_h + list_h + chips_h + tasks.height, list, tasks, Attach { chips, plus, over }, Composer { fit, input, error, muted, config, ring, mic, stop, voice }, footer, &self.controls, cx), composer_h)
+        (agent_pane(&p.leaf.label, &p.leaf.id, agent, t, focused, column, empty, body, card, card_h + list_h + chips_h + tasks.height, list, tasks, Attach { hint, snippets, chips, plus, over }, Composer { fit, input, error, muted, config, ring, mic, stop, voice }, footer, &self.controls, cx), composer_h)
     }
     /// Draw pane `pane`'s body, for its cached view: what it records while drawing replaces what it
     /// recorded last time it drew.
@@ -2673,7 +2688,7 @@ impl Client {
                     let listed = agent.as_deref().map_or(0, |a| this.command_matches(a, &harness).0.len());
                     let card_h = this.card_height(agent.as_deref(), r.h - TITLE - 2. * PAD, composer_h) + composer::command_list_height(listed)
                         + composer::dictation_prompt_height(&this.speech.dictation, agent.as_deref())
-                        + composer::chips_height(agent.as_deref().and_then(|a| this.attachments.get(a)));
+                        + this.above_composer_height(agent.as_deref());
                     let footer_h = footer_height(agent.as_deref().and_then(|a| this.transcripts.get(a)));
                     let band = (r.y + TITLE + PAD + LABEL)..(r.y + r.h - PAD - composer_h - footer_h - 8. - card_h);
                     this.press(format!("pane {id} at {:?}", e.position));
@@ -3271,8 +3286,11 @@ static EMPTY: std::sync::LazyLock<Transcript> = std::sync::LazyLock::new(Transcr
 const PAD: f32 = 8.;
 const LABEL: f32 = 24.;
 
-/// What the composer draws for attaching: the chips above the text, and the + in it.
+/// What the composer draws above its box (the hint line, the snippet buttons and the chips) and
+/// the + in it.
 struct Attach {
+    hint: Option<gpui::Div>,
+    snippets: Option<gpui::Div>,
     chips: Option<gpui::Div>,
     plus: Option<gpui::Stateful<gpui::Div>>,
     /// Files from outside are held over the composer.
@@ -3324,6 +3342,8 @@ fn agent_pane(label: &str, pane: &str, agent: Option<&str>, t: Option<&Transcrip
         .children(card)
         .children(list)
         .child(composer::drop_target(agent, attach.over, |c, a, p| c.attach_paths(a, p), div().flex_none().flex().flex_col()
+            .children(attach.hint)
+            .children(attach.snippets)
             .children(attach.chips)
             .child(div().relative().flex_none().h(px(composer.fit.height)).mt_1().px_2().py_1().rounded_sm().bg(rgb(0x0e1311))
                 .border_1().border_color(rgb(if focused { 0x7fb89a } else { 0x2c3d34 }))

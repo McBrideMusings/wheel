@@ -1038,7 +1038,8 @@ impl Client {
 
     /// What `agent`'s `[chat.footer]` and `[chat.header]` commands drew (ADR-0035): each zone's
     /// lines as plain text and the rect it took, with the composer's rect, so a check sees the
-    /// composer stay put whatever the footer printed. A zone showing its built-in content is null.
+    /// composer stay put whatever the footer printed, and the composer's hint, placeholder and
+    /// snippet buttons with their rects. A zone showing its built-in content is null.
     fn zones_json(&self, agent: &str) -> Value {
         let rect = |id: &str| self.control_bounds(agent, id).map(|(x, y, w, h)| json!({ "x": x, "y": y, "w": w, "h": h }));
         let zone = |header: bool, id: &str| self.zone_lines(agent, header).map(|lines| json!({
@@ -1046,7 +1047,9 @@ impl Client {
             "coloured": lines.iter().flatten().filter(|r| r.fg.is_some()).count(),
             "rect": rect(id),
         }));
-        json!({ "footer": zone(false, "footer:zone"), "header": zone(true, "header:zone"), "composer": rect("composer") })
+        let look = self.composer_look_for(self.space_id.as_deref());
+        let snippets: Vec<Value> = look.snippets.iter().map(|s| json!({ "label": s.label, "rect": rect(&format!("snippet:{}", s.label)) })).collect();
+        json!({ "footer": zone(false, "footer:zone"), "header": zone(true, "header:zone"), "composer": rect("composer"), "hint": look.hint, "placeholder": look.placeholder, "snippets": snippets })
     }
 }
 
