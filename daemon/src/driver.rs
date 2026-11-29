@@ -167,7 +167,7 @@ pub enum DriverEvent {
     /// Output the agent streamed for its running task `id`.
     TaskOutput { id: String, chunk: String },
     /// The agent refused the message [`DriverInput::steer`] sent as `turn` (no turn was running to
-    /// take it, say); it was not taken in and goes back to the queue.
+    /// take it, say), or dropped it unread; it was not taken in and goes back to the queue.
     SteerRefused { turn: u64 },
     /// The agent took in the message [`DriverInput::steer`] sent as `turn`: it joins the turn
     /// running, or starts a turn of its own when that one had ended first.

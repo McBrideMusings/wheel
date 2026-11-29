@@ -2640,6 +2640,40 @@ async fn a_message_sent_during_a_turn_goes_to_the_agent_and_joins_that_turn() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_message_the_agent_drops_unread_runs_after_the_turn_instead_of_stalling_the_agent() {
+    let url = start_daemon().await;
+    let mut ws = connect(&url).await;
+    let (pane, agent) = agent_pane(&url, None).await;
+    attach(&mut ws, &agent, 1).await;
+    queue(&mut ws, &agent, "work slowly 3", 2).await;
+    until_thinking(&mut ws).await;
+    // Steered into the turn, then dropped by the agent with no echo: it goes back to the queue
+    // and runs as its own turn once this one ends.
+    queue(&mut ws, &agent, "dropped by the agent", 3).await;
+    let events = events_until_ended(&mut ws, &[1, 2]).await;
+    let first_end = events
+        .iter()
+        .position(|e| matches!(e, AgentEvent::TurnEnd { turn: 1, .. }))
+        .expect("turn 1 ended");
+    let start = events
+        .iter()
+        .position(|e| e == &AgentEvent::TurnStart { turn: 2 })
+        .expect("turn 2 started");
+    assert!(first_end < start, "the dropped message ran after the turn, not inside it: {events:?}");
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, AgentEvent::Text { text } if text.contains("echo: dropped by the agent"))),
+        "{events:?}"
+    );
+    let waited = agent_wait(&mut ws, &pane, 10.0, 4).await;
+    assert!(
+        matches!(waited, ServerMsg::AgentWaited { ready: true, .. }),
+        "{waited:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_queued_message_sent_now_interrupts_the_turn_and_runs_first() {
     let url = start_daemon().await;
     let mut ws = connect(&url).await;
