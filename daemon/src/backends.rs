@@ -1667,7 +1667,7 @@ fn feed_update(handler: &Handler, params: &Value) -> Result<(), String> {
 /// What serves a plugin's feeds and actions in a space: a package's `[backend]`, which wheeld
 /// runs, or an `[[external_backend]]` with the plugin's id, which it connects to instead.
 pub(crate) enum Source {
-    Package(Package),
+    Package(Box<Package>),
     External(External),
 }
 
@@ -2127,7 +2127,7 @@ impl AppState {
                 return Ok(Source::External(ext));
             }
             let packages = crate::plugins::discover(cwd.as_deref(), &state.machine_plugins());
-            crate::plugins::resolve(&packages, &plugin).cloned().map(Source::Package)
+            crate::plugins::resolve(&packages, &plugin).cloned().map(|p| Source::Package(Box::new(p)))
         })
         .await
         .map_err(|e| format!("plugin lookup failed: {e}"))?

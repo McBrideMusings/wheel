@@ -231,7 +231,7 @@ impl<'a> Model<'a> {
     /// Order each layer: the first by priority, the rest by where the beads they link to sit.
     fn place(&self, layers: &mut [Vec<usize>], link: &[Vec<usize>], c: usize) {
         let mut pos: HashMap<usize, usize> = HashMap::from([(c, 0)]);
-        for k in 1..layers.len() {
+        for (k, slot) in layers.iter_mut().enumerate().skip(1) {
             let avg = |i: usize| -> f64 {
                 let (mut s, mut n) = (0.0, 0.0);
                 for j in &link[i] {
@@ -242,7 +242,7 @@ impl<'a> Model<'a> {
                 }
                 if n > 0.0 { s / n } else { 1e9 }
             };
-            let mut layer = std::mem::take(&mut layers[k]);
+            let mut layer = std::mem::take(slot);
             if k == 1 {
                 layer.sort_by(|&a, &b| self.by_pri(a, b));
             } else {
@@ -253,7 +253,7 @@ impl<'a> Model<'a> {
             for (n, &i) in layer.iter().enumerate() {
                 pos.insert(i, n);
             }
-            layers[k] = layer;
+            *slot = layer;
         }
     }
 
@@ -312,8 +312,8 @@ impl<'a> Model<'a> {
             });
         }
         cols_data.push(Col { k: 0, shown: vec![c], more: vec![], key: String::new(), ghosts: vec![] });
-        for k in 1..=max_r {
-            let cp = cap(r[k].clone(), &format!("R{k}"));
+        for (k, rk) in r.iter().enumerate().take(max_r + 1).skip(1) {
+            let cp = cap(rk.clone(), &format!("R{k}"));
             cols_data.push(Col { k: k as i64, shown: cp.shown, more: cp.more, key: cp.key, ghosts: vec![] });
         }
         let col_h = |d: &Col| (d.shown.len() + d.ghosts.len() + usize::from(!d.more.is_empty())) as f64 * PITCH;
@@ -1059,11 +1059,11 @@ pub(super) fn whole_scene(l: &Value) -> Value {
 
     // a dot per bead far in, faint when dimmed
     for pass in [false, true] {
-        for code in 0..7 {
+        for (code, tone) in TONE.iter().enumerate() {
             let c: Vec<Value> = (0..ids.len()).filter(|&i| st[i] == code && dim(i) == pass).map(|i| json!([r1(xs[i] + DOT), r1(ys[i] + DOT), r1(DOT)])).collect();
             if !c.is_empty() {
                 let opacity = if pass { 0.16 } else if code == 6 { 0.5 } else { 1.0 };
-                ops.push(dots(json!({ "op": "circle", "c": c, "fill": TONE[code], "opacity": opacity, "rpx": [1.4, 5.5] })));
+                ops.push(dots(json!({ "op": "circle", "c": c, "fill": tone, "opacity": opacity, "rpx": [1.4, 5.5] })));
             }
         }
     }

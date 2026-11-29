@@ -2347,6 +2347,7 @@ impl AppState {
     /// Make `pane` an agent pane, send its agent `message` if there is one, and wait for it to
     /// be ready. Returns the agent's name and state; an error carries whether the pane is now
     /// an agent pane, which a caller that made the pane for this start keeps.
+    #[allow(clippy::too_many_arguments)]
     async fn start_agent(
         &self,
         space: &str,

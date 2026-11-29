@@ -64,10 +64,13 @@ struct Slot {
 /// for the person's answer, for minutes if they are away. So a look runs on its own thread, at most
 /// one per folder at a time, and a reply uses the last answer. A folder with no answer yet after
 /// `wait` is reported as waiting for permission, never as an error.
+/// Answers whether wheeld can read a folder: none when it can, else why not.
+type Check = Arc<dyn Fn(&Path) -> Option<String> + Send + Sync>;
+
 pub struct Probe {
     slots: Arc<Mutex<Vec<Slot>>>,
     answered: Arc<Condvar>,
-    check: Arc<dyn Fn(&Path) -> Option<String> + Send + Sync>,
+    check: Check,
     wait: Duration,
     refresh: Duration,
 }
@@ -75,7 +78,7 @@ pub struct Probe {
 impl Probe {
     pub fn new(
         paths: Vec<PathBuf>,
-        check: Arc<dyn Fn(&Path) -> Option<String> + Send + Sync>,
+        check: Check,
         wait: Duration,
         refresh: Duration,
     ) -> Self {

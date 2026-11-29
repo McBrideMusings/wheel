@@ -931,8 +931,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("wheel.toml");
         std::fs::write(&path, toml_text).unwrap();
-        let found = groups(&path);
-        found
+        groups(&path)
     }
 
     #[test]

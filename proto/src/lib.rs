@@ -4035,6 +4035,8 @@ pub const PANE_NAME_CHARS: usize = 200;
 /// A split tree, after Ghostty's: every leaf is a pane, every inner node splits its area in two.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "node", rename_all = "snake_case")]
+// A layout holds a few dozen nodes, and boxing `kind` would change every match on a pane.
+#[allow(clippy::large_enum_variant)]
 pub enum Node {
     Pane {
         id: String,
@@ -4936,6 +4938,8 @@ impl UnknownPane {
 /// The kinds this build knows, as they appear on the wire.
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+// Lives only while one pane (de)serializes, so its size costs nothing.
+#[allow(clippy::large_enum_variant)]
 enum KnownPaneKind {
     Empty,
     Terminal {

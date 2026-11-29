@@ -43,7 +43,7 @@ pub fn list(dir: &str) -> Result<Vec<Item>, String> {
 fn item(b: &Value, ready: &HashSet<String>, closed: &HashSet<&str>) -> Item {
     let s = |k: &str| b[k].as_str().unwrap_or("").to_string();
     let id = s("id");
-    let blocked = b["dependencies"].as_array().map_or(false, |d| {
+    let blocked = b["dependencies"].as_array().is_some_and(|d| {
         d.iter().filter(|d| d["type"] == "blocks").filter_map(|d| d["depends_on_id"].as_str()).any(|d| !closed.contains(d))
     });
     Item {
