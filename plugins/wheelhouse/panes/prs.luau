@@ -467,7 +467,7 @@ local function modal(st, snap, pr, d, now)
         style = "primary", tint = if merging then "green" else "tint", disabled = not mergeable, help = merge_help,
         label_modifiers = CONFIRM_WIDTH,
     }))
-    return ui.Modal{ presented = true, dismissAction = { type = "close_pr" }, actions = footer, body }
+    return ui.Modal{ presented = true, dismissAction = { type = "close_pr" }, actions = kit.pages(footer), kit.page(body) }
 end
 
 -- ───────────────────────────── the page ─────────────────────────────
@@ -735,4 +735,4 @@ local function view(state, data)
     return page(state, data, snap)
 end
 
-return { init = init, update = update, view = view }
+return { init = init, update = update, view = function(s, d) return kit.page(view(s, d)) end }

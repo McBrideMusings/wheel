@@ -7,6 +7,29 @@
           "label" : "Search posts",
           "modifiers" : [
             {
+              "textFieldStyle" : "plain"
+            },
+            {
+              "padding" : {
+                "horizontal" : 10,
+                "vertical" : 8
+              }
+            },
+            {
+              "background" : "controlBackground"
+            },
+            {
+              "clipShape" : {
+                "cornerRadius" : 8
+              }
+            },
+            {
+              "overlay" : {
+                "cornerRadius" : 8,
+                "stroke" : "separator"
+              }
+            },
+            {
               "frame" : {
                 "maxWidth" : "infinity"
               }
@@ -696,14 +719,19 @@
                   "markdown" : true,
                   "modifiers" : [
                     {
+                      "font" : {
+                        "size" : 20,
+                        "weight" : "bold"
+                      }
+                    },
+                    {
                       "frame" : {
                         "alignment" : "leading",
                         "maxWidth" : "infinity"
                       }
                     }
                   ],
-                  "text" : "Aaaaa aaaa aaaaaa: aaaaa aaaaaa (aaaaa-a0aa)",
-                  "variant" : "h2"
+                  "text" : "Aaaaa aaaa aaaaaa: aaaaa aaaaaa (aaaaa-a0aa)"
                 },
                 {
                   "component" : "Text",
@@ -723,14 +751,19 @@
                   "markdown" : true,
                   "modifiers" : [
                     {
+                      "font" : {
+                        "size" : 17,
+                        "weight" : "semibold"
+                      }
+                    },
+                    {
                       "frame" : {
                         "alignment" : "leading",
                         "maxWidth" : "infinity"
                       }
                     }
                   ],
-                  "text" : "Checks",
-                  "variant" : "h3"
+                  "text" : "Checks"
                 },
                 {
                   "children" : [
@@ -984,14 +1017,19 @@
                   "markdown" : true,
                   "modifiers" : [
                     {
+                      "font" : {
+                        "size" : 17,
+                        "weight" : "semibold"
+                      }
+                    },
+                    {
                       "frame" : {
                         "alignment" : "leading",
                         "maxWidth" : "infinity"
                       }
                     }
                   ],
-                  "text" : "Aaaa aa aaaa: aaaaaa aaa aaaaa",
-                  "variant" : "h3"
+                  "text" : "Aaaa aa aaaa: aaaaaa aaa aaaaa"
                 },
                 {
                   "component" : "Text",
@@ -1082,14 +1120,19 @@
                   "markdown" : true,
                   "modifiers" : [
                     {
+                      "font" : {
+                        "size" : 17,
+                        "weight" : "semibold"
+                      }
+                    },
+                    {
                       "frame" : {
                         "alignment" : "leading",
                         "maxWidth" : "infinity"
                       }
                     }
                   ],
-                  "text" : "Aaaaa aaaa (aaa)",
-                  "variant" : "h3"
+                  "text" : "Aaaaa aaaa (aaa)"
                 }
               ],
               "component" : "Column",
@@ -1608,14 +1651,19 @@
                   "markdown" : true,
                   "modifiers" : [
                     {
+                      "font" : {
+                        "size" : 20,
+                        "weight" : "bold"
+                      }
+                    },
+                    {
                       "frame" : {
                         "alignment" : "leading",
                         "maxWidth" : "infinity"
                       }
                     }
                   ],
-                  "text" : "Aaaaa aaaa aaaaaa: aaaaa aaaaaa (aaaaa-a0aa)",
-                  "variant" : "h2"
+                  "text" : "Aaaaa aaaa aaaaaa: aaaaa aaaaaa (aaaaa-a0aa)"
                 },
                 {
                   "component" : "Text",
@@ -1635,14 +1683,19 @@
                   "markdown" : true,
                   "modifiers" : [
                     {
+                      "font" : {
+                        "size" : 17,
+                        "weight" : "semibold"
+                      }
+                    },
+                    {
                       "frame" : {
                         "alignment" : "leading",
                         "maxWidth" : "infinity"
                       }
                     }
                   ],
-                  "text" : "Checks",
-                  "variant" : "h3"
+                  "text" : "Checks"
                 },
                 {
                   "children" : [
@@ -1896,14 +1949,19 @@
                   "markdown" : true,
                   "modifiers" : [
                     {
+                      "font" : {
+                        "size" : 17,
+                        "weight" : "semibold"
+                      }
+                    },
+                    {
                       "frame" : {
                         "alignment" : "leading",
                         "maxWidth" : "infinity"
                       }
                     }
                   ],
-                  "text" : "Aaaa aa aaaa: aaaaaa aaa aaaaa",
-                  "variant" : "h3"
+                  "text" : "Aaaa aa aaaa: aaaaaa aaa aaaaa"
                 },
                 {
                   "component" : "Text",
@@ -1994,14 +2052,19 @@
                   "markdown" : true,
                   "modifiers" : [
                     {
+                      "font" : {
+                        "size" : 17,
+                        "weight" : "semibold"
+                      }
+                    },
+                    {
                       "frame" : {
                         "alignment" : "leading",
                         "maxWidth" : "infinity"
                       }
                     }
                   ],
-                  "text" : "Aaaaa aaaa (aaa)",
-                  "variant" : "h3"
+                  "text" : "Aaaaa aaaa (aaa)"
                 }
               ],
               "component" : "Column",
@@ -5186,6 +5249,11 @@
         "alignment" : "top",
         "maxHeight" : "infinity",
         "maxWidth" : "infinity"
+      }
+    },
+    {
+      "font" : {
+        "size" : 13
       }
     }
   ],

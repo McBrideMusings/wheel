@@ -7,7 +7,7 @@ use super::plugin::PluginHost;
 use serde_json::{Map, Value as Json};
 use wheel_luau::tree::{ViewNode, ViewTree, child_id, text as json_text};
 
-/// The page's body text, as WheelUI sets it on the whole tree "so a page reads the same on a phone".
+/// SwiftUI's `.body` size on macOS, what a page with no `font` modifier reads in.
 pub(super) const BODY: f32 = 13.;
 /// Swift's `.secondary` and `.tertiary` label colours in the dark appearance.
 pub(super) const SECONDARY: u32 = 0xffffff8c;
@@ -115,6 +115,8 @@ pub(super) struct Env {
     pub in_row: bool,
     /// Inside a Form, where a picker shows its label and a Section its grouped box.
     pub in_form: bool,
+    /// A `textFieldStyle` of `plain` around it: a TextField draws no bezel.
+    pub plain_fields: bool,
 }
 
 /// One draw of one pane's tree.
@@ -169,7 +171,7 @@ impl Client {
         host.viewport.set(h);
         host.drew.frames.set(host.drew.frames.get() + 1);
         let d = Draw { pane, tree: &host.pane.tree, host, controls: &self.controls, symbols: &self.symbols, width: w };
-        let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: false, in_form: false };
+        let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false };
         let mut page = div().flex().flex_col().w(px(w)).text_size(px(BODY)).line_height(gpui::relative(1.23)).text_color(rgba(env.color));
         if let Some(error) = host.pane.error() {
             page = page.child(div().p_2().text_color(rgba(pane_color("red").unwrap())).child(error.to_owned()));
@@ -254,6 +256,7 @@ impl Draw<'_> {
                 "foregroundStyle" => if let Some(c) = arg.as_str().and_then(pane_color) { inner.color = c },
                 "font" => if let Some((size, _)) = font_of(arg) { inner.size = size },
                 "disabled" if arg.as_bool() == Some(true) => inner.disabled = true,
+                "textFieldStyle" => if let Some(style) = arg.as_str() { inner.plain_fields = style == "plain" },
                 _ => {}
             }
         }
@@ -295,17 +298,7 @@ impl Draw<'_> {
             "Column" | "Row" => self.stack(n, inner, outer, cx),
             "Text" => {
                 let raw = n.props.get("text").map(json_text).unwrap_or_default();
-                let t = div().child(raw);
-                let t = match n.string("variant") {
-                    Some("h1") => t.text_size(px(28.)).font_weight(FontWeight::BOLD),
-                    Some("h2") => t.text_size(px(20.)).font_weight(FontWeight::BOLD),
-                    Some("h3") => t.text_size(px(17.)).font_weight(FontWeight::SEMIBOLD),
-                    Some("h4") => t.text_size(px(15.)).font_weight(FontWeight::BOLD),
-                    Some("h5") => t.text_size(px(14.)).font_weight(FontWeight::SEMIBOLD),
-                    Some("caption") => t.text_size(px(12.)).text_color(rgba(SECONDARY)),
-                    _ => t,
-                };
-                t.into_any_element()
+                div().child(raw).into_any_element()
             }
             "Divider" => {
                 let line = div().bg(rgba(pane_color("separator").unwrap()));
@@ -317,7 +310,9 @@ impl Draw<'_> {
                     Some((_, input, _)) => Input::new(input).appearance(false).p_0().into_any_element(),
                     None => div().into_any_element(),
                 };
-                let boxed = div().px(px(10.)).py(px(8.)).rounded(px(8.)).bg(rgba(0x8e8e9329)).border_1().border_color(rgba(0x8e8e9373)).child(field);
+                // SwiftUI's macOS field: a rounded bezel on the text background, unless a `textFieldStyle` of `plain` drops it.
+                let boxed = div().child(field);
+                let boxed = if inner.plain_fields { boxed } else { boxed.px(px(5.)).py(px(3.)).rounded(px(5.)).bg(rgba(pane_color("textBackground").unwrap())).border_1().border_color(rgba(0xffffff26)) };
                 let boxed = if n.string("variant") == Some("longText") { boxed.min_h(px(60.)) } else { boxed };
                 greedy(boxed, outer).into_any_element()
             }
@@ -518,6 +513,7 @@ impl Draw<'_> {
             "foregroundStyle" => match color(arg) { Some(c) => wrap().text_color(rgba(c)).child(el).into_any_element(), None => return Err(el) },
             "background" => match color(arg) { Some(c) => wrap().bg(rgba(c)).child(el).into_any_element(), None => return Err(el) },
             "tint" => match color(arg) { Some(_) => el, None => return Err(el) },
+            "textFieldStyle" => match arg.as_str() { Some("automatic" | "plain" | "roundedBorder") => el, _ => return Err(el) },
             "padding" => match padding(arg) {
                 Some([t, r, b, l]) => wrap().pt(px(t)).pr(px(r)).pb(px(b)).pl(px(l)).child(el).into_any_element(),
                 None => return Err(el),

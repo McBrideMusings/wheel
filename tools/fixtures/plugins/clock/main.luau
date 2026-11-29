@@ -30,7 +30,7 @@ local function view(state, data)
     local last = list[#list]
     return ui.Column{
         modifiers = { { padding = 16 } },
-        ui.Text{ text = "Tick " .. tostring(tick) .. " at " .. time .. (if stale then " (stale)" else ""), variant = "h2" },
+        ui.Text{ text = "Tick " .. tostring(tick) .. " at " .. time .. (if stale then " (stale)" else ""), modifiers = { { font = { size = 20, weight = "bold" } } } },
         ui.Text("Lines: " .. tostring(#list)),
         ui.Text("Last line: " .. (last or "none")),
         ui.Text("Spaces: " .. tostring(if spaces then #spaces else 0)),

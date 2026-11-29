@@ -24,20 +24,40 @@ end
 local function col(children, props) return put("Column", children, props) end
 local function row(children, props) return put("Row", children, props) end
 
-local function txt(t, variant, props)
+-- The font modifiers this page gives its headings and captions; a Text has no style of its own.
+local STYLE = {
+    h1 = { { font = { size = 28, weight = "bold" } } },
+    h2 = { { font = { size = 20, weight = "bold" } } },
+    h3 = { { font = { size = 17, weight = "semibold" } } },
+    h4 = { { font = { size = 15, weight = "bold" } } },
+    h5 = { { font = { size = 14, weight = "semibold" } } },
+    caption = { { font = { size = 12 } }, { foregroundStyle = "secondary" } },
+}
+
+local function txt(t, style, props)
     local p = copy(props)
     p.text = t
-    if variant then p.variant = variant end
+    if style then
+        local mods = table.clone(STYLE[style])
+        for _, m in p.modifiers or {} do table.insert(mods, m) end
+        p.modifiers = mods
+    end
     return put("Text", nil, p)
 end
 
-local function secondary(t, variant, props)
+local function secondary(t, style, props)
     local p = copy(props)
     local mods = { { foregroundStyle = "secondary" } }
     for _, m in p.modifiers or {} do table.insert(mods, m) end
     p.modifiers = mods
-    return txt(t, variant, p)
+    return txt(t, style, p)
 end
+
+-- A TextField's modifiers drawing it as a filled, bordered box.
+local FIELD_BOX = {
+    { textFieldStyle = "plain" }, { padding = { vertical = 8, horizontal = 10 } }, { background = "controlBackground" },
+    { clipShape = { cornerRadius = 8 } }, { overlay = { stroke = "separator", cornerRadius = 8 } },
+}
 
 local function act() return { type = "act" } end
 
@@ -138,16 +158,13 @@ end
 
 local function content_class()
     local text_opts = {}
-    for _, v in ipairs({ "h1", "h2", "h3", "h4", "h5", "body", "caption" }) do
-        local label
-        if string.sub(v, 1, 1) == "h" then
-            label = "Heading " .. string.sub(v, 2, 2)
-        elseif v == "body" then
-            label = "Body"
-        else
-            label = "Caption"
-        end
-        table.insert(text_opts, { v, txt(label, v) })
+    table.insert(text_opts, { "no font: the page's 13 pt (SwiftUI's body font where a page sets none)", txt("Body") })
+    for _, o in ipairs({
+        { "h1", "font {size 28, bold}", "Heading 1" }, { "h2", "font {size 20, bold}", "Heading 2" },
+        { "h3", "font {size 17, semibold}", "Heading 3" }, { "h4", "font {size 15, bold}", "Heading 4" },
+        { "h5", "font {size 14, semibold}", "Heading 5" }, { "caption", "font {size 12}, foregroundStyle secondary", "Caption" },
+    }) do
+        table.insert(text_opts, { o[2], txt(o[3], o[1]) })
     end
     table.insert(text_opts, {
         "markdown: true reads inline Markdown (bold, italic, code, links)",
@@ -182,7 +199,8 @@ end
 local function inputs_class()
     return klass("Selection and input", "Values the person sets.", {
         { "TextField", "TextField, SecureField, TextEditor", {
-            { "shortText: a filled box with a border", put("TextField", nil, { label = "Name", value = "", variant = "shortText" }) },
+            { "shortText: SwiftUI's own field, a bezel on the Mac and none on the iPhone", put("TextField", nil, { label = "Name", value = "", variant = "shortText" }) },
+            { "textFieldStyle plain, padding, background, clipShape, overlay: a filled box", put("TextField", nil, { label = "Name", value = "", variant = "shortText", modifiers = FIELD_BOX }) },
             { "longText", put("TextField", nil, { label = "Notes", value = "", variant = "longText" }) },
             { "number", put("TextField", nil, { label = "Count", value = "12", variant = "number" }) },
             { "obscured", put("TextField", nil, { label = "Token", value = "secret", variant = "obscured" }) },
@@ -325,7 +343,7 @@ local function nav_class()
                 put("Modal", nil, {
                     title = "Details",
                     trigger = button(txt("Open")),
-                    content = col({ txt("Modal title", "h3"), txt("The modal's content.") }, { modifiers = { { padding = 20 } } }),
+                    content = col({ txt("Modal title", "h3"), txt("The modal's content.") }, { modifiers = { { padding = 20 }, { font = { size = 13 } } } }),
                 }) },
             { "presented true: dims its own pane and draws a card as wide as the pane inside a 24 pt margin, with a Close icon in the top right corner (a click on the dimmed pane and Esc close it too; the footer holds only actions); dismissAction is raised on close; actions (component ids) draw in the footer left of Close; not shown",
                 secondary("Modal with presented=true, dismissAction and actions: [button ids], children are the card's content.") },
@@ -396,6 +414,7 @@ local function modifiers_class(state)
             mod("squeezed", { lineLimit = 1 }, { frame = { width = 50 } }, { overlay = { stroke = "separator" } }),
         }, { justify = "start" })),
         mrow("truncationMode", "head, middle, tail (with lineLimit)", mod("plugins/wheelhouse/panes/diff.luau", { lineLimit = 1 }, { truncationMode = "head" }, { frame = { width = 160, alignment = "leading" } })),
+        mrow("textFieldStyle", "automatic, plain, roundedBorder: for every TextField inside", put("TextField", nil, { label = "Plain", value = "", modifiers = { { textFieldStyle = "plain" }, { frame = { width = 180 } } } })),
         mrow("overlay", "{stroke: colour, cornerRadius}", mod("outlined, radius 8", { padding = 10 }, { overlay = { stroke = "separator", cornerRadius = 8 } })),
         mrow("clipShape", "{cornerRadius}", mod("clipped, radius 12", { padding = 10 }, { background = "controlBackground" }, { clipShape = { cornerRadius = 12 } })),
         mrow("opacity", "0 to 1", mod("faded", { opacity = 0.4 })),
@@ -724,7 +743,7 @@ local function view(state, data)
     local page = col({
         txt("Component gallery", "h1"),
         secondary("A table per class of control: the basic components with every option, the SwiftUI controls, modifiers, then Wheel's own component."),
-        secondary("Updated with every change to a component or modifier. Body text is 13 pt on the Mac and the phone."),
+        secondary("Updated with every change to a component or modifier. This page sets 13 pt with a font modifier at its root, so it reads the same on the Mac and the phone; a page that sets no font reads in SwiftUI's body font."),
         content_class(),
         controls_class(),
         inputs_class(),
@@ -735,7 +754,7 @@ local function view(state, data)
         modifiers_class(state),
         own_class(data),
     }, { align = "start", modifiers = { { padding = 28 } } })
-    return ui.Column{ align = "stretch", page }
+    return ui.Column{ align = "stretch", modifiers = { { font = { size = 13 } } }, page }
 end
 
 return { init = init, update = update, view = view }

@@ -197,7 +197,7 @@ function M.pane(mode)
         local brief = state.brief or ""
         local field = ui.TextField{
             label = "Brief for a new agent", value = brief, variant = "shortText", on_change = { type = "set_brief" },
-            modifiers = { { frame = { minWidth = 120, maxWidth = "infinity" } } },
+            modifiers = kit.field({ { frame = { minWidth = 120, maxWidth = "infinity" } } }),
         }
         local start = kit.button("Start agent", { type = "start_agent" }, { disabled = string.match(brief, "^%s*$") ~= nil })
         local starter = kit.box("h", { field, start }, { spacing = 8, widths = { "flex", false }, padding = { 12, 0, 0, 0 } })
@@ -245,7 +245,7 @@ function M.pane(mode)
         end
     end
 
-    return { init = init, update = update, view = view }
+    return { init = init, update = update, view = function(s, d) return kit.page(view(s, d)) end }
 end
 
 return M

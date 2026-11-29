@@ -1064,5 +1064,12 @@
       "spacing" : 0
     }
   ],
-  "component" : "Column"
+  "component" : "Column",
+  "modifiers" : [
+    {
+      "font" : {
+        "size" : 13
+      }
+    }
+  ]
 }

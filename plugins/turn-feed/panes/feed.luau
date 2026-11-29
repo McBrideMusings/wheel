@@ -28,6 +28,25 @@ local PAGE = 30
 
 -- ───────────────────────────── pieces ─────────────────────────────
 
+-- `node` with the page's base font, 13 pt, the Mac's body size, so the page reads the same on a phone; outermost, so a font the
+-- node sets itself still wins.
+local function with_base_font(node)
+    local n = table.clone(node)
+    n.modifiers = table.clone(node.modifiers or {})
+    table.insert(n.modifiers, { font = { size = 13 } })
+    return n
+end
+
+-- A TextField's modifiers: `modifiers` around a filled, bordered box, so the field reads as something to tap on a dark page.
+local function field_box(modifiers)
+    local m = {
+        { textFieldStyle = "plain" }, { padding = { vertical = 8, horizontal = 10 } }, { background = "controlBackground" },
+        { clipShape = { cornerRadius = 8 } }, { overlay = { stroke = "separator", cornerRadius = 8 } },
+    }
+    for _, x in modifiers do table.insert(m, x) end
+    return m
+end
+
 -- One Text. `o`: size, weight, mono, tone, flex (fills the row), markdown.
 local function text(body, o)
     o = o or {}
@@ -93,15 +112,16 @@ end
 -- Markdown drawn from the blocks the backend parsed (`wheel_plugin_sdk::markdown`), every component and size
 -- chosen here (ADR-0049). An image fits the card and never grows past its own pixel width; a table or a code
 -- block scrolls sideways in its own row; inline runs are Text with `markdown = true`.
-local HEADING = { "h2", "h3", "h4", "h5", "h5", "h5" }
+local H2, H3, H4, H5 = { size = 20, weight = "bold" }, { size = 17, weight = "semibold" }, { size = 15, weight = "bold" }, { size = 14, weight = "semibold" }
+local HEADING = { H2, H3, H4, H5, H5, H5 }
 
 local blocks_view
 
 local function block_view(b)
     local k = b.kind
     if k == "heading" then
-        return ui.Text{ text = b.text, markdown = true, variant = HEADING[b.level] or "h5",
-            modifiers = { { frame = { maxWidth = "infinity", alignment = "leading" } } } }
+        return ui.Text{ text = b.text, markdown = true,
+            modifiers = { { font = HEADING[b.level] or H5 }, { frame = { maxWidth = "infinity", alignment = "leading" } } } }
     elseif k == "paragraph" then
         return text(b.text, { markdown = true, flex = true })
     elseif k == "image" then
@@ -246,10 +266,10 @@ local function post_view(state, post, running, latest)
             table.insert(c, ui.TextField{
                 label = "Reply", value = state.drafts[post.post] or "", variant = "longText",
                 on_change = { type = "draft", post = post.post },
-                modifiers = {
+                modifiers = field_box({
                     { frame = { maxWidth = "infinity", minHeight = 56, alignment = "topLeading" } },
                     if locked then { disabled = true } else nil,
-                },
+                }),
             })
         end
         local send
@@ -414,7 +434,7 @@ local function view(state, data)
     local search = ui.TextField{
         label = "Search posts", value = query, variant = "shortText",
         on_change = { type = "query" },
-        modifiers = { { frame = { maxWidth = "infinity" } } },
+        modifiers = field_box({ { frame = { maxWidth = "infinity" } } }),
     }
     local cards, seen, older = {}, {}, 0
     local shown = state.shown or PAGE
@@ -448,4 +468,4 @@ local function view(state, data)
     }
 end
 
-return { init = init, update = update, view = view }
+return { init = init, update = update, view = function(s, d) return with_base_font(view(s, d)) end }

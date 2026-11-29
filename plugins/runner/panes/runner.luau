@@ -7,6 +7,26 @@
 -- `update` cannot read feeds, so `view` stores the directory and the commands there.
 local NONE = {}
 
+-- `node` with the page's base font, 13 pt, the Mac's body size, so the page reads the same on a phone; outermost, so a font the
+-- node sets itself still wins.
+local function with_base_font(node)
+    local n = table.clone(node)
+    n.modifiers = table.clone(node.modifiers or {})
+    table.insert(n.modifiers, { font = { size = 13 } })
+    return n
+end
+
+-- A TextField's modifiers: `modifiers` around a filled, bordered box, so the field reads as something to tap on a dark page.
+local function field_box(modifiers)
+    local m = {
+        { textFieldStyle = "plain" }, { padding = { vertical = 8, horizontal = 10 } }, { background = "controlBackground" },
+        { clipShape = { cornerRadius = 8 } }, { overlay = { stroke = "separator", cornerRadius = 8 } },
+    }
+    for _, x in modifiers do table.insert(m, x) end
+    return m
+end
+
+
 -- The last value drawn per project (and per run): a read that answers nil draws this meanwhile, so the pane keeps its list.
 local LAST, LAST_LOG = {}, {}
 
@@ -255,7 +275,7 @@ local function list_view(st, data, snap)
     rows.modifiers = { { padding = { 4, 10 } } }
     local field = ui.TextField{
         label = "Search commands", value = st.query or "", variant = "shortText", on_change = { type = "query" },
-        modifiers = { { frame = { minWidth = 120, maxWidth = "infinity" } } },
+        modifiers = field_box({ { frame = { minWidth = 120, maxWidth = "infinity" } } }),
     }
     return ui.Column{
         spacing = 0,
@@ -398,4 +418,4 @@ local function view(state, data)
     return list_view(state, data, snap)
 end
 
-return { init = init, update = update, view = view }
+return { init = init, update = update, view = function(s, d) return with_base_font(view(s, d)) end }

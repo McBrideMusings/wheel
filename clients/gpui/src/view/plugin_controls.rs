@@ -365,7 +365,7 @@ impl Draw<'_> {
         let selects = !n.action("selectAction").is_empty();
         let selected: Vec<&str> = n.props.get("selected").and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_str).collect();
         let first = cols.first().and_then(|c| c.get("key")).and_then(Json::as_str).unwrap_or("");
-        let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: true, in_form: false };
+        let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: true, in_form: false, plain_fields: false };
         let mut out = vec![];
         for ix in range {
             let Some(line) = lines.get(ix) else { break };
@@ -812,7 +812,7 @@ impl Draw<'_> {
 
     /// What draws over the page: presented Modals, opened sheets, and Alerts and dialogs.
     pub(super) fn overlays(&self, cx: &mut Context<Client>) -> Option<gpui::AnyElement> {
-        let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: false, in_form: false };
+        let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false };
         if !page_overlaid(self.tree, self.host) {
             return None;
         }

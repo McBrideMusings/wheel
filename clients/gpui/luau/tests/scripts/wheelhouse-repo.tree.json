@@ -362,6 +362,29 @@
               "label" : "Search",
               "modifiers" : [
                 {
+                  "textFieldStyle" : "plain"
+                },
+                {
+                  "padding" : {
+                    "horizontal" : 10,
+                    "vertical" : 8
+                  }
+                },
+                {
+                  "background" : "controlBackground"
+                },
+                {
+                  "clipShape" : {
+                    "cornerRadius" : 8
+                  }
+                },
+                {
+                  "overlay" : {
+                    "cornerRadius" : 8,
+                    "stroke" : "separator"
+                  }
+                },
+                {
                   "frame" : {
                     "maxWidth" : "infinity",
                     "minWidth" : 120
@@ -1803,5 +1826,12 @@
       "spacing" : 8
     }
   ],
-  "component" : "Column"
+  "component" : "Column",
+  "modifiers" : [
+    {
+      "font" : {
+        "size" : 13
+      }
+    }
+  ]
 }
