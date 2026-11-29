@@ -104,7 +104,7 @@ pub struct Push {
 }
 
 /// Where and as whom to send, from the machine's settings.
-struct Config {
+pub(crate) struct Config {
     key: String,
     key_id: String,
     team_id: String,
@@ -165,7 +165,7 @@ pub enum Outcome {
 }
 
 impl AppState {
-    fn push_config(&self) -> Result<Config, String> {
+    pub(crate) fn push_config(&self) -> Result<Config, String> {
         let get = |id: &str| self.setting(id, None);
         let config = Config {
             key: get(PUSH_KEY)?,
@@ -187,7 +187,7 @@ impl AppState {
         Ok(config)
     }
 
-    fn push_jwt(&self, config: &Config) -> Result<String, String> {
+    pub(crate) fn push_jwt(&self, config: &Config) -> Result<String, String> {
         let mut cached = self.push.jwt.lock().unwrap();
         let identity = format!("{}|{}|{}", config.key, config.key_id, config.team_id);
         if let Some((jwt, made, who)) = cached.as_ref() {
@@ -215,7 +215,7 @@ impl AppState {
         let mut sent = 0;
         let mut errors = Vec::new();
         for (device, token) in targets {
-            let outcome = deliver(&config, &jwt, &token, &payload, collapse.as_deref()).await;
+            let outcome = deliver(&config, &jwt, &token, &payload, collapse.as_deref(), Kind::Alert).await;
             match outcome {
                 Outcome::Sent => {
                     sent += 1;
@@ -314,7 +314,7 @@ impl AppState {
     }
 
     /// The agent pane `pane` runs.
-    fn pane_agent(&self, pane: &str) -> Option<String> {
+    pub(crate) fn pane_agent(&self, pane: &str) -> Option<String> {
         self.spaces().spaces.iter().find_map(|s| {
             space_panes(s).into_iter().find_map(|(p, kind)| match kind {
                 PaneKind::Agent { agent, .. } if p == pane => Some(agent.clone()),
@@ -334,15 +334,31 @@ impl AppState {
     }
 }
 
-/// POST one notification to Apple's push service over HTTP/2.
-async fn deliver(config: &Config, jwt: &str, token: &str, payload: &str, collapse: Option<&str>) -> Outcome {
+/// What a request to Apple delivers: a notification, or a Live Activity's start, update or end.
+#[derive(Clone, Copy)]
+pub(crate) enum Kind {
+    Alert,
+    /// `urgent` lights the screen (Apple's priority 10); otherwise Apple may hold it (priority 5).
+    Activity { urgent: bool },
+}
+
+/// POST one request to Apple's push service over HTTP/2.
+pub(crate) async fn deliver(config: &Config, jwt: &str, token: &str, payload: &str, collapse: Option<&str>, kind: Kind) -> Outcome {
+    let (topic, push_type, priority) = match kind {
+        Kind::Alert => (config.topic.clone(), "alert", "10"),
+        Kind::Activity { urgent } => (
+            format!("{}.push-type.liveactivity", config.topic),
+            "liveactivity",
+            if urgent { "10" } else { "5" },
+        ),
+    };
     let mut request = http::Request::builder()
         .method("POST")
         .uri(format!("{}/3/device/{token}", config.server.trim_end_matches('/')))
         .header("authorization", format!("bearer {jwt}"))
-        .header("apns-topic", &config.topic)
-        .header("apns-push-type", "alert")
-        .header("apns-priority", "10")
+        .header("apns-topic", topic)
+        .header("apns-push-type", push_type)
+        .header("apns-priority", priority)
         .header("content-type", "application/json");
     if let Some(collapse) = collapse {
         request = request.header("apns-collapse-id", collapse);

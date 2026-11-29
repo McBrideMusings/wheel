@@ -5,7 +5,9 @@ import WheelUI
 @main
 struct PhoneApp: App {
     @UIApplicationDelegateAdaptor(PhoneAppDelegate.self) private var delegate
-    @State private var servers = ServerList()
+    /// Shared with the app delegate, which starts it at launch: a launch in the background (a Live
+    /// Activity's Allow) connects no scene, and still reaches the servers.
+    private let servers = ServerList.shared
 
     init() { UILog.sink = { Log.info($0) } }
 
@@ -24,7 +26,6 @@ struct PhoneApp: App {
             .onChange(of: Voice.shared.phase) { _, phase in servers.shown?.voice.audioStopped(phase: phase, problem: Voice.shared.problem) }
             .onDisappear { servers.shown?.voice.end() }
             .task {
-                servers.start()
                 PushCenter.shared.listen(onOpen: { servers.focus($0) })
                 PushCenter.shared.onToken = { servers.pushToken($0) }
                 // Debug builds launched with `WHEEL_NOTIFICATIONS=off` never ask, so a check's

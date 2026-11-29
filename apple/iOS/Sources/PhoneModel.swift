@@ -414,6 +414,58 @@ final class PhoneModel {
         client.send(.pushRegister(req: client.req(), token: token))
     }
 
+    /// The Live Activity push-to-start token, and each running activity's token by session.
+    @ObservationIgnored private var activityStart: String?
+    @ObservationIgnored private var activityTokens: [String: String] = [:]
+
+    /// Keep a Live Activity token and give it to the daemon now, and again at every connection.
+    func activityToken(_ token: String, session: String?) {
+        if let session { activityTokens[session] = token } else { activityStart = token }
+        if let client, serverOffer.has("activity_register") {
+            client.send(.activityRegister(req: client.req(), token: token, session: session))
+        }
+    }
+
+    private func registerActivities() {
+        guard let client, serverOffer.has("activity_register") else { return }
+        if let activityStart { client.send(.activityRegister(req: client.req(), token: activityStart, session: nil)) }
+        for (session, token) in activityTokens {
+            client.send(.activityRegister(req: client.req(), token: token, session: session))
+        }
+    }
+
+    /// Answers from the island that wait for a connection, by request id.
+    @ObservationIgnored private var islandAnswers: [String: String] = [:]
+    /// The island's answers waiting for wheeld to say the request is resolved.
+    @ObservationIgnored private var islandWaits: [String: CheckedContinuation<Void, Never>] = [:]
+
+    /// The island's Deny or Allow: sent now, or once connected, and finished when wheeld says the
+    /// request is resolved or 10 seconds pass, so the app is not suspended before it is sent.
+    func answer(fromIsland id: String, allow: Bool) async {
+        let choice = allow ? "allow" : "deny"
+        Log.info("island answering \(id): \(choice)")
+        if isConnected, let client {
+            client.send(.permAnswer(req: client.req(), id: id, choice: choice))
+        } else {
+            islandAnswers[id] = choice
+        }
+        await withCheckedContinuation { (wait: CheckedContinuation<Void, Never>) in
+            islandWaits[id] = wait
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(10))
+                self?.islandWaits.removeValue(forKey: id)?.resume()
+            }
+        }
+    }
+
+    private func sendIslandAnswers() {
+        guard let client else { return }
+        for (id, choice) in islandAnswers {
+            client.send(.permAnswer(req: client.req(), id: id, choice: choice))
+        }
+        islandAnswers = [:]
+    }
+
     /// Connect with a pairing the Keychain kept.
     func resume(_ saved: Pairing) {
         #if DEBUG
@@ -606,6 +658,8 @@ final class PhoneModel {
             guard let self else { return }
             handle(status)
             registerPush()
+            registerActivities()
+            sendIslandAnswers()
             askStatusDots()
             appearances.keep(only: spaces, reset: true)
             appearanceReqs = [:]
@@ -772,6 +826,7 @@ final class PhoneModel {
             Log.info("permission \(perm.id) waiting: \(perm.title)")
         case let .permResolved(id, choice):
             perms.removeAll { $0.id == id }
+            islandWaits.removeValue(forKey: id)?.resume()
             Log.info("permission \(id) resolved: \(choice)")
         case let .paneReload(pane):
             webPanes[pane]?.reload()

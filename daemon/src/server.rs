@@ -133,6 +133,8 @@ pub struct AppState {
     pub(crate) devices: crate::devices::Devices,
     /// The signing token for Apple's push service.
     pub(crate) push: crate::push::Push,
+    /// Wakes the Live Activity follower when a phone registers a token.
+    pub(crate) activity: crate::activity::Activity,
     /// A device id whose pairing was just revoked; its connections close.
     pub(crate) revoked: broadcast::Sender<String>,
     /// Told once, when wheeld receives SIGTERM or SIGINT: every connection sends its client
@@ -400,6 +402,7 @@ impl AppState {
             stopping,
             connections: Default::default(),
             push: Default::default(),
+            activity: Default::default(),
             mac_apps: Default::default(),
             views: Default::default(),
             remote: Mutex::new(None),
@@ -1159,6 +1162,7 @@ pub async fn serve(listener: TcpListener, state: Arc<AppState>) -> anyhow::Resul
     crate::status::follow(state.clone());
     state.follow_agent_titles();
     crate::push::follow(state.clone());
+    crate::activity::follow(state.clone());
     crate::hooks::follow(state.clone());
     state.sync_settings_watch();
     state.sync_plugin_watch();
@@ -1553,6 +1557,28 @@ async fn handle(
                         req.map(|req| ServerMsg::Ok { req })
                     } else {
                         Some(failed(req, "the daemon could not keep the push token".into()))
+                    }
+                }
+            }
+        }
+        ClientMsg::ActivityRegister { req, token, session } => {
+            let token = token.trim().to_ascii_lowercase();
+            let valid = !token.is_empty()
+                && token.len() <= 400
+                && token.chars().all(|c| c.is_ascii_hexdigit());
+            match (caller, valid) {
+                (Caller::Local, _) => Some(failed(
+                    req,
+                    "a Live Activity token belongs to a paired phone; register it from the phone".into(),
+                )),
+                (_, false) => Some(failed(req, "a Live Activity token is hexadecimal".into())),
+                (Caller::Device(id), true) => {
+                    if state.devices.set_activity_token(id, session.as_deref(), Some(token)) {
+                        tracing::info!(%peer, device = %id, session = session.as_deref().unwrap_or("start"), "live activity token registered");
+                        state.activity_poke();
+                        req.map(|req| ServerMsg::Ok { req })
+                    } else {
+                        Some(failed(req, "the daemon could not keep the Live Activity token".into()))
                     }
                 }
             }

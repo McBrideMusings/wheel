@@ -464,6 +464,7 @@ pub(crate) const STATUS_DOTS: &str = "status.dots";
 
 pub(crate) const PUSH_EVENTS: &str = "push.events";
 pub(crate) const PUSH_AFTER_S: &str = "push.after_seconds";
+pub(crate) const PUSH_LIVE_ACTIVITY: &str = "push.live_activity";
 pub(crate) const PUSH_KEY: &str = "push.apns.key";
 pub(crate) const PUSH_KEY_ID: &str = "push.apns.key_id";
 pub(crate) const PUSH_TEAM_ID: &str = "push.apns.team_id";
@@ -500,7 +501,7 @@ fn machine_only(id: &str) -> bool {
 /// refused, naming the keys that do exist. A key in a `wheel.toml` that is not one of these is a
 /// key wheel never reads, which `wheel config ls` cannot report because it reports settings, not
 /// file contents — so a typo in a hand-written file is silent, and finding it is reading the file.
-const KEYS: [Key; 76] = [
+const KEYS: [Key; 77] = [
     Key {
         id: HOMEPAGE,
         accepts: Accepts::Page,
@@ -620,6 +621,12 @@ const KEYS: [Key; 76] = [
         accepts: Accepts::Seconds,
         default: "120",
         help: "The seconds a turn has to run before finishing it sends a turn_done notification. Read from this machine's file only.",
+    },
+    Key {
+        id: PUSH_LIVE_ACTIVITY,
+        accepts: Accepts::Bool,
+        default: "true",
+        help: "Whether the paired phone shows a Live Activity for each session with an agent working or waiting on the person, listing each one's space and state; a permission request opens the Dynamic Island with Deny and Allow. Sent through the push.apns key. Read from this machine's file only.",
     },
     Key {
         id: PUSH_KEY,

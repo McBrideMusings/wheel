@@ -7,6 +7,8 @@ import WheelKit
 /// phone shows. No wheeld knows another: the phone merges what each reports (ADR-0057).
 @MainActor @Observable
 final class ServerList {
+    static let shared = ServerList()
+
     /// One per Keychain pairing, in the order they were paired.
     private(set) var servers: [PhoneModel] = []
     /// The server whose session the phone shows.
@@ -108,6 +110,33 @@ final class ServerList {
         for model in servers { model.pushToken(token) }
     }
 
+    /// The Live Activity push-to-start token, given to every server: each starts its own sessions'.
+    private var activityStart: String?
+
+    func activityStartToken(_ token: String) {
+        activityStart = token
+        for model in servers { model.activityToken(token, session: nil) }
+    }
+
+    /// A running activity's token goes to the wheeld that started it; a server not paired any more
+    /// gets nothing.
+    func activityToken(_ token: String, server: String, session: String) {
+        guard let model = servers.first(where: { $0.serverId == server }) else {
+            Log.info("live activity token for server \(server): not paired with this phone")
+            return
+        }
+        model.activityToken(token, session: session)
+    }
+
+    /// The island's Deny or Allow, sent to the wheeld the request is waiting on.
+    func answer(server: String, request: String, allow: Bool) async {
+        guard let model = servers.first(where: { $0.serverId == server }) else {
+            Log.info("island answer for server \(server): not paired with this phone")
+            return
+        }
+        await model.answer(fromIsland: request, allow: allow)
+    }
+
     /// Show `model`'s server; every other server stops streaming and drops its view.
     func show(_ model: PhoneModel?) {
         for other in servers where other !== model { other.setOnScreen(false) }
@@ -122,6 +151,7 @@ final class ServerList {
         let model = PhoneModel()
         model.setOnScreen(false)
         if let apnsToken { model.pushToken(apnsToken) }
+        if let activityStart { model.activityToken(activityStart, session: nil) }
         model.onPaired = { [weak self] model in self?.paired(model) }
         model.onLayout = { [weak self, weak model] in if let model { self?.layoutArrived(on: model) } }
         return model
