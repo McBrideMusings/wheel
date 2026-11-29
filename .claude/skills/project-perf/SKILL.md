@@ -11,19 +11,18 @@ both after each landing. A check over its limit fails the pass. On a loaded mach
 load average over the core count) rerun the scenario once before counting a failure, and report
 both runs.
 
-The chat and layout scripts need `python3 clients/gpui/tools/build.py`, start their own daemon and app (hidden, with
-its own `HOME`), and touch nothing of the person's running Wheel; `--live` only reads the running one and works as is.
-The chat (without `--live`), spaces, hidden turns and layout scripts fail against the GPUI client until wheel-9yu6.9
-adds the debug routes they drive. `WHEEL_SHOTS=<dir>`
-keeps each table.
+The chat, spaces, hidden turns and layout scripts need `python3 clients/gpui/tools/build.py release`, start their own
+daemon and the GPUI app (hidden with `WHEEL_HIDDEN=1`, with its own `HOME`), and touch nothing of the person's running
+Wheel; `--live` only reads the running one. Each records with the app's `POST /metrics?action=start|stop`
+(`clients/gpui/src/view/metrics.rs`). `WHEEL_SHOTS=<dir>` keeps each table.
 
 | Scenario | Run | Diff that needs it |
 | --- | --- | --- |
-| chat | `bash .claude/skills/project-verify/tools/perf-chat.sh` (fails against the GPUI client until wheel-9yu6.9) | anything under `apple/`; a daemon change to agents, files, links or artifacts |
+| chat | `bash .claude/skills/project-verify/tools/perf-chat.sh` | anything under `clients/gpui`; a daemon change to agents, files, links or artifacts |
 | live | `bash .claude/skills/project-verify/tools/perf-chat.sh --live` | every client deploy, against the installed app and running wheeld |
-| spaces | `bash .claude/skills/project-verify/tools/perf-spaces.sh` (fails against the GPUI client until wheel-9yu6.9) | anything under `clients/gpui`; a change to how spaces, the sidebar or a window draw |
-| hidden turns | `bash .claude/skills/project-verify/tools/perf-hidden-turns.sh` (fails against the GPUI client until wheel-9yu6.9) | anything that animates or ticks in `clients/gpui`; a change to how a hidden space is hidden |
-| layout | `bash .claude/skills/project-verify/tools/grid-motion.sh` (fails against the GPUI client until wheel-9yu6.9) | anything under `clients/gpui`; a change to spaces or terminals |
+| spaces | `bash .claude/skills/project-verify/tools/perf-spaces.sh` | anything under `clients/gpui`; a change to how spaces, the sidebar or a window draw |
+| hidden turns | `bash .claude/skills/project-verify/tools/perf-hidden-turns.sh` | anything that animates or ticks in `clients/gpui`; a change to how a hidden space is hidden |
+| layout | `bash .claude/skills/project-verify/tools/grid-motion.sh` | anything under `clients/gpui`; a change to spaces or terminals |
 | build | `bash .claude/skills/project-verify/tools/perf-build.sh` | a test that runs cargo, a change to `Cargo.toml`, `.cargo/config.toml` or a build script |
 | transcript links | `python3 clients/gpui/tools/check.py` (its `chat_links` step; `target/check/links-cost.json`) | `clients/gpui/src/chat_links.rs`, `clients/gpui/src/view/links.rs`, or how the GPUI transcript caches and measures rows |
 | plugin keystroke | `bash .claude/skills/project-verify/tools/perf-plugin.sh` | anything under `apple/WheelUI/Sources/WheelUI/Plugin` or `Components`, `apple/WheelLuau`, `clients/gpui/src/view/plugin*.rs`, or a wheelhouse pane script |
@@ -36,12 +35,12 @@ second; then, for 36 s, the agent on screen replies every 2 s while `POST /agent
 ten characters a second into its composer. wheeld's `status` `requests` (`<client> <op>` counts
 since start) gives the app's own requests.
 
-| Measure | Limit | Now | Target |
+| Measure | Limit | Now (4 spaces of 3 replies) | Target |
 | --- | --- | --- | --- |
-| seconds until CPU under 10% after connecting | 30 | 22 | 10 (wheel-652w) |
-| idle CPU, mean of 10 s | 5% | 0.1% | |
-| CPU while typing and replying, mean of 20 s | 50% | 27% | 10% (wheel-3q2k) |
-| app requests per reply, `mac log` left out | 3 | 1.1 | |
+| seconds until CPU under 10% after connecting | 30 | 1 | 10 (wheel-652w) |
+| idle CPU, mean of 10 s | 5% | 0.3% | |
+| CPU while typing and replying, mean of 20 s | 50% | 4.1% | 10% (wheel-3q2k) |
+| app requests per reply, `mac log` left out | 3 | 0.7 (all `file_peek`) | |
 
 A client that asks again on every redraw shows in requests per reply: the reply-link code
 before its fix read 78.
@@ -51,50 +50,62 @@ core, and under 120 `file_peek` lines a minute in `~/Library/Logs/wheel/wheeld.l
 
 ## spaces
 
-Sixteen spaces, each an agent pane of 40 replies and a terminal, the last on screen: four sidebar
-toggles, then 2.5 s of window resize, every request with `quiet=1`. A hidden space stays mounted
-and must cost nothing when the grid changes size.
+Sixteen spaces, each an agent pane of 40 replies and a terminal, the last on screen: four sidebar toggles, then 2.5 s
+of window resize, then, with the sidebar open, 4 s idle and eight switches among the first four spaces (`POST
+/spacetap`, what a click on a sidebar row runs), every request with `quiet=1`. A hidden space stays mounted and must
+cost nothing when the grid changes size.
 
-| Measure | Limit | Now | Broken |
-| --- | --- | --- | --- |
-| pane bodies, four sidebar toggles | 4 | 0 | 132 (every pane of every space on each toggle) |
-| terminal resizes, four sidebar toggles | 8 | 4 | 32 |
-| four sidebar toggles, duration | 5 s | 3.5 s | 6.4-8.8 s |
-| pane bodies, window resize | 4 | 0 | |
+| Measure | Limit | Now (4 spaces of 3 replies) |
+| --- | --- | --- |
+| panes of a hidden space that draw their body, sidebar toggles or window resize | none | none |
+| terminal resizes, four sidebar toggles | 8 | 4 |
+| four sidebar toggles, duration | 5 s | 3.3 s |
+| eight switches: each switches the space | 8 | 8 |
+| press to the end of the frame that shows the space | 17 ms | 4-10 ms |
+| worst frame, eight switches (`BIG=<n>`: 100 ms) | 50 ms | 9.5 ms |
 
-A hidden space draws no chat transcript (`AgentTranscript` reads `spaceShown`), so AppKit lays out
-none of its table rows while the grid moves; a transcript left scrolled back through history comes
-back at the same rows. Frames: 91-98 for the toggles and 119-125 for the resize, against 62 and
-98-105 with hidden transcripts mounted and 141 for the toggles with only the active space mounted.
+The shown agent pane draws its body again on every frame its size changes, since GPUI caches a pane's body per size
+(`Bodies::draws` counts the cache misses): 8 bodies for the toggles' 8 frames, 302 for the resize's 302. A count of
+bodies therefore grows with the frames the motion takes, and the check names the panes instead: any pane outside the
+shown space in `.bodies` fails it. Idle 4 s with the sidebar open draws 0 frames; eight switches cost the main thread
+69 ms.
 
 ## hidden turns
 
-Six spaces, each an agent pane; five hidden ones hold a turn whose tool runs for 300 s, the
-sixth is on screen and idle. A hidden space stays mounted, so whatever animates in it redraws
-the whole window every frame unless it stops: the live line's sweep (`Shimmer`), the second
-timers (`Ticking`) and the working arc all read `spaceShown`, and the arc turns as a Core
-Animation animation in the render server, so the tabs' and sidebar rows' arcs for the hidden
-spaces cost the main thread nothing either. A hidden transcript's table is hidden by a marker
-inside its own rows (`HiddenTable`, the row's `enclosingScrollView`): the script switches with
-the tabs and with the sidebar showing and requires every scroll view the app logs as hidden to
-be grid-sized, never the 230 pt sidebar list or the 34 pt tab strip, which a search from a
-shared ancestor found first and hid.
+Six spaces, each an agent pane; five hidden ones hold a turn whose tool runs for 300 s, the sixth is on screen and
+idle. A hidden space stays mounted, so whatever animates in it would redraw the window every frame unless it stops.
+The script records 4 s idle with the sidebar rows' working marks turning and 4 s with them off
+(`status.dots` without `working`), and requires that no pane of a hidden space drew its body in either. Then `ROUNDS`
+rounds (default 8) each tap a space with the sidebar open (`POST /spacetap`) and show another with it closed (`POST
+/focus`), and require `/state` `.sidebar.rows` to list every space and `.active` to be the space asked for.
 
-| Measure | Limit | Now | Broken |
-| --- | --- | --- | --- |
-| idle 4 s main-thread CPU, working arcs turning | 400 ms | 57-248 ms | 1145-1199 ms (SwiftUI arcs and sweeps) |
-| idle 4 s main-thread CPU, working marks off | 250 ms | 53-152 ms | 1331-1711 ms (hidden sweeps) |
-| hidden scroll views that are the tab strip or sidebar list | 0 | 0 | the sidebar list and the tab strip, on a switch |
+| Measure | Limit | Now (4 spaces, 3 running, 1 round) |
+| --- | --- | --- |
+| idle 4 s main-thread CPU, working marks turning | 400 ms | 1 ms, 0 frames |
+| idle 4 s main-thread CPU, working marks off | 250 ms | 3 ms |
+| panes of a hidden space that draw their body, either idle recording | none | none |
+| switch rounds that lose a sidebar row or show another space | 0 | 0 |
 
 ## layout
 
-`grid-motion.sh` (fails against the GPUI client until wheel-9yu6.9 adds the debug routes it drives): a 2x2 grid of terminals through 2.5 s of divider drag, four zoom toggles and
-2.5 s of window resize (`POST /windows?action=sweep`), each recorded by `POST /metrics`. Limits
-are its checks: a window resize keeps at most 10 frames over 34 ms (now 2), four zoom toggles
-send one `termResize` each, and a divider drag and a window resize each send none while they move
-and at most 4 after (one per terminal of the grid), at any machine load. `settle` waits while a
-divider is under the pointer or a window resize runs, and while a surface's pixels are not its
-pane's; each wait ends 1 s after the surface's last report.
+`grid-motion.sh`: a 2x2 grid of terminals through 2.5 s of divider drag, four zoom toggles and 2.5 s of window resize
+(`POST /measure/sweep`, which holds the live-resize state for the sweep and lets go only after the window is back at
+its starting size and has drawn once), each recorded by `POST /metrics`. A GPUI frame's time runs from the start of
+`render` to the end of paint. A window that has never been shown has no display link, so a hidden app draws a frame
+only after a `notify` or a sweep step's draw, and the zoom runs on a 16 ms clock instead.
+
+| Measure | Limit | Now |
+| --- | --- | --- |
+| frames the drag draws | over 30 | 320, mean 2.6 ms, max 9.8 ms |
+| pane bodies, divider drag | 4 | 0 |
+| terminal resizes, divider drag | 4 | 0 |
+| terminal resizes, four zoom toggles | 4 | 4 |
+| zoom duration, normal and `WHEEL_SLOW_ANIMATIONS=4` | 220 ms and 880 ms | 220 and 880 |
+| terminal resizes, window resize | 4 | 0 |
+| window resize frames over 34 ms | 10 | 0 of 302, max 4.2 ms |
+
+A sweep that let go before AppKit applied its last size sent each terminal one grid and then another (`[77,19]`,
+then `[78,19]`): 8 resizes for 4 terminals.
 
 ## build
 

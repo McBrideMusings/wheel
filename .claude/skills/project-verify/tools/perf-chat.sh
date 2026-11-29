@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Without --live it fails against the GPUI Mac app until wheel-9yu6.9 adds the debug routes it drives.
 # § Performance: what the Mac app costs at rest and while an agent replies. SPACES spaces (default 6), each
 # with an agent pane holding REPLIES markdown replies (default 40: headings, links, file paths,
 # code, a table) and a terminal, against the fake agent. Measures, after launch:

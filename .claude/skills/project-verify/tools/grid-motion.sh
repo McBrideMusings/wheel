@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Fails against the GPUI Mac app until wheel-9yu6.9 adds the debug routes it drives.
 # § 4 Grid motion (wheel-t4gx.1): what a layout change costs today. A 2x2 grid of terminals in the
 # real Mac app takes a scripted divider drag (steps for 2.5 s, then the drop) and then a zoom
-# toggle pair repeated for 2.5 s; the app's `/metrics` records the main thread's frame gaps, how
-# often each pane's view body ran, and how many `termResize` frames went to wheeld. Prints one
+# toggle pair repeated for 2.5 s; the app's `/metrics` records each frame's time (render start to
+# the end of paint), how often each agent pane's body was drawn, and how many `term_resize` frames
+# went to wheeld. Prints one
 # table. A second launch with WHEEL_SLOW_ANIMATIONS=4 proves the switch multiplies the duration.
 # Set WHEEL_SHOTS=<dir> to keep the table as grid-motion.txt there.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -22,11 +22,10 @@ for p in $P1 $P2 $P3 $P4; do w pane kind "$p" terminal >/dev/null; done
 ROOT="$(w space ls | jq -r '.spaces[0].root.id')"
 
 launch_app WHEEL_SLOW_ANIMATIONS=
-check "the app connects" wait_st '.connection == "connected" and (.windows | length) == 1' 20
-WIN="$(st '.windows[0].id')"
-app_post "/windows?action=frame&window=$WIN&x=40&y=100&w=1400&h=900" >/dev/null
+check "the app connects" wait_st '.connection == "connected" and (.window_info.windows.windows | length) == 1' 20
+app_post "/window/size?w=1400&h=900" >/dev/null
 for p in $P1 $P2 $P3 $P4; do
-  check "pane $p has an attached terminal" wait_st ".panes[\"$p\"].attached == true and .panes[\"$p\"].cols != null" 30
+  check "pane $p has an attached terminal" wait_st ".panes[\"$p\"].terminal.cols != null" 30
 done
 sleep 2
 app_post "/focus?pane=$P1" >/dev/null
@@ -51,21 +50,20 @@ drag_divider() { # 2.5 s of steps as fast as the app answers, ratio swinging 0.3
 zoom_toggles() { # on and off every 0.6 s for 2.5 s: four toggles
   local i
   for i in 1 2 3 4; do
-    app_post "/pane/button?pane=$P1&button=zoom" >/dev/null
+    app_post "/panemenu?action=run&pane=$P1&item=zoom" >/dev/null
     sleep 0.6
   done
   sleep 0.1
 }
 
-resize_window() { # 2.5 s of 16 ms width steps run in the app (POST /windows?action=sweep), 300 pt either side of 1400
-  app_post "/windows?action=sweep&window=$WIN" >/dev/null
-  sleep 2.9
+resize_window() { # 2.5 s of 16 ms width steps run in the app (POST /measure/sweep answers when they end), 300 pt either side of 1400
+  app_post "/measure/sweep" >/dev/null
 }
 
 DRAG="$(record drag_divider)"
 ZOOM="$(record zoom_toggles)"
 RESIZE="$(record resize_window)"
-eq "the drag ends unzoomed" "$(st '.zoomed')" null
+eq "the drag ends unzoomed" "$(st '.grid_motion.zoomed')" null
 
 field() { jq -r "$2" <<<"$1"; }
 f1() { printf '%.1f' "$1"; }
@@ -97,6 +95,8 @@ TABLE="$(
   row "termResize frames to wheeld" .term_resizes
 )"
 echo "$TABLE"
+echo "termResizes by pane: drag $(jq -c .term_resizes_by_pane <<<"$DRAG"), zoom $(jq -c .term_resizes_by_pane <<<"$ZOOM"), resize $(jq -c .term_resizes_by_pane <<<"$RESIZE")"
+echo "grids each terminal sent: $(st -c '.panes | with_entries(select(.value.terminal.sent_grids != null) | .value = .value.terminal.sent_grids)')"
 if [ -n "${WHEEL_SHOTS:-}" ]; then
   mkdir -p "$WHEEL_SHOTS"; echo "$TABLE" >"$WHEEL_SHOTS/grid-motion.txt"; echo "table: $WHEEL_SHOTS/grid-motion.txt"
   cp "$INST/WheelMac.log" "$WHEEL_SHOTS/grid-motion-app.log" 2>/dev/null && echo "app log: $WHEEL_SHOTS/grid-motion-app.log"
@@ -117,6 +117,6 @@ kill_app; DEBUG_PORT=""
 launch_app WHEEL_SLOW_ANIMATIONS=4
 check "the slow app connects" wait_st '.connection == "connected"' 20
 SLOW="$(app_post "/metrics")"
-eq "the slow switch reports its factor" "$(field "$SLOW" .slowdown)" 4
+eq "the slow switch reports its factor" "$(field "$SLOW" '.slowdown == 4')" true
 eq "the zoom takes 880 ms with WHEEL_SLOW_ANIMATIONS=4" "$(field "$SLOW" .animation_ms)" 880
 finish

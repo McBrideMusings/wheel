@@ -51,6 +51,7 @@ impl Client {
             return match path {
                 "/state" => ok(self.state_json()),
                 "/geometry" => ok(self.geometry_json()),
+                "/metrics" => self.metrics_answer(None),
                 _ => refuse(MISSING, "no such route"),
             };
         }
@@ -58,6 +59,7 @@ impl Client {
             return refuse("405 Method Not Allowed", "GET or POST");
         }
         let answer = match path {
+            "/metrics" => return self.metrics_answer(q("action").as_deref()),
             "/window/snapshot" => {
                 let Some(target) = q("path") else { return refuse(BAD, "path is required") };
                 return Answer::Snapshot(target);
@@ -441,6 +443,7 @@ impl Client {
             "/spacetap" => {
                 let Some(space) = q("space") else { return refuse(BAD, "space= is required") };
                 let Some(r) = self.space_hit_rect(&space) else { return refuse(MISSING, "no such space in this window") };
+                self.metrics.borrow_mut().pressed(&space);
                 self.space_press_down(&space, r.x + r.w / 2., r.y + r.h / 2.);
                 self.pointer_up(cx);
                 None
@@ -763,7 +766,32 @@ impl Client {
             _ => return refuse(MISSING, "no such route"),
         };
         cx.notify();
+        // `quiet=1` answers without the state, so a recorded run builds none of its own.
+        if q("quiet").as_deref() == Some("1") {
+            return ok(answer.unwrap_or_else(|| json!({})));
+        }
         ok(answer.unwrap_or_else(|| self.state_json()))
+    }
+
+    /// Give `agent`'s composer the keyboard, as `/agent/focus` does; false when no pane shows it.
+    pub fn focus_agent(&mut self, agent: &str) -> bool {
+        let Some(pane) = self.spaces.iter().flat_map(|s| s.shown()).find(|l| l.agent.as_deref() == Some(agent)).map(|l| l.id.clone()) else { return false };
+        self.focus_pane(&pane);
+        true
+    }
+
+    /// `/metrics`: `action` start or stop a recording (`metrics.rs`), or none to read it.
+    fn metrics_answer(&mut self, action: Option<&str>) -> Answer {
+        let bodies = self.bodies.draws.clone();
+        let resizes: HashMap<String, usize> = self.terms.sent_grids.iter().map(|(t, sent)| (t.clone(), sent.len())).collect();
+        match action {
+            Some("start") => self.metrics.borrow_mut().start(bodies.clone(), resizes.clone()),
+            Some("stop") => self.metrics.borrow_mut().stop(bodies.clone(), resizes.clone()),
+            None => {}
+            Some(_) => return refuse(BAD, "action is start or stop"),
+        }
+        let pane_of: HashMap<String, String> = self.terms.panes.iter().map(|(pane, t)| (t.term.clone(), pane.clone())).collect();
+        ok(self.metrics.borrow().report(&bodies, &resizes, &pane_of))
     }
 
     /// Where the title row's controls are, for a check that presses them with real events:
