@@ -209,6 +209,8 @@ pub struct AppState {
     /// This machine's `wheel.toml`: its settings and its `machine` artifact entries. `machine`
     /// artifacts' folders live beside it, so every project on this machine can open them.
     pub(crate) machine_file: PathBuf,
+    /// Which daemon this is, set once as `wheeld` starts; unset is the default instance.
+    pub(crate) instance: std::sync::OnceLock<crate::settings::Instance>,
     /// Every Claude login's usage, as the usage strip shows it.
     pub(crate) usage: crate::usage::Usage,
     /// Every Codex login's usage; `usage` above holds Claude's.
@@ -449,6 +451,7 @@ impl AppState {
             requests: Mutex::default(),
             instance_dir,
             machine_file,
+            instance: std::sync::OnceLock::new(),
             usage: crate::usage::Usage::default(),
             codex_usage: crate::usage::Usage::codex(),
             warden,
@@ -1130,9 +1133,9 @@ impl AppState {
         host.platform = crate::identity::platform();
     }
 
-    /// The log store's push URL from this machine's settings; empty when none is set.
+    /// The log store's push URL from this machine's file, for this instance; empty when none is set.
     fn push_url(&self) -> String {
-        self.setting(crate::settings::LOGS_PUSH_URL, None)
+        self.instance_setting("logs", "push_url", crate::settings::Accepts::PushUrl)
             .unwrap_or_default()
     }
 

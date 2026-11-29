@@ -18,6 +18,17 @@ use wheel_proto::{SettingInfo, SettingOrigin};
 
 use crate::server::AppState;
 
+/// Which daemon on this machine a `wheeld` is, as far as the machine file's shared settings go.
+#[derive(Clone, Debug)]
+pub struct Instance {
+    /// `--instance`: `wheel` for the installed server, `wheel-dev` for the dev build.
+    pub name: String,
+    /// A daemon run with its own `--support-dir` while reading the real machine file: a check or
+    /// a hand-run build. It reads neither the log push URL nor the remote listen address, so it
+    /// never ships into the live streams or contends for the real server's port.
+    pub throwaway: bool,
+}
+
 /// The orchestrator's folder (ADR-0054).
 const ORCHESTRATOR_DIR: &str = "orchestrator.dir";
 
@@ -28,7 +39,7 @@ pub(crate) const FILE: &str = "wheel.toml";
 /// person can write is refused here or accepted knowingly, so no setting reaches the thing that
 /// uses it as something that thing has to re-check.
 #[derive(Clone, Copy)]
-enum Accepts {
+pub(crate) enum Accepts {
     /// A page a browser pane can open: `http://…`, `https://…`, `file:///…` or `about:blank`.
     Page,
     /// An absolute path to an executable file.
@@ -88,7 +99,7 @@ impl Accepts {
     /// Every value goes through here, whoever wrote it: a `set` before it is written, and a value
     /// read out of a file before it is reported, so a page a person typed into `wheel.toml` by
     /// hand cannot reach the thing that opens it unchecked.
-    fn take(self, value: &str) -> Result<String, String> {
+    pub(crate) fn take(self, value: &str) -> Result<String, String> {
         match self {
             Accepts::Page => page(value),
             Accepts::Executable => executable(value),
@@ -655,7 +666,7 @@ const KEYS: [Key; 76] = [
         id: LOGS_PUSH_URL,
         accepts: Accepts::PushUrl,
         default: "",
-        help: "The Loki push endpoint (…/loki/api/v1/push) the daemon ships its log, its usage journal and the apps' log lines to; empty means they stay on this machine. `wheel status` shows whether they are arriving. Read from this machine's file only.",
+        help: "The Loki push endpoint (…/loki/api/v1/push) the daemon ships its log, its usage journal and the apps' log lines to; empty means they stay on this machine. `wheel status` shows whether they are arriving. Read from this machine's file only, by the default instance; another instance (the dev build) reads `logs.<instance>.push_url` instead, so its lines never mix into the installed server's.",
     },
     Key {
         id: LOGS_RETRY_S,
@@ -1444,23 +1455,43 @@ impl AppState {
             .unwrap_or_else(|| "claude".into())
     }
 
-    /// The address the remote listener binds, when this instance has one set. The default
-    /// instance reads `remote.listen`; any other instance (the dev build, `wheel-dev`) reads
-    /// `remote.<instance>.listen` and never the default's, because every instance on a machine
-    /// reads this one file and two of them cannot bind the same port. Read from this machine's
-    /// file as the daemon starts.
-    pub fn remote_listen(&self, instance: &str) -> Option<String> {
-        let key = if instance == wheel_proto::DEFAULT_INSTANCE {
-            REMOTE_LISTEN.to_string()
-        } else {
-            format!("remote.{instance}.listen")
+    /// Name which daemon this is. The first call wins; a state never named is the default
+    /// instance, sharing the machine file's settings.
+    pub fn set_instance(&self, instance: Instance) {
+        self.logship.set_instance(&instance.name);
+        let _ = self.instance.set(instance);
+    }
+
+    /// The address the remote listener binds, when this instance has one set. Read from this
+    /// machine's file as the daemon starts.
+    pub fn remote_listen(&self) -> Option<String> {
+        self.instance_setting("remote", "listen", Accepts::Listen)
+    }
+
+    /// A setting every instance on a machine reads from the one machine file but must not share:
+    /// the default instance reads `<section>.<leaf>`, any other (the dev build, `wheel-dev`) reads
+    /// `<section>.<instance>.<leaf>` and never the default's, so two daemons never bind one port
+    /// or ship into one log stream. A throwaway daemon reads neither. The value goes through
+    /// `accepts` like any other setting; empty or refused counts as unset.
+    pub(crate) fn instance_setting(
+        &self,
+        section: &str,
+        leaf: &str,
+        accepts: Accepts,
+    ) -> Option<String> {
+        let key = match self.instance.get() {
+            Some(i) if i.throwaway => return None,
+            Some(i) if i.name != wheel_proto::DEFAULT_INSTANCE => {
+                format!("{section}.{}.{leaf}", i.name)
+            }
+            _ => format!("{section}.{leaf}"),
         };
         let text = std::fs::read_to_string(self.machine_file()).ok()?;
         let table: toml::Table = toml::from_str(&text).ok()?;
-        match at(&table, &key)? {
-            toml::Value::String(listen) if !listen.is_empty() => Some(listen.clone()),
-            _ => None,
-        }
+        let toml::Value::String(raw) = at(&table, &key)? else {
+            return None;
+        };
+        accepts.take(raw).ok().filter(|v| !v.is_empty())
     }
 
     /// The named agent as `agent_table` lists it, or why it cannot be run: no such agent, or its

@@ -416,6 +416,47 @@ async fn another_instance_never_binds_the_default_instances_listener() {
     drop(daemon);
 }
 
+/// A daemon given its own support directory while reading the default machine file (a hand-run
+/// build) is a throwaway: it never binds the machine's remote listener.
+#[tokio::test]
+async fn a_throwaway_daemon_never_binds_the_machines_listener() {
+    let dir = Scratch(
+        std::env::temp_dir().join(format!("wheeld-remote-throwaway-{}", std::process::id())),
+    );
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(dir.0.join(".wheel")).unwrap();
+    let machine = dir.0.join(".wheel/wheel.toml");
+    let port = free_port();
+    std::fs::write(&machine, format!("[remote]\nlisten = \"127.0.0.1:{port}\"\n")).unwrap();
+    let local = free_port();
+    let log = dir.0.join("wheeld.log");
+    let child = Command::new(env!("CARGO_BIN_EXE_wheeld"))
+        .args(["--listen", &format!("127.0.0.1:{local}")])
+        .arg("--support-dir")
+        .arg(&dir.0)
+        .arg("--log-dir")
+        .arg(&dir.0)
+        .env("HOME", &dir.0)
+        .env("WHEELD_WHERE_WAIT_MS", "500")
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let daemon = Daemon(child);
+    let started = Instant::now();
+    while !std::fs::read_to_string(&log).is_ok_and(|t| t.contains("spaces restored")) {
+        assert!(started.elapsed() < Duration::from_secs(10), "wheeld never started");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert!(text.contains(&machine.display().to_string()), "{text}");
+    assert!(text.contains("throwaway=true"), "{text}");
+    let token = std::fs::read_to_string(dir.0.join("token")).unwrap();
+    let info = remote_info(local, token.trim()).await;
+    assert!(info["listen"].is_null(), "{info}");
+    assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+    drop(daemon);
+}
+
 #[tokio::test]
 async fn another_instance_binds_its_own_listener() {
     let dir =

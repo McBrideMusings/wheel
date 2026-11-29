@@ -271,6 +271,9 @@ pub(crate) struct Logship {
     dir: PathBuf,
     log_path: PathBuf,
     host: String,
+    /// The `instance` label: which daemon on the host wrote the lines (`wheel`, `wheel-dev`). Set
+    /// once as the daemon starts; a daemon that never sets it is the default instance.
+    instance: std::sync::OnceLock<String>,
     /// Lines for the writer thread, which owns the journal and app files: appends never run on
     /// the async runtime, and lines land in the order they were sent.
     lines: Mutex<mpsc::Sender<Line>>,
@@ -303,12 +306,18 @@ impl Logship {
             dir,
             log_path: PathBuf::from(log_path),
             host: hostname(),
+            instance: std::sync::OnceLock::new(),
             lines: Mutex::new(tx),
             pushing: Mutex::new(()),
             shipping: Mutex::new(Shipping::default()),
             waiting: AtomicU64::new(0),
             taken: Mutex::new(taken),
         }
+    }
+
+    /// Name the instance every line from here on is labelled with. The first call wins.
+    pub(crate) fn set_instance(&self, name: &str) {
+        let _ = self.instance.set(name.to_string());
     }
 
     fn path(&self, source: Source) -> PathBuf {
@@ -622,6 +631,8 @@ impl Logship {
         labels.insert("app".into(), json!("wheel"));
         labels.insert("source".into(), json!(source.name()));
         labels.insert("host".into(), json!(self.host));
+        let instance = self.instance.get().map_or(wheel_proto::DEFAULT_INSTANCE, String::as_str);
+        labels.insert("instance".into(), json!(instance));
         match source {
             Source::Wheeld => {
                 // Lines carry an RFC 3339 time; a continuation line takes the one before it.

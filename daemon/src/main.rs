@@ -233,6 +233,10 @@ async fn run(mut args: Args) -> anyhow::Result<()> {
     };
     std::fs::create_dir_all(&log_dir)?;
     let log_path = log_dir.join("wheeld.log");
+    let instance = wheeld::Instance {
+        name: args.instance.clone(),
+        throwaway: args.support_dir.is_some() && args.machine_file.is_none(),
+    };
     let support = match args.support_dir.take() {
         Some(dir) => dir,
         None => wheel_proto::support_dir(&args.instance)?,
@@ -254,7 +258,7 @@ async fn run(mut args: Args) -> anyhow::Result<()> {
         Err(e) => tracing::warn!(error = %e, "open-file limit left as it was"),
     }
     // Logged here, while `_guard` still flushes to wheeld.log: launchd discards stderr.
-    let started = start(args, support, log_path).await;
+    let started = start(args, instance, support, log_path).await;
     if let Err(e) = &started {
         tracing::error!(error = format!("{e:#}"), "wheeld stopped on an error");
     }
@@ -262,7 +266,12 @@ async fn run(mut args: Args) -> anyhow::Result<()> {
 }
 
 /// Everything after the log is open: the listener, the layout, and serving until a signal.
-async fn start(args: Args, support: PathBuf, log_path: PathBuf) -> anyhow::Result<()> {
+async fn start(
+    args: Args,
+    instance: wheeld::Instance,
+    support: PathBuf,
+    log_path: PathBuf,
+) -> anyhow::Result<()> {
     let token_path = args.token_file.unwrap_or_else(|| support.join("token"));
     let token = load_token(&token_path)?;
     // Caught rather than fatal, so main returns and `_guard` flushes the log's last lines.
@@ -285,6 +294,8 @@ async fn start(args: Args, support: PathBuf, log_path: PathBuf) -> anyhow::Resul
         machine_file,
         warden,
     );
+    tracing::info!(instance = %instance.name, throwaway = instance.throwaway, "instance; a throwaway reads neither logs.push_url nor remote.listen");
+    state.set_instance(instance);
     anyhow::ensure!(
         !state.server_id().is_empty(),
         "cannot write {}: this server needs an id clients can know it by",
@@ -331,7 +342,7 @@ async fn start(args: Args, support: PathBuf, log_path: PathBuf) -> anyhow::Resul
     );
     state.log_agents();
     state.start_title_buttons();
-    if let Some(listen) = state.remote_listen(&args.instance) {
+    if let Some(listen) = state.remote_listen() {
         // Not fatal: a port already taken must not take the local listener down with it.
         if let Err(e) = wheeld::remote::start(&state, &listen, &support).await {
             tracing::error!(%listen, error = %e, "the remote listener did not start; remote access is off");

@@ -6,7 +6,7 @@ description: "wheel: where wheeld, the Mac app and the iOS app write their logs,
 # Logs — wheel
 
 wheeld keeps three files and ships them to Loki whenever the machine setting `logs.push_url`
-names a push endpoint (`~/.claude/skills/ref-cells/observability/production.md`): its own log,
+names a push endpoint (`~/.claude/skills/ref-cells/observability/production.md`; another instance reads `logs.<instance>.push_url`, and a wheeld run with `--support-dir` but no `--machine-file` ships nothing): its own log,
 the usage journal, and the lines the iOS app sends it. `wheel status` shows the shipping as `logs`:
 `off`, `ok` with `last_ok_ms`, or `failing` with the error, and `waiting_bytes` either way. The
 iOS app sends its own lines to the wheeld it is connected to, which ships them as
@@ -14,7 +14,7 @@ iOS app sends its own lines to the wheeld it is connected to, which ships them a
 reconnect. The Mac app sends none.
 
 **Fetch from Loki** (`LOKI_ADDR` in `~/.claude/.env`). Labels: `app="wheel"`, `source`
-(`wheeld`, `journal`, `app`), `host` (the Mac wheeld runs on), `client` (`mac`, `local`,
+(`wheeld`, `journal`, `app`), `host` (the Mac wheeld runs on), `instance` (the wheeld that shipped it: `wheel` for the installed server, `wheel-dev` for the dev build), `client` (`mac`, `local`,
 `device`, or for `source="app"` the app: `iphone`, `ipad`) and, for journal lines, `kind` (the request's op):
 
 ```

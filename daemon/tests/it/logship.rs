@@ -282,6 +282,7 @@ async fn actions_and_app_lines_reach_the_store_once_with_their_labels() {
         (Some("wheel"), Some("local"))
     );
     assert!(labels["host"].as_str().is_some_and(|h| !h.is_empty()));
+    assert_eq!(labels["instance"], "wheel", "{labels}");
     assert_eq!(line["ok"], true, "{line}");
     assert!(line["ms"].is_u64() && line["ts_ms"].is_u64(), "{line}");
 
@@ -504,6 +505,35 @@ async fn with_no_push_url_nothing_is_sent_and_status_says_off() {
     // The journal is kept on this machine whether or not anything ships it.
     let journal = std::fs::read_to_string(base.join("instance").join("usage.jsonl")).unwrap();
     assert!(journal.contains("\"op\":\"space_create\""), "{journal}");
+    daemon.abort();
+}
+
+/// Another instance (the dev build) ignores the default instance's push URL and ships only to its
+/// own, `logs.<instance>.push_url`, with every line labelled by its instance.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_instance_ships_only_to_its_own_push_url_with_its_label() {
+    let store = fake_loki().await;
+    let base = dir("dev-instance");
+    let (mut ws, daemon) = start_daemon(base.join("instance"), "/dev/null").await;
+    daemon.state().set_instance(wheeld::Instance {
+        name: "wheel-dev".into(),
+        throwaway: false,
+    });
+    set_push_url(&mut ws, &store.url).await;
+    new_space(&mut ws, &base).await;
+    ship(&daemon).await;
+    assert_eq!(shipping(&mut ws).await.state, "off");
+    assert!(lines(&store.pushes).is_empty(), "the default's push URL shipped");
+
+    let machine = base.join("instance").join("wheel.toml");
+    let text = std::fs::read_to_string(&machine).unwrap();
+    let own = format!("{text}\n[logs.wheel-dev]\npush_url = \" {}\"\n", store.url);
+    std::fs::write(&machine, own).unwrap();
+    app_log(&mut ws, "phone", 1_700_000_000_000, "dev line").await;
+    ship(&daemon).await;
+    let got = lines(&store.pushes);
+    assert!(!got.is_empty(), "nothing shipped to the instance's own URL");
+    assert!(got.iter().all(|(l, _)| l["instance"] == "wheel-dev"), "{got:#?}");
     daemon.abort();
 }
 

@@ -64,6 +64,7 @@ mod hooks;
 
 pub use refresh::{warden, WARDEN_ARG};
 pub use server::{serve, AgentTiming, AppState};
+pub use settings::Instance;
 pub mod perms;
 pub mod agent;
 mod shell;
