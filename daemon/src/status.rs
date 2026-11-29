@@ -60,7 +60,10 @@ pub(crate) fn pane_status(
         });
     }
     Some(match state? {
-        AgentState::Failed { .. } | AgentState::GaveUp { .. } => PaneStatus::Stopped,
+        // The reason is one line; the whole message is in the transcript's error.
+        AgentState::Failed { message } | AgentState::GaveUp { message, .. } => PaneStatus::Stopped {
+            reason: message.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_owned),
+        },
         AgentState::Busy { .. } | AgentState::Starting | AgentState::Switching => {
             PaneStatus::Working
         }
@@ -321,6 +324,14 @@ mod tests {
     fn a_ready_agent_with_background_tasks_is_working() {
         assert_eq!(pane_status(Some(&AgentState::Ready), 0, 0), Some(PaneStatus::Idle));
         assert_eq!(pane_status(Some(&AgentState::Ready), 0, 2), Some(PaneStatus::Working));
+    }
+
+    #[test]
+    fn a_stopped_agent_gives_its_messages_first_line_as_the_reason() {
+        let failed = AgentState::Failed { message: "\n  spawn failed: no such file\nat line 2".into() };
+        assert_eq!(pane_status(Some(&failed), 0, 0), Some(PaneStatus::Stopped { reason: Some("spawn failed: no such file".into()) }));
+        let gave_up = AgentState::GaveUp { tries: 3, message: " \n".into() };
+        assert_eq!(pane_status(Some(&gave_up), 0, 0), Some(PaneStatus::Stopped { reason: None }));
     }
 
     #[test]

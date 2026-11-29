@@ -476,7 +476,7 @@ pub(crate) fn follow(state: Arc<AppState>) {
                             let body = state.waiting_on(&pane);
                             state.push_notify(Notice { event: Event::NeedsYou, space, pane, title: format!("{name} needs you"), body });
                         }
-                        PaneStatus::Stopped if old.is_some_and(|o| o != PaneStatus::Stopped) => {
+                        PaneStatus::Stopped { .. } if old.is_some_and(|o| !matches!(o, PaneStatus::Stopped { .. })) => {
                             state.push_notify(Notice {
                                 event: Event::Failed,
                                 space,

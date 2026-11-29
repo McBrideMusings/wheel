@@ -5064,22 +5064,44 @@ async fn an_agent_that_gives_up_leaves_its_pane_and_space_stopped() {
     std::fs::remove_dir(&dir).unwrap();
     let mut watcher = connect(&url).await;
     pane_start_reply(&url, &pane, "first task").await;
-    let mut seen = Vec::new();
-    status_until(
-        &mut watcher,
-        &pane,
-        Some(wheel_proto::PaneStatus::Stopped),
-        &mut seen,
-    )
-    .await;
-    assert_eq!(
-        seen.last().unwrap().2,
-        Some(wheel_proto::PaneStatus::Stopped)
-    );
+    // The pane is stopped through every restart, and carries the message the agent gave up with.
+    let mut reason = None;
+    loop {
+        match recv(&mut watcher).await {
+            ServerMsg::AgentStateChanged {
+                state: wheel_proto::AgentState::GaveUp { message, .. },
+                ..
+            } => {
+                let line = message.lines().map(str::trim).find(|l| !l.is_empty());
+                reason = Some(line.expect("the agent gave up with no message").to_owned());
+            }
+            ServerMsg::StatusChanged {
+                pane: Some(changed),
+                status: Some(wheel_proto::PaneStatus::Stopped { reason: Some(got) }),
+                space_status,
+                ..
+            } if changed == pane && reason.as_ref() == Some(&got) => {
+                assert_eq!(
+                    space_status,
+                    Some(wheel_proto::PaneStatus::Stopped { reason: Some(got) })
+                );
+                break;
+            }
+            _ => {}
+        }
+        // The last restart's failure can carry the same message as giving up, which changes no status.
+        if let Some(reason) = &reason {
+            let listed = layout(&url).await;
+            if listed["spaces"][0]["status"] == serde_json::json!({"kind": "stopped", "reason": reason}) {
+                break;
+            }
+        }
+    }
+    let reason = reason.expect("the agent gave up");
     let listed = layout(&url).await;
     assert_eq!(
         listed["spaces"][0]["status"],
-        serde_json::json!({"kind": "stopped"}),
+        serde_json::json!({"kind": "stopped", "reason": reason}),
         "{listed}"
     );
 }

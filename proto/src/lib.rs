@@ -3927,7 +3927,12 @@ pub enum PaneStatus {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
-    Stopped,
+    /// The agent failed or gave up after repeated crashes; `reason` is its failure message when it
+    /// gave one ("agent ended"). A space carries its first stopped pane's.
+    Stopped {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     Working,
     /// A turn ended after the last time any client showed the pane; showing it makes it `idle`.
     Done,
@@ -3938,7 +3943,7 @@ impl PaneStatus {
     fn rank(&self) -> u8 {
         match self {
             PaneStatus::NeedsYou { .. } => 4,
-            PaneStatus::Stopped => 3,
+            PaneStatus::Stopped { .. } => 3,
             PaneStatus::Working => 2,
             PaneStatus::Done => 1,
             PaneStatus::Idle => 0,
@@ -5348,9 +5353,21 @@ mod tests {
             })
         );
         assert_eq!(
-            PaneStatus::of_space([Idle, Working, Stopped]),
-            Some(Stopped)
+            PaneStatus::of_space([Idle, Working, Stopped { reason: Some("exit 1".into()) }, Stopped { reason: None }]),
+            Some(Stopped { reason: Some("exit 1".into()) })
         );
+        assert_eq!(
+            serde_json::to_value(Stopped { reason: Some("exit 1".into()) }).unwrap(),
+            serde_json::json!({"kind": "stopped", "reason": "exit 1"})
+        );
+        assert_eq!(serde_json::to_value(Stopped { reason: None }).unwrap(), serde_json::json!({"kind": "stopped"}));
+        // A client built before `reason` reads the same object as its plain `stopped`.
+        #[derive(serde::Deserialize, Debug, PartialEq)]
+        #[serde(tag = "kind", rename_all = "snake_case")]
+        enum Before {
+            Stopped,
+        }
+        assert_eq!(serde_json::from_value::<Before>(serde_json::json!({"kind": "stopped", "reason": "exit 1"})).unwrap(), Before::Stopped);
         assert_eq!(PaneStatus::of_space([Idle, Working]), Some(Working));
         assert_eq!(PaneStatus::of_space([]), None);
         assert_eq!(
