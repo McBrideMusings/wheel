@@ -712,7 +712,8 @@ impl Client {
                 self.unzoom_for(&split);
                 self.send(&split);
             }
-            Item::Recent { dir } | Item::NewSpaceHere { dir, .. } | Item::Folder { path: dir, .. } => self.create_space(&dir),
+            Item::Folder { space: Some(id), .. } => self.show_space_anywhere(&id),
+            Item::Recent { dir } | Item::NewSpaceHere { dir, .. } | Item::Folder { path: dir, space: None } => self.create_space(&dir),
             Item::Target { verb: Verb::CloseSpace, id, .. } => self.ask_close_space(&id),
             Item::Target { verb: Verb::ClosePane, id, .. } => self.ask_close_pane(&id),
             Item::Target { .. } | Item::NewSpaceMode | Item::Verb(_) | Item::Missing { .. } => {}

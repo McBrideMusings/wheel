@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# The open-folder step fails against the GPUI app until wheel-9yu6.18 is fixed.
 # § New Space mode of the command palette (wheel-a10q.2): open with mode=new_space, name and path
 # queries, tab, a missing path, running an open folder and a closed one. The palette's rows are read
 # from /state as row ids (`folder:<path>`, `missing:<path>`, `action:open-folder`). Drives the GPUI
@@ -56,6 +55,7 @@ palette "action=run"
 settle
 eq "running an open folder opens no second space" "$(w space ls | jq '.spaces | length')" "$BEFORE"
 eq "and closes the palette" "$(st .palette.open)" "false"
+eq "and shows that space" "$(st -r .window_info.windows.windows[0].active)" "$SP"
 
 # A missing path.
 palette "action=open&mode=new_space"
