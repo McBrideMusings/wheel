@@ -2,7 +2,7 @@
 //! turning once a second. The words, ranks and ordering are `wheel_gpui_core::status`.
 use gpui::{AnyElement, Bounds, PathBuilder, Pixels, canvas, div, point, prelude::*, px, rgb};
 use std::{collections::HashSet, f32::consts::PI};
-use wheel_gpui_core::layout::{Space, leaves_of};
+use wheel_gpui_core::layout::Space;
 use wheel_proto::PaneStatus;
 pub use wheel_gpui_core::status::*;
 
@@ -80,7 +80,7 @@ fn paint_arc(bounds: Bounds<Pixels>, angle: f32, window: &mut gpui::Window) {
 /// by 2 px, at most `AGENT_DOT_LIMIT` and then `+N`; the space's own status when no pane sent
 /// one. None when nothing draws a mark.
 pub fn space_dots(space: &Space, shown: &HashSet<&'static str>) -> Option<gpui::Div> {
-    if leaves_of(&space.root).iter().all(|l| l.status.is_none()) {
+    if space.all().all(|l| l.status.is_none()) {
         // A daemon that predates per-pane statuses sends the space's alone.
         return space.status.as_ref().and_then(|s| dot(s, shown, gpui::ElementId::Name(format!("space-dot-{}", space.id).into()))).map(|mark| div().flex().items_center().flex_none().child(mark));
     }

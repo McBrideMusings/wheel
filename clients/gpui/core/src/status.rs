@@ -3,7 +3,7 @@
 //! `apple/WheelUI/Sources/WheelUI/StatusDot.swift`): a 9 px dot (orange needs you, a hollow red
 //! ring stopped, blue done, green idle) or, while a turn runs, a 12 px blue arc turning once a
 //! second. The `status.dots` setting names the ranks that draw a mark.
-use crate::layout::{Space, leaves_of};
+use crate::layout::Space;
 use std::collections::HashSet;
 use wheel_proto::PaneStatus;
 
@@ -63,11 +63,11 @@ pub fn all_ranks() -> HashSet<&'static str> {
     RANKS.into_iter().collect()
 }
 
-/// One status per agent pane of `space`, most urgent first (needs you, stopped, working, done,
+/// One status per agent pane of `space`, in the grid, popped out or in the tray, most urgent first (needs you, stopped, working, done,
 /// idle), panes of the same rank in layout order, leaving out the ranks `shown` leaves out. The
 /// marks hold at most `limit` of them and the count is the rest.
 pub fn agent_statuses(space: &Space, shown: &HashSet<&'static str>, limit: usize) -> (Vec<PaneStatus>, usize) {
-    let mut all: Vec<(usize, usize, PaneStatus)> = leaves_of(&space.root).iter().enumerate()
+    let mut all: Vec<(usize, usize, PaneStatus)> = space.all().enumerate()
         .filter_map(|(at, leaf)| leaf.status.clone().filter(|s| shown.contains(rank(s))).map(|s| (order(&s), at, s)))
         .collect();
     all.sort_by_key(|(rank, at, _)| (*rank, *at));

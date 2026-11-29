@@ -865,6 +865,8 @@ impl Client {
             "active": self.space_id,
             "spaces": self.spaces.iter().map(|s| json!({"id": s.id, "name": s.name, "cwd": s.cwd, "status": s.status, "panes": leaves_of(&s.root).iter().map(|l| l.id.clone()).collect::<Vec<_>>(),
                 "popped": s.popped.iter().flat_map(leaves_of).map(|l| l.id.clone()).collect::<Vec<_>>(), "backgrounded": s.backgrounded.iter().flat_map(leaves_of).map(|l| l.id.clone()).collect::<Vec<_>>(),
+                // The ranks of the agent marks its tab draws, the tray's and popped panes' among them.
+                "marks": status::agent_statuses(s, &self.status_dots, status::AGENT_DOT_LIMIT).0.iter().map(wheel_gpui_core::status::rank).collect::<Vec<_>>(),
                 // The squares the space's tab and sidebar row draw for its grid's panes.
                 "stack": {"layers": crate::sidebar::stack_layers(leaves_of(&s.root).len())}})).collect::<Vec<_>>(),
             "conversations": self.conversations_json(),

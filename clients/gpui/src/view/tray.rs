@@ -43,6 +43,10 @@ impl Client {
     pub(super) fn tray_holes(&self) -> Vec<Rect> {
         self.tray_chip_rect().into_iter().chain(self.tray_list_rect()).collect()
     }
+    /// A pane in the tray needs the person: the chip carries the orange badge, and the pane stays in the tray.
+    pub fn tray_needs_you(&self) -> bool {
+        self.tray_panes().iter().any(|l| matches!(l.status, Some(PaneStatus::NeedsYou { .. })))
+    }
     /// The list closes, as a click away from a popover closes it.
     pub fn close_tray(&mut self) {
         if let Some(space) = self.tray_open.take() {
@@ -98,7 +102,7 @@ impl Client {
     pub(super) fn tray_elements(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let Some(chip) = self.tray_chip_rect() else { return vec![] };
         let panes = self.tray_panes();
-        let needs_you = panes.iter().any(|l| matches!(l.status, Some(PaneStatus::NeedsYou { .. })));
+        let needs_you = self.tray_needs_you();
         let icon = self.symbol("square.stack", 15., 0xd9e8e1).unwrap_or_else(|| div().child("▤").into_any_element());
         let mut out = vec![];
         let mut el = div().id("tray-chip").absolute().left(px(chip.x)).top(px(chip.y)).w(px(chip.w)).h(px(chip.h)).occlude()
@@ -144,7 +148,7 @@ impl Client {
         out.push(card.into_any_element());
         out
     }
-    /// The tray as `/state` reports it: the chip, its place, the list and each row's rect.
+    /// The tray as `/state` reports it: the chip, its badge, its place, the list and each row's rect.
     pub(super) fn tray_json(&self) -> Value {
         let at = |r: Rect| json!([r.x, r.y, r.w, r.h]);
         let place = self.tray_store.borrow().place;
@@ -154,7 +158,7 @@ impl Client {
             let pop = row.map(|r| Rect { x: r.x + r.w - tray::POP_INSET - tray::POP, y: r.y + (tray::ROW - tray::POP) / 2., w: tray::POP, h: tray::POP });
             json!({"pane": l.id, "title": tray::title(l), "icon": tray::icon(&l.kind), "frame": row.map(at), "pop": pop.map(at)})
         }).collect();
-        json!({"chip": self.tray_chip_rect().map(at), "open": list.is_some(), "place": tray::edge_name(place.edge), "along": place.along,
+        json!({"chip": self.tray_chip_rect().map(at), "open": list.is_some(), "badge": self.tray_needs_you(), "place": tray::edge_name(place.edge), "along": place.along,
             "list": list.map(at), "rows": rows, "dragging": self.tray_drag.as_ref().map(|d| d.moved)})
     }
 }

@@ -107,6 +107,10 @@ impl Space {
     pub fn all(&self) -> impl Iterator<Item = &Leaf> {
         std::iter::once(&self.root).chain(&self.popped).chain(&self.backgrounded).flat_map(leaves_of)
     }
+    /// Every tree the space holds, to change: the grid, the popped trees and the tray's.
+    pub fn trees_mut(&mut self) -> impl Iterator<Item = &mut Tree> {
+        std::iter::once(&mut self.root).chain(self.popped.iter_mut()).chain(self.backgrounded.iter_mut())
+    }
     /// Every pane this space draws: the grid's, then each popped tree's.
     pub fn shown(&self) -> impl Iterator<Item = &Leaf> {
         std::iter::once(&self.root).chain(&self.popped).flat_map(leaves_of)
@@ -252,7 +256,7 @@ impl Layout {
             sessions: sessions.iter().map(|s| Session { id: s.id.clone(), name: s.name.clone(), spaces: s.spaces.clone() }).collect(),
         };
         for space in &mut layout.spaces {
-            for tree in std::iter::once(&mut space.root).chain(space.popped.iter_mut()).chain(space.backgrounded.iter_mut()) {
+            for tree in space.trees_mut() {
                 resolve_mirrors(tree, spaces);
             }
         }
@@ -269,12 +273,14 @@ impl Layout {
             if space.status.is_none() {
                 space.status = was.status.clone();
             }
-            let held: HashMap<&str, &Option<PaneStatus>> = leaves_of(&was.root).into_iter().map(|l| (l.id.as_str(), &l.status)).collect();
-            set_leaf_status(&mut space.root, &|leaf| {
-                if leaf.status.is_none() && let Some(status) = held.get(leaf.id.as_str()) {
-                    leaf.status = (*status).clone();
-                }
-            });
+            let held: HashMap<&str, &Option<PaneStatus>> = was.all().map(|l| (l.id.as_str(), &l.status)).collect();
+            for tree in space.trees_mut() {
+                set_leaf_status(tree, &|leaf| {
+                    if leaf.status.is_none() && let Some(status) = held.get(leaf.id.as_str()) {
+                        leaf.status = (*status).clone();
+                    }
+                });
+            }
         }
     }
 }
@@ -284,11 +290,13 @@ pub fn apply_status(spaces: &mut [Space], space: &str, pane: Option<&str>, statu
     let Some(s) = spaces.iter_mut().find(|s| s.id == space) else { return };
     s.status = space_status;
     if let Some(pane) = pane {
-        set_leaf_status(&mut s.root, &|leaf| {
-            if leaf.id == pane {
-                leaf.status = status.clone();
-            }
-        });
+        for tree in s.trees_mut() {
+            set_leaf_status(tree, &|leaf| {
+                if leaf.id == pane {
+                    leaf.status = status.clone();
+                }
+            });
+        }
     }
 }
 
@@ -499,5 +507,21 @@ mod tests {
         apply_status(&mut layout.spaces, "s1", None, None, None);
         assert_eq!(layout.spaces[0].status, None);
         assert!(leaves_of(&layout.spaces[0].root)[0].status.is_some());
+    }
+
+    #[test]
+    fn a_popped_or_backgrounded_pane_follows_status_changed_and_keeps_it_through_a_broadcast() {
+        let pane = |id: &str| json!({"node":"pane","id":id,"kind":"agent","agent":id,"harness":"claude"});
+        let listing = serde_json::from_value::<Vec<SpaceInfo>>(json!([{"id":"s1","name":"w","cwd":"/w","root":pane("p1"),"popped":[pane("p2")],"backgrounded":[pane("p3")]}])).unwrap();
+        let mut layout = Layout::new(&listing, &[]);
+        let asks = Some(PaneStatus::NeedsYou { waiting: 1, reason: None });
+        for p in ["p2", "p3"] {
+            apply_status(&mut layout.spaces, "s1", Some(p), asks.clone(), asks.clone());
+        }
+        let status_of = |l: &Layout, p: &str| l.spaces[0].all().find(|leaf| leaf.id == p).and_then(|leaf| leaf.status.clone());
+        assert_eq!((status_of(&layout, "p2"), status_of(&layout, "p3")), (asks.clone(), asks.clone()));
+        let mut broadcast = Layout::new(&listing, &[]);
+        broadcast.keep_statuses(&layout.spaces);
+        assert_eq!((status_of(&broadcast, "p1"), status_of(&broadcast, "p2"), status_of(&broadcast, "p3")), (None, asks.clone(), asks));
     }
 }
