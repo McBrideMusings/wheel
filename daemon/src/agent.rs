@@ -292,6 +292,8 @@ pub struct Agent {
 
 /// What an agent calls with the command when a build or test it ran fails.
 pub type OnBuildFailed = Arc<dyn Fn(&str) + Send + Sync>;
+/// Called with the path of each file a finished tool call of the agent wrote.
+pub type OnFileWritten = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// How an agent's program is started.
 #[derive(Clone)]
@@ -332,6 +334,9 @@ pub struct AgentConfig {
     /// Called with the command when a build or test command the agent ran fails
     /// ([`build_command`]), for the event hooks (`crate::hooks`).
     pub on_build_failed: Option<OnBuildFailed>,
+    /// Called with each file a tool call of the agent wrote, once the call finishes
+    /// ([`Agent::written_files`]), for the artifacts' history (`crate::authorship`).
+    pub on_file_written: Option<OnFileWritten>,
     /// The upload directory, made before the agent starts ([`Launch::uploads`]).
     pub uploads: Option<PathBuf>,
 }
@@ -1585,6 +1590,34 @@ impl Agent {
         build_command(&command).then_some(command)
     }
 
+    /// The files `event` reports written: the paths of the file edits in a tool call that ends
+    /// `completed`, its edits read from the call already in the transcript.
+    fn written_files(&self, event: &AgentEvent) -> Vec<String> {
+        let paths = |content: &[ToolContent]| -> Vec<String> {
+            let mut paths: Vec<String> = Vec::new();
+            for c in content {
+                if let ToolContent::Diff { path, .. } = c {
+                    if !path.is_empty() && !paths.contains(path) {
+                        paths.push(path.clone());
+                    }
+                }
+            }
+            paths
+        };
+        match event {
+            AgentEvent::ToolCall { status, content, .. } if status == "completed" => paths(content),
+            AgentEvent::ToolUpdate { id, status: Some(status), .. } if status == "completed" => {
+                let inner = self.inner.lock().unwrap();
+                inner.events.iter().rev().find_map(|e| match &e.event {
+                    AgentEvent::ToolCall { id: call, content, .. } if call == id => Some(paths(content)),
+                    _ => None,
+                })
+                .unwrap_or_default()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// An event of the agent's turn. Dropped while the running turn is being unsent: its message
     /// is gone from the conversation, so nothing it produces belongs to it.
     fn push_agent(&self, event: AgentEvent) {
@@ -2161,6 +2194,9 @@ impl Agent {
                     Some(DriverEvent::Transcript(event)) => {
                         if let (Some(failed), Some(command)) = (&config.on_build_failed, self.failed_build(&event)) {
                             failed(&command);
+                        }
+                        if let Some(written) = &config.on_file_written {
+                            self.written_files(&event).iter().for_each(|path| written(path));
                         }
                         self.push_agent(event)
                     }

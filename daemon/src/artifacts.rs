@@ -718,6 +718,7 @@ impl AppState {
             reply_to: entry.reply_to,
             webhook: entry.webhook,
             problems,
+            history: Vec::new(),
         }
     }
 
@@ -1540,7 +1541,9 @@ impl AppState {
                 self.artifact_registry(artifact.scope(), &cwd).display()
             )
         })?;
-        Ok(self.artifact_info(&artifact, entry, &cwd))
+        let mut info = self.artifact_info(&artifact, entry, &cwd);
+        info.history = self.artifact_history(artifact.scope(), &cwd, name);
+        Ok(info)
     }
 
     /// Every artifact of every scope, and the scope a bare name resolves to, per name. Ordered by

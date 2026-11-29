@@ -3814,6 +3814,7 @@ fn lived(name: &str, ends_with_pane: Option<&str>, expires_in: Option<u64>) -> C
         path: None,
         ends_with_pane: ends_with_pane.map(String::from),
         expires_in,
+        by: None,
     }
 }
 

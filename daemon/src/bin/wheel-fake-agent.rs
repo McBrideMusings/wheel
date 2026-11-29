@@ -43,6 +43,9 @@
 //!   `--settings` JSON lists the tool under `permissions.ask`, and reports `guarded <Tool>: ran
 //!   unasked`, or `guarded <Tool>: <allow|deny>` followed by ` message=<message>` when the answer
 //!   carried one;
+//! - a line "write file <path>" waits 300 ms, calls `Write` on the path as tool call
+//!   "call-write-<path>", really writes `written by <session id>` there, and finishes the call 300
+//!   ms later, so two agents given it at once are mid-turn together;
 //! - "permission" calls Bash `rm -rf build` as tool call "call-1", asks permission for it with a
 //!   `can_use_tool` request suggesting a rule that allows Bash for the session, and reports
 //!   `permission: <allow|deny>`, followed by ` always` when the answer took the rule; "described"
@@ -680,6 +683,19 @@ async fn answer(turn: &mut Turn, args: &Args, text: &str) {
                 None => return out_of_time(turn),
             }
         }
+    }
+    for path in text.lines().filter_map(|l| l.trim().strip_prefix("write file ")) {
+        let id = format!("call-write-{path}");
+        let content = format!("written by {}\n", turn.session);
+        if !turn.pause(300).await {
+            return out_of_time(turn);
+        }
+        turn.tool(&id, "Write", json!({"file_path": path, "content": content}));
+        let result = std::fs::write(path, &content).map_or_else(|e| format!("write failed: {e}"), |()| format!("wrote {path}"));
+        if !turn.pause(300).await {
+            return out_of_time(turn);
+        }
+        turn.tool_done(&id, &result);
     }
     if text.contains("question") {
         let input = json!({"questions": [

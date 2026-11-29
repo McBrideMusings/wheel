@@ -4245,6 +4245,29 @@ fn print_artifact(a: &wheel_proto::ArtifactInfo) {
     for problem in &a.problems {
         println!("  problem: {problem}");
     }
+    for e in &a.history {
+        let verb = match e.action {
+            wheel_proto::ArtifactAction::Made => "made".to_string(),
+            wheel_proto::ArtifactAction::Changed => format!("changed {}", e.file.as_deref().unwrap_or("?")),
+        };
+        println!("  {verb} {} by {}", utc(e.at.saturating_mul(1000)), author(e));
+    }
+}
+
+/// Who an artifact event names: the agent, its harness and conversation, and the pane.
+fn author(e: &wheel_proto::ArtifactEvent) -> String {
+    let mut who = e.agent.clone().unwrap_or_else(|| "no agent".into());
+    if let Some(harness) = &e.harness {
+        who.push_str(&format!(" ({harness})"));
+    }
+    who.push_str(&format!(" in pane {}", e.pane));
+    if let Some(name) = &e.pane_name {
+        who.push_str(&format!(" \"{name}\""));
+    }
+    if let Some(c) = &e.conversation {
+        who.push_str(&format!(", conversation {c}"));
+    }
+    who
 }
 
 /// Send a request about one artifact and take the record it replies with.
@@ -4313,6 +4336,7 @@ async fn artifact_new(
         webhook,
         description,
         url,
+        by: std::env::var("WHEEL_PANE").ok().filter(|p| !p.is_empty()),
     })
     .await?;
     println!("{}", artifact.url.as_deref().unwrap_or(&artifact.dir));

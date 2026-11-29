@@ -313,6 +313,41 @@ pub struct ArtifactInfo {
     /// boolean, a folder with no `index.html`, a reserved `data/` directory.
     #[serde(default)]
     pub problems: Vec<String>,
+    /// Who made the artifact and who changed it since, oldest first. Filled in by `artifact_show`
+    /// only; empty for an artifact made before wheeld kept the log.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<ArtifactEvent>,
+}
+
+/// One line of an artifact's history: an agent made it, or changed a file in its folder.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ArtifactEvent {
+    /// Seconds since the Unix epoch.
+    pub at: u64,
+    pub action: ArtifactAction,
+    /// The pane the agent ran in.
+    pub pane: String,
+    /// The pane's name then: the one a person or an agent gave it, else its program's title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane_name: Option<String>,
+    /// The agent's name (`w12`), none for a pane with no agent in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    /// The conversation the agent was in, which outlives the pane and the agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
+    /// For a change, the file written, relative to the artifact's folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtifactAction {
+    Made,
+    Changed,
 }
 
 /// One built-in artifact: a page wheeld carries in its binary and installs, at machine scope, into
@@ -1604,6 +1639,10 @@ pub enum ClientMsg {
         /// lifetime, a post or a Send target.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         url: Option<String>,
+        /// The pane the caller runs in (`WHEEL_PANE`): the agent in it is logged as the
+        /// artifact's maker. Not checked: it says who asked, it grants nothing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
     },
     /// The commands a `[runner]` table names, from `space`'s directory over this machine's file —
     /// the space the caller names. Replies `runners`.

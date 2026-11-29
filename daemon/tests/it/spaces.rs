@@ -1796,6 +1796,7 @@ fn make(name: &str, scope: Option<ArtifactScope>) -> ClientMsg {
         scope,
         space: None,
         path: None,
+        by: None,
     }
 }
 
@@ -2014,6 +2015,7 @@ async fn artifacts_are_made_listed_and_shown_from_their_entries() {
             scope: None,
             space: None,
             path: Some(elsewhere.display().to_string()),
+            by: None,
         },
     )
     .await;
@@ -2041,6 +2043,7 @@ async fn artifacts_are_made_listed_and_shown_from_their_entries() {
         scope: None,
         space: None,
         path: Some("rel".into()),
+        by: None,
     };
     assert!(matches!(
         call(&mut ws, relative).await,
@@ -2065,6 +2068,7 @@ async fn artifacts_are_made_listed_and_shown_from_their_entries() {
             scope: None,
             space: None,
             path: Some(format!("{}/a/b/..", fresh.display())),
+            by: None,
         },
     )
     .await
@@ -2092,6 +2096,7 @@ async fn artifacts_are_made_listed_and_shown_from_their_entries() {
             scope: None,
             space: None,
             path: Some(format!("{}/gone/../kept/..", base.display())),
+            by: None,
         },
     )
     .await;
@@ -6755,6 +6760,7 @@ async fn promoting_an_ad_hoc_artifact_waits_for_a_person() {
         scope: Some(ArtifactScope::Project),
         space: None,
         path: None,
+        by: None,
     };
     let made = artifact(&mut ws, adhoc).await;
     assert!(made.expires_at.is_some(), "{made:?}");
@@ -7028,6 +7034,7 @@ async fn an_artifact_verb_with_no_space_is_refused_naming_space() {
             path: None,
             ends_with_pane: None,
             expires_in: None,
+            by: None,
         },
     )
     .await;

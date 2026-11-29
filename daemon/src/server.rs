@@ -846,6 +846,15 @@ impl AppState {
                     let _ = failures.send((agent.clone(), command.to_string()));
                 }
             })),
+            on_file_written: Some(Arc::new({
+                let me = self.me.clone();
+                let (pane, cwd) = (pane.to_string(), cwd.to_string());
+                move |path: &str| {
+                    if let Some(state) = me.upgrade() {
+                        state.artifact_written_by(&pane, &cwd, path);
+                    }
+                }
+            })),
         };
         let agent = Agent::start(
             name.into(),
@@ -2775,9 +2784,9 @@ async fn handle(
             webhook,
             description,
             url,
-        } => one_artifact(
-            req,
-            state.artifact_new(
+            by,
+        } => {
+            let made = state.artifact_new(
                 &name,
                 scope,
                 space.as_deref(),
@@ -2791,9 +2800,12 @@ async fn handle(
                     description: description.as_deref(),
                     url: url.as_deref(),
                 },
-            ),
-            "artifact new",
-        ),
+            );
+            if let (Ok(info), Some(pane), Ok(cwd)) = (&made, &by, state.artifact_space(space.as_deref())) {
+                state.artifact_made_by(pane, info.scope, &cwd, &info.name);
+            }
+            one_artifact(req, made, "artifact new")
+        }
         ClientMsg::ArtifactAdd {
             req,
             path,
