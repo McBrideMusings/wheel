@@ -19,6 +19,8 @@ public struct TranscriptRow: Identifiable, Equatable, Sendable {
         /// A turn that stopped for a reason other than finishing.
         case notice(String)
         case error(String)
+        /// A card the agent put in its transcript: the client draws what it names, live.
+        case card(CardRef)
     }
 
     public let id: Int
@@ -158,9 +160,9 @@ public struct Transcript: Sendable, Equatable {
         // the turn's end. An update to an earlier tool call, or a later message being queued, is
         // not the turn moving on.
         switch event {
-        case .text, .notice, .toolCall, .plan, .mode, .turnEnd, .error:
+        case .text, .notice, .toolCall, .plan, .mode, .turnEnd, .error, .card:
             if let last = lastSettled, case .thought = rows[last].kind, rows[last].open { close(last, at: at) }
-        case .user, .reload, .turnStart, .retract, .thought, .textRevised, .thoughtRevised, .toolUpdate, .card, .other:
+        case .user, .reload, .turnStart, .retract, .thought, .textRevised, .thoughtRevised, .toolUpdate, .other:
             break
         }
         switch event {
@@ -256,7 +258,9 @@ public struct Transcript: Sendable, Equatable {
             closeAll(at: at)
             finishTurn(at: at, stopped: false)
             append(.error(message), at: at)
-        case .card, .other:
+        case let .card(card):
+            append(.card(card), at: at)
+        case .other:
             break
         }
     }

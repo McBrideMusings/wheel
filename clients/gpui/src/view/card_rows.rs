@@ -1,8 +1,11 @@
 //! Cards in an agent's transcript (`wheel agent card`, wheel-0but.6): a row that draws a pane or an
-//! artifact live where the agent put it. A pane card shows the pane's name, kind and status, and an
-//! agent pane's latest reply as it streams; an artifact card holds the artifact's page in a native
-//! web view the pane host opens under the card's page id, which wheeld serves as it serves a web pane.
+//! artifact live where the agent put it. A pane card shows the pane's name, kind and status, an Open
+//! button that shows the pane, an agent pane's latest reply as it streams, and the request that
+//! agent waits on with its buttons; an artifact card holds the artifact's page in a native web view
+//! the pane host opens under the card's page id, which wheeld serves as it serves a web pane.
 use super::*;
+use crate::perms;
+use crate::tooltip::tip;
 use wheel_proto::{AgentEvent, ArtifactScope, CardRef};
 
 /// The height of an artifact card's page in the column, in points.
@@ -59,7 +62,7 @@ impl Client {
     }
 
     /// The row for `card` in `agent`'s transcript, row `ix`.
-    pub(super) fn card_row(&self, agent: &str, ix: usize, card: &CardRef) -> gpui::Div {
+    pub(super) fn card_row(&self, agent: &str, ix: usize, card: &CardRef, cx: &mut Context<Self>) -> gpui::Div {
         let frame = div().flex().flex_col().gap_1().p_2().rounded_md().border_1().border_color(rgb(0x2c3d34)).bg(rgb(0x1b2621));
         let head = |text: String| div().text_xs().text_color(rgb(0x8fa89b)).child(text);
         match card {
@@ -76,13 +79,29 @@ impl Client {
                     ("agent", Some(harness)) => harness.to_owned(),
                     (kind, _) => kind.to_owned(),
                 };
-                line = line.child(div().child(format!("{kind} · {}", leaf.label)))
-                    .child(div().text_xs().text_color(rgb(0x6f8a7c)).child(format!("{} · {pane}", space.name)));
+                let target = pane.clone();
+                let open = small_button(format!("card-open-{agent}-{ix}"), "Open", cx.listener(move |this, _, _, cx| {
+                    this.press(format!("card open {target}"));
+                    this.show_pane(&target);
+                    cx.stop_propagation();
+                    cx.notify();
+                }))
+                .tooltip(tip("Show this pane"))
+                .child(recorded(agent, &format!("card-open:{ix}"), &self.controls));
+                line = line.child(div().flex_1().min_w_0().child(format!("{kind} · {}", self.pane_label(leaf))))
+                    .child(div().text_xs().text_color(rgb(0x6f8a7c)).child(format!("{} · {pane}", space.name)))
+                    .child(open);
                 let mut el = frame.child(line);
                 if let Some(text) = leaf.agent.as_ref().and_then(|a| self.transcripts.get(a)).and_then(latest_reply) {
                     el = el.child(div().text_color(rgb(0xb9cbc2)).child(text));
                 } else if let Some(status) = &leaf.status {
                     el = el.child(div().text_xs().text_color(rgb(0x8fa89b)).child(status::label(status)));
+                }
+                // The request card the pane's own agent pane draws, whole: what a person reads before answering, and its buttons.
+                if let Some((position, perm)) = leaf.agent.as_deref().filter(|_| leaf.kind == "agent").and_then(|a| perms::waiting(&self.perms, a)) {
+                    let tool = self.perm_tool(perm);
+                    let card = super::perms::perm_card(perm, tool.as_ref(), position, self.perms.len(), false, perms::height(perm, tool.as_ref()), &self.controls, cx);
+                    el = el.child(div().relative().child(card).child(recorded(agent, &format!("card-perm:{ix}"), &self.controls)));
                 }
                 el
             }
@@ -176,6 +195,14 @@ fn latest_reply(t: &Transcript) -> Option<String> {
     // From the end, so a long reply streaming in costs only its last lines each frame.
     let start = text.rmatch_indices('\n').nth(REPLY_LINES - 1).map_or(0, |(i, _)| i + 1);
     Some(text[start..].to_owned())
+}
+
+/// A card's button, the request card's size and colours.
+fn small_button(id: String, label: &str, click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static) -> gpui::Stateful<gpui::Div> {
+    div().id(gpui::ElementId::Name(id.into())).relative().flex_none().rounded_sm().cursor_pointer().px_2().h(px(perms::BUTTON)).flex().items_center().text_xs()
+        .bg(rgb(0x31483e)).text_color(rgb(0xd9e8e1))
+        .on_mouse_down(MouseButton::Left, click)
+        .child(label.to_owned())
 }
 
 fn rect_of(b: Bounds<Pixels>) -> Rect {

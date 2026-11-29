@@ -1409,6 +1409,19 @@ async fn chart_reply(mut run: Run, agent_pane: String, agent_name: String, cli_p
 /// opened, in the hidden app), and a click on the file opens its `file://` page beside the chat.
 /// Zoom `pane` in or out through the client, when it is not that way already, and wait for the
 /// grid's motion to end. The links step needs the room; it does not test the zoom button.
+/// Pump and draw until the grid's zoom has settled `on` (a pane zoomed) or off.
+async fn settle_zoom(on: bool, connection: &mut Connection, layouts: &mut usize, window: ClientWindow, cx: &mut AsyncApp) -> Result<()> {
+    for _ in 0..60 {
+        pump(connection, 100, layouts, window, cx).await?;
+        draw(window, None, cx)?;
+        let motion = window.update(cx, |c, _, _| c.state_json()["grid_motion"].clone())?;
+        if motion["moving"] != true && motion["zoomed"].is_null() != on {
+            return Ok(());
+        }
+    }
+    anyhow::bail!("the pane never {} zoomed", if on { "became" } else { "stopped being" })
+}
+
 async fn set_zoom(run: &mut Run, pane: &str, on: bool, cx: &mut AsyncApp) -> Result<()> {
     let zoomed = |run: &Run, cx: &mut AsyncApp| run.window.update(cx, |c, _, _| c.state_json()["grid_motion"].clone());
     if zoomed(run, cx)?["zoomed"].is_null() == on {
@@ -1633,7 +1646,9 @@ async fn chat_links(run: Run, agent_pane: String, agent_name: String, cli_path: 
 /// Cards in the transcript (wheel-0but.6): `wheel agent card` puts a terminal pane, the agent's
 /// own pane and the fixture's HTML artifact in the agent's transcript; each is a row, the artifact
 /// card opens a page view under its page id inside the column with the page loaded, and the view
-/// closes once the card scrolls away.
+/// closes once the card scrolls away. While the agent waits on a request, its own pane's card
+/// draws the request's buttons and a press on its Allow answers it (wheel-0but.7); a press on
+/// the terminal card's Open focuses the terminal pane.
 async fn transcript_cards(run: Run, agent_pane: String, agent_name: String, cli_path: String, term: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
     let Run { mut connection, mut layouts, window, native, markers, output } = run;
@@ -1646,26 +1661,7 @@ async fn transcript_cards(run: Run, agent_pane: String, agent_name: String, cli_
     };
     card(&["--pane", &term])?;
     card(&["--pane", &agent_pane])?;
-    card(&["--artifact", "fixture-html"])?;
-    let missing = std::process::Command::new(&cli_path)
-        .args(["--url", &default_url(), "--token-file", &default_token_file().to_string_lossy(), "agent", "card", "--agent", &agent_pane, "--artifact", "no-such-artifact"]).output()?;
-    let refusal = String::from_utf8_lossy(&missing.stderr).trim().to_owned();
-    ensure!(!missing.status.success() && refusal.contains("no artifact no-such-artifact"), "a card for a missing artifact: {refusal}");
     let cards = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.transcripts.get(&agent_name).map(|t| t.rows.iter().enumerate().filter_map(|(i, r)| match &r.kind { Kind::Card(card) => Some((i, card.clone())), _ => None }).collect::<Vec<_>>()).unwrap_or_default());
-    let mut rows = vec![];
-    for _ in 0..100 {
-        pump(&mut connection, 100, &mut layouts, window, cx).await?;
-        rows = cards(cx)?;
-        if rows.len() >= 3 {
-            break;
-        }
-    }
-    ensure!(rows.len() == 3, "three card rows, got {rows:?}");
-    let (artifact_row, page_id) = match &rows[2] {
-        (i, wheel_proto::CardRef::Artifact { id, .. }) => (*i, id.clone()),
-        other => anyhow::bail!("the third card is not the artifact: {other:?}"),
-    };
-    ensure!(matches!(&rows[0].1, wheel_proto::CardRef::Pane { pane } if *pane == term), "{rows:?}");
     // The grid the earlier steps left gives the agent pane too little height for its column to show
     // a 240 pt card, so its nearest top/bottom split gives it room here and gets its ratio back at the end.
     let set_ratio = |id: &str, ratio: f64| -> Result<()> {
@@ -1685,6 +1681,104 @@ async fn transcript_cards(run: Run, agent_pane: String, agent_name: String, cli_
             }
         }
     }
+    // The pane card holding a request card is taller than the agent pane the grid leaves, so the pane is zoomed for the
+    // presses and unzoomed after them.
+    window.update(cx, |c, _, _| c.toggle_zoom(&agent_pane))?;
+    settle_zoom(true, &mut connection, &mut layouts, window, cx).await?;
+    // The agent's own pane card draws the request it waits on, and its Allow answers it.
+    connection.send.send(wheel_gpui::daemon::frame(&ClientMsg::AgentSend { req: None, agent: agent_name.clone(), text: "permission described".into() }))?;
+    let mut card_allow = None;
+    for _ in 0..100 {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        draw(window, None, cx)?;
+        let rows = cards(cx)?;
+        // The request card above the composer leaves the column little room, so the card's row is scrolled into view.
+        if let Some(&(ix, _)) = rows.get(1) {
+            window.update(cx, |c, _, _| c.reveal(&agent_name, ix))?;
+        }
+        let allow = window.update(cx, |c, _, _| c.state_json()["panes"][agent_pane.as_str()]["perm_card"]["buttons"].as_array()
+            .and_then(|b| b.iter().find(|b| b["prominent"] == true).and_then(|b| b["id"].as_str().map(str::to_owned))))?;
+        // The card holds the request card whole, whose Allow records `perm:<option>` as the one above the composer does:
+        // the press goes to the one inside the card's `card-perm:<row>` bounds.
+        if let (Some(&(ix, _)), Some(allow)) = (rows.get(1), allow) {
+            let drawn = window.update(cx, |c, _, _| c.controls_drawn(&agent_name))?;
+            let inside = |a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)| a.0 >= b.0 && a.1 >= b.1 && a.0 + a.2 <= b.0 + b.2 + 0.5 && a.1 + a.3 <= b.1 + b.3 + 0.5;
+            if let Some((_, card)) = drawn.iter().find(|(id, _)| *id == format!("card-perm:{ix}")) {
+                if let Some((_, b)) = drawn.iter().find(|(id, b)| *id == format!("perm:{allow}") && inside(*b, *card)) {
+                    card_allow = Some((format!("perm:{allow} in card-perm:{ix}"), *b));
+                    break;
+                }
+            }
+        }
+    }
+    let Some(card_allow) = card_allow else {
+        let (perms, buttons, drawn, leaf) = window.update(cx, |c, _, _| (
+            c.perms.iter().map(|p| (p.agent.clone(), p.id.clone())).collect::<Vec<_>>(),
+            c.state_json()["panes"][agent_pane.as_str()]["perm_card"].clone(),
+            c.controls_drawn(&agent_name).into_iter().filter(|(id, _)| id.starts_with("card")).collect::<Vec<_>>(),
+            (c.state_json()["panes"][agent_pane.as_str()]["kind"].clone(), c.state_json()["panes"][agent_pane.as_str()]["agent"].clone(), c.column_scroll(&agent_name)),
+        ))?;
+        anyhow::bail!("the agent's pane card drew no Allow for its request; cards {:?}; agent {agent_name} pane {agent_pane} leaf {leaf:?}; perms {perms:?}; perm_card {buttons}; card controls {drawn:?}", cards(cx).ok());
+    };
+    let (card_allow, b) = card_allow;
+    let p = [f64::from(b.0 + b.2 / 2.), f64::from(b.1 + b.3 / 2.)];
+    native.call(json!({"op":"post_mouse","kind":"down","point":p}));
+    native.call(json!({"op":"post_mouse","kind":"up","point":p}));
+    tick(cx, 150).await;
+    draw(window, None, cx)?;
+    let mut answered = false;
+    for _ in 0..100 {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        if window.update(cx, |c, _, _| c.perms.iter().all(|p| p.agent != agent_name))? {
+            answered = true;
+            break;
+        }
+    }
+    if !answered {
+        let (presses, frame, controls) = window.update(cx, |c, _, _| (c.presses.clone(), c.state_json()["panes"][agent_pane.as_str()]["frame"].clone(),
+            c.controls_drawn(&agent_name).into_iter().filter(|(id, _)| id.starts_with("perm") || id.starts_with("card") || id == "composer").collect::<Vec<_>>()))?;
+        anyhow::bail!("a press on the card's {card_allow} at {b:?} left the request waiting; presses {presses:?}; pane frame {frame}; controls {controls:?}");
+    }
+    // Open on the terminal's card focuses the terminal pane.
+    let open_row = cards(cx)?.first().map(|r| r.0).ok_or_else(|| anyhow::anyhow!("no terminal card"))?;
+    let open = format!("card-open:{open_row}");
+    for _ in 0..20 {
+        window.update(cx, |c, _, _| c.reveal(&agent_name, open_row))?;
+        draw(window, None, cx)?;
+        if window.update(cx, |c, _, _| c.control_bounds(&agent_name, &open))?.is_some() {
+            break;
+        }
+        tick(cx, 50).await;
+    }
+    press_named(&native, window, &agent_name, &open, cx).await?;
+    let opened = window.update(cx, |c, _, _| c.state_json()["focus_key"].as_str().map(str::to_owned))?;
+    ensure!(opened.as_deref().is_some_and(|k| k == term || k.starts_with(&format!("{term}/"))), "Open on the terminal card left the focus at {opened:?}, not the terminal pane {term}");
+    // Open showed the terminal's space; back in the agent's, its zoomed pane is unzoomed.
+    window.update(cx, |c, _, _| c.show_pane(&agent_pane))?;
+    draw(window, None, cx)?;
+    if let Some(zoomed) = window.update(cx, |c, _, _| c.state_json()["grid_motion"]["zoomed"].as_str().map(str::to_owned))? {
+        window.update(cx, |c, _, _| c.toggle_zoom(&zoomed))?;
+    }
+    settle_zoom(false, &mut connection, &mut layouts, window, cx).await?;
+    card(&["--artifact", "fixture-html"])?;
+    let missing = std::process::Command::new(&cli_path)
+        .args(["--url", &default_url(), "--token-file", &default_token_file().to_string_lossy(), "agent", "card", "--agent", &agent_pane, "--artifact", "no-such-artifact"]).output()?;
+    let refusal = String::from_utf8_lossy(&missing.stderr).trim().to_owned();
+    ensure!(!missing.status.success() && refusal.contains("no artifact no-such-artifact"), "a card for a missing artifact: {refusal}");
+    let mut rows = vec![];
+    for _ in 0..100 {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        rows = cards(cx)?;
+        if rows.len() >= 3 {
+            break;
+        }
+    }
+    ensure!(rows.len() == 3, "three card rows, got {rows:?}");
+    let (artifact_row, page_id) = match &rows[2] {
+        (i, wheel_proto::CardRef::Artifact { id, .. }) => (*i, id.clone()),
+        other => anyhow::bail!("the third card is not the artifact: {other:?}"),
+    };
+    ensure!(matches!(&rows[0].1, wheel_proto::CardRef::Pane { pane } if *pane == term), "{rows:?}");
     window.update(cx, |c, _, _| c.follow_end(&agent_name))?;
     let mut views = Value::Null;
     for _ in 0..50 {
@@ -1771,7 +1865,7 @@ async fn transcript_cards(run: Run, agent_pane: String, agent_name: String, cli_
         pump(&mut connection, 300, &mut layouts, window, cx).await?;
     }
     window.update(cx, |c, _, _| c.follow_end(&agent_name))?;
-    let report = json!({"rows": rows.iter().map(|(i, c)| json!({"row": i, "card": c})).collect::<Vec<_>>(), "artifact_row": artifact_row, "view": view, "bridge": bridge_entry, "pane_frame": pane_frame, "zoomed_view": zoomed_view, "composite": composite, "missing_refused": refusal, "closed_when_scrolled_away": closed});
+    let report = json!({"rows": rows.iter().map(|(i, c)| json!({"row": i, "card": c})).collect::<Vec<_>>(), "card_allow": card_allow, "card_open_focus": opened, "artifact_row": artifact_row, "view": view, "bridge": bridge_entry, "pane_frame": pane_frame, "zoomed_view": zoomed_view, "composite": composite, "missing_refused": refusal, "closed_when_scrolled_away": closed});
     std::fs::write(output.join("cards-report.json"), serde_json::to_string_pretty(&report)?)?;
     Ok((Run { connection, layouts, window, native, markers, output }, report))
 }

@@ -3457,7 +3457,7 @@ impl Client {
                 plan
             }
             Kind::Mode(m) => div().text_xs().text_color(rgb(0x8fa89b)).child(format!("Mode: {m}")),
-            Kind::Card(card) => self.card_row(&key, ix, card),
+            Kind::Card(card) => self.card_row(&key, ix, card, cx),
             Kind::Notice(x) => div().text_xs().text_color(rgb(0x8fa89b)).child(texts.inline("notice", &self.linked_text(agent, x), 0x8fa89b)),
             Kind::Error(x) => div().text_color(rgb(0xe07070)).child(texts.inline("error", &self.linked_text(agent, x), 0xe07070)),
         };

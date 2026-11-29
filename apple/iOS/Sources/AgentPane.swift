@@ -37,6 +37,7 @@ struct AgentPane: View {
                 earlier: model.earlier(for: pane)
             )
             .environment(\.chatLinks, model.links)
+            .environment(\.chatCards, ChatCard.cards(model))
             // While the keyboard is up, a tap or a drag on the conversation hides it (design §8.1). A layer over the
             // transcript takes them: the list's own scroll and its rows never see a touch in the empty space under a short
             // conversation. The pager is an ancestor, so its sideways swipe still changes page through the layer.

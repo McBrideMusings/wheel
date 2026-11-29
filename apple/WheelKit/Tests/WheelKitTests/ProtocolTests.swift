@@ -46,7 +46,17 @@ struct ProtocolTests {
         #expect(held == "voice" && by == nil)
         let card = try ServerMsg.decode(#"{"ev":"agent","agent":"w5","event":{"kind":"card","card":{"type":"artifact","id":"a1","name":"Diff","scope":"project"}}}"#)
         guard case let .agent(_, stamped) = card else { Issue.record("not agent"); return }
-        #expect(stamped.event == .card(title: "Diff"))
+        #expect(stamped.event == .card(.artifact(id: "a1", artifact: ArtifactRef(scope: .project, name: "Diff"), space: nil)))
+        let pane = try ServerMsg.decode(#"{"ev":"agent","agent":"w5","event":{"kind":"card","card":{"type":"pane","pane":"p9"}}}"#)
+        guard case let .agent(_, paneCard) = pane else { Issue.record("not agent"); return }
+        #expect(paneCard.event == .card(.pane("p9")))
+        // A card type or an artifact scope this build does not know still decodes, as a card it cannot draw.
+        let later = try ServerMsg.decode(#"{"ev":"agent","agent":"w5","event":{"kind":"card","card":{"type":"chart","id":"c1"}}}"#)
+        guard case let .agent(_, laterCard) = later else { Issue.record("not agent"); return }
+        #expect(laterCard.event == .card(.unknown))
+        let scope = try ServerMsg.decode(#"{"ev":"agent","agent":"w5","event":{"kind":"card","card":{"type":"artifact","id":"a2","name":"X","scope":"team"}}}"#)
+        guard case let .agent(_, scopeCard) = scope else { Issue.record("not agent"); return }
+        #expect(scopeCard.event == .card(.unknown))
     }
 
     /// The guidance messages as wheeld's serde writes and reads them.

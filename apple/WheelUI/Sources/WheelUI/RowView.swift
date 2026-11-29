@@ -140,6 +140,8 @@ public struct RowView: View {
             Text(text).font(look.meta).foregroundStyle(.secondary)
         case let .error(text):
             Label(text, systemImage: "exclamationmark.triangle").font(look.line).foregroundStyle(.red)
+        case let .card(card):
+            CardRow(chat: chat, card: card)
         }
     }
 }

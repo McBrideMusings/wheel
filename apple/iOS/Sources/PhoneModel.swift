@@ -242,6 +242,8 @@ final class PhoneModel {
     private var startWhenMade: [UInt64: (String) -> Void] = [:]
     /// The page of each web pane in the layout, kept across swipes and layout changes.
     private(set) var webPanes: [String: WebPane] = [:]
+    /// The page of each artifact card a chat shows now, by the card's page id (`CardRef.artifact`).
+    private var cardPages: [String: WebPane] = [:]
     /// The phone's own browser of each browser pane in the layout.
     private(set) var browsers: [String: PhoneBrowser] = [:]
     /// The script, state and feeds of each plugin pane in the layout (ADR-0041), kept across swipes and layout changes.
@@ -784,8 +786,8 @@ final class PhoneModel {
             switch event.event {
             case let .turnEnd(_, reason) where reason == "end_turn":
                 if let chat = chats[agent] { voice.turnEnded(agent: agent, reply: chat.transcript.lastReply) }
-            case let .card(title):
-                voice.cardShown(agent: agent, title: title)
+            case let .card(card):
+                voice.cardShown(agent: agent, title: card.title)
             default:
                 break
             }
@@ -806,6 +808,7 @@ final class PhoneModel {
             Log.info("permission \(id) resolved: \(choice)")
         case let .paneReload(pane):
             webPanes[pane]?.reload()
+            cardPages[pane]?.reload()
             browsers[pane]?.reload()
         case let .inspectPane(id, pane, op, arg):
             guard let browser = browsers[pane] else {
@@ -1065,6 +1068,24 @@ final class PhoneModel {
         guard let browser = browsers[pane] else { return }
         Log.info("browser pane \(pane) URL bar submitted: \(browser.urlText)")
         browse(pane, browser.urlText)
+    }
+
+    /// The page of artifact card `id`, which wheeld serves as it serves a web pane's: opened and loaded when its card
+    /// comes on screen.
+    func cardPage(_ id: String, artifact: ArtifactRef, space: String?) -> WebPane? {
+        if let web = cardPages[id] { return web }
+        guard let url = WebPanes.pageURL(pane: id) else { return nil }
+        let cwd = spaces.first { $0.id == space }?.cwd ?? ""
+        let web = WebPane(pane: id, artifact: artifact, store: WebPanes.store(cwd: cwd, artifact: artifact), daemon: pageDaemon)
+        cardPages[id] = web
+        web.load(url)
+        return web
+    }
+
+    /// Artifact card `id` left the screen: its page closes.
+    func cardPageHidden(_ id: String) {
+        guard let web = cardPages.removeValue(forKey: id) else { return }
+        PageSchemeHandler.close(web.view)
     }
 
     /// Keeps one `WebPane` per web pane in the layout, loading each new one.
