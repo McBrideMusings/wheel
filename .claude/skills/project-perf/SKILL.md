@@ -11,7 +11,7 @@ both after each landing. A check over its limit fails the pass. On a loaded mach
 load average over the core count) rerun the scenario once before counting a failure, and report
 both runs.
 
-The chat, spaces, hidden turns and layout scripts need `python3 clients/gpui/tools/build.py release`, start their own
+The chat, spaces, long chat, hidden turns and layout scripts need `python3 clients/gpui/tools/build.py release`, start their own
 daemon and the GPUI app (hidden with `WHEEL_HIDDEN=1`, with its own `HOME`), and touch nothing of the person's running
 Wheel; `--live` only reads the running one. Each records with the app's `POST /metrics?action=start|stop`
 (`clients/gpui/src/view/metrics.rs`). `WHEEL_SHOTS=<dir>` keeps each table.
@@ -21,6 +21,7 @@ Wheel; `--live` only reads the running one. Each records with the app's `POST /m
 | chat | `bash .claude/skills/project-verify/tools/perf-chat.sh` | anything under `clients/gpui`; a daemon change to agents, files, links or artifacts |
 | live | `bash .claude/skills/project-verify/tools/perf-chat.sh --live` | every client deploy, against the installed app and running wheeld |
 | spaces | `bash .claude/skills/project-verify/tools/perf-spaces.sh` | anything under `clients/gpui`; a change to how spaces, the sidebar or a window draw |
+| long chat | `bash .claude/skills/project-verify/tools/perf-longchat.sh` | anything under `clients/gpui` that changes how the transcript lays out, wraps or caches rows; a change to how a window resizes |
 | hidden turns | `bash .claude/skills/project-verify/tools/perf-hidden-turns.sh` | anything that animates or ticks in `clients/gpui`; a change to how a hidden space is hidden |
 | layout | `bash .claude/skills/project-verify/tools/grid-motion.sh` | anything under `clients/gpui`; a change to spaces or terminals |
 | build | `bash .claude/skills/project-verify/tools/perf-build.sh` | a test that runs cargo, a change to `Cargo.toml`, `.cargo/config.toml` or a build script |
@@ -69,6 +70,20 @@ The shown agent pane draws its body again on every frame its size changes, since
 bodies therefore grows with the frames the motion takes, and the check names the panes instead: any pane outside the
 shown space in `.bodies` fails it. Idle 4 s with the sidebar open draws 0 frames; eight switches cost the main thread
 69 ms.
+
+## long chat
+
+`perf-longchat.sh`: one space of two agent panes side by side, each holding `TURNS` long turns (default 24: a heading,
+`PARAS` paragraphs of wrapping prose (default 12), a list, code and a table) and the fake agent's echo of each, through
+2.5 s of window resize (`POST /measure/sweep`, `quiet=1`). Every row wraps again at every width, so a transcript that
+lays out rows off screen costs time in proportion to its length; the GPUI transcript is a `list` that lays out only
+the rows it shows, and the frame time stays flat as the transcript grows.
+
+| Measure | Limit | Now (24 turns of 12 paragraphs) | `TURNS=200 PARAS=30` |
+| --- | --- | --- | --- |
+| frames the resize draws | over 30 | 301 | 304 |
+| frames over 34 ms | 10 | 0, max 9.1 ms | 0, max 8.9 ms |
+| p95 frame | under 17 ms | 5.2 ms (mean 2.6) | 4.8 ms (mean 2.5) |
 
 ## hidden turns
 
