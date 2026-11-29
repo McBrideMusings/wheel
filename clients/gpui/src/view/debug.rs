@@ -305,6 +305,27 @@ impl Client {
                 self.log(format!("pane click {} at {},{}", under.as_deref().unwrap_or("nothing"), point.0, point.1));
                 return Answer::Click(self.native(), under, point);
             }
+            "/link" => {
+                let (Some(agent), Some(label)) = (q("agent"), q("label")) else { return refuse(BAD, "agent=, label= and do=hover|click|reveal|open are required") };
+                let found = self.drawn.borrow().iter().filter(|d| d.agent == agent).find_map(|d| {
+                    let (range, address) = d.links.iter().find(|(r, _)| d.text[r.clone()] == label)?;
+                    Some(super::links::Hover { agent: d.agent.clone(), row: d.row, block: d.block, range: range.clone(), address: address.clone() })
+                });
+                let Some(hover) = found else { return refuse(MISSING, "no drawn link of that agent has that label") };
+                let keys = q("keys").unwrap_or_default();
+                let held = crate::chat_links::Held { command: keys.contains("command"), shift: keys.contains("shift"), option: keys.contains("option"), control: keys.contains("control") };
+                match q("do").as_deref() {
+                    Some("hover") => {
+                        self.links.hover = Some(hover);
+                        self.invalidate_bodies(cx);
+                        cx.notify();
+                    }
+                    Some("click") => self.open_link(&agent, &hover.address, held, cx),
+                    Some(action @ ("reveal" | "open")) => self.file_card_action(&agent, &hover.address, action == "reveal", cx),
+                    _ => return refuse(BAD, "do is hover, click, reveal or open"),
+                }
+                None
+            }
             "/pane/close" | "/pane/focused" => {
                 let Some(pane) = q("pane") else { return refuse(BAD, "pane= is required") };
                 if path == "/pane/close" { self.ask_close_pane(&pane) } else { self.focus_pane(&pane) }
@@ -930,6 +951,12 @@ impl Client {
         out["link_opacity"] = json!(self.link_opacity());
         out["orchestrator"] = self.orchestrator_json();
         out["last_link"] = json!(self.links.last);
+        out["link_cards"] = json!({"drawn": self.links.cards.get().0, "unplaced": self.links.cards.get().1});
+        out["link_settings"] = json!(self.links.settings.iter().map(|(space, l)| json!({"space": space, "open_os": l.open_os, "modifier": format!("{:?}", l.modifier)})).collect::<Vec<_>>());
+        out["link_hover"] = json!(self.links.hover.as_ref().map(|h| {
+            let card = self.card_rect(h).map(|r| [f32::from(r.origin.x), f32::from(r.origin.y), f32::from(r.size.width), f32::from(r.size.height)]);
+            json!({"agent": h.agent, "row": h.row, "block": h.block, "address": h.address, "card": card, "text": super::links::card_text(&h.address)})
+        }));
         out["links"] = json!({"generation": self.links.generation(), "relinked": self.links.relinked.get(), "remeasured": self.links.remeasured.get(), "asked": self.links.asked, "sweeps": self.links.sweeps});
         out["card_views"] = self.card_views_json();
         out["fields"] = self.fields_json();

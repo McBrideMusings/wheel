@@ -511,12 +511,24 @@ fn machine_only(id: &str) -> bool {
 /// refused, naming the keys that do exist. A key in a `wheel.toml` that is not one of these is a
 /// key wheel never reads, which `wheel config ls` cannot report because it reports settings, not
 /// file contents — so a typo in a hand-written file is silent, and finding it is reading the file.
-const KEYS: [Key; 76] = [
+const KEYS: [Key; 77] = [
     Key {
         id: HOMEPAGE,
         accepts: Accepts::Page,
         default: "about:blank",
         help: "The page a browser pane opens on when nobody gave it a URL.",
+    },
+    Key {
+        id: "links.open",
+        accepts: Accepts::Choice(&["wheel", "os"]),
+        default: "wheel",
+        help: "Where a link that leaves its view opens: in Wheel (a page or file from a chat in a browser pane beside it, a page from an artifact in a browser pane beside it, a new window from a browser pane in that pane), or in the system's default app. Holding `links.modifier` while clicking opens it in the other place.",
+    },
+    Key {
+        id: "links.modifier",
+        accepts: Accepts::Choice(&["command", "shift", "option", "control"]),
+        default: "command",
+        help: "The key that, held while clicking a link, opens it in the other place from `links.open`.",
     },
     Key {
         id: PLACEMENT,
@@ -847,12 +859,6 @@ const KEYS: [Key; 76] = [
         accepts: Accepts::Bool,
         default: "true",
         help: "Turn a pane id in a reply into a link that focuses the pane.",
-    },
-    Key {
-        id: "chat.links.web",
-        accepts: Accepts::Choice(&["pane", "system"]),
-        default: "pane",
-        help: "Where a web link in a reply opens: a browser pane, or the system browser.",
     },
     Key {
         id: "chat.links.underline",

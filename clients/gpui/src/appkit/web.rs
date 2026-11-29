@@ -15,7 +15,7 @@ use objc2::{
     rc::Retained,
     runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject},
 };
-use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSView, NSWorkspace};
+use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSEventModifierFlags, NSImage, NSView, NSWorkspace};
 use objc2_foundation::{
     NSArray, NSDictionary, NSError, NSHTTPURLResponse, NSJSONSerialization, NSJSONWritingOptions, NSKeyValueChangeKey,
     NSKeyValueObservingOptions, NSNumber, NSObjectNSKeyValueObserverRegistration, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, NSUUID,
@@ -25,7 +25,7 @@ use objc2_web_kit::{
     WKNavigationResponsePolicy, WKNavigationType, WKScriptMessage, WKScriptMessageHandler, WKSnapshotConfiguration, WKUIDelegate,
     WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
 };
-use wheel_gpui_core::artifact_page;
+use wheel_gpui_core::{artifact_page, chat_links::Held};
 use serde_json::{Map, Value, json};
 use std::{
     cell::{Cell, RefCell},
@@ -529,6 +529,7 @@ impl Pages {
         let mtm = main_thread();
         let delegate = PageDelegate::new(pane, self.me.clone());
         let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
+        no_popups_unasked(&configuration);
         if browser {
             let controller = unsafe { configuration.userContentController() };
             let script = unsafe {
@@ -635,6 +636,7 @@ impl Pages {
         let mtm = main_thread();
         let store = artifact_page::store_id(cwd, scope == "machine", name);
         let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
+        no_popups_unasked(&configuration);
         if let Some(id) = NSUUID::from_string(&NSString::from_str(&store)) {
             unsafe { configuration.setWebsiteDataStore(&WKWebsiteDataStore::dataStoreForIdentifier(&id, mtm)) };
         }
@@ -896,11 +898,17 @@ impl Pages {
         }
         let Some(target) = (unsafe { action.request() }).URL() else { return false };
         let scheme = target.scheme().map(|s| s.to_string().to_lowercase()).unwrap_or_default();
+        let main = unsafe { action.targetFrame() }.is_none_or(|f: Retained<WKFrameInfo>| unsafe { f.isMainFrame() });
+        let clicked = unsafe { action.navigationType() } == WKNavigationType::LinkActivated && main;
+        // A page clicked with a key held may belong in the other place (`links.modifier`).
+        if clicked && matches!(scheme.as_str(), "http" | "https") && held_of(action) != Held::default() {
+            self.link(pane, &target, action);
+            return false;
+        }
         if matches!(scheme.as_str(), "http" | "https" | "file" | "about" | "data" | "blob") {
             return true;
         }
-        let main = unsafe { action.targetFrame() }.is_none_or(|f: Retained<WKFrameInfo>| unsafe { f.isMainFrame() });
-        if unsafe { action.navigationType() } == WKNavigationType::LinkActivated && main {
+        if clicked {
             self.log(format!("browser pane {pane} handing a clicked {scheme}: link to the system"));
             NSWorkspace::sharedWorkspace().openURL(&target);
         } else {
@@ -910,7 +918,7 @@ impl Pages {
     }
 
     /// An artifact page stays inside its pane's folder; a link the person clicked anywhere else
-    /// opens in the default browser, and a frame may build its own inline document.
+    /// opens where `links.open` says, and a frame may build its own inline document.
     fn artifact_allows(&self, pane: &str, action: &WKNavigationAction) -> bool {
         let Some(target) = (unsafe { action.request() }).URL() else { return false };
         let main = unsafe { action.targetFrame() }.is_none_or(|f: Retained<WKFrameInfo>| unsafe { f.isMainFrame() });
@@ -920,10 +928,17 @@ impl Pages {
             return true;
         }
         if unsafe { action.navigationType() } == WKNavigationType::LinkActivated {
-            self.log(format!("web pane {pane} handing a link outside its folder to the default browser"));
-            NSWorkspace::sharedWorkspace().openURL(&target);
+            self.link(pane, &target, action);
         }
         false
+    }
+
+    /// Hand a link that leaves `pane`'s page to the view, which opens it where `links.open` says
+    /// with the keys the click held.
+    fn link(&self, pane: &str, target: &NSURL, action: &WKNavigationAction) {
+        let url = absolute(target);
+        self.log(format!("pane {pane} handing a link to the view: {url}"));
+        self.emit(json!({"event": "link", "pane": pane, "url": url, "keys": held_of(action)}));
     }
 
     /// A page a browser cannot show is a download, which a pane does not do: a web one goes to
@@ -1000,9 +1015,10 @@ impl Pages {
         self.changed(pane);
     }
 
-    /// A link that asks for a new window opens in its pane: a pane has no tabs. A file opens this
-    /// way only from a page that is itself a file, so a site's script cannot steer the pane onto
-    /// the disk.
+    /// A link that asks for a new window opens where `links.open` says: a browser pane has no
+    /// tabs, so in Wheel it is the pane itself. A page of an artifact's own folder stays in its
+    /// pane. A file opens in a browser pane only from a page that is itself a file, so a site's
+    /// script cannot steer the pane onto the disk.
     fn new_window(&self, pane: &str, web: &WKWebView, action: &WKNavigationAction) {
         let request = unsafe { action.request() };
         if self.is_embedded(pane) {
@@ -1012,6 +1028,18 @@ impl Pages {
             return;
         }
         let Some(target) = request.URL() else { return };
+        let scheme = target.scheme().map(|s| s.to_string().to_lowercase()).unwrap_or_default();
+        if self.is_artifact(pane) {
+            let id = self.artifact_id(pane).unwrap_or_default();
+            if artifact_page::in_folder(&absolute(&target), &id) {
+                unsafe { drop(web.loadRequest(&request)) };
+            } else if matches!(scheme.as_str(), "http" | "https") {
+                self.link(pane, &target, action);
+            } else {
+                self.log(format!("web pane {pane} refused a new window on a {scheme}: address"));
+            }
+            return;
+        }
         if target.isFileURL() {
             let from = unsafe { web.URL() };
             if !from.as_deref().is_some_and(NSURL::isFileURL) {
@@ -1020,8 +1048,10 @@ impl Pages {
             }
             self.load(pane, &target);
             self.changed(pane);
+        } else if matches!(scheme.as_str(), "http" | "https") {
+            self.link(pane, &target, action);
         } else {
-            unsafe { drop(web.loadRequest(&request)) };
+            self.log(format!("browser pane {pane} refused a new window on a {scheme}: address"));
         }
     }
 
@@ -1246,5 +1276,22 @@ mod tests {
     #[test]
     fn literals_quote_as_javascript() {
         assert_eq!(literal("a\"b\n"), "\"a\\\"b\\n\"");
+    }
+}
+
+/// A page opens a window only from a click or a key the person pressed, never on its own, so a
+/// script cannot keep sending the system browser pages (`links.open = os`).
+fn no_popups_unasked(configuration: &WKWebViewConfiguration) {
+    unsafe { configuration.preferences().setJavaScriptCanOpenWindowsAutomatically(false) };
+}
+
+/// The keys held when `action` was asked for.
+fn held_of(action: &WKNavigationAction) -> Held {
+    let flags = unsafe { action.modifierFlags() };
+    Held {
+        command: flags.contains(NSEventModifierFlags::Command),
+        shift: flags.contains(NSEventModifierFlags::Shift),
+        option: flags.contains(NSEventModifierFlags::Option),
+        control: flags.contains(NSEventModifierFlags::Control),
     }
 }

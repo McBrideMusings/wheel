@@ -765,7 +765,7 @@ impl Client {
                                     }
                                     // Machine-wide: the keys follow Ghostty's one setting.
                                     "keybind" if space.is_none() => self.set_keybind(&s.value),
-                                    key if key.starts_with("chat.links.") => self.link_setting(space.as_deref(), key, &s.value),
+                                    key if key.starts_with("chat.links.") || key.starts_with("links.") => self.link_setting(space.as_deref(), key, &s.value),
                                     "chat.font.size" => {
                                         if let Some(size) = crate::transcript::chat_font_size(&s.value) {
                                             self.chat_fonts.insert(space.clone(), size);
@@ -1592,7 +1592,7 @@ impl Client {
     /// A frame the pane host sent on its own: a browser pane's state is kept for its chrome, its
     /// reports go to wheeld as this connection's requests, and an answer to a relayed daemon
     /// request goes back as the reply wheeld waits for.
-    pub fn on_native(&mut self, frame: &str) {
+    pub fn on_native(&mut self, frame: &str, cx: &mut Context<Self>) {
         let frame: Frame = match serde_json::from_str(frame) {
             Ok(frame) => frame,
             Err(error) => {
@@ -1630,6 +1630,7 @@ impl Client {
                 }
             }
             Frame::Event(BrowserEvent::StreamEnded { pane, socket, why, shown }) => self.stream_ended(&pane, &socket, &why, shown),
+            Frame::Event(BrowserEvent::Link { pane, url, keys }) => self.open_page_link(&pane, &url, keys, cx),
             Frame::Answer(Answer::Rendered { id, png }) => {
                 if !self.pane_images.answered(id, Ok(png.clone())) {
                     self.send(&ClientMsg::Rendered { id, png });
@@ -1873,7 +1874,7 @@ impl Client {
                 let agent = sel.agent.clone();
                 if let Some(address) = self.link_at(&agent, point) {
                     self.selection = None;
-                    self.links.pending = Some((agent, address, self.links.up_command));
+                    self.links.pending = Some((agent, address, self.links.up_keys));
                 }
             }
         }
@@ -2378,10 +2379,14 @@ impl Client {
     /// The pointer moved anywhere in the window: what the root hears, and the capture layer while
     /// a drag holds the pointer.
     fn window_mouse_move(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
-        // The pointer becomes a hand over a transcript link.
-        let over = e.pressed_button.is_none() && self.over_link(e.position);
-        if over != self.links.hover {
-            self.links.hover = over;
+        // The pointer becomes a hand over a transcript link, which lights and shows its card.
+        // A move that does not move the pointer (one a redraw sends) leaves the hover as it is.
+        let moved = self.links.pointer.replace(e.position) != Some(e.position);
+        let hover = if !moved { self.links.hover.clone() } else if e.pressed_button.is_none() { self.hover_at(e.position) } else { None };
+        if hover != self.links.hover {
+            self.links.hover = hover;
+            // The lit link is inside a cached pane body.
+            self.invalidate_bodies(cx);
             cx.notify();
         }
         let (x, y) = (f32::from(e.position.x), f32::from(e.position.y));
@@ -2447,7 +2452,7 @@ impl Client {
         if self.pending_down.is_some() || self.selection.as_ref().is_some_and(|s| s.dragging) {
             self.pending_move = Some(e.position);
             self.pending_up = true;
-            self.links.up_command = e.modifiers.platform;
+            self.links.up_keys = links::held(&e.modifiers);
         }
         cx.notify();
     }
@@ -2883,20 +2888,22 @@ impl Render for Client {
         self.sync_embed_slots(&hosts);
         self.frames += 1;
         self.settle_selection();
-        if let Some((agent, address, command)) = self.links.pending.take() {
-            self.open_link(&agent, &address, command, cx);
+        if let Some((agent, address, keys)) = self.links.pending.take() {
+            self.open_link(&agent, &address, keys, cx);
         }
         self.ask_probes();
         self.ask_images();
         self.sync_columns();
         self.fill_selection_texts(cx);
+        // Taken before this frame clears what the last one drew: the card goes where its link was.
+        let link_card = self.link_card(cx);
         self.drawn.clear(scoped::SHELL);
         self.check_client_update();
         self.tick_pairing(cx);
         self.tick_procs(cx);
         self.tick_preview(cx);
         self.sync_fields(window, cx);
-        let mut root = div().relative().track_focus(&self.handle).when(self.links.hover, |d| d.cursor_pointer())
+        let mut root = div().relative().track_focus(&self.handle).when(self.links.hover.is_some(), |d| d.cursor_pointer())
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 // A key with the composer's or a field's input focused went through `composer_key`
                 // before the input's own bindings.
@@ -3075,6 +3082,9 @@ impl Render for Client {
             root = root.child(self.pairing_overlay(w, h, cx));
         }
         root = root.child(self.toast_stack(w, h, cx));
+        if let Some(card) = link_card {
+            root = root.child(card);
+        }
         crate::crash_guard::clear();
         self.sync_focus(window, cx);
         let seen = std::mem::take(&mut self.spinners_seen);
@@ -3347,7 +3357,8 @@ impl Client {
         let selection = self.selection.as_ref().filter(|s| live && s.agent == agent);
         let kept = (live && !self.texts_kept(agent, ix)).then(Vec::new);
         let dir = self.agent_place(agent).map(|p| p.2).unwrap_or_default();
-        let mut texts = Texts { agent: key.clone(), row: ix, next: 0, selection, drawn: &self.drawn, kept, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, dir };
+        let hover = self.links.hover.as_ref().filter(|h| h.agent == key && h.row == ix).map(|h| (h.block, h.range.clone()));
+        let mut texts = Texts { agent: key.clone(), row: ix, next: 0, selection, hover, drawn: &self.drawn, kept, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, dir };
         let el = match &row.kind {
             Kind::User { text, queued } => div().flex().flex_col()
                 .child(div().flex().gap_2().text_color(rgb(0xe0b070))
@@ -3700,6 +3711,10 @@ fn footer_items(order: &[String], t: &Transcript, leaf: Option<&Leaf>, agents: &
 
 /// The background of selected text.
 const SELECTION: u32 = 0x3d5a4c;
+/// A transcript link, the one under the pointer, and a file link's chip ground.
+const LINK: u32 = 0x7fb89a;
+const LINK_HOVER: u32 = 0xb4e8cb;
+const FILE_CHIP: u32 = 0x1c2b24;
 /// The code block's ground and its header's.
 const CODE_BG: u32 = 0x0b100e;
 const CODE_HEADER: u32 = 0x1a2621;
@@ -3711,6 +3726,8 @@ struct Texts<'a> {
     row: usize,
     next: usize,
     selection: Option<&'a Selection>,
+    /// The hovered link in this row: (block, byte range).
+    hover: Option<(usize, Range<usize>)>,
     drawn: &'a Rc<crate::view::scoped::Scoped<Drawn>>,
     /// The row's texts in block order, when the row's are not kept yet.
     kept: Option<Vec<String>>,
@@ -3732,7 +3749,16 @@ impl Texts<'_> {
         let block = self.next;
         self.next += 1;
         let selected = self.selection.and_then(|s| s.slice(self.row, block, text.len()));
-        let styled = StyledText::new(text.to_owned()).with_highlights(highlight_runs(text, runs, selected, base));
+        let mut highlights = highlight_runs(text, runs, selected, base);
+        if let Some((_, lit)) = self.hover.as_ref().filter(|(b, _)| *b == block) {
+            for (r, style) in &mut highlights {
+                if r.start >= lit.start && r.end <= lit.end {
+                    style.color = Some(rgb(LINK_HOVER).into());
+                    style.underline = Some(UnderlineStyle { thickness: px(2.), color: None, wavy: false });
+                }
+            }
+        }
+        let styled = StyledText::new(text.to_owned()).with_highlights(highlights);
         if let Some(kept) = &mut self.kept {
             kept.push(text.to_owned());
         }
@@ -3773,9 +3799,13 @@ fn style_of(mark: &Mark, base: u32) -> HighlightStyle {
     if mark.code {
         style.background_color = Some(rgb(0x22302a).into());
     }
-    if mark.link.is_some() {
-        style.color = Some(rgb(0x7fb89a).into());
+    if let Some(link) = &mark.link {
+        style.color = Some(rgb(LINK).into());
         style.underline = Some(UnderlineStyle { thickness: px(1.), color: None, wavy: false });
+        // A file link is a chip, its buttons on its card (`link_card`).
+        if link.starts_with("wheel://file/") {
+            style.background_color = Some(rgb(FILE_CHIP).into());
+        }
     }
     if mark.strike {
         style.strikethrough = Some(StrikethroughStyle { thickness: px(1.), color: None });

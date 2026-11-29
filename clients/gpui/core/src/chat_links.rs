@@ -6,7 +6,7 @@ use crate::markdown::{self, Block, Mark, Run, Text};
 use regex::Regex;
 use std::{ops::Range, sync::OnceLock};
 
-/// How a reply's links behave, from the `chat.links.*` settings.
+/// How a reply's links behave, from the `chat.links.*` and `links.*` settings.
 #[derive(Clone, Debug)]
 pub struct Settings {
     /// `chat.links.files = pane`: a path is a link.
@@ -15,26 +15,75 @@ pub struct Settings {
     pub full_label: bool,
     /// `chat.links.panes`: a pane id is a link.
     pub panes: bool,
-    /// `chat.links.web = system`: a plain click on a web link opens the system browser.
-    pub web_system: bool,
+    /// `links.open = os`: a plain click on a link that leaves its view opens the system's app.
+    pub open_os: bool,
+    /// `links.modifier`: the key that, held, opens a link in the other place.
+    pub modifier: Modifier,
     pub patterns: Vec<Pattern>,
+}
+
+/// The keys held at a click.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Held {
+    #[serde(default)]
+    pub command: bool,
+    #[serde(default)]
+    pub shift: bool,
+    #[serde(default)]
+    pub option: bool,
+    #[serde(default)]
+    pub control: bool,
+}
+
+/// The `links.modifier` choices.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Modifier {
+    #[default]
+    Command,
+    Shift,
+    Option,
+    Control,
+}
+impl Modifier {
+    fn parse(value: &str) -> Modifier {
+        match value {
+            "shift" => Modifier::Shift,
+            "option" => Modifier::Option,
+            "control" => Modifier::Control,
+            _ => Modifier::Command,
+        }
+    }
+    fn held(self, keys: Held) -> bool {
+        match self {
+            Modifier::Command => keys.command,
+            Modifier::Shift => keys.shift,
+            Modifier::Option => keys.option,
+            Modifier::Control => keys.control,
+        }
+    }
 }
 impl Default for Settings {
     fn default() -> Self {
-        Settings { files: true, full_label: false, panes: true, web_system: false, patterns: vec![] }
+        Settings { files: true, full_label: false, panes: true, open_os: false, modifier: Modifier::Command, patterns: vec![] }
     }
 }
 impl Settings {
-    /// Take one resolved setting; a key that is not `chat.links.*` is left alone.
+    /// Take one resolved setting; a key that is not `chat.links.*` or `links.*` is left alone.
     pub fn apply(&mut self, key: &str, value: &str) {
         match key {
             "chat.links.files" => self.files = value != "off",
             "chat.links.file_label" => self.full_label = value == "full",
             "chat.links.panes" => self.panes = value == "true",
-            "chat.links.web" => self.web_system = value == "system",
+            "links.open" => self.open_os = value == "os",
+            "links.modifier" => self.modifier = Modifier::parse(value),
             "chat.links.patterns" => self.patterns = Pattern::parse(value),
             _ => {}
         }
+    }
+    /// Whether a click with `keys` held opens its link with the system's app: `links.open`, the
+    /// other way when `links.modifier` is held.
+    pub fn opens_in_os(&self, keys: Held) -> bool {
+        self.open_os != self.modifier.held(keys)
     }
 }
 
@@ -566,6 +615,21 @@ pub fn links_of(runs: &[Run]) -> Vec<(Range<usize>, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_modifier_reverses_where_a_link_opens_both_ways() {
+        let mut s = Settings::default();
+        let none = Held::default();
+        let command = Held { command: true, ..Held::default() };
+        let shift = Held { shift: true, ..Held::default() };
+        assert!(!s.opens_in_os(none) && s.opens_in_os(command) && !s.opens_in_os(shift));
+        s.apply("links.open", "os");
+        assert!(s.opens_in_os(none) && !s.opens_in_os(command) && s.opens_in_os(shift));
+        s.apply("links.modifier", "shift");
+        assert!(s.opens_in_os(command) && !s.opens_in_os(shift));
+        s.apply("links.open", "wheel");
+        assert!(!s.opens_in_os(none) && s.opens_in_os(shift));
+    }
 
     fn targets(text: &str) -> Vec<(String, Target)> {
         scan(text, &Settings::default()).into_iter().map(|f| (text[f.range].to_owned(), f.target)).collect()
