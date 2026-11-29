@@ -96,6 +96,8 @@ public final class DaemonClient {
     private var logRefused = false
     /// How long a `log` request may go unanswered before it is sent again.
     private let logTimeout: Duration
+    /// Waits out one `log` request's timeout.
+    private let logWait: @MainActor (Duration) async -> Void
     /// Requests that timed out and were sent again, with the log position each carried: wheeld may
     /// still answer one, and that answer is as good as the answer to the resend.
     private var logExpired: [UInt64: AppLog.Position] = [:]
@@ -107,11 +109,13 @@ public final class DaemonClient {
 
     /// `makeSocket` opens the socket for a URL (not yet resumed); `retryDelay` is how long a failed
     /// connection waits before the next attempt; `logTimeout` is how long a `log` request waits for
-    /// its answer; `logBatchDelay` is how long written lines gather into one batch.
-    public init(endpoint: DaemonEndpoint, retryDelay: Duration = .seconds(2), logTimeout: Duration = .seconds(30), logBatchDelay: Duration = .seconds(1), makeSocket: @escaping (URL) -> any DaemonSocket) {
+    /// its answer, and `logWait` sleeps through it; `logBatchDelay` is how long written lines gather
+    /// into one batch.
+    public init(endpoint: DaemonEndpoint, retryDelay: Duration = .seconds(2), logTimeout: Duration = .seconds(30), logWait: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }, logBatchDelay: Duration = .seconds(1), makeSocket: @escaping (URL) -> any DaemonSocket) {
         self.endpoint = endpoint
         self.retryDelay = retryDelay
         self.logTimeout = logTimeout
+        self.logWait = logWait
         self.logBatchDelay = logBatchDelay
         self.makeSocket = makeSocket
     }
@@ -290,8 +294,8 @@ public final class DaemonClient {
     /// is slow is not sent the batch every `logTimeout`.
     private func expireLogRequest(_ id: UInt64, end: AppLog.Position, gen: Int) {
         let timeout = logTimeout * (1 << min(logTimeouts, 4))
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: timeout)
+        Task { @MainActor [weak self, logWait] in
+            await logWait(timeout)
             guard let self, gen == generation, logInFlight?.req == id else { return }
             logInFlight = nil
             logExpired[id] = end
