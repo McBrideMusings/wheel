@@ -5213,13 +5213,14 @@ async fn little_windows(run: Run, id1: String, cx: &mut AsyncApp) -> Result<(Run
     let little_ls = window_ls(&out)?;
     ensure!(little_ls["little"][0]["id"] == json!(little_id) && little_ls["little"][0]["space"]["id"] == json!(little_space) && little_ls["little"][0]["owner"] == json!(id1), "wheel window ls lists the little windows as {}", little_ls["little"]);
     ensure!(little_ls["windows"].as_array().is_some_and(|w| w.iter().all(|w| w["id"] != json!(little_id))), "a little window is listed as a main window: {little_ls}");
-    // The Dock icon while a little window is the only one on screen (wheel-h9an): AppKit reports a
-    // visible window, and a main window opens all the same. The check's windows are never shown,
-    // so no main window is visible here either.
+    // The Dock icon while a little window is the only one on screen (wheel-h9an): GPUI's delegate
+    // hands every click to the reopen callback, and a little window counts as no main window. A
+    // headless app sets no delegate for AppKit to click, so the check runs the callback itself;
+    // its windows are never shown, so no main window is visible.
     app_menu_bar(cx)?;
+    ensure!(cx.update(|_| wheel_gpui::appkit::reopen::installed()), "GPUI's delegate still answers the Dock icon with its own method");
     let before: Vec<String> = cx.update(|_| wheel_gpui::window_handles().into_iter().map(|(id, _)| id).collect());
-    // Outside `cx.update`: GPUI's reopen callback borrows the app itself.
-    wheel_gpui::appkit::reopen::click_dock(true);
+    cx.update(wheel_gpui::view::reopen);
     let mut docked = None;
     for _ in 0..50 {
         pump(&mut connection, 100, &mut layouts, window, cx).await?;

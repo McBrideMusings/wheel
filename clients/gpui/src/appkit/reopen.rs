@@ -25,17 +25,15 @@ pub fn install() {
     });
 }
 
-/// Send the app's delegate what a Dock click sends, with AppKit's `hasVisibleWindows` as given:
-/// the hidden check's Dock icon, which no pointer may click.
-pub fn click_dock(visible: bool) {
-    let app = objc2_app_kit::NSApplication::sharedApplication(super::main_thread());
-    // SAFETY: `-[NSApplication delegate]` returns the delegate or nil.
-    let delegate: *mut AnyObject = unsafe { objc2::msg_send![&*app, delegate] };
-    if delegate.is_null() {
-        return;
-    }
-    // SAFETY: the delegate is the app's live delegate, which answers the NSApplicationDelegate selector.
-    let _: () = unsafe { objc2::msg_send![delegate, applicationShouldHandleReopen: &*app, hasVisibleWindows: Bool::new(visible)] };
+/// Whether GPUI's delegate answers a Dock click with this file's method: what the hidden check
+/// reads, since a headless GPUI app sets no delegate for AppKit to send the click to.
+pub fn installed() -> bool {
+    let ours: ShouldHandleReopen = should_handle_reopen;
+    // SAFETY: only compared, never called.
+    let ours = unsafe { std::mem::transmute::<ShouldHandleReopen, Imp>(ours) };
+    AnyClass::get(c"GPUIApplicationDelegate")
+        .and_then(|c| c.instance_method(sel!(applicationShouldHandleReopen:hasVisibleWindows:)))
+        .is_some_and(|m| std::ptr::fn_addr_eq(m.implementation(), ours))
 }
 
 unsafe extern "C-unwind" fn should_handle_reopen(this: *mut AnyObject, sel: Sel, app: *mut AnyObject, _visible: Bool) {
