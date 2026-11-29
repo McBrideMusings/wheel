@@ -221,14 +221,18 @@ private struct PaneTableCell: View {
         let cell = index.map { cells[$0] } ?? [:]
         return HStack(spacing: 0) {
             if column["tree"]?.boolValue == true {
-                // The Table's `indent` is the points each level of `depth` moves the row in.
-                Color.clear.frame(width: CGFloat(r["depth"]?.numberValue ?? 0) * CGFloat(table.props["indent"]?.numberValue ?? 0), height: 1)
-                if r["kids"]?.boolValue == true {
-                    Button(r["collapsed"]?.boolValue == true ? "▸" : "▾") {
-                        tree.raise(table, foldAction, ["path": .string(r["path"]?.stringValue ?? "")])
-                    }
-                    .buttonStyle(.borderless)
-                } else { Button("▾") {}.buttonStyle(.borderless).hidden() }
+                // The Table's `indent` is the points each level of `depth` moves the row in, and the width of the fold's slot.
+                let indent = table.props["indent"]?.numberValue.map { CGFloat($0) }
+                Color.clear.frame(width: CGFloat(r["depth"]?.numberValue ?? 0) * (indent ?? 0), height: 1)
+                Group {
+                    if r["kids"]?.boolValue == true {
+                        Button(r["collapsed"]?.boolValue == true ? "▸" : "▾") {
+                            tree.raise(table, foldAction, ["path": .string(r["path"]?.stringValue ?? "")])
+                        }
+                        .buttonStyle(.borderless)
+                    } else { Button("▾") {}.buttonStyle(.borderless).hidden() }
+                }
+                .frame(width: indent, alignment: .leading)
             }
             if let view = index.flatMap({ row.embedded["cells.\($0).view"] }) {
                 PaneNodeView(node: view, tree: tree)

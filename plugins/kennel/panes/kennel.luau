@@ -118,9 +118,11 @@ end
 
 -- ───────────────────────────── pieces ─────────────────────────────
 
+-- A table cell; a `mono` cell is 11 pt unless it names a size.
 local function cell(key, text, extra)
     local c = { key = key, text = text or "" }
     if extra then for k, v in extra do c[k] = v end end
+    if c.mono then c.size = c.size or 11 end
     return c
 end
 

@@ -409,12 +409,14 @@ impl Draw<'_> {
         let found = cell_of(row, key);
         let mut out = div().flex().flex_row().items_center().min_w_0();
         if c.get("tree").and_then(Json::as_bool) == Some(true) {
-            // The Table's `indent` is the points each level of `depth` moves the row in.
-            out = out.child(div().w(px((row.number("depth").unwrap_or(0.) * table.number("indent").unwrap_or(0.)) as f32)).flex_none());
+            // The Table's `indent` is the points each level of `depth` moves the row in, and the width of the fold's slot.
+            let indent = table.number("indent");
+            out = out.child(div().w(px((row.number("depth").unwrap_or(0.) * indent.unwrap_or(0.)) as f32)).flex_none());
+            let slot = |d: gpui::Div| match indent { Some(i) => d.w(px(i as f32)), None => d };
             if row.bool("kids") == Some(true) {
                 let (pane, id, path) = (self.pane.to_owned(), table.id.clone(), row.string("path").unwrap_or("").to_owned());
                 let fold = table.action("foldAction");
-                out = out.child(div().id(el_id(self.pane, &row.id, "fold")).flex_none().cursor_pointer().child(if row.bool("collapsed") == Some(true) { "▸" } else { "▾" })
+                out = out.child(slot(div()).id(el_id(self.pane, &row.id, "fold")).flex_none().cursor_pointer().child(if row.bool("collapsed") == Some(true) { "▸" } else { "▾" })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !fold.is_empty() {
                             this.plugin_raise(&pane, &id, fold, &json!({"path": path}), cx);
@@ -423,7 +425,7 @@ impl Draw<'_> {
                         cx.notify();
                     })));
             } else {
-                out = out.child(div().flex_none().invisible().child("▾"));
+                out = out.child(slot(div()).flex_none().child(div().invisible().child("▾")));
             }
         }
         if let Some(view) = found.and_then(|(i, _)| self.embedded(row, &format!("cells.{i}.view"))) {

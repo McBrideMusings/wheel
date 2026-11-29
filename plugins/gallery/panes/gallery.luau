@@ -582,7 +582,7 @@ local function table_class()
                     } } },
                     sort = { key = "id", asc = true }, empty = "None", modifiers = { { frame = { height = 160 } } },
                 }) },
-            { "a tree column (tree: true) draws each row's fold control (▾, ▸ when collapsed; a click raises foldAction with its {path}) and moves it in depth × indent points (indent 18 here); a cell's size, weight and mono set its font, and what it leaves out comes from the Table's font (13 pt here): mono size 11, size 12 weight semibold, plain",
+            { "a tree column (tree: true) draws each row's fold control (▾, ▸ when collapsed; a click raises foldAction with its {path}) in a slot indent points wide, and moves the row in depth × indent points (indent 18 here); a cell's size, weight and mono set its font, and what it leaves out comes from the Table's font (13 pt here): mono size 11, size 12 weight semibold, plain",
                 put("Table", nil, {
                     rowAction = act(), foldAction = act(), indent = 18,
                     columns = {

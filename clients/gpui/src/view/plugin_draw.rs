@@ -318,6 +318,8 @@ impl Draw<'_> {
                     None => div().into_any_element(),
                 };
                 let boxed = div().px(px(10.)).py(px(8.)).rounded(px(8.)).bg(rgba(0x8e8e9329)).border_1().border_color(rgba(0x8e8e9373)).child(field);
+                // A longText is a TextEditor, which takes the height it is offered, as a `frame` minHeight.
+                let boxed = if n.string("variant") == Some("longText") && !outer.in_row { boxed.flex_1() } else { boxed };
                 greedy(boxed, outer).into_any_element()
             }
             "List" => self.list(n, inner, outer, cx),
