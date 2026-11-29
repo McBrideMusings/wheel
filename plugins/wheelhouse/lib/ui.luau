@@ -87,7 +87,8 @@ function M.label(body, e)
 end
 
 -- A Row (axis "h") or Column of `children`. `e`: spacing, padding, margin, widths (a number, "flex" or false per child),
--- border, fill, radius, edge (top or bottom rule), dividers, align, wrap (a row that scrolls sideways), mono.
+-- border, fill, radius, edge (top or bottom rule), dividers, align, wrap (a row that scrolls sideways), mono. An outlined or
+-- filled column (border or fill) takes the width offered; any other column is as wide as its content.
 function M.box(axis, children, e)
     e = e or {}
     local horizontal = axis == "h"
@@ -119,6 +120,11 @@ function M.box(axis, children, e)
     local outlined = e.border ~= nil or e.fill ~= nil
     local radius = e.radius or (if outlined then 8 else 0)
     local m = {}
+    -- An outlined or filled column draws its box across the width, so the frame goes inside the padding and the stroke.
+    if not horizontal and outlined then
+        local edge = if e.align == "end" then "trailing" elseif e.align == "center" then "center" else "leading"
+        table.insert(m, { frame = { maxWidth = "infinity", alignment = edge } })
+    end
     if e.mono then table.insert(m, { font = { size = 13, design = "monospaced" } }) end
     if e.padding then
         table.insert(m, { padding = e.padding })
