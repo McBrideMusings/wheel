@@ -42,10 +42,10 @@ pub struct Place {
     pub offset: f32,
 }
 
-/// Centred on the bottom edge, off the pane headers' buttons; on two columns it sits over the gap between them.
+/// Half way down the right edge, where the chip has always started.
 impl Default for Place {
     fn default() -> Self {
-        Self { edge: Dir::Down, anchor: Anchor::Middle, offset: 0. }
+        Self { edge: Dir::Right, anchor: Anchor::Middle, offset: 0. }
     }
 }
 
@@ -232,9 +232,9 @@ mod tests {
     }
 
     #[test]
-    fn the_chip_sits_centred_on_the_bottom_edge_by_default() {
+    fn the_chip_sits_half_way_down_the_right_edge_by_default() {
         let (x, y) = Place::default().origin(GRID, WINDOW);
-        assert_eq!((x + SIZE / 2., y), (508., 40. + 600. - SIZE - MARGIN));
+        assert_eq!((x, y + SIZE / 2.), (8. + 1000. - SIZE - MARGIN, 338.));
         assert_eq!(place(Dir::Left, Anchor::Start, 0.).origin(GRID, WINDOW), (16., 48.));
         assert_eq!(place(Dir::Right, Anchor::End, 0.).origin(GRID, WINDOW), (966., 598.));
     }

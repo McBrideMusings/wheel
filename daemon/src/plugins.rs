@@ -450,6 +450,8 @@ fn find_pane<'a>(package: &'a Package, pane_id: &str) -> Result<&'a PluginPaneIn
 pub struct Script {
     /// `<plugin>/<script>`, naming the script in error messages.
     pub chunk: String,
+    /// The manifest's `title` for the pane, which wheeld shows as the pane's title.
+    pub title: String,
     pub source: String,
     pub modules: BTreeMap<String, String>,
 }
@@ -510,6 +512,7 @@ fn read_script(package: &Package, pane: &PluginPaneInfo) -> Result<Script, Strin
     }
     Ok(Script {
         chunk,
+        title: pane.title.clone(),
         source,
         modules,
     })
@@ -610,6 +613,18 @@ struct PluginPane {
     cwd: String,
     plugin: String,
     plugin_pane: String,
+}
+
+impl PluginPane {
+    fn shows(&self) -> (String, String) {
+        (self.plugin.clone(), self.plugin_pane.clone())
+    }
+
+    /// Whether `kind` is still the plugin pane this one was read for, so a read that a kind change
+    /// overtook titles nothing.
+    fn is(&self, kind: &PaneKind) -> bool {
+        matches!(kind, PaneKind::Plugin { plugin, pane, .. } if *plugin == self.plugin && *pane == self.plugin_pane)
+    }
 }
 
 fn plugin_panes_of(spaces: &Spaces) -> Vec<PluginPane> {
@@ -816,17 +831,19 @@ impl AppState {
         let panes = plugin_panes_of(&self.spaces.lock().unwrap());
         {
             let mut seen = self.plugin_seen.lock().unwrap();
-            seen.retain(|pane, _| panes.iter().any(|p| &p.pane == pane));
+            // An entry read for what the pane showed before a kind change is dropped and read again.
+            seen.retain(|pane, (shows, _)| panes.iter().any(|p| &p.pane == pane && *shows == p.shows()));
         }
         for p in &panes {
             let known = self.plugin_seen.lock().unwrap().contains_key(&p.pane);
             if !known {
                 if let Ok(script) = self.plugin_script(&p.cwd, &p.plugin, &p.plugin_pane) {
+                    self.retitle(Some(script.title.clone()), |id, kind| id == p.pane && p.is(kind));
                     self.plugin_seen
                         .lock()
                         .unwrap()
                         .entry(p.pane.clone())
-                        .or_insert(script);
+                        .or_insert((p.shows(), script));
                 }
             }
         }
@@ -904,11 +921,12 @@ impl AppState {
             };
             {
                 let mut seen = self.plugin_seen.lock().unwrap();
-                if seen.get(&p.pane) == Some(&script) {
+                if seen.get(&p.pane).is_some_and(|(shows, had)| *shows == p.shows() && *had == script) {
                     continue;
                 }
-                seen.insert(p.pane.clone(), script.clone());
+                seen.insert(p.pane.clone(), (p.shows(), script.clone()));
             }
+            self.retitle(Some(script.title.clone()), |id, kind| id == p.pane && p.is(kind));
             tracing::info!(pane = %p.pane, chunk = %script.chunk, bytes = script.source.len(), modules = script.modules.len(), "plugin script changed; sent to clients");
             let _ = self.global.send(ServerMsg::PluginSource {
                 req: None,
@@ -963,8 +981,9 @@ fn watch_targets_start(
     Ok((watchers, rx))
 }
 
-/// The map type `AppState` keeps: pane id to the script clients last had.
-pub(crate) type Seen = HashMap<String, Script>;
+/// The map type `AppState` keeps: pane id to the plugin pane it showed (plugin, pane) and the
+/// script clients last had for it.
+pub(crate) type Seen = HashMap<String, ((String, String), Script)>;
 
 #[cfg(test)]
 mod tests {

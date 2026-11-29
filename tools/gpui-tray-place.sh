@@ -2,14 +2,13 @@
 # Check wheel-f6y5.9: the tray chip keeps one screen position. A throwaway wheeld and the hidden
 # GPUI app (never shown, never focused) on a space holding two terminals side by side and a third
 # backgrounded, so the chip shows.
-# Case 3: at its default place the chip is centred on the grid's bottom edge in the window, and
-# covers no pane header's buttons; on two columns it sits over the gap between them (the GPUI
-# terminal draws no scrollbar).
+# Case 3: at its default place the chip sits half way down the grid's right edge in the window,
+# and covers no pane header's buttons (the GPUI terminal draws no scrollbar).
 # Case 2: opening and closing the sidebar leaves the chip where it is, at the default and after a
 # drop near the bottom right; a chip near the left is held inside the grid while the sidebar is
 # open and comes back when it closes.
-# Case 1: a resize keeps the chip's distance from the window's right edge, and from the window's
-# middle at the default.
+# Case 1: a resize keeps the chip's distance from the window's right edge, and half way down it
+# at the default.
 #
 #   tools/gpui-tray-place.sh [path to wheel-gpui]
 #   default: clients/gpui/target/debug/wheel-gpui
@@ -89,17 +88,13 @@ shot place-default
 
 # Case 3.
 DEFAULT=$(read_state 'chip')
-CENTRED=$(read_state 'abs(chip[0] + chip[2] / 2 - g["viewport"][0] / 2) < 0.5 and abs(chip[1] + chip[3] + 8 - (g["viewport"][1] - 36)) < 0.5')
-[ "$CENTRED" = true ] && pass "3 the default chip $DEFAULT is centred on the grid's bottom edge" || fail "3 the default chip $DEFAULT is not centred on the bottom edge (window $(read_state 'g["viewport"]'))"
+CENTRED=$(read_state 'abs(chip[1] + chip[3] / 2 - g["viewport"][1] / 2) < 0.5 and abs(chip[0] + chip[2] + 16 - g["viewport"][0]) < 0.5')
+[ "$CENTRED" = true ] && pass "3 the default chip $DEFAULT sits half way down the grid's right edge" || fail "3 the default chip $DEFAULT is not half way down the right edge (window $(read_state 'g["viewport"]'))"
 read_state 's["tray"]["place"] + ":" + s["tray"]["anchor"] + ":" + str(s["tray"]["offset"])' > "$T/place.txt"
-grep -q '"down:middle:0' "$T/place.txt" && pass "3 the default place is $(cat "$T/place.txt")" || fail "3 the default place is $(cat "$T/place.txt")"
+grep -q '"right:middle:0' "$T/place.txt" && pass "3 the default place is $(cat "$T/place.txt")" || fail "3 the default place is $(cat "$T/place.txt")"
 OVER=$(read_state '[ (p, b) for p, v in s["panes"].items() for b, r in (v.get("header_buttons") or {}).items()
   if (lambda f: f and chip[0] < f[0] + f[2] and f[0] < chip[0] + chip[2] and chip[1] < f[1] + f[3] and f[1] < chip[1] + chip[3])(r.get("frame") if isinstance(r, dict) else r) ]')
 [ "$OVER" = "[]" ] && pass "3 the default chip covers no pane header button" || fail "3 the default chip covers header buttons $OVER"
-# The GPUI terminal draws no scrollbar; on two columns the chip's centre sits in the gap between them.
-GAP_AT=$(read_state 'sorted([v["frame"] for v in s["panes"].values()])')
-IN_GAP=$(read_state '(lambda f: f[0][0] + f[0][2] <= chip[0] + chip[2] / 2 <= f[1][0])(sorted([v["frame"] for v in s["panes"].values()]))')
-[ "$IN_GAP" = true ] && pass "3 the default chip is centred on the gap between the two terminals $GAP_AT" || fail "3 the default chip $DEFAULT is not over the gap between $GAP_AT"
 
 # Case 2 at the default.
 post "/sidebar?open=true" > /dev/null
@@ -110,12 +105,12 @@ post "/sidebar?open=false" > /dev/null
 CLOSED=$(wait_for 's["sidebar"]["shown"] is False' 'chip')
 [ "$CLOSED" = "$DEFAULT" ] && pass "2 closing it leaves the chip at $CLOSED" || fail "2 with the sidebar closed the chip moved from $DEFAULT to $CLOSED"
 
-# Case 1 at the default: a wider window keeps it centred.
-post "/window/size?w=1400&h=800" > /dev/null
-WIDE=$(wait_for 'g["viewport"][0] == 1400' 'chip[0] + chip[2] / 2 - g["viewport"][0] / 2')
-[ "$WIDE" = "0.0" ] && pass "1 a 1400 pt window keeps the default chip on the window's middle" || fail "1 at 1400 pt the chip is $WIDE pt from the middle"
+# Case 1 at the default: a bigger window keeps it half way down the right edge.
+post "/window/size?w=1400&h=900" > /dev/null
+WIDE=$(wait_for 'g["viewport"] == [1400, 900]' '[chip[1] + chip[3] / 2 - g["viewport"][1] / 2, g["viewport"][0] - chip[0] - chip[2]]')
+[ "$WIDE" = "[0.0, 16.0]" ] && pass "1 a 1400x900 window keeps the default chip half way down the right edge" || fail "1 at 1400x900 the chip is off by [from middle, from right] $WIDE"
 post "/window/size?w=1200&h=800" > /dev/null
-wait_for 'g["viewport"][0] == 1200' > /dev/null
+wait_for 'g["viewport"] == [1200, 800]' > /dev/null
 
 # A drop near the bottom right: anchored to the window's right edge.
 DROP=$(post "/tray/drop?x=1080&y=740")

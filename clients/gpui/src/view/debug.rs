@@ -430,6 +430,21 @@ impl Client {
                 cx.notify();
                 return ok(self.tray_json());
             }
+            // The tray chip's click (`/tray/toggle`), and a press on a row (`/tray/row?pane=&site=grid|popped`).
+            "/tray/toggle" => {
+                self.toggle_tray();
+                return ok(self.tray_json());
+            }
+            "/tray/row" => {
+                let site = match q("site").as_deref() {
+                    Some("grid") => wheel_proto::PaneSite::Grid,
+                    Some("popped") => wheel_proto::PaneSite::Popped,
+                    _ => return refuse(BAD, "site is grid or popped"),
+                };
+                let Some(pane) = q("pane").filter(|p| self.site_of(p).is_some()) else { return refuse(MISSING, "pane= names no pane of this window") };
+                self.tray_choose(&pane, site);
+                return ok(self.tray_json());
+            }
             // The sidebar toggle and its rows: `open` is true, false or toggle; `space` clicks that space's row.
             "/sidebar" => {
                 let open = match q("open").as_deref() {

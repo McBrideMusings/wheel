@@ -754,7 +754,7 @@ impl AppState {
             let (me, term) = (self.me.clone(), id.clone());
             move |title| {
                 if let Some(state) = me.upgrade() {
-                    state.retitle(title, |kind| matches!(kind, wheel_proto::PaneKind::Terminal { term: t, .. } if *t == term));
+                    state.retitle(title, |_, kind| matches!(kind, wheel_proto::PaneKind::Terminal { term: t, .. } if *t == term));
                 }
             }
         });
