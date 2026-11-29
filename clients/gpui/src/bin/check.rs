@@ -1527,6 +1527,7 @@ async fn chat_links(run: Run, agent_pane: String, agent_name: String, cli_path: 
     ensure!(dragged_last.is_none() && dragged_selection.as_deref().is_some_and(|t| t.contains("links-fixture.rs")),
         "a drag across links opened {dragged_last:?} and selected {dragged_selection:?} (dragged {from:?} to {to:?}; {})", window.update(cx, |c, _, _| c.selection_debug(&agent_name))?);
     window.update(cx, |c, _, _| c.selection = None)?;
+    let link_menu_report = link_menu(&mut run, &agent_pane, &agent_name, row, [labels[0].to_owned(), labels[1].to_owned()], &fixture, cx).await?;
     // The Command-click goes to the system; the hidden app records it and opens nothing.
     let system_click = click(window, &native, &agent_name, row, labels[0], true, &mut run.connection, &mut run.layouts, cx).await?;
     ensure!(system_click["opened"] == "system" && system_click["url"] == "https://example.com/wheel-links" && system_click["skipped"] == true, "Command-click on the page: {system_click}");
@@ -1564,7 +1565,7 @@ async fn chat_links(run: Run, agent_pane: String, agent_name: String, cli_path: 
     let focus_click = click(window, &native, &agent_name, row, labels[2], false, &mut run.connection, &mut run.layouts, cx).await?;
     let focused = window.update(cx, |c, _, _| c.focus.current.clone())?;
     ensure!(focus_click["opened"] == "focus" && focused.as_deref() == Some(term_pane.as_str()), "pane link: {focus_click}, focus {focused:?}");
-    let report = json!({"row": row, "links": links, "pane_click": focus_click, "focused": focused, "command_click": system_click, "file_command_click": file_system_click, "drag_selected": dragged_selection, "opened": opened});
+    let report = json!({"row": row, "links": links, "link_menu": link_menu_report, "pane_click": focus_click, "focused": focused, "command_click": system_click, "file_command_click": file_system_click, "drag_selected": dragged_selection, "opened": opened});
     // The pane link took the keyboard to the terminal, which leaves the zoom kept but not shown
     // until the agent pane has the keyboard again; a press on the composer gives it back, as the
     // steps after this one type into the agent pane.
@@ -1624,6 +1625,157 @@ async fn chat_links(run: Run, agent_pane: String, agent_name: String, cli_path: 
     let mut report = report;
     report["cost"] = cost;
     Ok((run, report))
+}
+
+/// The link menu (wheel-h3z5.25): a control-click on a reply's file link opens Attach as context,
+/// Copy ▸, Open in ▸ and Show in Finder; each Copy row puts its path on the clipboard, Open in lists
+/// the code editors macOS offers then Default app, and Attach quotes the path at the top of the
+/// draft. A page link offers Attach as context, Copy link and Open in ▸ Default browser, and a right
+/// press on the diff turn's edit row opens the file menu for `src/a.rs`, whose relative path is
+/// inside the space's folder. The hidden app opens nothing: Open in and Show in Finder record
+/// `skipped`.
+async fn link_menu(run: &mut Run, agent_pane: &str, agent_name: &str, row: usize, labels: [String; 2], fixture: &str, cx: &mut AsyncApp) -> Result<Value> {
+    let (window, native, output) = (run.window, run.native.clone(), run.output.clone());
+    let menu_now = |cx: &mut AsyncApp| -> Result<Value> { Ok(window.update(cx, |c, _, _| c.state_json()["link_menu"].clone())?) };
+    let clipboard = |cx: &mut AsyncApp| cx.update(|app| app.read_from_clipboard().and_then(|i| i.text())).unwrap_or_default();
+    let press = |native: &Native, b: (f32, f32, f32, f32)| {
+        let p = [f64::from(b.0 + b.2 / 2.), f64::from(b.1 + b.3 / 2.)];
+        native.call(json!({"op":"post_mouse","kind":"down","point":p}));
+        native.call(json!({"op":"post_mouse","kind":"up","point":p}));
+    };
+    // A control-click on the middle of link `label`; the menu it opened.
+    async fn open_on(window: ClientWindow, native: &Native, agent: &str, row: usize, label: &str, cx: &mut AsyncApp) -> Result<Value> {
+        window.update(cx, |c, _, _| c.reveal(agent, row))?;
+        draw(window, None, cx)?;
+        let drawn = window.update(cx, |c, _, _| c.drawn_texts(agent))?;
+        let d = drawn.iter().find(|d| d.row == row && d.links.iter().any(|(r, _)| &d.text[r.clone()] == label)).ok_or_else(|| anyhow::anyhow!("no link {label}"))?;
+        let (r, _) = d.links.iter().find(|(r, _)| &d.text[r.clone()] == label).unwrap();
+        let at = window.update(cx, |c, _, _| c.text_point(agent, d.row, d.block, r.start + label.len() / 2))?.ok_or_else(|| anyhow::anyhow!("no point for {label}"))?;
+        let p = [f64::from(at.0) + 2., f64::from(at.1)];
+        native.call(json!({"op":"post_mouse","kind":"down","point":p,"control":true}));
+        native.call(json!({"op":"post_mouse","kind":"up","point":p,"control":true}));
+        tick(cx, 150).await;
+        draw(window, None, cx)?;
+        let menu = window.update(cx, |c, _, _| c.state_json()["link_menu"].clone())?;
+        ensure!(!menu["open"].is_null(), "a control-click on {label} at {p:?} opened no link menu; message menu {}", window.update(cx, |c, _, _| c.state_json()["message_menu"].clone())?);
+        Ok(menu)
+    }
+    // Press item `id` of the open menu (or its open submenu); the menu after.
+    async fn pick(window: ClientWindow, native: &Native, press: &dyn Fn(&Native, (f32, f32, f32, f32)), agent: &str, id: &str, cx: &mut AsyncApp) -> Result<Value> {
+        let b = window.update(cx, |c, _, _| c.control_bounds(agent, &format!("link-menu:{id}")))?.ok_or_else(|| anyhow::anyhow!("the link menu drew no {id}"))?;
+        press(native, b);
+        tick(cx, 150).await;
+        draw(window, None, cx)?;
+        Ok(window.update(cx, |c, _, _| c.state_json()["link_menu"].clone())?)
+    }
+    let (web, file) = (labels[0].as_str(), labels[1].as_str());
+    let mut report = json!({});
+    // The file link's menu, and each Copy row.
+    let menu = open_on(window, &native, agent_name, row, file, cx).await?;
+    let want = ["Attach as context", "Copy ▸", "-", "Open in ▸", "Show in Finder"];
+    ensure!(menu["open"]["kind"] == "file" && menu["open"]["link"] == fixture && menu["open"]["items"] == json!(want), "the file link's menu: {menu}");
+    draw(window, Some(output.join("client-link-menu.png")), cx)?;
+    report["file_items"] = menu["open"]["items"].clone();
+    let folder = menu["open"]["folder"].as_str().unwrap_or_default().to_owned();
+    let relative = wheel_gpui::link_menu::relative_to(fixture, &folder);
+    for (id, text) in [("copy-absolute", fixture.to_owned()), ("copy-relative", relative.clone()), ("copy-filename", "links-fixture.rs".to_owned())] {
+        open_on(window, &native, agent_name, row, file, cx).await?;
+        let sub = pick(window, &native, &press, agent_name, "copy", cx).await?;
+        ensure!(sub["open"]["sub"] == "copy" && sub["open"]["submenus"]["copy"] == json!(["Absolute path", "Relative path", "Filename"]), "Copy opened {sub}");
+        if id == "copy-absolute" {
+            draw(window, Some(output.join("client-link-menu-copy.png")), cx)?;
+        }
+        let after = pick(window, &native, &press, agent_name, id, cx).await?;
+        let copied = clipboard(cx);
+        ensure!(after["open"].is_null() && copied == text && after["last"]["action"] == id, "Copy ▸ {id}: clipboard {copied:?}, want {text:?}; menu {after}");
+        report[id] = json!(copied);
+    }
+    report["folder"] = json!(folder);
+    // Open in: the editors, a separator, Default app; each opens nothing in the hidden app.
+    open_on(window, &native, agent_name, row, file, cx).await?;
+    let sub = pick(window, &native, &press, agent_name, "open", cx).await?;
+    let lines = sub["open"]["submenus"]["open"].clone();
+    let editors = sub["open"]["editors"].clone();
+    let names: Vec<Value> = editors.as_array().cloned().unwrap_or_default().iter().map(|e| e["name"].clone()).collect();
+    let mut want_lines = names.clone();
+    if !names.is_empty() {
+        want_lines.push(json!("-"));
+    }
+    want_lines.push(json!("Default app"));
+    ensure!(sub["open"]["sub"] == "open" && lines == json!(want_lines), "Open in opened {sub}");
+    draw(window, Some(output.join("client-link-menu-open.png")), cx)?;
+    report["open_in"] = lines;
+    let after = pick(window, &native, &press, agent_name, "open-default", cx).await?;
+    ensure!(after["last"]["url"] == format!("file://{fixture}").as_str() && after["last"]["skipped"] == true, "Default app: {after}");
+    report["default_app"] = after["last"].clone();
+    if let Some(bundle) = editors.get(0).and_then(|e| e["bundle"].as_str()) {
+        open_on(window, &native, agent_name, row, file, cx).await?;
+        pick(window, &native, &press, agent_name, "open", cx).await?;
+        let after = pick(window, &native, &press, agent_name, &format!("open-app:{bundle}"), cx).await?;
+        ensure!(after["last"]["app"]["bundle"] == bundle && after["last"]["skipped"] == true, "Open in {bundle}: {after}");
+        report["open_editor"] = after["last"].clone();
+    }
+    open_on(window, &native, agent_name, row, file, cx).await?;
+    let after = pick(window, &native, &press, agent_name, "reveal", cx).await?;
+    ensure!(after["open"].is_null() && after["last"]["action"] == "reveal" && after["last"]["skipped"] == true, "Show in Finder: {after}");
+    report["reveal"] = after["last"].clone();
+    // Attach as context quotes the path at the top of the draft.
+    let pane_draft = |cx: &mut AsyncApp| -> Result<String> { Ok(window.update(cx, |c, _, _| c.state_json()["panes"][agent_pane]["draft"].as_str().unwrap_or_default().to_owned())?) };
+    open_on(window, &native, agent_name, row, file, cx).await?;
+    pick(window, &native, &press, agent_name, "attach", cx).await?;
+    let draft = pane_draft(cx)?;
+    ensure!(draft == format!("> {fixture}\n\n"), "after Attach as context the draft is {draft:?}");
+    report["attached_draft"] = json!(draft);
+    erase(&native, draft.chars().count(), cx).await;
+    ensure!(pane_draft(cx)?.is_empty(), "the attached path did not erase: {:?}", pane_draft(cx)?);
+    // The page link's menu.
+    let menu = open_on(window, &native, agent_name, row, web, cx).await?;
+    ensure!(menu["open"]["kind"] == "web" && menu["open"]["items"] == json!(["Attach as context", "Copy link", "-", "Open in ▸"]), "the page link's menu: {menu}");
+    report["web_items"] = menu["open"]["items"].clone();
+    let after = pick(window, &native, &press, agent_name, "copy-link", cx).await?;
+    ensure!(clipboard(cx) == web, "Copy link put {:?} on the clipboard; {after}", clipboard(cx));
+    open_on(window, &native, agent_name, row, web, cx).await?;
+    let sub = pick(window, &native, &press, agent_name, "open", cx).await?;
+    ensure!(sub["open"]["submenus"]["open"] == json!(["Default browser"]), "the page's Open in: {sub}");
+    draw(window, Some(output.join("client-link-menu-web.png")), cx)?;
+    let after = pick(window, &native, &press, agent_name, "open-default", cx).await?;
+    ensure!(after["last"]["url"] == web && after["last"]["skipped"] == true, "Default browser: {after}");
+    report["default_browser"] = after["last"].clone();
+    // A right press on the diff turn's edit row opens the file menu for the file it changed.
+    let edit_row = window.update(cx, |c, _, _| c.transcripts[agent_name].rows.iter().rposition(|r| matches!(&r.kind, Kind::Tool { content, .. } if ToolRow::diff_paths(content) == ["src/a.rs"])))?
+        .ok_or_else(|| anyhow::anyhow!("no edit row for src/a.rs"))?;
+    window.update(cx, |c, _, _| c.reveal(agent_name, edit_row))?;
+    let mut b = None;
+    for _ in 0..20 {
+        draw(window, None, cx)?;
+        b = window.update(cx, |c, _, _| c.control_bounds(agent_name, &format!("edit:{edit_row}")))?;
+        if b.is_some() {
+            break;
+        }
+    }
+    let b = b.ok_or_else(|| anyhow::anyhow!("edit row {edit_row} recorded no bounds"))?;
+    let at = gpui::point(gpui::px(b.0 + 30.), gpui::px(b.1 + b.3 / 2.));
+    let any: gpui::AnyWindowHandle = window.into();
+    any.update(cx, |_, w, cx| {
+        w.dispatch_event(gpui::PlatformInput::MouseDown(gpui::MouseDownEvent { button: gpui::MouseButton::Right, position: at, modifiers: Default::default(), click_count: 1, first_mouse: false }), cx);
+        w.dispatch_event(gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { button: gpui::MouseButton::Right, position: at, modifiers: Default::default(), click_count: 1 }), cx);
+    })?;
+    tick(cx, 100).await;
+    draw(window, None, cx)?;
+    let menu = menu_now(cx)?;
+    ensure!(menu["open"]["kind"] == "file" && menu["open"]["link"].as_str().is_some_and(|l| l.ends_with("/src/a.rs")) && menu["open"]["items"] == json!(want), "a right press on edit row {edit_row}: {menu}");
+    pick(window, &native, &press, agent_name, "copy", cx).await?;
+    let after = pick(window, &native, &press, agent_name, "copy-relative", cx).await?;
+    ensure!(clipboard(cx) == "src/a.rs", "Copy ▸ Relative path on the edit row put {:?} on the clipboard; {after}", clipboard(cx));
+    report["edit_row"] = json!({"row": edit_row, "link": menu["open"]["link"], "relative": clipboard(cx)});
+    // Escape closes an open menu; no step opened a link.
+    open_on(window, &native, agent_name, row, file, cx).await?;
+    native.call(json!({"op":"post_key","text":"\u{1b}","code":53}));
+    tick(cx, 100).await;
+    draw(window, None, cx)?;
+    ensure!(menu_now(cx)?["open"].is_null(), "Escape left the link menu open");
+    ensure!(window.update(cx, |c, _, _| c.links.last.is_none())?, "a link menu press opened the link: {:?}", window.update(cx, |c, _, _| c.links.last.clone())?);
+    Ok(report)
 }
 
 /// Cards in the transcript (wheel-0but.6): `wheel agent card` puts a terminal pane, the agent's

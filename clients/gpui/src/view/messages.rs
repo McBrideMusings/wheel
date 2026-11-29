@@ -28,6 +28,7 @@ impl Client {
         self.close_space_menu();
         self.close_pane_menu();
         self.close_title_menu();
+        self.link_menu = None;
         let h = Self::message_menu_height();
         let x = x.min(self.viewport.0 - MENU_W - 4.).max(0.);
         let y = y.min(self.viewport.1 - h - 4.).max(0.);
@@ -40,6 +41,17 @@ impl Client {
         if self.message_menu.take().is_some() {
             self.sync_sidebar_overlay();
         }
+    }
+    /// The menu a press at `point` on message row `row` opens: the link menu over a file or page
+    /// link, else the message menu.
+    fn open_menu_at(&mut self, agent: &str, row: usize, point: Point<Pixels>) -> bool {
+        let (x, y) = (f32::from(point.x), f32::from(point.y));
+        if let Some(address) = self.link_at(agent, point)
+            && self.open_link_menu(agent, &address, x, y)
+        {
+            return true;
+        }
+        self.open_message_menu(agent, row, x, y)
     }
     /// Where the row with id `row_id` stands in `agent`'s transcript now.
     fn row_index(&self, agent: &str, row_id: usize) -> Option<usize> {
@@ -80,17 +92,19 @@ impl Client {
                 cx.write_to_clipboard(ClipboardItem::new_string(plain));
             }
             MessageAction::CopyMarkdown => cx.write_to_clipboard(ClipboardItem::new_string(markdown)),
-            MessageAction::Attach => {
-                let quoted = crate::composer::attach_as_context(self.drafts.get(agent).map(String::as_str).unwrap_or(""), &markdown);
-                self.set_draft(agent, quoted);
-                // The composer takes the keyboard, so the next keys type under the quote.
-                let pane = self.spaces.iter().flat_map(|s| s.all()).find(|l| l.agent.as_deref() == Some(agent)).map(|l| l.id.clone());
-                if let Some(pane) = pane {
-                    self.focus_pane(&pane);
-                }
-            }
+            MessageAction::Attach => self.attach_quote(agent, &markdown),
         }
         true
+    }
+    /// Quote `text` at the top of `agent`'s draft and give its composer the keyboard, so the next
+    /// keys type under the quote.
+    pub(super) fn attach_quote(&mut self, agent: &str, text: &str) {
+        let quoted = crate::composer::attach_as_context(self.drafts.get(agent).map(String::as_str).unwrap_or(""), text);
+        self.set_draft(agent, quoted);
+        let pane = self.spaces.iter().flat_map(|s| s.all()).find(|l| l.agent.as_deref() == Some(agent)).map(|l| l.id.clone());
+        if let Some(pane) = pane {
+            self.focus_pane(&pane);
+        }
     }
     /// The open menu, anchored at the press that opened it.
     pub fn message_menu_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
@@ -123,18 +137,19 @@ impl Client {
     }
 }
 
-/// A message row's right-click and control-click open the menu; a control-click stops before
-/// the pane's own press, so it starts no selection.
+/// A message row's right-click and control-click open the menu, or the link menu when the press
+/// is on a file or page link; a control-click stops before the pane's own press, so it starts no
+/// selection.
 pub(super) fn message_presses(el: gpui::Div, agent: &str, row: usize, cx: &mut Context<Client>) -> gpui::Div {
     let (a, b) = (agent.to_owned(), agent.to_owned());
     el.on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-        if this.open_message_menu(&a, row, f32::from(e.position.x), f32::from(e.position.y)) {
+        if this.open_menu_at(&a, row, e.position) {
             cx.stop_propagation();
             cx.notify();
         }
     }))
     .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-        if e.modifiers.control && this.open_message_menu(&b, row, f32::from(e.position.x), f32::from(e.position.y)) {
+        if e.modifiers.control && this.open_menu_at(&b, row, e.position) {
             cx.stop_propagation();
             cx.notify();
         }

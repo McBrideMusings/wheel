@@ -38,6 +38,8 @@ pub struct LinkState {
     pub(super) hover: bool,
     /// What the last click on a link did, for `/state`.
     pub last: Option<Value>,
+    /// What the link menu's last item did, for `/state` `link_menu`.
+    pub menu_last: Option<Value>,
 }
 impl LinkState {
     pub fn generation(&self) -> u64 {
