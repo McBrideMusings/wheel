@@ -38,7 +38,6 @@ check "the app connects" wait_st '.connection == "connected" and (.windows | len
 WIN="$(st '.windows[0].id')"
 app_post "/windows?action=frame&window=$WIN&x=40&y=100&w=1400&h=900&quiet=1" >/dev/null
 app_post "/focus?space=$S&quiet=1" >/dev/null
-app_post "/window/front?quiet=1" >/dev/null
 sleep 8
 
 app_post "/metrics?action=start" >/dev/null; sleep 4; IDLE="$(app_post "/metrics?action=stop")"

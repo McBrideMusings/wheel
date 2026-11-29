@@ -15,8 +15,6 @@ launch_app
 wait_st '.connection == "connected"' 20
 P="$(w space ls | jget spaces.0.root.id)"
 S="$(w space ls | jget spaces.0.id)"
-# WebKit stops painting a covered window and is slow to resume, so the window comes forward once.
-[ -z "${WHEEL_SHOTS:-}" ] || app_post "/window/front" >/dev/null
 shot() { [ -z "${WHEEL_SHOTS:-}" ] || { sleep 2; app_post "/window/snapshot?path=$WHEEL_SHOTS/$2-$LOOK.png" >/dev/null; }; }
 # eval <pane> <js>: the page's value for the script, as JSON.
 eval_js() { curl -s -X POST -H "Authorization: Bearer $(TOKEN)" -d "$(jq -cn --arg pane "$1" --arg js "$2" '{pane: $pane, js: $js}')" "http://127.0.0.1:$DEBUG_PORT/web/eval"; }
