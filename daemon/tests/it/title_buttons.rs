@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use futures_util::SinkExt;
+use futures_util::{SinkExt, StreamExt};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
@@ -52,10 +52,15 @@ fn scratch(name: &str) -> PathBuf {
 /// A scratch directory holding a machine file with one `[[title.button]]` whose `state` is
 /// `state`, and a saved layout of one space `s1`; wheeld started on it, and a connection to it.
 async fn start(name: &str, state: &str) -> (Scratch, Daemon, Ws) {
+    start_in(name, state, true).await
+}
+
+/// [`start`], with the space's folder made only when `project` says so.
+async fn start_in(name: &str, state: &str, project_exists: bool) -> (Scratch, Daemon, Ws) {
     let dir = Scratch(scratch(name));
     let _ = std::fs::remove_dir_all(&dir.0);
     let project = dir.0.join("project");
-    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(if project_exists { &project } else { &dir.0 }).unwrap();
     std::fs::write(
         dir.0.join("wheel.toml"),
         format!("[[title.button]]\nid = 'probe'\nicon = 'clock'\nstate = '{state}'\nevery = 1\n"),
@@ -122,9 +127,14 @@ async fn a_state_command_runs_only_while_a_window_shows_its_space() {
     // Three ticks with no window: nothing runs.
     assert_eq!(written(&marks, Duration::from_secs(3)).await, None, "an unshown space ran its state");
 
-    // A window shows the space: its state runs within a tick or two.
+    // A window shows the space: its state runs, and runs again each `every` while shown.
     view(&mut ws, Some("s1")).await;
     assert!(written(&marks, Duration::from_secs(10)).await.is_some(), "the shown space never ran its state");
+    let started = Instant::now();
+    while std::fs::read_to_string(&marks).unwrap().lines().count() < 3 {
+        assert!(started.elapsed() < Duration::from_secs(10), "the shown space's state did not run again on its timer");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 
     // The window shows nothing again: at most the run already in flight lands, then nothing.
     view(&mut ws, None).await;
@@ -159,4 +169,52 @@ async fn a_state_command_in_flight_dies_with_wheeld() {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+}
+
+/// Whether a `title_buttons_changed` for `space` holding button `id` arrives within `limit`.
+async fn changed_with(ws: &mut Ws, space: &str, id: &str, limit: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + limit;
+    while let Ok(Some(Ok(frame))) = tokio::time::timeout_at(deadline, ws.next()).await {
+        let Message::Text(text) = frame else { continue };
+        let msg: serde_json::Value = serde_json::from_str(&text).unwrap();
+        if msg["ev"] == "title_buttons_changed"
+            && msg["space"] == space
+            && msg["buttons"].as_array().is_some_and(|b| b.iter().any(|b| b["id"] == id))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_project_file_reaches_clients_without_a_poll() {
+    let (dir, _daemon, mut ws) = start("watch", "true").await;
+    std::fs::write(
+        dir.0.join("project").join("wheel.toml"),
+        "[[title.button]]\nid = 'added'\nicon = 'star'\ncommand = 'true'\n",
+    )
+    .unwrap();
+    assert!(
+        changed_with(&mut ws, "s1", "added", Duration::from_secs(10)).await,
+        "a button added to the project's wheel.toml never reached the client"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_folder_made_after_wheeld_started_is_watched() {
+    let (dir, _daemon, mut ws) = start_in("late", "true", false).await;
+    let project = dir.0.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    // Past one retry, so the folder is watched before the file is written.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    std::fs::write(
+        project.join("wheel.toml"),
+        "[[title.button]]\nid = 'late'\nicon = 'star'\ncommand = 'true'\n",
+    )
+    .unwrap();
+    assert!(
+        changed_with(&mut ws, "s1", "late", Duration::from_secs(10)).await,
+        "a button in a project folder made after wheeld started never reached the client"
+    );
 }

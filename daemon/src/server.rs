@@ -278,6 +278,8 @@ pub struct AppState {
     pub(crate) runner_feeds: Mutex<HashMap<String, crate::runner_feed::Feed>>,
     /// Each space's title-row buttons: the `state` output seen and the list clients were told (ADR-0037).
     pub(crate) title_buttons: Mutex<crate::title_buttons::Buttons>,
+    /// Wakes the title-button loop: a client's view changed or a `state` run finished.
+    pub(crate) title_wake: tokio::sync::Notify,
     /// The merged streams started since this daemon began, by space and group (ADR-0030).
     pub(crate) streams: crate::streams::Streams,
     /// This state, for callbacks an agent runs later and for a task that saves the layout after
@@ -467,6 +469,7 @@ impl AppState {
             apps: Mutex::new(crate::app::Apps::new()),
             runner_feeds: Mutex::new(HashMap::new()),
             title_buttons: Mutex::new(crate::title_buttons::Buttons::default()),
+            title_wake: tokio::sync::Notify::new(),
             streams: Default::default(),
             me: me.clone(),
             renderers: Default::default(),
@@ -1467,6 +1470,7 @@ async fn connection(
     state.mac_apps.gone(peer);
     let left = state.views.gone(peer);
     state.panes_shown(&left);
+    state.title_wake.notify_one();
     state.release_sizes(peer, None);
     state.leases_gone(peer);
     global_task.abort();
@@ -2592,6 +2596,7 @@ async fn handle(
                 .views
                 .report(peer, state.client_name(peer, caller), view);
             state.panes_shown(&changed);
+            state.title_wake.notify_one();
             done(req, Ok(()))
         }
         ClientMsg::ClientLs { req } => req.map(|req| ServerMsg::Clients {
