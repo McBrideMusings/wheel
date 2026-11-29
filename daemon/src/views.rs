@@ -310,6 +310,7 @@ impl AppState {
             return;
         };
         let pane = pane.to_string();
+        let global = self.global.clone();
         tokio::spawn(async move {
             for (config, value) in options {
                 let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
@@ -328,9 +329,9 @@ impl AppState {
                     continue;
                 }
                 // An option the agent takes only at a turn's start is refused while one runs, so
-                // the restore waits on the agent's events for the turn to end and tries again.
-                // A value the person picked meanwhile wins over the carried one.
-                let mut attached = agent.attach();
+                // the restore waits for the agent's state to leave Busy and tries again. A value
+                // the person picked meanwhile wins over the carried one.
+                let attached = agent.attach();
                 let current = |options: &[wheel_proto::ConfigOption]| {
                     options.iter().find(|o| o.id == config).and_then(|o| match &o.kind {
                         wheel_proto::ConfigKind::Select { current, .. } => Some(current.clone()),
@@ -340,8 +341,11 @@ impl AppState {
                 let next_turn = attached.config.iter().any(|o| o.id == config && o.next_turn);
                 let before = current(&attached.config);
                 loop {
+                    // Subscribed before the state is read, so a turn that ends between the two still wakes the wait.
+                    let mut states = global.subscribe();
                     while next_turn && matches!(agent.state(), wheel_proto::AgentState::Busy { .. }) {
-                        if let Err(tokio::sync::broadcast::error::RecvError::Closed) = attached.rx.recv().await {
+                        // Any message, or a lag that may have dropped the state change, reads the state again.
+                        if let Err(tokio::sync::broadcast::error::RecvError::Closed) = states.recv().await {
                             break;
                         }
                     }

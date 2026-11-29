@@ -2766,8 +2766,10 @@ async fn a_codex_option_is_refused_while_a_turn_runs_and_taken_once_it_ends() {
     let agent = codex_agent(&url).await;
     attach(&mut ws, &agent, 1).await;
     let config = agent_config(&url, &agent).await;
-    // Every Codex control rides on `turn/start`, so each is marked as one for the next turn.
-    assert!(!config.is_empty() && config.iter().all(|o| o.next_turn), "{config:?}");
+    // The model and the effort ride on `turn/start`, so they are marked for the next turn; the
+    // controls the chat can never change (approval policy, reviewer, sandbox) are not.
+    let marked: Vec<&str> = config.iter().filter(|o| o.next_turn).map(|o| o.id.as_str()).collect();
+    assert!(marked.contains(&"model") && marked.iter().all(|id| ["model", "effort"].contains(id)), "{config:?}");
     // The model is a control Codex lets a chat change; another of its choices is the value to set.
     let model = |config: &[ConfigOption]| match &config.iter().find(|o| o.id == "model").unwrap().kind {
         ConfigKind::Select { current, choices } => (current.clone(), choices.iter().map(|c| c.value.clone()).collect::<Vec<_>>()),
