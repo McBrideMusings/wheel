@@ -8195,6 +8195,13 @@ async fn a_plugin_pane_resolves_serves_its_script_and_pushes_a_save() {
         }
     });
     assert!(renamed.await.is_ok(), "no layout carried the manifest's new title");
+    // The pane's script record changed with its title, so clients are sent it again.
+    assert_eq!(next_push(&mut ws, &pane_a).await, "-- two");
+
+    // Another plugin pane in the same pane takes that pane's title.
+    ok(&mut ws, set_plugin(&pane_a, Some(("sample", "counter")))).await;
+    let (spaces, _) = layout(&mut ws).await;
+    assert_eq!(title_of(&spaces).as_deref(), Some("Sample counter"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

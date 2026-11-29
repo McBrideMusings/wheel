@@ -1898,8 +1898,6 @@ impl AppState {
             }
             *title = None;
         }
-        // The watch reads a plugin pane's script and title again, whatever the pane showed before.
-        self.plugin_seen.lock().unwrap().remove(pane);
         if let Some((artifact, cwd)) = &watching {
             self.show_artifact(pane, artifact, cwd);
         }
