@@ -232,6 +232,9 @@ pub struct AppState {
     /// One built-in install, update or removal at a time: each reads `installed.json`, changes
     /// files and writes it back.
     pub(crate) builtins_write: Mutex<()>,
+    /// Each artifact's problems as last logged, keyed by entry file, scope, name and space
+    /// directory, so a listing logs them only when they change.
+    pub(crate) artifact_problems_logged: Mutex<std::collections::HashMap<String, Vec<String>>>,
     /// Whether a coalesced save of the layout is already scheduled, so a burst of browser
     /// navigations is one write rather than one each.
     pub(crate) save_pending: AtomicBool,
@@ -438,6 +441,7 @@ impl AppState {
             grants_changed: broadcast::channel(16).0,
             backends: Default::default(),
             builtins_write: Mutex::new(()),
+            artifact_problems_logged: Mutex::default(),
             save_pending: AtomicBool::new(false),
             layout_final: AtomicBool::new(false),
             switching_views: Mutex::new(Default::default()),

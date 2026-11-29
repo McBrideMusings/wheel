@@ -5535,6 +5535,7 @@ async fn a_post_is_drawn_by_its_renderers_page_from_its_own_files() {
         "renderer = \"viewer\"\ncommand = \"true\"\n",
     );
     register(&proj, "orphan", &loose, "renderer = \"nowhere\"\n");
+    register(&proj, "uninstalled", &loose, "renderer = \"mockup\"\n");
     register(&proj, "chained", &loose, "renderer = \"refreshing\"\n");
     let inst = base.join("inst");
     std::fs::create_dir_all(&inst).unwrap();
@@ -5559,6 +5560,10 @@ async fn a_post_is_drawn_by_its_renderers_page_from_its_own_files() {
     for (name, problem) in [
         ("refreshing", "a post carries no refresh command"),
         ("orphan", "renderer nowhere is not an artifact"),
+        (
+            "uninstalled",
+            "renderer mockup is a built-in that is not installed: run `wheel artifact builtin install mockup`",
+        ),
         ("chained", "renderer refreshing is a post"),
     ] {
         let info = artifact(&mut ws, shown(name)).await;

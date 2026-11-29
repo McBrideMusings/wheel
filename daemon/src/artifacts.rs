@@ -9,7 +9,7 @@
 //! a folder comes through [`Entry::locate`]: the CLI, a client op, layout restore, serving and the
 //! refresh runner.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use wheel_proto::{ArtifactInfo, ArtifactRef, ArtifactScope, PostFile, SCOPE_ORDER};
@@ -502,7 +502,13 @@ pub(crate) fn renderer_located_in(
     name: &str,
     cwd: &str,
 ) -> Result<Located, String> {
-    let missing = || format!("renderer {name} is not an artifact");
+    let missing = || {
+        if crate::builtins::BUILTINS.iter().any(|b| b.name == name) {
+            format!("renderer {name} is a built-in that is not installed: run `wheel artifact builtin install {name}`")
+        } else {
+            format!("renderer {name} is not an artifact")
+        }
+    };
     let mut found = None;
     for scope in SCOPE_ORDER {
         ArtifactRef::new(scope, name).map_err(|_| missing())?;
@@ -516,6 +522,20 @@ pub(crate) fn renderer_located_in(
         return Err(format!("renderer {name} is a post"));
     }
     renderer.locate()
+}
+
+/// Record `problems` as `key`'s last logged ones: None when they are what was logged last (no
+/// problems counts as nothing logged), else whether there are any now.
+fn problems_changed(logged: &mut HashMap<String, Vec<String>>, key: String, problems: &[String]) -> Option<bool> {
+    if logged.get(&key).map_or(problems.is_empty(), |last| last == problems) {
+        return None;
+    }
+    if problems.is_empty() {
+        logged.remove(&key);
+        return Some(false);
+    }
+    logged.insert(key, problems.to_vec());
+    Some(true)
 }
 
 impl AppState {
@@ -641,6 +661,19 @@ impl AppState {
         ))
     }
 
+    /// Log `artifact`'s problems when they differ from the last listing's, so a listing that runs
+    /// every second logs a broken entry once, with what is wrong, and again when that changes.
+    fn log_problems_on_change(&self, artifact: &ArtifactRef, file: &Path, cwd: &str, dir: &str, problems: &[String]) {
+        // A machine post's renderer resolves per space, so its problems differ by the listing's cwd.
+        let key = format!("{}\0{}\0{}\0{cwd}", file.display(), artifact.scope().name(), artifact.name());
+        let changed = problems_changed(&mut self.artifact_problems_logged.lock().unwrap(), key, problems);
+        match changed {
+            None => {}
+            Some(false) => tracing::info!(scope = artifact.scope().name(), name = artifact.name(), entry = %file.display(), %dir, "artifact has no problems now"),
+            Some(true) => tracing::info!(scope = artifact.scope().name(), name = artifact.name(), entry = %file.display(), %dir, problems = %problems.join("; "), "artifact has problems"),
+        }
+    }
+
     /// One artifact as it is now: its entry, where its page resolved to, and what is wrong.
     fn artifact_info(&self, artifact: &ArtifactRef, entry: Entry, cwd: &str) -> ArtifactInfo {
         let located = entry.locate();
@@ -667,9 +700,7 @@ impl AppState {
                 None,
             ),
         };
-        if !problems.is_empty() {
-            tracing::info!(scope = artifact.scope().name(), name = artifact.name(), entry = %entry.file.display(), %dir, problems = problems.len(), "artifact has problems");
-        }
+        self.log_problems_on_change(artifact, &entry.file, cwd, &dir, &problems);
         ArtifactInfo {
             scope: artifact.scope(),
             name: artifact.name().to_string(),
@@ -1726,6 +1757,20 @@ fn remove_made(parents: &[PathBuf]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_listing_logs_an_artifacts_problems_only_when_they_change() {
+        let mut logged = HashMap::new();
+        let one = vec!["renderer mockup is a built-in that is not installed".to_string()];
+        assert_eq!(super::problems_changed(&mut logged, "a".into(), &[]), None);
+        assert_eq!(super::problems_changed(&mut logged, "a".into(), &one), Some(true));
+        assert_eq!(super::problems_changed(&mut logged, "a".into(), &one), None);
+        let two = vec![one[0].clone(), "no page".to_string()];
+        assert_eq!(super::problems_changed(&mut logged, "a".into(), &two), Some(true));
+        assert_eq!(super::problems_changed(&mut logged, "b".into(), &two), Some(true));
+        assert_eq!(super::problems_changed(&mut logged, "a".into(), &[]), Some(false));
+        assert_eq!(super::problems_changed(&mut logged, "a".into(), &[]), None);
+    }
 
     fn folder() -> (crate::test_support::Scratch, PathBuf) {
         let dir = crate::test_support::scratch();
