@@ -963,6 +963,7 @@ impl AppState {
         self.drop_embed_pages(pane, 0);
         match kind {
             PaneKind::Terminal { term, .. } => {
+                self.streams.pane_dropped(pane);
                 if let Some(held) = self.terms.lock().unwrap().remove(term) {
                     tracing::info!(term = %term, "pty killed");
                     held.term.kill();
@@ -1439,6 +1440,12 @@ impl AppState {
 
     /// The terminal grid of `pane`, columns by rows, when it shows a terminal the daemon holds.
     pub(crate) fn pane_grid(&self, pane: &str) -> Option<(u16, u16)> {
+        let info = self.pane_term(pane)?.info();
+        (info.cols > 0 && info.rows > 0).then_some((info.cols, info.rows))
+    }
+
+    /// The terminal `pane` shows, when it is a terminal pane the daemon holds.
+    pub(crate) fn pane_term(&self, pane: &str) -> Option<Arc<Term>> {
         let term = {
             let spaces = self.spaces.lock().unwrap();
             let index = spaces.holding(pane).ok()?;
@@ -1449,8 +1456,12 @@ impl AppState {
                     _ => None,
                 })?
         };
-        let info = self.term(&term)?.info();
-        (info.cols > 0 && info.rows > 0).then_some((info.cols, info.rows))
+        self.term(&term)
+    }
+
+    /// Whether any space holds `pane`.
+    pub(crate) fn pane_exists(&self, pane: &str) -> bool {
+        self.spaces.lock().unwrap().holding(pane).is_ok()
     }
 
     /// Swap the places of panes `pane` and `with`, which share a space.
@@ -2102,7 +2113,7 @@ impl AppState {
                 StartOptions::default(),
             )
             .await?;
-        self.start_command(&started.pane, &command)?;
+        self.start_command(&started.pane, &command, true)?;
         tracing::info!(%space, pane = %started.pane, %name, %command, "runner started");
         Ok(started.pane)
     }
@@ -2126,7 +2137,7 @@ impl AppState {
         let started = self
             .pane_set_kind(&new, NewPaneKind::Terminal, None, None, None, None)
             .await
-            .and_then(|_| self.start_command(&new, command));
+            .and_then(|_| self.start_command(&new, command, true));
         if let Err(e) = started {
             let _ = self.pane_close(&new);
             return Err(e);
@@ -2135,10 +2146,10 @@ impl AppState {
         Ok(new)
     }
 
-    /// Type `command` into terminal pane `pane`'s shell and keep it as the pane's command, saved
-    /// with the layout, so a restored pane types it again while it was still running
-    /// ([`Self::sample_terminals`] drops it once the shell is back at its prompt).
-    fn start_command(&self, pane: &str, command: &str) -> Result<(), String> {
+    /// Type `command` into terminal pane `pane`'s shell. With `keep`, also keep it as the pane's
+    /// command, saved with the layout, so a restored pane types it again while it was still
+    /// running ([`Self::sample_terminals`] drops it once the shell is back at its prompt).
+    pub(crate) fn start_command(&self, pane: &str, command: &str, keep: bool) -> Result<(), String> {
         let mut spaces = self.spaces.lock().unwrap();
         let index = spaces.holding(pane)?;
         let Some(PaneKind::Terminal { term, command: kept, .. }) = space_find_mut(&mut spaces.spaces[index], pane) else {
@@ -2148,8 +2159,10 @@ impl AppState {
             .ok_or_else(|| format!("no terminal {term}"))?
             .type_line(command)
             .map_err(|e| e.to_string())?;
-        *kept = Some(command.to_string());
-        self.changed(&mut spaces);
+        if keep {
+            *kept = Some(command.to_string());
+            self.changed(&mut spaces);
+        }
         Ok(())
     }
 

@@ -10,17 +10,19 @@ use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, BufReader};
 use tokio::sync::{broadcast, mpsc, Notify};
 use wheel_proto::{
-    rfc3339_ms, unix_ms_now, SettingOrigin, StreamGroupInfo, StreamLine, StreamSourceInfo,
-    StreamStatus,
+    rfc3339_ms, unix_ms_now, SettingOrigin, StartKind, StreamGroupInfo, StreamLine,
+    StreamSourceInfo, StreamStatus, TermText,
 };
 
+use crate::pty::{Attachment, TermEvent};
 use crate::server::AppState;
+use crate::spaces::StartOptions;
 use crate::settings::FILE;
 use crate::stream_time;
 
@@ -33,6 +35,9 @@ pub(crate) const KEEP: usize = 5000;
 
 /// How long the readers of an exited source get to finish what its pipes still hold.
 const DRAIN: Duration = Duration::from_millis(300);
+
+/// The longest line a run source's pane gives before it is cut, for output that never ends a line.
+const PANE_LINE_BYTES: usize = 16 * 1024;
 
 const COMMAND: &str = "command";
 const RUN: &str = "run";
@@ -196,6 +201,15 @@ struct Held {
     emitted: u64,
 }
 
+/// The terminal pane a `run` source opened, and the signal its reader gets when the pane is
+/// dropped: a program that ignores the hangup keeps the terminal open, so the reader cannot wait
+/// for the terminal to end.
+#[derive(Clone)]
+struct RunPane {
+    pane: String,
+    gone: Arc<Notify>,
+}
+
 /// One started group, running or stopped.
 pub(crate) struct Running {
     space: String,
@@ -208,6 +222,8 @@ pub(crate) struct Running {
     running: AtomicBool,
     /// Each source's process-group id, for the kill.
     groups: Mutex<Vec<(String, i32)>>,
+    /// The terminal pane each `run` source opened, by source, for the close.
+    panes: Mutex<BTreeMap<String, RunPane>>,
     stop: Notify,
     /// Lines emitted; mirrors `held.emitted` for readers that take no lock.
     count: AtomicU64,
@@ -229,6 +245,13 @@ impl Running {
             running: self.is_running(),
             started_at: self.started_at,
             sources: self.sources.clone(),
+            panes: self
+                .panes
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(source, p)| (source.clone(), p.pane.clone()))
+                .collect(),
             lines: self.count.load(Ordering::SeqCst),
             file: self.file.display().to_string(),
         }
@@ -356,19 +379,148 @@ async fn read_lines(
             Ok(_) => {
                 let text = String::from_utf8_lossy(&buf);
                 let text = text.trim_end_matches(['\n', '\r']).to_string();
-                let arrived = unix_ms_now();
-                let line = StreamLine {
-                    arrived,
-                    occurred: stream_time::stated_time(&text, tz.as_deref(), arrived, &local),
-                    source: source.clone(),
-                    text,
-                };
-                if tx.send(line).is_err() {
+                if tx.send(stamped(text, &source, tz.as_deref(), &local)).is_err() {
                     return;
                 }
             }
         }
     }
+}
+
+/// `text` from `source`, stamped with its arrival now and the time it states.
+fn stamped(text: String, source: &str, tz: Option<&str>, local: &jiff::tz::TimeZone) -> StreamLine {
+    let arrived = unix_ms_now();
+    StreamLine {
+        arrived,
+        occurred: stream_time::stated_time(&text, tz, arrived, local),
+        source: source.to_string(),
+        text,
+    }
+}
+
+/// A terminal's output as the lines it prints: escape sequences dropped ([`TermText`]), a line
+/// redrawn after a carriage return reduced to its final text, a backspace taking back the
+/// character before it, and blank lines skipped.
+#[derive(Default)]
+struct PaneLines {
+    text: TermText,
+    stripped: Vec<u8>,
+    line: Vec<u8>,
+    /// A carriage return was the last byte: the next byte either ends the line (`\r\n`) or
+    /// starts redrawing it.
+    cr: bool,
+}
+
+impl PaneLines {
+    /// The lines `piece` finishes.
+    fn feed(&mut self, piece: &[u8]) -> Vec<String> {
+        self.stripped.clear();
+        self.text.strip(piece, &mut self.stripped);
+        let mut done = Vec::new();
+        for &b in &self.stripped {
+            match b {
+                b'\n' => {
+                    self.cr = false;
+                    done.extend(Self::take(&mut self.line));
+                    continue;
+                }
+                b'\r' => {
+                    self.cr = true;
+                    continue;
+                }
+                _ => {}
+            }
+            if std::mem::take(&mut self.cr) {
+                self.line.clear();
+            }
+            match b {
+                0x08 => {
+                    // Back over one whole character, not one byte of it.
+                    while self.line.pop().is_some_and(|c| c & 0xc0 == 0x80) {}
+                }
+                b'\t' => self.line.push(b),
+                c if c < 0x20 || c == 0x7f => {}
+                c => self.line.push(c),
+            }
+            if self.line.len() >= PANE_LINE_BYTES {
+                done.extend(Self::take(&mut self.line));
+            }
+        }
+        done
+    }
+
+    /// What is left of an unfinished line, as when the terminal ends.
+    fn finish(&mut self) -> Option<String> {
+        Self::take(&mut self.line)
+    }
+
+    /// Start over, as after output was dropped.
+    fn reset(&mut self) {
+        *self = PaneLines::default();
+    }
+
+    fn take(line: &mut Vec<u8>) -> Option<String> {
+        let text = String::from_utf8_lossy(line).trim_end().to_string();
+        line.clear();
+        (!text.trim().is_empty()).then_some(text)
+    }
+}
+
+/// Read the terminal pane `pane` opened for `source` as lines into `tx`, until it ends. A pane
+/// closed while the group runs says `pane closed`; a shell that exits in a pane still open says
+/// `exited <code>`; output dropped because this reader fell behind says `output skipped`.
+async fn read_pane(
+    state: Weak<AppState>,
+    run: Arc<Running>,
+    source: String,
+    RunPane { pane, gone }: RunPane,
+    tz: Option<String>,
+    mut attached: Attachment,
+    tx: mpsc::UnboundedSender<StreamLine>,
+) {
+    let local = stream_time::local_zone();
+    let mut lines = PaneLines::default();
+    let send = |text: String| tx.send(stamped(text, &source, tz.as_deref(), &local)).is_ok();
+    let code = loop {
+        let event = tokio::select! {
+            event = attached.rx.recv() => event,
+            _ = gone.notified() => break None,
+        };
+        match event {
+            Ok(TermEvent::Output(bytes)) => {
+                if !lines.feed(&bytes).into_iter().all(&send) {
+                    return;
+                }
+            }
+            Ok(TermEvent::Exited(code)) => break code,
+            Err(broadcast::error::RecvError::Closed) => break None,
+            Err(broadcast::error::RecvError::Lagged(n)) => {
+                tracing::warn!(space = %run.space, group = %run.group, %source, %pane, dropped = n, "a run source fell behind its pane's output");
+                lines.reset();
+                if !send("output skipped".into()) {
+                    return;
+                }
+            }
+        }
+    };
+    if let Some(rest) = lines.finish() {
+        send(rest);
+    }
+    if !run.is_running() {
+        return;
+    }
+    let open = state.upgrade().is_some_and(|s| s.pane_exists(&pane));
+    let said = if open {
+        format!(
+            "exited {}",
+            code.map_or_else(|| "unknown".to_string(), |c| c.to_string())
+        )
+    } else {
+        run.panes.lock().unwrap().remove(&source);
+        "pane closed".to_string()
+    };
+    tracing::info!(space = %run.space, group = %run.group, %source, %pane, ?code, %said, "stream run source ended");
+    send(said);
 }
 
 /// Every running or stopped group, by space and group.
@@ -401,17 +553,31 @@ impl Streams {
         all.retain(|(s, _), run| {
             if s == space {
                 run.stop("space closed");
+                // The space's close drops every pane it held, these with them.
+                for p in std::mem::take(&mut *run.panes.lock().unwrap()).into_values() {
+                    p.gone.notify_one();
+                }
                 return false;
             }
             true
         });
     }
 
-    /// Stop every running group; wheeld is exiting.
-    pub(crate) fn stop_all(&self) {
+    /// Tell the reader of the run source whose pane `pane` is that the pane was dropped. Called
+    /// with the spaces lock held, which is taken before this one everywhere.
+    pub(crate) fn pane_dropped(&self, pane: &str) {
         for run in self.all.lock().unwrap().values() {
-            run.stop("wheeld exiting");
+            for p in run.panes.lock().unwrap().values() {
+                if p.pane == pane {
+                    p.gone.notify_one();
+                }
+            }
         }
+    }
+
+    /// Every started group.
+    fn all(&self) -> Vec<Arc<Running>> {
+        self.all.lock().unwrap().values().cloned().collect()
     }
 }
 
@@ -440,9 +606,25 @@ fn folder_name(name: &str) -> String {
 }
 
 impl AppState {
-    /// Kill every running stream's sources; wheeld is exiting.
+    /// Kill every running stream's sources and close their panes; wheeld is exiting.
     pub fn stop_streams(&self) {
-        self.streams.stop_all();
+        for run in self.streams.all() {
+            self.stream_end(&run, "wheeld exiting");
+        }
+    }
+
+    /// Stop `run` and close the panes its `run` sources opened. Never called with the spaces
+    /// lock held.
+    fn stream_end(&self, run: &Running, why: &str) {
+        run.stop(why);
+        let panes = std::mem::take(&mut *run.panes.lock().unwrap());
+        for (source, RunPane { pane, gone }) in panes {
+            gone.notify_one();
+            match self.pane_close(&pane) {
+                Ok(()) => tracing::info!(space = %run.space, group = %run.group, %source, %pane, %why, "stream run pane closed"),
+                Err(e) => tracing::warn!(space = %run.space, group = %run.group, %source, %pane, error = %e, "stream run pane was not closed"),
+            }
+        }
     }
 
     /// The groups of `space`'s `[streams]`: the project's over this machine's, group by group.
@@ -518,9 +700,6 @@ impl AppState {
                 problems.join("; ")
             ));
         }
-        if let Some(s) = info.sources.iter().find(|s| s.kind == RUN) {
-            return Err(format!("{}: run sources are not supported yet", s.name));
-        }
         if info.sources.is_empty() {
             return Err(format!("group {group} has no sources"));
         }
@@ -552,6 +731,7 @@ impl AppState {
             events,
             running: AtomicBool::new(true),
             groups: Mutex::new(Vec::new()),
+            panes: Mutex::new(BTreeMap::new()),
             stop: Notify::new(),
             count: AtomicU64::new(0),
         });
@@ -565,7 +745,7 @@ impl AppState {
             all.insert(key, run.clone());
         }
         let forget = |run: &Running| {
-            run.stop("a source did not start");
+            self.stream_end(run, "a source did not start");
             let mut all = self.streams.all.lock().unwrap();
             if all
                 .get(&(run.space.clone(), run.group.clone()))
@@ -582,6 +762,19 @@ impl AppState {
             &self.path(),
         );
         for s in &info.sources {
+            if s.kind == RUN {
+                match self.stream_run_pane(&run, s, &space_id, tx.clone()).await {
+                    Ok(task) => tasks.push(task),
+                    Err(e) => {
+                        forget(&run);
+                        for t in tasks {
+                            t.abort();
+                        }
+                        return Err(format!("start {}: {e}", s.name));
+                    }
+                }
+                continue;
+            }
             let mut command = tokio::process::Command::new("/bin/sh");
             command
                 .arg("-c")
@@ -650,6 +843,47 @@ impl AppState {
         Ok(run.status())
     }
 
+    /// Open a terminal pane in `space` for run source `s` of `run`, type its command there, and
+    /// start reading the pane into `tx`. The reader attaches before the command is typed, so it
+    /// misses none of the command's output.
+    async fn stream_run_pane(
+        &self,
+        run: &Arc<Running>,
+        s: &StreamSourceInfo,
+        space: &str,
+        tx: mpsc::UnboundedSender<StreamLine>,
+    ) -> Result<tokio::task::JoinHandle<()>, String> {
+        let pane = self
+            .pane_start(space, None, StartKind::Terminal, StartOptions::default())
+            .await?
+            .pane;
+        let run_pane = RunPane {
+            pane: pane.clone(),
+            gone: Arc::new(Notify::new()),
+        };
+        run.panes
+            .lock()
+            .unwrap()
+            .insert(s.name.clone(), run_pane.clone());
+        let attached = match self.pane_term(&pane) {
+            Some(term) => term.attach(true).await,
+            None => None,
+        }
+        .ok_or_else(|| format!("pane {pane} has no terminal"))?;
+        // Not kept with the layout: a pane restored after wheeld died has no group reading it.
+        self.start_command(&pane, &s.command, false)?;
+        tracing::info!(space = %run.space, group = %run.group, source = %s.name, command = %s.command, tz = ?s.tz, %pane, "stream run source started");
+        Ok(tokio::spawn(read_pane(
+            self.me.clone(),
+            run.clone(),
+            s.name.clone(),
+            run_pane,
+            s.tz.clone(),
+            attached,
+            tx,
+        )))
+    }
+
     /// Stop `group` in `space`; refused when it is not running.
     pub(crate) fn stream_stop(&self, group: &str, space: Option<&str>) -> Result<(), String> {
         let space_id = self.settings_space_id(space)?;
@@ -659,7 +893,7 @@ impl AppState {
             .filter(|r| r.is_running())
         {
             Some(run) => {
-                run.stop("stopped");
+                self.stream_end(&run, "stopped");
                 Ok(())
             }
             None => Err(format!("group {group} is not running")),
@@ -785,6 +1019,38 @@ h = 4
             assert!(get(bad).problem.is_some(), "{bad} should have a problem");
         }
         assert!(get("f").problem.as_ref().unwrap().contains("Mars/Base"));
+    }
+
+    fn pane_lines(pieces: &[&[u8]]) -> Vec<String> {
+        let mut lines = PaneLines::default();
+        let mut out: Vec<String> = pieces.iter().flat_map(|p| lines.feed(p)).collect();
+        out.extend(lines.finish());
+        out
+    }
+
+    #[test]
+    fn a_pane_line_loses_its_escapes_and_keeps_its_final_redraw() {
+        assert_eq!(
+            pane_lines(&[b"\x1b[32mok 1\x1b[0m\r\n", b"\x1b]0;title\x07ok", b" 2\r\n"]),
+            ["ok 1", "ok 2"]
+        );
+        assert_eq!(
+            pane_lines(&[b"10%\r50%\r", b"100%\r\ndone\n"]),
+            ["100%", "done"]
+        );
+    }
+
+    #[test]
+    fn a_pane_backspace_takes_back_one_character_and_blank_lines_are_skipped() {
+        assert_eq!(pane_lines(&["ab\u{e9}\x08c\r\n\r\n   \n".as_bytes()]), ["abc"]);
+    }
+
+    #[test]
+    fn a_pane_line_that_never_ends_is_cut() {
+        let long = vec![b'x'; PANE_LINE_BYTES + 10];
+        let lines = pane_lines(&[&long]);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].len(), PANE_LINE_BYTES);
     }
 
     #[test]

@@ -18,17 +18,33 @@ enum Esc {
     StrEnd,
 }
 
-/// Looks for one literal text in the text a terminal shows, in a stream of bytes. Escape
-/// sequences are dropped before matching, so styled cells (`build` in one colour, `ok` in
-/// another) still match `build ok`; a cursor move to another row counts as a line break and a move along a row as a space. It
-/// works on bytes, not text, so a character split across two pieces still matches. Used by
-/// `wheel term read --until`.
-pub struct TextFinder {
+/// The text a terminal shows, read from a stream of bytes that arrives in pieces: escape
+/// sequences are dropped, a cursor move to another row counts as a line break and a move along a
+/// row as a space. Shared by [`TextFinder`] and the merged stream's run sources.
+pub struct TermText {
     esc: Esc,
     /// Parameter bytes of the CSI sequence in progress.
     params: Vec<u8>,
     /// The row of the last absolute cursor move (`CSI row;col H`).
     row: Option<u32>,
+}
+
+impl Default for TermText {
+    fn default() -> Self {
+        TermText {
+            esc: Esc::Ground,
+            params: Vec::new(),
+            row: Some(1),
+        }
+    }
+}
+
+/// Looks for one literal text in the text a terminal shows ([`TermText`]), in a stream of bytes,
+/// so styled cells (`build` in one colour, `ok` in another) still match `build ok`. It works on
+/// bytes, not text, so a character split across two pieces still matches. Used by
+/// `wheel term read --until`.
+pub struct TextFinder {
+    text: TermText,
     needle: Vec<u8>,
     /// The last `needle.len() - 1` bytes seen: the only ones that can still start a match.
     tail: Vec<u8>,
@@ -37,9 +53,7 @@ pub struct TextFinder {
 impl TextFinder {
     pub fn new(needle: &str) -> Self {
         TextFinder {
-            esc: Esc::Ground,
-            params: Vec::new(),
-            row: Some(1),
+            text: TermText::default(),
             needle: needle.as_bytes().to_vec(),
             tail: Vec::new(),
         }
@@ -51,7 +65,7 @@ impl TextFinder {
         if self.needle.is_empty() {
             return true;
         }
-        self.strip_into_tail(piece);
+        self.text.strip(piece, &mut self.tail);
         if self
             .tail
             .windows(self.needle.len())
@@ -69,13 +83,13 @@ impl TextFinder {
     /// Forget everything seen, as when the stream starts over.
     pub fn clear(&mut self) {
         self.tail.clear();
-        self.esc = Esc::Ground;
-        self.params.clear();
-        self.row = Some(1);
+        self.text = TermText::default();
     }
+}
 
-    /// Append the printable part of `piece` to the tail, skipping escape sequences.
-    fn strip_into_tail(&mut self, piece: &[u8]) {
+impl TermText {
+    /// Append the printable part of `piece` to `out`, skipping escape sequences.
+    pub fn strip(&mut self, piece: &[u8], out: &mut Vec<u8>) {
         for &b in piece {
             if matches!(b, 0x18 | 0x1a) {
                 // CAN and SUB abort any sequence in progress.
@@ -85,7 +99,7 @@ impl TextFinder {
             self.esc = match (self.esc, b) {
                 (Esc::Ground, 0x1b) => Esc::Start,
                 (Esc::Ground, _) => {
-                    self.tail.push(b);
+                    out.push(b);
                     Esc::Ground
                 }
                 (Esc::Start, b'[') => {
@@ -101,7 +115,7 @@ impl TextFinder {
                 (Esc::Start, _) | (Esc::Intermediate, 0x30..=0x7e) => Esc::Ground,
                 (Esc::Intermediate, _) => Esc::Intermediate,
                 (Esc::Csi, 0x40..=0x7e) => {
-                    self.csi_final(b);
+                    self.csi_final(b, out);
                     Esc::Ground
                 }
                 (Esc::Csi, 0x1b) => Esc::Start,
@@ -122,7 +136,7 @@ impl TextFinder {
 
     /// A finished CSI sequence: moving to another row is a line break, moving along a row is a
     /// space, and everything else (colours, modes) is dropped.
-    fn csi_final(&mut self, last: u8) {
+    fn csi_final(&mut self, last: u8, out: &mut Vec<u8>) {
         match last {
             b'H' | b'f' => {
                 let first = self.params.split(|&c| c == b';').next().unwrap_or(&[]);
@@ -131,15 +145,15 @@ impl TextFinder {
                     .and_then(|r| r.parse::<u32>().ok())
                     .unwrap_or(1);
                 if self.row.is_some_and(|r| r != row) {
-                    self.tail.push(b'\n');
+                    out.push(b'\n');
                 }
                 self.row = Some(row);
             }
             b'A' | b'B' | b'E' | b'F' | b'd' => {
-                self.tail.push(b'\n');
+                out.push(b'\n');
                 self.row = None;
             }
-            b'C' | b'G' => self.tail.push(b' '),
+            b'C' | b'G' => out.push(b' '),
             _ => {}
         }
     }

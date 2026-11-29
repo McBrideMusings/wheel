@@ -16,7 +16,7 @@ pub mod net;
 pub mod pairing;
 #[cfg(feature = "tls")]
 pub mod tls;
-pub use finder::TextFinder;
+pub use finder::{TermText, TextFinder};
 pub use ops::{offered, op_of, ops, Mismatch, Offer, Refused, BREAKS, COMPAT, EVENTS};
 
 use base64::Engine as _;
@@ -4647,6 +4647,9 @@ pub struct StreamStatus {
     /// Unix milliseconds.
     pub started_at: u64,
     pub sources: Vec<String>,
+    /// The terminal pane each running `run` source opened, by source.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub panes: std::collections::BTreeMap<String, String>,
     /// How many lines the stream has emitted, including any no longer held in memory.
     pub lines: u64,
     pub file: String,
