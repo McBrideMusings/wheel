@@ -986,6 +986,9 @@ async fn page_submit(
     }
 }
 
+/// The one artifact, in machine scope, whose page may post `.wheel/review-flag`.
+const REVIEW_ARTIFACT: &str = "usage-review";
+
 /// What `POST .wheel/review-flag` takes: a verdict on one suggestion of the nightly usage review.
 #[derive(serde::Deserialize)]
 struct ReviewFlag {
@@ -1006,6 +1009,23 @@ async fn page_review_flag(
     let via = format!("artifacts {pane}/.wheel/review-flag");
     if let Err(r) = page_for(&state, listener, &pane, &via, &headers) {
         return r.into_response();
+    }
+    // A project's artifact, or any page an agent writes, could otherwise pass its own verdicts
+    // off as the person's: only the machine's usage-review page may flag.
+    let shown = state.page_artifact(&pane);
+    let is_review = shown.as_ref().is_some_and(|(a, cwd)| {
+        a.scope() == wheel_proto::ArtifactScope::Machine
+            && a.name() == REVIEW_ARTIFACT
+            && state.artifact_entry(a, cwd).is_ok_and(|entry| entry.is_some())
+    });
+    if !is_review {
+        let shown = shown.map(|(a, _)| format!("{:?} {}", a.scope(), a.name())).unwrap_or_default();
+        tracing::warn!(via, shown, "review flag refused: not the machine's usage-review page");
+        return (
+            StatusCode::FORBIDDEN,
+            "only the machine's usage-review artifact may flag a suggestion",
+        )
+            .into_response();
     }
     let flag: ReviewFlag = match serde_json::from_slice(&body) {
         Ok(flag) => flag,

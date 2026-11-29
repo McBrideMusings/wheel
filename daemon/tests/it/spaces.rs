@@ -5793,7 +5793,9 @@ async fn a_pages_send_is_stored_and_delivered_where_the_entry_says() {
 
 /// A page's verdict on a usage-review suggestion (`POST .wheel/review-flag`) lands in the usage
 /// journal as `op=review.flag` with the suggestion id, verdict and note; a verdict that is neither
-/// good nor bad is refused and journals nothing.
+/// good nor bad is refused and journals nothing. Only the machine's `usage-review` page may flag:
+/// a project artifact named `usage-review`, or a pane naming the machine's before its entry exists,
+/// gets 403 and journals nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pages_review_flag_is_journaled() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -5802,7 +5804,7 @@ async fn a_pages_review_flag_is_journaled() {
     let site = dir.join("site");
     std::fs::create_dir_all(&site).unwrap();
     std::fs::write(site.join("index.html"), "<p>review</p>").unwrap();
-    register(&dir, "review", std::path::Path::new("site"), "");
+    register(&dir, "usage-review", std::path::Path::new("site"), "");
     let state_file = dir.join("inst").join("spaces.json");
     std::fs::create_dir_all(state_file.parent().unwrap()).unwrap();
     let (url, _) = start_daemon(Some(state_file.clone())).await;
@@ -5816,20 +5818,17 @@ async fn a_pages_review_flag_is_journaled() {
     created(&mut ws, new_space(&dir.to_string_lossy())).await;
     let (spaces, _) = layout(&mut ws).await;
     let pane = first_pane(&spaces[0].root);
-    ok(
-        &mut ws,
-        ClientMsg::PaneSetKind {
-            home: None,
-            req: Some(40),
-            pane: pane.clone(),
-            kind: NewPaneKind::Web,
-            artifact: Some("review".into()),
-            scope: None,
-            url: None,
-            plugin: None,
-        },
-    )
-    .await;
+    let show = |scope: ArtifactScope| ClientMsg::PaneSetKind {
+        home: None,
+        req: Some(40),
+        pane: pane.clone(),
+        kind: NewPaneKind::Web,
+        artifact: Some("usage-review".into()),
+        scope: Some(scope),
+        url: None,
+        plugin: None,
+    };
+    ok(&mut ws, show(ArtifactScope::Project)).await;
     let post = |body: &'static str| {
         let (addr, pane) = (addr.clone(), pane.clone());
         async move {
@@ -5844,6 +5843,13 @@ async fn a_pages_review_flag_is_journaled() {
             response
         }
     };
+    let spoof = post(r#"{"id":"2026-10-28/1","verdict":"good"}"#).await;
+    assert!(spoof.starts_with("HTTP/1.1 403"), "{spoof}");
+    // Naming the machine scope is not enough: the machine's wheel.toml must hold the entry.
+    ok(&mut ws, show(ArtifactScope::Machine)).await;
+    let unlisted = post(r#"{"id":"2026-10-28/2","verdict":"good"}"#).await;
+    assert!(unlisted.starts_with("HTTP/1.1 403"), "{unlisted}");
+    register(&instance_dir(Some(&state_file)), "usage-review", &site, "");
     let bad = post(r#"{"id":"2026-10-28/3","verdict":"maybe"}"#).await;
     assert!(bad.starts_with("HTTP/1.1 400"), "{bad}");
     let taken = post(r#"{"id":"2026-10-28/3","verdict":"bad","note":"already do this"}"#).await;
