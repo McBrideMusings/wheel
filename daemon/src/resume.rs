@@ -423,11 +423,7 @@ pub(crate) fn codex_conversations(home: &Path, cwd: &str) -> Vec<wheel_proto::Co
                     let Some(Ok(first)) = std::fs::File::open(&file).ok().and_then(|f| std::io::BufReader::new(f).lines().next()) else {
                         continue;
                     };
-                    let Ok(meta) = serde_json::from_str::<serde_json::Value>(&first) else {
-                        continue;
-                    };
-                    let payload = &meta["payload"];
-                    let (Some(id), Some(at)) = (payload["id"].as_str(), payload["cwd"].as_str()) else {
+                    let Some((id, at)) = codex_main_thread(&first) else {
                         continue;
                     };
                     if at != cwd && at != resolved {
@@ -446,7 +442,7 @@ pub(crate) fn codex_conversations(home: &Path, cwd: &str) -> Vec<wheel_proto::Co
                             .flatten()
                             .filter(|t| !t.starts_with('<') && !t.starts_with("# AGENTS.md"))
                     });
-                    found.push((modified, listing(id.to_string(), cwd, title, modified)));
+                    found.push((modified, listing(id, cwd, title, modified)));
                 }
             }
         }
@@ -638,13 +634,27 @@ fn codex_session_in(file: &Path, cwd: &str) -> Option<ConversationWritten> {
         .lines()
         .next()?
         .ok()?;
-    let meta: serde_json::Value = serde_json::from_str(&first).ok()?;
-    let payload = meta.get("payload")?;
-    if payload.get("cwd")?.as_str()? != cwd {
+    let (id, at) = codex_main_thread(&first)?;
+    if at != cwd {
         return None;
     }
     let written = std::fs::metadata(file).and_then(|m| m.modified()).ok()?;
-    Some((payload.get("id")?.as_str()?.to_string(), written))
+    Some((id, written))
+}
+
+/// The id and directory a Codex transcript's first line (its `session_meta`) names, when it is a
+/// conversation of its own. A multi-agent worker's transcript names its parent thread, and Codex
+/// refuses to resume a worker except through that parent, so it is never one.
+fn codex_main_thread(first: &str) -> Option<(String, String)> {
+    let meta: serde_json::Value = serde_json::from_str(first).ok()?;
+    let payload = meta.get("payload")?;
+    let worker = payload.get("parent_thread_id").is_some_and(|p| !p.is_null())
+        || payload["thread_source"] == "subagent"
+        || payload["source"].get("subagent").is_some();
+    if worker {
+        return None;
+    }
+    Some((payload.get("id")?.as_str()?.to_string(), payload.get("cwd")?.as_str()?.to_string()))
 }
 
 /// Whether the agent still holds `agent`'s saved conversation: a resume of a conversation it has lost would
@@ -1553,6 +1563,32 @@ mod tests {
             .collect();
         assert_eq!(found, vec![ID.to_string()]);
         assert!(codex_sessions(&home, "/tmp/q").is_empty());
+    }
+
+    #[test]
+    fn a_codex_multi_agent_worker_is_never_the_directorys_conversation() {
+        let home = crate::test_support::scratch();
+        let day = home.join("sessions/2026/11/05");
+        std::fs::create_dir_all(&day).unwrap();
+        let parent = "01a1abf8-d4c7-7d70-b971-521c80c93735";
+        let worker = "01a1ae10-a2c3-7793-8f67-984d1efb5584";
+        let parent_file = day.join(format!("rollout-2026-11-05T08-49-33-{parent}.jsonl"));
+        std::fs::write(&parent_file, format!(r#"{{"type":"session_meta","payload":{{"id":"{parent}","cwd":"/w/oot","source":"vscode"}}}}"#)).unwrap();
+        let worker_file = day.join(format!("rollout-2026-11-05T18-34-48-{worker}.jsonl"));
+        std::fs::write(&worker_file, format!(r#"{{"type":"session_meta","payload":{{"id":"{worker}","cwd":"/w/oot","parent_thread_id":"{parent}","thread_source":"subagent","source":{{"subagent":{{"thread_spawn":{{"parent_thread_id":"{parent}"}}}}}},"multi_agent_version":"v2"}}}}"#)).unwrap();
+        // The worker wrote last, as in the incident.
+        let at = |secs| std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        std::fs::File::options().write(true).open(&parent_file).unwrap().set_modified(at(1_700_000_000)).unwrap();
+        std::fs::File::options().write(true).open(&worker_file).unwrap().set_modified(at(1_700_000_100)).unwrap();
+        let sessions = codex_sessions(&home, "/w/oot");
+        assert_eq!(sessions.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), [parent]);
+        assert_eq!(choose_conversation(&sessions, at(1_600_000_000), None, &HashSet::new()).as_deref(), Some(parent));
+        let listed = codex_conversations(&home, "/w/oot");
+        assert_eq!(listed.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), [parent]);
+        // Either marker alone makes a worker; a null parent is a conversation of its own.
+        assert!(codex_main_thread(r#"{"payload":{"id":"a","cwd":"/w","thread_source":"subagent"}}"#).is_none());
+        assert!(codex_main_thread(r#"{"payload":{"id":"a","cwd":"/w","source":{"subagent":{}}}}"#).is_none());
+        assert!(codex_main_thread(r#"{"payload":{"id":"a","cwd":"/w","parent_thread_id":null}}"#).is_some());
     }
 
     #[test]
