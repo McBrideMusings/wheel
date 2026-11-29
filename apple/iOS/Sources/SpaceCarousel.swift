@@ -633,6 +633,12 @@ struct SpaceCarousel: View {
                     tray.remove(tray.chips[n - 1].id)
                     try? await Task.sleep(for: .seconds(1))
                 }
+                // `WHEEL_ATTACH_REMOVE_OFFLINE=<n>` takes the n-th chip back once the connection to the
+                // Mac drops, as its ✕ does with no Mac to reach.
+                if let n = env["WHEEL_ATTACH_REMOVE_OFFLINE"].flatMap(Int.init), tray.chips.indices.contains(n - 1) {
+                    for _ in 0 ..< 120 where model.isConnected { try? await Task.sleep(for: .milliseconds(500)) }
+                    tray.remove(tray.chips[n - 1].id)
+                }
             } else {
                 Log.info("WHEEL_ATTACH: no paperclip (server protocol \(model.serverOffer.protocolVersion), agent pane \(firstAgent()?.pane ?? "none"))")
             }

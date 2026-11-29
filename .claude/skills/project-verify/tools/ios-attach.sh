@@ -2,8 +2,9 @@
 # § iPhone composer attachments (wheel-r7tj): a file picked on the phone is uploaded to the Mac
 # (`PUT /uploads/<pane>/<name>`), stored under the instance's `uploads/<pane>/`, and its Mac path
 # goes into the message the agent gets. A HEIC becomes a JPEG on the phone, a chip's ✕ deletes the
-# stored file, a file over 100 MB never leaves the phone, and closing the pane removes its uploads.
-# `simctl` cannot tap, so `WHEEL_ATTACH`, `WHEEL_ATTACH_REMOVE` and `WHEEL_SEND` make the calls the
+# stored file (at the next connect when the Mac cannot be reached), a file over 100 MB never leaves
+# the phone, and closing the pane removes its uploads.
+# `simctl` cannot tap, so `WHEEL_ATTACH`, `WHEEL_ATTACH_REMOVE(_OFFLINE)` and `WHEEL_SEND` make the calls the
 # pickers and buttons make. Screenshots go to WHEEL_SHOTS=<dir>.
 #
 # Needs WHEEL_IOS_APP: the built Wheel.app for the simulator (WheelPhone scheme), and a pool simulator.
@@ -93,6 +94,17 @@ sleep 1
 xcrun simctl io "$UDID" screenshot "$SHOTS/attach-failed.png" >/dev/null 2>&1
 echo "     shot $SHOTS/attach-failed.png"
 check "6: nothing reached the Mac" bash -c "! ls '$UP' | grep -q huge"
+
+# 9: a chip removed while the Mac cannot be reached has its file deleted at the next connect.
+launch SIMCTL_CHILD_WHEEL_ATTACH="$FILES/notes.txt" SIMCTL_CHILD_WHEEL_ATTACH_REMOVE_OFFLINE=1
+check "9: the note is stored" poll 40 plog "upload notes.txt: stored at $UP/"
+OFF="$(grep -o "upload notes.txt: stored at $UP/[0-9]*-notes.txt" "$PLOG" | tail -1 | sed 's|.*/||')"
+stop_daemon
+check "9: its chip removed offline waits to delete $OFF" poll 90 plog "upload $OFF to delete at the next connect"
+check "9: the file is still on the Mac meanwhile" test -e "$UP/$OFF"
+restart_daemon
+check "9: it is deleted once the phone reconnects" poll 90 plog "upload $OFF deleted on the Mac"
+check "9: and gone from the pane's uploads" bash -c "[ ! -e '$UP/$OFF' ]"
 
 # 7: closing the pane removes its uploads.
 w pane close "$P" >/dev/null

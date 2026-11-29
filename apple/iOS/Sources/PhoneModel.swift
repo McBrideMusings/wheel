@@ -587,6 +587,7 @@ final class PhoneModel {
             if case .connected = state {
                 settingListReq = nil
                 settingChangeReqs = [:]
+                for tray in trays.values { tray.connected() }
             }
             if case .connected = state, let trying {
                 self.trying = nil

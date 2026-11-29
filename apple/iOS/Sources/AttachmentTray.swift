@@ -28,6 +28,8 @@ final class AttachmentTray {
     /// Where uploads go: set by the model at each connect, nil while there is no connection.
     @ObservationIgnored var uploads: (() -> Uploads?)?
     @ObservationIgnored private var running: (id: UUID, task: Task<Void, Never>)?
+    /// Stored files whose chips went while no delete could reach the Mac, deleted at the next connect.
+    @ObservationIgnored private var undeleted: [String] = []
 
     init(pane: String, agent: String) {
         self.pane = pane
@@ -86,18 +88,40 @@ final class AttachmentTray {
             running = nil
             Log.info("upload \(item.chip.name) cancelled")
         }
-        if let stored = item.stored, let uploads = uploads?() {
-            let pane = pane
-            Task {
-                do {
-                    try await uploads.delete(name: stored.name, pane: pane)
-                    Log.info("upload \(stored.name) deleted on the Mac")
-                } catch {
-                    Log.info("upload \(stored.name) not deleted on the Mac: \(error.localizedDescription)")
-                }
-            }
+        if let stored = item.stored {
+            delete(stored.name)
         }
         next()
+    }
+
+    /// Delete the files removed while the Mac could not be reached: called at each connect.
+    func connected() {
+        let names = undeleted
+        undeleted = []
+        names.forEach(delete)
+    }
+
+    /// Delete stored file `name` on the Mac, or keep it for the next connect when the Mac cannot
+    /// be reached now.
+    private func delete(_ name: String) {
+        guard let uploads = uploads?() else {
+            undeleted.append(name)
+            Log.info("upload \(name) to delete at the next connect")
+            return
+        }
+        let pane = pane
+        Task { [self] in
+            do {
+                try await uploads.delete(name: name, pane: pane)
+                Log.info("upload \(name) deleted on the Mac")
+            } catch let refused as UploadFailed {
+                Log.info("upload \(name) not deleted on the Mac: \(refused.reason)")
+            } catch {
+                // The Mac never answered: the connection broke on the way.
+                undeleted.append(name)
+                Log.info("upload \(name) not deleted on the Mac yet (\(error.localizedDescription)); trying at the next connect")
+            }
+        }
     }
 
     func retry(_ id: UUID) {
@@ -143,6 +167,11 @@ final class AttachmentTray {
                     }
                 }
                 Log.info("upload \(name): stored at \(stored.path), \(stored.bytes) bytes in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
+                // Its chip went while the Mac finished storing it: the file goes too.
+                guard items.contains(where: { $0.chip.id == id }) else {
+                    delete(stored.name)
+                    return
+                }
                 finish(id) {
                     $0.stored = stored
                     $0.data = nil
