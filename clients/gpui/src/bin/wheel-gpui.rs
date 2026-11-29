@@ -43,7 +43,7 @@ fn main() -> Result<()> {
     // Closing the last window leaves the app running with its menu bar item (GPUI's default on
     // macOS quits only when asked); the Dock icon then opens a window.
     let app = gpui::Application::with_platform(gpui_platform::current_platform(hidden));
-    app.on_reopen(wheel_gpui::view::reopen);
+    wheel_gpui::handle_dock(&app);
     app.run(move |cx| {
         wheel_gpui::init(cx);
         let result: Result<()> = (|| {

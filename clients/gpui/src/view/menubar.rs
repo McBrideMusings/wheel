@@ -151,14 +151,19 @@ pub fn start(cx: &mut App, endpoint: Endpoint, hidden: bool) -> Entity<MenuBar> 
     menu
 }
 
-/// The Dock icon was clicked with no window visible: open one on the first session no window
+/// The Dock icon was clicked: with no main window visible, open one on the first session no window
 /// shows, or on the focused window's session when every session is shown
 /// (AppDelegate.applicationShouldHandleReopen, AppModel.openWindowForBackground). GPUI calls this
-/// only when AppKit's `hasVisibleWindows` is false (gpui_macos platform.rs `should_handle_reopen`),
-/// and a minimised window is not visible, so this opens one whether the windows are all closed or
-/// all minimised.
+/// on every click (`appkit::reopen`). A little window is no main window, and a minimised window is
+/// not visible, so this opens one whether the main windows are all closed or all minimised.
 pub fn reopen(cx: &mut App) {
     let Some(menu) = menu_bar() else { return };
+    let main_visible = crate::window_handles().into_iter().any(|(_, handle)| {
+        handle.read(cx).is_ok_and(|c| !c.is_little() && crate::appkit::window::frame(c.native().ns_view()).is_some_and(|p| p.visible))
+    });
+    if main_visible {
+        return;
+    }
     menu.update(cx, |m, cx| {
         let session = m.background_sessions().into_iter().next();
         let open = crate::windows::with(|r| r.windows.len());

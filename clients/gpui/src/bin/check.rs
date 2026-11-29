@@ -5213,6 +5213,31 @@ async fn little_windows(run: Run, id1: String, cx: &mut AsyncApp) -> Result<(Run
     let little_ls = window_ls(&out)?;
     ensure!(little_ls["little"][0]["id"] == json!(little_id) && little_ls["little"][0]["space"]["id"] == json!(little_space) && little_ls["little"][0]["owner"] == json!(id1), "wheel window ls lists the little windows as {}", little_ls["little"]);
     ensure!(little_ls["windows"].as_array().is_some_and(|w| w.iter().all(|w| w["id"] != json!(little_id))), "a little window is listed as a main window: {little_ls}");
+    // The Dock icon while a little window is the only one on screen (wheel-h9an): AppKit reports a
+    // visible window, and a main window opens all the same. The check's windows are never shown,
+    // so no main window is visible here either.
+    app_menu_bar(cx)?;
+    let before: Vec<String> = cx.update(|_| wheel_gpui::window_handles().into_iter().map(|(id, _)| id).collect());
+    cx.update(|_| wheel_gpui::appkit::reopen::click_dock(true));
+    let mut docked = None;
+    for _ in 0..50 {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        docked = cx.update(|_| wheel_gpui::window_handles().into_iter().find(|(id, _)| !before.contains(id)));
+        if docked.is_some() {
+            break;
+        }
+    }
+    let (docked_id, docked) = docked.ok_or_else(|| anyhow::anyhow!("the Dock icon with a little window visible opened no window"))?;
+    ensure!(!docked.update(cx, |c, _, _| c.is_little())?, "the Dock icon opened little window {docked_id}");
+    docked.update(cx, |c, _, cx| c.run_action("close-window", cx))?;
+    for _ in 0..30 {
+        draw(docked, None, cx).ok();
+        if cx.update(|_| wheel_gpui::window_handle(&docked_id)).is_none() {
+            break;
+        }
+        tick(cx, 100).await;
+    }
+    ensure!(cx.update(|_| wheel_gpui::window_handle(&docked_id)).is_none(), "the window the Dock icon opened, {docked_id}, did not close");
     draw(window, Some(output.join("client-little-placeholder.png")), cx)?;
     draw(little, Some(output.join("client-little-window.png")), cx)?;
     // The little window's agent pane is shorter than its label, composer and footer: nothing it
@@ -10173,7 +10198,9 @@ fn main() -> Result<()> {
     let done = passed.clone();
     let pasteboard = wheel_gpui::appkit::clipboard::use_private();
     eprintln!("check: copies and pastes go to the pasteboard {pasteboard}");
-    gpui::Application::with_platform(gpui_platform::current_platform(true)).run(move |cx| {
+    let app = gpui::Application::with_platform(gpui_platform::current_platform(true));
+    wheel_gpui::handle_dock(&app);
+    app.run(move |cx| {
         wheel_gpui::init(cx);
         cx.spawn(async move |cx| {
             match experiment(output.clone(), cx).await {

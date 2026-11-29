@@ -80,6 +80,12 @@ pub fn refresh_windows(cx: &mut App) {
 /// Set up before the first window opens: gpui-component's bindings and theme (its text inputs
 /// draw from it) in the client's palette, and the hook that gives the composer's keys to the
 /// client before the input's own bindings.
+/// The Dock icon's click runs `view::reopen`, a little window visible or not.
+pub fn handle_dock(app: &gpui::Application) {
+    app.on_reopen(view::reopen);
+    appkit::reopen::install();
+}
+
 pub fn init(cx: &mut App) {
     // The view tests run on GPUI's deterministic scheduler, which the speech threads would wake.
     #[cfg(not(test))]

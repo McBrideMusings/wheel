@@ -10,6 +10,7 @@ pub mod motion;
 pub mod page_scheme;
 pub mod pane_host;
 pub mod panels;
+pub mod reopen;
 pub mod status_item;
 pub mod video_stream;
 pub mod web;
