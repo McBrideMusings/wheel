@@ -157,7 +157,7 @@ impl Client {
         let host = crate::directory::groups().into_iter().find(|g| g.key == self.server()).map_or_else(|| self.server().to_owned(), |g| g.name);
         let pane = self.focus.current.as_deref().and_then(|id| self.leaf(id)).map(|leaf| (header::tile_mark(&leaf.kind, leaf.harness.as_deref()).to_owned(), self.pane_label(&leaf)));
         let needs_you = self.session_spaces().iter().flat_map(|s| s.shown()).any(|l| matches!(l.status, Some(PaneStatus::NeedsYou { .. })));
-        header::row(self.viewport.0, &header::Shown { space: name, host, pane, agents_mode: self.mode == "agents", needs_you })
+        header::row(self.viewport.0, &header::Shown { space: name, host, pane, agents_mode: self.mode == "agents", agents_offered: self.mode_offered("agents"), needs_you })
     }
     /// The row's chips: every button, tab and the title, with the rectangle a check presses.
     pub fn header_chips(&self) -> Vec<header::Chip> {
@@ -277,7 +277,7 @@ impl Client {
     /// What the window's body draws: `spaces` (the grid), `agents` or `orchestrator` (`WindowMode`).
     pub fn set_mode(&mut self, mode: &str) {
         self.close_title_menu();
-        if !header::MODES.iter().any(|m| m.0 == mode) {
+        if !self.mode_offered(mode) {
             self.log(format!("window mode {mode}: no such mode"));
             return;
         }
@@ -368,7 +368,7 @@ impl Client {
                 MenuRow { id: "rename-space".into(), title: "Rename Space…".into(), enabled: self.space_id.is_some(), checked: false, divided: false, heading: None },
                 MenuRow { id: "rename-window".into(), title: "Rename Window…".into(), enabled: true, checked: false, divided: false, heading: None },
             ],
-            TitleMenu::Mode => header::MODES.iter().map(|(id, title, _)| MenuRow { id: format!("mode:{id}"), title: (*title).to_owned(), enabled: true, checked: self.mode == *id, divided: false, heading: None }).collect(),
+            TitleMenu::Mode => self.modes_offered().into_iter().map(|(id, title, _)| MenuRow { checked: self.mode == id, id: format!("mode:{id}"), title, enabled: true, divided: false, heading: None }).collect(),
         }
     }
     /// Run a row of the open menu, which closes.
@@ -609,16 +609,18 @@ impl Client {
     }
 
     /// Orchestrator mode's body while no space is open on the orchestrator's folder: which folder
-    /// to open a space on.
+    /// to open a space on. A plugin mode's while its page is not showing: opening, or why not.
     pub(super) fn mode_element(&self, _cx: &mut Context<Self>) -> gpui::Div {
         let r = self.grid_area();
-        let (_, title, icon) = header::MODES.iter().find(|m| m.0 == self.mode).copied().unwrap_or(header::MODES[0]);
-        let line = match &self.orchestrator_dir {
-            Some(dir) => format!("{ORCHESTRATOR_NONE} {dir}"),
-            None => ORCHESTRATOR_READING.into(),
+        let (_, title, icon) = self.modes_offered().into_iter().find(|m| m.0 == self.mode).unwrap_or_else(|| (String::new(), self.mode.clone(), "square.grid.2x2".into()));
+        let line = match (self.mode_page_note(), &self.orchestrator_dir) {
+            (Some(note), _) => note,
+            (None, _) if self.in_plugin_mode() => String::new(),
+            (None, Some(dir)) => format!("{ORCHESTRATOR_NONE} {dir}"),
+            (None, None) => ORCHESTRATOR_READING.into(),
         };
         div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).flex().flex_col().items_center().justify_center().gap(px(6.))
-            .children(self.symbol(icon, 28., 0x5a7266))
+            .children(self.symbol(&icon, 28., 0x5a7266))
             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(title))
             .child(div().text_color(rgb(DIM)).child(line))
     }

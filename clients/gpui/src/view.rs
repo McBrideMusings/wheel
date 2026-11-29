@@ -43,6 +43,7 @@ mod plugin_date;
 mod plugin_draw;
 pub use plugin_draw::{COMPONENTS as PLUGIN_COMPONENTS, MODIFIERS as PLUGIN_MODIFIERS};
 mod plugin_embeds;
+mod modes;
 mod procs;
 mod queue;
 mod topic;
@@ -403,6 +404,10 @@ pub struct Client {
     pub toast_sources: crate::toasts::Sources,
     /// The `[[title.button]]` entries wheeld merged for each space (ADR-0037), and the spaces asked.
     pub title_buttons: HashMap<String, Vec<TitleButtonInfo>>,
+    /// Each space's `[[mode]]` entries by space id (`modes_changed`).
+    pub modes: HashMap<String, Vec<wheel_proto::ModeInfo>>,
+    /// The page asked for the plugin mode the window shows (`mode_page`).
+    pub mode_page: Option<modes::ModePageAsk>,
     title_asked: HashSet<String>,
     /// The menu open under a title-row button.
     pub title_menu: Option<TitleMenu>,
@@ -611,7 +616,7 @@ impl Client {
             keymap: Keymap::default(), keybind: String::new(), runners: vec![], runners_space: None, command_palette: None, recent_dirs: vec![], palette_artifacts: vec![], palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, routed: vec![], actions_log: vec![], close_window_requested: false,
             settings_open: false, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), settings_status_poll: false, settings_edit: None, command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, running: Default::default(),
-            posted: vec![], toast_sources, title_buttons: HashMap::new(), title_asked: HashSet::new(), title_menu: None, mode: "spaces".into(), spaces_mode_space: None, surface, pinned: false, usage_open: false, usage_refreshing: false,
+            posted: vec![], toast_sources, title_buttons: HashMap::new(), modes: HashMap::new(), mode_page: None, title_asked: HashSet::new(), title_menu: None, mode: "spaces".into(), spaces_mode_space: None, surface, pinned: false, usage_open: false, usage_refreshing: false,
             session_show_req: None, orchestrator_dir: None, session_to_show: None, symbols: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], toasts_all: false, procs: crate::procs::Procs::default(), queue: crate::queue::Tray::default(), topic: crate::topic::Line::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
@@ -651,6 +656,9 @@ impl Client {
                     self.apply(layout, !fresh);
                     self.prune_plugins();
                     // A wheeld that carries the lists in `status` needs no asking; an older one is asked.
+                    if let ServerMsg::Status { modes, .. } = message.as_ref() {
+                        self.take_status_modes(modes);
+                    }
                     let carried = match message.as_ref() {
                         ServerMsg::Status { title_buttons, .. } if !title_buttons.is_empty() => {
                             self.title_buttons = title_buttons.clone().into_iter().collect();
@@ -1087,9 +1095,10 @@ impl Client {
         self.spaces.iter().find(|s| same_dir(&s.cwd, dir)).map(|s| s.id.as_str())
     }
     /// Whether the body draws something of its own in place of the shown space's grid: the Agents
-    /// surface, or Orchestrator mode's empty state while no space is open on the orchestrator's folder.
+    /// surface, Orchestrator mode's empty state while no space is open on the orchestrator's folder,
+    /// or a plugin mode's page.
     pub fn grid_off(&self) -> bool {
-        self.mode == "agents" || self.mode == "orchestrator" && self.orchestrator_space().is_none()
+        self.mode == "agents" || self.mode == "orchestrator" && self.orchestrator_space().is_none() || self.in_plugin_mode()
     }
     pub fn window_id(&self) -> &str {
         &self.window_id
@@ -2887,6 +2896,7 @@ impl Render for Client {
             self.address_edit = None;
         }
         crate::crash_guard::mark_space(self.space_id.as_deref().unwrap_or(""));
+        self.sync_mode();
         let space_held = self.space_id.as_deref().is_some_and(|s| self.quarantine.isolates_space(s));
         // A quarantined space opens none of its views and draws its card in place of its panes.
         // The Agents surface and Orchestrator mode's empty state draw in place of the grid.

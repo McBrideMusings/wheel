@@ -1671,6 +1671,18 @@ pub enum ClientMsg {
         space: String,
         id: String,
     },
+    /// The page a window shows in plugin mode `mode` of `space` (`[[mode]]`, an entry naming an
+    /// artifact): wheeld resolves the artifact in the space as `wheel artifact` does (project, then
+    /// machine), keeps a page for it served at `/artifacts/<id>/` as a plugin pane's embed is
+    /// (watched, refreshed, `pane_reload` with `pane` the id), and replies `mode_page` with its id.
+    /// The same space and mode get the same id while the entry names the same artifact. Refused for
+    /// a mode the space does not list, a hidden one, and a built-in.
+    ModePage {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        space: String,
+        mode: String,
+    },
     /// The groups a `[streams]` table names for `space`, project over machine, with each source,
     /// its problems and whether the group runs. Replies `streams`.
     StreamLs {
@@ -2362,6 +2374,9 @@ pub enum ServerMsg {
         /// draws a space's row whole from its first frame.
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         title_buttons: std::collections::BTreeMap<String, Vec<TitleButtonInfo>>,
+        /// Each space's `[[mode]]` entries by space id, as `modes_changed` sends them.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        modes: std::collections::BTreeMap<String, Vec<ModeInfo>>,
         /// Every agent the daemon knows, with whether its program was found, sorted by name.
         #[serde(default)]
         agents: Vec<AgentInfo>,
@@ -3002,6 +3017,22 @@ pub enum ServerMsg {
         space: String,
         buttons: Vec<TitleButtonInfo>,
     },
+    /// A space's `[[mode]]` entries changed (this machine's `wheel.toml` or the space's). Sent to
+    /// every client.
+    ModesChanged {
+        space: String,
+        modes: Vec<ModeInfo>,
+    },
+    /// The page plugin mode `mode` shows, in reply to `mode_page`: `id` is the page id to load at
+    /// `/artifacts/<id>/`, `scope` where the artifact resolved.
+    ModePage {
+        req: u64,
+        space: String,
+        mode: String,
+        artifact: String,
+        scope: ArtifactScope,
+        id: String,
+    },
     /// The groups `StreamLs` asked for, in group name order.
     Streams {
         req: u64,
@@ -3217,6 +3248,7 @@ impl ServerMsg {
             | ServerMsg::PluginLogs { req, .. }
             | ServerMsg::PluginAction { req, .. }
             | ServerMsg::PluginEmbed { req, .. }
+            | ServerMsg::ModePage { req, .. }
             | ServerMsg::PluginStream { req, .. }
             | ServerMsg::Builtins { req, .. }
             | ServerMsg::BuiltinEdited { req, .. }
@@ -3255,6 +3287,7 @@ impl ServerMsg {
             | ServerMsg::PageData { .. }
             | ServerMsg::UsageChanged { .. }
             | ServerMsg::TitleButtonsChanged { .. }
+            | ServerMsg::ModesChanged { .. }
             | ServerMsg::DevicesChanged { .. }
             | ServerMsg::Paired { .. }
             | ServerMsg::DeviceConnected { .. }
@@ -4602,6 +4635,25 @@ pub struct TitleButtonInfo {
     pub enabled: bool,
     /// Whether a press runs something.
     pub has_command: bool,
+    /// The file that set it: the project's, or this machine's when the project does not.
+    pub origin: SettingOrigin,
+}
+
+/// One window mode after the machine's and the project's `[[mode]]` entries are merged by `id`.
+/// An entry with a built-in mode's id (`spaces`, `agents`, `orchestrator`) only hides it; any other
+/// id adds a mode whose body shows artifact `artifact`, with the `label` and `icon` (an SF Symbol)
+/// the mode menu draws. A hidden entry stays in the list so a project can hide a machine's mode.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModeInfo {
+    pub id: String,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact: Option<String>,
     /// The file that set it: the project's, or this machine's when the project does not.
     pub origin: SettingOrigin,
 }
