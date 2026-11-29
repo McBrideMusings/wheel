@@ -5218,7 +5218,8 @@ async fn little_windows(run: Run, id1: String, cx: &mut AsyncApp) -> Result<(Run
     // so no main window is visible here either.
     app_menu_bar(cx)?;
     let before: Vec<String> = cx.update(|_| wheel_gpui::window_handles().into_iter().map(|(id, _)| id).collect());
-    cx.update(|_| wheel_gpui::appkit::reopen::click_dock(true));
+    // Outside `cx.update`: GPUI's reopen callback borrows the app itself.
+    wheel_gpui::appkit::reopen::click_dock(true);
     let mut docked = None;
     for _ in 0..50 {
         pump(&mut connection, 100, &mut layouts, window, cx).await?;
