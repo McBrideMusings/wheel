@@ -964,7 +964,7 @@ async fn wait_pane(run: &mut Run, pane: &str, what: &str, want: impl Fn(&Value) 
     anyhow::bail!("{what}: the pane's footer is {}; the pane is {shown}; focus {focus}; {menus}", state["footer"])
 }
 
-/// Send `text` to the agent in `pane` through `wheel agent send`, as background-footer.sh does.
+/// Send `text` to the agent in `pane` through `wheel agent send`, as a person's script would.
 async fn agent_send(pane: &str, text: &str, cx: &mut AsyncApp) -> Result<()> {
     let mut child = std::process::Command::new(std::env::var("WHEEL_CLIENT_CLI")?)
         .args(["--url", &default_url(), "--token-file", &default_token_file().to_string_lossy(), "agent", "send", "--timeout", "60", pane, text])
