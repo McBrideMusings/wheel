@@ -58,15 +58,15 @@ struct Slot {
     looking: bool,
 }
 
+/// Answers whether wheeld can read a folder: none when it can, else why not.
+type Check = Arc<dyn Fn(&Path) -> Option<String> + Send + Sync>;
+
 /// Looks at the guarded folders from threads of its own and keeps the answers.
 ///
 /// `opendir` on a folder macOS guards does not fail while the permission prompt is open: it waits
 /// for the person's answer, for minutes if they are away. So a look runs on its own thread, at most
 /// one per folder at a time, and a reply uses the last answer. A folder with no answer yet after
 /// `wait` is reported as waiting for permission, never as an error.
-/// Answers whether wheeld can read a folder: none when it can, else why not.
-type Check = Arc<dyn Fn(&Path) -> Option<String> + Send + Sync>;
-
 pub struct Probe {
     slots: Arc<Mutex<Vec<Slot>>>,
     answered: Arc<Condvar>,
