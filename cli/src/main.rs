@@ -2918,14 +2918,14 @@ async fn term_open(conn: &mut Conn, cwd: Option<String>, cols: u16, rows: u16) -
     }
 }
 
-/// The space a command acts on: `--space` as given, else the `WHEEL_SPACE` a page run carries,
+/// The space a command acts on: `--space` (an id or a unique name), else the `WHEEL_SPACE` a page run carries,
 /// else the space that holds `WHEEL_PANE` right now (it moves with the pane), else None: the
 /// daemon has no active space to fall back on, so a call that needs one fails naming `--space`.
 /// An empty `--space` or `WHEEL_SPACE` counts as unset: `--space "$WHEEL_SPACE"` in an agent,
 /// which wheeld starts without `WHEEL_SPACE`, expands to `--space ""`.
 async fn default_space(conn: &mut Conn, space: Option<String>) -> Result<Option<String>, Fail> {
     if let Some(space) = given_space(space, std::env::var("WHEEL_SPACE").ok()) {
-        return Ok(Some(space));
+        return resolve_space(conn, &space).await.map(Some);
     }
     let Ok(pane) = std::env::var("WHEEL_PANE") else {
         return Ok(None);
@@ -5705,6 +5705,7 @@ async fn session(conn: &mut Conn, command: SessionCommand) -> Result<(), Fail> {
 }
 
 /// The id of the space named by `text`, an id or a name; says which names it could have meant.
+/// No match or several fail as a refusal (exit 6), the same as an unknown id wheeld refuses.
 async fn resolve_space(conn: &mut Conn, text: &str) -> Result<String, Fail> {
     let req = conn.req();
     let ServerMsg::Status { spaces, .. } =
@@ -5718,7 +5719,7 @@ async fn resolve_space(conn: &mut Conn, text: &str) -> Result<String, Fail> {
     let named: Vec<_> = spaces.iter().filter(|s| s.name == text).collect();
     match named.as_slice() {
         [one] => Ok(one.id.clone()),
-        [] => Err(Fail::Other(format!(
+        [] => Err(Fail::Daemon(format!(
             "no space {text}; the spaces are {}",
             spaces
                 .iter()
@@ -5726,7 +5727,7 @@ async fn resolve_space(conn: &mut Conn, text: &str) -> Result<String, Fail> {
                 .collect::<Vec<_>>()
                 .join(", ")
         ))),
-        many => Err(Fail::Other(format!(
+        many => Err(Fail::Daemon(format!(
             "{} spaces are named {text}; use one of their ids: {}",
             many.len(),
             many.iter()
