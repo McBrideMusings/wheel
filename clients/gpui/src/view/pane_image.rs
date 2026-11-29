@@ -114,8 +114,7 @@ impl Client {
             return;
         }
         if !self.native_panes.iter().any(|p| p == pane) {
-            // The window draws this pane itself (a chat, or a pane whose view went away when it
-            // switched kind, which stays opened but hidden): no native view has a picture of it to give.
+            // The window draws this pane itself (a chat, a terminal): no native view has a picture of it to give.
             self.pane_images.window_shots.push(pane.to_owned());
             return;
         }

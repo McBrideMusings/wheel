@@ -2354,8 +2354,10 @@ impl Client {
             self.placed.insert(id, (rect, true, vec![], 1.));
         }
         let alive: HashSet<&str> = self.spaces.iter().flat_map(|s| s.shown()).map(|l| l.id.as_str()).collect();
+        // A pane that left, or that switched to a kind with no page view, closes its view.
+        let pages: HashSet<&str> = self.spaces.iter().flat_map(|s| s.shown()).filter(|l| matches!(l.kind.as_str(), "web" | "browser")).map(|l| l.id.as_str()).collect();
         for id in self.opened.keys().cloned().collect::<Vec<_>>() {
-            if !self.awaiting_layout && !alive.contains(id.as_str()) {
+            if !self.awaiting_layout && !pages.contains(id.as_str()) {
                 self.native.close(&id);
                 self.opened.remove(&id);
                 self.placed.remove(&id);

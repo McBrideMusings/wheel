@@ -2,7 +2,7 @@
 # § Web-server app in a pane (wheel-t5yu): an `app` entry whose program serves HTTP shows in a web
 # pane of the Mac app through the daemon's proxy. A page that streams server-sent events updates
 # without a reload, the pane's text equals a direct load of the program's own address, and a
-# stopped app shows a page saying it is not running. Needs `python3 clients/gpui/tools/build.py` and jq. With
+# stopped app shows a page saying it is not running. A pane switched to a terminal closes its page view. Needs `python3 clients/gpui/tools/build.py` and jq. With
 # WHEEL_SHOTS set, keeps app-proxy-<page|stopped>.png.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"
@@ -52,4 +52,8 @@ shot page
 expect_exit 0 "the app stops" w artifact app stop "$P"
 check "the pane says the app is not running" poll 20 sh -c "[ \"\$(curl -s -X POST -H 'Authorization: Bearer $(TOKEN)' -d '{\"pane\":\"$P\",\"js\":\"location.reload(), document.body.innerText\"}' http://127.0.0.1:$DEBUG_PORT/web/eval | grep -c 'app is not running')\" = 1 ]"
 shot stopped
+
+# A pane switched to a terminal closes its page view, so a script sent to it is refused (wheel-9yu6.22).
+expect_exit 0 "the pane becomes a terminal" w pane kind "$P" terminal
+check "a script sent to the terminal pane is refused" poll 20 sh -c "[ \"\$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Authorization: Bearer $(TOKEN)' -d '{\"pane\":\"$P\",\"js\":\"1\"}' http://127.0.0.1:$DEBUG_PORT/web/eval)\" = 404 ]"
 finish
