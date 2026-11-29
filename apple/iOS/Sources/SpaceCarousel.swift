@@ -80,6 +80,10 @@ struct SpaceCarousel: View {
                     .overlay(alignment: .top) {
                         if model.voice.stage != .off, model.voice.layout == .pill { VoicePill(model: model).padding(.top, 6) }
                     }
+                    // Over the pages, so it pushes nothing when it comes or goes.
+                    .overlay(alignment: .top) {
+                        if model.showsServerBehind { ServerBehindNotice(model: model).padding(.horizontal, 12).padding(.top, 6) }
+                    }
                     .padding(.bottom, !panesOpen && spacesMode && !orchestratorMode && model.activeSpace.flatMap { model.sheet(in: $0.id) } != nil ? PinSheetView<EmptyView>.headerHeight : 0)
                     if !panesOpen, spacesMode, !orchestratorMode, let space = model.activeSpace, let sheet = model.sheet(in: space.id),
                        let pane = space.allPanes.first(where: { $0.id == sheet.pane }) {
@@ -767,6 +771,35 @@ private struct NoOrchestrator: View {
 /// A plugin pane's page: the script's view, and over its top edge the script's last failure while it lasts, as the
 /// Mac shows it in the pane's header. The line lies over the view, so nothing in the view moves when it comes or goes;
 /// the last good view stays under it.
+/// wheeld is older than this app: it lacks ops this app sends, so what needs them is hidden until
+/// wheeld restarts, which the phone cannot do (ADR-0050).
+private struct ServerBehindNotice: View {
+    let model: PhoneModel
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "arrow.clockwise.circle").foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("wheeld on \(model.serverName) is older than this app").font(.subheadline.weight(.semibold))
+                Text("Restart wheeld there to turn on what it lacks.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button { model.closeServerBehind() } label: {
+                Image(systemName: "xmark").frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel("Close")
+            .padding(.top, -12).padding(.trailing, -12)
+        }
+        .padding(12)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityIdentifier("server behind")
+    }
+}
+
 private struct PluginPage: View {
     let model: PhoneModel
     /// The plugin pane's id.

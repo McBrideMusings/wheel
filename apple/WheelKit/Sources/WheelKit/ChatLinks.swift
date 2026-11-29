@@ -1,17 +1,18 @@
 import Foundation
 
-/// How a reply's links behave, from the `chat.links.*` settings.
+/// How a reply's links behave, from the `chat.links.*` settings and `links.open`.
 public struct ChatLinkSettings: Sendable, Equatable {
     public enum Files: String, Sendable, CaseIterable { case pane, off }
     public enum FileLabel: String, Sendable, CaseIterable { case name, full }
-    public enum Web: String, Sendable, CaseIterable { case pane, system }
+    /// `links.open`: where a page opens, in Wheel or with the system's browser.
+    public enum Open: String, Sendable, CaseIterable { case wheel, os }
     /// `link` is the system link colour, `text` the reply's own colour, `accent` the accent colour.
     public enum LinkColor: String, Sendable, CaseIterable { case link, text, accent }
 
     public var files: Files = .pane
     public var fileLabel: FileLabel = .name
     public var panes = true
-    public var web: Web = .pane
+    public var open: Open = .wheel
     /// Underline every link in a reply.
     public var underline = true
     public var color: LinkColor = .link
