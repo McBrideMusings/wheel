@@ -1805,7 +1805,7 @@ async fn footer(run: Run, agent_pane: String, agent_name: String, cli_path: Stri
     let footer_ids: Vec<String> = window.update(cx, |c, _, _| c.controls_drawn(&agent_name))?.into_iter().filter(|(_, b)| b.1 >= composer_b.1 + composer_b.3).map(|(id, _)| id).collect();
     ensure!(footer_ids.iter().all(|id| id.starts_with("footer:")), "the status line draws more than status: {footer_ids:?}");
     ensure!(item(&footer_before, "directory").is_some_and(|d| d.starts_with('~') || d.starts_with('/')), "no directory in the footer: {footer_before:?}");
-    ensure!(item(&footer_before, "home").is_some(), "no home in the footer: {footer_before:?}");
+    ensure!(item(&footer_before, "home").is_none(), "the footer still lists the home: {footer_before:?}");
     let controls = window.update(cx, |c, _, _| c.config_controls(&agent_name))?;
     ensure!(controls.first().is_some_and(|(id, _)| id == "model") && controls.iter().any(|(id, _)| id == "mode"), "config controls drawn: {controls:?}");
     let press = |native: &Native, b: (f32, f32, f32, f32)| {

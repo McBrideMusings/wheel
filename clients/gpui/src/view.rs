@@ -1434,7 +1434,7 @@ impl Client {
     pub fn footer_items_all(&self, agent: &str) -> Vec<(String, String)> {
         let Some(t) = self.transcripts.get(agent) else { return vec![] };
         let (space, leaf) = self.spaces.iter().find_map(|s| s.shown().find(|l| l.agent.as_deref() == Some(agent)).map(|l| (s.id.clone(), l.clone()))).unzip();
-        footer_items(&self.footer_items_for(space.as_deref()), t, leaf.as_ref(), &self.agents)
+        footer_items(&self.footer_items_for(space.as_deref()), t, leaf.as_ref(), &self.agents, &self.settings.usage)
     }
     /// What `agent`'s context ring reads beside it: the percent, or the raw figures after a click.
     pub fn context_text(&self, agent: &str) -> Option<String> {
@@ -2501,7 +2501,7 @@ impl Client {
                 .child(list(state, cx.processor(move |this, ix, _, cx| this.column_item(&a, ix, cx))).size_full())
         });
         let focused = self.keyboard_target().as_ref() == Some(&p.leaf.id);
-        let items = footer_items(&self.footer_items_for(self.space_id.as_deref()), t.unwrap_or(&EMPTY), Some(&p.leaf), &self.agents);
+        let items = footer_items(&self.footer_items_for(self.space_id.as_deref()), t.unwrap_or(&EMPTY), Some(&p.leaf), &self.agents, &self.settings.usage);
         // The pane's padding and its 1 px border on each side.
         let (items, more) = fit_footer(window, items, r.w - 2. * PAD - 2.);
         if let Some(a) = agent {
@@ -3699,20 +3699,20 @@ fn paint_ring(bounds: Bounds<Pixels>, fraction: f32, tint: u32, window: &mut Win
 
 /// The footer's items for a transcript as text, (item, text), in the order the setting says; an
 /// item with nothing to show is left out (`ChatView.swift`'s `footerItem`).
-fn footer_items(order: &[String], t: &Transcript, leaf: Option<&Leaf>, agents: &[AgentInfo]) -> Vec<(String, String)> {
+fn footer_items(order: &[String], t: &Transcript, leaf: Option<&Leaf>, agents: &[AgentInfo], board: &wheel_proto::UsageBoard) -> Vec<(String, String)> {
+    let harness = leaf.and_then(|l| l.harness.as_deref()).unwrap_or("claude");
+    let listed = agents.iter().find(|a| a.name == harness).and_then(|a| a.home.as_deref());
+    let home = footer::shown_home(t.footer.as_ref().and_then(|f| f.home.as_deref()), harness, listed);
     let mut out = vec![];
     for item in order {
         let text = match item.as_str() {
             // `context` is the composer row's ring (`context_ring`).
             "background" => t.footer.as_ref().and_then(footer::background_text),
             "directory" => t.footer.as_ref().map(footer::shown_directory),
-            "home" => leaf.map(|l| {
-                let harness = l.harness.as_deref().unwrap_or("claude");
-                let listed = agents.iter().find(|a| a.name == harness).and_then(|a| a.home.as_deref());
-                footer::shown_home(t.footer.as_ref().and_then(|f| f.home.as_deref()), harness, listed)
-            }),
             "branch" => t.footer.as_ref().and_then(|f| f.branch.as_ref()).map(|b| format!("\u{2387} {b}")),
             "changes" => t.footer.as_ref().and_then(footer::changes_text),
+            "profile" => leaf.and_then(|_| footer::profile_text(board, harness, &home)),
+            "billing" => leaf.and_then(|_| footer::billing_text(board, harness, &home, &t.config)),
             _ => None,
         };
         if let Some(text) = text {

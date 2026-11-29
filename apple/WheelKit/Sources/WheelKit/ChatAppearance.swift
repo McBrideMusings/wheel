@@ -57,7 +57,7 @@ public struct ChatAppearance: Sendable, Equatable {
     public var links = ChatLinkSettings()
     /// What the line under the composer shows, in order: `chat.footer.items`.
     public var footerItems: [String] = ChatAppearance.defaultFooterItems
-    public static let defaultFooterItems = ["context", "background", "directory", "home", "branch", "changes"]
+    public static let defaultFooterItems = ["context", "background", "directory", "branch", "changes", "profile", "billing"]
     /// Draw an image a reply shows in the transcript; false leaves it a link.
     public var imagesInline = true
     /// The tallest an inline image may be, in points.
