@@ -2835,6 +2835,9 @@ impl Render for Client {
         if self.voice.as_ref().is_some_and(|s| !s.shown(self.scene().0.iter().map(|p| p.leaf.id.as_str()))) {
             self.close_voice();
         }
+        // Before the layers: a motion ending between the two would let `sync_terms` send the
+        // grid of a frame drawn mid-motion, then the end's grid on the next frame.
+        let moving = self.tick_motion(window, cx);
         let layers = self.layers();
         if std::mem::take(&mut self.close_window_requested) {
             window.remove_window();
@@ -2866,7 +2869,6 @@ impl Render for Client {
         let layers = if space_held || grid_off || server_stopped { vec![] } else { layers };
         let leaves: Vec<Placed> = layers.iter().flat_map(|l| l.leaves.iter().cloned()).collect();
         self.grid_drawn = layers.first().map(|l| l.leaves.iter().map(|p| (p.leaf.id.clone(), p.rect)).collect()).unwrap_or_default();
-        let moving = self.tick_motion(window, cx);
         self.sync_native(&layers);
         self.count_drawn_embeds();
         self.recount_embeds_after_paint(window, cx);

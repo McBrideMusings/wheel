@@ -416,6 +416,10 @@ pub struct TermModel {
     pub exited: Option<Option<u32>>,
     /// The grid last sent as `term_resize` since the last attach.
     sent: Option<(u16, u16)>,
+    /// The grid the screen has, sent or not.
+    size: (u16, u16),
+    /// wheeld answered the last attach: until then a grid sent would be sent again after it.
+    attached: bool,
     /// The bytes of `term_output` fed since the model was made, replays included.
     pub received: u64,
     /// Whether a mouse button is held, which button-event mouse reports (mode 1002) follow.
@@ -451,6 +455,8 @@ impl TermModel {
             title: None,
             exited: None,
             sent: None,
+            size: (cols, rows),
+            attached: false,
             received: 0,
             button_down: false,
             mouse_size: None,
@@ -461,8 +467,9 @@ impl TermModel {
         Ok(model)
     }
 
-    /// Ask wheeld to stream this term to the connection.
-    pub fn attach(&self) -> ClientMsg {
+    /// Ask wheeld to stream this term to the connection; no grid goes until it answers.
+    pub fn attach(&mut self) -> ClientMsg {
+        self.attached = false;
         ClientMsg::TermAttach { req: None, id: self.id.clone(), whole_lines: false }
     }
 
@@ -480,6 +487,7 @@ impl TermModel {
                 self.exited = None;
                 // Another client may have sized the term since: the next resize goes whatever it is.
                 self.sent = None;
+                self.attached = true;
                 true
             }
             ServerMsg::TermOutput { id, data } if *id == self.id => {
@@ -522,12 +530,19 @@ impl TermModel {
         ClientMsg::TermInput { req: None, id: self.id.clone(), data: base64::engine::general_purpose::STANDARD.encode(bytes) }
     }
 
-    /// Size the screen to `cols` x `rows`; the `term_resize` to send when the grid changed.
+    /// Size the screen to `cols` x `rows`; the `term_resize` to send when the grid changed and
+    /// wheeld has answered the attach.
     pub fn resize(&mut self, cols: u16, rows: u16, cell: CellMetrics) -> Option<ClientMsg> {
         if self.sent == Some((cols, rows)) {
             return None;
         }
-        self.terminal.resize(cols, rows, cell.width.round() as u32, cell.height.round() as u32).ok()?;
+        if self.size != (cols, rows) {
+            self.terminal.resize(cols, rows, cell.width.round() as u32, cell.height.round() as u32).ok()?;
+            self.size = (cols, rows);
+        }
+        if !self.attached {
+            return None;
+        }
         self.sent = Some((cols, rows));
         Some(ClientMsg::TermResize { req: None, id: self.id.clone(), cols, rows })
     }
@@ -1086,6 +1101,12 @@ mod tests {
     fn a_resize_is_sent_once_per_grid() {
         let mut m = model(80, 24);
         let cell = CellMetrics { width: 8.0, height: 17.0 };
+        // Before wheeld answers the attach the screen takes the grid and nothing is sent, since
+        // the answer would make the grid go a second time.
+        let _ = m.attach();
+        assert!(m.resize(97, 34, cell).is_none());
+        assert_eq!(m.frame().unwrap().cols, 97);
+        m.receive(&ServerMsg::TermAttached { req: None, id: "t1".into(), replay_bytes: 0 });
         assert!(matches!(m.resize(97, 34, cell), Some(ClientMsg::TermResize { cols: 97, rows: 34, .. })));
         assert!(m.resize(97, 34, cell).is_none());
         assert_eq!(m.frame().unwrap().cols, 97);

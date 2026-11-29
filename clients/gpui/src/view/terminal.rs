@@ -142,9 +142,10 @@ impl Client {
     }
 
     /// A new connection streams nothing until each term is attached again; the replay redraws it.
-    pub(super) fn reattach_terms(&self) {
-        for model in self.terms.models.values() {
-            self.send(&model.attach());
+    pub(super) fn reattach_terms(&mut self) {
+        let attaches: Vec<ClientMsg> = self.terms.models.values_mut().map(TermModel::attach).collect();
+        for msg in attaches {
+            self.send(&msg);
         }
     }
 
@@ -214,7 +215,7 @@ impl Client {
                 }
             }
             if !self.terms.models.contains_key(&term)
-                && let Ok(model) = TermModel::new(&term, grid.0, grid.1, &look, dark)
+                && let Ok(mut model) = TermModel::new(&term, grid.0, grid.1, &look, dark)
             {
                 out.push(model.attach());
                 self.terms.models.insert(term.clone(), model);

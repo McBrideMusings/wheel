@@ -28,6 +28,12 @@ for p in $P1 $P2 $P3 $P4; do
   check "pane $p has an attached terminal" wait_st ".panes[\"$p\"].terminal.cols != null" 30
 done
 sleep 2
+# A grid goes to wheeld once per change: the attach's answer never makes the first one go again.
+REPEATS='[.panes[] | .terminal.sent_grids? // empty | . as $g | range(1; length) | select($g[.] == $g[. - 1])] | length'
+for p in $P1 $P2 $P3 $P4; do
+  check "pane $p sent its first grid" test "$(st ".panes[\"$p\"].terminal.sent_grids | length")" -ge 1
+done
+eq "no terminal sends the same grid twice in a row at start" "$(st "$REPEATS")" 0
 app_post "/focus?pane=$P1" >/dev/null
 
 # One recording: <seconds> of <driver function>, the report on stdout.
@@ -106,6 +112,7 @@ check "the drag drew frames" test "$(field "$DRAG" .frames)" -gt 30
 check "a divider drag re-runs at most one body per pane" test "$(field "$DRAG" .bodies_total)" -le 4
 check "a divider drag sends at most one termResize per terminal" test "$(field "$DRAG" .term_resizes)" -le 4
 check "four zoom toggles send one termResize each" test "$(field "$ZOOM" .term_resizes)" -le 4
+eq "no terminal sends the same grid twice in a row through the motion" "$(st "$REPEATS")" 0
 eq "the zoom takes 220 ms at normal speed" "$(field "$ZOOM" .animation_ms)" 220
 # A resize lays out the whole window on every step, so any view whose layout cost grows with the
 # window's width (a strip measuring candidate rows, a transcript re-measuring rows) shows here.
