@@ -77,8 +77,15 @@ const NOT_ACTIONS: &[&str] = &[
 ];
 
 /// The reports programs send on their own: one per dashboard push, per status-line tick, per
-/// agent state change. Journaled only when one fails, so a failing report stays visible.
-const REPORTS: &[&str] = &["artifact_data", "pane_report_context", "pane_report"];
+/// agent state change, per batch a browser pane's page writes to its console, per inspect reply.
+/// Journaled only when one fails, so a failing report stays visible.
+const REPORTS: &[&str] = &[
+    "artifact_data",
+    "pane_report_context",
+    "pane_report",
+    "pane_console",
+    "inspected",
+];
 
 /// One request a client made, as the journal records it.
 pub(crate) struct Action<'a> {
