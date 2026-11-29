@@ -8,34 +8,75 @@
   body { margin: 0; background: var(--bg); color: var(--label); font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
   .notice { margin: 24px auto; max-width: 560px; padding: 14px 16px; border: 1px solid var(--separator); border-radius: 10px; color: var(--secondary); font-family: -apple-system, system-ui, sans-serif; font-size: 13px; }
   .notice.bad { color: var(--red); border-color: var(--red); }
+  main { padding-bottom: 120px; }
   section { border-bottom: 1px solid var(--separator); }
-  h2 { position: sticky; top: 0; margin: 0; padding: 6px 12px; background: var(--bg); border-bottom: 1px solid var(--separator); font: 600 12px/1.4 -apple-system, system-ui, sans-serif; display: flex; gap: 10px; align-items: baseline; }
+  h2 { position: sticky; top: 0; z-index: 1; margin: 0; padding: 6px 12px; background: var(--bg); border-bottom: 1px solid var(--separator); font: 600 12px/1.4 -apple-system, system-ui, sans-serif; display: flex; gap: 10px; align-items: baseline; }
   h2 .count { font-weight: 400; color: var(--secondary); }
   h2 .add { color: var(--green); }
   h2 .del { color: var(--red); }
   .scroll { overflow-x: auto; }
   .row { display: flex; min-width: max-content; white-space: pre; }
-  .row .n { flex: none; width: 4.5em; padding: 0 6px; text-align: right; color: var(--secondary); user-select: none; }
+  .row .g { flex: none; width: 20px; display: flex; align-items: center; justify-content: center; }
+  .row .g button { all: unset; width: 16px; height: 16px; line-height: 16px; text-align: center; border-radius: 4px; background: var(--accent); color: var(--on-accent); font: 600 12px/16px -apple-system, system-ui, sans-serif; cursor: pointer; visibility: hidden; }
+  .row:hover .g button, .row .g button:focus-visible { visibility: visible; }
+  .row .n { flex: none; width: 4.5em; padding: 0 6px; text-align: right; color: var(--secondary); user-select: none; font-variant-numeric: tabular-nums; }
   .row .t { flex: 1; padding: 0 8px; }
   .row.add { background: var(--green-fill); color: var(--green); }
   .row.del { background: var(--red-fill); color: var(--red); }
   .row.hunk { background: var(--blue-fill); color: var(--blue); }
   .row.meta { color: var(--secondary); }
+  .row.picked { box-shadow: inset 3px 0 0 var(--accent); background: var(--accent-fill); }
+  .gap { display: flex; gap: 8px; align-items: center; padding: 2px 12px 2px 32px; background: var(--fill); color: var(--secondary); font: 11px/18px -apple-system, system-ui, sans-serif; }
+  .gap button, .bar button, .card button { all: unset; cursor: pointer; color: var(--accent); }
+  .gap button:focus-visible, .bar button:focus-visible, .card button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+  .card { margin: 4px 12px 6px 32px; padding: 8px 10px; max-width: 640px; border: 1px solid var(--separator); border-radius: 8px; background: var(--group); font: 13px/1.45 -apple-system, system-ui, sans-serif; white-space: normal; }
+  .card .where { color: var(--secondary); font-size: 11px; display: flex; gap: 10px; }
+  .card .where button { margin-left: auto; }
+  .card .body { white-space: pre-wrap; margin-top: 2px; }
+  .card textarea, .bar textarea { display: block; width: 100%; resize: vertical; font: inherit; padding: 6px 8px; border: 1px solid var(--separator-strong); border-radius: 6px; background: var(--bg); color: var(--label); }
+  .card textarea { min-height: 64px; margin-top: 4px; }
+  .card .actions { display: flex; gap: 14px; justify-content: flex-end; margin-top: 6px; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; gap: 12px; align-items: flex-end; padding: 8px 12px; background: var(--bg); border-top: 1px solid var(--separator); font: 13px/1.45 -apple-system, system-ui, sans-serif; }
+  .bar textarea { flex: 1; height: 52px; min-height: 52px; }
+  .bar .side { flex: none; width: 150px; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
+  .bar .side .count { color: var(--secondary); font-variant-numeric: tabular-nums; }
+  .bar .side .status { color: var(--secondary); font-size: 11px; height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
+  .bar .side .status.ok { color: var(--green); }
+  .bar .side .status.bad { color: var(--red); }
+  .bar button.send { padding: 4px 14px; border-radius: 6px; background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  [hidden] { display: none !important; }
 </style>
 <main id="out"></main>
+<div class="bar" id="bar" hidden>
+  <textarea id="note" aria-label="Overall note" placeholder="Overall note"></textarea>
+  <div class="side">
+    <span class="count" id="count">0 comments</span>
+    <button class="send" id="send" type="button">Send review</button>
+    <span class="status" id="status"></span>
+  </div>
+</div>
+<script src=".wheel/client.js"></script>
 <script>
+  // The review goes back with wheel.set("review", {comments, note}); the agent reads it with
+  // `wheel artifact state <pane> review --wait`. Each comment is
+  // {patch, path, side: "old"|"new", startLine, endLine, snippet, body}.
   const out = document.getElementById("out");
-  function notice(text, bad) {
-    const div = document.createElement("div");
-    div.className = "notice" + (bad ? " bad" : "");
-    div.textContent = text;
-    out.append(div);
+  const comments = [];
+  let pick = null; // {file, side, start, end}
+  let editing = null; // the comment being written: {file, side, start, end}
+  const LINES = 20; // lines one "Show" reveals
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
   }
-  // Splits one patch into files and numbers each line from its hunk headers.
+  function notice(text, bad) { out.append(el("div", "notice" + (bad ? " bad" : ""), text)); }
+  // Splits one patch into files and numbers each line, old and new, from its hunk headers.
   function parse(text) {
     const files = [];
     let file = null, a = 0, b = 0, left = 0, right = 0, inHunk = false;
-    const start = (name) => { file = { name, rows: [], add: 0, del: 0, hunks: 0 }; files.push(file); a = 0; b = 0; left = 0; right = 0; inHunk = false; };
+    const start = (name) => { file = { name, newPath: null, rows: [], add: 0, del: 0, hunks: 0 }; files.push(file); a = 0; b = 0; left = 0; right = 0; inHunk = false; };
     for (const line of text.replace(/\r\n/g, "\n").split("\n")) {
       if (line.startsWith("diff --git ")) {
         start(line.replace(/^diff --git a\/(.*) b\/.*$/, "$1"));
@@ -45,12 +86,20 @@
       if (!file || (!inHunk && file.hunks > 0 && line.startsWith("--- "))) start("");
       if (line.startsWith("@@")) {
         const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))?/.exec(line);
-        if (m) { a = +m[1]; left = m[2] === undefined ? 1 : +m[2]; b = +m[3]; right = m[4] === undefined ? 1 : +m[4]; }
+        const hunk = { kind: "hunk", text: line };
+        if (m) {
+          a = +m[1]; left = m[2] === undefined ? 1 : +m[2]; b = +m[3]; right = m[4] === undefined ? 1 : +m[4];
+          Object.assign(hunk, { oldStart: a, oldLen: left, newStart: b, newLen: right });
+        }
         inHunk = true;
         file.hunks++;
-        file.rows.push({ kind: "hunk", text: line });
+        file.rows.push(hunk);
       } else if (!inHunk && /^(\+\+\+|---) /.test(line)) {
-        if (line.startsWith("+++ ") && !file.name) file.name = line.slice(4).replace(/^b\//, "");
+        if (line.startsWith("+++ ")) {
+          const path = line.slice(4).split("\t")[0].replace(/^b\//, "");
+          if (path !== "/dev/null") file.newPath = path;
+          if (!file.name) file.name = path;
+        }
         file.rows.push({ kind: "meta", text: line });
       } else if (!inHunk) {
         if (line !== "") file.rows.push({ kind: "meta", text: line });
@@ -63,8 +112,7 @@
         left--;
         file.rows.push({ kind: "del", a: a++, text: line });
       } else if (line.startsWith(" ")) {
-        file.rows.push({ kind: "ctx", b: b++, text: line });
-        a++;
+        file.rows.push({ kind: "ctx", a: a++, b: b++, text: line });
         left--;
         right--;
       } else if (line !== "") {
@@ -74,56 +122,234 @@
     }
     return files.filter((f) => f.rows.length);
   }
-  function draw(name, files) {
-    for (const f of files) {
-      const section = document.createElement("section");
-      const head = document.createElement("h2");
-      const title = document.createElement("span");
-      title.textContent = f.name || name;
-      const count = document.createElement("span");
-      count.className = "count";
-      const add = document.createElement("span");
-      add.className = "add";
-      add.textContent = "+" + f.add;
-      const del = document.createElement("span");
-      del.className = "del";
-      del.textContent = "−" + f.del;
-      count.append(add, " ", del);
-      head.append(title, count);
-      const body = document.createElement("div");
-      body.className = "scroll";
-      for (const r of f.rows) {
-        const row = document.createElement("div");
-        row.className = "row " + r.kind;
-        const n = document.createElement("span");
-        n.className = "n";
-        n.textContent = r.kind === "del" ? r.a : r.b === undefined ? "" : r.b;
-        const t = document.createElement("span");
-        t.className = "t";
-        t.textContent = r.text;
-        row.append(n, t);
+  // The new file's lines, when the snapshot holds it and agrees with every line the patch shows on
+  // the new side; otherwise null, and the file shows only its hunks.
+  function linesOf(f, snapshot) {
+    const text = f.newPath && snapshot[f.newPath];
+    if (typeof text !== "string") return null;
+    const lines = text.split("\n");
+    if (lines[lines.length - 1] === "") lines.pop();
+    for (const r of f.rows) {
+      if ((r.kind === "add" || r.kind === "ctx") && lines[r.b - 1] !== r.text.slice(1)) return null;
+    }
+    return lines;
+  }
+  // The unchanged stretches around the hunks, in new-file lines: before the first, between two,
+  // and after the last, each with the old line number's offset from the new one.
+  function gapsOf(f) {
+    f.gaps = [];
+    if (!f.lines) return;
+    let next = 1, offset = 0;
+    for (const r of f.rows) {
+      if (r.kind !== "hunk" || r.newStart === undefined) continue;
+      const firstNew = r.newLen > 0 ? r.newStart : r.newStart + 1;
+      const firstOld = r.oldLen > 0 ? r.oldStart : r.oldStart + 1;
+      r.gap = { from: next, to: firstNew - 1, offset: firstOld - firstNew, top: 0, bottom: 0, lead: next === 1 };
+      f.gaps.push(r.gap);
+      next = firstNew + r.newLen;
+      offset = firstOld + r.oldLen - next;
+    }
+    f.tail = { from: next, to: f.lines.length, offset, top: 0, bottom: 0, trail: true };
+  }
+  function lineOf(r, side) { return side === "old" ? r.a : r.b; }
+  function sideOf(r) { return r.kind === "del" ? "old" : "new"; }
+  function within(r, f, sel) {
+    if (!sel || sel.file !== f) return false;
+    const n = lineOf(r, sel.side);
+    return n !== undefined && n >= sel.start && n <= sel.end && (sel.side === "new" ? r.kind !== "del" : r.kind !== "add");
+  }
+  // The rows to draw for one file: the patch's, with each gap's revealed lines around a gap row.
+  function rowsOf(f) {
+    const rows = [];
+    const reveal = (gap) => {
+      const ctx = (n) => ({ kind: "ctx", a: n + gap.offset, b: n, text: " " + f.lines[n - 1] });
+      const hidden = gap.to - gap.from + 1 - gap.top - gap.bottom;
+      for (let n = gap.from; n < gap.from + gap.top; n++) rows.push(ctx(n));
+      if (hidden > 0) rows.push({ kind: "gap", gap, hidden });
+      for (let n = gap.to - gap.bottom + 1; n <= gap.to; n++) rows.push(ctx(n));
+    };
+    for (const r of f.rows) {
+      if (r.gap && r.gap.to >= r.gap.from) reveal(r.gap);
+      rows.push(r);
+    }
+    if (f.tail && f.tail.to >= f.tail.from) reveal(f.tail);
+    return rows;
+  }
+  function snippetOf(f, sel) {
+    return rowsOf(f).filter((r) => within(r, f, sel)).map((r) => r.text.slice(1)).join("\n");
+  }
+  function where(c) {
+    return c.path + (c.side === "old" ? " (old) " : " ") + (c.startLine === c.endLine ? c.startLine : c.startLine + "–" + c.endLine);
+  }
+  function gapRow(f, gap, hidden) {
+    const row = el("div", "gap");
+    row.append(el("span", null, "⋯ " + hidden + " unchanged line" + (hidden === 1 ? "" : "s")));
+    const show = (n) => {
+      if (gap.lead) gap.bottom += n;
+      else if (gap.trail) gap.top += n;
+      else { const up = Math.ceil(n / 2); gap.top += up; gap.bottom += n - up; }
+      drawFile(f);
+    };
+    if (hidden > LINES) {
+      const more = el("button", null, "Show " + LINES);
+      more.type = "button";
+      more.onclick = () => show(LINES);
+      row.append(more);
+    }
+    const all = el("button", null, "Show all");
+    all.type = "button";
+    all.onclick = () => show(hidden);
+    row.append(all);
+    return row;
+  }
+  function cardFor(c) {
+    const card = el("div", "card");
+    const head = el("div", "where");
+    head.append(el("span", null, where(c)));
+    const remove = el("button", null, "Delete");
+    remove.type = "button";
+    remove.onclick = () => { comments.splice(comments.indexOf(c), 1); drawFile(c.file); counted(); };
+    head.append(remove);
+    card.append(head, el("div", "body", c.body));
+    return card;
+  }
+  function editor(f) {
+    const sel = editing;
+    const card = el("div", "card");
+    card.append(el("div", "where", where({ path: f.newPath || f.name, side: sel.side, startLine: sel.start, endLine: sel.end })));
+    const text = el("textarea");
+    text.setAttribute("aria-label", "Comment");
+    const actions = el("div", "actions");
+    const cancel = el("button", null, "Cancel");
+    cancel.type = "button";
+    cancel.onclick = () => { editing = null; pick = null; drawFile(f); };
+    const save = el("button", null, "Comment");
+    save.type = "button";
+    save.onclick = () => {
+      const body = text.value.trim();
+      if (!body) return text.focus();
+      comments.push({ file: f, patch: f.patch, path: f.newPath || f.name, side: sel.side, startLine: sel.start, endLine: sel.end, snippet: snippetOf(f, sel), body });
+      editing = null;
+      pick = null;
+      drawFile(f);
+      counted();
+    };
+    text.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.metaKey) save.onclick(); if (e.key === "Escape") cancel.onclick(); });
+    actions.append(cancel, save);
+    card.append(text, actions);
+    setTimeout(() => text.focus());
+    return card;
+  }
+  // A click on a line's + picks it; a shift-click on another line of the same file and side
+  // stretches the pick to it. Either opens the comment box under the pick's last line.
+  function choose(f, r, extend) {
+    const side = sideOf(r), n = lineOf(r, side);
+    if (extend && pick && pick.file === f && pick.side === side) {
+      pick = { file: f, side, start: Math.min(pick.start, n), end: Math.max(pick.end, n) };
+    } else {
+      pick = { file: f, side, start: n, end: n };
+    }
+    const others = [editing && editing.file].filter((x) => x && x !== f);
+    editing = pick;
+    drawFile(f);
+    others.forEach(drawFile);
+  }
+  function drawFile(f) {
+    const body = f.body;
+    body.textContent = "";
+    const rows = rowsOf(f);
+    const last = (side, n) => {
+      let at = -1;
+      rows.forEach((r, i) => { if (r.kind !== "gap" && r.kind !== "hunk" && r.kind !== "meta" && lineOf(r, side) === n && (side === "new" ? r.kind !== "del" : r.kind !== "add")) at = i; });
+      return at;
+    };
+    const after = new Map();
+    const put = (i, node) => { if (!after.has(i)) after.set(i, []); after.get(i).push(node); };
+    for (const c of comments.filter((c) => c.file === f)) put(last(c.side, c.endLine), cardFor(c));
+    if (editing && editing.file === f) put(last(editing.side, editing.end), editor(f));
+    rows.forEach((r, i) => {
+      if (r.kind === "gap") {
+        body.append(gapRow(f, r.gap, r.hidden));
+      } else {
+        const row = el("div", "row " + r.kind + (within(r, f, editing) ? " picked" : ""));
+        const g = el("span", "g");
+        if (r.kind === "add" || r.kind === "del" || r.kind === "ctx") {
+          const plus = el("button", null, "+");
+          plus.type = "button";
+          plus.title = "Comment on this line; shift-click another to comment on the lines between";
+          plus.setAttribute("aria-label", "Comment on line " + lineOf(r, sideOf(r)));
+          plus.onclick = (e) => choose(f, r, e.shiftKey);
+          g.append(plus);
+        }
+        const n = el("span", "n", r.kind === "del" ? r.a : r.b === undefined ? "" : r.b);
+        row.append(g, n, el("span", "t", r.text));
         body.append(row);
       }
-      section.append(head, body);
+      for (const node of after.get(i) || []) body.append(node);
+    });
+    for (const node of after.get(-1) || []) body.append(node);
+  }
+  function draw(name, files, snapshot) {
+    for (const f of files) {
+      f.patch = name;
+      f.lines = linesOf(f, snapshot);
+      gapsOf(f);
+      const section = el("section");
+      const head = el("h2");
+      const count = el("span", "count");
+      count.append(el("span", "add", "+" + f.add), " ", el("span", "del", "−" + f.del));
+      head.append(el("span", null, f.name || name), count);
+      f.body = el("div", "scroll");
+      section.append(head, f.body);
       out.append(section);
+      drawFile(f);
     }
   }
+  const status = (text, kind) => { const s = document.getElementById("status"); s.textContent = text; s.className = "status " + (kind || ""); };
+  function counted() {
+    document.getElementById("count").textContent = comments.length + " comment" + (comments.length === 1 ? "" : "s");
+    status("");
+  }
+  document.getElementById("send").onclick = async () => {
+    const review = {
+      comments: comments.map(({ patch, path, side, startLine, endLine, snippet, body }) => ({ patch, path, side, startLine, endLine, snippet, body })),
+      note: document.getElementById("note").value.trim(),
+    };
+    try {
+      if (!window.wheel) throw new Error("this page is not open in Wheel");
+      await window.wheel.set("review", review);
+      status("Sent", "ok");
+    } catch (e) {
+      status(e.message, "bad");
+    }
+  };
   (async () => {
     let names;
     try {
       const response = await fetch("data/");
       if (!response.ok) throw new Error("data/ answered " + response.status);
-      names = (await response.json()).filter((n) => /\.(patch|diff)$/.test(n));
+      names = await response.json();
     } catch (e) {
       return notice("This page draws a post: a folder holding .patch or .diff files. " + e.message, true);
     }
-    if (!names.length) return notice("The post holds no .patch or .diff file.", true);
-    for (const name of names) {
+    const patches = names.filter((n) => /\.(patch|diff)$/.test(n));
+    if (!patches.length) return notice("The post holds no .patch or .diff file.", true);
+    let snapshot = {};
+    if (names.includes("snapshot.json")) {
+      try {
+        const response = await fetch("data/snapshot.json");
+        if (response.ok) snapshot = (await response.json()).files || {};
+      } catch (e) {
+        notice("snapshot.json: " + e.message + "; the files show only their hunks.");
+      }
+    }
+    for (const name of patches) {
       const response = await fetch("data/" + encodeURIComponent(name));
       if (!response.ok) { notice(name + ": " + response.status, true); continue; }
       const files = parse(await response.text());
       if (!files.length) notice(name + " is empty.");
-      draw(name, files);
+      draw(name, files, snapshot);
     }
+    document.getElementById("bar").hidden = false;
   })();
 </script>
