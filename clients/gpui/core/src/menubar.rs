@@ -31,7 +31,7 @@ fn shown<'a>(registry: &'a Registry, server: &'a str) -> Vec<&'a str> {
 /// item's badge counts.
 /// `sessions` and `spaces` are `server`'s.
 pub fn windowless(registry: &Registry, server: &str, sessions: &[Session], spaces: &[Space]) -> Vec<String> {
-    let background = sessions.iter().filter(|s| !registry.shows_session(server, &s.id)).flat_map(|s| s.spaces.iter()).filter(|id| registry.little_showing(server, id).is_none());
+    let background = crate::windows::background(registry, server, sessions, spaces).into_iter().map(|s| &s.id);
     let ownerless = registry.littles.iter().filter(|l| l.server == server && l.owner.is_none() && spaces.iter().any(|s| s.id == l.space)).map(|l| &l.space);
     background.chain(ownerless).cloned().collect()
 }
@@ -179,7 +179,7 @@ mod tests {
         let mut leaves = panes.into_iter().map(Tree::Pane);
         let first = leaves.next().unwrap_or_else(|| Tree::Pane(leaf(&format!("{id}-p"), "terminal", None)));
         let root = leaves.fold(first, |a, b| Tree::Split { id: format!("{id}-split"), horizontal: true, ratio: 0.5, a: Box::new(a), b: Box::new(b) });
-        Space { id: id.into(), name: id.to_uppercase(), cwd: "/tmp".into(), root, status: None, popped: vec![], backgrounded: vec![], frames: Default::default() }
+        Space { id: id.into(), name: id.to_uppercase(), cwd: "/tmp".into(), root, status: None, popped: vec![], backgrounded: vec![], frames: Default::default(), background: false }
     }
     fn agent(pane: &str, agent: &str) -> Leaf {
         leaf(pane, "agent", Some(agent))

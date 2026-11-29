@@ -589,6 +589,11 @@ pub fn open_window_as(
     // The window subscribes to its wheeld's one connection; when it closes it reports an empty
     // view and leaves (`Client::shutdown`), so wheeld forgets its view and what only it held.
     let (send, incoming) = connection(&endpoint).subscribe();
+    // A main window opened on a space (`--space`, `wheel window new --space`) puts it in its
+    // tabs; a little window shows it without placing it.
+    if let (Opening::Main, Some(space)) = (&opening, &prefer_space) {
+        windows::with(|r| r.place(endpoint.server(), space));
+    }
     let window = create_window(cx, send, endpoint, prefer_session, prefer_space, hidden, opening, frame)?;
     pump(cx, window, incoming);
     Ok(window)
@@ -773,7 +778,10 @@ fn run_window_command(cx: &mut App, via: view::ClientWindow, command: &WindowCom
 /// The handles in the order they opened; the focused window is the last main one.
 pub fn launch(cx: &mut App, endpoint: daemon::Endpoint, space: Option<String>, hidden: bool, file: Option<std::path::PathBuf>) -> Result<Vec<view::ClientWindow>> {
     let saved = saved::Saved::load(file.as_ref());
-    windows::with(|r| r.last_closed = saved.last_closed);
+    windows::with(|r| {
+        r.last_closed = saved.last_closed;
+        r.placed = saved.placed();
+    });
     saved::start(cx, file, saved.restore);
     let opened = open_saved(cx, endpoint, space, hidden, &saved);
     if opened.is_err() {
