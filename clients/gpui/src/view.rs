@@ -41,6 +41,7 @@ mod plugin_canvas;
 mod plugin_controls;
 mod plugin_date;
 mod plugin_draw;
+pub use plugin_draw::{COMPONENTS as PLUGIN_COMPONENTS, MODIFIERS as PLUGIN_MODIFIERS};
 mod plugin_embeds;
 mod procs;
 mod queue;

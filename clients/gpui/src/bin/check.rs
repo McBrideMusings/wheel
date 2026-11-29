@@ -20,7 +20,7 @@ use gpui::AsyncApp;
 use serde_json::{Value, json};
 use std::{path::PathBuf, time::Duration};
 use wheel_proto::{ClientMsg, ServerMsg};
-use wheel_gpui::{browser::CHROME, daemon::*, header::{Chip, Hit}, layout::Rect, native::Native, transcript::{Kind, ToolRow}, view::{Client, ClientWindow, Drawn, Link, TITLE}};
+use wheel_gpui::{browser::CHROME, daemon::*, header::{Chip, Hit}, layout::Rect, native::Native, transcript::{Kind, ToolRow}, view::{Client, ClientWindow, Drawn, Link, PLUGIN_COMPONENTS, TITLE}};
 
 /// A connection and the check's one subscriber of it, which the check pumps by hand into the
 /// window it opened over `send`.
@@ -6019,7 +6019,8 @@ async fn plugin_settled(connection: &mut Connection, layouts: &mut usize, window
         ours = plugin_entries(&p);
         let nodes: Vec<(String, String)> = ours.iter().map(|(id, kind, _)| (id.clone(), kind.clone())).collect();
         if p["error"].is_null() && plugin_drawn(what, &ours) && last.as_ref() == Some(&nodes) {
-            let missing: Vec<&PluginEntry> = ours.iter().filter(|(_, t, _)| t == "Unsupported").collect();
+            // A name the client does not list draws nothing; Unsupported and AudioPlayer draw its placeholder.
+            let missing: Vec<&PluginEntry> = ours.iter().filter(|(_, t, _)| matches!(t.as_str(), "Unsupported" | "AudioPlayer") || !PLUGIN_COMPONENTS.contains(&t.as_str())).collect();
             ensure!(missing.is_empty(), "GPUI's {what} asked for components the client lacks: {missing:?}");
             return Ok(ours);
         }

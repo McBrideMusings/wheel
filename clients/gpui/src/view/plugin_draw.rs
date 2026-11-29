@@ -16,6 +16,23 @@ pub(super) const ACCENT: u32 = 0x0a84ff;
 /// The fill a lit hover highlight draws: `.primary` at 0.16.
 const HIGHLIGHT: u32 = 0xffffff29;
 
+/// Every component name this client draws, here and in `plugin_controls.rs`. The gallery
+/// (`plugins/gallery/panes/gallery.luau`) shows each one; the test below holds the two together.
+pub const COMPONENTS: &[&str] = &[
+    "AgentChat", "Alert", "AudioPlayer", "Button", "Canvas", "Card", "Chart", "CheckBox", "ChoicePicker", "ColorPicker", "Column",
+    "ConfirmationDialog", "DateTimeInput", "Divider", "Form", "Gauge", "Grid", "GridRow", "HSplitView", "Icon", "Image", "LabeledContent",
+    "Link", "List", "Map", "Menu", "Modal", "NavigationSplitView", "NavigationStack", "PasteButton", "Popover", "ProgressView", "Row",
+    "Section", "ShareLink", "Slider", "Stepper", "Table", "Tabs", "Terminal", "Text", "TextField", "Toolbar", "Unsupported", "VSplitView",
+    "VideoStream", "ViewThatFits", "WebView", "ZStack",
+];
+
+/// Every modifier name `Draw::modifier` applies; any other draws the warning marker.
+pub const MODIFIERS: &[&str] = &[
+    "accessibilityLabel", "animation", "background", "clipShape", "disabled", "fixedSize", "font", "fontWeight", "foregroundStyle", "frame",
+    "help", "hoverEffect", "layoutPriority", "lineLimit", "monospacedDigit", "multilineTextAlignment", "offset", "onHover", "opacity",
+    "overlay", "padding", "pointerStyle", "textCase", "textSelection", "tint", "tracking", "truncationMode",
+];
+
 /// A colour name a modifier may give (`paneColor`, Modifiers.swift), as RGBA in the dark
 /// appearance the app draws in; None for any other name, which shows the warning marker.
 pub fn pane_color(name: &str) -> Option<u32> {
@@ -651,5 +668,55 @@ mod tests {
     fn links_need_a_scheme() {
         assert!(has_scheme("https://example.com") && has_scheme("mailto:a@b.c"));
         assert!(!has_scheme("example.com") && !has_scheme(":x") && !has_scheme("1a:b"));
+    }
+
+    /// The component and modifier names the gallery's tree uses, nodes inside properties included.
+    fn gallery_names() -> (std::collections::BTreeSet<String>, std::collections::BTreeSet<String>) {
+        use wheel_luau::{Host, Limits, PaneNode, PaneRuntime};
+        fn walk(n: &PaneNode, comps: &mut std::collections::BTreeSet<String>, mods: &mut std::collections::BTreeSet<String>) {
+            comps.insert(n.component.clone());
+            for m in n.props.get("modifiers").and_then(Json::as_array).into_iter().flatten() {
+                mods.extend(m.as_object().into_iter().flat_map(|m| m.keys().cloned()));
+            }
+            n.children.iter().for_each(|c| walk(c, comps, mods));
+            n.props.values().for_each(|v| lift(v, comps, mods));
+        }
+        fn lift(v: &Json, comps: &mut std::collections::BTreeSet<String>, mods: &mut std::collections::BTreeSet<String>) {
+            if let Some(n) = PaneNode::from_json(v.clone()) {
+                return walk(&n, comps, mods);
+            }
+            match v {
+                Json::Array(a) => a.iter().for_each(|x| lift(x, comps, mods)),
+                Json::Object(o) => o.values().for_each(|x| lift(x, comps, mods)),
+                _ => {}
+            }
+        }
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/gallery/panes/gallery.luau");
+        let source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let mut rt = PaneRuntime::new(&source, Default::default(), "gallery", Limits::default(), Host::default()).unwrap();
+        let (mut comps, mut mods) = Default::default();
+        walk(&rt.view(&Json::Null).unwrap(), &mut comps, &mut mods);
+        (comps, mods)
+    }
+
+    /// The gallery shows every component and modifier this client draws, and names nothing else
+    /// but what it means to show marked.
+    #[test]
+    fn the_gallery_shows_everything_the_client_draws() {
+        // Drawn here and left off the gallery: an Image needs an image URL the gallery has none of,
+        // and AudioPlayer and Unsupported draw only the placeholder for a component the client lacks.
+        const NOT_SHOWN: &[&str] = &["Image", "AudioPlayer", "Unsupported"];
+        // On the gallery and not drawn here: `frobnicate` shows the marker an unknown modifier
+        // draws; dragGesture is WheelUI's alone until wheel-cmbu.20.11.
+        const MARKED: &[&str] = &["frobnicate", "dragGesture"];
+        let (comps, mods) = gallery_names();
+        let unshown: Vec<&&str> = COMPONENTS.iter().filter(|c| !NOT_SHOWN.contains(c) && !comps.contains(**c)).collect();
+        assert!(unshown.is_empty(), "the gallery shows no {unshown:?}");
+        let unshown: Vec<&&str> = MODIFIERS.iter().filter(|m| !mods.contains(**m)).collect();
+        assert!(unshown.is_empty(), "the gallery shows no {unshown:?} modifier");
+        let unknown: Vec<&String> = comps.iter().filter(|c| !COMPONENTS.contains(&c.as_str())).collect();
+        assert!(unknown.is_empty(), "the gallery names {unknown:?}, which COMPONENTS does not list");
+        let unknown: Vec<&String> = mods.iter().filter(|m| !MODIFIERS.contains(&m.as_str()) && !MARKED.contains(&m.as_str())).collect();
+        assert!(unknown.is_empty(), "the gallery names modifiers {unknown:?}, which MODIFIERS does not list");
     }
 }
