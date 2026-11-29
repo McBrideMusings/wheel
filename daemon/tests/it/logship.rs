@@ -446,6 +446,53 @@ async fn the_shippers_own_log_lines_never_ship() {
     daemon.abort();
 }
 
+/// Each push writes lines into the log being shipped, as the HTTP client does at debug. A pass
+/// ships what was there when it began and ends; the new lines wait for the next pass. Counts the
+/// pushes of wheeld's own log only: the usage journal ships in pushes of its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn lines_written_while_a_pass_pushes_wait_for_the_next_pass() {
+    let base = dir("refill");
+    let log = base.join("wheeld.log");
+    std::fs::write(
+        &log,
+        "2026-10-22T19:46:01.652079Z  INFO wheeld::spaces: space created space=s3\n",
+    )
+    .unwrap();
+    let pushes = Arc::new(AtomicU16::new(0));
+    let (counted, written) = (pushes.clone(), log.clone());
+    let app = Router::new().route(
+        "/loki/api/v1/push",
+        post(move |Json(body): Json<Value>| async move {
+            let streams = body["streams"].as_array().cloned().unwrap_or_default();
+            if !streams.iter().any(|s| s["stream"]["source"] == "wheeld") {
+                return axum::http::StatusCode::NO_CONTENT;
+            }
+            counted.fetch_add(1, Ordering::SeqCst);
+            let mut file = std::fs::OpenOptions::new().append(true).open(&written).unwrap();
+            std::io::Write::write_all(
+                &mut file,
+                b"2026-10-22T19:46:02.000000Z DEBUG ureq::run: POST http://127.0.0.1/******\n",
+            )
+            .unwrap();
+            axum::http::StatusCode::NO_CONTENT
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/loki/api/v1/push", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let (mut ws, daemon) = start_daemon(base.join("instance"), &log.to_string_lossy()).await;
+    set_push_url(&mut ws, &url).await;
+    // Setting the URL may start a pass of its own, so the count is a bound: one push per pass.
+    for _ in 0..2 {
+        tokio::time::timeout(Duration::from_secs(10), ship(&daemon))
+            .await
+            .expect("the pass ended");
+    }
+    let pushed = pushes.load(Ordering::SeqCst);
+    assert!((2..=3).contains(&pushed), "{pushed} pushes");
+    daemon.abort();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn with_no_push_url_nothing_is_sent_and_status_says_off() {
     let base = dir("off");

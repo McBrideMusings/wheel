@@ -55,6 +55,12 @@ const APPS: &[&str] = &["mac", "iphone", "ipad"];
 /// The tracing target of this module's own lines, which never ship.
 const OWN_TARGET: &str = "wheeld::logship";
 
+/// The span a shipping pass runs in. Its name is `OWN_TARGET`, which the log writes before every
+/// line inside it, so the HTTP client's lines stay home while the filter enables this target.
+fn pass_span() -> tracing::Span {
+    tracing::error_span!(target: OWN_TARGET, "wheeld::logship")
+}
+
 /// The request kinds that are not a person's action: keystrokes, resizes, the apps' status and
 /// usage polls, render handshakes. Journaling them would bury the actions under the traffic.
 const NOT_ACTIONS: &[&str] = &[
@@ -439,7 +445,8 @@ impl Logship {
         self.send(Line::Drained(tx));
         let _ = rx.recv_timeout(Duration::from_secs(5));
         let (url, retry) = settings();
-        self.ship_locked(&url, retry);
+        // Lines written during the pass, the HTTP client's included, carry the shipper's name.
+        pass_span().in_scope(|| self.ship_locked(&url, retry));
         self.waiting.store(self.count_waiting(), Ordering::Relaxed);
     }
 
@@ -463,7 +470,10 @@ impl Logship {
             .into();
         for source in Source::ALL {
             let at = position_path(&self.dir, &self.path(source));
-            while let Some((end, body, lines)) = self.batch(source) {
+            // Only what was written before the pass: every push writes lines of its own, which
+            // would otherwise keep the pass going without end.
+            let stop = std::fs::metadata(self.path(source)).map_or(0, |m| m.len());
+            while let Some((end, body, lines)) = self.batch(source, stop) {
                 let result = if lines == 0 {
                     Ok(())
                 } else {
@@ -543,16 +553,17 @@ impl Logship {
     }
 
     /// The next batch of whole lines from `source` as a Loki push body: the position after them,
-    /// the body, and how many lines it holds. None when nothing whole is waiting.
-    fn batch(&self, source: Source) -> Option<(Position, String, usize)> {
+    /// the body, and how many lines it holds. None when nothing whole is waiting before `stop`.
+    fn batch(&self, source: Source, stop: u64) -> Option<(Position, String, usize)> {
         let mut file = File::open(self.path(source)).ok()?;
         let (ino, offset, len) = self.start(source, &file)?;
-        if offset == len {
+        let end = len.min(stop);
+        if offset >= end {
             return None;
         }
         file.seek(SeekFrom::Start(offset)).ok()?;
         let mut buf = Vec::new();
-        (&mut file).take(BATCH).read_to_end(&mut buf).ok()?;
+        (&mut file).take(BATCH.min(end - offset)).read_to_end(&mut buf).ok()?;
         let whole = match buf.iter().rposition(|&b| b == b'\n') {
             Some(i) => i + 1,
             // One line longer than a batch: nothing this module writes is that long, so it is
@@ -799,4 +810,52 @@ fn rfc3339_ns(line: &str) -> Option<u128> {
     let days = era * 146_097 + doe - 719_468;
     let secs = days * 86_400 + h * 3_600 + mi * 60 + s;
     Some(secs as u128 * 1_000_000_000 + frac_ns)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use tracing_subscriber::fmt::MakeWriter;
+
+    #[derive(Clone, Default)]
+    struct Buffer(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Buffer {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> MakeWriter<'a> for Buffer {
+        type Writer = Buffer;
+        fn make_writer(&'a self) -> Buffer {
+            self.clone()
+        }
+    }
+
+    /// A line another crate writes during a pass, as ureq does for each push, is marked as the
+    /// shipper's own; the same line outside a pass is not.
+    #[test]
+    fn a_line_written_during_a_shipping_pass_is_the_shippers_own() {
+        let buffer = Buffer::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(buffer.clone())
+            .with_ansi(false)
+            .with_max_level(tracing::Level::DEBUG)
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            pass_span().in_scope(|| tracing::debug!(target: "ureq::run", "Request POST"));
+            tracing::debug!(target: "ureq::run", "Request GET");
+        });
+        let text = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 2, "{text}");
+        assert!(lines[0].contains(OWN_TARGET), "{text}");
+        assert!(!lines[1].contains(OWN_TARGET), "{text}");
+    }
 }
