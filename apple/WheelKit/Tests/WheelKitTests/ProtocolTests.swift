@@ -4,6 +4,23 @@ import Testing
 
 /// The shapes below are copied from what wheeld sends (proto/src/lib.rs, serde snake_case).
 struct ProtocolTests {
+    @Test func knownOpsAreTheOpsTheEncoderSends() throws {
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/WheelKit/Protocol.swift"), encoding: .utf8)
+        let sent = Set(source.matches(of: /"op": "([a-z_]+)"/).map { String($0.1) })
+        #expect(sent.count > 50)
+        #expect(ServerOffer.known == sent)
+    }
+
+    @Test func lacksNamesTheKnownOpsAServerDidNotList() {
+        #expect(ServerOffer.none.lacks.isEmpty)
+        let all = ServerOffer(compat: ServerOffer.clientCompat, protocolVersion: 54, ops: ServerOffer.known.union(["newer_op"]))
+        #expect(all.lacks.isEmpty)
+        let older = ServerOffer(compat: ServerOffer.clientCompat, protocolVersion: 53, ops: ServerOffer.known.subtracting(["agent_send", "agent_fork"]))
+        #expect(older.lacks == ["agent_fork", "agent_send"])
+    }
+
     @Test func encodesClientMessagesWithOpTags() throws {
         #expect(try ClientMsg.termOpen(req: 3, cwd: nil, cols: 80, rows: 24).json() == #"{"cols":80,"op":"term_open","req":3,"rows":24}"#)
         #expect(try ClientMsg.termInput(req: nil, id: "t1", data: Data("ls\r".utf8)).json() == #"{"data":"bHMN","id":"t1","op":"term_input"}"#)
