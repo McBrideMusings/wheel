@@ -1885,10 +1885,23 @@ impl Agent {
                     }
                     // A refusal a new conversation would repeat ends the start here.
                     Err(Stop::Refused(e)) => return Err(Stop::Refused(e)),
-                    // A conversation the store holds but the agent will not open: this cannot tell
-                    // a damaged transcript from a passing failure, so the id stays saved.
+                    // A conversation the agent will not open: one its store still holds may be a
+                    // passing failure, so its id stays saved; one the store lacks is gone.
                     Err(Stop::Crashed(e)) => {
-                        tracing::warn!(agent = %self.name, conversation = %id, error = %e, "agent resume failed");
+                        if !reads_store {
+                            let store = config.home.clone().or_else(|| config.agent.daemon_home());
+                            // pi files a conversation under its working directory with links resolved.
+                            let cwd = std::fs::canonicalize(&config.cwd).unwrap_or_else(|_| config.cwd.clone());
+                            let (kind, id) = (config.agent, id.clone());
+                            gone = tokio::task::spawn_blocking(move || {
+                                store.is_some_and(|home| {
+                                    crate::resume::conversation_gone(kind, &home, &cwd.display().to_string(), &id)
+                                })
+                            })
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        }
+                        tracing::warn!(agent = %self.name, conversation = %id, error = %e, gone, "agent resume failed");
                         history = None;
                         let conversation = Conversation::New(claude::new_conversation_id());
                         let mut agent = self.launch(config, conversation.clone(), self.permissions())?;

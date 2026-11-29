@@ -2120,6 +2120,19 @@ fn saved_conversation(state_file: &std::path::Path) -> Option<String> {
         .map(ToString::to_string)
 }
 
+/// The conversation id the pane saves once it lets go of `old`, waiting up to five seconds.
+async fn saved_in_place_of(state_file: &std::path::Path, old: &str) -> Option<String> {
+    let mut now = saved_conversation(state_file);
+    for _ in 0..50 {
+        if now.as_deref() != Some(old) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        now = saved_conversation(state_file);
+    }
+    now
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_lists_its_conversations_and_a_new_one_resets_every_clients_transcript() {
     let dir = Scratch::new("agent-store-agents");
@@ -4653,7 +4666,7 @@ async fn a_restarted_daemon_resumes_the_codex_panes_thread() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_codex_thread_that_will_not_reopen_leaves_only_the_notice() {
+async fn a_codex_thread_that_is_gone_leaves_only_the_notice_and_saves_the_new_one() {
     let dir = Scratch::new("codex-lost");
     let (agent, thread) = codex_pane_that_answered(&dir.0).await;
     std::fs::remove_dir_all(dir.0.join("codex-home").join("sessions")).unwrap();
@@ -4666,12 +4679,14 @@ async fn a_codex_thread_that_will_not_reopen_leaves_only_the_notice() {
     let (notice, events) = notice_when_up(&mut ws, &agent).await;
     assert_eq!(notice, wheel_proto::AGENT_NOT_REOPENED);
     assert_eq!(events, []);
-    // A new thread runs the agent, and the saved one is kept for the next start.
+    // A new thread runs the agent, and the pane saves it in place of the one that is gone.
     let text = reply(&mut ws, &agent, "show setup").await;
     assert!(!text.contains(&format!("thread={thread}")), "{text:?}");
-    let saved: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(dir.0.join("spaces.json")).unwrap()).unwrap();
-    assert_eq!(saved["spaces"][0]["root"]["conversation"], thread);
+    let now = saved_in_place_of(&dir.0.join("spaces.json"), &thread).await;
+    assert!(
+        now.as_ref().is_some_and(|id| id != &thread),
+        "the pane still holds the dead thread {thread}: {now:?}"
+    );
 }
 
 async fn pi_agent(url: &str) -> String {
@@ -4913,7 +4928,7 @@ async fn a_resumed_pi_pane_shows_its_context_before_a_new_turn_and_compaction_cl
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_pi_session_that_is_gone_leaves_only_the_notice() {
+async fn a_pi_session_that_is_gone_leaves_only_the_notice_and_saves_the_new_one() {
     let dir = Scratch::new("pi-lost");
     let (agent, id) = pi_pane_that_answered(&dir.0).await;
     std::fs::remove_dir_all(dir.0.join("pi-home").join("sessions")).unwrap();
@@ -4928,6 +4943,12 @@ async fn a_pi_session_that_is_gone_leaves_only_the_notice() {
     assert_eq!(events, []);
     let text = reply(&mut ws, &agent, "show setup").await;
     assert!(!text.contains(&format!("session={id}")), "{text:?}");
+    // The pane saves the new session in place of the one that is gone.
+    let now = saved_in_place_of(&dir.0.join("spaces.json"), &id).await;
+    assert!(
+        now.as_ref().is_some_and(|saved| saved != &id),
+        "the pane still holds the dead session {id}: {now:?}"
+    );
 }
 
 /// Read `status_changed` messages from `ws` until one for `pane` carries `want`; every message read
