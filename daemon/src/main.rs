@@ -147,7 +147,10 @@ fn main() -> anyhow::Result<()> {
 /// Raises the soft open-file limit to the hard limit, since launchd and systemd start wheeld at
 /// 256 and 1024, and every agent holds a pty and pipes. Returns the soft limit before and after.
 fn raise_open_file_limit() -> std::io::Result<(u64, u64)> {
-    let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    let mut lim = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
     if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
@@ -223,14 +226,14 @@ async fn pair(
     Ok(())
 }
 
-async fn run(args: Args) -> anyhow::Result<()> {
-    let log_dir = match args.log_dir {
+async fn run(mut args: Args) -> anyhow::Result<()> {
+    let log_dir = match args.log_dir.take() {
         Some(dir) => dir,
         None => wheel_proto::log_dir(&args.instance)?,
     };
     std::fs::create_dir_all(&log_dir)?;
     let log_path = log_dir.join("wheeld.log");
-    let support = match args.support_dir {
+    let support = match args.support_dir.take() {
         Some(dir) => dir,
         None => wheel_proto::support_dir(&args.instance)?,
     };
@@ -250,7 +253,16 @@ async fn run(args: Args) -> anyhow::Result<()> {
         Ok((from, to)) => tracing::info!(from, to, "open-file limit"),
         Err(e) => tracing::warn!(error = %e, "open-file limit left as it was"),
     }
+    // Logged here, while `_guard` still flushes to wheeld.log: launchd discards stderr.
+    let started = start(args, support, log_path).await;
+    if let Err(e) = &started {
+        tracing::error!(error = format!("{e:#}"), "wheeld stopped on an error");
+    }
+    started
+}
 
+/// Everything after the log is open: the listener, the layout, and serving until a signal.
+async fn start(args: Args, support: PathBuf, log_path: PathBuf) -> anyhow::Result<()> {
     let token_path = args.token_file.unwrap_or_else(|| support.join("token"));
     let token = load_token(&token_path)?;
     // Caught rather than fatal, so main returns and `_guard` flushes the log's last lines.
@@ -361,7 +373,10 @@ async fn run(args: Args) -> anyhow::Result<()> {
 mod tests {
     #[test]
     fn the_open_file_limit_rises_from_launchds_256() {
-        let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        let mut lim = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
         assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) }, 0);
         lim.rlim_cur = 256;
         assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &lim) }, 0);

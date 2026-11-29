@@ -165,6 +165,29 @@ struct Saved {
     extra: serde_json::Map<String, serde_json::Value>,
 }
 
+impl Saved {
+    /// The layout of a first start: no spaces.
+    fn empty() -> Self {
+        Saved {
+            layout: Spaces::default(),
+            next_id: 1,
+            recent: Vec::new(),
+            mid_turn: Vec::new(),
+            extra: Default::default(),
+        }
+    }
+}
+
+/// Where an unreadable layout is moved: beside it, named for the second it was found.
+fn unreadable_path(path: &Path) -> PathBuf {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".unreadable-{secs}"));
+    path.with_file_name(name)
+}
+
 pub fn find_pane<'a>(node: &'a Node, pane: &str) -> Option<&'a PaneKind> {
     match node {
         Node::Pane { id, kind, .. } => (id == pane).then_some(kind),
@@ -2728,15 +2751,24 @@ impl AppState {
             mid_turn,
             mut extra,
         } = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|e| anyhow::anyhow!("{} is not a saved layout: {e}", path.display()))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Saved {
-                layout: Spaces::default(),
-                next_id: 1,
-                recent: Vec::new(),
-                mid_turn: Vec::new(),
-                extra: Default::default(),
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(saved) => saved,
+                // Moved aside rather than fatal: a layout that never parses would stop every
+                // start, and launchd would restart wheeld forever.
+                Err(e) => {
+                    let aside = unreadable_path(&path);
+                    std::fs::rename(&path, &aside).map_err(|r| {
+                        anyhow::anyhow!(
+                            "{} is not a saved layout ({e}) and cannot be moved to {}: {r}",
+                            path.display(),
+                            aside.display()
+                        )
+                    })?;
+                    tracing::error!(path = %path.display(), moved_to = %aside.display(), error = %e, "the saved layout is unreadable; starting with an empty one");
+                    Saved::empty()
+                }
             },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Saved::empty(),
             Err(e) => return Err(anyhow::anyhow!("read {}: {e}", path.display())),
         };
         self.next_id.fetch_max(next_id, Ordering::SeqCst);
