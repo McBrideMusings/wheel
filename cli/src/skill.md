@@ -65,6 +65,10 @@ terminal or agent, a pane id showing it works too. `wheel <command> --help` list
   (`--wait` blocks until the key is written: post a question, wait for the answer);
   `wheel artifact data <pane> <file|->` pushes a JSON value into the running page (its
   `wheel.onData(fn)`), no reload. A page loads the helper with `<script src=".wheel/client.js">`.
+  wheeld serves three more under `.wheel/`, each loaded only by a page that names it:
+  `<link rel="stylesheet" href=".wheel/wheel.css">` (Wheel's page design system),
+  `<script src=".wheel/lightbox.js">` (a clicked image at least 48 px each way opens in the full window, except one with `data-no-lightbox` or inside a link or button) and
+  `<script src=".wheel/links.js">` (a link to a file in the page's folder opens in a new browser pane).
 - `wheel artifact app status | logs | start | stop | restart <pane>`: the process of an app artifact, an
   entry with `app = "<command>"` (and `restart = "on-failure" | "always" | "never"`) in a wheel.toml.
   The daemon starts the command when a web pane shows the artifact, restarts it by the policy, and
