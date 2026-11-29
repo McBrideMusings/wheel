@@ -292,7 +292,7 @@ impl AppState {
     }
 
     /// The space and pane of an agent pane, with the space's name.
-    fn agent_pane(&self, agent: &str) -> Option<(String, String, String)> {
+    pub(crate) fn agent_pane(&self, agent: &str) -> Option<(String, String, String)> {
         let spaces = self.spaces();
         spaces.spaces.iter().find_map(|space| {
             space_panes(space).into_iter().find_map(|(pane, kind)| match kind {
