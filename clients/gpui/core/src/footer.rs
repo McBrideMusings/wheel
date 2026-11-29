@@ -264,6 +264,16 @@ pub fn control_current(option: &ConfigOption) -> String {
     }
 }
 
+/// A control the agent takes only at a turn's start, while a turn runs: shown, not settable.
+pub fn locked(option: &ConfigOption, busy: bool) -> bool {
+    option.next_turn && busy
+}
+
+/// What a locked control says when the pointer rests on it.
+pub fn locked_help(option: &ConfigOption) -> String {
+    format!("{} can be changed when the turn ends. The agent takes it only at the start of a turn.", option.name)
+}
+
 /// The values a control's menu offers, (value, name); empty for one that cannot be set.
 pub fn control_choices(option: &ConfigOption) -> Vec<(String, String)> {
     match &option.kind {
@@ -277,6 +287,15 @@ pub fn control_choices(option: &ConfigOption) -> Vec<(String, String)> {
 mod tests {
     use super::*;
     use wheel_proto::{ConfigChoice, ConfigKind};
+
+    #[test]
+    fn a_next_turn_control_locks_only_while_a_turn_runs() {
+        let option = |next_turn| ConfigOption { id: "mode".into(), name: "Approvals".into(), description: None, category: Some("mode".into()), next_turn, kind: ConfigKind::Boolean { current: true } };
+        assert!(locked(&option(true), true));
+        assert!(!locked(&option(true), false));
+        assert!(!locked(&option(false), true));
+        assert_eq!(locked_help(&option(true)), "Approvals can be changed when the turn ends. The agent takes it only at the start of a turn.");
+    }
 
     #[test]
     fn a_zone_line_keeps_its_colours_and_drops_the_rest_of_the_row() {
@@ -345,7 +364,7 @@ mod tests {
         assert_eq!(item_help("home", "~/.codex", None, None, "codex").as_deref(), Some("CODEX_HOME is ~/.codex. Set by agent.codex.home; chat.footer.items places this text."));
         assert_eq!(item_help("context", "0%", None, None, "claude").as_deref(), Some("The agent has not reported its context use yet"));
         assert_eq!(item_help("bogus", "x", None, None, "claude"), None);
-        let option = |kind| ConfigOption { id: "model".into(), name: "Model".into(), description: Some("Which model answers".into()), category: None, kind };
+        let option = |kind| ConfigOption { id: "model".into(), name: "Model".into(), description: Some("Which model answers".into()), category: None, next_turn: false, kind };
         assert_eq!(control_help(&option(ConfigKind::Boolean { current: true })), "Model: Which model answers");
         assert_eq!(control_help(&option(ConfigKind::Select { current: "a".into(), choices: vec![] })), "The agent offers no values for \u{201c}Model\u{201d}.");
         assert_eq!(control_help(&option(ConfigKind::Unknown)), "This version of Wheel can't show a \u{201c}Model\u{201d} control.");
@@ -360,14 +379,14 @@ mod tests {
     #[test]
     fn config_controls_sort_by_category_and_read_their_current_choice() {
         let select = |id: &str, category: Option<&str>, current: &str| ConfigOption {
-            id: id.into(), name: id.into(), description: None, category: category.map(str::to_owned),
+            id: id.into(), name: id.into(), description: None, category: category.map(str::to_owned), next_turn: false,
             kind: ConfigKind::Select { current: current.into(), choices: vec![ConfigChoice { value: "a".into(), name: "Alpha".into(), description: None }, ConfigChoice { value: "b".into(), name: "Beta".into(), description: None }] },
         };
         let options = vec![select("extra", None, "a"), select("mode", Some("mode"), "b"), select("model", Some("model"), "a")];
         let sorted: Vec<String> = sorted_config(&options).iter().map(|o| o.id.clone()).collect();
         assert_eq!(sorted, vec!["model", "mode", "extra"]);
         assert_eq!(control_text(&options[1]), "Beta");
-        assert_eq!(control_text(&ConfigOption { id: "x".into(), name: "x".into(), description: None, category: None, kind: ConfigKind::Boolean { current: true } }), "On");
+        assert_eq!(control_text(&ConfigOption { id: "x".into(), name: "x".into(), description: None, category: None, next_turn: false, kind: ConfigKind::Boolean { current: true } }), "On");
         assert_eq!(control_choices(&options[0]).len(), 2);
     }
 }
