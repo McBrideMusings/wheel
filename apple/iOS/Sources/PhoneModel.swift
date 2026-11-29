@@ -894,7 +894,7 @@ final class PhoneModel {
                 settingRefusals[field] = message
                 Log.info("setting \(field.key) refused: \(message)")
             }
-            if let req { startWhenMade[req] = nil }
+            if let req { startWhenMade[req] = nil; showWhenMade[req] = nil }
             if let req, let asked = historyReqs.removeValue(forKey: req) {
                 // A refusal (a harness wheeld cannot read without loading) leaves Resume usable.
                 Log.info("pane \(asked.pane) earlier \(asked.id) refused: \(message)")
@@ -905,7 +905,6 @@ final class PhoneModel {
             }
             if let req, spaceReqs.remove(req) != nil {
                 spaceError = message
-                showWhenMade[req] = nil
             }
             if let req, req == artifactReq {
                 artifactReq = nil
