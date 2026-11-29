@@ -873,13 +873,7 @@ impl AppState {
                 // Read once the folders have been quiet for DEBOUNCE: a save is often several
                 // events, and a read inside one can find a file truncated and not yet written. A
                 // folder that is never quiet (a backend's log under it) is read after QUIET_MAX.
-                let deadline = tokio::time::Instant::now() + QUIET_MAX;
-                loop {
-                    let wait = DEBOUNCE.min(deadline.saturating_duration_since(tokio::time::Instant::now()));
-                    if wait.is_zero() || !matches!(tokio::time::timeout(wait, rx.recv()).await, Ok(Some(()))) {
-                        break;
-                    }
-                }
+                crate::fswatch::settle(&mut rx, DEBOUNCE, QUIET_MAX).await;
                 let Some(state) = me.upgrade() else { return };
                 let _ = tokio::task::spawn_blocking(move || state.plugin_files_changed()).await;
             }

@@ -52,8 +52,7 @@ impl AppState {
             let _watchers = &mut watchers;
             while rx.recv().await.is_some() {
                 // A save is often several writes; one push covers them.
-                tokio::time::sleep(crate::web::DEBOUNCE).await;
-                while rx.try_recv().is_ok() {}
+                crate::fswatch::settle(&mut rx, crate::web::DEBOUNCE, crate::web::SETTLE_MOST).await;
                 let Some(state) = me.upgrade() else { return };
                 let pane = id.clone();
                 // The list is two file reads, off the runtime's threads.

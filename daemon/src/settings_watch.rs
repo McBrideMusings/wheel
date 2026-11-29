@@ -84,10 +84,9 @@ impl AppState {
             while let Some(first) = rx.recv().await {
                 let mut touched = BTreeSet::from([first]);
                 // A save is often several writes; one look covers them.
-                tokio::time::sleep(crate::web::DEBOUNCE).await;
-                while let Ok(path) = rx.try_recv() {
-                    touched.insert(path);
-                }
+                touched.extend(
+                    crate::fswatch::settle(&mut rx, crate::web::DEBOUNCE, crate::web::SETTLE_MOST).await,
+                );
                 let Some(state) = me.upgrade() else { return };
                 let _ = tokio::task::spawn_blocking(move || state.settings_files_changed(&touched))
                     .await;

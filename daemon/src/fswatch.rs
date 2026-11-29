@@ -102,6 +102,29 @@ pub(crate) fn watch_folder(watch: &mut Handle, dir: &Path, mode: RecursiveMode) 
     }
 }
 
+/// Gather what `rx` sends until it has been quiet for `quiet`, or until `most` has passed since
+/// the call. A save is often several writes; a folder being filled (files written ~250 ms apart)
+/// is never quiet, so its reader runs once per `most` rather than once per file. A closed sender
+/// ends the wait; the caller's next `recv` sees it.
+pub(crate) async fn settle<T>(
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<T>,
+    quiet: std::time::Duration,
+    most: std::time::Duration,
+) -> Vec<T> {
+    let deadline = tokio::time::Instant::now() + most;
+    let mut got = Vec::new();
+    loop {
+        let wait = quiet.min(deadline.saturating_duration_since(tokio::time::Instant::now()));
+        if wait.is_zero() {
+            return got;
+        }
+        match tokio::time::timeout(wait, rx.recv()).await {
+            Ok(Some(item)) => got.push(item),
+            Ok(None) | Err(_) => return got,
+        }
+    }
+}
+
 /// A watcher on the daemon's shared streams. Dropping it stops its watches.
 pub struct Handle {
     id: u64,
@@ -215,6 +238,33 @@ mod tests {
             }
         })
         .unwrap()
+    }
+
+    /// Writes 60 ms apart are one burst; a burst that never goes quiet ends at `most`; a gap of
+    /// `quiet` ends it.
+    #[tokio::test(start_paused = true)]
+    async fn settle_waits_for_quiet_and_at_most_most() {
+        let (quiet, most) = (Duration::from_millis(200), Duration::from_secs(2));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<u32>();
+        let writer = tokio::spawn(async move {
+            for i in 0..100 {
+                let _ = tx.send(i);
+                tokio::time::sleep(Duration::from_millis(60)).await;
+            }
+        });
+        rx.recv().await.unwrap();
+        let start = tokio::time::Instant::now();
+        let first = settle(&mut rx, quiet, most).await;
+        assert_eq!(start.elapsed(), most, "a burst that never goes quiet ends at most");
+        assert_eq!(first.len(), 33);
+        writer.await.unwrap();
+        let rest = settle(&mut rx, quiet, most).await;
+        assert_eq!(rest.len(), 66, "everything sent before the sender closed");
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<u32>();
+        tx.send(1).unwrap();
+        let start = tokio::time::Instant::now();
+        assert_eq!(settle(&mut rx, quiet, most).await, vec![1]);
+        assert_eq!(start.elapsed(), quiet, "a quiet channel ends after quiet");
     }
 
     fn fresh(name: &str) -> PathBuf {
