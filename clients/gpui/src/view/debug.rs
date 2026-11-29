@@ -902,7 +902,7 @@ impl Client {
         out["link_opacity"] = json!(self.link_opacity());
         out["orchestrator"] = self.orchestrator_json();
         out["last_link"] = json!(self.links.last);
-        out["links"] = json!({"generation": self.links.generation(), "relinked": self.links.relinked.get(), "remeasured": self.links.remeasured.get()});
+        out["links"] = json!({"generation": self.links.generation(), "relinked": self.links.relinked.get(), "remeasured": self.links.remeasured.get(), "asked": self.links.asked, "sweeps": self.links.sweeps});
         out["card_views"] = self.card_views_json();
         out["fields"] = self.fields_json();
         out["agents"] = self.agents_json();

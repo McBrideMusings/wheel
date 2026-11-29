@@ -502,8 +502,8 @@ pub struct Control {
     pub bounds: Bounds<Pixels>,
 }
 
-/// Reply blocks by (agent, row id), with the text they were parsed from.
-type Parsed = RefCell<HashMap<(String, usize), (String, u64, Rc<Vec<Block>>)>>;
+/// Reply blocks by (agent, row id), with the text, link generation and streaming they were made with.
+type Parsed = RefCell<HashMap<(String, usize), (String, u64, bool, Rc<Vec<Block>>)>>;
 /// Syntax colours by (language, code); none for a language `syntect` does not know.
 type Highlights = RefCell<HashMap<(String, String), Option<Rc<Vec<Run>>>>>;
 
@@ -3351,11 +3351,13 @@ impl Client {
                 let blocks = {
                     let mut cache = self.parsed.borrow_mut();
                     let generation = self.links.generation();
-                    let entry = cache.entry((texts.agent.clone(), row.id)).or_insert_with(|| (String::new(), u64::MAX, Rc::new(vec![])));
-                    if entry.0 != *x || entry.1 != generation {
-                        *entry = (x.clone(), generation, Rc::new(self.linked_blocks(agent, &markdown::parse(x))));
+                    // The last row of a busy agent is still streaming.
+                    let streaming = live && t.busy() && ix + 1 == t.rows.len();
+                    let entry = cache.entry((texts.agent.clone(), row.id)).or_insert_with(|| (String::new(), u64::MAX, false, Rc::new(vec![])));
+                    if entry.0 != *x || entry.1 != generation || entry.2 != streaming {
+                        *entry = (x.clone(), generation, streaming, Rc::new(self.linked_blocks(agent, &markdown::parse(x), streaming)));
                     }
-                    entry.2.clone()
+                    entry.3.clone()
                 };
                 let mut col = div().flex().flex_col().gap_1().text_color(rgb(0xd9e8e1));
                 for block in blocks.iter() {
