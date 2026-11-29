@@ -2921,12 +2921,11 @@ async fn term_open(conn: &mut Conn, cwd: Option<String>, cols: u16, rows: u16) -
 /// The space a command acts on: `--space` as given, else the `WHEEL_SPACE` a page run carries,
 /// else the space that holds `WHEEL_PANE` right now (it moves with the pane), else None: the
 /// daemon has no active space to fall back on, so a call that needs one fails naming `--space`.
+/// An empty `--space` or `WHEEL_SPACE` counts as unset: `--space "$WHEEL_SPACE"` in an agent,
+/// which wheeld starts without `WHEEL_SPACE`, expands to `--space ""`.
 async fn default_space(conn: &mut Conn, space: Option<String>) -> Result<Option<String>, Fail> {
-    if space.is_some() {
-        return Ok(space);
-    }
-    if let Ok(page_space) = std::env::var("WHEEL_SPACE") {
-        return Ok(Some(page_space));
+    if let Some(space) = given_space(space, std::env::var("WHEEL_SPACE").ok()) {
+        return Ok(Some(space));
     }
     let Ok(pane) = std::env::var("WHEEL_PANE") else {
         return Ok(None);
@@ -2947,6 +2946,11 @@ async fn default_space(conn: &mut Conn, space: Option<String>) -> Result<Option<
         Some(s) => Ok(Some(s.id.clone())),
         None => Err(Fail::Daemon(format!("no space holds {pane} (WHEEL_PANE)"))),
     }
+}
+
+/// `--space` when it names one, else `WHEEL_SPACE` when it names one.
+fn given_space(flag: Option<String>, env: Option<String>) -> Option<String> {
+    flag.filter(|s| !s.is_empty()).or_else(|| env.filter(|s| !s.is_empty()))
 }
 
 /// The terminal an id names: a terminal id as is, or the terminal a pane id (`p3`) shows.
@@ -7332,6 +7336,21 @@ async fn run() -> ExitCode {
             eprintln!("wheel: {fail}");
             ExitCode::from(fail.code())
         }
+    }
+}
+
+#[cfg(test)]
+mod given_space_tests {
+    use super::given_space;
+
+    #[test]
+    fn an_empty_flag_or_variable_counts_as_unset() {
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(given_space(some("s1"), some("s2")), some("s1"));
+        assert_eq!(given_space(some(""), some("s2")), some("s2"));
+        assert_eq!(given_space(None, some("s2")), some("s2"));
+        assert_eq!(given_space(some(""), some("")), None);
+        assert_eq!(given_space(None, None), None);
     }
 }
 
