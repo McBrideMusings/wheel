@@ -5745,6 +5745,49 @@ async fn a_file_put_to_an_agent_pane_is_stored_for_its_agent_and_goes_with_the_p
     assert_eq!(http(addr, "DELETE", &format!("/uploads/{pane}/2-My_Photo.jpg"), &bearer, b"").await.0, 404);
     assert_eq!(http(addr, "DELETE", &format!("/uploads/{pane}/..%2F..%2Ftoken"), &bearer, b"").await.0, 400);
 
+    // A pane's uploads hold at most 1 GiB together: past it an upload is refused and saying so,
+    // and nothing already there is removed. A sparse file stands in for the rest of the gigabyte.
+    let held: u64 = std::fs::read_dir(path.parent().unwrap()).unwrap().flatten().map(|e| e.metadata().unwrap().len()).sum();
+    let filler = path.parent().unwrap().join("9-filler.bin");
+    std::fs::File::create(&filler).unwrap().set_len((1 << 30) - held - 4).unwrap();
+    let (status, body) = http(addr, "PUT", &format!("/uploads/{pane}/five.txt"), &bearer, b"12345").await;
+    assert_eq!(status, 413, "{body}");
+    assert!(body.contains(&format!("{pane}'s uploads hold 1023 MB of the 1024 MB a pane keeps")), "{body}");
+    assert!(path.exists() && filler.exists());
+    let (status, body) = http(addr, "PUT", &format!("/uploads/{pane}/four.txt"), &bearer, b"1234").await;
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(http(addr, "DELETE", &format!("/uploads/{pane}/1-four.txt"), &bearer, b"").await.0, 204);
+
+    // A chunked body, with no length to refuse up front, is cut off once it passes the room left.
+    let (head, end) = (format!("{bearer}Transfer-Encoding: chunked\r\n"), "Connection: close\r\n\r\n");
+    let chunked = |name: &str| format!("PUT /uploads/{pane}/{name} HTTP/1.1\r\nHost: {addr}\r\n{head}{end}");
+    let send = |request: String, chunks: Vec<&'static [u8]>, pause: Duration| async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        stream.write_all(request.as_bytes()).await.unwrap();
+        tokio::time::sleep(pause).await;
+        for chunk in chunks {
+            let _ = stream.write_all(format!("{:x}\r\n", chunk.len()).as_bytes()).await;
+            let _ = stream.write_all(chunk).await;
+            let _ = stream.write_all(b"\r\n").await;
+        }
+        let _ = stream.write_all(b"0\r\n\r\n").await;
+        let mut response = String::new();
+        let _ = stream.read_to_string(&mut response).await;
+        response
+    };
+    let cut = send(chunked("five.txt"), vec![b"123", b"45"], Duration::ZERO).await;
+    assert!(cut.starts_with("HTTP/1.1 413") && cut.contains("uploads hold 1023 MB"), "{cut}");
+
+    // An upload measured before another to the same pane finished is checked again as it is placed.
+    let slow = tokio::spawn(send(chunked("slow.txt"), vec![b"xy"], Duration::from_millis(500)));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let (status, body) = http(addr, "PUT", &format!("/uploads/{pane}/fast.txt"), &bearer, b"abcd").await;
+    assert_eq!(status, 201, "{body}");
+    let slow = slow.await.unwrap();
+    assert!(slow.starts_with("HTTP/1.1 413") && slow.contains("uploads hold 1024 MB"), "{slow}");
+    assert!(!path.parent().unwrap().join("1-slow.txt").exists());
+
     // Closing the pane removes everything uploaded to it.
     let dir = path.parent().unwrap().to_path_buf();
     let mut ws = connect(&url).await;

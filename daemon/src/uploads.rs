@@ -5,6 +5,10 @@
 //! `DELETE /uploads/<pane>/<stored name>` takes one back. The directory goes when the pane's
 //! content is closed or replaced, and a restore removes those of panes its layout no longer names.
 //!
+//! An upload is refused, never something already there deleted, when it would take a pane's
+//! uploads past [`PANE_MAX_BYTES`] or leave the disk under [`FREE_FLOOR_BYTES`] free: a path the
+//! agent was sent stays readable until the person takes it back or closes the pane.
+//!
 //! Only a native client gets here: the request needs the token in a bearer header, and any
 //! `Origin` is refused, so an artifact page (whose cookie is scoped to its own folder) cannot.
 
@@ -30,14 +34,103 @@ use crate::server::{AppState, Listener};
 /// network holds no file and no task for ever.
 const IDLE: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// The most a pane's uploads may hold together: ten files at the per-file limit.
+const PANE_MAX_BYTES: u64 = 1 << 30;
+/// The free space an upload must leave on the disk that holds the uploads.
+const FREE_FLOOR_BYTES: u64 = 2 << 30;
+
+/// Which limit an upload meets first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Bound {
+    File,
+    Pane,
+    Disk,
+}
+
+/// How many bytes an upload to a pane whose uploads hold `used` may take, with `free` bytes free
+/// on the disk, and which limit that is.
+fn room(used: u64, free: u64) -> (u64, Bound) {
+    let pane = PANE_MAX_BYTES.saturating_sub(used);
+    let disk = free.saturating_sub(FREE_FLOOR_BYTES);
+    if disk < pane && disk < UPLOAD_MAX_BYTES {
+        (disk, Bound::Disk)
+    } else if pane < UPLOAD_MAX_BYTES {
+        (pane, Bound::Pane)
+    } else {
+        (UPLOAD_MAX_BYTES, Bound::File)
+    }
+}
+
+fn mb(bytes: u64) -> u64 {
+    bytes >> 20
+}
+
+/// The answer to an upload that would pass `bound`.
+fn over(bound: Bound, pane: &str, used: u64, free: u64) -> (StatusCode, String) {
+    match bound {
+        Bound::File => (StatusCode::PAYLOAD_TOO_LARGE, format!("over {} MB", mb(UPLOAD_MAX_BYTES))),
+        Bound::Pane => (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!(
+                "{pane}'s uploads hold {} MB of the {} MB a pane keeps; remove one first",
+                mb(used),
+                mb(PANE_MAX_BYTES)
+            ),
+        ),
+        Bound::Disk => (
+            StatusCode::INSUFFICIENT_STORAGE,
+            format!(
+                "the disk has {} MB free and uploads leave {} MB",
+                mb(free),
+                mb(FREE_FLOOR_BYTES)
+            ),
+        ),
+    }
+}
+
+/// The bytes the files in `dir` hold; 0 when it does not exist yet.
+fn held(dir: &Path) -> u64 {
+    std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|e| e.metadata().ok())
+                .filter(|m| m.is_file())
+                .map(|m| m.len())
+                .sum()
+        })
+        .unwrap_or(0)
+}
+
+/// The bytes free to this user on the disk holding `path`; none when it cannot be read.
+fn free_bytes(path: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c` is a NUL-terminated path and `stat` a buffer statvfs fills.
+    if unsafe { libc::statvfs(c.as_ptr(), &mut stat) } != 0 {
+        return None;
+    }
+    Some(stat.f_bavail as u64 * stat.f_frsize as u64)
+}
+
+/// The bytes free on the disk holding `dir`; when that cannot be read, said in the log and taken
+/// as no limit, since a disk that cannot be asked fails the write itself.
+fn disk_free(dir: &Path) -> u64 {
+    free_bytes(dir).unwrap_or_else(|| {
+        tracing::warn!(dir = %dir.display(), error = %std::io::Error::last_os_error(), "cannot read the disk's free space; uploads go unchecked against it");
+        u64::MAX
+    })
+}
+
 /// A number no other call in this process got, for the names of files on their way in or out.
 fn next_serial() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-/// The routes, each with no body limit of axum's own: [`put_upload`] counts against
-/// [`UPLOAD_MAX_BYTES`] as the body streams in.
+/// The routes, each with no body limit of axum's own: [`put_upload`] counts against the room
+/// [`room`] gives as the body streams in.
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route(
@@ -197,12 +290,13 @@ async fn put_upload(
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<u64>().ok());
-    if declared.is_some_and(|n| n > UPLOAD_MAX_BYTES) {
-        return refuse(
-            &pane,
-            StatusCode::PAYLOAD_TOO_LARGE,
-            format!("over {} MB", UPLOAD_MAX_BYTES >> 20),
-        );
+    let used = held(&dir);
+    let free = disk_free(&state.instance_dir);
+    let (limit, bound) = room(used, free);
+    let too_big = || over(bound, &pane, used, free);
+    if declared.is_some_and(|n| n > limit) {
+        let (status, why) = too_big();
+        return refuse(&pane, status, why);
     }
     // The bytes land in a staging directory first, so a pane closed while they stream in takes
     // nothing half-written with it, and a crash's leftovers go with the restore sweep (no pane is
@@ -220,7 +314,7 @@ async fn put_upload(
     // Removed however the handler ends, a connection that drops mid-body included (hyper then
     // drops this future before any line below runs).
     let partial = Partial(staging.join(next_serial().to_string()));
-    let received = match receive(body, &partial.0).await {
+    let received = match receive(body, &partial.0, limit, too_big).await {
         Ok(n) => n,
         Err((status, why)) => return refuse(&pane, status, why),
     };
@@ -228,11 +322,19 @@ async fn put_upload(
     // uploads: a pane that went while the bytes streamed in gets nothing.
     let placed = {
         let spaces = state.spaces.lock().unwrap();
+        // Other uploads may have finished while this one streamed in: the pane's total and the
+        // disk's free space (which already counts this one's bytes) are read again.
+        let now = held(&dir);
+        let free_now = disk_free(&state.instance_dir);
         if !crate::spaces::is_agent_pane(&spaces, &pane) {
             Err((
                 StatusCode::NOT_FOUND,
                 format!("agent pane {pane} closed during the upload"),
             ))
+        } else if now + received > PANE_MAX_BYTES {
+            Err(over(Bound::Pane, &pane, now, free_now))
+        } else if free_now < FREE_FLOOR_BYTES {
+            Err(over(Bound::Disk, &pane, now, free_now + received))
         } else if let Err(e) = std::fs::create_dir_all(&dir) {
             Err((
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -268,8 +370,13 @@ async fn put_upload(
         .into_response()
 }
 
-/// Stream `body` into `to`, refusing once it passes [`UPLOAD_MAX_BYTES`].
-async fn receive(body: Body, to: &Path) -> Result<u64, (StatusCode, String)> {
+/// Stream `body` into `to`, refusing with `too_big` once it passes `limit` bytes.
+async fn receive(
+    body: Body,
+    to: &Path,
+    limit: u64,
+    too_big: impl Fn() -> (StatusCode, String),
+) -> Result<u64, (StatusCode, String)> {
     let mut file = tokio::fs::File::create(to).await.map_err(|e| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -295,11 +402,8 @@ async fn receive(body: Body, to: &Path) -> Result<u64, (StatusCode, String)> {
             )
         })?;
         received += chunk.len() as u64;
-        if received > UPLOAD_MAX_BYTES {
-            return Err((
-                StatusCode::PAYLOAD_TOO_LARGE,
-                format!("over {} MB", UPLOAD_MAX_BYTES >> 20),
-            ));
+        if received > limit {
+            return Err(too_big());
         }
         file.write_all(&chunk).await.map_err(|e| {
             (
@@ -376,7 +480,20 @@ async fn delete_upload(
 
 #[cfg(test)]
 mod tests {
-    use super::stored_name;
+    use super::*;
+
+    #[test]
+    fn room_is_the_tightest_of_file_pane_and_disk() {
+        let plenty = u64::MAX;
+        assert_eq!(room(0, plenty), (UPLOAD_MAX_BYTES, Bound::File));
+        assert_eq!(room(PANE_MAX_BYTES - 5, plenty), (5, Bound::Pane));
+        assert_eq!(room(PANE_MAX_BYTES + 5, plenty), (0, Bound::Pane));
+        assert_eq!(room(0, FREE_FLOOR_BYTES + 7), (7, Bound::Disk));
+        assert_eq!(room(0, FREE_FLOOR_BYTES / 2), (0, Bound::Disk));
+        assert_eq!(room(PANE_MAX_BYTES - 5, FREE_FLOOR_BYTES + 3), (3, Bound::Disk));
+        assert_eq!(over(Bound::Disk, "p1", 0, 3 << 20).0, StatusCode::INSUFFICIENT_STORAGE);
+        assert!(over(Bound::Pane, "p1", 1000 << 20, 0).1.starts_with("p1's uploads hold 1000 MB of the 1024 MB"));
+    }
 
     #[test]
     fn a_sent_name_keeps_only_a_safe_last_component() {
