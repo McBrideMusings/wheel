@@ -970,7 +970,12 @@ impl AppState {
                 }
             }
             PaneKind::Web { .. } => self.drop_artifact(pane),
-            PaneKind::Browser { .. } => self.console.lock().unwrap().forget(pane),
+            PaneKind::Browser { .. } => {
+                for (side, count) in self.console.lock().unwrap().forget(pane) {
+                    let on = side.as_str();
+                    tracing::info!(%pane, %on, count, "browser pane console lines dropped from the log");
+                }
+            }
             PaneKind::Agent { agent, .. } => {
                 self.end_agent(agent);
                 // The caller holds the spaces lock, so the sweep that deletes this agent's
@@ -2435,7 +2440,8 @@ impl AppState {
 
     /// The copy of browser pane `pane`'s page that `side` draws wrote `entries` to its console.
     /// `reset` means that copy just loaded, so what was kept for it goes first; the other side's
-    /// messages stay. Every message is logged.
+    /// messages stay. Every message is kept; wheeld's log takes a bounded share of them
+    /// (`ConsoleBuffers::log_share`) and says how many it left out.
     pub fn pane_console(
         &self,
         pane: &str,
@@ -2459,10 +2465,16 @@ impl AppState {
                 e.text.push('…');
             }
         }
-        for e in &entries {
+        let mut console = self.console.lock().unwrap();
+        let share = console.log_share(pane, side, std::time::Instant::now(), entries.len());
+        if share.dropped > 0 {
+            tracing::info!(%pane, %on, count = share.dropped, "browser pane console lines dropped from the log");
+        }
+        for e in &entries[..share.lines] {
             tracing::info!(%pane, %on, time = e.time, level = %e.level, text = %e.text, url = ?e.url, line = ?e.line, "browser pane console");
         }
-        self.console.lock().unwrap().append(pane, side, entries.clone());
+        console.append(pane, side, entries.clone());
+        drop(console);
         let _ = self.global.send(ServerMsg::PaneConsoleAppended {
             pane: pane.to_string(),
             on: on.to_string(),
