@@ -299,6 +299,11 @@ impl Client {
         }
         items
     }
+    /// Split `pane` the way the app's own Split does: the new pane takes the keyboard once created.
+    pub fn split_focusing(&mut self, pane: String, dir: wheel_proto::Dir) {
+        let req = self.send_layout_req(|req| ClientMsg::PaneSplit { req: Some(req), pane, dir: Some(dir), focus: false, site: None });
+        self.split_reqs.insert(req);
+    }
     /// Run a pane menu item, as the menu, the header's buttons and the debug route do.
     pub fn run_header_menu(&mut self, id: &str, pane: &str) {
         self.close_pane_menu();
@@ -306,8 +311,7 @@ impl Client {
         match id {
             split if split.starts_with("split-") => {
                 let Some(dir) = super::commands::dir_named(&split[6..]) else { return };
-                let req = self.send_layout_req(|req| ClientMsg::PaneSplit { req: Some(req), pane, dir: Some(dir), focus: false, site: None });
-                self.split_reqs.insert(req);
+                self.split_focusing(pane, dir);
             }
             "duplicate" => self.duplicate_pane(&pane),
             "pop" => self.toggle_site(&pane, PaneSite::Popped),

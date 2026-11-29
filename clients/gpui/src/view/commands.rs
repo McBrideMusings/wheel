@@ -213,7 +213,7 @@ impl Client {
             "split-right" | "split-down" => {
                 if let Some(pane) = focused {
                     let dir = if id == "split-right" { Dir::Right } else { Dir::Down };
-                    self.send_layout(|req| ClientMsg::PaneSplit { req: Some(req), pane, dir: Some(dir), focus: false, site: None });
+                    self.split_focusing(pane, dir);
                 }
             }
             "focus-previous" | "focus-next" => self.cycle_focus(id == "focus-next"),

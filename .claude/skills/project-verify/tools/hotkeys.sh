@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# The Cmd-D and Shift-Cmd-D focus steps fail against the GPUI app until wheel-9yu6.16 is fixed.
 # § 4 Keys (wheel-e19f): the Ghostty-style keymap, the confirmation sheet and the `keybind`
 # setting. Every key goes in through the debug server's `/key` as a key event through the app's own
 # key path, so what a keyboard sends reaches the focused pane first; the reply says whether the app
