@@ -4446,7 +4446,7 @@ async fn term_text(ws: &mut Ws, term: &str, marker: &str) -> String {
         ClientMsg::TermAttach {
             req: Some(60),
             id: term.into(),
-            whole_lines: false,
+            whole_lines: true,
         },
     )
     .await;
@@ -6146,15 +6146,19 @@ async fn a_focus_request_tells_every_client_and_changes_no_state() {
         ))
         .await
         .unwrap();
-        for who in [&mut ws, &mut watcher] {
-            loop {
+        // The asker's reply and the broadcast reach it in either order, so it reads both; the
+        // watcher asked nothing and gets only the broadcast.
+        for (who, asked) in [(&mut ws, true), (&mut watcher, false)] {
+            let (mut shown_yet, mut replied) = (false, !asked);
+            while !(shown_yet && replied) {
                 match recv(who).await {
                     ServerMsg::SpaceFocused { space: shown, pane: shown_pane } => {
                         assert_eq!(shown, space);
                         assert_eq!(shown_pane, asked_pane);
-                        break;
+                        shown_yet = true;
                     }
-                    ServerMsg::Spaces { .. } | ServerMsg::Ok { .. } => {}
+                    ServerMsg::Ok { req: 7 } if asked => replied = true,
+                    ServerMsg::Spaces { .. } => {}
                     other => panic!("unexpected {other:?}"),
                 }
             }
@@ -7038,7 +7042,7 @@ async fn an_artifact_verb_with_no_space_is_refused_naming_space() {
 /// and carries the error as the setting's problem; a write wheeld made itself is not sent twice.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hand_edit_of_wheel_toml_reaches_a_connected_client() {
-    let base = std::env::temp_dir().join(format!("wheel-watch-test-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("wheel-toml-edit-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let project = base.join("proj");
     std::fs::create_dir_all(&project).unwrap();
