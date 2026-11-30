@@ -70,6 +70,16 @@ impl Views {
             .any(|(_, _, windows)| windows.iter().any(|w| w.pane.as_deref() == Some(pane)))
     }
 
+    /// What every window of every client shows now: its space and pane, as reported.
+    fn shown(&self) -> Vec<(Option<String>, Option<String>)> {
+        self.by_connection
+            .lock()
+            .unwrap()
+            .iter()
+            .flat_map(|(_, _, windows)| windows.iter().map(|w| (w.space.clone(), w.pane.clone())))
+            .collect()
+    }
+
     pub(crate) fn list(&self) -> Vec<ClientInfo> {
         self.by_connection
             .lock()
@@ -104,6 +114,22 @@ impl AppState {
         let spaces = self.spaces.lock().unwrap();
         let at = spaces.session_holding(space)?;
         Some(spaces.sessions[at].id.clone())
+    }
+
+    /// The spaces some client's window shows now: the space a window names, else the one holding
+    /// the pane it names.
+    pub(crate) fn shown_spaces(&self) -> std::collections::HashSet<String> {
+        let shown = self.views.shown();
+        let spaces = self.spaces.lock().unwrap();
+        shown
+            .into_iter()
+            .filter_map(|(space, pane)| {
+                space.or_else(|| {
+                    let at = spaces.holding(pane.as_deref()?).ok()?;
+                    Some(spaces.spaces[at].id.clone())
+                })
+            })
+            .collect()
     }
 
     /// Every client's reported views, with a space or pane that no longer exists left out of its

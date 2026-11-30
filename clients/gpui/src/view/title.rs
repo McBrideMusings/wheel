@@ -190,6 +190,8 @@ impl Client {
                     self.log(format!("title buttons for {space}: {}", if listed.is_empty() { "none".to_owned() } else { listed.join(", ") }));
                     self.title_buttons.insert(space.clone(), buttons.clone());
                 }
+                // wheeld sends a new space's list before the layout that lists it; that is its answer.
+                self.title_asked.insert(space.clone());
                 true
             }
             ServerMsg::Usage { board, .. } => {

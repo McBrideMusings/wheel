@@ -1052,6 +1052,12 @@ impl Driver {
             self.emit(DriverEvent::Context(Some(context)));
         }
         if std::mem::take(&mut self.interrupted) || turn["status"] == "interrupted" {
+            // An interrupted turn discards what was steered into it unread, so it goes back to the
+            // queue; after a turn that completed, Codex may still run it as a turn of its own.
+            for (_, turn) in std::mem::take(&mut self.steered) {
+                tracing::info!(pid = self.pid, turn, "steered message dropped with the interrupted turn; queued again");
+                self.emit(DriverEvent::SteerRefused { turn });
+            }
             self.emit(DriverEvent::TurnEnd {
                 stop_reason: "cancelled".into(),
             });

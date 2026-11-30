@@ -655,7 +655,16 @@ impl Client {
                     let fresh = matches!(message.as_ref(), ServerMsg::Status { .. });
                     self.apply(layout, !fresh);
                     self.prune_plugins();
-                    self.ask_title_buttons(fresh);
+                    // A wheeld that carries the lists in `status` needs no asking; an older one is asked.
+                    let carried = match message.as_ref() {
+                        ServerMsg::Status { title_buttons, .. } if !title_buttons.is_empty() => {
+                            self.title_buttons = title_buttons.clone().into_iter().collect();
+                            self.title_asked = title_buttons.keys().cloned().collect();
+                            true
+                        }
+                        _ => false,
+                    };
+                    self.ask_title_buttons(fresh && !carried);
                     self.ask_plugins(true);
                     self.show_made_session();
                     if fresh {
@@ -1219,10 +1228,12 @@ impl Client {
         for index in crate::popped::order(&space.popped, self.focus.current.as_deref()) {
             let tree = &space.popped[index];
             let frame = self.card_frame(tree, index, area);
+            let panes: Vec<String> = leaves_of(tree).iter().map(|l| l.id.clone()).collect();
+            let (strip, body) = crate::popped::strip_and_body(frame, panes.len());
             let (mut leaves, mut dividers) = (vec![], vec![]);
-            place(tree, frame, &self.overrides, &mut leaves, &mut dividers);
+            place(tree, body, &self.overrides, &mut leaves, &mut dividers);
             let grip = Rect { x: frame.x + frame.w - GRIP, y: frame.y + frame.h - GRIP, w: GRIP, h: GRIP };
-            layers.push(Layer { card: Some(Card { panes: leaves_of(tree).iter().map(|l| l.id.clone()).collect(), frame, grip }), leaves, dividers });
+            layers.push(Layer { card: Some(Card { panes, frame, grip, strip }), leaves, dividers });
         }
         layers
     }
@@ -1249,6 +1260,10 @@ impl Client {
     /// A press on the header of `pane` in a card moves the card; one on its corner resizes it.
     pub fn card_press(&mut self, pane: &str, resize: bool, x: f32, y: f32) {
         self.card_drag = Some(CardDrag { pane: pane.to_owned(), resize, start: (x, y), delta: (0., 0.) });
+    }
+    /// Whether `pane` is the only pane of a popped card, whose header then moves the card.
+    pub fn alone_in_card(&self, pane: &str) -> bool {
+        self.space_holding(pane).and_then(|s| s.popped.iter().find(|t| t.holds(pane))).is_some_and(|t| leaves_of(t).len() == 1)
     }
     /// The pointer at (`x`, `y`) with a card held. A header press moves the card only once the
     /// pointer has gone `DRAG_DISTANCE`, so a click on the header stays a click.
@@ -2737,8 +2752,8 @@ impl Client {
                             cx.notify();
                             return;
                         }
-                        // In a card the header moves the card (PoppedWindowDrag); in the grid it drags the pane.
-                        if this.site_of(&id) == Some(wheel_proto::PaneSite::Popped) {
+                        // A one-pane card's header moves the card; any other header drags its pane.
+                        if this.alone_in_card(&id) {
                             this.card_press(&id, false, x, y);
                             return;
                         }
@@ -2819,6 +2834,18 @@ impl Client {
                     .child(recorded(&p.leaf.id, "status-dot", &self.controls))))
             .child(if (p.leaf.kind == "browser" && native) || (p.leaf.kind == "terminal" && p.leaf.term.is_some()) || (p.leaf.kind == "plugin" && self.plugins.contains_key(&p.leaf.id)) || (p.leaf.kind == "agent" && self.agent_view_shown(&p.leaf.id)) { div().text_color(rgb(0x8fa89b)).child(body) } else { div().p_2().text_color(rgb(0x8fa89b)).child(body) })
             .children(self.palettes.get(&p.leaf.id).map(|palette| palette_overlay(&p.leaf.id, palette, self.field_element(&fields::FieldId::ArtifactSearch(p.leaf.id.clone()), &palette.query), r.w, r.h - TITLE, cx)))
+    }
+    /// The strip along the top of a card of two or more panes, which moves the card.
+    fn card_strip(&self, card: &Card, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let (s, pane) = (card.strip?, card.panes.first().cloned().unwrap_or_default());
+        Some(div().absolute().left(px(s.x)).top(px(s.y)).w(px(s.w)).h(px(s.h)).occlude().cursor_grab().flex().items_center().justify_center()
+            .child(div().w(px(28.)).h(px(4.)).rounded_full().bg(rgb(0x5d7a6b)))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.focus_pane(&pane);
+                this.card_press(&pane, false, f32::from(e.position.x), f32::from(e.position.y));
+                cx.notify();
+            })))
     }
     /// A card's resize corner, over its panes and their views.
     fn card_grip(&self, card: &Card, cx: &mut Context<Self>) -> gpui::Div {
@@ -3002,7 +3029,7 @@ impl Render for Client {
                 el = el.child(divider_element(d, cx));
             }
             if let Some(card) = &layer.card {
-                el = el.child(self.card_grip(card, cx));
+                el = el.children(self.card_strip(card, cx)).child(self.card_grip(card, cx));
             }
             grid = grid.child(if fade { el.opacity(0.7) } else { el });
         }
