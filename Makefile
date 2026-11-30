@@ -6,7 +6,7 @@ ROOT := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 PROJECT_TOOLS := $(ROOT)/.claude/skills/project-verify/tools
 
 .PHONY: help build-server dev test test-rust test-fast test-wheelkit test-wheelui test-wheelluau test-scripts vet fmt kill \
-	deploy-client deploy-dev restart-server restart-server-dev deploy-linux restart-server-linux deploy-phone ios-check \
+	deploy-client deploy-dev restart-server restart-server-dev deploy-linux restart-server-linux deploy-phone deploy-phone-ota ios-check \
 	grid-motion idle-chat lsregister-prune icon-render \
 	snapshot-deploy-client snapshot-deploy-dev snapshot-deploy-linux
 
@@ -86,6 +86,9 @@ restart-server-linux: ## Run the staged wheeld on the Linux host: its systemd --
 
 deploy-phone: ## Build the phone app, install it on the device in WHEEL_IOS_DEVICE and launch it
 	bash $(PROJECT_TOOLS)/deploy-phone.sh
+
+deploy-phone-ota: ## Build the phone app and serve it over the tailnet; open the printed page on the phone to install
+	bash $(PROJECT_TOOLS)/deploy-phone-ota.sh
 
 ios-check: ## Build the phone app for the simulator and run the iOS check scripts against it
 	bash $(PROJECT_TOOLS)/ios-checks.sh
