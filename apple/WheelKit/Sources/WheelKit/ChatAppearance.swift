@@ -35,6 +35,8 @@ public struct ChatAppearance: Sendable, Equatable {
     public var messageAlign: MessageAlign = .right
     /// Show the send time under each message.
     public var timestamps = false
+    /// Draw a reply's ```suggestions block as chips above the composer: `chat.suggestions`.
+    public var suggestions = true
     /// What the transcript folds into lines and cards.
     public var layout = TranscriptLayout.standard
     public var quoteStyle: QuoteStyle = .bar
@@ -79,6 +81,7 @@ public struct ChatAppearance: Sendable, Equatable {
         if let v = value("chat.message.style").flatMap(MessageStyle.init(rawValue:)) { messageStyle = v }
         if let v = value("chat.message.align").flatMap(MessageAlign.init(rawValue:)) { messageAlign = v }
         if let v = value("chat.timestamps") { timestamps = v == "true" }
+        if let v = value("chat.suggestions") { suggestions = v == "true" }
         if let v = value("chat.tools.summary").flatMap(TranscriptLayout.ToolSummary.init(rawValue:)) { layout.tools = v }
         if let v = value("chat.work.summary").flatMap(TranscriptLayout.WorkSummary.init(rawValue:)) { layout.workSummary = v }
         if let v = value("chat.thinking").flatMap(TranscriptLayout.Thinking.init(rawValue:)) { layout.thinking = v }

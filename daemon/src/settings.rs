@@ -528,7 +528,7 @@ fn machine_only(id: &str) -> bool {
 /// refused, naming the keys that do exist. A key in a `wheel.toml` that is not one of these is a
 /// key wheel never reads, which `wheel config ls` cannot report because it reports settings, not
 /// file contents — so a typo in a hand-written file is silent, and finding it is reading the file.
-const KEYS: [Key; 83] = [
+const KEYS: [Key; 84] = [
     Key {
         id: HOMEPAGE,
         accepts: Accepts::Page,
@@ -852,6 +852,12 @@ const KEYS: [Key; 83] = [
         accepts: Accepts::Choice(&["live", "collapsed", "hidden"]),
         default: "collapsed",
         help: "How the agent's reasoning shows: live while it streams, collapsed, or hidden.",
+    },
+    Key {
+        id: "chat.suggestions",
+        accepts: Accepts::Bool,
+        default: "true",
+        help: "Draw the suggested replies an agent ends a reply with (a ```suggestions block) as chips above the composer; a tap sends one. Off hides the chips and the block.",
     },
     Key {
         id: "chat.edits.card",

@@ -105,8 +105,12 @@ struct ChatCodeBlockStyle: StructuredText.CodeBlockStyle {
     /// False while the reply can still grow, so a fence in it may be half received.
     let settled: Bool
 
-    func makeBody(configuration: Configuration) -> some View {
-        CodeBlockView(look: look, agent: agent, settled: settled, configuration: configuration)
+    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+        if AgentsFence.handles(configuration.languageHint), let text = CodeBlockView.read(configuration) {
+            AgentRowsView(lines: AgentsFence.parse(text))
+        } else {
+            CodeBlockView(look: look, agent: agent, settled: settled, configuration: configuration)
+        }
     }
 }
 
@@ -132,7 +136,9 @@ private struct CodeBlockView: View {
 
     /// The block's code, or nil when the read failed. Textual keeps it inside the configuration's
     /// proxy and offers no way to read it, only a copy that goes through its own formatter.
-    private var read: String? {
+    private var read: String? { Self.read(configuration) }
+
+    static func read(_ configuration: StructuredText.CodeBlockStyleConfiguration) -> String? {
         for child in Mirror(reflecting: configuration.codeBlock).children {
             if let content = child.value as? AttributedSubstring { return String(content.characters) }
         }

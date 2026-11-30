@@ -5,7 +5,7 @@ import WheelKit
 
 /// A tool line's metrics. The phone draws the Racks tool row (HANDOFF.md §4.4): a 20-point grey icon, 16-point grey
 /// text, 36 points tall, with no colour coding; the card above the composer and the status line say what waits.
-private enum ToolRowMetrics {
+enum ToolRowMetrics {
     #if os(iOS)
     static let icon: CGFloat = Racks.Chat.toolIcon
     static let gap: CGFloat = Racks.Space.gapLarge

@@ -3941,6 +3941,8 @@ fn block_el(block: &Block, texts: &mut Texts, highlights: &Highlights, cx: &mut 
                 .child(code_el(language.as_deref(), code, texts, highlights, cx))
                 .child(div().text_xs().text_color(rgb(0xe08a7a)).child(format!("The chart could not draw: {error}"))),
         },
+        // A reply's suggested replies are chips, never part of the reply (wheel-grl9.3.6 draws them on the Mac).
+        Block::Code { language, .. } if language.as_deref().is_some_and(|l| l.trim().eq_ignore_ascii_case("suggestions")) => div(),
         Block::Code { language, code, .. } => code_el(language.as_deref(), code, texts, highlights, cx),
         Block::Quote(t) => div().pl_2().border_l_2().border_color(rgb(0x3d5247)).text_color(rgb(0x8fa89b)).child(texts.inline("quote", t, 0x8fa89b)),
         Block::Table { header, rows } => {

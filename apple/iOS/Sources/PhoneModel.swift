@@ -1442,19 +1442,29 @@ final class PhoneModel {
             return
         }
         let text = composerMessage(typed: typed, paths: paths)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty, deliver(chat, text, attachments: paths.count, unsent: "Not connected to the Mac; your message is still in the box.") else { return }
+        chat.draft = ""
+        tray?.sent()
+    }
+
+    /// Send `reply` (a suggested-reply chip) as the agent's next message, leaving the draft and its files in the box.
+    func send(_ chat: AgentChat, reply: String) {
+        _ = deliver(chat, reply, attachments: 0, unsent: "Not connected to the Mac; the reply was not sent.")
+    }
+
+    /// Send `text` to the agent; false, with the chat's error set to `unsent`, when the Mac is not connected.
+    private func deliver(_ chat: AgentChat, _ text: String, attachments: Int, unsent: String) -> Bool {
         guard case .connected = connection, let client else {
-            chat.error = "Not connected to the Mac; your message is still in the box."
-            return
+            chat.error = unsent
+            return false
         }
         chat.error = nil
         chat.pinned = true
         let req = client.req()
         agentReqs[req] = chat.name
-        Log.info("send to \(chat.name), \(text.count) chars, \(paths.count) attachments")
+        Log.info("send to \(chat.name), \(text.count) chars, \(attachments) attachments")
         client.send(.agentSend(req: req, agent: chat.name, text: text))
-        chat.draft = ""
-        tray?.sent()
+        return true
     }
 
     /// Whether the composer offers voice mode: wheeld takes the `voice` lease and `agent_voice`.

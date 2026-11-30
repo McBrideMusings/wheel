@@ -27,6 +27,30 @@ struct ChatCard: View {
     static var cards: (PhoneModel) -> ChatCards {
         { model in ChatCards { card, chat in AnyView(ChatCard(model: model, agent: chat.name, card: card)) } }
     }
+
+    /// An ```agents line's pane as the phone holds it: what it waits on or does now, and opening it.
+    static func agentRows(_ model: PhoneModel) -> ChatAgentRows {
+        ChatAgentRows(
+            state: { pane in
+                guard let space = model.spaces.first(where: { $0.allPanes.contains { $0.id == pane } }),
+                      let info = space.allPanes.first(where: { $0.id == pane }) else { return nil }
+                if case let .agent(agent, _, _) = info.kind, let perm = model.perms.first(where: { $0.agent == agent }) {
+                    return perm.isQuestion ? .asks : .wantsToRun
+                }
+                switch space.paneStatuses[pane] {
+                case .needsYou?: return .asks
+                case .stopped?: return .failed
+                case .working?: return .working
+                case .done?, .idle?, nil: return .idle
+                }
+            },
+            open: { pane in
+                guard let space = model.spaces.first(where: { $0.allPanes.contains { $0.id == pane } }) else { return }
+                Log.info("agents row: open pane \(pane)")
+                model.focus(space: space.id, pane: pane)
+            }
+        )
+    }
 }
 
 private struct PaneCard: View {
@@ -59,29 +83,51 @@ private struct PaneCard: View {
         let reply = paneAgent.flatMap { model.chats[$0] }.map { Self.latest($0.transcript) } ?? ""
         // What phone.log records of the card, logged each time it changes.
         let drawn = "pane \(pane) (\(kind.name), \(name), \(status?.label ?? "no status")) request \(perm?.id ?? "none") reply \(reply.split(separator: "\n").last ?? "none")"
-        return CardFrame {
-            HStack(spacing: 6) {
-                StatusDot(status: status, shown: model.statusDots)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("\(kindName) · \(name)").font(ChatFont.line).lineLimit(1)
-                    Text("\(space.name) · \(pane)").font(ChatFont.meta).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                Button("Open") {
+        let body = perm?.title ?? (reply.isEmpty ? status?.label ?? "" : reply)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: Racks.Space.gapSmall) {
+                Text(Self.mark(kind, kindName))
+                    .racksFont(.monoInline)
+                    .foregroundStyle(Racks.Tone.textSecondary.color)
+                Text("\(name) · \(space.name)")
+                    .racksFont(.caption)
+                    .foregroundStyle(Racks.Tone.textSecondary.color)
+                    .lineLimit(1)
+                Spacer(minLength: Racks.Space.gapSmall)
+                Button {
                     Log.info("card in \(agent): open pane \(pane)")
                     model.focus(space: space.id, pane: pane)
+                } label: {
+                    Text("Open ›").racksFont(.caption).foregroundStyle(Racks.Tone.textSecondary.color)
+                        .frame(minHeight: Racks.Space.hitTarget)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(.plain)
                 .accessibilityIdentifier("card open \(pane)")
             }
-            if !reply.isEmpty {
-                Text(reply).font(ChatFont.meta).foregroundStyle(.secondary).lineLimit(Self.replyLines)
-            } else if let status {
-                Text(status.label).font(ChatFont.meta).foregroundStyle(.secondary)
+            .padding(.horizontal, Racks.Space.cardPadding)
+            if !body.isEmpty {
+                Rectangle().fill(Racks.Tone.lineHairline.color).frame(height: Racks.Chat.hairline)
+                Text(body)
+                    .racksFont(.toolRow)
+                    .foregroundStyle(Racks.Tone.textPrimary.color)
+                    .lineLimit(Self.replyLines + 2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(Racks.Space.cardPadding)
             }
         }
+        .background(Racks.Tone.surfaceCode.color, in: RoundedRectangle(cornerRadius: Racks.Radius.previewCard, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Racks.Radius.previewCard, style: .continuous)
+            .strokeBorder(Racks.Tone.lineHairline.color, lineWidth: Racks.Chat.hairline))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("pane card \(pane)")
         .onChange(of: drawn, initial: true) { _, drawn in Log.info("card in \(agent): \(drawn)") }
+    }
+
+    /// The pane's lettermark as the pane pill draws it ("CX"), or its kind's name.
+    private static func mark(_ kind: PaneKind, _ name: String) -> String {
+        if case let .letters(letters, _) = PillItem.glyph(kind, plugin: false, chat: false) { letters } else { name }
     }
 
     /// The last lines of the agent's latest reply in `transcript`, at most `replyLines` of them, as on the Mac.
@@ -90,7 +136,7 @@ private struct PaneCard: View {
             if case let .agent(text) = row.kind { !text.allSatisfy(\.isWhitespace) } else { false }
         }
         guard case let .agent(text)? = reply?.kind else { return "" }
-        return text.split(separator: "\n", omittingEmptySubsequences: true).suffix(replyLines).joined(separator: "\n")
+        return SuggestionsFence.split(text).prose.split(separator: "\n", omittingEmptySubsequences: true).suffix(replyLines).joined(separator: "\n")
     }
 }
 

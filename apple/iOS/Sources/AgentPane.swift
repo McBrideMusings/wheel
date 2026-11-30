@@ -41,6 +41,7 @@ struct AgentPane: View {
             )
             .environment(\.chatLinks, model.links)
             .environment(\.chatCards, ChatCard.cards(model))
+            .environment(\.chatAgentRows, ChatCard.agentRows(model))
             // While the keyboard is up, a tap or a drag on the conversation hides it (design §8.1). A layer over the
             // transcript takes them: the list's own scroll and its rows never see a touch in the empty space under a short
             // conversation. The pager is an ancestor, so its sideways swipe still changes page through the layer.
@@ -65,6 +66,13 @@ struct AgentPane: View {
                                asker: perm.agent == chat.name ? nil : "\(perm.agent) \(perm.isQuestion ? "asks" : "wants to run")")
                     .padding(.horizontal, Racks.Space.bottomSide)
                     .padding(.top, Racks.Space.gap)
+            }
+            if !chat.isBusy, model.appearance(forAgent: chat.name).suggestions {
+                SuggestionChips(replies: Self.suggestions(chat.transcript)) { reply in
+                    Log.info("suggestion chip: \(reply)")
+                    model.send(chat, reply: reply)
+                }
+                .padding(.top, Racks.Space.gap)
             }
             Composer(
                 placeholder: chat.isBusy ? "Queue for after this turn…"
@@ -122,6 +130,12 @@ struct AgentPane: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
     }
 
+    /// The replies the agent's last reply offers in its ```suggestions block, when that reply ends the conversation.
+    static func suggestions(_ transcript: Transcript) -> [String] {
+        guard case let .agent(text)? = transcript.rows.last?.kind else { return [] }
+        return SuggestionsFence.split(text).replies
+    }
+
     /// Voice mode for this chat; nil where wheeld does not offer it.
     private var openVoice: (() -> Void)? {
         model.voiceOffered ? { model.openVoice(chat, pane: pane, harness: harness, orchestrator: orchestrator) } : nil
@@ -132,6 +146,39 @@ struct AgentPane: View {
         keyboardUp = false
         let hidden = UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         Log.info("transcript \(how): keyboard \(hidden ? "hidden" : "was not up")")
+    }
+}
+
+/// The replies an agent's last reply suggests (HANDOFF.md R14): 32 pt outlined capsules above the composer that scroll
+/// sideways when they do not fit. A tap sends the chip as the reply.
+struct SuggestionChips: View {
+    let replies: [String]
+    let send: (String) -> Void
+
+    var body: some View {
+        if !replies.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: Racks.Space.gapSmall) {
+                    ForEach(replies, id: \.self) { reply in
+                        Button { send(reply) } label: {
+                            Text(reply)
+                                .racksFont(.caption)
+                                .foregroundStyle(Racks.Tone.textPrimary.color)
+                                .lineLimit(1)
+                                .padding(.horizontal, Racks.Space.gapLarge)
+                                .frame(height: Racks.Radius.chip * 2)
+                                .overlay(Capsule().strokeBorder(Racks.Tone.lineDivider.color, lineWidth: Racks.Chat.hairline))
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("suggestion \(reply)")
+                    }
+                }
+                .padding(.horizontal, Racks.Space.bottomSide)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("suggestions")
+        }
     }
 }
 

@@ -87,7 +87,8 @@ extension TranscriptRow.Kind {
     /// appended chunk copy the whole reply.
     public var displayed: TranscriptRow.Kind {
         switch self {
-        case let .agent(text): .agent(Self.trimmed(text))
+        // A ```suggestions block draws as chips above the composer, never in the reply.
+        case let .agent(text): .agent(Self.trimmed(SuggestionsFence.split(text).prose))
         case let .thought(text): .thought(Self.trimmed(text))
         // The person's words alone: the inbox block wheeld attached is for the orchestrator, and its events show in Tasks.
         case let .user(text, queued): .user(InboxBlock.words(text), queued: queued)
