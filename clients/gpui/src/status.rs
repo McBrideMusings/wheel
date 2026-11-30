@@ -97,7 +97,7 @@ pub fn space_dots(space: &Space, shown: &HashSet<&'static str>) -> Option<gpui::
     }
     row = row.child(dots);
     if more > 0 {
-        row = row.child(div().text_xs().text_color(rgb(0x8fa89b)).child(format!("+{more}")));
+        row = row.child(div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(format!("+{more}")));
     }
     Some(row)
 }

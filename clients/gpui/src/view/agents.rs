@@ -8,7 +8,7 @@ use crate::cards::{self, Camera, Prefs};
 use crate::popped::Frames;
 use serde_json::json;
 
-use super::settings::{ACCENT, DIM, LINE, PANEL as CARD_BG, TEXT};
+use super::settings::{SELECTED, DIM, LINE, PANEL as CARD_BG, TEXT};
 
 /// What a card header button does with the client and its pane.
 type CardRun = Box<dyn Fn(&mut Client, &str)>;
@@ -373,7 +373,7 @@ impl Client {
         let id = card.leaf.id.clone();
         // The corner straddles the card's edge, over its padding, so no composer control lies under it.
         let grip = div().absolute().left(px(r.x + r.w - GRIP / 2.)).top(px(r.y + r.h - GRIP / 2.)).w(px(GRIP)).h(px(GRIP)).cursor_crosshair()
-            .child(div().absolute().left(px(1.)).top(px(1.)).w(px(7.)).h(px(7.)).border_r_2().border_b_2().border_color(rgb(0x5d7a6b)))
+            .child(div().absolute().left(px(1.)).top(px(1.)).w(px(7.)).h(px(7.)).border_r_2().border_b_2().border_color(rgb(crate::racks::TEXT_TERTIARY)))
             .child(recorded(&id, "card-grip", &self.controls))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
@@ -386,7 +386,7 @@ impl Client {
     pub(super) fn card_header_buttons(&self, pane: &str, cx: &mut Context<Self>) -> gpui::Div {
         let summary = self.surface.prefs.borrow().summary.contains(pane);
         let button = |name: &'static str, glyph: &'static str, pane: String, cx: &mut Context<Self>, run: CardRun| {
-            div().id(gpui::ElementId::Name(format!("card-{name}-{pane}").into())).relative().w(px(18.)).h(px(18.)).flex().items_center().justify_center().rounded_sm().cursor_pointer().hover(|s| s.bg(rgb(ACCENT)))
+            div().id(gpui::ElementId::Name(format!("card-{name}-{pane}").into())).relative().w(px(18.)).h(px(18.)).flex().items_center().justify_center().rounded_sm().cursor_pointer().hover(|s| s.bg(rgb(SELECTED)))
                 .child(glyph).child(recorded(&pane, name, &self.controls))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -403,9 +403,9 @@ impl Client {
         let r = card.rect;
         let id = card.leaf.id.clone();
         let line = card.leaf.agent.as_deref().and_then(|a| self.transcripts.get(a)).map(last_line).unwrap_or_default();
-        let colour = card.leaf.status.as_ref().map_or(0x5a7266, status::colour);
+        let colour = card.leaf.status.as_ref().map_or(crate::racks::TEXT_TERTIARY, status::colour);
         div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).px_2().flex().items_center().gap_2().rounded_md().bg(rgb(CARD_BG)).border_1().shadow_lg()
-            .border_color(rgb(if self.focus.current.as_ref() == Some(&id) { 0x7fb89a } else { 0x2c3d34 })).overflow_hidden().text_xs()
+            .border_color(rgb(if self.focus.current.as_ref() == Some(&id) { crate::racks::ACCENT } else { crate::racks::LINE_HAIRLINE })).overflow_hidden().text_xs()
             .child(div().w(px(9.)).h(px(9.)).flex_none().rounded_full().bg(rgb(colour)))
             .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(self.pane_label(&card.leaf)))
             .child(div().flex_none().text_color(rgb(DIM)).child(card.space_name.clone()))
@@ -423,12 +423,12 @@ impl Client {
     fn dot_card(&mut self, card: &AgentCard, cx: &mut Context<Self>) -> gpui::Div {
         let hit = self.card_hit(card);
         let id = card.leaf.id.clone();
-        let colour = card.leaf.status.as_ref().map_or(0x5a7266, status::colour);
+        let colour = card.leaf.status.as_ref().map_or(crate::racks::TEXT_TERTIARY, status::colour);
         let needs = matches!(card.leaf.status, Some(PaneStatus::NeedsYou { .. }));
         let harness = card.leaf.harness.clone().unwrap_or_else(|| "agent".into());
         div().absolute().left(px(hit.x)).top(px(hit.y)).w(px(hit.w)).h(px(hit.h)).flex().flex_col().items_center().justify_center().gap(px(3.)).cursor_pointer()
             .child(div().w(px(14.)).h(px(14.)).rounded_full().bg(rgb(colour)))
-            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(if needs { 0xff9f0a } else { TEXT })).max_w_full().whitespace_nowrap().overflow_hidden().text_ellipsis().child(format!("{harness} · {}", card.space_name)))
+            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(if needs { crate::racks::NEEDS_YOU } else { TEXT })).max_w_full().whitespace_nowrap().overflow_hidden().text_ellipsis().child(format!("{harness} · {}", card.space_name)))
             .child(div().text_xs().text_color(rgb(DIM)).max_w_full().whitespace_nowrap().overflow_hidden().text_ellipsis().child(self.pane_label(&card.leaf)))
             .child(recorded(&id, "card-dot", &self.controls))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
@@ -449,7 +449,7 @@ impl Client {
         let z = self.zoom_readout_rect();
         let mut out = div().absolute().left_0().top_0().size_full()
             .child(div().absolute().left(px(b.x)).top(px(b.y)).w(px(b.w)).h(px(b.h)).px_3().flex().items_center().justify_between().rounded_md().cursor_pointer()
-                .bg(rgb(if self.surface.menu_open { ACCENT } else { 0x22302a })).border_1().border_color(rgb(LINE)).text_color(rgb(TEXT)).hover(|s| s.bg(rgb(ACCENT)))
+                .bg(rgb(if self.surface.menu_open { SELECTED } else { crate::racks::SURFACE_CONTROL })).border_1().border_color(rgb(LINE)).text_color(rgb(TEXT)).hover(|s| s.bg(rgb(SELECTED)))
                 .child("+  Agent").child(div().text_xs().text_color(rgb(DIM)).child("⌄")).child(recorded("surface", "agents-control", &self.controls))
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                     cx.stop_propagation();
@@ -473,7 +473,7 @@ impl Client {
                     continue;
                 }
                 let id = row.id.clone();
-                menu = menu.child(div().absolute().left(px(x)).top(px(y)).w(px(r.w)).h(px(r.h)).px_2().rounded_sm().flex().items_center().gap_2().cursor_pointer().hover(|s| s.bg(rgb(ACCENT)))
+                menu = menu.child(div().absolute().left(px(x)).top(px(y)).w(px(r.w)).h(px(r.h)).px_2().rounded_sm().flex().items_center().gap_2().cursor_pointer().hover(|s| s.bg(rgb(SELECTED)))
                     .child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_color(rgb(TEXT)).child(row.title))
                     .child(div().flex_none().text_xs().text_color(rgb(DIM)).child(row.detail))
                     .child(div().w(px(12.)).flex_none().text_xs().text_color(rgb(DIM)).child(if row.id.starts_with("show:") { if row.checked { "✓" } else { "○" } } else { "" }))

@@ -220,7 +220,7 @@ impl Client {
             }))));
         }
         if let Some(problem) = problem {
-            col = col.child(div().text_xs().text_color(rgb(0xff453a)).child(problem));
+            col = col.child(div().text_xs().text_color(rgb(crate::racks::STOPPED)).child(problem));
         }
         col
     }
@@ -382,7 +382,7 @@ impl Client {
         // The count sits on top of the stack, clear of the window's bottom row.
         if let Some(more) = more {
             let label = if self.toasts_all { "Show fewer".to_owned() } else { more.label() };
-            column = column.child(div().id("toast.more").bg(rgb(0x1d2823)).rounded_full().shadow_lg().child(pill_base(label, more.level.colour()))
+            column = column.child(div().id("toast.more").bg(rgb(crate::racks::SURFACE_CARD)).rounded_full().shadow_lg().child(pill_base(label, more.level.colour()))
                 .on_mouse_down(MouseButton::Left, click(cx, |this| this.toggle_toasts_all())));
         }
         for toast in list.into_iter().take(shown) {
@@ -404,11 +404,11 @@ impl Client {
         let code: gpui::Div = match qr_rows {
             Some(rows) if !rows.is_empty() => {
                 let cell = (190f32 / rows.len() as f32).floor().max(1.);
-                let mut grid = div().flex().flex_col().p_2().bg(rgb(0xffffff)).rounded_sm();
+                let mut grid = div().flex().flex_col().p_2().bg(rgb(crate::racks::QR_LIGHT)).rounded_sm();
                 for r in rows {
                     let mut line = div().flex();
                     for ch in r.chars() {
-                        line = line.child(div().w(px(cell)).h(px(cell)).bg(rgb(if ch == '1' { 0x000000 } else { 0xffffff })));
+                        line = line.child(div().w(px(cell)).h(px(cell)).bg(rgb(if ch == '1' { crate::racks::QR_DARK } else { crate::racks::QR_LIGHT })));
                     }
                     grid = grid.child(line);
                 }
@@ -417,9 +417,9 @@ impl Client {
             _ => div().w(px(206.)).h(px(206.)).flex().items_center().justify_center().text_xs().text_color(rgb(DIM)).child("Asking wheeld for a code…"),
         };
         let status = div().flex().items_center().gap_2()
-            .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(rgb(if p.connected.is_some() { 0x30d158 } else { 0xff9f0a })))
+            .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(rgb(if p.connected.is_some() { crate::racks::DONE } else { crate::racks::NEEDS_YOU })))
             .child(p.connected.as_ref().map(|n| format!("{n} connected")).unwrap_or_else(|| "Waiting for a device to scan…".into()));
-        let link = |label: &str, cx: &mut Context<Self>, act: fn(&mut Client)| div().text_xs().text_color(rgb(0x7fb89a)).cursor_pointer().child(label.to_owned()).on_mouse_down(MouseButton::Left, click(cx, act));
+        let link = |label: &str, cx: &mut Context<Self>, act: fn(&mut Client)| div().text_xs().text_color(rgb(crate::racks::ACCENT)).cursor_pointer().child(label.to_owned()).on_mouse_down(MouseButton::Left, click(cx, act));
         let buttons = div().flex().gap_4().child(link("Copy code", cx, |this| this.copy_pairing_code())).child(link("Copy image", cx, |this| this.copy_pairing_image()));
         let details_toggle = link(if p.details_open { "Hide details" } else { "Details" }, cx, |this| this.pairing.details_open = !this.pairing.details_open);
         let mut card = div().w(px(320f32.min(width - 32.))).flex().flex_col().items_center().gap_2().p_4().rounded_md().bg(rgb(PANEL)).border_1().border_color(rgb(LINE)).text_color(rgb(TEXT))
@@ -444,7 +444,7 @@ impl Client {
             }
             card = card.child(details);
         }
-        div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(0x0000008c)).flex().justify_center().items_center()
+        div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA)).flex().justify_center().items_center()
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(card)
     }
@@ -492,7 +492,7 @@ impl Client {
 /// buttons and Copy, and the close button.
 fn toast_view(toast: Toast, width: f32, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
     let tint = toast.level.colour();
-    let badge = div().w(px(18.)).h(px(18.)).rounded_full().bg(rgb(tint)).flex_none().flex().items_center().justify_center().text_xs().font_weight(FontWeight::BOLD).text_color(rgb(0x000000)).child(toast.level.symbol());
+    let badge = div().w(px(18.)).h(px(18.)).rounded_full().bg(rgb(tint)).flex_none().flex().items_center().justify_center().text_xs().font_weight(FontWeight::BOLD).text_color(rgb(crate::racks::BG_LIST)).child(toast.level.symbol());
     let pill = |label: String, cx: &mut Context<Client>, act: Box<dyn Fn(&mut Client)>| {
         pill_base(label, tint).on_mouse_down(MouseButton::Left, click(cx, move |this| act(this)))
     };
@@ -510,11 +510,11 @@ fn toast_view(toast: Toast, width: f32, cx: &mut Context<Client>) -> gpui::State
         }));
     let close = {
         let t = toast.clone();
-        div().w(px(22.)).h(px(22.)).rounded_full().flex_none().cursor_pointer().bg(rgba(0xffffff1a)).flex().items_center().justify_center().text_xs().child("×")
+        div().w(px(22.)).h(px(22.)).rounded_full().flex_none().cursor_pointer().bg(rgba(crate::racks::FILL_RGBA)).flex().items_center().justify_center().text_xs().child("×")
             .on_mouse_down(MouseButton::Left, click(cx, move |this| this.dismiss_toast(&t)))
     };
     let id = toast.id.clone();
-    let base = div().id(gpui::ElementId::Name(format!("toast.{id}").into())).max_w(px(460f32.min(width - 28.))).bg(rgb(0x1d2823)).border_1().border_color(rgb(0x3d5247)).text_color(rgb(0xd9e8e1)).shadow_lg()
+    let base = div().id(gpui::ElementId::Name(format!("toast.{id}").into())).max_w(px(460f32.min(width - 28.))).bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).text_color(rgb(crate::racks::TEXT_PRIMARY)).shadow_lg()
         .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()));
     if let Some((from, deadline)) = toast.countdown {
         // The bar empties from the left as the deadline nears; the seconds left say the same.
@@ -523,8 +523,8 @@ fn toast_view(toast: Toast, width: f32, cx: &mut Context<Client>) -> gpui::State
         let fraction = if deadline > from { (deadline - now) as f32 / (deadline - from) as f32 } else { 0. };
         return base.w(px(460f32.min(width - 28.))).rounded_lg().pl(px(12.)).pr(px(8.)).py(px(10.)).flex().items_start().gap(px(10.)).child(badge)
             .child(div().flex_1().min_w(px(0.)).flex().flex_col().gap_2()
-                .child(div().flex().justify_between().child(toast.text.clone()).child(div().text_xs().text_color(rgb(0x9fb3aa)).child(format!("{left} s"))))
-                .child(div().w_full().h(px(4.)).rounded_full().bg(rgba(0xffffff1a)).child(div().h_full().w(gpui::relative(fraction)).rounded_full().bg(rgb(tint))))
+                .child(div().flex().justify_between().child(toast.text.clone()).child(div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(format!("{left} s"))))
+                .child(div().w_full().h(px(4.)).rounded_full().bg(rgba(crate::racks::FILL_RGBA)).child(div().h_full().w(gpui::relative(fraction)).rounded_full().bg(rgb(tint))))
                 .child(actions.child(copy)));
     }
     if toast.compact() {

@@ -281,9 +281,9 @@ impl Client {
             return None;
         };
         self.links.cards.set((drawn + 1, lost));
-        let line = div().h(px(CARD_LINE)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_xs().text_color(rgb(0xd9e8e1)).child(card_text(&hover.address));
+        let line = div().h(px(CARD_LINE)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_xs().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(card_text(&hover.address));
         let mut card = div().id("link-card").occlude().absolute().left(rect.origin.x).top(rect.origin.y).w(rect.size.width).h(rect.size.height)
-            .p(px(CARD_PAD)).flex().flex_col().gap(px(CARD_GAP)).rounded_md().bg(rgb(0x1a2621)).border_1().border_color(rgb(0x2f4239))
+            .p(px(CARD_PAD)).flex().flex_col().gap(px(CARD_GAP)).rounded_md().bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::LINE_HAIRLINE))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(line);
         if matches!(Target::from_address(&hover.address), Some(Target::File { .. })) {
@@ -291,7 +291,7 @@ impl Client {
             for (id, label, width, reveal) in [("link-card-reveal", "Reveal in Finder", 120., true), ("link-card-open", "Open", 64., false)] {
                 let (agent, address) = (hover.agent.clone(), hover.address.clone());
                 buttons = buttons.child(div().id(id).flex_none().w(px(width)).h(px(CARD_BUTTON_H)).flex().items_center().justify_center().rounded_sm()
-                    .bg(rgb(0x22302a)).hover(|s| s.bg(rgb(0x2c3d35))).cursor_pointer().text_xs().child(label)
+                    .bg(rgb(crate::racks::SURFACE_CONTROL)).hover(|s| s.bg(rgb(crate::racks::LINE_HAIRLINE))).cursor_pointer().text_xs().child(label)
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.file_card_action(&agent, &address, reveal, cx);

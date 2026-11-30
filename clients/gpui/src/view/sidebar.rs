@@ -135,12 +135,12 @@ pub struct DragWorld {
 }
 
 /// The insertion bar's colour, in the sidebar and among the tabs.
-pub(super) const ACCENT: u32 = 0x7fb89a;
-const ROW_BG_ACTIVE: u32 = 0x31483e;
-const CARD_BG: u32 = 0x17201c;
-const CARD_BORDER: u32 = 0x2c3d34;
-const DIM: u32 = 0x8fa89b;
-pub(super) const RED: u32 = 0xe07070;
+const ACCENT: u32 = crate::racks::ACCENT;
+const ROW_BG_ACTIVE: u32 = crate::racks::SELECT_NAVY;
+const CARD_BG: u32 = crate::racks::SURFACE_SHEET;
+const CARD_BORDER: u32 = crate::racks::LINE_HAIRLINE;
+const DIM: u32 = crate::racks::TEXT_SECONDARY;
+const RED: u32 = crate::racks::STOPPED;
 
 impl Client {
     /// The sidebar's rectangle: under the title row, down the left edge, over the bottom row.
@@ -1308,7 +1308,7 @@ impl Client {
             match renaming {
                 Some(rn) => {
                     el = el.child(div().flex_1().min_w(px(0.)).flex().flex_col().child(
-                        div().h(px(20.)).px(px(4.)).rounded_sm().bg(rgb(0x0e1311)).border_1().border_color(rgb(ACCENT)).overflow_hidden().whitespace_nowrap().text_xs().flex().items_center()
+                        div().h(px(20.)).px(px(4.)).rounded_sm().bg(rgb(crate::racks::BG_PANE)).border_1().border_color(rgb(ACCENT)).overflow_hidden().whitespace_nowrap().text_xs().flex().items_center()
                             .child(self.field_element(&super::fields::FieldId::SpaceName, &rn.draft))));
                 }
                 None => {
@@ -1368,13 +1368,13 @@ impl Client {
         } else {
             return None;
         };
-        Some(div().absolute().left(px(at.0 + 12.)).top(px(at.1 + 12.)).px(px(10.)).py(px(4.)).rounded_md().bg(rgb(0x22302a)).border_1().border_color(rgb(CARD_BORDER)).text_sm().whitespace_nowrap().child(text))
+        Some(div().absolute().left(px(at.0 + 12.)).top(px(at.1 + 12.)).px(px(10.)).py(px(4.)).rounded_md().bg(rgb(crate::racks::SURFACE_CONTROL)).border_1().border_color(rgb(CARD_BORDER)).text_sm().whitespace_nowrap().child(text))
     }
     /// The space's context menu, anchored at the press.
     pub fn space_menu_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let (space, x, y) = self.space_menu.clone()?;
         let items = self.space_menu_items(&space);
-        let mut list = div().absolute().left(px(x)).top(px(y)).w(px(sidebar::MENU_W)).py(px(4.)).rounded_md().bg(rgb(0x22302a)).border_1().border_color(rgb(CARD_BORDER)).flex().flex_col().text_sm();
+        let mut list = div().absolute().left(px(x)).top(px(y)).w(px(sidebar::MENU_W)).py(px(4.)).rounded_md().bg(rgb(crate::racks::SURFACE_CONTROL)).border_1().border_color(rgb(CARD_BORDER)).flex().flex_col().text_sm();
         let mut last_section = None;
         for item in items {
             if last_section.is_some_and(|s| s != item.section) {
@@ -1382,7 +1382,7 @@ impl Client {
             }
             last_section = Some(item.section);
             let (id, sp) = (item.id.clone(), space.clone());
-            let colour = if !item.enabled { 0x5a6e64 } else if item.destructive { RED } else { 0xd9e8e1 };
+            let colour = if !item.enabled { crate::racks::TEXT_TERTIARY } else if item.destructive { RED } else { crate::racks::TEXT_PRIMARY };
             let mut row = div().h(px(sidebar::MENU_ROW_H)).px(px(10.)).flex().items_center().text_color(rgb(colour)).child(item.title.clone());
             if item.enabled {
                 row = row.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
@@ -1411,7 +1411,7 @@ impl Client {
                 other => other.to_owned(),
             };
             let focused = self.focus.current.as_deref() == Some(p.leaf.id.as_str());
-            let mut pane = div().absolute().left(px(p.rect.x)).top(px(p.rect.y)).w(px(p.rect.w)).h(px(p.rect.h)).p(px(6.)).rounded_sm().bg(rgb(0x22302a)).overflow_hidden()
+            let mut pane = div().absolute().left(px(p.rect.x)).top(px(p.rect.y)).w(px(p.rect.w)).h(px(p.rect.h)).p(px(6.)).rounded_sm().bg(rgb(crate::racks::SURFACE_CONTROL)).overflow_hidden()
                 .border_1().border_color(rgb(if focused { ACCENT } else { CARD_BORDER })).flex().flex_col().gap(px(4.))
                 .child(div().flex().items_center().gap(px(5.)).text_xs().font_weight(FontWeight::SEMIBOLD).child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().child(title))
                     .child(div().w(px(12.)).h(px(12.)).flex_none().children(p.leaf.status.as_ref().and_then(|s| status::dot(s, &self.status_dots, gpui::ElementId::Name(format!("preview-dot-{}", p.leaf.id).into()))))));
@@ -1464,7 +1464,7 @@ fn pane_stack(panes: usize, active: bool) -> gpui::Div {
     let (size, step) = (12., 3.);
     let mut stack = div().relative().flex_none().w(px(size + (layers - 1) as f32 * step)).h(px(size));
     for i in (0..layers).rev() {
-        stack = stack.child(div().absolute().left(px(i as f32 * step)).top(px(0.)).w(px(size)).h(px(size)).rounded_sm().bg(rgb(0x0e1311)).border_1().border_color(rgb(if active { 0xd9e8e1 } else { DIM })));
+        stack = stack.child(div().absolute().left(px(i as f32 * step)).top(px(0.)).w(px(size)).h(px(size)).rounded_sm().bg(rgb(crate::racks::BG_PANE)).border_1().border_color(rgb(if active { crate::racks::TEXT_PRIMARY } else { DIM })));
     }
     stack
 }

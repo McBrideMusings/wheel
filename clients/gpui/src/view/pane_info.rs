@@ -81,14 +81,14 @@ impl Client {
         match (&info.fields, &info.failure) {
             (Some(fields), _) => {
                 for (ix, field) in fields.iter().enumerate() {
-                    let copy = self.symbol("doc.on.doc", 11., 0x8fa89b).unwrap_or_else(|| div().text_xs().child("copy").into_any_element());
+                    let copy = self.symbol("doc.on.doc", 11., crate::racks::TEXT_SECONDARY).unwrap_or_else(|| div().text_xs().child("copy").into_any_element());
                     let mut value = div().flex_1().min_w_0().flex().flex_col().gap(px(1.))
                         .child(div().text_xs().font_family("Menlo").child(field.value.clone()));
                     if let Some(hint) = &field.hint {
                         value = value.child(div().text_xs().text_color(rgb(DIM)).child(hint.clone()));
                     }
                     card = card.child(div().flex().items_start().gap(px(12.))
-                        .child(div().w(px(LABEL_W)).flex_none().text_color(rgb(0x8fa89b)).child(field.label.clone()))
+                        .child(div().w(px(LABEL_W)).flex_none().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(field.label.clone()))
                         .child(value)
                         .child(div().id(gpui::ElementId::Name(format!("pane-info-copy-{ix}").into())).flex_none().cursor_pointer().tooltip(tip(&format!("Copy {}", field.label)))
                             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {

@@ -5,7 +5,7 @@
 //! a placeholder while the space is away. A little window is its own client of wheeld, as every
 //! window is (ADR-0022); the app's list of windows holds its record beside the main windows'.
 use super::*;
-use super::settings::{ACCENT, DIM, LINE, TEXT};
+use super::settings::{DIM, LINE, TEXT};
 use crate::windows::{self, Little};
 
 /// The strip's height: the traffic lights sit in it.
@@ -143,9 +143,9 @@ impl Client {
         let pinned = self.pinned;
         let icon = |label: &'static str, on: bool| {
             div().w(px(22.)).h(px(22.)).rounded_sm().flex().items_center().justify_center().cursor_pointer()
-                .text_color(rgb(if on { ACCENT } else { TEXT })).child(label)
+                .text_color(rgb(if on { crate::racks::ACCENT } else { TEXT })).child(label)
         };
-        let mut strip = div().absolute().left_0().top_0().w(px(w)).h(px(STRIP)).px(px(10.)).flex().items_center().gap(px(8.)).bg(rgb(0x0e1311)).border_b_1().border_color(rgb(LINE))
+        let mut strip = div().absolute().left_0().top_0().w(px(w)).h(px(STRIP)).px(px(10.)).flex().items_center().gap(px(8.)).bg(rgb(crate::racks::BG_PANE)).border_b_1().border_color(rgb(LINE))
             .child(div().w(px(LIGHTS - 10.)).flex_none());
         if let Some(space) = space {
             strip = strip.child(div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).overflow_hidden().whitespace_nowrap().child(space.name.clone()))
@@ -174,11 +174,11 @@ impl Client {
         let r = self.grid_area();
         let id = space.id.clone();
         let button = |label: &'static str, primary: bool| {
-            div().px_3().py_1().rounded_sm().cursor_pointer().bg(rgb(if primary { ACCENT } else { 0x22302a })).text_color(rgb(TEXT)).child(label)
+            div().px_3().py_1().rounded_sm().cursor_pointer().bg(rgb(if primary { crate::racks::ACCENT } else { crate::racks::SURFACE_CONTROL })).text_color(rgb(TEXT)).child(label)
         };
         let (go, back) = (id.clone(), id);
         Some(div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).p(px(4.))
-            .child(div().size_full().rounded(px(10.)).bg(rgb(0x17201c)).border_1().border_color(rgb(LINE)).flex().flex_col().items_center().justify_center().gap(px(10.))
+            .child(div().size_full().rounded(px(10.)).bg(rgb(crate::racks::SURFACE_SHEET)).border_1().border_color(rgb(LINE)).flex().flex_col().items_center().justify_center().gap(px(10.))
                 .child(div().text_3xl().text_color(rgb(DIM)).child("⧉"))
                 .child(div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(space.name.clone()))
                 .child(div().text_color(rgb(DIM)).child("This space is open in a little window."))

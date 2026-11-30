@@ -5,7 +5,7 @@
 //! the bottom edge the connection badge and the usage strip (ADR-0034), whose gauge opens the
 //! Usage window over the grid.
 use super::*;
-use super::settings::{ACCENT, BOX, DIM, LINE, PANEL, TEXT, button, click};
+use super::settings::{SELECTED, BOX, DIM, LINE, PANEL, TEXT, button, click};
 use crate::racks;
 use crate::strip::{self, Item};
 use gpui::{Image, ImageFormat, ImageSource, TextRun, img, relative};
@@ -15,9 +15,9 @@ use wheel_proto::{TitleSide, UsageAccount, UsageAgent, UsageMeterLevel};
 
 /// The bottom row's height: 6 pt over the 22 pt row and 8 pt under it.
 pub const BOTTOM: f32 = 36.0;
-const CARD_BG: u32 = 0x17201c;
-const ORANGE: u32 = 0xff9f0a;
-const BADGE_RED: u32 = 0xff453a;
+const CARD_BG: u32 = crate::racks::SURFACE_SHEET;
+const ORANGE: u32 = crate::racks::NEEDS_YOU;
+const BADGE_RED: u32 = crate::racks::STOPPED;
 const MENU_W: f32 = 240.0;
 const MENU_ROW_H: f32 = 24.0;
 const USAGE_W: f32 = 540.0;
@@ -495,7 +495,7 @@ impl Client {
                 }
                 Hit::Topic => {
                     // The topic line (the phone's `TopicLine`): a document icon, the title cut at the end, a chevron.
-                    el = el.justify_start().gap_1().rounded_sm().cursor_pointer().hover(|s| s.bg(rgb(0x1f2b26))).text_xs().text_color(rgb(TOPIC_TINT))
+                    el = el.justify_start().gap_1().rounded_sm().cursor_pointer().hover(|s| s.bg(rgb(crate::racks::SURFACE_CARD))).text_xs().text_color(rgb(TOPIC_TINT))
                         .children(self.symbol(&chip.icon, 10., TOPIC_TINT))
                         .child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(chip.label.clone()))
                         .child(div().flex_none().child("›"));
@@ -520,16 +520,16 @@ impl Client {
                 Hit::SessionMenu if chip.rect.w > header::BUTTON_W => {
                     // The server's mark in its colour, then the session's name cut at the end.
                     let mark = tint(chip.tint.as_deref()).unwrap_or(DIM);
-                    el = el.justify_start().gap(px(5.)).px(px(6.)).rounded_md().cursor_pointer().hover(|s| s.bg(rgb(0x1f2b26))).text_xs().text_color(rgb(DIM))
+                    el = el.justify_start().gap(px(5.)).px(px(6.)).rounded_md().cursor_pointer().hover(|s| s.bg(rgb(crate::racks::SURFACE_CARD))).text_xs().text_color(rgb(DIM))
                         .child(div().flex_none().w(px(16.)).flex().justify_center().children(self.symbol(&chip.icon, 13., mark)))
                         .child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(chip.label.clone()));
                 }
                 _ => {
                     let plugin = matches!(chip.hit, Hit::Plugin(_));
-                    let colour = if !chip.enabled { 0x5a7266 } else if plugin { tint(chip.tint.as_deref()).unwrap_or(TEXT) } else { DIM };
+                    let colour = if !chip.enabled { crate::racks::TEXT_TERTIARY } else if plugin { tint(chip.tint.as_deref()).unwrap_or(TEXT) } else { DIM };
                     // The queue's badge is a pill in its urgency's colour with dark text (design §8.1); other badges stay red.
-                    let (badge_bg, badge_text) = if chip.hit == Hit::Queue { (tint(chip.tint.as_deref()).unwrap_or(0x8e8e93), 0x1c1c1e) } else { (BADGE_RED, 0xffffff) };
-                    el = el.rounded_md().hover(|s| s.bg(rgb(0x1f2b26)));
+                    let (badge_bg, badge_text) = if chip.hit == Hit::Queue { (tint(chip.tint.as_deref()).unwrap_or(crate::racks::TEXT_SECONDARY), crate::racks::BG_LIST) } else { (BADGE_RED, crate::racks::ON_ACCENT) };
+                    el = el.rounded_md().hover(|s| s.bg(rgb(crate::racks::SURFACE_CARD)));
                     if chip.pressable {
                         el = el.cursor_pointer();
                     }
@@ -600,11 +600,11 @@ impl Client {
                 continue;
             }
             let id = row.id.clone();
-            let mut el = div().absolute().left(px(r.x - card_rect.x)).top(px(r.y - card_rect.y)).w(px(r.w)).h(px(r.h)).px_2().rounded_sm().flex().items_center().gap_2().text_color(rgb(if row.enabled { TEXT } else { 0x5a7266 }))
+            let mut el = div().absolute().left(px(r.x - card_rect.x)).top(px(r.y - card_rect.y)).w(px(r.w)).h(px(r.h)).px_2().rounded_sm().flex().items_center().gap_2().text_color(rgb(if row.enabled { TEXT } else { crate::racks::TEXT_TERTIARY }))
                 .child(div().w(px(14.)).flex_none().text_xs().child(if row.checked { "✓" } else { "" }))
                 .child(div().flex_1().min_w(px(0.)).whitespace_nowrap().overflow_hidden().text_ellipsis().child(row.title.clone()));
             if row.enabled {
-                el = el.cursor_pointer().hover(|s| s.bg(rgb(ACCENT)));
+                el = el.cursor_pointer().hover(|s| s.bg(rgb(SELECTED)));
             }
             card = card.child(el.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                 this.run_title_menu(&id);
@@ -627,7 +627,7 @@ impl Client {
             (None, None) => ORCHESTRATOR_READING.into(),
         };
         div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).flex().flex_col().items_center().justify_center().gap(px(6.))
-            .children(self.symbol(&icon, 28., 0x5a7266))
+            .children(self.symbol(&icon, 28., crate::racks::TEXT_TERTIARY))
             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(title))
             .child(div().text_color(rgb(DIM)).child(line))
     }
@@ -658,7 +658,7 @@ impl Client {
     pub(super) fn server_stopped_element(&self) -> gpui::Div {
         let r = self.grid_area();
         div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).flex().flex_col().items_center().justify_center().gap(px(8.))
-            .rounded(px(10.)).border_1().border_color(rgb(0x3d5247)).bg(rgb(0x121915))
+            .rounded(px(10.)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).bg(rgb(crate::racks::BG_PANE))
             .children(self.symbol("powersleep", 28., DIM))
             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(SERVER_STOPPED_TITLE))
             .child(div().text_color(rgb(DIM)).child(SERVER_STOPPED_HINT))
@@ -864,7 +864,7 @@ impl Client {
         let card = div().w(px(USAGE_W.min(width - 40.))).h(px(USAGE_H.min(height - 40.))).rounded_lg().bg(rgb(PANEL)).border_1().border_color(rgb(LINE)).flex().flex_col().overflow_hidden().text_color(rgb(TEXT))
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(title).child(body);
-        div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(0x00000066)).flex().items_center().justify_center()
+        div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA)).flex().items_center().justify_center()
             .on_mouse_down(MouseButton::Left, click(cx, |this| this.close_usage()))
             .child(card)
     }
@@ -900,7 +900,7 @@ impl Client {
             for (name, level) in [("Off", None), ("Meter", Some(UsageMeterLevel::Meter)), ("Full", Some(UsageMeterLevel::Full))] {
                 let on = current == level;
                 let (a, w) = (agent.id.clone(), win.id.clone());
-                picker = picker.child(div().flex_1().py(px(2.)).text_center().cursor_pointer().bg(rgb(if on { ACCENT } else { PANEL })).text_color(rgb(if on { TEXT } else { DIM })).child(name)
+                picker = picker.child(div().flex_1().py(px(2.)).text_center().cursor_pointer().bg(rgb(if on { SELECTED } else { PANEL })).text_color(rgb(if on { TEXT } else { DIM })).child(name)
                     .on_mouse_down(MouseButton::Left, click(cx, move |this| this.set_meter(&a, &w, level))));
             }
             card = card.child(div().flex().items_center().gap_2()
@@ -989,7 +989,7 @@ impl Client {
 /// folder, and while wheeld has not yet said which folder it is.
 pub const ORCHESTRATOR_NONE: &str = "Open a space with an agent pane on";
 /// The topic line's colour: the accent links take in the chat.
-const TOPIC_TINT: u32 = 0x7fb89a;
+const TOPIC_TINT: u32 = crate::racks::ACCENT;
 pub const ORCHESTRATOR_READING: &str = "Reading the orchestrator folder…";
 
 /// The width of `text` at `size` in the window's font.
@@ -1011,7 +1011,7 @@ fn usage_bar(pct: f64, stale: bool, pace: Option<f64>, width: f32) -> gpui::Div 
     let mut bar = div().relative().w(px(width)).h(px(strip::BAR_H)).flex_none().rounded_full().bg(rgb(strip::TRACK))
         .child(div().absolute().left_0().top_0().h(px(strip::BAR_H)).w(px(fill)).rounded_full().bg(rgb(strip::bar_fill(pct, stale))));
     if let Some(pace) = pace {
-        bar = bar.child(div().absolute().top(px(-2.)).left(px((width - 1.5) * pace.clamp(0., 1.) as f32)).w(px(1.5)).h(px(strip::BAR_H + 4.)).bg(rgb(0xd9e8e1)));
+        bar = bar.child(div().absolute().top(px(-2.)).left(px((width - 1.5) * pace.clamp(0., 1.) as f32)).w(px(1.5)).h(px(strip::BAR_H + 4.)).bg(rgb(crate::racks::TEXT_PRIMARY)));
     }
     bar
 }
@@ -1021,7 +1021,7 @@ fn usage_bar_flex(pct: f64, stale: bool, pace: Option<f64>) -> gpui::Div {
     let mut bar = div().relative().w_full().h(px(strip::BAR_H)).rounded_full().bg(rgb(strip::TRACK)).overflow_hidden()
         .child(div().h(px(strip::BAR_H)).w(relative(pct.clamp(0., 100.) as f32 / 100.)).min_w(px(strip::BAR_H)).rounded_full().bg(rgb(strip::bar_fill(pct, stale))));
     if let Some(pace) = pace {
-        bar = bar.child(div().absolute().top_0().left(relative(pace.clamp(0., 1.) as f32)).w(px(1.5)).h(px(strip::BAR_H)).bg(rgb(0xd9e8e1)));
+        bar = bar.child(div().absolute().top_0().left(relative(pace.clamp(0., 1.) as f32)).w(px(1.5)).h(px(strip::BAR_H)).bg(rgb(crate::racks::TEXT_PRIMARY)));
     }
     bar
 }

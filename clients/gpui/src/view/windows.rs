@@ -3,7 +3,7 @@
 //! windows, its name and the title field that edits it, closing it, Rename Session…, and placing
 //! a space in this window for `wheel window space-move`.
 use super::*;
-use super::settings::{ACCENT, DIM, LINE, TEXT};
+use super::settings::{DIM, LINE, TEXT};
 use crate::windows::{self, Record};
 use serde_json::{Value, json};
 use wheel_proto::WindowCommand;
@@ -221,7 +221,7 @@ impl Client {
     pub(super) fn window_title_element(&self, label: &str) -> gpui::Div {
         if let Some(edit) = self.name_edit.as_ref().filter(|e| e.target == NameTarget::Window) {
             let shown = self.field_element(&super::fields::FieldId::WindowName, &edit.draft);
-            return div().w(px(220.)).h(px(22.)).px(px(6.)).rounded_sm().bg(rgb(0x0e1311)).border_1().border_color(rgb(ACCENT)).overflow_hidden().whitespace_nowrap().text_sm().flex().items_center().child(shown);
+            return div().w(px(220.)).h(px(22.)).px(px(6.)).rounded_sm().bg(rgb(crate::racks::BG_PANE)).border_1().border_color(rgb(crate::racks::ACCENT)).overflow_hidden().whitespace_nowrap().text_sm().flex().items_center().child(shown);
         }
         match &self.window_name {
             Some(name) => div().flex().items_center().gap(px(6.)).overflow_hidden().whitespace_nowrap()
@@ -232,7 +232,7 @@ impl Client {
     }
     /// The dimmed backdrop a card sits on; it takes every press under it.
     fn scrim(width: f32, height: f32, card: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
-        div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(0x0000008c)).flex().justify_center().items_center()
+        div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA)).flex().justify_center().items_center()
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(card)
     }
@@ -240,17 +240,17 @@ impl Client {
     pub(super) fn session_name_overlay(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let edit = self.name_edit.as_ref().filter(|e| matches!(e.target, NameTarget::Session(_)))?;
         let button = |label: &'static str, yes: bool, cx: &mut Context<Self>| {
-            div().px_3().py_1().rounded_sm().cursor_pointer().bg(rgb(if yes { 0x31483e } else { 0x22302a })).child(label)
+            div().px_3().py_1().rounded_sm().cursor_pointer().bg(rgb(if yes { crate::racks::SURFACE_SELECTED } else { crate::racks::SURFACE_CONTROL })).child(label)
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                     if yes { this.commit_name_edit() } else { this.cancel_name_edit() }
                     cx.stop_propagation();
                     cx.notify();
                 }))
         };
-        let card = div().w(px(320f32.min(width - 32.))).flex().flex_col().gap_2().p_4().rounded_md().bg(rgb(0x17201c)).border_1().border_color(rgb(LINE)).text_color(rgb(TEXT))
+        let card = div().w(px(320f32.min(width - 32.))).flex().flex_col().gap_2().p_4().rounded_md().bg(rgb(crate::racks::SURFACE_SHEET)).border_1().border_color(rgb(LINE)).text_color(rgb(TEXT))
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(div().font_weight(FontWeight::SEMIBOLD).child("Rename session"))
-            .child(div().h(px(24.)).px(px(6.)).rounded_sm().bg(rgb(0x0e1311)).border_1().border_color(rgb(ACCENT)).overflow_hidden().whitespace_nowrap().flex().items_center().child(self.field_element(&super::fields::FieldId::WindowName, &edit.draft)))
+            .child(div().h(px(24.)).px(px(6.)).rounded_sm().bg(rgb(crate::racks::BG_PANE)).border_1().border_color(rgb(crate::racks::ACCENT)).overflow_hidden().whitespace_nowrap().flex().items_center().child(self.field_element(&super::fields::FieldId::WindowName, &edit.draft)))
             .child(div().flex().justify_end().gap_2().mt_2().child(button("Cancel", false, cx)).child(button("Rename", true, cx)));
         Some(Self::scrim(width, height, card, cx))
     }
@@ -347,7 +347,7 @@ impl Client {
         let busy = *busy;
         // Fixed-width buttons and a reserved error line: Pairing… and an error never move Cancel or Pair.
         let button = |label: &'static str, yes: bool, cx: &mut Context<Self>| {
-            let el = div().w(px(84.)).py_1().flex().justify_center().rounded_sm().bg(rgb(if yes { 0x31483e } else { 0x22302a })).child(label);
+            let el = div().w(px(84.)).py_1().flex().justify_center().rounded_sm().bg(rgb(if yes { crate::racks::SURFACE_SELECTED } else { crate::racks::SURFACE_CONTROL })).child(label);
             if yes && busy {
                 return el.text_color(rgb(DIM));
             }
@@ -357,12 +357,12 @@ impl Client {
                 cx.notify();
             }))
         };
-        let card = div().w(px(360f32.min(width - 32.))).flex().flex_col().gap_2().p_4().rounded_md().bg(rgb(0x17201c)).border_1().border_color(rgb(LINE)).text_color(rgb(TEXT))
+        let card = div().w(px(360f32.min(width - 32.))).flex().flex_col().gap_2().p_4().rounded_md().bg(rgb(crate::racks::SURFACE_SHEET)).border_1().border_color(rgb(LINE)).text_color(rgb(TEXT))
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(div().font_weight(FontWeight::SEMIBOLD).child("Add Server"))
             .child(div().text_xs().text_color(rgb(DIM)).child("Paste the code `wheel remote pair` prints"))
-            .child(div().h(px(24.)).px(px(6.)).rounded_sm().bg(rgb(0x0e1311)).border_1().border_color(rgb(ACCENT)).overflow_hidden().whitespace_nowrap().flex().items_center().child(self.field_element(&super::fields::FieldId::WindowName, &edit.draft)))
-            .child(div().h(px(16.)).text_xs().text_color(rgb(super::sidebar::RED)).overflow_hidden().text_ellipsis().whitespace_nowrap().children(error.clone()))
+            .child(div().h(px(24.)).px(px(6.)).rounded_sm().bg(rgb(crate::racks::BG_PANE)).border_1().border_color(rgb(crate::racks::ACCENT)).overflow_hidden().whitespace_nowrap().flex().items_center().child(self.field_element(&super::fields::FieldId::WindowName, &edit.draft)))
+            .child(div().h(px(16.)).text_xs().text_color(rgb(crate::racks::STOPPED)).overflow_hidden().text_ellipsis().whitespace_nowrap().children(error.clone()))
             .child(div().flex().justify_end().gap_2().child(button("Cancel", false, cx)).child(button(if busy { "Pairing…" } else { "Pair" }, true, cx)));
         Some(Self::scrim(width, height, card, cx))
     }

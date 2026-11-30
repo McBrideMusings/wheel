@@ -816,7 +816,7 @@ pub(super) fn right_symbol(state: crate::composer::RightButton) -> (&'static str
         Stop => ("stop.fill", crate::racks::TEXT_PRIMARY),
         Voice => ("waveform", crate::racks::TEXT_PRIMARY),
         Idle => ("arrow.up", crate::racks::TEXT_PRIMARY),
-        Send => ("arrow.up", 0xFFFFFF),
+        Send => ("arrow.up", crate::racks::ON_ACCENT),
     }
 }
 
@@ -837,7 +837,7 @@ pub(super) fn attachment_chips(agent: &str, tray: &Tray, doc: impl Fn() -> Optio
             None => (item.detail.clone(), crate::racks::TEXT_SECONDARY),
         };
         row = row.child(div().relative().flex_none().flex().items_center().gap(px(6.)).pl(px(4.)).pr(px(6.)).py(px(4.)).rounded(px(8.))
-            .bg(rgb(if item.failed.is_some() { 0x3a2424 } else { crate::racks::SURFACE_RAISED }))
+            .bg(rgb(if item.failed.is_some() { crate::racks::DANGER_BG } else { crate::racks::SURFACE_RAISED }))
             .child(thumb)
             .child(div().flex().flex_col().max_w(px(160.)).overflow_hidden().whitespace_nowrap().text_xs()
                 .child(div().text_color(rgb(crate::racks::TEXT_PRIMARY)).text_ellipsis().child(item.name.clone()))

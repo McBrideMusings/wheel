@@ -125,6 +125,30 @@ pub const MENU_SELECTED: u32 = tone("menu.selected");
 
 /// `menu.bg`: rgba(32,34,40,0.97), as `0xRRGGBBAA`.
 pub const MENU_BG_RGBA: u32 = 0x202228F7;
+/// Text and icons on an accent or status fill.
+pub const ON_ACCENT: u32 = 0xFFFFFF;
+/// The dim behind every modal and overlay, as `0xRRGGBBAA`.
+pub const SCRIM_RGBA: u32 = 0x0000008C;
+/// A card row's resting fill, below HOVER_RGBA so the hover still shows, as `0xRRGGBBAA`.
+pub const REST_RGBA: u32 = 0xFFFFFF0A;
+/// The hover wash on a row, as `0xRRGGBBAA`.
+pub const HOVER_RGBA: u32 = 0xFFFFFF14;
+/// A faint fill (progress tracks, the toast close button, a meter track), as `0xRRGGBBAA`.
+pub const FILL_RGBA: u32 = 0xFFFFFF1A;
+/// QR modules: black on white, so a phone camera can scan them.
+pub const QR_DARK: u32 = 0x000000;
+/// QR background: white, so a phone camera can scan the code.
+pub const QR_LIGHT: u32 = 0xFFFFFF;
+/// A failed attachment's background.
+pub const DANGER_BG: u32 = 0x3A2424;
+/// The drop-target wash over a pane being dragged onto, as `0xRRGGBBAA`.
+pub const DROP_TARGET_RGBA: u32 = (ACCENT << 8) | 0x24;
+/// The drop-target insertion bar, as `0xRRGGBBAA`.
+pub const DROP_BAR_RGBA: u32 = (ACCENT << 8) | 0x99;
+/// The hint text on an accent-filled button, as `0xRRGGBBAA`.
+pub const ON_ACCENT_HINT_RGBA: u32 = 0xFFFFFFB3;
+/// Chart series colours, in order.
+pub const CHART_SERIES: [u32; 6] = [0x7FB89A, 0x6AA6D6, 0xD9A55B, 0xC47FB8, 0xD07A6A, 0x9A8FD6];
 /// The floating pane pill's fill: surface.control at 88%, as `0xRRGGBBAA`.
 pub const FLOATING_CONTROL_RGBA: u32 = (SURFACE_CONTROL << 8) | 0xE0;
 

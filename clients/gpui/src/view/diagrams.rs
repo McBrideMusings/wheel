@@ -96,10 +96,10 @@ pub(super) fn diagram_el(code: &str, texts: &mut Texts, cx: &mut Context<Client>
             entry["height"] = json!(h);
             let copied = code.to_owned();
             let id = format!("copy-diagram-{}-{nth}", texts.row);
-            Ok(div().rounded_sm().bg(rgb(CODE_BG)).border_1().border_color(rgb(0x2c3d34)).flex().flex_col().overflow_hidden()
-                .child(div().h(px(20.)).px_2().flex().items_center().justify_between().bg(rgb(CODE_HEADER)).text_xs().text_color(rgb(0x8fa89b))
+            Ok(div().rounded_sm().bg(rgb(CODE_BG)).border_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).flex().flex_col().overflow_hidden()
+                .child(div().h(px(20.)).px_2().flex().items_center().justify_between().bg(rgb(CODE_HEADER)).text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY))
                     .child("mermaid")
-                    .child(div().id(gpui::ElementId::Name(id.into())).px_1().rounded_sm().cursor_pointer().bg(rgb(0x22302a)).child("Copy")
+                    .child(div().id(gpui::ElementId::Name(id.into())).px_1().rounded_sm().cursor_pointer().bg(rgb(crate::racks::SURFACE_RAISED)).child("Copy")
                         .on_mouse_down(MouseButton::Left, cx.listener(move |_, _, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
                             cx.stop_propagation();

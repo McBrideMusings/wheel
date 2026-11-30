@@ -2913,7 +2913,7 @@ impl Client {
                     let title = if failed { title.flex_none().max_w(px(r.w * 0.6)) } else { title.flex_initial() };
                     let named = p.leaf.name.as_ref().or(p.leaf.title.as_ref());
                     if let Some(rn) = self.rename.as_ref().filter(|rn| rn.pane.as_deref() == Some(p.leaf.id.as_str())) {
-                        let field = div().h(px(TITLE - 6.)).px(px(4.)).rounded_sm().bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(sidebar::ACCENT)).overflow_hidden().whitespace_nowrap().flex().items_center()
+                        let field = div().h(px(TITLE - 6.)).px(px(4.)).rounded_sm().bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::ACCENT)).overflow_hidden().whitespace_nowrap().flex().items_center()
                             .child(format!("{}▏", rn.draft));
                         let field = if rn.error.is_some() { field.border_color(rgb(crate::racks::STOPPED)) } else { field };
                         title.child(field).child(recorded(&p.leaf.id, "pane-title", &self.controls)).into_any_element()
@@ -3180,10 +3180,10 @@ impl Render for Client {
         };
         // The part of the target a dragged pane would take: all of it to swap, a half to dock.
         if let Some(h) = self.grid_drop_highlight() {
-            root = root.child(div().absolute().left(px(h.x)).top(px(h.y)).w(px(h.w)).h(px(h.h)).rounded_md().bg(rgba(0x7fb89a24)).border_2().border_color(rgb(crate::racks::ACCENT)));
+            root = root.child(div().absolute().left(px(h.x)).top(px(h.y)).w(px(h.w)).h(px(h.h)).rounded_md().bg(rgba(crate::racks::DROP_TARGET_RGBA)).border_2().border_color(rgb(crate::racks::ACCENT)));
         }
         if let Some(b) = self.edge_bar() {
-            root = root.child(div().absolute().left(px(b.x)).top(px(b.y)).w(px(b.w)).h(px(b.h)).bg(rgba(0x7fb89a99)));
+            root = root.child(div().absolute().left(px(b.x)).top(px(b.y)).w(px(b.w)).h(px(b.h)).bg(rgba(crate::racks::DROP_BAR_RGBA)));
         }
         // The tray chip over the grid and its cards, and its list while open.
         if self.tray_open.is_some() && !self.tray_is_open() {
@@ -3818,7 +3818,7 @@ fn paint_ring(bounds: Bounds<Pixels>, fraction: f32, tint: u32, window: &mut Win
     };
     let top = -PI / 2.;
     if let Some(track) = arc(top, top + 2. * PI) {
-        window.paint_path(track, rgba(0xffffff26));
+        window.paint_path(track, rgba(crate::racks::FILL_RGBA));
     }
     if fraction > 0. && let Some(used) = arc(top, top + 2. * PI * fraction.min(1.)) {
         window.paint_path(used, rgb(tint));

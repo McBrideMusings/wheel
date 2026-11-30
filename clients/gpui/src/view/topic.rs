@@ -114,7 +114,7 @@ impl Client {
             .child(body);
         // The card hangs under the topic line from its left end; a press on the dim closes it.
         let left = anchor.x.min(width - card_w - 8.).max(8.);
-        Some(div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(0x00000055))
+        Some(div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA))
             .on_mouse_down(MouseButton::Left, click(cx, |this| this.close_topic()))
             .child(div().absolute().top(px(anchor.y + anchor.h + 6.)).left(px(left)).child(card)))
     }

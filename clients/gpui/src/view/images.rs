@@ -231,7 +231,7 @@ pub(super) fn image_el(src: &str, alt: &str, texts: &mut Texts, cx: &mut Context
     let Some(path) = file_of(src) else {
         let text = if alt.is_empty() { src.to_owned() } else { alt.to_owned() };
         let runs = vec![crate::markdown::Run { range: 0..text.len(), mark: Mark { link: Some(src.to_owned()), ..Mark::default() } }];
-        return div().child(texts.styled("reply", &text, &runs, 0xd9e8e1, None, false));
+        return div().child(texts.styled("reply", &text, &runs, crate::racks::TEXT_PRIMARY, None, false));
     };
     match texts.images.shown(&texts.agent, texts.row, &texts.dir, &path) {
         Load::Loaded { path: full, image, width, height, .. } => {
@@ -246,8 +246,8 @@ pub(super) fn image_el(src: &str, alt: &str, texts: &mut Texts, cx: &mut Context
                     cx.notify();
                 })))
         }
-        Load::Failed { error, .. } => div().text_xs().text_color(rgb(0x8fa89b)).child(format!("\u{1F5BC} {error}")),
-        Load::Waiting => div().text_xs().text_color(rgb(0x6f8a7c)).child(if alt.is_empty() { "Loading image\u{2026}".to_owned() } else { format!("Loading {alt}\u{2026}") }),
+        Load::Failed { error, .. } => div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(format!("\u{1F5BC} {error}")),
+        Load::Waiting => div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(if alt.is_empty() { "Loading image\u{2026}".to_owned() } else { format!("Loading {alt}\u{2026}") }),
     }
 }
 

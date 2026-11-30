@@ -232,7 +232,7 @@ impl Client {
     fn link_row(&self, agent: &str, id: String, title: String, opens: Option<Option<LinkItem>>, cx: &mut Context<Self>) -> impl IntoElement {
         let run = id.clone();
         let mut row = div().id(gpui::SharedString::from(format!("link-menu-{id}"))).relative().h(px(ROW_H)).px(px(10.)).flex().items_center().justify_between().whitespace_nowrap().overflow_hidden()
-            .text_color(rgb(0xd9e8e1)).cursor_pointer().hover(|s| s.bg(rgb(0x31483e))).child(title)
+            .text_color(rgb(crate::racks::TEXT_PRIMARY)).cursor_pointer().hover(|s| s.bg(rgb(crate::racks::SURFACE_SELECTED))).child(title)
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.run_link_action(&run, cx);
@@ -241,7 +241,7 @@ impl Client {
             .child(recorded(agent, &format!("link-menu:{id}"), &self.controls));
         if let Some(sub) = opens {
             if sub.is_some() {
-                row = row.child(div().text_color(rgb(0x8fa89b)).child("›"));
+                row = row.child(div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("›"));
             }
             row = row.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 if *hovered {
@@ -254,11 +254,11 @@ impl Client {
     }
     fn menu_list(x: f32, y: f32, w: f32) -> gpui::Div {
         // It occludes the rows under it, so a right press on the menu never opens another.
-        div().occlude().absolute().left(px(x)).top(px(y)).w(px(w)).py(px(4.)).rounded_md().bg(rgb(0x22302a)).border_1().border_color(rgb(0x3d5247)).flex().flex_col().text_xs()
+        div().occlude().absolute().left(px(x)).top(px(y)).w(px(w)).py(px(4.)).rounded_md().bg(rgb(crate::racks::SURFACE_CONTROL)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).flex().flex_col().text_xs()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     }
     fn menu_separator() -> gpui::Div {
-        div().h(px(1.)).my(px(3.)).bg(rgb(0x3d5247))
+        div().h(px(1.)).my(px(3.)).bg(rgb(crate::racks::LINE_DIVIDER))
     }
     /// The open menu and its submenu, anchored at the press that opened it.
     pub fn link_menu_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {

@@ -109,7 +109,7 @@ impl Client {
                 if let Some(cwd) = &p.cwd {
                     details = details.child(div().text_color(rgb(DIM)).child(cwd.clone()));
                 }
-                details = details.child(div().flex().child(button("Stop", click(cx, move |this| this.stop_proc(&space_for_stop, pid, false))).text_color(rgb(0xff6b6b))));
+                details = details.child(div().flex().child(button("Stop", click(cx, move |this| this.stop_proc(&space_for_stop, pid, false))).text_color(rgb(crate::racks::STOPPED))));
                 row = row.child(details);
             }
             list = list.child(row);
@@ -124,7 +124,7 @@ impl Client {
         // The card hangs under its button, as the Swift popover does; a press on the dim closes it.
         let anchor = self.header_chips().into_iter().find(|c| c.hit == Hit::Processes).map(|c| c.rect)
             .unwrap_or(Rect { x: width - header::TRAILING - header::BUTTON_W, y: header::BUTTON_Y, w: header::BUTTON_W, h: header::BUTTON_H });
-        div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(0x00000055))
+        div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA))
             .on_mouse_down(MouseButton::Left, click(cx, |this| this.close_processes()))
             .child(div().absolute().top(px(anchor.y + anchor.h + 6.)).right(px(width - anchor.x - anchor.w)).child(card))
     }
