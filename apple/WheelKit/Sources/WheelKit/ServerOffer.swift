@@ -4,7 +4,7 @@
 /// when the server lacks it. `proto/src/ops.rs` is the server's side.
 public struct ServerOffer: Equatable, Sendable {
     /// This app's compatibility level: `COMPAT` in `proto/src/ops.rs`; change both together.
-    public static let clientCompat: UInt32 = 5
+    public static let clientCompat: UInt32 = 6
 
     /// 0 from a server that predates levels.
     public var compat: UInt32

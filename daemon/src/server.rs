@@ -272,8 +272,6 @@ pub struct AppState {
     pub(crate) embed_seq: std::sync::atomic::AtomicU64,
     /// The refresh runner of each web pane whose artifact declares a command, keyed by pane id.
     pub(crate) refreshers: Mutex<crate::refresh::Refreshers>,
-    /// The app process of each web pane whose artifact declares one, keyed by pane id.
-    pub(crate) apps: Mutex<crate::app::Apps>,
     /// The `[runner]` watch of each web pane showing the runner built-in, keyed by pane id.
     pub(crate) runner_feeds: Mutex<HashMap<String, crate::runner_feed::Feed>>,
     /// Each space's title-row buttons: the `state` output seen and the list clients were told (ADR-0037).
@@ -468,7 +466,6 @@ impl AppState {
             embed_pages: Mutex::new(HashMap::new()),
             embed_seq: std::sync::atomic::AtomicU64::new(0),
             refreshers: Mutex::new(crate::refresh::Refreshers::new()),
-            apps: Mutex::new(crate::app::Apps::new()),
             runner_feeds: Mutex::new(HashMap::new()),
             title_buttons: Mutex::new(crate::title_buttons::Buttons::default()),
             strips: Mutex::new(HashMap::new()),
@@ -3323,45 +3320,6 @@ async fn handle(
                     Ok(refresh) => req.map(|req| ServerMsg::Refresh { req, refresh }),
                     Err(message) => {
                         tracing::warn!(%peer, %pane, %message, "artifact refresh refused");
-                        Some(failed(req, message))
-                    }
-                };
-                if let Some(reply) = reply {
-                    let _ = out.send(reply).await;
-                }
-            });
-            None
-        }
-        ClientMsg::ArtifactAppStatus { req, pane } => match state.app_of(&pane) {
-            Ok(app) => req.map(|req| ServerMsg::App { req, app: app.info() }),
-            Err(message) => {
-                tracing::warn!(%peer, %pane, %message, "artifact app status refused");
-                Some(failed(req, message))
-            }
-        },
-        ClientMsg::ArtifactAppLogs { req, pane, run, tail } => {
-            match state.app_of(&pane).and_then(|app| app.logs(run, tail)) {
-                Ok((run, text)) => req.map(|req| ServerMsg::AppLogs { req, run, text }),
-                Err(message) => {
-                    tracing::warn!(%peer, %pane, %message, "artifact app logs refused");
-                    Some(failed(req, message))
-                }
-            }
-        }
-        // On a task of its own: the request waits for the process to start or stop, and this
-        // connection has to keep reading frames meanwhile.
-        ClientMsg::ArtifactAppControl { req, pane, action } => {
-            let out = out.clone();
-            let app = state.app_of(&pane);
-            tokio::spawn(async move {
-                let result = match app {
-                    Ok(app) => app.control(action).await,
-                    Err(message) => Err(message),
-                };
-                let reply = match result {
-                    Ok(app) => req.map(|req| ServerMsg::App { req, app }),
-                    Err(message) => {
-                        tracing::warn!(%peer, %pane, %message, "artifact app control refused");
                         Some(failed(req, message))
                     }
                 };

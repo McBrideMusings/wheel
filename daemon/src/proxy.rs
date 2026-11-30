@@ -1,10 +1,7 @@
-//! The reverse proxy a web pane showing an `app` entry goes through (ADR-0026): a request to
-//! `/artifacts/<pane>/<path>` becomes a request for `/<path>` on the port the program announced,
-//! and its response streams back as it arrives, so server-sent events flow and a WebSocket upgrade
-//! is carried through as bytes in both directions. The pane is the host: the page is the program's
-//! own, and the daemon adds nothing to it.
-
-use std::sync::Arc;
+//! The reverse proxy that carries a request under a prefix to a program on this machine's
+//! loopback: the request becomes one for the path after the prefix, and the response streams back
+//! as it arrives, so server-sent events flow and a WebSocket upgrade is carried through as bytes in
+//! both directions. A browser pane's loopback page reaches the phone this way.
 
 use axum::body::Body;
 use axum::extract::Request;
@@ -12,8 +9,6 @@ use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpStream;
-
-use crate::app::{App, Unreachable};
 
 /// Headers that describe one connection, not the message, so a proxy never passes them on.
 const HOP_BY_HOP: [HeaderName; 7] = [
@@ -25,56 +20,6 @@ const HOP_BY_HOP: [HeaderName; 7] = [
     header::TRAILER,
     header::TRANSFER_ENCODING,
 ];
-
-/// The page a pane shows while its app cannot answer: what is wrong, and the way to read why.
-fn not_running(pane: &str, why: &str, detail: &str) -> Response {
-    let body = format!(
-        "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\">\
-         <title>App not running</title>\
-         <style>body{{font:15px -apple-system,system-ui,sans-serif;margin:3em auto;max-width:34em;padding:0 1em;color:#444}}\
-         h1{{font-size:1.2em;color:#222}}code{{background:#8881;padding:.1em .3em;border-radius:3px}}</style>\
-         <h1>This pane's app is not running</h1><p>{why}</p><p>{detail}</p>\
-         <p>Start it with <code>wheel artifact app start {pane}</code>; its output is in <code>wheel artifact app logs {pane}</code>.</p>",
-        why = escape(why),
-        detail = escape(detail),
-        pane = escape(pane),
-    );
-    (
-        StatusCode::BAD_GATEWAY,
-        [
-            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-store"),
-        ],
-        body,
-    )
-        .into_response()
-}
-
-/// The page a pane shows while its app is starting: it says so and asks again every second, so
-/// the app's own page replaces it as soon as the program has announced its port.
-fn starting() -> Response {
-    let body = "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\">\
-         <meta http-equiv=refresh content=1>\
-         <title>Starting</title>\
-         <style>body{font:15px -apple-system,system-ui,sans-serif;margin:3em auto;max-width:34em;padding:0 1em;color:#444}\
-         h1{font-size:1.2em;color:#222}</style>\
-         <h1>Starting\u{2026}</h1><p>This pane's app is starting. The page appears when it is ready.</p>";
-    (
-        StatusCode::SERVICE_UNAVAILABLE,
-        [
-            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-store"),
-        ],
-        body,
-    )
-        .into_response()
-}
-
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
 
 /// `uri`'s query without the `token` pair, which is the daemon's and not the program's.
 fn program_query(uri: &Uri) -> Option<String> {
@@ -110,41 +55,6 @@ fn wants_upgrade(headers: &HeaderMap) -> bool {
                 .any(|t| t.trim().eq_ignore_ascii_case("upgrade"))
         })
         && headers.contains_key(header::UPGRADE)
-}
-
-/// Send `req` (already authorized, for pane `pane`) to the program behind `app` and return its
-/// answer. The program never sees the pane's address, `/artifacts/<pane>`, in a path.
-pub(crate) async fn forward(
-    app: &Arc<App>,
-    pane: &str,
-    daemon_cookie: &str,
-    req: Request,
-) -> Response {
-    let port = match app.upstream() {
-        Ok(port) => port,
-        Err(Unreachable::Starting) => {
-            tracing::info!(%pane, "app proxy: the app is starting");
-            return starting();
-        }
-        Err(Unreachable::Down(why)) => {
-            tracing::info!(%pane, %why, "app proxy: nothing to forward to");
-            return not_running(pane, "Nothing is serving this pane's page right now.", &why);
-        }
-    };
-    let prefix = format!("/artifacts/{pane}");
-    match forward_port(port, &prefix, pane, daemon_cookie, None, None, req).await {
-        Ok(resp) => resp,
-        Err(Down::Refused(e)) => not_running(
-            pane,
-            "Nothing is serving this pane's page right now.",
-            &format!("Port {port} did not accept a connection: {e}."),
-        ),
-        Err(Down::NoAnswer(e)) => not_running(
-            pane,
-            "The app is running but did not answer.",
-            &format!("Port {port}: {e}."),
-        ),
-    }
 }
 
 /// Why a port could not answer: nothing accepted the connection, or what did never replied.
@@ -369,8 +279,7 @@ fn own_path(location: &str, port: u16) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{loopback_host, loopback_origin_port, loopback_port, own_path, starting};
-    use axum::http::StatusCode;
+    use super::{loopback_host, loopback_origin_port, loopback_port, own_path};
 
     #[test]
     fn only_a_bare_loopback_origin_is_one() {
@@ -416,16 +325,5 @@ mod tests {
         assert_eq!(loopback_port("https://localhost:5173/"), None);
         assert_eq!(loopback_port("https://example.com/"), None);
         assert_eq!(loopback_port("about:blank"), None);
-    }
-
-    #[tokio::test]
-    async fn starting_page_waits_and_is_not_the_error_page() {
-        let resp = starting();
-        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
-        let body = axum::body::to_bytes(resp.into_body(), 1 << 16).await.unwrap();
-        let page = String::from_utf8(body.to_vec()).unwrap();
-        assert!(page.contains("http-equiv=refresh"), "{page}");
-        assert!(page.contains("Starting"), "{page}");
-        assert!(!page.contains("not running"), "{page}");
     }
 }

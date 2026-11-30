@@ -69,12 +69,6 @@ terminal or agent, a pane id showing it works too. `wheel <command> --help` list
   `<link rel="stylesheet" href=".wheel/wheel.css">` (Wheel's page design system),
   `<script src=".wheel/lightbox.js">` (a clicked image at least 48 px each way opens in the full window, except one with `data-no-lightbox` or inside a link or button) and
   `<script src=".wheel/links.js">` (a link to a file in the page's folder opens in a new browser pane).
-- `wheel artifact app status | logs | start | stop | restart <pane>`: the process of an app artifact, an
-  entry with `app = "<command>"` (and `restart = "on-failure" | "always" | "never"`) in a wheel.toml.
-  The daemon starts the command when a web pane shows the artifact, restarts it by the policy, and
-  ends it and its children with the pane. The program announces its port by writing it as a line to
-  file descriptor 3 (`$WHEEL_APP_PORT_FD`); `status` prints the pid and that port, `logs` the output of
-  the current run (`--run N`, `--tail N`).
 - `wheel config ls | get | set | unset | watch`: settings, for the machine or one space.
 - `wheel guidance show | path [--agent <name>]`: the text an agent is given and the path of the person's own guidance file for every agent or one agent (made empty if missing).
 - `wheel run [<name>]`: the `[runner]` table of wheel.toml maps names you choose to shell commands
