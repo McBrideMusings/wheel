@@ -398,11 +398,18 @@ pub(crate) fn select_page<T>(
     (items.into_iter().map(|(_, _, what)| what).collect(), more)
 }
 
-/// The conversations Codex holds for `cwd`, newest first, titled after their first prompt. Codex
-/// files its transcripts by date, naming the directory in the first line of each; one made through
-/// a symlinked path names the resolved one, so either spelling matches. The store belongs to the
-/// directory, so this lists whatever else ran Codex there too (ADR-0006).
-pub(crate) fn codex_conversations(home: &Path, cwd: &str) -> Vec<wheel_proto::ConversationInfo> {
+/// One page of the conversations Codex holds for `cwd`, newest first, titled after their first
+/// prompt, and whether older ones remain (`select_page`'s `limit` and `before`). Codex files its
+/// transcripts by date, naming the directory in the first line of each; one made through a
+/// symlinked path names the resolved one, so either spelling matches. Each candidate's first line
+/// is read to learn its directory; only the page's files are read for a title. The store belongs
+/// to the directory, so this lists whatever else ran Codex there too (ADR-0006).
+pub(crate) fn codex_conversations(
+    home: &Path,
+    cwd: &str,
+    limit: Option<usize>,
+    before: Option<(&str, Option<&str>)>,
+) -> (Vec<wheel_proto::ConversationInfo>, bool) {
     use std::io::BufRead;
     let resolved = std::fs::canonicalize(cwd).map(|p| p.display().to_string()).unwrap_or_else(|_| cwd.to_string());
     let newest_first = |dir: &Path| {
@@ -432,46 +439,70 @@ pub(crate) fn codex_conversations(home: &Path, cwd: &str) -> Vec<wheel_proto::Co
                     let Ok(modified) = std::fs::metadata(&file).and_then(|m| m.modified()) else {
                         continue;
                     };
-                    // The brief and the project's instructions go in as user messages too; the
-                    // person's own prompt is the first one that is not a block of markup or of
-                    // instructions.
-                    let title = first_prompt(&file, |entry| {
-                        let p = &entry["payload"];
-                        (entry["type"] == "response_item" && p["type"] == "message" && p["role"] == "user")
-                            .then(|| content_text(&p["content"]))
-                            .flatten()
-                            .filter(|t| !t.starts_with('<') && !t.starts_with("# AGENTS.md"))
-                    });
-                    found.push((modified, listing(id, cwd, title, modified)));
+                    found.push((file, id, modified));
                 }
             }
         }
     }
-    found.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-    found.into_iter().map(|(_, info)| info).collect()
+    titled_page(found, cwd, limit, before, |entry| {
+        // The brief and the project's instructions go in as user messages too; the person's own
+        // prompt is the first one that is not a block of markup or of instructions.
+        let p = &entry["payload"];
+        (entry["type"] == "response_item" && p["type"] == "message" && p["role"] == "user")
+            .then(|| content_text(&p["content"]))
+            .flatten()
+            .filter(|t| !t.starts_with('<') && !t.starts_with("# AGENTS.md"))
+    })
 }
 
-/// The conversations pi holds for `cwd`, newest first, titled after their first prompt.
+/// One page of the conversations pi holds for `cwd`, newest first, titled after their first
+/// prompt, and whether older ones remain. Only the page's files are read for a title.
 pub(crate) fn pi_conversations(
     home: &Path,
     cwd: &str,
     env_dir: Option<&std::ffi::OsStr>,
-) -> Vec<wheel_proto::ConversationInfo> {
+    limit: Option<usize>,
+    before: Option<(&str, Option<&str>)>,
+) -> (Vec<wheel_proto::ConversationInfo>, bool) {
     let mut files = pi_session_files(home, cwd, env_dir);
     files.sort_by_key(|(_, _, at)| std::cmp::Reverse(*at));
     files.truncate(LISTED);
-    let mut found: Vec<_> = files
+    let found = files.into_iter().map(|(id, path, modified)| (path, id, modified)).collect();
+    titled_page(found, cwd, limit, before, |entry| {
+        let m = &entry["message"];
+        (entry["type"] == "message" && m["role"] == "user").then(|| content_text(&m["content"])).flatten()
+    })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many files `titled_page` has read for a title on this thread.
+    static TITLES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The page of `found` (each file, its conversation id and when it was written) that `limit` and
+/// `before` select, newest first, with only the page's files read for a title by `prompt`.
+fn titled_page(
+    found: Vec<(PathBuf, String, std::time::SystemTime)>,
+    cwd: &str,
+    limit: Option<usize>,
+    before: Option<(&str, Option<&str>)>,
+    prompt: impl Fn(&serde_json::Value) -> Option<String>,
+) -> (Vec<wheel_proto::ConversationInfo>, bool) {
+    let items = found
         .into_iter()
-        .map(|(id, path, modified)| {
-            let title = first_prompt(&path, |entry| {
-                let m = &entry["message"];
-                (entry["type"] == "message" && m["role"] == "user").then(|| content_text(&m["content"])).flatten()
-            });
-            (modified, listing(id, cwd, title, modified))
+        .map(|(file, id, modified)| (crate::claude::iso8601(modified), id.clone(), (file, id, modified)))
+        .collect();
+    let (page, more) = select_page(items, limit, before);
+    let page = page
+        .into_iter()
+        .map(|(file, id, modified)| {
+            #[cfg(test)]
+            TITLES_READ.with(|n| n.set(n.get() + 1));
+            listing(id, cwd, first_prompt(&file, &prompt), modified)
         })
         .collect();
-    found.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-    found.into_iter().map(|(_, info)| info).collect()
+    (page, more)
 }
 
 #[cfg(test)]
@@ -519,7 +550,7 @@ mod listing_tests {
         write(&day.join("rollout-a.jsonl"), &[meta("a", "/work/x"), user("# AGENTS.md instructions\n\nbe nice"), user("<environment_context>"), user("fix the build\nplease")]);
         write(&day.join("rollout-b.jsonl"), &[meta("b", "/work/other"), user("not mine")]);
         write(&day.join("rollout-c.jsonl"), &[meta("c", "/work/x")]);
-        let listed = codex_conversations(&home, "/work/x");
+        let (listed, _) = codex_conversations(&home, "/work/x", None, None);
         let mut ids: Vec<_> = listed.iter().map(|c| (c.id.as_str(), c.title.as_deref())).collect();
         ids.sort();
         assert_eq!(ids, vec![("a", Some("fix the build")), ("c", None)]);
@@ -534,9 +565,48 @@ mod listing_tests {
         let message = |role: &str, text: &str| serde_json::json!({"type":"message","message":{"role":role,"content":[{"type":"text","text":text}]}});
         write(&dir.join("1_a.jsonl"), &[header("a", "/work/x"), message("system", "preamble"), message("user", "  list the files  ")]);
         write(&dir.join("2_b.jsonl"), &[header("b", "/work/y"), message("user", "elsewhere")]);
-        let listed = pi_conversations(&home, "/work/x", None);
+        let (listed, _) = pi_conversations(&home, "/work/x", None, None, None);
         assert_eq!(listed.len(), 1);
         assert_eq!((listed[0].id.as_str(), listed[0].title.as_deref()), ("a", Some("list the files")));
+    }
+
+    #[test]
+    fn codex_and_pi_read_titles_only_for_the_page_they_list() {
+        let home = crate::test_support::scratch();
+        let at = |secs: u64| std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + secs);
+        let age = |path: &Path, secs| std::fs::File::options().write(true).open(path).unwrap().set_modified(at(secs)).unwrap();
+        let day = home.join("sessions/2026/11/10");
+        let meta = |id: &str| serde_json::json!({"type":"session_meta","payload":{"id":id,"cwd":"/work/x"}});
+        let user = |text: &str| serde_json::json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":text}]}});
+        for (n, id) in ["a", "b", "c", "d", "e"].into_iter().enumerate() {
+            let file = day.join(format!("rollout-{id}.jsonl"));
+            write(&file, &[meta(id), user(&format!("prompt {id}"))]);
+            age(&file, n as u64);
+        }
+        let titles_read = || TITLES_READ.with(std::cell::Cell::get);
+        let before = titles_read();
+        let (first, more) = codex_conversations(&home, "/work/x", Some(2), None);
+        assert_eq!(titles_read() - before, 2, "only the page's files are read for a title");
+        assert_eq!(first.iter().map(|c| (c.id.as_str(), c.title.as_deref())).collect::<Vec<_>>(), [("e", Some("prompt e")), ("d", Some("prompt d"))]);
+        assert!(more);
+        let last = first.last().unwrap();
+        let (rest, more) = codex_conversations(&home, "/work/x", Some(5), Some((last.updated_at.as_deref().unwrap(), Some(&last.id))));
+        assert_eq!(rest.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["c", "b", "a"]);
+        assert!(!more);
+
+        let dir = pi_session_dir(&home, "/work/x", None);
+        let header = |id: &str| serde_json::json!({"type":"session","id":id,"cwd":"/work/x"});
+        let message = |text: &str| serde_json::json!({"type":"message","message":{"role":"user","content":[{"type":"text","text":text}]}});
+        for (n, id) in ["p", "q", "r"].into_iter().enumerate() {
+            let file = dir.join(format!("{n}_{id}.jsonl"));
+            write(&file, &[header(id), message(&format!("ask {id}"))]);
+            age(&file, n as u64);
+        }
+        let before = titles_read();
+        let (page, more) = pi_conversations(&home, "/work/x", None, Some(2), None);
+        assert_eq!(titles_read() - before, 2);
+        assert_eq!(page.iter().map(|c| (c.id.as_str(), c.title.as_deref())).collect::<Vec<_>>(), [("r", Some("ask r")), ("q", Some("ask q"))]);
+        assert!(more);
     }
 
     #[test]
@@ -1677,7 +1747,7 @@ mod tests {
         let sessions = codex_sessions(&home, "/w/oot");
         assert_eq!(sessions.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), [parent]);
         assert_eq!(choose_conversation(&sessions, at(1_600_000_000), None, &HashSet::new()).as_deref(), Some(parent));
-        let listed = codex_conversations(&home, "/w/oot");
+        let (listed, _) = codex_conversations(&home, "/w/oot", None, None);
         assert_eq!(listed.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), [parent]);
         // Either marker alone makes a worker; a null parent is a conversation of its own.
         assert!(codex_main_thread(r#"{"payload":{"id":"a","cwd":"/w","thread_source":"subagent"}}"#).is_none());
