@@ -23,17 +23,27 @@ impl Client {
         self.press(format!("perm {id} {choice}"));
         self.send(&ClientMsg::PermAnswer { req: None, id: id.to_owned(), choice: choice.to_owned() });
     }
-    /// The oldest waiting request of the agent in `pane`, with its place among them all.
+    /// The request the agent pane `pane` draws above its composer (`composer_perm`), with its place among them all.
     pub fn perm_for_pane(&self, pane: &str) -> Option<(usize, &PermInfo)> {
         let leaf = self.spaces.iter().flat_map(|s| s.shown()).find(|l| l.id == pane && l.kind == "agent")?;
-        perms::waiting(&self.perms, leaf.agent.as_deref()?)
+        self.composer_perm(leaf.agent.as_deref()?)
+    }
+    /// The request an agent pane draws above its composer, with its place among them all: its own
+    /// agent's oldest, else the oldest of the agents whose panes its transcript carries cards for,
+    /// so a person answers a carded agent where their hands already are.
+    pub fn composer_perm(&self, agent: &str) -> Option<(usize, &PermInfo)> {
+        let carded: Vec<&str> = self.transcripts.get(agent).map(|t| t.rows.iter().filter_map(|r| match &r.kind {
+            wheel_gpui_core::transcript::Kind::Card(wheel_proto::CardRef::Pane { pane }) => Some(pane.as_str()),
+            _ => None,
+        }).filter_map(|pane| self.spaces.iter().flat_map(|s| s.all()).find(|l| l.id == pane && l.kind == "agent").and_then(|l| l.agent.as_deref())).collect()).unwrap_or_default();
+        perms::for_composer(&self.perms, agent, &carded)
     }
     /// The height `agent`'s card takes in an agent pane body `body` tall over a composer
     /// `composer` tall (`perms::fitted`), zero when its agent waits on nothing. The transcript
     /// keeps two lines at least.
     pub(super) fn card_height(&self, agent: Option<&str>, body: f32, composer: f32) -> f32 {
         let room = body - LABEL - composer - footer_height(agent.and_then(|a| self.transcripts.get(a))) - 8. - 2. * LINE;
-        agent.and_then(|a| perms::waiting(&self.perms, a)).map_or(0., |(_, perm)| perms::fitted(perm, self.perm_tool(perm).as_ref(), room))
+        agent.and_then(|a| self.composer_perm(a)).map_or(0., |(_, perm)| perms::fitted(perm, self.perm_tool(perm).as_ref(), room))
     }
     /// The room the card of `agent`'s oldest waiting request takes at the top of an `agent/view`
     /// pane's body `body` tall, insets included; zero while it waits on nothing. The pane's native
@@ -64,8 +74,9 @@ impl Client {
             return false;
         }
         let Some((agent, _)) = self.focused_agent() else { return false };
-        let Some((_, perm)) = perms::waiting(&self.perms, &agent) else { return false };
-        let draft_empty = self.drafts.get(&perm.agent).is_none_or(|d| d.trim().is_empty()) && !self.holds_attachments(&perm.agent);
+        let Some((_, perm)) = self.composer_perm(&agent) else { return false };
+        // The composer on screen is the focused agent's, whoever asks: a draft there means Return sends it.
+        let draft_empty = self.drafts.get(&agent).is_none_or(|d| d.trim().is_empty()) && !self.holds_attachments(&agent);
         let Some(answer) = Answer::for_key(&k.key, k.modifiers.platform, k.modifiers.shift || k.modifiers.control || k.modifiers.alt, draft_empty) else { return false };
         let Some(option) = answer.option(perm) else { return false };
         let (id, choice) = (perm.id.clone(), option.id.clone());
