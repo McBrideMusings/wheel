@@ -1,6 +1,8 @@
 //! The remote wheelds this app is paired with (ADR-0057): the list in the app's preferences,
 //! each credential in the Keychain under this app's own service, so no other program's item is
-//! read and no cross-binary Keychain prompt appears. The local wheeld is built in and never listed.
+//! read and no cross-binary Keychain prompt appears; under any HOME but the account's own (a check's
+//! scratch HOME) credentials go in a file instead (`store_for`). The local wheeld is built in and
+//! never listed.
 use crate::daemon::{Endpoint, socket};
 use anyhow::{Context as _, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -10,6 +12,103 @@ use wheel_proto::{ClientMsg, ServerMsg};
 
 /// The Keychain service each credential is kept under, the account being the server's id.
 pub const KEYCHAIN_SERVICE: &str = "Wheel App Server";
+
+/// The file credentials go in when `HOME` is not the account's home (a check's scratch HOME).
+/// `project-verify/tools/mac-lib.sh` refuses to launch an app whose binary lacks this name.
+pub const CREDENTIAL_FILE: &str = "wheel-gpui-server-credentials.json";
+
+/// Where credentials are kept.
+#[derive(Debug, PartialEq)]
+pub enum Store {
+    Keychain,
+    /// A `0600` JSON map of server id to credential.
+    File(PathBuf),
+}
+
+/// The Keychain only for the account's own home: under any other HOME macOS finds no default
+/// keychain and puts a "Keychain Not Found" dialog on the person's screen inside the call itself.
+pub fn store_for(home: Option<&std::path::Path>, account_home: Option<&std::path::Path>) -> Store {
+    let same = |a: &std::path::Path, b: &std::path::Path| a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y);
+    match (home, account_home) {
+        (None, _) => Store::Keychain,
+        (Some(h), Some(a)) if same(h, a) => Store::Keychain,
+        (Some(h), _) => Store::File(h.join("Library/Application Support/wheel-gpui").join(CREDENTIAL_FILE)),
+    }
+}
+
+/// The account's home directory from the user database, whatever `HOME` says.
+fn account_home() -> Option<PathBuf> {
+    let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut out: *mut libc::passwd = std::ptr::null_mut();
+    let mut buf = vec![0 as libc::c_char; 4096];
+    let rc = unsafe { libc::getpwuid_r(libc::getuid(), &mut pw, buf.as_mut_ptr(), buf.len(), &mut out) };
+    if rc != 0 || out.is_null() || pw.pw_dir.is_null() {
+        return None;
+    }
+    let dir = unsafe { std::ffi::CStr::from_ptr(pw.pw_dir) };
+    Some(PathBuf::from(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(dir.to_bytes())))
+}
+
+fn store() -> Store {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    store_for(home.as_deref(), account_home().as_deref())
+}
+
+fn read_map(file: &std::path::Path) -> Result<std::collections::BTreeMap<String, String>> {
+    match std::fs::read(file) {
+        Ok(bytes) => serde_json::from_slice(&bytes).with_context(|| format!("reading {}", file.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
+        Err(e) => Err(e).with_context(|| format!("reading {}", file.display())),
+    }
+}
+
+fn write_map(file: &std::path::Path, map: &std::collections::BTreeMap<String, String>) -> Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = file.with_extension("json.tmp");
+    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+    f.write_all(&serde_json::to_vec_pretty(map)?)?;
+    std::fs::rename(&tmp, file).with_context(|| format!("writing {}", file.display()))
+}
+
+fn credential_get(store: &Store, id: &str) -> Result<String> {
+    match store {
+        Store::Keychain => {
+            let bytes = security_framework::passwords::get_generic_password(KEYCHAIN_SERVICE, id).with_context(|| format!("reading {id}'s credential from the Keychain"))?;
+            String::from_utf8(bytes).context("the credential is not text")
+        }
+        Store::File(file) => read_map(file)?.remove(id).with_context(|| format!("no credential for {id} in {}", file.display())),
+    }
+}
+
+fn credential_set(store: &Store, id: &str, credential: &str) -> Result<()> {
+    match store {
+        Store::Keychain => security_framework::passwords::set_generic_password(KEYCHAIN_SERVICE, id, credential.as_bytes()).context("keeping the credential in the Keychain"),
+        Store::File(file) => {
+            let mut map = read_map(file)?;
+            map.insert(id.to_string(), credential.to_string());
+            write_map(file, &map)
+        }
+    }
+}
+
+fn credential_delete(store: &Store, id: &str) {
+    match store {
+        Store::Keychain => {
+            let _ = security_framework::passwords::delete_generic_password(KEYCHAIN_SERVICE, id);
+        }
+        Store::File(file) => {
+            if let Ok(mut map) = read_map(file)
+                && map.remove(id).is_some()
+            {
+                let _ = write_map(file, &map);
+            }
+        }
+    }
+}
 
 /// One paired remote wheeld.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -68,8 +167,7 @@ pub fn save(file: &std::path::Path, list: &[Server]) -> Result<()> {
 
 /// The endpoint for `server`, with its credential read from the Keychain.
 pub fn endpoint(server: &Server) -> Result<Endpoint> {
-    let credential = security_framework::passwords::get_generic_password(KEYCHAIN_SERVICE, &server.id).with_context(|| format!("reading {}'s credential from the Keychain", server.id))?;
-    let credential = String::from_utf8(credential).context("the credential is not text")?;
+    let credential = credential_get(&store(), &server.id)?;
     Ok(Endpoint::remote(&server.url, &server.id, &credential, &server.fingerprint))
 }
 
@@ -141,7 +239,8 @@ pub fn pair(file: &std::path::Path, code: &str, device_name: &str) -> Result<Ser
         return Err(orphan(format!("the wheeld paired as {id} reports {} in its status", host.id)));
     }
     let _ = ws.close(None);
-    security_framework::passwords::set_generic_password(KEYCHAIN_SERVICE, &id, credential.as_bytes()).map_err(|e| orphan(format!("keeping the credential in the Keychain: {e}")))?;
+    let store = store();
+    credential_set(&store, &id, &credential).map_err(|e| orphan(format!("{e:#}")))?;
     let server = Server { id: id.clone(), name: host.name.clone(), url: code.url, fingerprint, device: device.clone(), enabled: true };
     let mut list = load(file);
     let before = list.clone();
@@ -151,7 +250,7 @@ pub fn pair(file: &std::path::Path, code: &str, device_name: &str) -> Result<Ser
     }
     if let Err(why) = save(file, &list) {
         if !before.iter().any(|s| s.id == id) {
-            let _ = security_framework::passwords::delete_generic_password(KEYCHAIN_SERVICE, &id);
+            credential_delete(&store, &id);
         }
         return Err(orphan(format!("{why:#}")));
     }
@@ -190,5 +289,29 @@ mod tests {
         save(&file, &list).unwrap();
         assert_eq!(load(&file), list);
         let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn a_scratch_home_never_reaches_the_keychain() {
+        let real = std::path::Path::new("/Users/someone");
+        let scratch = std::path::Path::new("/private/var/folders/x/wheel-check.abc/home");
+        assert_eq!(store_for(Some(real), Some(real)), Store::Keychain);
+        assert_eq!(store_for(None, Some(real)), Store::Keychain);
+        assert_eq!(store_for(Some(scratch), Some(real)), Store::File(scratch.join("Library/Application Support/wheel-gpui").join(CREDENTIAL_FILE)));
+        assert!(matches!(store_for(Some(scratch), None), Store::File(_)));
+    }
+
+    #[test]
+    fn the_file_store_keeps_sets_and_deletes_a_credential_privately() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("wheel-cred-{}", std::process::id()));
+        let store = store_for(Some(&dir), Some(std::path::Path::new("/nonexistent-real-home")));
+        let Store::File(file) = &store else { panic!("expected the file store") };
+        credential_set(&store, "srv1", "secret").unwrap();
+        assert_eq!(credential_get(&store, "srv1").unwrap(), "secret");
+        assert_eq!(std::fs::metadata(file).unwrap().permissions().mode() & 0o777, 0o600);
+        credential_delete(&store, "srv1");
+        assert!(credential_get(&store, "srv1").is_err());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -21,6 +21,9 @@ app_pid() { [ -n "$DEBUG_PORT" ] && lsof -nP -iTCP:"$DEBUG_PORT" -sTCP:LISTEN -t
 
 # launch_app [VAR=value ...]: start the app in the background, without taking focus, and wait for its debug server.
 launch_app() {
+  # Under this scratch HOME a Keychain call puts "Keychain Not Found" on the person's screen; an
+  # app built before servers.rs kept credentials in a file here (CREDENTIAL_FILE) never launches.
+  grep -qa wheel-gpui-server-credentials.json "$APP_BIN" || { echo "refusing to launch $APP: built before the scratch-HOME credential file; rebuild with python3 clients/gpui/tools/build.py" >&2; exit 2; }
   [ -n "$DEBUG_PORT" ] || DEBUG_PORT="$(pick_port)"
   local extra=() v
   for v in "$@"; do extra+=(--env "$v"); done
