@@ -18,7 +18,10 @@ public enum SessionNames {
         let used = Set(taken)
         let pairs = adjectives.flatMap { a in nouns.map { "\(a)-\($0)" } }.shuffled()
         if let free = pairs.first(where: { !used.contains($0) }) { return free }
-        let base = pairs[0]
-        return (2...).lazy.map { "\(base)-\($0)" }.first { !used.contains($0) }!
+        // Every pair is used: the first gets the lowest number not taken.
+        let base = pairs.first ?? "session"
+        var number = 2
+        while used.contains("\(base)-\(number)") { number += 1 }
+        return "\(base)-\(number)"
     }
 }

@@ -193,8 +193,8 @@ public enum LoopbackCORS {
             // Only `bytes=<start>-` or `bytes=<start>-<end>`.
             guard value.hasPrefix("bytes=") else { return false }
             let parts = value.dropFirst(6).split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
-            guard parts.count == 2, let start = UInt64(parts[0]) else { return false }
-            return parts[1].isEmpty || UInt64(parts[1]).map { $0 >= start } == true
+            guard parts.count == 2, let first = parts.first, let last = parts.last, let start = UInt64(first) else { return false }
+            return last.isEmpty || UInt64(last).map { $0 >= start } == true
         default:
             return false
         }

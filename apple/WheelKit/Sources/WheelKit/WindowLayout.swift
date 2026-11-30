@@ -65,16 +65,19 @@ public enum WindowMode {
         public let symbol: String
     }
 
+    /// The Spaces row, which any id that is not a built-in mode shows as.
+    public static let spacesEntry = Entry(id: spaces, title: "Spaces", symbol: "square.grid.2x2")
+
     /// The mode menu's rows, in order.
     public static let menu = [
-        Entry(id: spaces, title: "Spaces", symbol: "square.grid.2x2"),
+        spacesEntry,
         Entry(id: agents, title: "Agents", symbol: "rectangle.3.group"),
         Entry(id: orchestrator, title: "Orchestrator", symbol: "bubble.left.and.text.bubble.right"),
     ]
     /// Every built-in mode's id, in menu order.
     public static let builtIn = menu.map(\.id)
     /// The menu row of a built-in mode; Spaces for any other id.
-    public static func entry(_ id: String) -> Entry { menu.first { $0.id == id } ?? menu[0] }
+    public static func entry(_ id: String) -> Entry { menu.first { $0.id == id } ?? spacesEntry }
 }
 
 /// One little window: a Mac window showing a single space's pane grid under a header strip, with no
