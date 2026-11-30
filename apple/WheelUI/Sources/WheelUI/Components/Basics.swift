@@ -78,23 +78,13 @@ struct PaneText: View {
     }
 }
 
-// MARK: Image — `url`, `fit`, `variant`
+// MARK: Image — `url`, `fit`; its size and shape are the page's `frame` and `clipShape`
 struct PaneImage: View {
     let node: ViewNode
     var body: some View {
-        let size: CGFloat? = switch node.props["variant"]?.stringValue {
-        case "icon": 24
-        case "avatar": 40
-        case "smallFeature": 50
-        case "mediumFeature": 150
-        case "largeFeature": 400
-        default: nil
-        }
         AsyncImage(url: node.props["url"]?.stringValue.flatMap(URL.init(string:))) { img in
             img.resizable().aspectRatio(contentMode: node.props["fit"]?.stringValue == "cover" ? .fill : .fit)
         } placeholder: { ProgressView().controlSize(.small) }
-        .frame(maxWidth: size)
-        .clipShape(RoundedRectangle(cornerRadius: node.props["variant"]?.stringValue == "avatar" ? 20 : 0))
     }
 }
 
@@ -115,7 +105,7 @@ struct PaneVideo: View {
     let node: ViewNode
     @State private var player: AVPlayer?
     var body: some View {
-        VideoPlayer(player: player).frame(minHeight: 180)
+        VideoPlayer(player: player)
             .onAppear { if player == nil, let url = node.props["url"]?.stringValue.flatMap(URL.init(string:)) { player = AVPlayer(url: url) } }
     }
 }
@@ -226,8 +216,6 @@ struct PaneModal: View {
                     }
                     #if os(iOS)
                     .presentationDetents([.medium, .large])
-                    #else
-                    .frame(minWidth: 380, minHeight: 420)
                     #endif
                 }
         }
@@ -252,7 +240,7 @@ struct PanePresentedModals: View {
                         ForEach(node.parts) { k in PaneNodeView(node: k, tree: tree) }
                     }
                     .font(.system(size: 13))
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.trailing, dismiss != nil ? 22 : 0)
                 }
                 // `actions` names components of the surface (buttons, a status line) drawn in the footer, left of Close.
@@ -367,7 +355,7 @@ struct PaneTextField: View {
         let label = node.props["label"]?.text ?? ""
         let binding = Binding<String>(get: { node.value?.text ?? "" }, set: { tree.change(node, .string($0)) })
         switch node.props["variant"]?.stringValue {
-        case "longText": TextEditor(text: binding).frame(minHeight: 60).overlay(alignment: .topLeading) { if binding.wrappedValue.isEmpty { Text(label).foregroundStyle(.tertiary).padding(6) } }
+        case "longText": TextEditor(text: binding).overlay(alignment: .topLeading) { if binding.wrappedValue.isEmpty { Text(label).foregroundStyle(.tertiary).padding(6) } }
         case "obscured": SecureField(label, text: binding)
         case "number": TextField(label, text: binding).autocorrectionDisabled()
         default:

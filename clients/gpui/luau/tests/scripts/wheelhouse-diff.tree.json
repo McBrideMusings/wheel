@@ -281,14 +281,16 @@
                             {
                               "cells" : [
                                 {
-                                  "chip" : true,
                                   "key" : "status",
+                                  "size" : 12,
                                   "text" : "?",
-                                  "tone" : "ok"
+                                  "tone" : "ok",
+                                  "weight" : "semibold"
                                 },
                                 {
                                   "key" : "path",
                                   "mono" : true,
+                                  "size" : 11,
                                   "text" : ".turnstilerc",
                                   "tone" : "accent"
                                 }
@@ -307,14 +309,16 @@
                             {
                               "cells" : [
                                 {
-                                  "chip" : true,
                                   "key" : "status",
+                                  "size" : 12,
                                   "text" : "?",
-                                  "tone" : "ok"
+                                  "tone" : "ok",
+                                  "weight" : "semibold"
                                 },
                                 {
                                   "key" : "path",
                                   "mono" : true,
+                                  "size" : 11,
                                   "text" : "aa1-aaaa-aaaaaa.aaa  aaaa\/aaaa-aaaa\/aaaaaa\/",
                                   "tone" : "fg"
                                 }
@@ -333,14 +337,16 @@
                             {
                               "cells" : [
                                 {
-                                  "chip" : true,
                                   "key" : "status",
+                                  "size" : 12,
                                   "text" : "?",
-                                  "tone" : "ok"
+                                  "tone" : "ok",
+                                  "weight" : "semibold"
                                 },
                                 {
                                   "key" : "path",
                                   "mono" : true,
+                                  "size" : 11,
                                   "text" : "aa2-aaaa-aaaa.aaa  aaaa\/aaaa-aaaa\/aaaaaa\/",
                                   "tone" : "fg"
                                 }
@@ -359,14 +365,16 @@
                             {
                               "cells" : [
                                 {
-                                  "chip" : true,
                                   "key" : "status",
+                                  "size" : 12,
                                   "text" : "?",
-                                  "tone" : "ok"
+                                  "tone" : "ok",
+                                  "weight" : "semibold"
                                 },
                                 {
                                   "key" : "path",
                                   "mono" : true,
+                                  "size" : 11,
                                   "text" : "aa3-aaaaaaaaa.aaa  aaaa\/aaaa-aaaa\/aaaaaa\/",
                                   "tone" : "fg"
                                 }
@@ -385,14 +393,16 @@
                             {
                               "cells" : [
                                 {
-                                  "chip" : true,
                                   "key" : "status",
+                                  "size" : 12,
                                   "text" : "?",
-                                  "tone" : "ok"
+                                  "tone" : "ok",
+                                  "weight" : "semibold"
                                 },
                                 {
                                   "key" : "path",
                                   "mono" : true,
+                                  "size" : 11,
                                   "text" : "aa4-aa-aaaaa.aaa  aaaa\/aaaa-aaaa\/aaaaaa\/",
                                   "tone" : "fg"
                                 }
@@ -411,14 +421,16 @@
                             {
                               "cells" : [
                                 {
-                                  "chip" : true,
                                   "key" : "status",
+                                  "size" : 12,
                                   "text" : "?",
-                                  "tone" : "ok"
+                                  "tone" : "ok",
+                                  "weight" : "semibold"
                                 },
                                 {
                                   "key" : "path",
                                   "mono" : true,
+                                  "size" : 11,
                                   "text" : "aa5-aaaaaaa-aaaaa.aaa  aaaa\/aaaa-aaaa\/aaaaaa\/",
                                   "tone" : "fg"
                                 }
@@ -437,14 +449,16 @@
                             {
                               "cells" : [
                                 {
-                                  "chip" : true,
                                   "key" : "status",
+                                  "size" : 12,
                                   "text" : "?",
-                                  "tone" : "ok"
+                                  "tone" : "ok",
+                                  "weight" : "semibold"
                                 },
                                 {
                                   "key" : "path",
                                   "mono" : true,
+                                  "size" : 11,
                                   "text" : "aa6-aaaaaaa.aaa  aaaa\/aaaa-aaaa\/aaaaaa\/",
                                   "tone" : "fg"
                                 }
@@ -463,14 +477,16 @@
                             {
                               "cells" : [
                                 {
-                                  "chip" : true,
                                   "key" : "status",
+                                  "size" : 12,
                                   "text" : "?",
-                                  "tone" : "ok"
+                                  "tone" : "ok",
+                                  "weight" : "semibold"
                                 },
                                 {
                                   "key" : "path",
                                   "mono" : true,
+                                  "size" : 11,
                                   "text" : "aa2-aaaa-aaaa.aaa  aaaa\/aaaa-aaaa\/aaaaaa\/",
                                   "tone" : "fg"
                                 }
@@ -489,14 +505,16 @@
                             {
                               "cells" : [
                                 {
-                                  "chip" : true,
                                   "key" : "status",
+                                  "size" : 12,
                                   "text" : "?",
-                                  "tone" : "ok"
+                                  "tone" : "ok",
+                                  "weight" : "semibold"
                                 },
                                 {
                                   "key" : "path",
                                   "mono" : true,
+                                  "size" : 11,
                                   "text" : "aa2-aaaa-aaaa.aaa  aaaa\/aaaa-aaaa\/aaaaaa\/",
                                   "tone" : "fg"
                                 }
@@ -515,14 +533,16 @@
                             {
                               "cells" : [
                                 {
-                                  "chip" : true,
                                   "key" : "status",
+                                  "size" : 12,
                                   "text" : "?",
-                                  "tone" : "ok"
+                                  "tone" : "ok",
+                                  "weight" : "semibold"
                                 },
                                 {
                                   "key" : "path",
                                   "mono" : true,
+                                  "size" : 11,
                                   "text" : "aa2-aaaa.aaa  aaaa\/aaaa-aaaa\/aaaaaa\/",
                                   "tone" : "fg"
                                 }
@@ -541,14 +561,16 @@
                             {
                               "cells" : [
                                 {
-                                  "chip" : true,
                                   "key" : "status",
+                                  "size" : 12,
                                   "text" : "?",
-                                  "tone" : "ok"
+                                  "tone" : "ok",
+                                  "weight" : "semibold"
                                 },
                                 {
                                   "key" : "path",
                                   "mono" : true,
+                                  "size" : 11,
                                   "text" : "aa2-aaaaaa.aaa  aaaa\/aaaa-aaaa\/aaaaaa\/",
                                   "tone" : "fg"
                                 }
@@ -567,14 +589,16 @@
                             {
                               "cells" : [
                                 {
-                                  "chip" : true,
                                   "key" : "status",
+                                  "size" : 12,
                                   "text" : "?",
-                                  "tone" : "ok"
+                                  "tone" : "ok",
+                                  "weight" : "semibold"
                                 },
                                 {
                                   "key" : "path",
                                   "mono" : true,
+                                  "size" : 11,
                                   "text" : "aa2-aaaa.aaa  aaaa\/aaaa-aaaa\/aaaaaa\/",
                                   "tone" : "fg"
                                 }
@@ -2278,32 +2302,37 @@
                     {
                       "cells" : [
                         {
-                          "chip" : true,
                           "key" : "status",
+                          "size" : 12,
                           "text" : "?",
-                          "tone" : "ok"
+                          "tone" : "ok",
+                          "weight" : "semibold"
                         },
                         {
                           "key" : "path",
                           "mono" : true,
+                          "size" : 11,
                           "text" : ".turnstilerc",
                           "tone" : "accent"
                         },
                         {
                           "key" : "size",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "▇▇▇▇▇▇▇▇▇▇",
                           "tone" : "muted"
                         },
                         {
                           "key" : "add",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "+3",
                           "tone" : "ok"
                         },
                         {
                           "key" : "del",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "−0",
                           "tone" : "bad"
                         }
@@ -2322,32 +2351,37 @@
                     {
                       "cells" : [
                         {
-                          "chip" : true,
                           "key" : "status",
+                          "size" : 12,
                           "text" : "?",
-                          "tone" : "ok"
+                          "tone" : "ok",
+                          "weight" : "semibold"
                         },
                         {
                           "key" : "path",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "aa1-aaaa-aaaaaa.aaa  aaaa\/aaaa-aaaa\/aaaaaa\/",
                           "tone" : "fg"
                         },
                         {
                           "key" : "size",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "",
                           "tone" : "muted"
                         },
                         {
                           "key" : "add",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "+0",
                           "tone" : "ok"
                         },
                         {
                           "key" : "del",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "−0",
                           "tone" : "bad"
                         }
@@ -2366,32 +2400,37 @@
                     {
                       "cells" : [
                         {
-                          "chip" : true,
                           "key" : "status",
+                          "size" : 12,
                           "text" : "?",
-                          "tone" : "ok"
+                          "tone" : "ok",
+                          "weight" : "semibold"
                         },
                         {
                           "key" : "path",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "aa2-aaaa-aaaa.aaa  aaaa\/aaaa-aaaa\/aaaaaa\/",
                           "tone" : "fg"
                         },
                         {
                           "key" : "size",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "",
                           "tone" : "muted"
                         },
                         {
                           "key" : "add",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "+0",
                           "tone" : "ok"
                         },
                         {
                           "key" : "del",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "−0",
                           "tone" : "bad"
                         }
@@ -2410,32 +2449,37 @@
                     {
                       "cells" : [
                         {
-                          "chip" : true,
                           "key" : "status",
+                          "size" : 12,
                           "text" : "?",
-                          "tone" : "ok"
+                          "tone" : "ok",
+                          "weight" : "semibold"
                         },
                         {
                           "key" : "path",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "aa3-aaaaaaaaa.aaa  aaaa\/aaaa-aaaa\/aaaaaa\/",
                           "tone" : "fg"
                         },
                         {
                           "key" : "size",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "",
                           "tone" : "muted"
                         },
                         {
                           "key" : "add",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "+0",
                           "tone" : "ok"
                         },
                         {
                           "key" : "del",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "−0",
                           "tone" : "bad"
                         }
@@ -2454,32 +2498,37 @@
                     {
                       "cells" : [
                         {
-                          "chip" : true,
                           "key" : "status",
+                          "size" : 12,
                           "text" : "?",
-                          "tone" : "ok"
+                          "tone" : "ok",
+                          "weight" : "semibold"
                         },
                         {
                           "key" : "path",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "aa4-aa-aaaaa.aaa  aaaa\/aaaa-aaaa\/aaaaaa\/",
                           "tone" : "fg"
                         },
                         {
                           "key" : "size",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "",
                           "tone" : "muted"
                         },
                         {
                           "key" : "add",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "+0",
                           "tone" : "ok"
                         },
                         {
                           "key" : "del",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "−0",
                           "tone" : "bad"
                         }
@@ -2498,32 +2547,37 @@
                     {
                       "cells" : [
                         {
-                          "chip" : true,
                           "key" : "status",
+                          "size" : 12,
                           "text" : "?",
-                          "tone" : "ok"
+                          "tone" : "ok",
+                          "weight" : "semibold"
                         },
                         {
                           "key" : "path",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "aa5-aaaaaaa-aaaaa.aaa  aaaa\/aaaa-aaaa\/aaaaaa\/",
                           "tone" : "fg"
                         },
                         {
                           "key" : "size",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "",
                           "tone" : "muted"
                         },
                         {
                           "key" : "add",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "+0",
                           "tone" : "ok"
                         },
                         {
                           "key" : "del",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "−0",
                           "tone" : "bad"
                         }
@@ -2542,32 +2596,37 @@
                     {
                       "cells" : [
                         {
-                          "chip" : true,
                           "key" : "status",
+                          "size" : 12,
                           "text" : "?",
-                          "tone" : "ok"
+                          "tone" : "ok",
+                          "weight" : "semibold"
                         },
                         {
                           "key" : "path",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "aa6-aaaaaaa.aaa  aaaa\/aaaa-aaaa\/aaaaaa\/",
                           "tone" : "fg"
                         },
                         {
                           "key" : "size",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "",
                           "tone" : "muted"
                         },
                         {
                           "key" : "add",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "+0",
                           "tone" : "ok"
                         },
                         {
                           "key" : "del",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "−0",
                           "tone" : "bad"
                         }
@@ -2586,32 +2645,37 @@
                     {
                       "cells" : [
                         {
-                          "chip" : true,
                           "key" : "status",
+                          "size" : 12,
                           "text" : "?",
-                          "tone" : "ok"
+                          "tone" : "ok",
+                          "weight" : "semibold"
                         },
                         {
                           "key" : "path",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "aa2-aaaa-aaaa.aaa  aaaa\/aaaa-aaaa\/aaaaaa\/",
                           "tone" : "fg"
                         },
                         {
                           "key" : "size",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "",
                           "tone" : "muted"
                         },
                         {
                           "key" : "add",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "+0",
                           "tone" : "ok"
                         },
                         {
                           "key" : "del",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "−0",
                           "tone" : "bad"
                         }
@@ -2630,32 +2694,37 @@
                     {
                       "cells" : [
                         {
-                          "chip" : true,
                           "key" : "status",
+                          "size" : 12,
                           "text" : "?",
-                          "tone" : "ok"
+                          "tone" : "ok",
+                          "weight" : "semibold"
                         },
                         {
                           "key" : "path",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "aa2-aaaa-aaaa.aaa  aaaa\/aaaa-aaaa\/aaaaaa\/",
                           "tone" : "fg"
                         },
                         {
                           "key" : "size",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "",
                           "tone" : "muted"
                         },
                         {
                           "key" : "add",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "+0",
                           "tone" : "ok"
                         },
                         {
                           "key" : "del",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "−0",
                           "tone" : "bad"
                         }
@@ -2674,32 +2743,37 @@
                     {
                       "cells" : [
                         {
-                          "chip" : true,
                           "key" : "status",
+                          "size" : 12,
                           "text" : "?",
-                          "tone" : "ok"
+                          "tone" : "ok",
+                          "weight" : "semibold"
                         },
                         {
                           "key" : "path",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "aa2-aaaa.aaa  aaaa\/aaaa-aaaa\/aaaaaa\/",
                           "tone" : "fg"
                         },
                         {
                           "key" : "size",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "",
                           "tone" : "muted"
                         },
                         {
                           "key" : "add",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "+0",
                           "tone" : "ok"
                         },
                         {
                           "key" : "del",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "−0",
                           "tone" : "bad"
                         }
@@ -2718,32 +2792,37 @@
                     {
                       "cells" : [
                         {
-                          "chip" : true,
                           "key" : "status",
+                          "size" : 12,
                           "text" : "?",
-                          "tone" : "ok"
+                          "tone" : "ok",
+                          "weight" : "semibold"
                         },
                         {
                           "key" : "path",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "aa2-aaaaaa.aaa  aaaa\/aaaa-aaaa\/aaaaaa\/",
                           "tone" : "fg"
                         },
                         {
                           "key" : "size",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "",
                           "tone" : "muted"
                         },
                         {
                           "key" : "add",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "+0",
                           "tone" : "ok"
                         },
                         {
                           "key" : "del",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "−0",
                           "tone" : "bad"
                         }
@@ -2762,32 +2841,37 @@
                     {
                       "cells" : [
                         {
-                          "chip" : true,
                           "key" : "status",
+                          "size" : 12,
                           "text" : "?",
-                          "tone" : "ok"
+                          "tone" : "ok",
+                          "weight" : "semibold"
                         },
                         {
                           "key" : "path",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "aa2-aaaa.aaa  aaaa\/aaaa-aaaa\/aaaaaa\/",
                           "tone" : "fg"
                         },
                         {
                           "key" : "size",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "",
                           "tone" : "muted"
                         },
                         {
                           "key" : "add",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "+0",
                           "tone" : "ok"
                         },
                         {
                           "key" : "del",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "−0",
                           "tone" : "bad"
                         }

@@ -185,10 +185,18 @@ function M.copy_button(body, copied, e)
     return M.button(body, { copy = { text = copied } }, e)
 end
 
--- A table cell: its text, the style fields (tone, mono, chip, sort) and `view`, a node drawn in place of the text.
+-- A table cell: its text, the style fields (tone, mono, size, weight, sort) and `view`, a node drawn in place of the text.
+-- `chip` is a short status word, 12 pt semibold; a `mono` cell is 11 pt; either takes the size or weight it names instead.
 function M.cell(body, extra)
     local c = { text = body }
     if extra then for k, v in extra do c[k] = v end end
+    if c.chip then
+        c.chip = nil
+        c.size = c.size or 12
+        c.weight = c.weight or "semibold"
+    elseif c.mono then
+        c.size = c.size or 11
+    end
     return c
 end
 

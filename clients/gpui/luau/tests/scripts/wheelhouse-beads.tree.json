@@ -1119,6 +1119,7 @@
               "foldAction" : {
                 "type" : "toggle_path"
               },
+              "indent" : 18,
               "rowAction" : {
                 "type" : "select_bead"
               },
@@ -1131,6 +1132,7 @@
                         {
                           "key" : "id",
                           "mono" : true,
+                          "size" : 11,
                           "text" : "h3z5.26",
                           "tone" : "muted"
                         },
@@ -1150,15 +1152,17 @@
                           "tone" : "muted"
                         },
                         {
-                          "chip" : true,
                           "key" : "status",
+                          "size" : 12,
                           "sort" : 2,
                           "text" : "ready",
-                          "tone" : "ok"
+                          "tone" : "ok",
+                          "weight" : "semibold"
                         },
                         {
                           "key" : "pri",
                           "mono" : true,
+                          "size" : 11,
                           "sort" : 0,
                           "text" : "P0",
                           "tone" : "bad"

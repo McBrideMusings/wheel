@@ -424,7 +424,7 @@ local function modal(st, snap, pr, d, now)
     end
     table.insert(c, kit.box("v", wait, { spacing = 12, align = "start" }))
     table.insert(c, kit.box("v", if loaded then loaded_sections(st, pr, d, now) else {}, { spacing = 12, align = "start" }))
-    local body = kit.box("v", c, { spacing = 12, align = "start" })
+    local body = kit.box("v", c, { spacing = 12, align = "start", padding = 18 })
 
     -- The footer keeps every control in its place: one that does not apply is disabled, never missing.
     local footer = {}
