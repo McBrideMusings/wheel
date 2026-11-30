@@ -1178,6 +1178,116 @@ async fn a_phone_with_a_token_is_pushed_when_an_agent_needs_the_person() {
     assert!(gone["message"].as_str().unwrap().contains("no phone has registered"), "{gone}");
 }
 
+#[tokio::test]
+async fn a_sessions_live_activity_starts_with_a_waiting_agent_takes_its_answer_and_ends_idle() {
+    let dir = Scratch(std::env::temp_dir().join(format!("wheeld-activity-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let project = dir.0.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(dir.0.join("AuthKey_TESTKEY123.p8"), push_key_pem()).unwrap();
+    let (apns, mut pushes) = fake_apns().await;
+    let (local, remote) = (free_port(), free_port());
+    // No notification events, so every push the fake service sees is the Live Activity's.
+    std::fs::write(
+        dir.0.join("wheel.toml"),
+        format!(
+            "[remote]\nlisten = \"127.0.0.1:{remote}\"\n\n[agent.claude]\ncommand = \"{fake}\"\n\n[push]\nevents = \"\"\n\n[push.apns]\nkey = \"{key}\"\nkey_id = \"TESTKEY123\"\nteam_id = \"TEAM123456\"\ntopic = \"com.example.phone\"\nserver = \"http://127.0.0.1:{apns}\"\n",
+            fake = env!("CARGO_BIN_EXE_wheel-fake-agent"),
+            key = dir.0.join("AuthKey_TESTKEY123.p8").display(),
+        ),
+    )
+    .unwrap();
+    let _daemon = start(&dir.0, local);
+    let token = std::fs::read_to_string(dir.0.join("token")).unwrap();
+    let token = token.trim();
+    let fingerprint = remote_info(local, token).await["fingerprint"].as_str().unwrap().to_string();
+    let (mut cli, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{local}/ws?token={token}"))
+        .await
+        .unwrap();
+    let local_register = local_req(&mut cli, serde_json::json!({"op":"activity_register","req":1,"token":"abcd"})).await;
+    assert_eq!(local_register["ev"], "error", "only a paired phone keeps a token: {local_register}");
+    let issued = local_call(local, token, r#"{"op":"pairing_issue","req":1}"#, "pairing").await;
+    let pairing = issued["token"].as_str().unwrap();
+    let mut phone = remote_ws(remote, &fingerprint, &format!("pair={pairing}&name=Test%20phone")).await.unwrap();
+    next_event(&mut phone, "paired").await.unwrap();
+
+    let space = local_req(&mut cli, serde_json::json!({"op":"space_create","req":2,"cwd":project.to_str().unwrap()})).await;
+    assert_eq!(space["ev"], "created", "{space}");
+    let status = local_req(&mut cli, serde_json::json!({"op":"status","req":3})).await;
+    let server = status["host"]["id"].as_str().unwrap().to_string();
+    let status: wheel_proto::ServerMsg = serde_json::from_value(status).unwrap();
+    let wheel_proto::ServerMsg::Status { spaces, .. } = status else { panic!("expected status") };
+    let pane = wheeld::spaces::first_pane(&spaces[0].root).to_string();
+    let started = local_req(&mut cli, serde_json::json!({"op":"pane_start","req":4,"pane":pane,"kind":"agent"})).await;
+    let agent = started["agent"].as_str().unwrap().to_string();
+    let queued = local_req(&mut cli, serde_json::json!({"op":"agent_send","req":5,"agent":agent,"text":"needs permission"})).await;
+    assert_eq!(queued["ev"], "agent_queued", "{queued}");
+    let mut waits = false;
+    for _ in 0..200 {
+        let held = local_req(&mut cli, serde_json::json!({"op":"status","req":6})).await;
+        if leaf_json(&held, &pane)["status"]["kind"] == "needs_you" {
+            waits = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(waits, "the agent waits on the person");
+
+    // The push-to-start token starts the session's activity with the request in it, lighting the screen.
+    phone.send(Message::text(r#"{"op":"activity_register","req":7,"token":"5A5A"}"#)).await.unwrap();
+    assert_eq!(next_event(&mut phone, "ok").await.unwrap()["req"], 7);
+    let start = next_push(&mut pushes).await;
+    assert_eq!(start.path, "/3/device/5a5a");
+    assert_eq!(start.headers["apns-topic"], "com.example.phone.push-type.liveactivity");
+    assert_eq!(start.headers["apns-push-type"], "liveactivity");
+    assert_eq!(start.headers["apns-priority"], "10");
+    let aps = &start.body["aps"];
+    assert_eq!(aps["event"], "start", "{}", start.body);
+    assert_eq!(aps["attributes-type"], "WheelActivityAttributes");
+    assert_eq!(aps["attributes"]["server"], server.as_str());
+    let session = aps["attributes"]["session"].as_str().unwrap().to_string();
+    let content = &aps["content-state"];
+    assert_eq!(content["agents"][0]["pane"], pane.as_str(), "{content}");
+    assert_eq!(content["agents"][0]["state"], "needs_you");
+    assert_eq!(content["agents"][0]["harness"], "claude");
+    assert_eq!(content["permission"]["title"], "rm -rf build");
+    assert_eq!(content["permission"]["answerable"], true);
+    assert!(aps["alert"]["title"].as_str().unwrap().ends_with("needs you"), "{aps}");
+    let perm = content["permission"]["id"].as_str().unwrap().to_string();
+
+    // The activity's own token arrives; Allow, sent as the island sends it, resolves the request,
+    // and the session's last agent going idle ends the activity through that token.
+    phone
+        .send(Message::text(serde_json::json!({"op":"activity_register","req":8,"token":"6b6b","session":session}).to_string()))
+        .await
+        .unwrap();
+    assert_eq!(next_event(&mut phone, "ok").await.unwrap()["req"], 8);
+    phone
+        .send(Message::text(serde_json::json!({"op":"perm_answer","req":9,"id":perm,"choice":"allow"}).to_string()))
+        .await
+        .unwrap();
+    assert_eq!(next_event(&mut phone, "ok").await.unwrap()["req"], 9);
+    let held = local_req(&mut cli, serde_json::json!({"op":"status","req":10})).await;
+    assert!(held["perms"].as_array().is_some_and(|p| p.is_empty()), "the request is gone: {}", held["perms"]);
+    let end = loop {
+        let push = next_push(&mut pushes).await;
+        assert_eq!(push.path, "/3/device/6b6b", "{}", push.body);
+        assert!(push.body["aps"]["content-state"].get("permission").is_none(), "{}", push.body);
+        if push.body["aps"]["event"] == "end" {
+            break push;
+        }
+        assert_eq!(push.body["aps"]["event"], "update", "{}", push.body);
+    };
+    assert!(end.body["aps"]["dismissal-date"].as_u64().is_some(), "{}", end.body);
+
+    // A new turn starts a new activity through the push-to-start token: the ended one's token is gone.
+    let again = local_req(&mut cli, serde_json::json!({"op":"agent_send","req":11,"agent":agent,"text":"needs permission"})).await;
+    assert_eq!(again["ev"], "agent_queued", "{again}");
+    let restart = next_push(&mut pushes).await;
+    assert_eq!((restart.path.as_str(), &restart.body["aps"]["event"]), ("/3/device/5a5a", &serde_json::json!("start")));
+}
+
 /// A GET over the remote listener's pinned TLS, with `token` as a bearer when given: the status
 /// line, the headers lowercased, and the body.
 async fn remote_get(

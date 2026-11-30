@@ -26,7 +26,9 @@ targets:
       - iOS/Assets.xcassets
       - AgentLogos.xcassets
       - Shared
+      - Activity
     dependencies:
+      - target: WheelPhoneWidgets
       - package: WheelKit
       - package: WheelUI
       - package: libghostty-spm
@@ -46,6 +48,7 @@ targets:
         INFOPLIST_KEY_NSCameraUsageDescription: Wheel scans the pairing code your Mac shows in Settings > Devices, and takes the photos you attach to a message for an agent.
         INFOPLIST_KEY_NSMicrophoneUsageDescription: Wheel turns what you say into text on this iPhone, to dictate a message or talk to an agent in voice mode. Your voice never leaves it.
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_NSSupportsLiveActivities: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         TARGETED_DEVICE_FAMILY: "1"
@@ -55,6 +58,30 @@ targets:
     scheme:
       testTargets:
         - WheelPhoneUITests
+  # A session's Live Activity on the Lock Screen and in the Dynamic Island (wheel-zpa4.2.9); wheeld
+  # starts, updates and ends it by push, and its Deny and Allow perform in the app.
+  WheelPhoneWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Widgets
+      - Activity
+      - AgentLogos.xcassets
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Wheel
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.piercemakes.wheel.phone.widgets
+        PRODUCT_NAME: WheelWidgets
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ${IOS_DEVELOPMENT_TEAM}
   # Drives the phone with real taps where a launch variable cannot reach: the title menu's popover
   # and a row's long-press menu. `.claude/skills/project-verify/tools/ios-title-menu.sh` runs it against
   # its own wheeld, passing the pairing code and a shots folder as TEST_RUNNER_ variables.

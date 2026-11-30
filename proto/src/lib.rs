@@ -810,6 +810,17 @@ pub enum ClientMsg {
         req: Option<u64>,
         token: String,
     },
+    /// A Live Activity push token of the phone's (hex). With no `session` it is the push-to-start
+    /// token wheeld starts a session's Live Activity with; with one it is the token of that
+    /// session's running Live Activity, which wheeld updates and ends it through. Paired devices
+    /// only.
+    ActivityRegister {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        token: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+    },
     /// Send every registered phone a test notification for `event` (`needs_you`, `failed` or
     /// `turn_done`), whether or not `push.events` lists it. Replies `ok`, or an error saying why
     /// nothing was sent. Local clients only.
