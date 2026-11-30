@@ -279,6 +279,10 @@ local function layout_class()
     for _, a in ipairs(ALIGN) do
         table.insert(col_opts, { "align " .. a, col({ txt("short"), txt("a longer line") }, { align = a }) })
     end
+    table.insert(col_opts, { "no frame: as wide as its widest child", col({ txt("short"), txt("a longer line") }, { modifiers = { { padding = 4 }, { overlay = { stroke = "separator" } } } }) })
+    table.insert(col_opts, { "frame maxWidth infinity: takes the width offered", col({ txt("short"), txt("a longer line") }, {
+        modifiers = { { frame = { maxWidth = "infinity", alignment = "leading" } }, { padding = 4 }, { overlay = { stroke = "separator" } } },
+    }) })
     local boxes = {}
     for _ = 1, 2 do
         table.insert(boxes, col({ txt("128", "h4"), secondary("Ready") }, {

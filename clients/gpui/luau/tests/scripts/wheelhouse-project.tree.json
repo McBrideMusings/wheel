@@ -160,6 +160,12 @@
                   "component" : "Column",
                   "modifiers" : [
                     {
+                      "frame" : {
+                        "alignment" : "leading",
+                        "maxWidth" : "infinity"
+                      }
+                    },
+                    {
                       "padding" : [
                         7,
                         8
@@ -235,6 +241,12 @@
                   ],
                   "component" : "Column",
                   "modifiers" : [
+                    {
+                      "frame" : {
+                        "alignment" : "leading",
+                        "maxWidth" : "infinity"
+                      }
+                    },
                     {
                       "padding" : [
                         7,
@@ -312,6 +324,12 @@
                   "component" : "Column",
                   "modifiers" : [
                     {
+                      "frame" : {
+                        "alignment" : "leading",
+                        "maxWidth" : "infinity"
+                      }
+                    },
+                    {
                       "padding" : [
                         7,
                         8
@@ -387,6 +405,12 @@
                   ],
                   "component" : "Column",
                   "modifiers" : [
+                    {
+                      "frame" : {
+                        "alignment" : "leading",
+                        "maxWidth" : "infinity"
+                      }
+                    },
                     {
                       "padding" : [
                         7,
@@ -464,6 +488,12 @@
                   "component" : "Column",
                   "modifiers" : [
                     {
+                      "frame" : {
+                        "alignment" : "leading",
+                        "maxWidth" : "infinity"
+                      }
+                    },
+                    {
                       "padding" : [
                         7,
                         8
@@ -539,6 +569,12 @@
                   ],
                   "component" : "Column",
                   "modifiers" : [
+                    {
+                      "frame" : {
+                        "alignment" : "leading",
+                        "maxWidth" : "infinity"
+                      }
+                    },
                     {
                       "padding" : [
                         7,

@@ -155,12 +155,13 @@ pub(super) fn greedy(d: gpui::Div, env: Env) -> gpui::Div {
     if env.in_row { d.flex_1().min_w_0() } else { d.self_stretch().min_w_0() }
 }
 
-/// Whether node `n` takes the width it is offered, as its SwiftUI view does: a Column (WheelUI
-/// frames it to the full width), a Card, a Canvas, an embed of a pane, a field, a horizontal Divider, a List, a bar, and a Row
+/// Whether node `n` takes the width it is offered, as its SwiftUI view does: a Column holding a
+/// child that does, a Card, a Canvas, an embed of a pane, a field, a horizontal Divider, a List, a bar, and a Row
 /// holding a justify spacer.
-fn takes_width(n: &ViewNode) -> bool {
+fn takes_width(tree: &ViewTree, n: &ViewNode) -> bool {
     match n.component.as_str() {
-        "Column" | "Card" | "Canvas" | "Terminal" | "AgentChat" | "WebView" | "Map" | "VideoStream" | "TextField" | "List" | "ViewThatFits" | "Table" | "Form" | "Section" | "LabeledContent" | "Slider" | "Tabs" | "Chart" | "Toolbar" | "NavigationSplitView" | "NavigationStack" | "HSplitView" | "VSplitView" => true,
+        "Column" => n.parts().into_iter().filter_map(|id| tree.node(id)).any(|k| wide(tree, k)),
+        "Card" | "Canvas" | "Terminal" | "AgentChat" | "WebView" | "Map" | "VideoStream" | "TextField" | "List" | "ViewThatFits" | "Table" | "Form" | "Section" | "LabeledContent" | "Slider" | "Tabs" | "Chart" | "Toolbar" | "NavigationSplitView" | "NavigationStack" | "HSplitView" | "VSplitView" => true,
         "Gauge" => !matches!(n.string("style"), Some("accessoryCircular" | "accessoryCircularCapacity")),
         "Divider" => n.string("axis") != Some("vertical"),
         "ProgressView" => n.number("value").is_some(),
@@ -170,6 +171,14 @@ fn takes_width(n: &ViewNode) -> bool {
         },
         _ => false,
     }
+}
+
+/// Whether node `n` with its modifiers takes the width it is offered: its own greed, then each
+/// frame's (a `width` hugs, a `maxWidth` of infinity takes it), as `Draw::modify` folds them.
+fn wide(tree: &ViewTree, n: &ViewNode) -> bool {
+    n.modifiers().filter_map(|m| m.get("frame").and_then(Json::as_object)).fold(takes_width(tree, n), |w, d| {
+        if d.get("maxWidth").and_then(Json::as_str) == Some("infinity") { true } else if d.contains_key("width") { false } else { w }
+    })
 }
 
 impl Client {
@@ -397,7 +406,8 @@ impl Draw<'_> {
         s = if row {
             match align { Some("start") => s.flex_row().items_start(), Some("end") => s.flex_row().items_end(), _ => s.flex_row().items_center() }
         } else {
-            let s = greedy(s.flex_col(), outer);
+            // A Column hugs its widest child unless a child takes the width, as a VStack does.
+            let s = if takes_width(self.tree, n) { greedy(s.flex_col(), outer) } else { s.flex_col() };
             match align { Some("center") => s.items_center(), Some("end") => s.items_end(), _ => s.items_start() }
         };
         let spacer = || div().flex_1().min_w_0().min_h_0();
@@ -420,7 +430,7 @@ impl Draw<'_> {
             s = s.child(self.node(k, Env { in_row: row, ..inner }, cx));
         }
         // WheelUI's trailing spacer has `layoutPriority(-1)`: a child that takes the width leaves it none.
-        if after && !kids.iter().any(|k| takes_width(k)) {
+        if after && !kids.iter().any(|k| wide(self.tree, k)) {
             s = s.child(spacer());
         }
         s.into_any_element()
@@ -482,7 +492,7 @@ impl Draw<'_> {
     /// frame sets its own.
     fn modify(&self, n: &ViewNode, body: gpui::AnyElement, env: Env, cx: &mut Context<Client>) -> (gpui::AnyElement, bool) {
         let mut el = body;
-        let mut wide = takes_width(n);
+        let mut wide = takes_width(self.tree, n);
         for (i, m) in n.modifiers().enumerate() {
             let Some((name, arg)) = m.iter().next() else { continue };
             let inner_wide = wide;

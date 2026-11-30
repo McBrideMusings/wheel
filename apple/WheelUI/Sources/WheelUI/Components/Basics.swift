@@ -125,7 +125,6 @@ struct PaneStack: View {
                 HStack(alignment: vertical(node.props["align"]?.stringValue), spacing: spacing) { content(kids, justify) }
             } else {
                 VStack(alignment: horizontalAlign(node.props["align"]?.stringValue), spacing: spacing) { content(kids, justify) }
-                    .frame(maxWidth: .infinity, alignment: frameAlignment(node.props["align"]?.stringValue))
             }
         }
     }
@@ -144,7 +143,6 @@ struct PaneStack: View {
 
     private func vertical(_ a: String?) -> VerticalAlignment { a == "start" ? .top : a == "end" ? .bottom : .center }
     private func horizontalAlign(_ a: String?) -> HorizontalAlignment { a == "center" ? .center : a == "end" ? .trailing : .leading }
-    private func frameAlignment(_ a: String?) -> Alignment { a == "center" ? .center : a == "end" ? .trailing : .leading }
 }
 
 // MARK: List — `direction` (vertical, horizontal); a vertical one takes LazyVStack's `pinnedViews` (["sectionHeaders",
