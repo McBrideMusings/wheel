@@ -2802,6 +2802,14 @@ impl Client {
                 let card = self.view_card(p.leaf.agent.as_deref(), h, cx);
                 div().flex().flex_col().w(px(w)).h(px(h)).children(card).child(self.plugin_body(&p.leaf.id, w, h - card_h, window, cx))
             }
+            "terminal" if p.leaf.term.is_some() => self.term_element(&p.leaf.id, terminal::body_of(r)[3], window, cx),
+            "plugin" if self.plugins.contains_key(&p.leaf.id) => {
+                let [_, _, w, h] = terminal::body_of(r);
+                self.plugin_body(&p.leaf.id, w, h, window, cx)
+            }
+            _ if native => div(),
+            // The body draws as a cached view of its own (`body.rs`); the frame and header draw here.
+            "agent" => div().child(self.bodies.view(p, (r.w - 2. - 2. * PAD, r.h - TITLE - 2. * PAD), cx)),
             // The picker draws over the body (`picker_element`).
             "empty" => div(),
             other => div().child(format!("unimplemented: {other} pane\n{}", p.leaf.label)),
