@@ -3,6 +3,8 @@
 //! Silero VAD hears when the person stops, Parakeet turns the turn into text the window sends with
 //! `agent_send`, and the agent's reply is spoken back. This is the state and its rules; `speech` in
 //! the app runs the audio and the models they ask for.
+use std::collections::VecDeque;
+use unicode_segmentation::UnicodeSegmentation;
 use wheel_proto::CardRef;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -54,6 +56,45 @@ pub struct Said {
     pub id: u64,
 }
 
+/// The voice agent's words for the voiced agent's latest turn, cut into sentences as they come.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Stream {
+    /// The voiced agent's turn the words below belong to.
+    turn: u64,
+    /// Words of `turn` not yet known to end a sentence.
+    partial: String,
+    /// Finished sentences waiting for the one being spoken.
+    sentences: VecDeque<String>,
+    /// What plays now is one of `turn`'s sentences.
+    speaking: bool,
+    /// Turns up to this one were cut off: their later words are not spoken.
+    cut_through: u64,
+}
+
+impl Stream {
+    /// Whether `turn` is part-way through what it says: a sentence plays, waits, or is half come.
+    fn live(&self) -> bool {
+        self.speaking || !self.sentences.is_empty() || !self.partial.trim().is_empty()
+    }
+
+    /// Nothing more of the current turn is spoken.
+    fn cut(&mut self) {
+        self.cut_through = self.cut_through.max(self.turn);
+        self.partial.clear();
+        self.sentences.clear();
+        self.speaking = false;
+    }
+}
+
+/// `text` cut into sentences, blank ones left out, and the words after the last one known to be
+/// finished. Unless `finished`, the last sentence is kept back: the next chunk may go on with it.
+pub fn sentences(text: &str, finished: bool) -> (Vec<String>, String) {
+    let mut bounds: Vec<&str> = text.split_sentence_bounds().collect();
+    let rest = if finished { "" } else { bounds.pop().unwrap_or("") };
+    let found = bounds.into_iter().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect();
+    (found, rest.to_owned())
+}
+
 /// What the app's audio side does for a change of state.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
@@ -89,6 +130,8 @@ pub struct Voice {
     pub progress: f64,
     /// A reply that came while the person was mid-turn, spoken once that turn is sent.
     waiting: Option<String>,
+    /// What the voice agent says (`voice_said`, ADR-0059), spoken a sentence at a time.
+    stream: Stream,
     session: u64,
     speech: u64,
     said_count: u64,
@@ -184,10 +227,16 @@ impl Voice {
         }
         self.muted = on;
         self.level = 0.;
+        let mut effects = vec![Effect::Mute(on)];
         if on && self.phase == Phase::Hearing {
+            // The half-heard turn is dropped: what waited for it is spoken now.
             self.phase = Phase::Listening;
+            effects.extend(match self.waiting.take() {
+                Some(reply) => self.speak(&reply),
+                None => self.speak_next(),
+            });
         }
-        vec![Effect::Mute(on)]
+        effects
     }
 
     /// The window sent the turn: the orb thinks until the reply is spoken, and a reply that came
@@ -198,8 +247,51 @@ impl Voice {
         }
         match self.waiting.take() {
             Some(reply) => self.speak(&reply),
-            None => vec![],
+            None => self.speak_next(),
         }
+    }
+
+    /// `voice_said`: a chunk of what the voice agent says for the voiced agent's turn `turn`. Each
+    /// sentence is spoken once it is finished, in order, one at a time; `done` finishes what is
+    /// left. Words of a newer turn drop what an older one still had queued; words of a turn that
+    /// was cut off are not spoken. Words that come while the person is mid-turn wait until it is sent.
+    pub fn voice_said(&mut self, turn: u64, text: &str, done: bool) -> Vec<Effect> {
+        if matches!(self.phase, Phase::Off | Phase::Asking | Phase::Downloading | Phase::Starting) {
+            return vec![];
+        }
+        let s = &mut self.stream;
+        if turn <= s.cut_through || turn < s.turn {
+            return vec![];
+        }
+        if turn > s.turn {
+            s.turn = turn;
+            s.partial.clear();
+            s.sentences.clear();
+        }
+        s.partial.push_str(text);
+        let (found, rest) = sentences(&s.partial, done);
+        s.partial = rest;
+        s.sentences.extend(found);
+        self.speak_next()
+    }
+
+    /// Say the next finished sentence, unless something plays or the person is mid-turn.
+    fn speak_next(&mut self) -> Vec<Effect> {
+        if !matches!(self.phase, Phase::Listening | Phase::Thinking) {
+            return vec![];
+        }
+        while let Some(sentence) = self.stream.sentences.pop_front() {
+            let text = crate::spoken::from(&sentence);
+            if text.is_empty() {
+                continue;
+            }
+            self.stream.speaking = true;
+            self.caption = Some(text.clone());
+            self.phase = Phase::Speaking;
+            self.speech += 1;
+            return vec![Effect::Speak { text, speech: self.speech }];
+        }
+        vec![]
     }
 
     /// Say the agent's reply (Markdown). A reply that comes while the person is mid-turn waits
@@ -220,26 +312,32 @@ impl Voice {
             }
             return vec![];
         }
+        self.stream.speaking = false;
         self.caption = Some(text.clone());
         self.phase = Phase::Speaking;
         self.speech += 1;
         vec![Effect::Speak { text, speech: self.speech }]
     }
 
-    /// Speech `speech` played to its end.
-    pub fn spoke(&mut self, speech: u64) {
-        if self.phase == Phase::Speaking && speech == self.speech {
-            self.phase = Phase::Listening;
-            self.level = 0.;
+    /// Speech `speech` played to its end: the next sentence waiting is spoken.
+    pub fn spoke(&mut self, speech: u64) -> Vec<Effect> {
+        if self.phase != Phase::Speaking || speech != self.speech {
+            return vec![];
         }
+        self.phase = Phase::Listening;
+        self.level = 0.;
+        self.stream.speaking = false;
+        self.speak_next()
     }
 
     /// A press on the orb, or speech while it speaks: silence at once, and listen. The unspoken
-    /// rest is dropped from audio only; the chat keeps the whole reply.
+    /// rest is dropped from audio only, with what the voice agent says later for the same turn; the
+    /// chat keeps the whole reply.
     pub fn interrupt(&mut self) -> Vec<Effect> {
         if self.phase != Phase::Speaking {
             return vec![];
         }
+        self.stream.cut();
         self.speech += 1;
         self.phase = Phase::Listening;
         self.level = 0.;
@@ -250,6 +348,10 @@ impl Voice {
     pub fn heard_start(&mut self, session: u64) -> Vec<Effect> {
         if session != self.session || self.muted {
             return vec![];
+        }
+        // Speech that starts between two sentences of a turn still talks over it.
+        if self.stream.live() {
+            self.stream.cut();
         }
         let effects = self.interrupt();
         if matches!(self.phase, Phase::Listening | Phase::Thinking) {
@@ -283,7 +385,7 @@ impl Voice {
                 self.phase = Phase::Listening;
                 match self.waiting.take() {
                     Some(reply) => self.speak(&reply),
-                    None => vec![],
+                    None => self.speak_next(),
                 }
             }
         }
@@ -321,6 +423,7 @@ impl Voice {
 
     fn reset(&mut self) {
         self.waiting = None;
+        self.stream = Stream::default();
         self.muted = false;
         self.level = 0.;
         self.caption = None;
@@ -350,6 +453,9 @@ pub struct Session {
     pub sent: u64,
     /// The transcript's row count when voice opened: a card after it shows above the orb.
     pub rows_at_open: usize,
+    /// wheeld streams the voice agent's words (`voice_said`); without it the last reply is spoken
+    /// when the agent's turn ends.
+    pub streamed: bool,
 }
 
 impl Session {
@@ -368,6 +474,12 @@ impl Session {
         let said = voice.said.as_ref().filter(|s| s.owner == self.owner(window) && s.id > self.sent)?;
         self.sent = said.id;
         Some(said.text.clone())
+    }
+
+    /// Whether the agent's last reply is spoken when its turn ends: only when wheeld streams no
+    /// voice agent's words.
+    pub fn speaks_reply(&self) -> bool {
+        !self.streamed
     }
 
     /// Whether its pane is among `shown`: voice ends once it is not, since nothing on screen would
@@ -539,6 +651,99 @@ mod tests {
         v.speak("Again.");
         assert_eq!(v.interrupt(), vec![Effect::Silence]);
         assert_eq!(v.interrupt(), vec![]);
+    }
+
+    fn speak(text: &str, speech: u64) -> Vec<Effect> {
+        vec![Effect::Speak { text: text.into(), speech }]
+    }
+
+    #[test]
+    fn streamed_sentences_are_spoken_in_order_one_at_a_time() {
+        let mut v = listening();
+        assert_eq!(v.voice_said(1, "Hello there. How", false), speak("Hello there.", 1), "the first sentence goes before the turn ends");
+        assert_eq!(v.voice_said(1, " are you? Fine", false), vec![], "one at a time");
+        assert_eq!(v.spoke(1), speak("How are you?", 2));
+        assert_eq!(v.spoke(2), vec![], "the last sentence waits for more words or done");
+        assert_eq!(v.phase, Phase::Listening);
+        assert_eq!(v.voice_said(1, "", true), speak("Fine.", 3));
+        assert_eq!(v.caption.as_deref(), Some("Fine."));
+        assert_eq!(v.spoke(3), vec![]);
+        assert_eq!(v.phase, Phase::Listening);
+    }
+
+    #[test]
+    fn an_interrupt_drops_the_queue_and_the_rest_of_its_turn() {
+        let mut v = listening();
+        v.voice_said(1, "One. Two. Three. ", true);
+        assert_eq!(v.interrupt(), vec![Effect::Silence]);
+        assert_eq!(v.spoke(1), vec![], "the cut sentence's end plays nothing more");
+        assert_eq!(v.voice_said(1, "Four. ", true), vec![], "later words of a cut turn are not spoken");
+        assert_eq!(v.voice_said(2, "A new turn. ", true), speak("A new turn.", 3));
+    }
+
+    #[test]
+    fn talking_over_a_streamed_turn_cuts_it_even_between_sentences() {
+        let mut v = listening();
+        v.voice_said(1, "One. Two. ", true);
+        assert_eq!(v.heard_start(1), vec![Effect::Silence]);
+        v.turn_ended(1);
+        v.transcribed(1, Ok("stop".into()));
+        assert_eq!(v.sent(), vec![], "the queued sentence was dropped");
+        // A sound whose start is heard after a sentence ended, with the turn's next words still to come.
+        let mut v = listening();
+        v.voice_said(1, "One. Two", false);
+        assert_eq!(v.spoke(1), vec![]);
+        assert_eq!(v.heard_start(1), vec![]);
+        assert_eq!(v.phase, Phase::Hearing);
+        v.turn_ended(1);
+        v.transcribed(1, Ok("wait".into()));
+        assert_eq!(v.voice_said(1, " and three.", true), vec![]);
+        assert_eq!(v.sent(), vec![], "nothing more of the turn talked over is spoken");
+    }
+
+    #[test]
+    fn a_newer_turn_drops_what_an_older_one_still_had_queued() {
+        let mut v = listening();
+        v.voice_said(1, "Old one. Old two. ", true);
+        assert_eq!(v.voice_said(2, "New. ", true), vec![]);
+        assert_eq!(v.spoke(1), speak("New.", 2));
+        assert_eq!(v.voice_said(1, "Late old. ", true), vec![], "an older turn's words come too late");
+    }
+
+    #[test]
+    fn streamed_words_that_come_mid_turn_wait_until_it_is_sent() {
+        let mut v = listening();
+        v.heard_start(1);
+        assert_eq!(v.voice_said(3, "The answer. ", true), vec![]);
+        v.turn_ended(1);
+        assert_eq!(v.voice_said(3, "More. ", true), vec![]);
+        assert_eq!(v.transcribed(1, Ok("next".into())), vec![]);
+        assert_eq!(v.sent(), speak("The answer.", 1));
+        assert_eq!(v.spoke(1), speak("More.", 2));
+    }
+
+    #[test]
+    fn muting_mid_turn_speaks_what_waited_for_it() {
+        let mut v = listening();
+        v.heard_start(1);
+        assert_eq!(v.voice_said(3, "The answer. ", true), vec![]);
+        assert_eq!(v.set_muted(true), [vec![Effect::Mute(true)], speak("The answer.", 1)].concat());
+    }
+
+    #[test]
+    fn the_reply_is_spoken_at_turn_end_only_without_streamed_words() {
+        let s = Session { streamed: false, ..Default::default() };
+        assert!(s.speaks_reply());
+        let s = Session { streamed: true, ..Default::default() };
+        assert!(!s.speaks_reply());
+    }
+
+    #[test]
+    fn sentences_hold_the_last_until_finished() {
+        assert_eq!(sentences("One. Two", false), (vec!["One.".into()], "Two".into()));
+        assert_eq!(sentences("One. Two.", false), (vec!["One.".into()], "Two.".into()));
+        assert_eq!(sentences("One. Two.", true), (vec!["One.".into(), "Two.".into()], String::new()));
+        assert_eq!(sentences("  ", true), (vec![], String::new()));
     }
 
     #[test]

@@ -835,6 +835,7 @@ impl Client {
                         ServerMsg::Ok { req } => self.on_agent_answer(*req, None),
                         ServerMsg::LeaseClaimed { req, owner, .. } => self.on_lease_claimed(*req, owner),
                         ServerMsg::Lease { key, owner } => self.on_lease(key, owner.as_deref()),
+                        ServerMsg::VoiceSaid { agent, turn, text, done, .. } => self.on_voice_said(agent, *turn, text, *done),
                         ServerMsg::Started { req, pane, agent: Some(forked), .. } if self.agent_reqs.contains_key(req) => {
                             self.log(format!("forked into {forked} in pane {pane}"));
                             self.on_agent_answer(*req, None);

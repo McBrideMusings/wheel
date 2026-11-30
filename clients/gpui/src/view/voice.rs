@@ -124,7 +124,8 @@ impl Client {
         let req = self.req();
         let rows_at_open = self.transcripts.get(agent).map_or(0, |t| t.rows.len());
         let sent = self.speech.voice.said.as_ref().map_or(0, |s| s.id);
-        let session = Session { agent: agent.to_owned(), pane: pane.to_owned(), claim_req: Some(req), sent, rows_at_open, ..Default::default() };
+        let streamed = self.server_has("voice_said");
+        let session = Session { agent: agent.to_owned(), pane: pane.to_owned(), claim_req: Some(req), sent, rows_at_open, streamed, ..Default::default() };
         speech::send(Cmd::VoiceStart(session.owner(self.window_id())));
         self.voice = Some(session);
         self.send(&ClientMsg::LeaseClaim { req: Some(req), key: "voice".into() });
@@ -178,13 +179,22 @@ impl Client {
         self.composer_errors.insert(agent, "Voice mode moved to another device.".into());
     }
 
-    /// `agent`'s turn ended: in voice mode its reply is spoken.
+    /// `agent`'s turn ended: in voice mode its reply is spoken, unless wheeld streams what the
+    /// voice agent says instead.
     pub(super) fn voice_turn_ended(&mut self, agent: &str) {
-        if self.voice.as_ref().is_none_or(|s| s.agent != agent) {
+        if self.voice.as_ref().is_none_or(|s| s.agent != agent || !s.speaks_reply()) {
             return;
         }
         let text = self.transcripts.get(agent).and_then(Transcript::last_reply).unwrap_or_default();
         speech::send(Cmd::VoiceSpeak(text));
+    }
+
+    /// `voice_said`: what the voice agent says for this window's voiced agent, spoken as it streams.
+    pub(super) fn on_voice_said(&mut self, agent: &str, turn: u64, text: &str, done: bool) {
+        if self.voice.as_ref().is_none_or(|s| s.agent != agent || s.holder.is_none()) {
+            return;
+        }
+        speech::send(Cmd::VoiceSaid { turn, text: text.to_owned(), done });
     }
 
     pub(super) fn voice_action(&mut self, action: &str) {

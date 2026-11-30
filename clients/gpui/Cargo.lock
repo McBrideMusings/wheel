@@ -9081,6 +9081,7 @@ dependencies = [
  "sha2",
  "syntect",
  "tungstenite",
+ "unicode-segmentation",
  "uuid",
  "wheel-proto",
 ]
