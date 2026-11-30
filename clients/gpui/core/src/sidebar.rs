@@ -3,11 +3,25 @@
 //! pane would land, what a space's menu offers. The view draws it and the hidden check reads it.
 use crate::layout::Rect;
 
-pub const WIDTH: f32 = 220.0;
-pub const ROW_H: f32 = 26.0;
+pub const WIDTH: f32 = crate::racks::desktop::SIDEBAR_WIDTH;
+/// A session row's height (D2): a pane of the space, with its tile and status dot.
+pub const ROW_H: f32 = crate::racks::desktop::SIDEBAR_ROW;
 pub const ROW_GAP: f32 = 2.0;
-pub const PAD: f32 = 6.0;
-/// The close button's square at the right of a row.
+/// The sidebar's side padding.
+pub const PAD: f32 = 10.0;
+/// The top row's height: the traffic lights, the toggle, the eye, the ⌘ and the +.
+pub const TOP_H: f32 = crate::header::HEIGHT;
+/// A host group's heading, and a space's label under it.
+pub const HOST_H: f32 = 30.0;
+pub const SPACE_H: f32 = 24.0;
+/// The gap above a host group and under a space's rows.
+pub const GROUP_GAP: f32 = 10.0;
+pub const SPACE_GAP: f32 = 4.0;
+/// The bottom row holding settings, the orchestrator and add host.
+pub const FOOTER_H: f32 = 44.0;
+/// A square control in the top row or the bottom row.
+pub const BUTTON: f32 = 28.0;
+/// The close button's square at the right of a space label.
 pub const CLOSE_W: f32 = 18.0;
 /// The gap between the sidebar and the grid.
 pub const GAP: f32 = 8.0;
@@ -19,30 +33,138 @@ pub const PREVIEW_CLOSE_MS: u64 = 100;
 pub const PREVIEW_W: f32 = 360.0;
 pub const PREVIEW_GRID_H: f32 = 210.0;
 
-/// One space's row as drawn.
+/// One space as drawn: its label, and a session row for each of its panes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub id: String,
+    /// The space's label row; a press on it shows the space and a drag from it moves the space.
     pub rect: Rect,
     pub close: Rect,
+    /// (pane id, row), in the space's order.
+    pub panes: Vec<(String, Rect)>,
 }
 
-/// The rows of `spaces` (ids in session order) in a sidebar at `sidebar`.
-pub fn rows(spaces: &[String], sidebar: Rect) -> Vec<Row> {
-    spaces.iter().enumerate().map(|(i, id)| {
-        let rect = Rect { x: sidebar.x + PAD, y: sidebar.y + PAD + i as f32 * (ROW_H + ROW_GAP), w: sidebar.w - 2.0 * PAD, h: ROW_H };
-        let close = Rect { x: rect.x + rect.w - CLOSE_W - 4.0, y: rect.y + (ROW_H - CLOSE_W) / 2.0, w: CLOSE_W, h: CLOSE_W };
-        Row { id: id.clone(), rect, close }
-    }).collect()
+/// What one host holds: the spaces of the session shown (this window's host) with their panes,
+/// or, for another connected host, its sessions.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Section {
+    pub host: String,
+    pub spaces: Vec<(String, Vec<String>)>,
+    pub sessions: Vec<String>,
+}
+
+/// The sidebar as placed: a heading per host, a label and pane rows per space, a row per session
+/// of another host.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layout {
+    pub hosts: Vec<(String, Rect)>,
+    pub rows: Vec<Row>,
+    /// (host, session, row)
+    pub sessions: Vec<(String, String, Rect)>,
+    /// The height of everything listed, from the top of the list to the bottom of its last row.
+    pub content: f32,
+}
+
+/// The height of the list's window: between the top row and the bottom row.
+pub fn list_height(sidebar: Rect) -> f32 {
+    (sidebar.h - TOP_H - FOOTER_H).max(0.0)
+}
+
+/// How far the list can scroll.
+pub fn max_scroll(content: f32, sidebar: Rect) -> f32 {
+    (content - list_height(sidebar)).max(0.0)
+}
+
+/// Whether `r` shows in the list's window of a sidebar at `sidebar`.
+pub fn in_list(r: Rect, sidebar: Rect) -> bool {
+    r.y + r.h > sidebar.y + TOP_H && r.y < sidebar.y + TOP_H + list_height(sidebar)
+}
+
+/// The top row's controls in a sidebar at `sidebar`: the toggle after the traffic lights, then
+/// the eye, ⌘ and + at the right edge.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Top {
+    pub toggle: Rect,
+    pub eye: Rect,
+    pub palette: Rect,
+    pub new: Rect,
+}
+
+pub fn top(sidebar: Rect) -> Top {
+    let y = sidebar.y + (TOP_H - BUTTON) / 2.0;
+    let at = |x: f32| Rect { x, y, w: BUTTON, h: BUTTON };
+    let right = sidebar.x + sidebar.w - PAD;
+    Top {
+        toggle: at(sidebar.x + crate::header::LIGHTS_W + 8.0),
+        new: at(right - BUTTON),
+        palette: at(right - 2.0 * BUTTON - 4.0),
+        eye: at(right - 3.0 * BUTTON - 8.0),
+    }
+}
+
+/// The bottom row's buttons: settings at the left, the orchestrator and add host at the right.
+pub fn footer(sidebar: Rect) -> [Rect; 3] {
+    let y = sidebar.y + sidebar.h - FOOTER_H + (FOOTER_H - BUTTON) / 2.0;
+    let at = |x: f32| Rect { x, y, w: BUTTON, h: BUTTON };
+    let right = sidebar.x + sidebar.w - PAD;
+    [at(sidebar.x + PAD), at(right - 2.0 * BUTTON - 4.0), at(right - BUTTON)]
+}
+
+/// Place `sections` in a sidebar at `sidebar`, top to bottom under the top row, the list scrolled up by `scroll`.
+pub fn layout(sections: &[Section], sidebar: Rect, scroll: f32) -> Layout {
+    let (x, w) = (sidebar.x + PAD, sidebar.w - 2.0 * PAD);
+    let top = sidebar.y + TOP_H;
+    let mut y = top - scroll;
+    let mut out = Layout { hosts: vec![], rows: vec![], sessions: vec![], content: 0.0 };
+    for (i, section) in sections.iter().enumerate() {
+        if i > 0 {
+            y += GROUP_GAP;
+        }
+        out.hosts.push((section.host.clone(), Rect { x, y, w, h: HOST_H }));
+        y += HOST_H;
+        for (id, panes) in &section.spaces {
+            let rect = Rect { x, y, w, h: SPACE_H };
+            let close = Rect { x: rect.x + rect.w - CLOSE_W - 4.0, y: rect.y + (SPACE_H - CLOSE_W) / 2.0, w: CLOSE_W, h: CLOSE_W };
+            y += SPACE_H;
+            let panes = panes.iter().map(|pane| {
+                let row = Rect { x, y, w, h: ROW_H };
+                y += ROW_H + ROW_GAP;
+                (pane.clone(), row)
+            }).collect();
+            y += SPACE_GAP;
+            out.rows.push(Row { id: id.clone(), rect, close, panes });
+        }
+        for session in &section.sessions {
+            out.sessions.push((section.host.clone(), session.clone(), Rect { x, y, w, h: ROW_H }));
+            y += ROW_H + ROW_GAP;
+        }
+    }
+    out.content = y + scroll - top;
+    out
 }
 
 pub fn contains(r: Rect, x: f32, y: f32) -> bool {
     x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
 }
 
-/// The row under a point, if any.
-pub fn row_at(rows: &[Row], x: f32, y: f32) -> Option<&Row> {
-    rows.iter().find(|r| contains(r.rect, x, y))
+impl Row {
+    /// Everything the space draws: its label and all its session rows. A press, a hover or a
+    /// drop anywhere in it is on the space.
+    pub fn block(&self) -> Rect {
+        let end = self.panes.last().map_or(self.rect, |(_, r)| *r);
+        Rect { x: self.rect.x, y: self.rect.y, w: self.rect.w, h: end.y + end.h - self.rect.y }
+    }
+}
+
+/// The list's window in a sidebar at `sidebar`: between the top row and the bottom row.
+pub fn list_rect(sidebar: Rect) -> Rect {
+    Rect { x: sidebar.x, y: sidebar.y + TOP_H, w: sidebar.w, h: list_height(sidebar) }
+}
+
+/// The space under a point: the point is in the list's window (never over the top row or the
+/// bottom row) and in the space's block.
+pub fn space_at(rows: &[Row], sidebar: Rect, x: f32, y: f32) -> Option<&Row> {
+    contains(list_rect(sidebar), x, y).then(|| rows.iter().find(|r| contains(r.block(), x, y))).flatten()
 }
 
 /// Where a space released at `y` goes: above the first row whose middle is below the pointer,
@@ -74,7 +196,7 @@ pub fn move_index(index: usize, held: &[String], dragged: &str) -> usize {
 /// Where the bar is drawn for a drop at `bar` among `rows`: over the top edge of that row, or
 /// under the last row's bottom edge.
 pub fn bar_rect(rows: &[Row], bar: usize) -> Option<Rect> {
-    let y = if bar < rows.len() { rows[bar].rect.y - 2.0 } else { rows.last()?.rect.y + rows.last()?.rect.h };
+    let y = if bar < rows.len() { rows[bar].rect.y - 2.0 } else { { let r = rows.last()?.panes.last().map_or(rows.last()?.rect, |(_, r)| *r); r.y + r.h } };
     let first = rows.first()?;
     Some(Rect { x: first.rect.x, y: y - 1.0, w: first.rect.w, h: 3.0 })
 }
@@ -116,8 +238,12 @@ pub struct DropWindow {
     pub frame: Rect,
     /// The sidebar's rectangle while the window shows it.
     pub sidebar: Option<Rect>,
-    /// The sidebar's rows, top to bottom.
+    /// The sidebar's space labels, top to bottom: where a dragged space lands between them.
     pub rows: Vec<Rect>,
+    /// Each space's block (label and session rows), as `rows`: what a dragged pane lands on.
+    pub blocks: Vec<Rect>,
+    /// The part of the sidebar the list shows; a point over the top row or the bottom row is on no space.
+    pub list: Rect,
     /// A little window: under the pointer it takes nothing, and a space drag passes through it.
     pub little: bool,
     /// The session's spaces in order, one per row or tab.
@@ -171,7 +297,7 @@ pub fn space_target(x: f32, y: f32, windows: &[DropWindow], popover: Option<&Dro
     }
     let Some(window) = windows.iter().find(|w| !w.little && contains(w.frame, x, y)) else { return SpaceDropTarget::Desktop };
     match window.sidebar {
-        Some(bar) if contains(bar, x, y) => SpaceDropTarget::Sidebar { window: window.id.clone(), index: index_above(&window.rows, y) },
+        Some(bar) if contains(bar, x, y) && contains(window.list, x, y) => SpaceDropTarget::Sidebar { window: window.id.clone(), index: index_above(&window.rows, y) },
         _ => SpaceDropTarget::Window(window.id.clone()),
     }
 }
@@ -282,9 +408,12 @@ pub fn pane_target(x: f32, y: f32, windows: &[DropWindow], popover: Option<&Drop
     if window.little {
         return if window.shown.is_some() && window.shown.as_deref() == home { PaneTarget::Home(window.id.clone()) } else { PaneTarget::Nothing };
     }
-    let (strip, slots) = (window.sidebar, &window.rows);
-    if strip.is_some_and(|r| contains(r, x, y)) {
-        for (space, slot) in window.spaces.iter().zip(slots) {
+    if window.sidebar.is_some_and(|r| contains(r, x, y)) {
+        // The top row and the bottom row are on no space.
+        if !contains(window.list, x, y) {
+            return PaneTarget::Nothing;
+        }
+        for (space, slot) in window.spaces.iter().zip(&window.blocks) {
             if contains(*slot, x, y) {
                 return if Some(space.as_str()) == home { PaneTarget::Nothing } else { PaneTarget::Away(PaneAway::End(space.clone()), Some((window.id.clone(), space.clone()))) };
             }
@@ -384,12 +513,6 @@ pub fn rename_check(text: &str, connected: bool, pane: bool) -> Result<String, S
     Ok(name.to_owned())
 }
 
-/// Which rows of a pane stack a space draws: one per pane up to four (PaneStack.swift).
-pub const STACK_LIMIT: usize = 4;
-pub fn stack_layers(panes: usize) -> usize {
-    panes.clamp(1, STACK_LIMIT)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -398,18 +521,65 @@ mod tests {
         (1..=n).map(|i| format!("s{i}")).collect()
     }
     fn bar() -> Rect {
-        Rect { x: 10., y: 32., w: WIDTH, h: 600. }
+        Rect { x: 0., y: 0., w: WIDTH, h: 600. }
+    }
+    fn one_host(spaces: &[String]) -> Vec<Section> {
+        vec![Section { host: "local".into(), spaces: spaces.iter().map(|id| (id.clone(), vec![format!("{id}-a"), format!("{id}-b")])).collect(), sessions: vec![] }]
+    }
+    fn rows(spaces: &[String], sidebar: Rect) -> Vec<Row> {
+        layout(&one_host(spaces), sidebar, 0.).rows
     }
 
     #[test]
-    fn rows_stack_under_each_other_inside_the_sidebar() {
-        let rows = rows(&ids(5), bar());
-        assert_eq!(rows.len(), 5);
-        assert_eq!(rows[0].rect, Rect { x: 16., y: 38., w: WIDTH - 12., h: ROW_H });
-        assert_eq!(rows[1].rect.y, 38. + ROW_H + ROW_GAP);
-        assert!(rows[4].close.x + rows[4].close.w <= rows[4].rect.x + rows[4].rect.w);
-        assert_eq!(row_at(&rows, 20., 40.).map(|r| r.id.as_str()), Some("s1"));
-        assert_eq!(row_at(&rows, 20., 500.), None);
+    fn a_host_holds_space_labels_and_34pt_session_rows_under_the_top_row() {
+        let placed = layout(&one_host(&ids(2)), bar(), 0.);
+        assert_eq!(placed.hosts[0].1, Rect { x: PAD, y: TOP_H, w: WIDTH - 2. * PAD, h: HOST_H });
+        let rows = &placed.rows;
+        assert_eq!(rows[0].rect.y, TOP_H + HOST_H);
+        assert_eq!(rows[0].panes.len(), 2);
+        assert_eq!(rows[0].panes[0].1.h, 34.);
+        assert_eq!(rows[0].panes[0].1.y, rows[0].rect.y + SPACE_H);
+        assert!(rows[1].rect.y > rows[0].panes[1].1.y + ROW_H);
+        assert!(rows[1].close.x + rows[1].close.w <= rows[1].rect.x + rows[1].rect.w);
+        assert_eq!(space_at(rows, bar(), 20., rows[0].rect.y + 2.).map(|r| r.id.as_str()), Some("s1"));
+        assert_eq!(space_at(rows, bar(), 20., rows[0].panes[1].1.y + 5.).map(|r| r.id.as_str()), Some("s1"));
+        assert_eq!(space_at(rows, bar(), 20., 590.), None);
+    }
+
+    #[test]
+    fn scrolling_moves_the_list_and_the_scroll_range_is_the_overflow() {
+        let sections = one_host(&ids(12));
+        let still = layout(&sections, bar(), 0.);
+        let moved = layout(&sections, bar(), 100.);
+        assert_eq!(moved.rows[0].rect.y, still.rows[0].rect.y - 100.);
+        assert_eq!(moved.content, still.content);
+        assert_eq!(max_scroll(still.content, bar()), still.content - list_height(bar()));
+        assert_eq!(max_scroll(10., bar()), 0.);
+        let end = layout(&sections, bar(), max_scroll(still.content, bar()));
+        let last = end.rows.last().unwrap().panes.last().unwrap().1;
+        assert_eq!(last.y + last.h + ROW_GAP + SPACE_GAP, TOP_H + list_height(bar()));
+        assert!(in_list(last, bar()) && !in_list(still.rows.last().unwrap().rect, bar()));
+    }
+
+    #[test]
+    fn a_second_host_gets_its_own_group_with_a_row_per_session() {
+        let mut sections = one_host(&ids(1));
+        sections.push(Section { host: "mac2".into(), spaces: vec![], sessions: vec!["a".into(), "b".into()] });
+        let placed = layout(&sections, bar(), 0.);
+        assert_eq!(placed.hosts.len(), 2);
+        assert!(placed.hosts[1].1.y > placed.rows[0].panes[1].1.y);
+        assert_eq!(placed.sessions.len(), 2);
+        assert_eq!(placed.sessions[1].2.y, placed.sessions[0].2.y + ROW_H + ROW_GAP);
+    }
+
+    #[test]
+    fn the_top_row_holds_the_toggle_and_three_buttons_inside_48pt_and_the_footer_three() {
+        let t = top(bar());
+        assert!(t.toggle.x >= crate::header::LIGHTS_W && t.toggle.x + t.toggle.w < t.eye.x);
+        assert!(t.eye.x + t.eye.w < t.palette.x && t.palette.x + t.palette.w < t.new.x && t.new.x + t.new.w <= WIDTH);
+        assert!(t.new.y + t.new.h <= TOP_H);
+        let f = footer(bar());
+        assert!(f[0].x < f[1].x && f[1].x < f[2].x && f[2].y + f[2].h <= 600.);
     }
 
     #[test]
@@ -422,8 +592,9 @@ mod tests {
 
     fn window(id: &str, x: f32, sidebar: bool) -> DropWindow {
         let frame = Rect { x, y: 0., w: 1200., h: 720. };
-        let bar = Rect { x: x + 10., y: 32., w: WIDTH, h: 600. };
-        DropWindow { id: id.into(), frame, sidebar: sidebar.then_some(bar), rows: rows(&ids(3), bar).into_iter().map(|r| r.rect).collect(), little: false, spaces: ids(3), shown: Some("s1".into()), layers: vec![] }
+        let bar = Rect { x, y: 0., w: WIDTH, h: 600. };
+        let placed = rows(&ids(3), bar);
+        DropWindow { id: id.into(), frame, sidebar: sidebar.then_some(bar), rows: placed.iter().map(|r| r.rect).collect(), blocks: placed.iter().map(Row::block).collect(), list: list_rect(bar), little: false, spaces: ids(3), shown: Some("s1".into()), layers: vec![] }
     }
 
     #[test]
@@ -441,7 +612,7 @@ mod tests {
         let (front, back) = (window("w1", 0., true), window("w2", 600., true));
         let both = [front.clone(), back.clone()];
         assert_eq!(space_target(20., 400., &both, None), SpaceDropTarget::Sidebar { window: "w1".into(), index: 3 });
-        assert_eq!(space_target(20., 40., &both, None), SpaceDropTarget::Sidebar { window: "w1".into(), index: 0 });
+        assert_eq!(space_target(20., 60., &both, None), SpaceDropTarget::Sidebar { window: "w1".into(), index: 0 });
         assert_eq!(space_target(900., 400., &both, None), SpaceDropTarget::Window("w1".into()));
         // Past the front window's right edge the window behind it is under the pointer.
         assert_eq!(space_target(1500., 400., &both, None), SpaceDropTarget::Window("w2".into()));
@@ -449,6 +620,48 @@ mod tests {
         assert_eq!(space_target(1900., 400., &both, None), SpaceDropTarget::Desktop);
         assert_eq!(space_target(20., 400., &[window("w3", 0., false)], None), SpaceDropTarget::Window("w3".into()));
         assert_eq!(space_target(20., 400., &[], None), SpaceDropTarget::Desktop);
+    }
+
+    fn scrolled_window(spaces: usize, scroll: f32) -> (DropWindow, Layout) {
+        let placed = layout(&one_host(&ids(spaces)), bar(), scroll);
+        let w = DropWindow { id: "w1".into(), frame: Rect { x: 0., y: 0., w: 1200., h: 720. }, sidebar: Some(bar()), rows: placed.rows.iter().map(|r| r.rect).collect(), blocks: placed.rows.iter().map(Row::block).collect(),
+            list: list_rect(bar()), little: false, spaces: ids(spaces), shown: Some("s9".into()), layers: vec![] };
+        (w, placed)
+    }
+
+    #[test]
+    fn a_pane_released_over_a_spaces_session_rows_lands_in_that_space() {
+        let (w, placed) = scrolled_window(3, 0.);
+        let label = placed.rows[0].rect;
+        let first = placed.rows[0].panes[0].1;
+        for y in [label.y + 2., label.y + 40., first.y + first.h - 1., placed.rows[0].panes[1].1.y + 5.] {
+            assert_eq!(pane_target(20., y, &[w.clone()], None, "p1", Some("s3")), PaneTarget::Away(PaneAway::End("s1".into()), Some(("w1".into(), "s1".into()))), "y {y}");
+        }
+        // Its own space takes nothing; the empty room under the last block is a new space.
+        assert_eq!(pane_target(20., label.y + 40., &[w.clone()], None, "p1", Some("s1")), PaneTarget::Nothing);
+        assert_eq!(pane_target(20., 500., &[w], None, "p1", Some("s3")), PaneTarget::Away(PaneAway::NewSpace("w1".into()), None));
+    }
+
+    #[test]
+    fn the_top_row_and_the_bottom_row_are_on_no_space() {
+        let (w, placed) = scrolled_window(12, 100.);
+        // Label 0 is scrolled under the top row.
+        assert!(placed.rows[0].rect.y < TOP_H);
+        let top_y = placed.rows[0].rect.y + 2.;
+        let all = [w];
+        for y in [20., top_y.max(1.).min(TOP_H - 1.), 580.] {
+            assert_eq!(pane_target(20., y, &all, None, "p1", Some("s11")), PaneTarget::Nothing, "pane at y {y}");
+            assert!(matches!(space_target(20., y, &all, None), SpaceDropTarget::Window(_)), "space at y {y}");
+        }
+        assert!(space_at(&placed.rows, bar(), 20., 20.).is_none() && space_at(&placed.rows, bar(), 20., 580.).is_none());
+        // In the list a drop counts only the rows above it: the ones scrolled out above all count.
+        let hidden_above = placed.rows.iter().filter(|r| r.rect.y + r.rect.h <= TOP_H).count();
+        assert!(hidden_above > 0);
+        match space_target(20., TOP_H + 1., &all, None) {
+            SpaceDropTarget::Sidebar { index, .. } => assert!(index >= hidden_above && index <= hidden_above + 1, "index {index} with {hidden_above} hidden above"),
+            other => panic!("{other:?}"),
+        }
+        assert!(space_at(&placed.rows, bar(), 20., TOP_H + 1.).is_some());
     }
 
     #[test]
@@ -500,7 +713,7 @@ mod tests {
         assert_eq!(move_index(1, &held, "s4"), 1);
         let rows = rows(&held, bar());
         assert_eq!(bar_rect(&rows, 0).unwrap().y, rows[0].rect.y - 3.);
-        assert_eq!(bar_rect(&rows, 4).unwrap().y, rows[3].rect.y + ROW_H - 1.);
+        assert_eq!(bar_rect(&rows, 4).unwrap().y, rows[3].panes[1].1.y + ROW_H - 1.);
     }
 
     #[test]
@@ -511,15 +724,15 @@ mod tests {
         let mut little = window("l1", 1500., false);
         little.little = true;
         little.frame = Rect { x: 1500., y: 500., w: 200., h: 100. };
-        let row = rows(&ids(3), Rect { x: 1310., y: 32., w: WIDTH, h: 600. });
+        let row = rows(&ids(3), Rect { x: 1300., y: 0., w: WIDTH, h: 600. });
         let (rx, ry) = (row[0].rect.x + 20., row[0].rect.y + 5.);
         let all = [little, w2, window("w1", 0., true)];
         let away = |a: PaneAway, hold: Option<(&str, &str)>| PaneTarget::Away(a, hold.map(|(w, s)| (w.to_owned(), s.to_owned())));
         assert_eq!(pane_target(rx, ry, &all, None, "p1", Some("s3")), away(PaneAway::End("s1".into()), Some(("w2", "s1"))));
         assert_eq!(pane_target(rx, ry, &all, None, "p1", Some("s1")), PaneTarget::Nothing);
-        assert_eq!(pane_target(1320., 600., &all, None, "p1", Some("s3")), away(PaneAway::NewSpace("w2".into()), None));
-        assert_eq!(pane_target(1560., 300., &all, None, "p1", Some("s3")), away(PaneAway::Beside { pane: "q1".into(), dir: wheel_proto::Dir::Left, space: "s2".into() }, None));
-        assert_eq!(pane_target(1560., 300., &all, None, "p1", Some("s2")), PaneTarget::Home("w2".into()));
+        assert_eq!(pane_target(1320., 500., &all, None, "p1", Some("s3")), away(PaneAway::NewSpace("w2".into()), None));
+        assert_eq!(pane_target(1600., 300., &all, None, "p1", Some("s3")), away(PaneAway::Beside { pane: "q1".into(), dir: wheel_proto::Dir::Left, space: "s2".into() }, None));
+        assert_eq!(pane_target(1600., 300., &all, None, "p1", Some("s2")), PaneTarget::Home("w2".into()));
         assert_eq!(pane_target(1600., 550., &all, None, "p1", Some("s3")), PaneTarget::Nothing);
         let mut own = all[0].clone();
         own.shown = Some("s9".into());
@@ -557,12 +770,5 @@ mod tests {
         assert_eq!(rename_check("  wheel ", true, false), Ok("wheel".into()));
         // An empty pane name clears it.
         assert_eq!(rename_check("  ", true, true), Ok(String::new()));
-    }
-
-    #[test]
-    fn a_stack_draws_one_layer_per_pane_up_to_four() {
-        assert_eq!(stack_layers(0), 1);
-        assert_eq!(stack_layers(3), 3);
-        assert_eq!(stack_layers(9), 4);
     }
 }

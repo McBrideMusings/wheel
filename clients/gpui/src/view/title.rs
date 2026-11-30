@@ -157,7 +157,7 @@ impl Client {
         let host = crate::directory::groups().into_iter().find(|g| g.key == self.server()).map_or_else(|| self.server().to_owned(), |g| g.name);
         let pane = self.focus.current.as_deref().and_then(|id| self.leaf(id)).map(|leaf| (header::tile_mark(&leaf.kind, leaf.harness.as_deref()).to_owned(), self.pane_label(&leaf)));
         let needs_you = self.session_spaces().iter().flat_map(|s| s.shown()).any(|l| matches!(l.status, Some(PaneStatus::NeedsYou { .. })));
-        header::row(self.viewport.0, &header::Shown { space: name, host, pane, agents_mode: self.mode == "agents", agents_offered: self.mode_offered("agents"), needs_you })
+        header::row(self.viewport.0, &header::Shown { space: name, host, pane, agents_mode: self.mode == "agents", agents_offered: self.mode_offered("agents"), needs_you, sidebar: self.sidebar_shown() })
     }
     /// The row's chips: every button, tab and the title, with the rectangle a check presses.
     pub fn header_chips(&self) -> Vec<header::Chip> {
@@ -448,6 +448,7 @@ impl Client {
 
     /// The row: its pills and buttons, or the Orchestrator row's buttons and title.
     pub(super) fn title_element(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        self.warm_sidebar_symbols();
         let row = self.title_row();
         let (w, _) = self.viewport;
         let mut bar = div().absolute().left_0().top_0().w(px(w)).h(px(header::HEIGHT)).bg(rgb(racks::WINDOW_BG));

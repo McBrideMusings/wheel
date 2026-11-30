@@ -195,6 +195,8 @@ pub struct Shown {
     /// stays in its place disabled.
     pub agents_offered: bool,
     pub needs_you: bool,
+    /// The sidebar shows: the pills start right of it, and the eye, ⌘ and + are in the sidebar's top row.
+    pub sidebar: bool,
 }
 
 fn chip(hit: Hit, rect: Rect, label: &str, icon: &str) -> Chip {
@@ -221,7 +223,7 @@ fn plugin(info: &TitleButtonInfo, x: f32) -> Chip {
 
 /// The Spaces and Agents row for a window `width` points wide.
 pub fn row(width: f32, shown: &Shown) -> Row {
-    let host_x = LIGHTS_W + PILL_GAP;
+    let host_x = if shown.sidebar { crate::racks::desktop::SIDEBAR_WIDTH + PILL_GAP } else { LIGHTS_W + PILL_GAP };
     let mut host = chip(Hit::Host, Rect { x: host_x, y: PILL_Y, w: HOST_W, h: PILL_H }, &shown.space, "globe");
     host.detail = shown.host.clone();
     let pill = Rect { x: host_x + HOST_W + PILL_GAP, y: PILL_Y, w: SESSION_PILL_W, h: PILL_H };
@@ -237,7 +239,7 @@ pub fn row(width: f32, shown: &Shown) -> Row {
     eye.enabled = shown.agents_offered || shown.agents_mode;
     let palette = chip(Hit::Palette, round(1.), "Command palette", "command");
     let new = chip(Hit::NewSpace, round(0.), "New space", "plus");
-    Row { chips: vec![host, session, actions, eye, palette, new] }
+    Row { chips: if shown.sidebar { vec![host, session, actions] } else { vec![host, session, actions, eye, palette, new] } }
 }
 
 /// The Orchestrator row for a window `width` points wide. `plugins` are the space's merged
@@ -344,7 +346,7 @@ mod tests {
         row.chips.iter().map(|c| frame_id(&c.hit).unwrap_or_else(|| "title".into())).collect()
     }
     fn shown(pane: Option<(&str, &str)>, agents_mode: bool, needs_you: bool) -> Shown {
-        Shown { space: "wheel".into(), host: "Studio".into(), pane: pane.map(|(m, n)| (m.into(), n.into())), agents_mode, agents_offered: true, needs_you }
+        Shown { space: "wheel".into(), host: "Studio".into(), pane: pane.map(|(m, n)| (m.into(), n.into())), agents_mode, agents_offered: true, needs_you, sidebar: false }
     }
 
     #[test]
@@ -429,5 +431,13 @@ mod tests {
         assert_eq!(tile_mark("terminal", Some("codex")), "CX");
         assert_eq!(tile_mark("agent", Some("pi")), "π");
         assert_eq!(tile_mark("terminal", None), ">_");
+    }
+
+    #[test]
+    fn with_the_sidebar_the_eye_palette_and_new_leave_the_row_and_the_pills_start_right_of_it() {
+        let row = row(1200., &Shown { sidebar: true, ..shown(Some(("CC", "Tighten")), false, false) });
+        assert!(row.chips.iter().all(|c| !matches!(c.hit, Hit::Eye | Hit::Palette | Hit::NewSpace)));
+        let host = row.chips.iter().find(|c| c.hit == Hit::Host).unwrap();
+        assert!(host.rect.x > crate::racks::desktop::SIDEBAR_WIDTH);
     }
 }

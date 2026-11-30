@@ -483,6 +483,43 @@ impl Client {
                 }
                 None
             }
+            // Scroll the sidebar's list to `y` points (clamped to its range; `y=end` for the bottom).
+            "/sidebar/scroll" => {
+                if !self.sidebar_shown() {
+                    return refuse(MISSING, "the sidebar is not showing");
+                }
+                let to = match q("y").as_deref() {
+                    Some("end") => f32::MAX / 4.,
+                    Some(y) => match y.parse::<f32>() { Ok(y) => y, Err(_) => return refuse(BAD, "y is a number or end") },
+                    None => return refuse(BAD, "y= is required"),
+                };
+                self.scroll_sidebar(to - self.sidebar_scroll);
+                None
+            }
+            // A press on one of the sidebar's own controls: `id` is toggle, eye, palette, new, settings,
+            // orchestrator or add-host; `pane=` presses that pane's session row instead.
+            "/sidebarpress" => {
+                if !self.sidebar_shown() {
+                    return refuse(MISSING, "the sidebar is not showing");
+                }
+                if let Some(pane) = q("pane") {
+                    let Some(space) = self.spaces.iter().find(|s| s.shown().any(|l| l.id == pane)).map(|s| s.id.clone()) else { return refuse(MISSING, "no such pane") };
+                    self.select_space(&space);
+                    self.focus_pane(&pane);
+                } else {
+                    match q("id").as_deref() {
+                        Some("toggle") => self.press_title(&header::Hit::Sidebar),
+                        Some("eye") => self.press_title(&header::Hit::Eye),
+                        Some("palette") => self.press_title(&header::Hit::Palette),
+                        Some("new") => self.press_title(&header::Hit::NewSpace),
+                        Some("settings") => self.press_title(&header::Hit::Settings),
+                        Some("orchestrator") => self.set_mode("orchestrator"),
+                        Some("add-host") => self.begin_add_server(),
+                        _ => return refuse(BAD, "id is toggle, eye, palette, new, settings, orchestrator or add-host, or pane="),
+                    }
+                }
+                None
+            }
             // What a click on a space's row runs: the space shows.
             "/spacetap" => {
                 let Some(space) = q("space") else { return refuse(BAD, "space= is required") };
@@ -535,7 +572,19 @@ impl Client {
                             return refuse("409 Conflict", "no pane drag in progress");
                         }
                         let target = q("target").unwrap_or_default();
-                        if let Some(rest) = target.strip_prefix("pane:") {
+                        if let Some(point) = target.strip_prefix("at:") {
+                            // The pointer at (x,y) in this window: the target the sidebar's slots and the grid's zones give it.
+                            let Some((x, y)) = point.split_once(',').and_then(|(x, y)| Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?))) else { return refuse(BAD, "target is at:<x>,<y>") };
+                            let drag = self.pane_drag.as_ref().map(|d| d.pane.clone()).unwrap_or_default();
+                            let home = self.space_holding(&drag).map(|s| s.id.clone());
+                            let away = match crate::sidebar::pane_target(x, y, &[self.drop_window((0., 0.))], None, &drag, home.as_deref()) {
+                                crate::sidebar::PaneTarget::Away(away, _) => Some(away),
+                                _ => None,
+                            };
+                            self.hover_grid_drop(None);
+                            self.name_pane_away(away);
+                            self.arm_pane_hold(cx);
+                        } else if let Some(rest) = target.strip_prefix("pane:") {
                             let Some((pane, zone)) = rest.rsplit_once(':').and_then(|(p, z)| crate::grid_drop::Zone::parse(z).map(|z| (p.to_owned(), z))) else {
                                 return refuse(BAD, "target is pane:<id>:<center|left|right|up|down>");
                             };
@@ -941,9 +990,7 @@ impl Client {
             "spaces": self.spaces.iter().map(|s| json!({"id": s.id, "name": s.name, "cwd": s.cwd, "status": s.status, "panes": leaves_of(&s.root).iter().map(|l| l.id.clone()).collect::<Vec<_>>(),
                 "popped": s.popped.iter().flat_map(leaves_of).map(|l| l.id.clone()).collect::<Vec<_>>(), "backgrounded": s.backgrounded.iter().flat_map(leaves_of).map(|l| l.id.clone()).collect::<Vec<_>>(),
                 // The ranks of the agent marks its tab draws, the tray's and popped panes' among them.
-                "marks": status::agent_statuses(s, &self.status_dots, status::AGENT_DOT_LIMIT).0.iter().map(wheel_gpui_core::status::rank).collect::<Vec<_>>(),
-                // The squares the space's tab and sidebar row draw for its grid's panes.
-                "stack": {"layers": crate::sidebar::stack_layers(leaves_of(&s.root).len())}})).collect::<Vec<_>>(),
+                "marks": status::agent_statuses(s, &self.status_dots, status::AGENT_DOT_LIMIT).0.iter().map(wheel_gpui_core::status::rank).collect::<Vec<_>>()})).collect::<Vec<_>>(),
             "conversations": self.conversations_json(),
             "grid_drop_highlight": self.grid_drop_highlight().map(|h| json!([h.x, h.y, h.w, h.h])),
             "focus_key": self.focus.current,

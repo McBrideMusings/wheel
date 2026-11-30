@@ -136,24 +136,72 @@ pub struct DragWorld {
 
 /// The insertion bar's colour, in the sidebar and among the tabs.
 const ACCENT: u32 = crate::racks::ACCENT;
-const ROW_BG_ACTIVE: u32 = crate::racks::SELECT_NAVY;
 const CARD_BG: u32 = crate::racks::SURFACE_SHEET;
 const CARD_BORDER: u32 = crate::racks::LINE_HAIRLINE;
 const DIM: u32 = crate::racks::TEXT_SECONDARY;
 const RED: u32 = crate::racks::STOPPED;
 
 impl Client {
-    /// The sidebar's rectangle: under the title row, down the left edge, over the bottom row.
+    /// The sidebar's rectangle: the window's left edge, from the top over the title row's height down to the bottom row.
     pub fn sidebar_rect(&self) -> Rect {
-        Rect { x: header::MARGIN, y: HEADER, w: sidebar::WIDTH, h: (self.viewport.1 - HEADER - BOTTOM).max(0.) }
+        Rect { x: 0., y: 0., w: sidebar::WIDTH, h: (self.viewport.1 - BOTTOM).max(0.) }
     }
-    /// The rows of the session shown, as drawn.
+    /// What the sidebar lists: this window's host with the session's spaces and their panes, and
+    /// every other connected host with its sessions, in the order the app knows the hosts.
+    fn sidebar_sections(&self) -> Vec<sidebar::Section> {
+        let here = self.server().to_owned();
+        let mine = sidebar::Section {
+            host: here.clone(),
+            spaces: self.session_spaces().iter().map(|s| (s.id.clone(), s.shown().map(|l| l.id.clone()).collect())).collect(),
+            sessions: vec![],
+        };
+        let groups = crate::directory::groups();
+        if !groups.iter().any(|g| g.key == here) {
+            return std::iter::once(mine).chain(groups.iter().map(|g| sidebar::Section { host: g.key.clone(), spaces: vec![], sessions: g.sessions.iter().map(|(id, _)| id.clone()).collect() })).collect();
+        }
+        let mut mine = Some(mine);
+        groups.iter().map(|g| if g.key == here { mine.take().unwrap_or_else(|| unreachable!("one group per host")) } else {
+            sidebar::Section { host: g.key.clone(), spaces: vec![], sessions: g.sessions.iter().map(|(id, _)| id.clone()).collect() }
+        }).collect()
+    }
+    fn sidebar_layout(&self) -> sidebar::Layout {
+        let sections = self.sidebar_sections();
+        let r = self.sidebar_rect();
+        let content = sidebar::layout(&sections, r, 0.).content;
+        sidebar::layout(&sections, r, self.sidebar_scroll.clamp(0., sidebar::max_scroll(content, r)))
+    }
+    /// Draw the sidebar's symbols into the cache once, with the window's first frame: AppKit draws
+    /// each the first time it is asked for, which cost the frame that first showed the sidebar 50 ms.
+    pub(super) fn warm_sidebar_symbols(&mut self) {
+        if self.sidebar_warm {
+            return;
+        }
+        self.sidebar_warm = true;
+        let orchestrator = header::MODES.iter().find(|m| m.0 == "orchestrator").map_or("square.grid.2x2", |m| m.2);
+        for (name, size, colour) in [("sidebar.left", 14., crate::racks::TEXT_SECONDARY), ("desktopcomputer", 14., crate::racks::TEXT_SECONDARY), ("desktopcomputer", 14., crate::racks::TEXT_TERTIARY),
+            ("server.rack", 14., crate::racks::TEXT_SECONDARY), ("server.rack", 14., crate::racks::TEXT_TERTIARY), ("rectangle.stack", 11., crate::racks::TEXT_SECONDARY),
+            ("gearshape", 14., crate::racks::TEXT_SECONDARY), (orchestrator, 14., crate::racks::TEXT_SECONDARY), ("globe", 14., crate::racks::TEXT_SECONDARY),
+            ("eye", 13., crate::racks::TEXT_TERTIARY)] {
+            drop(self.symbol(name, size, colour));
+        }
+    }
+    /// Scroll the sidebar's list by `dy` points (positive moves the list up), kept inside its range.
+    pub fn scroll_sidebar(&mut self, dy: f32) {
+        let r = self.sidebar_rect();
+        let content = sidebar::layout(&self.sidebar_sections(), r, 0.).content;
+        self.sidebar_scroll = (self.sidebar_scroll + dy).clamp(0., sidebar::max_scroll(content, r));
+    }
+    /// The space rows of the session shown, as drawn.
     pub fn sidebar_rows(&self) -> Vec<Row> {
-        sidebar::rows(&self.session_ids(), self.sidebar_rect())
+        self.sidebar_layout().rows
     }
     /// Where a space's row or chip is, for a check that presses it.
     pub fn space_hit_rect(&self, space: &str) -> Option<Rect> {
         self.sidebar_shown().then(|| self.sidebar_rows().into_iter().find(|r| r.id == space).map(|r| r.rect)).flatten()
+    }
+    /// Whether some agent pane of the session needs the person: the eye's orange dot.
+    fn any_needs_you(&self) -> bool {
+        self.session_spaces().iter().flat_map(|s| s.shown()).any(|l| matches!(l.status, Some(PaneStatus::NeedsYou { .. })))
     }
     /// The area the grid is placed in: right of the sidebar while it is open.
     pub fn grid_area(&self) -> Rect {
@@ -162,7 +210,7 @@ impl Client {
         }
         // The panes sit a pane gap in from the window's edges (D-Main).
         let inset = crate::racks::desktop::PANE_GAP;
-        let left = if self.sidebar_shown() { header::MARGIN + sidebar::WIDTH + sidebar::GAP } else { inset };
+        let left = if self.sidebar_shown() { sidebar::WIDTH + sidebar::GAP } else { inset };
         Rect { x: left, y: HEADER, w: (self.viewport.0 - left - inset).max(0.), h: (self.viewport.1 - HEADER - BOTTOM).max(0.) }
     }
     /// Whether the sidebar draws: the person's choice, except in Orchestrator mode, which has one agent and no spaces to list.
@@ -242,7 +290,7 @@ impl Client {
             self.move_pane_drag(x, y);
         }
         let over = if self.sidebar_shown() && self.space_drag.is_none() && self.pane_drag.is_none() && self.space_menu.is_none() && self.rename.is_none() {
-            sidebar::row_at(&self.sidebar_rows(), x, y).map(|r| r.id.clone())
+            sidebar::space_at(&self.sidebar_rows(), self.sidebar_rect(), x, y).map(|r| r.id.clone())
         } else {
             None
         };
@@ -315,10 +363,10 @@ impl Client {
     /// This window as a drop meets it, its content's top left at `origin` on screen: its sidebar
     /// and rows while it shows them, else its tab strip and every tab, and its grid's panes
     /// (DropWindow). A little window is a frame only.
-    fn drop_window(&self, origin: (f32, f32)) -> DropWindow {
+    pub(super) fn drop_window(&self, origin: (f32, f32)) -> DropWindow {
         let at = |r: Rect| Rect { x: r.x + origin.0, y: r.y + origin.1, w: r.w, h: r.h };
         if self.is_little() {
-            return DropWindow { id: self.window_id.clone(), frame: Rect { x: origin.0, y: origin.1, w: f32::MAX, h: f32::MAX }, sidebar: None, rows: vec![], little: true, spaces: vec![], shown: self.space_id.clone(), layers: vec![] };
+            return DropWindow { id: self.window_id.clone(), frame: Rect { x: origin.0, y: origin.1, w: f32::MAX, h: f32::MAX }, sidebar: None, rows: vec![], blocks: vec![], list: Rect { x: 0., y: 0., w: 0., h: 0. }, little: true, spaces: vec![], shown: self.space_id.clone(), layers: vec![] };
         }
         let layers = self.layers().into_iter().map(|l| DropLayer { card: l.card.map(|c| at(c.frame)), panes: l.leaves.iter().map(|p| (p.leaf.id.clone(), at(p.rect))).collect() }).collect();
         DropWindow {
@@ -330,6 +378,8 @@ impl Client {
             frame: Rect { x: origin.0, y: origin.1, w: f32::MAX, h: f32::MAX },
             sidebar: self.sidebar_shown().then(|| at(self.sidebar_rect())),
             rows: if self.sidebar_shown() { self.sidebar_rows().into_iter().map(|r| at(r.rect)).collect() } else { vec![] },
+            blocks: if self.sidebar_shown() { self.sidebar_rows().iter().map(|r| at(r.block())).collect() } else { vec![] },
+            list: at(sidebar::list_rect(self.sidebar_rect())),
         }
     }
     pub fn move_space_drag(&mut self, x: f32, y: f32) {
@@ -1163,7 +1213,7 @@ impl Client {
         let lines = procs.clamp(1, 4) + usize::from(procs > 4);
         let h = 28. + sidebar::PREVIEW_GRID_H + 20. + lines as f32 * 18. + 30.;
         let y = row.rect.y.min(self.viewport.1 - BOTTOM - h).max(HEADER);
-        Some(Rect { x: header::MARGIN + sidebar::WIDTH + sidebar::GAP, y, w: sidebar::PREVIEW_W, h })
+        Some(Rect { x: sidebar::WIDTH + sidebar::GAP, y, w: sidebar::PREVIEW_W, h })
     }
     /// The last thing a pane shows, as one line (AppModel.lastLine): an agent's last reply, message
     /// or tool call, the last line of a terminal, a browser's address, a web pane's artifact.
@@ -1230,16 +1280,27 @@ impl Client {
         use serde_json::json;
         let rows: Vec<_> = self.sidebar_rows().into_iter().map(|r| {
             let space = self.spaces.iter().find(|s| s.id == r.id);
-            let (marks, more) = space.map(|s| status::agent_statuses(s, &self.status_dots, status::AGENT_DOT_LIMIT)).unwrap_or_default();
             json!({"id": r.id, "name": space.map(|s| s.name.clone()), "active": self.space_id.as_deref() == Some(r.id.as_str()),
                 "frame": [r.rect.x, r.rect.y, r.rect.w, r.rect.h], "close": [r.close.x, r.close.y, r.close.w, r.close.h],
-                "dots": marks.iter().map(status::rank).collect::<Vec<_>>(), "more": more,
-                "caption": space.and_then(|s| s.status.as_ref()).filter(|s| self.status_dots.contains(status::rank(s))).and_then(status::caption),
+                "pane_rows": r.panes.iter().map(|(pane, rect)| {
+                    let leaf = self.leaf(pane);
+                    let status = leaf.as_ref().and_then(|l| l.status.as_ref()).filter(|st| self.status_dots.contains(status::rank(st)));
+                    json!({"pane": pane, "frame": [rect.x, rect.y, rect.w, rect.h], "tile": crate::racks::desktop::SIDEBAR_TILE, "label": leaf.as_ref().map(|l| self.pane_label(l)),
+                        "selected": active_pane(self, &r.id, pane), "status": status.map(status::rank), "dot": status.is_some_and(|st| !matches!(st, PaneStatus::Idle))})
+                }).collect::<Vec<_>>(),
                 "panes": space.map(|s| leaves_of(&s.root).len()).unwrap_or(0), "pane_over": self.pane_is_over(&r.id)})
         }).collect();
         let r = self.sidebar_rect();
+        let placed = self.sidebar_layout();
+        let top = sidebar::top(r);
+        let rect = |r: Rect| json!([r.x, r.y, r.w, r.h]);
         json!({
             "open": self.sidebar_open, "shown": self.sidebar_shown(), "frame": [r.x, r.y, r.w, r.h], "rows": rows,
+            "top": {"toggle": rect(top.toggle), "eye": rect(top.eye), "palette": rect(top.palette), "new": rect(top.new)},
+            "footer": sidebar::footer(r).iter().zip(["settings", "orchestrator", "add-host"]).map(|(f, name)| json!({"id": name, "frame": rect(*f)})).collect::<Vec<_>>(),
+            "scroll": self.sidebar_scroll, "content": placed.content, "list": [r.x, sidebar::TOP_H, r.w, sidebar::list_height(r)],
+            "hosts": placed.hosts.iter().map(|(key, f)| json!({"host": key, "frame": rect(*f)})).collect::<Vec<_>>(),
+            "host_sessions": placed.sessions.iter().map(|(host, session, f)| json!({"host": host, "session": session, "frame": rect(*f)})).collect::<Vec<_>>(),
             "drag": self.space_drag.as_ref().map(|d| json!({"space": d.space, "target": d.target.as_ref().map(describe_target), "insertion": self.space_drag_insertion(), "hint": self.space_drag_hint(),
                 "screen": d.screen.map(|(x, y)| [x, y]), "measured": self.space_drag_world.as_ref().map(|w| json!({"origin": [w.origin.0, w.origin.1], "windows": w.windows.iter().filter(|d| !d.little).map(|d| d.id.clone()).collect::<Vec<_>>(), "popover": w.popover.as_ref().map(|p| p.cards.len())}))})),
             // A drag from any window, as this window draws it.
@@ -1259,27 +1320,94 @@ impl Client {
 
     // MARK: Drawing
 
-    /// The sidebar: its rows, the insertion bar of a space drag, the outline of a pane drag.
+    /// The sidebar (D2): the top row, a group per host holding its spaces' labels and session rows,
+    /// the bottom row, the insertion bar of a space drag, the outline of a pane drag.
     pub fn sidebar_element(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        use crate::racks;
         let r = self.sidebar_rect();
-        let rows = self.sidebar_rows();
+        let placed = self.sidebar_layout();
         let insertion = self.space_drag_insertion();
         let dragged = self.space_drag.as_ref().map(|d| d.space.clone());
         let over_new = self.pane_is_over_new_space();
-        let mut bar = div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).rounded_lg().bg(rgb(CARD_BG))
-            .border_2().border_color(rgb(if over_new { ACCENT } else { CARD_BORDER })).overflow_hidden();
-        for row in &rows {
+        let groups = crate::directory::groups();
+        let mut bar = div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).bg(rgb(racks::WINDOW_BG))
+            .border_r_1().border_color(rgb(racks::LINE_SEPARATOR)).overflow_hidden()
+            .when(over_new, |d| d.border_2().border_color(rgb(ACCENT)));
+        // A square control at `rect`, its face centred.
+        let at = |rect: Rect, id: &'static str, tip: &'static str| div().id(id).tooltip(crate::tooltip::tip(tip)).absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h))
+            .flex().items_center().justify_center().rounded(px(rect.w / 2.));
+
+        // The top row: the toggle after the traffic lights, then the eye, ⌘ and + that left the title row.
+        let top = sidebar::top(r);
+        let agents = self.mode == "agents";
+        let eye_offered = self.mode_offered("agents") || agents;
+        let needs_you = self.any_needs_you();
+        bar = bar.child(at(top.toggle, "sidebar-toggle", "Hide the sidebar").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
+            .children(self.symbol("sidebar.left", 14., racks::TEXT_SECONDARY))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.press_title(&header::Hit::Sidebar);
+                cx.notify();
+            })));
+        let mut eye = at(top.eye, "sidebar-eye", if agents { "Back to the spaces" } else { "Agents" }).relative().when(agents, |d| d.bg(rgb(ACCENT)))
+            .children(self.symbol("eye", 13., if eye_offered { racks::TEXT_PRIMARY } else { racks::TEXT_TERTIARY }))
+            .when(needs_you, |d| d.child(div().absolute().top(px(3.)).right(px(3.)).w(px(8.)).h(px(8.)).rounded_full().bg(rgb(racks::NEEDS_YOU))));
+        if eye_offered {
+            eye = eye.cursor_pointer().when(!agents, |d| d.hover(|s| s.bg(rgb(racks::SURFACE_RAISED))))
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.press_title(&header::Hit::Eye);
+                    cx.notify();
+                }));
+        }
+        bar = bar.child(eye);
+        bar = bar.child(at(top.palette, "sidebar-palette", "Command palette").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
+            .child(div().text_size(px(15.)).line_height(px(15.)).text_color(rgb(racks::TEXT_CODE)).child("⌘"))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.press_title(&header::Hit::Palette);
+                cx.notify();
+            })));
+        bar = bar.child(at(top.new, "sidebar-new", "New space").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
+            .children(self.symbol("plus", 13., racks::TEXT_PRIMARY))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.press_title(&header::Hit::NewSpace);
+                cx.notify();
+            })));
+
+        // The list between the top row and the bottom row scrolls; what is outside it is not built.
+        let list_h = sidebar::list_height(r);
+        let mut inner = div().absolute().left_0().top(px(-sidebar::TOP_H)).w(px(r.w)).h(px(r.h));
+        // A host's heading: its machine glyph and name.
+        for (key, rect) in placed.hosts.iter().filter(|(_, rect)| sidebar::in_list(*rect, r)) {
+            let group = groups.iter().find(|g| &g.key == key);
+            let up = group.is_none_or(|g| g.up);
+            let colour = if up { racks::TEXT_PRIMARY } else { racks::TEXT_TERTIARY };
+            let name = group.map_or_else(|| key.clone(), |g| g.name.clone());
+            inner = inner.child(div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).px(px(8.)).flex().items_center().gap(px(8.))
+                .children(self.symbol(group.map_or("desktopcomputer", |g| g.icon()), 14., if up { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY }))
+                .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(rgb(colour)).child(name)));
+        }
+
+        // Each space: a label, then a row per pane.
+        for row in &placed.rows {
+            let label_in = sidebar::in_list(row.rect, r);
             let Some(space) = self.spaces.iter().find(|s| s.id == row.id) else { continue };
+            let panes_in: Vec<&(String, Rect)> = row.panes.iter().filter(|(_, p)| sidebar::in_list(*p, r)).collect();
+            if !label_in && panes_in.is_empty() {
+                continue;
+            }
             let active = self.space_id.as_deref() == Some(row.id.as_str());
             let (id, rr, close) = (row.id.clone(), row.rect, row.close);
             // A space in a little window dims, and its close button is the back icon (BackFromLittleButton).
             let away = self.little_showing(&id).is_some();
             let dimmed = dragged.as_deref() == Some(id.as_str());
-            let caption = space.status.as_ref().filter(|s| self.status_dots.contains(status::rank(s))).and_then(status::caption);
             let renaming = self.rename.as_ref().filter(|rn| rn.space == id && rn.pane.is_none()).cloned();
             let (press_id, menu_id, close_id) = (id.clone(), id.clone(), id.clone());
-            let mut el = div().absolute().left(px(rr.x - r.x)).top(px(rr.y - r.y)).w(px(rr.w)).h(px(rr.h)).px(px(6.)).rounded_md().flex().items_center().gap(px(4.))
-                .bg(rgb(if active { ROW_BG_ACTIVE } else { CARD_BG })).cursor_pointer()
+            let group = gpui::SharedString::from(format!("space-label-{id}"));
+            let mut el = div().group(group.clone()).absolute().left(px(rr.x - r.x)).top(px(rr.y - r.y)).w(px(rr.w)).h(px(rr.h)).px(px(8.)).rounded_md().flex().items_center().gap(px(4.))
+                .cursor_pointer()
                 .when(dimmed, |d| d.opacity(0.4))
                 .when(away && !dimmed, |d| d.opacity(super::little::AWAY_OPACITY))
                 .when(self.pane_is_over(&id), |d| d.border_2().border_color(rgb(ACCENT)))
@@ -1302,24 +1430,20 @@ impl Client {
                     cx.stop_propagation();
                     this.open_space_menu(&menu_id, f32::from(e.position.x), f32::from(e.position.y));
                     cx.notify();
-                }))
-                .child(pane_stack(leaves_of(&space.root).len(), active))
-                .child(div().w(px(12.)).h(px(12.)).flex_none().flex().items_center().children(status::space_dots(space, &self.status_dots)));
+                }));
             match renaming {
                 Some(rn) => {
                     el = el.child(div().flex_1().min_w(px(0.)).flex().flex_col().child(
-                        div().h(px(20.)).px(px(4.)).rounded_sm().bg(rgb(crate::racks::BG_PANE)).border_1().border_color(rgb(ACCENT)).overflow_hidden().whitespace_nowrap().text_xs().flex().items_center()
+                        div().h(px(20.)).px(px(4.)).rounded_sm().bg(rgb(racks::BG_PANE)).border_1().border_color(rgb(ACCENT)).overflow_hidden().whitespace_nowrap().text_xs().flex().items_center()
                             .child(self.field_element(&super::fields::FieldId::SpaceName, &rn.draft))));
                 }
                 None => {
-                    el = el.child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_sm()
-                        .when(active, |d| d.font_weight(FontWeight::SEMIBOLD)).child(space.name.clone()));
-                    if let Some(caption) = caption {
-                        el = el.child(div().text_xs().text_color(rgb(DIM)).whitespace_nowrap().overflow_hidden().max_w(px(100.)).child(caption));
-                    }
+                    el = el.child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(11.5))
+                        .text_color(rgb(if active { racks::TEXT_CODE } else { racks::TEXT_SECONDARY })).child(space.name.clone()));
                 }
             }
-            el = el.child(div().w(px(close.w)).h(px(close.h)).flex_none().rounded_sm().flex().items_center().justify_center().text_xs().text_color(rgb(DIM)).cursor_pointer()
+            el = el.child(div().w(px(close.w)).h(px(close.h)).flex_none().rounded_sm().flex().items_center().justify_center().text_xs().text_color(rgb(racks::TEXT_SECONDARY)).cursor_pointer()
+                .when(!away, |d| d.invisible().group_hover(group.clone(), |s| s.visible()))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     if away {
@@ -1332,15 +1456,146 @@ impl Client {
                     cx.notify();
                 }))
                 .child(if away { "↩" } else { "×" }));
-            bar = bar.child(el);
+            inner = inner.child(el);
             if let Some(err) = self.rename.as_ref().filter(|rn| rn.space == id && rn.pane.is_none()).and_then(|rn| rn.error.clone()) {
-                bar = bar.child(div().absolute().left(px(rr.x - r.x + 6.)).top(px(rr.y - r.y + rr.h)).w(px(rr.w - 12.)).text_xs().text_color(rgb(RED)).child(err));
+                inner = inner.child(div().absolute().left(px(rr.x - r.x + 6.)).top(px(rr.y - r.y + rr.h)).w(px(rr.w - 12.)).text_xs().text_color(rgb(RED)).child(err));
+            }
+            for (pane, rect) in panes_in {
+                if let Some(el) = self.sidebar_pane_row(&row.id, pane, *rect, r, cx) {
+                    inner = inner.child(el);
+                }
             }
         }
-        if let Some(bar_rect) = insertion.and_then(|i| sidebar::bar_rect(&rows, i)) {
-            bar = bar.child(div().absolute().left(px(bar_rect.x - r.x)).top(px(bar_rect.y - r.y)).w(px(bar_rect.w)).h(px(bar_rect.h)).rounded_full().bg(rgb(ACCENT)));
+
+        // Another host's sessions: a press shows the session in this window, as the session menu does.
+        for (host, session, rect) in placed.sessions.iter().filter(|(_, _, rect)| sidebar::in_list(*rect, r)) {
+            let group = groups.iter().find(|g| &g.key == host);
+            let up = group.is_none_or(|g| g.up);
+            let name = group.and_then(|g| g.sessions.iter().find(|(id, _)| id == session)).map_or_else(|| session.clone(), |(_, name)| name.clone());
+            let (host, session) = (host.clone(), session.clone());
+            let mut el = div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).px(px(8.)).rounded(px(10.)).flex().items_center().gap(px(10.))
+                .hover(|s| s.bg(rgb(racks::TITLEBAR_HOST_PILL)))
+                .child(div().w(px(racks::desktop::SIDEBAR_TILE)).h(px(racks::desktop::SIDEBAR_TILE)).flex_none().rounded(px(6.)).bg(rgb(racks::SURFACE_RAISED)).flex().items_center().justify_center()
+                    .children(self.symbol("rectangle.stack", 11., racks::TEXT_SECONDARY)))
+                .child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).text_color(rgb(if up { racks::TEXT_CODE } else { racks::TEXT_TERTIARY })).child(name));
+            if up {
+                el = el.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.press(format!("session {host}:{session}"));
+                    crate::directory::ask(crate::directory::Ask::Switch { window: this.window_id.clone(), server: host.clone(), session: session.clone() });
+                    cx.notify();
+                }));
+            }
+            inner = inner.child(el);
         }
+
+        if let Some(bar_rect) = insertion.and_then(|i| sidebar::bar_rect(&placed.rows, i)) {
+            inner = inner.child(div().absolute().left(px(bar_rect.x - r.x)).top(px(bar_rect.y - r.y)).w(px(bar_rect.w)).h(px(bar_rect.h)).rounded_full().bg(rgb(ACCENT)));
+        }
+        bar = bar.child(div().absolute().left_0().top(px(sidebar::TOP_H)).w(px(r.w)).h(px(list_h)).overflow_hidden()
+            .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
+                cx.stop_propagation();
+                this.scroll_sidebar(-f32::from(e.delta.pixel_delta(px(20.)).y));
+                cx.notify();
+            }))
+            .child(inner));
+
+        // The bottom row: settings, the orchestrator, add host.
+        let [settings, orchestrator, add_host] = sidebar::footer(r);
+        let orchestrator_icon = header::MODES.iter().find(|m| m.0 == "orchestrator").map_or("square.grid.2x2", |m| m.2);
+        bar = bar.child(at(settings, "sidebar-settings", "Settings").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
+            .children(self.symbol("gearshape", 14., racks::TEXT_SECONDARY))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.press_title(&header::Hit::Settings);
+                cx.notify();
+            })));
+        bar = bar.child(at(orchestrator, "sidebar-orchestrator", "Orchestrator").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
+            .children(self.symbol(orchestrator_icon, 14., racks::TEXT_SECONDARY))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.press("sidebar orchestrator".into());
+                this.set_mode("orchestrator");
+                cx.notify();
+            })));
+        bar = bar.child(at(add_host, "sidebar-add-host", "Add a host").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
+            .children(self.symbol("globe", 14., racks::TEXT_SECONDARY))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.press("sidebar add-host".into());
+                this.begin_add_server();
+                cx.notify();
+            })));
+
         bar
+    }
+
+    /// One pane of a space as a session row: its 20 pt tile with the status dot, its name, and on
+    /// the selected row the ••• that opens the pane's menu. A press shows the space and focuses
+    /// the pane, and a press that moves drags it, as a pane header does.
+    fn sidebar_pane_row(&self, space: &str, pane: &str, rect: Rect, bar: Rect, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        use crate::racks;
+        let leaf = self.leaf(pane)?;
+        let label = self.pane_label(&leaf);
+        let selected = active_pane(self, space, pane);
+        let group = gpui::SharedString::from(format!("pane-row-{pane}"));
+        let tile = racks::desktop::SIDEBAR_TILE;
+        let mark = div().relative().w(px(tile)).h(px(tile)).flex_none()
+            .child(div().w(px(tile)).h(px(tile)).rounded(px(6.)).bg(rgb(racks::SURFACE_RAISED)).flex().items_center().justify_center()
+                .text_size(px(8.)).font_weight(FontWeight::BOLD).text_color(rgb(racks::TEXT_CODE)).child(header::tile_mark(&leaf.kind, leaf.harness.as_deref())))
+            .children(leaf.status.as_ref().and_then(|st| self.sidebar_dot(st, pane)).map(|dot| div().absolute().top(px(-4.)).right(px(-4.)).child(dot)));
+        let (press_space, press_pane, press_label, menu_pane, dots_pane) = (space.to_owned(), pane.to_owned(), label.clone(), pane.to_owned(), pane.to_owned());
+        let origin = (rect.x, rect.y);
+        let el = div().group(group.clone()).absolute().left(px(rect.x - bar.x)).top(px(rect.y - bar.y)).w(px(rect.w)).h(px(rect.h)).px(px(8.)).rounded(px(10.)).flex().items_center().gap(px(10.))
+            .cursor_pointer()
+            .bg(rgb(if selected { racks::TITLEBAR_SESSION_PILL } else { racks::WINDOW_BG }))
+            .when(!selected, |d| d.hover(|s| s.bg(rgb(racks::TITLEBAR_HOST_PILL))))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                let (x, y) = (f32::from(e.position.x), f32::from(e.position.y));
+                this.press(format!("pane row {press_pane}"));
+                this.close_space_menu();
+                this.select_space(&press_space);
+                this.focus_pane(&press_pane);
+                this.pane_press_down(&press_pane, &press_label, x, y, (x - origin.0, y - origin.1));
+                cx.notify();
+            }))
+            .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.focus_pane(&menu_pane);
+                this.open_pane_menu(&menu_pane, f32::from(e.position.x), f32::from(e.position.y), 0);
+                cx.notify();
+            }))
+            .child(mark)
+            .child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.))
+                .text_color(rgb(if selected { racks::TEXT_PRIMARY } else { racks::TEXT_CODE })).child(label))
+            .child(div().w(px(24.)).h(px(24.)).flex_none().rounded_full().flex().items_center().justify_center().text_size(px(11.)).text_color(rgb(racks::TEXT_SECONDARY))
+                .when(!selected, |d| d.invisible().group_hover(group, |s| s.visible()))
+                .cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.focus_pane(&dots_pane);
+                    this.open_pane_menu(&dots_pane, f32::from(e.position.x), f32::from(e.position.y), 0);
+                    cx.notify();
+                }))
+                .child("•••"));
+        Some(el)
+    }
+
+    /// A pane's status mark in a session row: needs-you orange, working the turning arc, done
+    /// green, stopped red; idle draws none. A rank the person hid draws none.
+    fn sidebar_dot(&self, st: &PaneStatus, pane: &str) -> Option<gpui::AnyElement> {
+        use crate::racks;
+        if !self.status_dots.contains(status::rank(st)) {
+            return None;
+        }
+        let ring = |colour: u32| div().w(px(9.)).h(px(9.)).rounded_full().bg(rgb(colour));
+        match st {
+            PaneStatus::Working => status::dot(st, &self.status_dots, gpui::ElementId::Name(format!("sidebar-dot-{pane}").into())),
+            PaneStatus::NeedsYou { .. } => Some(ring(racks::NEEDS_YOU).into_any_element()),
+            PaneStatus::Done => Some(ring(racks::DONE).into_any_element()),
+            PaneStatus::Stopped { .. } => Some(ring(racks::STOPPED).into_any_element()),
+            PaneStatus::Idle => None,
+        }
     }
     /// The outline round this window while a space drag aims at its body.
     pub fn space_drop_outline(&self) -> Option<gpui::Div> {
@@ -1457,15 +1712,7 @@ fn describe_away(away: &PaneAway) -> String {
     }
 }
 
-/// A space's panes as a stack of small squares, one per pane up to four, each offset to the
-/// right of the one in front (PaneStack.swift).
-fn pane_stack(panes: usize, active: bool) -> gpui::Div {
-    let layers = sidebar::stack_layers(panes);
-    let (size, step) = (12., 3.);
-    let mut stack = div().relative().flex_none().w(px(size + (layers - 1) as f32 * step)).h(px(size));
-    for i in (0..layers).rev() {
-        stack = stack.child(div().absolute().left(px(i as f32 * step)).top(px(0.)).w(px(size)).h(px(size)).rounded_sm().bg(rgb(crate::racks::BG_PANE)).border_1().border_color(rgb(if active { crate::racks::TEXT_PRIMARY } else { DIM })));
-    }
-    stack
+/// Whether `pane` is the focused pane of `space`, the space shown: the row drawn as the selected pill.
+fn active_pane(c: &Client, space: &str, pane: &str) -> bool {
+    c.space_id.as_deref() == Some(space) && c.focus.current.as_deref() == Some(pane)
 }
-

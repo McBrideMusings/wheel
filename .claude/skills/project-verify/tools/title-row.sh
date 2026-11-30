@@ -106,7 +106,9 @@ app_post "/key?keys=ctrl%2Bcmd%2Bs" >/dev/null
 wait_st '.sidebar.open == true' 3
 sleep 0.5
 eq "⌃⌘S opens the sidebar" "$(st '.sidebar.open')" "true"
-eq "with the sidebar open no control moved" "$(frames)" "$ONE"
+eq "with the sidebar open the eye, palette and new space left the row for the sidebar" "$(geo | jq -r '.title_buttons | keys | join(",")')" "host,session-actions,session-pill"
+eq "the sidebar's top row holds them, 28 pt each, inside 48 pt" "$(st '.sidebar | [.top.eye, .top.palette, .top.new] | map(.[2] == 28 and .[1] + .[3] <= 48) | all')" "true"
+eq "the pills start right of the 280 pt sidebar" "$(geo | jq -r '.title_buttons.host[0] > 280')" "true"
 shot sidebar-open
 
 finish
