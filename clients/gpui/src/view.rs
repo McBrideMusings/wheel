@@ -43,6 +43,7 @@ mod plugin_date;
 mod plugin_draw;
 pub use plugin_draw::{COMPONENTS as PLUGIN_COMPONENTS, MODIFIERS as PLUGIN_MODIFIERS};
 mod plugin_embeds;
+mod picker;
 mod procs;
 mod queue;
 mod topic;
@@ -62,7 +63,7 @@ pub use commands::{Confirmation, Pending};
 pub use title::{BOTTOM, MenuRow, Symbols, TitleMenu, symbol};
 pub use debug::Answer as DebugAnswer;
 pub use settings::{SettingsEdit, SettingsReqs};
-use crate::{browser::{self, CHROME, Press}, command_palette::CommandPalette, daemon::{Endpoint, Event}, focus::Focus, footer, header::{self, Hit}, keymap::Keymap, layout::*, markdown::{self, Block, Mark, Run, Text}, native::{Answer, BrowserEvent, BrowserState, Frame, Native}, palette::{self, Palette}, popped::{Card, CardDrag, GRIP, Layer}, status, transcript::{Kind, ToolRow, Transcript}};
+use crate::{browser::{self, CHROME, Press}, command_palette::CommandPalette, daemon::{Endpoint, Event}, focus::Focus, footer, header::{self, Hit}, keymap::Keymap, layout::*, markdown::{self, Block, Mark, Run, Text}, native::{Answer, BrowserEvent, BrowserState, Frame, Native}, pane_picker, popped::{Card, CardDrag, GRIP, Layer}, status, transcript::{Kind, ToolRow, Transcript}};
 use gpui::{Anchor, App, Bounds, ClipboardItem, Context, FocusHandle, FollowMode, FontStyle, FontWeight, HighlightStyle, KeyDownEvent, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle, StrikethroughStyle, StyledText, TextLayout, UnderlineStyle, Window, anchored, canvas, deferred, div, list, prelude::*, px, rgb, rgba};
 use wheel_proto::{PluginInfo, TitleButtonInfo, AgentInfo, ArtifactInfo, ClientMsg, NewPaneKind, PaneStatus, RecentDir, ServerMsg};
 use gpui_component::{Root, input::{Input, InputEvent, InputState}};
@@ -285,7 +286,7 @@ pub struct Client {
     /// The placeholder each agent's composer input was last given.
     composer_placeholders: HashMap<String, String>,
     /// The agents wheeld lists, for the home each harness keeps its login in.
-    agents: Vec<AgentInfo>,
+    pub agents: Vec<AgentInfo>,
     /// The panes whose context meter reads the raw figures rather than the percent.
     raw_context: HashSet<String>,
     /// The menu open in an agent's composer row: (agent, config option id, or `composer::PLUS_MENU` for the +).
@@ -322,9 +323,14 @@ pub struct Client {
     footer_overlay: bool,
     /// The last presses the window's listeners took, in order, for a failing check to read.
     pub presses: Vec<String>,
-    /// The artifact palette open inside a pane, by pane id: at most one per pane, drawn over
-    /// that pane's body only.
-    palettes: HashMap<String, Palette>,
+    /// The pane picker of each empty pane, by pane id.
+    pane_pickers: HashMap<String, pane_picker::Picker>,
+    /// Each space's artifacts as `artifact_ls` last listed them, for its empty panes' pickers.
+    artifacts: HashMap<String, Vec<ArtifactInfo>>,
+    /// The `artifact_ls` requests out for the pickers, by request id: the space each lists.
+    artifact_reqs: HashMap<u64, String>,
+    /// wheeld's refusal of the last `artifact_ls` for a space, verbatim, until one succeeds.
+    artifact_errors: HashMap<String, String>,
     /// The next request id for a reply this window tells apart (`artifact_ls`, `pane_browser_open`).
     next_req: u64,
     /// Each browser pane's chrome state, as the pane host last emitted it.
@@ -617,7 +623,7 @@ impl Client {
             popped_frames, card_drag: None, toast_frames: Rc::default(), tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), header_settings_kind: "terminal", tray_open: None, tray_drag: None, tray_move: None,
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), placed: HashMap::new(), pages: HashMap::new(), viewport: (1200., 720.), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_fonts: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
-            status_dots: status::all_ranks(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, footer_shown: RefCell::default(), zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), spinners: HashMap::new(), spinners_seen: HashSet::new(), spin_clock: None, motion_clock: None, metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), footer_overlay: false, presses: vec![], palettes: HashMap::new(), next_req: 100_000,
+            status_dots: status::all_ranks(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, footer_shown: RefCell::default(), zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), spinners: HashMap::new(), spinners_seen: HashSet::new(), spin_clock: None, motion_clock: None, metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: HashMap::new(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_menu: Default::default(), plugin_panels: Default::default(), agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), runners: vec![], runners_space: None, command_palette: None, recent_dirs: vec![], palette_artifacts: vec![], palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, routed: vec![], actions_log: vec![], close_window_requested: false,
@@ -715,9 +721,9 @@ impl Client {
                             return false;
                         }
                         ServerMsg::Artifacts { req, artifacts, .. } => {
-                            if let Some(palette) = self.palettes.values_mut().find(|p| p.req == Some(*req)) {
-                                palette.req = None;
-                                palette.listed(artifacts.clone());
+                            if let Some(space) = self.artifact_reqs.remove(req) {
+                                self.artifact_errors.remove(&space);
+                                self.artifacts.insert(space, artifacts.clone());
                             }
                             return false;
                         }
@@ -729,9 +735,9 @@ impl Client {
                             if let Some(space) = self.plugin_reqs.remove(req) {
                                 self.plugins_asked.remove(&space);
                             }
-                            if let Some(palette) = self.palettes.values_mut().find(|p| p.req == Some(*req)) {
-                                palette.req = None;
-                                palette.failed(message);
+                            if let Some(space) = self.artifact_reqs.remove(req) {
+                                self.plugins_asked.remove(&space);
+                                self.artifact_errors.insert(space, message.clone());
                             }
                             // wheeld read typed text as no page: the field shows why.
                             if let Some((pane, text)) = self.open_reqs.remove(req) {
@@ -891,11 +897,10 @@ impl Client {
                     self.perms.clear();
                     self.layout_reqs.clear();
                     self.conversations.link_lost();
-                    // Answers to the last connection's listings never come: a palette open across
-                    // a reconnect lists again, against the layout the new daemon sends.
-                    for palette in self.palettes.values_mut() {
-                        palette.req = None;
-                        palette.relisting();
+                    // Answers to the last connection's listings never come: the pickers' spaces list
+                    // again, against the layout the new daemon sends.
+                    for space in std::mem::take(&mut self.artifact_reqs).into_values() {
+                        self.plugins_asked.remove(&space);
                     }
                 }
                 // Answers to the last connection's address reads never come.
@@ -1022,19 +1027,19 @@ impl Client {
         self.sync_queue();
         self.sync_earlier();
         self.follow_orchestrator();
-        // A palette is for the pane as it was when it opened: a pane that left, or that
-        // something else changed, closes it. One still waiting for a listing asks again.
+        // Every empty pane has a picker, its field focused from the moment the pane is empty; a
+        // pane that stops being empty drops its query.
         let kinds: HashMap<String, String> = self.spaces.iter().flat_map(|s| s.shown()).map(|l| (l.id.clone(), l.kind.clone())).collect();
-        self.palettes.retain(|pane, palette| kinds.get(pane) == Some(&palette.opened_over));
+        self.pane_pickers.retain(|pane, _| kinds.get(pane).is_some_and(|k| k == "empty"));
+        for (pane, _) in kinds.iter().filter(|(_, k)| *k == "empty") {
+            self.pane_pickers.entry(pane.clone()).or_default();
+        }
         for leaf in self.spaces.iter().flat_map(|s| s.shown()).filter(|l| l.kind == "browser") {
             if self.opened.get(&leaf.id).map(String::as_str) == Some("browser")
                 && let Some(url) = &leaf.url
             {
                 self.native.browser(&leaf.id, "home_is", serde_json::json!({"url": url}));
             }
-        }
-        for pane in self.palettes.iter().filter(|(_, p)| p.req.is_none() && p.is_loading()).map(|(id, _)| id.clone()).collect::<Vec<_>>() {
-            self.ask_artifacts(&pane);
         }
         // A pane that closed leaves the keyboard with no pane GPUI knows of; the next key reads
         // where the window's first responder is.
@@ -1969,7 +1974,7 @@ impl Client {
     }
     /// Give `pane` the keyboard: its native view, or the GPUI view for a pane GPUI draws. An
     /// embed's key (`<host>#<node>`) gives it to the embed, inside its plugin pane.
-    fn focus_pane(&mut self, pane: &str) {
+    pub fn focus_pane(&mut self, pane: &str) {
         for host in self.plugins.values_mut() {
             host.focused_embed = None;
         }
@@ -2185,6 +2190,14 @@ impl Client {
         if self.queue_key(e) {
             return true;
         }
+        // ⌘1…⌘N in an empty pane press its picker's quick buttons, ahead of the keymap.
+        if k.modifiers.platform && !k.modifiers.control && !k.modifiers.alt && !k.modifiers.shift
+            && let Ok(n) = k.key.parse::<usize>()
+            && let Some(pane) = self.focus.current.clone().filter(|p| self.pane_pickers.contains_key(p))
+            && self.picker_button(&pane, n)
+        {
+            return true;
+        }
         if self.run_key(k, cx) {
             return true;
         }
@@ -2192,15 +2205,9 @@ impl Client {
         if let Some(leaf) = &focused
             && !k.modifiers.platform
             && !k.modifiers.control
+            && (self.address_key(&leaf.id, &k.key) || (leaf.kind == "empty" && self.picker_field_key(&leaf.id, &k.key, k.key_char.as_deref())))
         {
-            if self.address_key(&leaf.id, &k.key) || self.palette_key(&leaf.id, &k.key) {
-                return true;
-            }
-            // The empty pane's chooser: `a` opens the artifact palette.
-            if leaf.kind == "empty" && k.key == "a" {
-                self.open_palette(&leaf.id);
-                return true;
-            }
+            return true;
         }
         if let Some(leaf) = &focused
             && leaf.kind == "terminal"
@@ -2237,7 +2244,7 @@ impl Client {
         }
         false
     }
-    /// Ask wheeld for the plugins the shown space can use while it has an empty pane (the pane's buttons list their panes), at most
+    /// Ask wheeld for the plugins and artifacts of the shown space while it has an empty pane (its picker lists them), at most
     /// every 2 s on a layout change, so a plugin added to the project shows up, and once when the space is first shown.
     fn ask_plugins(&mut self, refresh: bool) {
         let Some(space) = self.space().filter(|s| leaves_of(&s.root).iter().any(|l| l.kind == "empty")).map(|s| s.id.clone()) else { return };
@@ -2257,7 +2264,11 @@ impl Client {
         self.plugins_asked.insert(space.clone(), std::time::Instant::now());
         let req = self.req();
         self.plugin_reqs.insert(req, space.clone());
-        self.send(&ClientMsg::PluginLs { req: Some(req), space: Some(space) });
+        self.send(&ClientMsg::PluginLs { req: Some(req), space: Some(space.clone()) });
+        let req = self.next_req;
+        self.next_req += 1;
+        self.artifact_reqs.insert(req, space.clone());
+        self.send(&ClientMsg::ArtifactLs { req: Some(req), space: Some(space) });
     }
     /// The wait for the ask the throttle held back, once: the host sets a timer for it and calls `plugins_timer_fired`.
     pub fn take_plugins_due(&mut self) -> Option<std::time::Duration> {
@@ -2280,71 +2291,153 @@ impl Client {
         let pane = pane.to_owned();
         self.send_layout(|req| ClientMsg::PaneSetKind { home: None, req: Some(req), pane, kind, artifact: None, scope: None, url: None, plugin: None });
     }
-    /// The artifact palette open inside `pane`, if any.
-    pub fn palette(&self, pane: &str) -> Option<&Palette> {
-        self.palettes.get(pane)
+    /// The pane picker of empty pane `pane`, if any.
+    pub fn pane_picker(&self, pane: &str) -> Option<&pane_picker::Picker> {
+        self.pane_pickers.get(pane)
     }
-    /// "Artifact…": open the palette inside `pane` and list the artifacts its space offers.
-    pub fn open_palette(&mut self, pane: &str) {
-        if self.palettes.contains_key(pane) {
-            return;
+    /// The picker's quick buttons, in order: Terminal, every agent wheeld knows (with whether it
+    /// was found), Browser. Button k answers ⌘k.
+    pub fn picker_buttons(&self) -> Vec<(pane_picker::Item, bool)> {
+        let mut out = vec![(pane_picker::Item::new("terminal", pane_picker::Kind::Terminal, "Terminal", "Terminal"), true)];
+        out.extend(self.agents.iter().map(|a| {
+            let name = commands::capitalized(&a.name);
+            (pane_picker::Item::new(format!("agent:{}", a.name), pane_picker::Kind::Agent, name.clone(), name), a.found)
+        }));
+        out.push((pane_picker::Item::new("browser", pane_picker::Kind::Browser, "Browser", "Browser"), true));
+        out
+    }
+    /// The list at rest for `pane`'s space: its plugin panes, then its artifacts, each by name.
+    pub fn picker_list(&self, pane: &str) -> (Vec<pane_picker::Item>, Vec<pane_picker::Item>) {
+        let space = self.spaces.iter().find(|s| s.shown().any(|l| l.id == pane)).map(|s| s.id.clone()).unwrap_or_default();
+        let plugins = self.plugin_packages.get(&space).into_iter().flatten()
+            .flat_map(|p| p.panes.iter().map(move |pane| pane_picker::Item::new(format!("plugin:{}/{}", p.id, pane.id), pane_picker::Kind::Plugin, pane.title.clone(), pane.title.clone()))).collect();
+        let mut artifacts: Vec<&ArtifactInfo> = self.artifacts.get(&space).into_iter().flatten().collect();
+        artifacts.sort_by(|a, b| a.name.cmp(&b.name).then((a.scope != wheel_proto::ArtifactScope::Project).cmp(&(b.scope != wheel_proto::ArtifactScope::Project))));
+        let artifacts = artifacts.into_iter().map(|a| pane_picker::Item::new(format!("artifact:{}/{}", pane_picker::scope_name(a.scope), a.name), pane_picker::Kind::Artifact, a.name.clone(), a.title.clone())).collect();
+        (plugins, artifacts)
+    }
+    /// wheeld's refusal of the artifacts of `pane`'s space, if the last listing failed.
+    pub fn picker_artifact_error(&self, pane: &str) -> Option<String> {
+        let space = self.spaces.iter().find(|s| s.shown().any(|l| l.id == pane))?.id.clone();
+        self.artifact_errors.get(&space).cloned()
+    }
+    /// List the plugins and artifacts of `pane`'s space again now (the failure's Try Again).
+    pub fn picker_relist(&mut self, pane: &str) {
+        if let Some(space) = self.spaces.iter().find(|s| s.shown().any(|l| l.id == pane)).map(|s| s.id.clone()) {
+            self.plugins_asked.remove(&space);
         }
-        let Some(kind) = self.spaces.iter().flat_map(|s| s.shown()).find(|l| l.id == pane).map(|l| l.kind.clone()) else { return };
-        self.palettes.insert(pane.to_owned(), Palette::new(&kind));
-        self.focus_pane(pane);
-        self.ask_artifacts(pane);
+        self.ask_plugins(false);
     }
-    /// List again for `pane`'s palette: the artifacts of the space the pane is in.
-    fn ask_artifacts(&mut self, pane: &str) {
-        let space = self.spaces.iter().find(|s| s.shown().any(|l| l.id == pane)).map(|s| s.id.clone());
-        let req = self.next_req;
-        self.next_req += 1;
-        let up = self.link == Link::Up;
-        let Some(palette) = self.palettes.get_mut(pane) else { return };
-        palette.relisting();
-        let (Some(space), true) = (space, up) else {
-            palette.failed("wheeld is not connected.");
-            return;
+    /// Everything `pane`'s picker searches: the found quick buttons, the plugin panes, the artifacts.
+    fn picker_items(&self, pane: &str) -> Vec<pane_picker::Item> {
+        let (plugins, artifacts) = self.picker_list(pane);
+        self.picker_buttons().into_iter().filter(|(_, found)| *found).map(|(i, _)| i).chain(plugins).chain(artifacts).collect()
+    }
+    /// The rows `pane`'s picker shows while typing, best first.
+    pub fn picker_hits(&self, pane: &str) -> Vec<pane_picker::Hit> {
+        let query = self.pane_pickers.get(pane).map(|p| p.query.clone()).unwrap_or_default();
+        pane_picker::rank(&self.picker_items(pane), &query)
+    }
+    /// The picker's state as a check reads it: the query, the rows shown, the selected row, the
+    /// count text, whether the field has the keys, and the rects of the button row and the field.
+    pub fn picker_json(&self, pane: &str) -> Option<serde_json::Value> {
+        let picker = self.pane_pickers.get(pane)?;
+        let total = self.picker_items(pane).len();
+        let (rows, shown) = if picker.query.is_empty() {
+            let (plugins, artifacts) = self.picker_list(pane);
+            (plugins.into_iter().chain(artifacts).collect::<Vec<_>>(), total)
+        } else {
+            let hits: Vec<_> = self.picker_hits(pane).into_iter().map(|h| h.item).collect();
+            let n = hits.len();
+            (hits, n)
         };
-        palette.req = Some(req);
-        self.send(&ClientMsg::ArtifactLs { req: Some(req), space: Some(space) });
+        let frame = |id: &str| self.controls.borrow().iter().rev().find(|c| c.agent == pane && c.id == id).map(|c| [f32::from(c.bounds.origin.x), f32::from(c.bounds.origin.y), f32::from(c.bounds.size.width), f32::from(c.bounds.size.height)]);
+        Some(serde_json::json!({
+            "query": picker.query, "selected": picker.selected, "field_focused": picker.field_focused,
+            "count": pane_picker::count(&picker.query, shown, total), "placeholder": pane_picker::placeholder(total),
+            "rows": rows.iter().map(|i| serde_json::json!({"id": i.id, "kind": i.kind.word(), "name": i.name})).collect::<Vec<_>>(),
+            "buttons": self.picker_buttons().iter().map(|(i, found)| serde_json::json!({"id": i.id, "enabled": found})).collect::<Vec<_>>(),
+            "button_row": frame("picker-buttons"), "field": frame("picker-field"), "artifact_error": self.picker_artifact_error(pane),
+        }))
     }
-    pub fn close_palette(&mut self, pane: &str) {
-        self.palettes.remove(pane);
-    }
-    /// A key typed while `pane`'s palette is open. Returns false when the pane has none.
-    fn palette_key(&mut self, pane: &str, key: &str) -> bool {
-        let Some(palette) = self.palettes.get_mut(pane) else { return false };
-        match key {
-            "escape" => {
-                if palette.escape() {
-                    self.close_palette(pane);
+    /// Open `item` in empty pane `pane`: Terminal and Browser set the kind, an agent starts, a
+    /// plugin pane or an artifact shows.
+    fn picker_open(&mut self, pane: &str, item: &pane_picker::Item) {
+        match item.kind {
+            pane_picker::Kind::Terminal => self.set_kind(pane, NewPaneKind::Terminal),
+            pane_picker::Kind::Browser => self.set_kind(pane, NewPaneKind::Browser),
+            pane_picker::Kind::Agent => self.ask_start_agent(pane, item.id.trim_start_matches("agent:")),
+            pane_picker::Kind::Plugin => {
+                if let Some((plugin, plugin_pane)) = item.id.trim_start_matches("plugin:").split_once('/') {
+                    self.show_plugin(pane, plugin, plugin_pane);
                 }
             }
-            "up" => palette.move_by(-1),
-            "down" => palette.move_by(1),
-            // Return: open the selected row, or list again after a failure.
-            "enter" => {
-                if palette.failure().is_some() {
-                    self.ask_artifacts(pane);
-                } else if let Some(row) = palette.selected_row() {
-                    let info = row.info.clone();
+            pane_picker::Kind::Artifact => {
+                if let Some(info) = self.picker_artifact(pane, &item.id) {
                     self.show_artifact(pane, &info);
                 }
             }
-            _ => {}
+        }
+    }
+    fn picker_artifact(&self, pane: &str, id: &str) -> Option<ArtifactInfo> {
+        let space = self.spaces.iter().find(|s| s.shown().any(|l| l.id == pane))?.id.clone();
+        self.artifacts.get(&space)?.iter().find(|a| format!("artifact:{}/{}", pane_picker::scope_name(a.scope), a.name) == id).cloned()
+    }
+    /// Quick button `n` (⌘n, from 1) of `pane`'s picker, when it is there and its agent was found.
+    fn picker_button(&mut self, pane: &str, n: usize) -> bool {
+        let Some((item, found)) = self.picker_buttons().into_iter().nth(n.wrapping_sub(1)) else { return false };
+        if found {
+            self.picker_open(pane, &item);
+        }
+        true
+    }
+    /// Give the keys back to `pane`'s picker field (a press on the field).
+    pub fn picker_focus_field(&mut self, pane: &str) {
+        if let Some(picker) = self.pane_pickers.get_mut(pane) {
+            picker.field_focused = true;
+        }
+        self.focus_pane(pane);
+    }
+    /// A key typed while empty pane `pane` has focus. Returns false when it has no picker or its
+    /// field does not have the keys.
+    fn picker_field_key(&mut self, pane: &str, key: &str, text: Option<&str>) -> bool {
+        let count = self.picker_hits(pane).len();
+        let Some(picker) = self.pane_pickers.get_mut(pane).filter(|p| p.field_focused) else { return false };
+        match key {
+            "escape" => picker.escape(),
+            "up" => picker.move_by(-1, count),
+            "down" => picker.move_by(1, count),
+            // Return: Terminal at rest, the selected row while typing.
+            "enter" => {
+                let item = if picker.query.is_empty() {
+                    Some(pane_picker::Item::new("terminal", pane_picker::Kind::Terminal, "Terminal", "Terminal"))
+                } else {
+                    let selected = picker.selected;
+                    self.picker_hits(pane).into_iter().nth(selected).map(|h| h.item)
+                };
+                if let Some(item) = item {
+                    self.picker_open(pane, &item);
+                }
+            }
+            "backspace" => {
+                let mut query = picker.query.clone();
+                query.pop();
+                picker.type_text(&query);
+            }
+            _ => {
+                if let Some(t) = text.filter(|t| !t.is_empty() && !t.chars().any(char::is_control)) {
+                    let query = format!("{}{t}", picker.query);
+                    picker.type_text(&query);
+                }
+            }
         }
         true
     }
     /// A row, chosen by Return or a click: the artifact's scope and name go to wheeld, never a path.
     fn show_artifact(&mut self, pane: &str, info: &ArtifactInfo) {
         if self.link != Link::Up {
-            if let Some(palette) = self.palettes.get_mut(pane) {
-                palette.failed("wheeld is not connected.");
-            }
             return;
         }
-        self.close_palette(pane);
         self.send(&ClientMsg::PaneSetKind { home: None, req: None, pane: pane.to_owned(), kind: NewPaneKind::Web, artifact: Some(info.name.clone()), scope: Some(info.scope), url: None, plugin: None });
     }
     /// Give every web pane and every terminal pane (with a daemon terminal) its own native view,
@@ -2654,7 +2747,6 @@ impl Client {
     fn pane_element(&mut self, p: &Placed, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let r = p.rect;
         let native = self.native_panes.contains(&p.leaf.id);
-        let id = p.leaf.id.clone();
         crate::crash_guard::mark_pane(&p.leaf.id);
         let spinner = matches!(p.leaf.status, Some(PaneStatus::Working)).then(|| self.spinner(&p.leaf.id, cx));
         let body = if self.quarantine.isolates_pane(&p.leaf.id) { self.quarantine_card(&p.leaf.id, &p.leaf.kind, cx) } else { match p.leaf.kind.as_str() {
@@ -2674,43 +2766,8 @@ impl Client {
                 let card = self.view_card(p.leaf.agent.as_deref(), h, cx);
                 div().flex().flex_col().w(px(w)).h(px(h)).children(card).child(self.plugin_body(&p.leaf.id, w, h - card_h, window, cx))
             }
-            "terminal" if p.leaf.term.is_some() => self.term_element(&p.leaf.id, terminal::body_of(r)[3], window, cx),
-            "plugin" if self.plugins.contains_key(&p.leaf.id) => {
-                let [_, _, w, h] = terminal::body_of(r);
-                self.plugin_body(&p.leaf.id, w, h, window, cx)
-            }
-            _ if native => div(),
-            // The body draws as a cached view of its own (`body.rs`); the frame and header draw here.
-            "agent" => div().child(self.bodies.view(p, (r.w - 2. - 2. * PAD, r.h - TITLE - 2. * PAD), cx)),
-            "empty" => {
-                let button = |label: &'static str, kind: NewPaneKind, cx: &mut Context<Self>| {
-                    let id = id.clone();
-                    div().px_2().py_1().rounded_sm().cursor_pointer().bg(rgb(0x31483e))
-                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| this.set_kind(&id, kind)))
-                        .child(label)
-                };
-                let artifact = {
-                    let id = id.clone();
-                    div().px_2().py_1().rounded_sm().cursor_pointer().bg(rgb(0x31483e))
-                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| this.open_palette(&id)))
-                        .child("Artifact…")
-                };
-                // One button per agent wheeld found on this machine, as the pane menu's Change Type lists them.
-                let agents = self.agents.iter().filter(|a| a.found).map(|a| {
-                    let (id, name) = (id.clone(), a.name.clone());
-                    div().px_2().py_1().rounded_sm().cursor_pointer().bg(rgb(0x31483e))
-                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| this.ask_start_agent(&id, &name)))
-                        .child(commands::capitalized(&a.name))
-                }).collect::<Vec<_>>();
-                // One button per pane of the plugins this space can use (ADR-0041).
-                let plugin_panes = self.space().and_then(|s| self.plugin_packages.get(&s.id)).into_iter().flatten().flat_map(|plugin| plugin.panes.iter().map(move |pane| (plugin.id.clone(), pane.clone()))).map(|(plugin, pane)| {
-                    let id = id.clone();
-                    div().id(gpui::ElementId::Name(format!("plugin-pane-{plugin}-{}", pane.id).into())).px_2().py_1().rounded_sm().cursor_pointer().bg(rgb(0x31483e))
-                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| this.show_plugin(&id, &plugin, &pane.id)))
-                        .child(pane.title)
-                }).collect::<Vec<_>>();
-                div().flex().flex_wrap().gap_2().child(button("Terminal", NewPaneKind::Terminal, cx)).children(agents).child(artifact).child(button("Browser", NewPaneKind::Browser, cx)).children(plugin_panes)
-            }
+            // The picker draws over the body (`picker_element`).
+            "empty" => div(),
             other => div().child(format!("unimplemented: {other} pane\n{}", p.leaf.label)),
         } };
         div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).bg(rgb(crate::racks::PANE_BG)).rounded(px(crate::racks::desktop::PANE_RADIUS)).overflow_hidden()
@@ -2856,7 +2913,7 @@ impl Client {
                 .child(div().ml(px(2.)).w(px(12.)).h(px(12.)).flex_none().children(p.leaf.status.as_ref().and_then(|s| status::dot_with(s, &self.status_dots, gpui::ElementId::Name(format!("pane-dot-{}", p.leaf.id).into()), spinner.clone())))
                     .child(recorded(&p.leaf.id, "status-dot", &self.controls))))
             .child(if (p.leaf.kind == "browser" && native) || (p.leaf.kind == "terminal" && p.leaf.term.is_some()) || (p.leaf.kind == "plugin" && self.plugins.contains_key(&p.leaf.id)) || (p.leaf.kind == "agent" && self.agent_view_shown(&p.leaf.id)) { div().text_color(rgb(0x8fa89b)).child(body) } else { div().p_2().text_color(rgb(0x8fa89b)).child(body) })
-            .children(self.palettes.get(&p.leaf.id).map(|palette| palette_overlay(&p.leaf.id, palette, self.field_element(&fields::FieldId::ArtifactSearch(p.leaf.id.clone()), &palette.query), r.w, r.h - TITLE, cx)))
+            .children((p.leaf.kind == "empty" && !self.quarantine.isolates_pane(&p.leaf.id)).then(|| self.picker_element(&p.leaf.id, r.w, r.h - TITLE, cx)))
     }
     /// The strip along the top of a card of two or more panes, which moves the card.
     fn card_strip(&self, card: &Card, cx: &mut Context<Self>) -> Option<gpui::Div> {
@@ -3185,8 +3242,6 @@ impl Render for Client {
     }
 }
 
-/// The artifact palette over one pane's body: the body dims, and a search field above a grouped
-/// list sits inside the pane's bounds (ArtifactPaletteView.swift). A press on the dim closes it.
 /// A file path as the path of a `file://` URL: every byte outside the unreserved set and `/` is
 /// percent-encoded, so a folder with a space or a `#` opens.
 fn file_url_path(path: &str) -> String {
@@ -3199,102 +3254,6 @@ fn file_url_path(path: &str) -> String {
         }
     }
     out
-}
-
-fn palette_overlay(pane: &str, palette: &Palette, field: gpui::AnyElement, width: f32, height: f32, cx: &mut Context<Client>) -> gpui::Div {
-    let narrow = width < 420.;
-    let compact = height < 340.;
-    let inset = if narrow { 8. } else { 10. };
-    let card_w = if narrow { width - 2. * inset } else { 560f32.min(width - 2. * inset) };
-    let pid = pane.to_owned();
-    let dim = cx.listener(move |this, _, _, cx| {
-        this.close_palette(&pid);
-        cx.stop_propagation();
-        cx.notify();
-    });
-    let mut card = div().w(px(card_w)).max_h(px(height - 2. * inset)).flex().flex_col().rounded_md().bg(rgb(0x17201c)).border_1().border_color(rgb(0x3d5247))
-        .text_color(rgb(0xd9e8e1)).overflow_hidden()
-        .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
-        .child(div().h(px(if compact { 34. } else { 40. })).px_3().flex().items_center().gap_2().border_b_1().border_color(rgb(0x2c3d34))
-            .child(div().text_color(rgb(0x6f8a7d)).child("⌕")).child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().child(field)));
-    let note = |title: &str, lines: Vec<String>| {
-        let mut n = div().flex_1().min_h_0().p(px(if compact { 12. } else { 18. })).flex().flex_col().gap_1().items_center().text_center()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(title.to_owned()));
-        for line in lines {
-            n = n.child(div().text_xs().text_color(rgb(0x8fa89b)).child(line));
-        }
-        n
-    };
-    let content: gpui::AnyElement = match &palette.listing {
-        palette::Listing::Loading => div().p_4().text_xs().text_color(rgb(0x8fa89b)).child("Listing artifacts…").into_any_element(),
-        palette::Listing::Failed(message) => {
-            let pid = pane.to_owned();
-            div().p(px(if compact { 10. } else { 16. })).flex().flex_col().gap_1()
-                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(0xe08070)).child(palette::FAILED_TITLE))
-                .child(div().text_xs().text_color(rgb(0x8fa89b)).child(palette::FAILED_LEAD))
-                .child(div().text_xs().font_family("Menlo").text_color(rgb(0xe08070)).child(message.clone()))
-                .child(div().mt_1().px_2().py_1().rounded_sm().bg(rgb(0x31483e)).cursor_pointer().text_xs().child(palette::RETRY)
-                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                        this.ask_artifacts(&pid);
-                        cx.stop_propagation();
-                        cx.notify();
-                    }))).into_any_element()
-        }
-        palette::Listing::Ready(list) if list.is_empty() => note(palette::EMPTY_TITLE, vec![format!("{} {}", palette::EMPTY_ASK, palette::EMPTY_COMMAND)]).into_any_element(),
-        palette::Listing::Ready(_) if palette.rows.is_empty() => note(&format!("No artifact matches “{}”", palette.query), vec![palette.no_match_detail()]).into_any_element(),
-        palette::Listing::Ready(_) => {
-            let mut list = div().id(gpui::ElementId::Name(format!("palette-{pane}").into())).overflow_y_scroll().flex().flex_col().pb_1();
-            let selected = palette.selected_row().map(|r| r.id());
-            for scope in [wheel_proto::ArtifactScope::Project, wheel_proto::ArtifactScope::Machine] {
-                let rows: Vec<&palette::Row> = palette.rows.iter().filter(|r| r.info.scope == scope).collect();
-                if rows.is_empty() {
-                    continue;
-                }
-                list = list.child(div().px_4().pt(px(if compact { 5. } else { 8. })).pb(px(if compact { 2. } else { 3. })).flex().justify_between().text_xs().text_color(rgb(0x6f8a7d))
-                    .child(palette::scope_name(scope).to_uppercase()).child(rows.len().to_string()));
-                for row in rows {
-                    let is_selected = selected.as_deref() == Some(row.id().as_str());
-                    let (pid, info) = (pane.to_owned(), row.info.clone());
-                    let mut r = div().mx(px(6.)).px(px(10.)).py(px(if compact { 4. } else { 6. })).rounded_md().cursor_pointer().flex().flex_col()
-                        .bg(rgb(if is_selected { 0x31483e } else { 0x17201c }))
-                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                            this.show_artifact(&pid, &info);
-                            cx.stop_propagation();
-                            cx.notify();
-                        }));
-                    if row.has_title() {
-                        r = r.child(div().font_weight(FontWeight::MEDIUM).child(row.info.title.clone()))
-                            .child(div().text_xs().font_family("Menlo").text_color(rgb(0x8fa89b)).child(row.info.name.clone()));
-                    } else {
-                        r = r.child(div().font_weight(FontWeight::MEDIUM).font_family("Menlo").child(row.info.name.clone()));
-                    }
-                    if let Some(description) = &row.info.description {
-                        r = r.child(div().text_xs().text_color(rgb(0x8fa89b)).child(description.clone()));
-                    }
-                    for problem in &row.info.problems {
-                        r = r.child(div().text_xs().text_color(rgb(0xe0b070)).child(format!("⚠ {problem}")));
-                    }
-                    list = list.child(r);
-                }
-            }
-            list.flex_1().min_h_0().into_any_element()
-        }
-    };
-    card = card.child(content);
-    let mut keys = div().flex_none().flex().gap_3().whitespace_nowrap();
-    for (i, k) in palette.keys().into_iter().enumerate() {
-        // The narrow footer drops the move hint to keep the others on one line.
-        if narrow && i == 0 && k.symbol == "↑↓" {
-            continue;
-        }
-        keys = keys.child(div().flex().gap_1().opacity(if k.enabled { 1. } else { 0.45 })
-            .child(div().px_1().rounded_sm().border_1().border_color(rgb(0x3d5247)).child(k.symbol)).child(k.word));
-    }
-    card = card.child(div().px_3().py(px(5.)).flex().justify_between().items_center().text_xs().text_color(rgb(0x6f8a7d)).bg(rgb(0x1d2823)).border_t_1().border_color(rgb(0x2c3d34))
-        .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(palette.footer())).child(keys));
-    div().absolute().left_0().top(px(TITLE)).w(px(width)).h(px(height)).bg(rgba(0x0000008c)).flex().justify_center().items_start().pt(px(inset))
-        .on_mouse_down(MouseButton::Left, dim)
-        .child(card)
 }
 
 /// The composer's height while its draft fits on one line; a longer draft grows it

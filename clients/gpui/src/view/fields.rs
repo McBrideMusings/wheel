@@ -1,5 +1,5 @@
 //! The client's one-line text fields: the browser's address, the space, window and session names,
-//! the artifact palette's, command palette's, conversations' and settings' searches, the
+//! the command palette's, conversations' and settings' searches, the
 //! processes filter and a setting's value. Each is a gpui-component `InputState`, as the composer
 //! is, so each has a caret, a selection, ⌘C, ⌘X, ⌘V, ⌘A and undo. The client keeps each field's
 //! text where it kept it before (`Rename.draft`, `CommandPalette.query`, …): an edit in the input
@@ -14,7 +14,6 @@ pub enum FieldId {
     Address(String),
     SpaceName,
     WindowName,
-    ArtifactSearch(String),
     CommandSearch,
     ConversationSearch,
     ProcessFilter,
@@ -77,11 +76,6 @@ impl Client {
         if let Some((pane, draft)) = &self.address_edit {
             open.push((FieldId::Address(pane.clone()), draft.clone(), crate::browser::PLACEHOLDER.into()));
         }
-        if let Some(pane) = &self.focus.current
-            && let Some(p) = self.palettes.get(pane).filter(|p| p.searchable())
-        {
-            open.push((FieldId::ArtifactSearch(pane.clone()), p.query.clone(), p.field_placeholder().to_string()));
-        }
         open
     }
 
@@ -101,11 +95,6 @@ impl Client {
             FieldId::WindowName => {
                 if let Some(e) = self.name_edit.as_mut() {
                     e.draft = text;
-                }
-            }
-            FieldId::ArtifactSearch(pane) => {
-                if let Some(p) = self.palettes.get_mut(pane).filter(|p| p.searchable()) {
-                    p.type_text(&text);
                 }
             }
             FieldId::CommandSearch => self.command_palette_typed(&text),

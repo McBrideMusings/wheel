@@ -233,9 +233,13 @@ impl Client {
                     self.ask_set_kind(&pane, if id == "pane-terminal" { NewPaneKind::Terminal } else { NewPaneKind::Browser });
                 }
             }
+            // The pane picker lists every artifact: the pane empties (asking first when that ends
+            // what it runs) and its picker takes the keys.
             "pane-artifact" => {
                 if let Some(pane) = focused {
-                    self.open_palette(&pane);
+                    self.ask_set_kind(&pane, NewPaneKind::Empty);
+                    // An already empty pane whose field gave the keys back takes them again.
+                    self.picker_focus_field(&pane);
                 }
             }
             "previous-space" | "next-space" => self.cycle_space(if id == "next-space" { 1 } else { -1 }),
@@ -408,7 +412,7 @@ impl Client {
             self.run_pending(pending.run);
         }
     }
-    pub(super) fn leaf(&self, pane: &str) -> Option<Leaf> {
+    pub fn leaf(&self, pane: &str) -> Option<Leaf> {
         self.spaces.iter().flat_map(|s| s.shown()).find(|l| l.id == pane).cloned()
     }
     /// The question a pane that runs a shell or an agent asks before it stops running it.
