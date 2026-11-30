@@ -92,11 +92,12 @@ pub fn init(cx: &mut App) {
     speech::init(cx);
     gpui_component::init(cx);
     let colors = &mut gpui_component::Theme::global_mut(cx).colors;
-    colors.foreground = rgb(0xd9e8e1).into();
-    colors.background = rgb(0x0e1311).into();
-    colors.caret = rgb(0x7fb89a).into();
-    colors.selection = rgba(0x7fb89a55).into();
-    colors.muted_foreground = rgb(0x6f8a7d).into();
+    // The Racks tokens (HANDOFF.md §3): an input's text, ground, caret, selection and placeholder.
+    colors.foreground = rgb(racks::TEXT_PRIMARY).into();
+    colors.background = rgb(racks::SURFACE_CARD).into();
+    colors.caret = rgb(racks::ACCENT).into();
+    colors.selection = rgba((racks::ACCENT << 8) | 0x55).into();
+    colors.muted_foreground = rgb(racks::TEXT_TERTIARY).into();
     // Root binds Tab to the next focus stop; the client's keys read Tab themselves.
     cx.bind_keys([KeyBinding::new("tab", NoAction, Some("Root")), KeyBinding::new("shift-tab", NoAction, Some("Root"))]);
     cx.intercept_keystrokes(composer_key).detach();

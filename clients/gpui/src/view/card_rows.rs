@@ -64,15 +64,15 @@ impl Client {
 
     /// The row for `card` in `agent`'s transcript, row `ix`.
     pub(super) fn card_row(&self, agent: &str, ix: usize, card: &CardRef, cx: &mut Context<Self>) -> gpui::Div {
-        let frame = div().flex().flex_col().gap_1().p_2().rounded_md().border_1().border_color(rgb(0x2c3d34)).bg(rgb(0x1b2621));
-        let head = |text: String| div().text_xs().text_color(rgb(0x8fa89b)).child(text);
+        let frame = div().flex().flex_col().gap_1().p_2().rounded_md().border_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).bg(rgb(crate::racks::SURFACE_CONTROL));
+        let head = |text: String| div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(text);
         match card {
             CardRef::Pane { pane } => {
                 let found = self.spaces.iter().find_map(|s| s.all().find(|l| &l.id == pane).map(|l| (s, l)));
                 let Some((space, leaf)) = found else {
-                    return frame.child(head(format!("pane {pane}"))).child(div().text_color(rgb(0x8fa89b)).child("This pane is closed."));
+                    return frame.child(head(format!("pane {pane}"))).child(div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("This pane is closed."));
                 };
-                let mut line = div().flex().items_center().gap_2().text_color(rgb(0xd9e8e1));
+                let mut line = div().flex().items_center().gap_2().text_color(rgb(crate::racks::TEXT_PRIMARY));
                 if let Some(status) = &leaf.status {
                     line = line.children(status::dot(status, &self.status_dots, gpui::ElementId::Name(format!("card-dot-{agent}-{ix}").into())));
                 }
@@ -90,13 +90,13 @@ impl Client {
                 .tooltip(tip("Show this pane"))
                 .child(recorded(agent, &format!("card-open:{ix}"), &self.controls));
                 line = line.child(div().flex_1().min_w_0().child(format!("{kind} · {}", self.pane_label(leaf))))
-                    .child(div().text_xs().text_color(rgb(0x6f8a7c)).child(format!("{} · {pane}", space.name)))
+                    .child(div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(format!("{} · {pane}", space.name)))
                     .child(open);
                 let mut el = frame.child(line);
                 if let Some(text) = leaf.agent.as_ref().and_then(|a| self.transcripts.get(a)).and_then(latest_reply) {
-                    el = el.child(div().text_xs().text_color(rgb(0xb9cbc2)).truncate().child(text));
+                    el = el.child(div().text_xs().text_color(rgb(crate::racks::TEXT_CODE)).truncate().child(text));
                 } else if let Some(status) = &leaf.status {
-                    el = el.child(div().text_xs().text_color(rgb(0x8fa89b)).child(status::label(status)));
+                    el = el.child(div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(status::label(status)));
                 }
                 el
             }
@@ -104,8 +104,8 @@ impl Client {
                 let open = self.card_open.contains(id);
                 let target = id.clone();
                 let link = div().id(gpui::ElementId::Name(format!("card-link-{agent}-{ix}").into())).relative().flex().items_center().gap_2().cursor_pointer()
-                    .child(div().text_color(rgb(0x7fc4a0)).hover(|s| s.underline()).child(format!("{} {name}", if open { "▾" } else { "▸" })))
-                    .child(div().text_xs().text_color(rgb(0x6f8a7c)).child(format!("artifact · {}", scope.name())))
+                    .child(div().text_color(rgb(crate::racks::ACCENT)).hover(|s| s.underline()).child(format!("{} {name}", if open { "▾" } else { "▸" })))
+                    .child(div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(format!("artifact · {}", scope.name())))
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                         this.press(format!("card link {target}"));
                         if !this.card_open.remove(&target) {
@@ -136,7 +136,7 @@ impl Client {
                 ).w_full().h(px(PAGE_H));
                 frame.child(link).child(page)
             }
-            CardRef::Unknown => frame.child(head("card".into())).child(div().text_color(rgb(0x8fa89b)).child("A card this version of Wheel does not draw.")),
+            CardRef::Unknown => frame.child(head("card".into())).child(div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("A card this version of Wheel does not draw.")),
         }
     }
 
@@ -213,7 +213,7 @@ fn latest_reply(t: &Transcript) -> Option<String> {
 /// A card's button, the request card's size and colours.
 fn small_button(id: String, label: &str, click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static) -> gpui::Stateful<gpui::Div> {
     div().id(gpui::ElementId::Name(id.into())).relative().flex_none().rounded_sm().cursor_pointer().px_2().h(px(perms::BUTTON)).flex().items_center().text_xs()
-        .bg(rgb(0x31483e)).text_color(rgb(0xd9e8e1))
+        .bg(rgb(crate::racks::SURFACE_RAISED)).text_color(rgb(crate::racks::TEXT_PRIMARY))
         .on_mouse_down(MouseButton::Left, click)
         .child(label.to_owned())
 }

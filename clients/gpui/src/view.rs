@@ -287,6 +287,8 @@ pub struct Client {
     pub composer_looks: HashMap<Option<String>, crate::composer::Look>,
     /// The placeholder each agent's composer input was last given.
     composer_placeholders: HashMap<String, String>,
+    /// Holding ⌥ alone in a composer to talk (`composer::TalkHold`).
+    talk_hold: crate::composer::TalkHold,
     /// The agents wheeld lists, for the home each harness keeps its login in.
     pub agents: Vec<AgentInfo>,
     /// The panes whose context meter reads the raw figures rather than the percent.
@@ -632,7 +634,7 @@ impl Client {
             popped_frames, card_drag: None, toast_frames: Rc::default(), tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), header_settings_kind: "terminal", tray_open: None, tray_drag: None, tray_move: None,
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), placed: HashMap::new(), pages: HashMap::new(), viewport: (1200., 720.), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_fonts: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
-            status_dots: status::all_ranks(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, footer_shown: RefCell::default(), zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), spinners: HashMap::new(), spinners_seen: HashSet::new(), spin_clock: None, motion_clock: None, metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
+            status_dots: status::all_ranks(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, footer_shown: RefCell::default(), zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), spinners: HashMap::new(), spinners_seen: HashSet::new(), spin_clock: None, motion_clock: None, metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: HashMap::new(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_menu: Default::default(), plugin_panels: Default::default(), agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), runners: vec![], runners_space: None, command_palette: None, recent_dirs: vec![], palette_artifacts: vec![], palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, routed: vec![], actions_log: vec![], close_window_requested: false,
@@ -2090,6 +2092,7 @@ impl Client {
 
     pub fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         let k = &e.keystroke;
+        self.talk_hold.key();
         // An open field's input takes the keys that edit its text; Backspace in the command
         // palette's empty search leaves its stage instead.
         let palette_back = k.key == "backspace" && self.command_palette.as_ref().is_some_and(|p| p.query.is_empty());
@@ -2674,7 +2677,9 @@ impl Client {
         let fit = self.composer_fit_for(window, agent, r.w);
         let composer_h = fit.height;
         let look = self.composer_look_for(self.space_id.as_deref());
-        let input = agent.map(|a| self.composer_input(a, &look.placeholder, window, cx));
+        let busy = agent.and_then(|a| self.transcripts.get(a)).is_some_and(Transcript::busy);
+        let placeholder = crate::composer::placeholder(&look.placeholder, &self.pane_label(&p.leaf), busy);
+        let input = agent.map(|a| self.composer_input(a, &placeholder, window, cx));
         let t = agent.and_then(|a| self.transcripts.get(a));
         let column = agent.and_then(|a| self.columns.get(a).map(|c| (a.to_owned(), c.state.clone(), c.font))).map(|(a, state, font)| {
             rem::RemScope::new(px(crate::transcript::chat_rem(font))).size_full()
@@ -2691,7 +2696,11 @@ impl Client {
         // Directly above the composer, where a person answering has their hands: this agent's oldest waiting request.
         let body = r.h - TITLE - 2. * PAD;
         let card_h = self.card_height(agent, body, fit.height);
-        let card = agent.and_then(|a| self.composer_perm(a)).map(|(position, perm)| perms::perm_card(perm, self.perm_tool(perm).as_ref(), position, self.perms.len(), focused, card_h, &self.controls, cx));
+        let card = agent.and_then(|a| self.composer_perm(a).map(|(position, perm)| (a, position, perm))).map(|(a, position, perm)| {
+            let foreign = (perm.agent != a).then(|| self.spaces.iter().flat_map(|s| s.all()).find(|l| l.agent.as_deref() == Some(perm.agent.as_str())).map_or(perm.agent.clone(), |l| self.pane_label(l)));
+            perms::perm_card(perm, self.perm_tool(perm).as_ref(), position, self.perms.len(), focused, foreign.as_deref(), card_h, &self.controls, cx)
+        });
+        let asking = card.is_some();
         let (rows, at, prefix) = agent.map(|a| self.command_matches(a, harness)).unwrap_or_default();
         let prompt_h = composer::dictation_prompt_height(&self.speech.dictation, agent);
         let list_h = composer::command_list_height(rows.len()) + prompt_h;
@@ -2713,27 +2722,27 @@ impl Client {
         let chips_h = self.above_composer_height(agent);
         let hint = agent.and_then(|_| composer::hint_line(&look.hint));
         let snippets = agent.and_then(|a| composer::snippet_row(a, &p.leaf.id, &look.snippets, &self.controls, cx));
-        let chips = agent.zip(agent.and_then(|a| self.attachments.get(a))).filter(|(_, tray)| !tray.is_empty()).map(|(a, tray)| composer::attachment_chips(a, tray, || title::symbol(&self.symbols, "doc", 14., 0x8fa89b), &self.controls, cx));
+        let chips = agent.zip(agent.and_then(|a| self.attachments.get(a))).filter(|(_, tray)| !tray.is_empty()).map(|(a, tray)| composer::attachment_chips(a, tray, || title::symbol(&self.symbols, "doc", 14., crate::racks::TEXT_SECONDARY), &self.controls, cx));
         let plus = agent.map(|a| {
             let items = self.plus_items(a);
-            composer::plus_button(a, menu.as_deref() == Some(composer::PLUS_MENU), self.menu_at, &items, title::symbol(&self.symbols, "plus", 13., 0x8fa89b), &self.controls, cx)
+            composer::plus_button(a, menu.as_deref() == Some(composer::PLUS_MENU), self.menu_at, &items, title::symbol(&self.symbols, "plus", 14., crate::racks::TEXT_PRIMARY), &self.controls, cx)
         });
-        let busy = t.is_some_and(Transcript::busy);
-        let stop = agent.map(|a| {
+        // Hidden while a request waits (HANDOFF.md §4.6): the card's buttons answer, and ⌘. still stops.
+        let stop = agent.filter(|_| !asking).map(|a| {
             let state = crate::composer::right_button(busy, self.holds_message(a), self.voice_offered());
             let (symbol, color) = composer::right_symbol(state);
-            composer::right_button(a, &p.leaf.id, state, title::symbol(&self.symbols, symbol, 10., color), &self.controls, cx)
+            composer::right_button(a, &p.leaf.id, state, title::symbol(&self.symbols, symbol, 11., color), &self.controls, cx)
         });
         let mic = agent.map(|a| {
             let (symbol, color) = composer::mic_symbol(&self.speech.dictation, a);
-            composer::mic_button(a, &self.speech.dictation, title::symbol(&self.symbols, symbol, 13., color), &self.controls, cx)
+            composer::mic_button(a, &self.speech.dictation, title::symbol(&self.symbols, symbol, 15., color), &self.controls, cx)
         });
         let voice = agent.and_then(|a| self.voice_layer(a, &p.leaf.label, harness, fit.height, body, cx));
         // As tall as the row's buttons.
         let config = agent.filter(|_| extras.config).map(|a| row_config(t).into_iter().map(|o| config_control(&p.leaf.id, a, o, t.is_some_and(|t| t.busy()), menu.as_deref(), self.menu_at, &self.controls, cx).h(px(composer::ROW_BUTTON))).collect()).unwrap_or_default();
         let ring = agent.map(|a| context_ring(&p.leaf.id, a, t, raw, extras.figure, harness, &self.controls, cx));
         let over = cx.has_active_drag() && agent.is_some_and(|a| self.file_drag.as_ref().is_some_and(|(held, _)| held == a));
-        (agent_pane(&p.leaf.label, &p.leaf.id, agent, t, focused, column, empty, body, card, card_h + list_h + chips_h + tasks.height, list, tasks, Attach { hint, snippets, chips, plus, over }, Composer { fit, input, error, muted, config, ring, mic, stop, voice }, footer, &self.controls, cx), composer_h)
+        (agent_pane(&p.leaf.id, agent, t, column, empty, body, card, card_h + list_h + chips_h + tasks.height, list, tasks, Attach { hint, snippets, chips, plus, over }, Composer { fit, input, error, muted, config, ring, mic, stop, voice }, footer, &self.controls, cx), composer_h)
     }
     /// Draw pane `pane`'s body, for its cached view: what it records while drawing replaces what it
     /// recorded last time it drew.
@@ -2829,7 +2838,7 @@ impl Client {
                         + composer::dictation_prompt_height(&this.speech.dictation, agent.as_deref())
                         + this.above_composer_height(agent.as_deref());
                     let footer_h = footer_height(agent.as_deref().and_then(|a| this.transcripts.get(a)));
-                    let band = (r.y + TITLE + PAD + LABEL)..(r.y + r.h - PAD - composer_h - footer_h - 8. - card_h);
+                    let band = (r.y + TITLE + PAD + LABEL)..(r.y + r.h - PAD - composer_h - footer_h - STACK_GAPS - card_h);
                     this.press(format!("pane {id} at {:?}", e.position));
                     this.focus_pane(&id);
                     this.menu = None;
@@ -2904,9 +2913,9 @@ impl Client {
                     let title = if failed { title.flex_none().max_w(px(r.w * 0.6)) } else { title.flex_initial() };
                     let named = p.leaf.name.as_ref().or(p.leaf.title.as_ref());
                     if let Some(rn) = self.rename.as_ref().filter(|rn| rn.pane.as_deref() == Some(p.leaf.id.as_str())) {
-                        let field = div().h(px(TITLE - 6.)).px(px(4.)).rounded_sm().bg(rgb(0x0e1311)).border_1().border_color(rgb(sidebar::ACCENT)).overflow_hidden().whitespace_nowrap().flex().items_center()
+                        let field = div().h(px(TITLE - 6.)).px(px(4.)).rounded_sm().bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(sidebar::ACCENT)).overflow_hidden().whitespace_nowrap().flex().items_center()
                             .child(format!("{}▏", rn.draft));
-                        let field = if rn.error.is_some() { field.border_color(rgb(0xe0715f)) } else { field };
+                        let field = if rn.error.is_some() { field.border_color(rgb(crate::racks::STOPPED)) } else { field };
                         title.child(field).child(recorded(&p.leaf.id, "pane-title", &self.controls)).into_any_element()
                     } else {
                     let pane = p.leaf.id.clone();
@@ -2930,7 +2939,7 @@ impl Client {
                 })
                 // The `[chat.header]` command's line, right of the title, giving way before the title does.
                 .children(p.leaf.agent.as_deref().filter(|_| p.leaf.kind == "agent").and_then(|a| self.zone_lines(a, true).map(|lines| (a, lines))).map(|(a, lines)| {
-                    div().relative().ml_2().min_w(px(0.)).flex_shrink(1.).overflow_hidden().whitespace_nowrap().text_xs().text_color(rgb(0x8fa89b))
+                    div().relative().ml_2().min_w(px(0.)).flex_shrink(1.).overflow_hidden().whitespace_nowrap().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY))
                         .children(lines.first().map(|runs| zone_line(runs)))
                         .child(recorded(a, "header:zone", &self.controls))
                 }))
@@ -2938,9 +2947,9 @@ impl Client {
                 .children(p.leaf.mirror.as_ref().map(|m| {
                     // A mirror's header shows its source in one click.
                     let (pane, source) = (p.leaf.id.clone(), m.source.clone());
-                    let icon = self.symbol("arrow.up.forward.square", 11., 0xb7cbc1).unwrap_or_else(|| div().text_xs().child("↗").into_any_element());
+                    let icon = self.symbol("arrow.up.forward.square", 11., crate::racks::TEXT_CODE).unwrap_or_else(|| div().text_xs().child("↗").into_any_element());
                     div().id(gpui::ElementId::Name(format!("hdr-mirror-source-{pane}").into())).relative().ml_1().w(px(18.)).h(px(18.)).flex_none().rounded_sm().flex().items_center().justify_center().cursor_pointer()
-                        .hover(|s| s.bg(rgb(0x31483e))).tooltip(crate::tooltip::tip("Show the source pane")).child(icon)
+                        .hover(|s| s.bg(rgb(crate::racks::SURFACE_RAISED))).tooltip(crate::tooltip::tip("Show the source pane")).child(icon)
                         .on_mouse_down(MouseButton::Left, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
                             this.log(format!("mirror {pane}: show source {source}"));
@@ -2951,19 +2960,19 @@ impl Client {
                 }))
                 .children(self.plugin_error(&p.leaf).map(|error| {
                     div().id(gpui::ElementId::Name(format!("plugin-error-{}", p.leaf.id).into())).relative().ml_2().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis()
-                        .text_color(rgb(0xe0715f)).tooltip(crate::tooltip::tip(&error)).child(error).child(recorded(&p.leaf.id, "plugin-error", &self.controls))
+                        .text_color(rgb(crate::racks::STOPPED)).tooltip(crate::tooltip::tip(&error)).child(error).child(recorded(&p.leaf.id, "plugin-error", &self.controls))
                 }))
                 .child(if self.mode == "agents" { self.card_header_buttons(&p.leaf.id, cx) } else { self.header_buttons(&p.leaf.id, self.header_level_for(&p.leaf, r.w), cx) })
                 .child(div().ml(px(2.)).w(px(12.)).h(px(12.)).flex_none().children(p.leaf.status.as_ref().and_then(|s| status::dot_with(s, &self.status_dots, gpui::ElementId::Name(format!("pane-dot-{}", p.leaf.id).into()), spinner.clone())))
                     .child(recorded(&p.leaf.id, "status-dot", &self.controls))))
-            .child(if (p.leaf.kind == "browser" && native) || (p.leaf.kind == "terminal" && p.leaf.term.is_some()) || (p.leaf.kind == "plugin" && self.plugins.contains_key(&p.leaf.id)) || (p.leaf.kind == "agent" && self.agent_view_shown(&p.leaf.id)) { div().text_color(rgb(0x8fa89b)).child(body) } else { div().p_2().text_color(rgb(0x8fa89b)).child(body) })
+            .child(if (p.leaf.kind == "browser" && native) || (p.leaf.kind == "terminal" && p.leaf.term.is_some()) || (p.leaf.kind == "plugin" && self.plugins.contains_key(&p.leaf.id)) || (p.leaf.kind == "agent" && self.agent_view_shown(&p.leaf.id)) { div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) } else { div().p_2().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) })
             .children((p.leaf.kind == "empty" && !self.quarantine.isolates_pane(&p.leaf.id)).then(|| self.picker_element(&p.leaf.id, r.w, r.h - TITLE, cx)))
     }
     /// The strip along the top of a card of two or more panes, which moves the card.
     fn card_strip(&self, card: &Card, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let (s, pane) = (card.strip?, card.panes.first().cloned().unwrap_or_default());
         Some(div().absolute().left(px(s.x)).top(px(s.y)).w(px(s.w)).h(px(s.h)).occlude().cursor_grab().flex().items_center().justify_center()
-            .child(div().w(px(28.)).h(px(4.)).rounded_full().bg(rgb(0x5d7a6b)))
+            .child(div().w(px(28.)).h(px(4.)).rounded_full().bg(rgb(crate::racks::TEXT_TERTIARY)))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 this.focus_pane(&pane);
@@ -2975,7 +2984,7 @@ impl Client {
     fn card_grip(&self, card: &Card, cx: &mut Context<Self>) -> gpui::Div {
         let (g, pane) = (card.grip, card.panes.first().cloned().unwrap_or_default());
         div().absolute().left(px(g.x)).top(px(g.y)).w(px(g.w)).h(px(g.h)).occlude().cursor_crosshair()
-            .child(div().absolute().right(px(3.)).bottom(px(3.)).w(px(7.)).h(px(7.)).border_r_2().border_b_2().border_color(rgb(0x5d7a6b)))
+            .child(div().absolute().right(px(3.)).bottom(px(3.)).w(px(7.)).h(px(7.)).border_r_2().border_b_2().border_color(rgb(crate::racks::TEXT_TERTIARY)))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 this.card_press(&pane, true, f32::from(e.position.x), f32::from(e.position.y));
@@ -2987,12 +2996,12 @@ impl Client {
 /// The shade and shadow under a card's panes; it takes every press, so none reaches the grid under it.
 fn card_backdrop(card: &Card) -> gpui::Div {
     let f = card.frame;
-    div().absolute().left(px(f.x - 1.)).top(px(f.y - 1.)).w(px(f.w + 2.)).h(px(f.h + 2.)).rounded_md().bg(rgb(0x0e1311)).border_1().border_color(rgb(0x3d5247)).shadow_lg().occlude()
+    div().absolute().left(px(f.x - 1.)).top(px(f.y - 1.)).w(px(f.w + 2.)).h(px(f.h + 2.)).rounded_md().bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::MENU_BORDER)).shadow_lg().occlude()
 }
 /// A divider between two panes, which a press drags.
 fn divider_element(d: &Divider, cx: &mut Context<Client>) -> gpui::Div {
     let (split, horizontal, parent, r) = (d.split.clone(), d.horizontal, d.parent, d.rect);
-    let bar = div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).bg(rgb(0x3d5247))
+    let bar = div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).bg(rgb(crate::racks::MENU_BORDER))
         .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
             this.drag = Some((split.clone(), horizontal, parent));
             cx.notify();
@@ -3084,6 +3093,7 @@ impl Render for Client {
         self.tick_preview(cx);
         self.sync_fields(window, cx);
         let mut root = div().relative().track_focus(&self.handle).when(self.links.hover.is_some(), |d| d.cursor_pointer())
+            .on_modifiers_changed(cx.listener(|this, e: &gpui::ModifiersChangedEvent, _, cx| this.talk_modifiers(&e.modifiers, cx)))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 // A key with the composer's or a field's input focused went through `composer_key`
                 // before the input's own bindings.
@@ -3104,7 +3114,7 @@ impl Render for Client {
             .on_action(cx.listener(|this, a: &crate::edit_menu::Cut, window, cx| this.edit_command(a, window, cx)))
             .on_action(cx.listener(|this, a: &crate::edit_menu::Copy, window, cx| this.edit_command(a, window, cx)))
             .on_action(cx.listener(|this, a: &crate::edit_menu::Paste, window, cx| this.edit_command(a, window, cx)))
-            .size_full().bg(rgb(0x0e1311)).text_color(rgb(0xd9e8e1)).text_sm()
+            .size_full().bg(rgb(crate::racks::SURFACE_CARD)).text_color(rgb(crate::racks::TEXT_PRIMARY)).text_sm()
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| {
                 if this.press_away(f32::from(e.position.x), f32::from(e.position.y)) {
                     cx.notify();
@@ -3170,7 +3180,7 @@ impl Render for Client {
         };
         // The part of the target a dragged pane would take: all of it to swap, a half to dock.
         if let Some(h) = self.grid_drop_highlight() {
-            root = root.child(div().absolute().left(px(h.x)).top(px(h.y)).w(px(h.w)).h(px(h.h)).rounded_md().bg(rgba(0x7fb89a24)).border_2().border_color(rgb(0x7fb89a)));
+            root = root.child(div().absolute().left(px(h.x)).top(px(h.y)).w(px(h.w)).h(px(h.h)).rounded_md().bg(rgba(0x7fb89a24)).border_2().border_color(rgb(crate::racks::ACCENT)));
         }
         if let Some(b) = self.edge_bar() {
             root = root.child(div().absolute().left(px(b.x)).top(px(b.y)).w(px(b.w)).h(px(b.h)).bg(rgba(0x7fb89a99)));
@@ -3303,7 +3313,7 @@ fn file_url_path(path: &str) -> String {
 
 /// The composer's height while its draft fits on one line; a longer draft grows it
 /// (`composer::composer_fit`).
-const COMPOSER: f32 = 52.;
+const COMPOSER: f32 = 84.;
 /// The status line under the composer: the footer's items at the left, the config controls at
 /// the right.
 const FOOTER: f32 = 22.;
@@ -3336,9 +3346,16 @@ const OVERDRAW: f32 = 600.;
 
 static EMPTY: std::sync::LazyLock<Transcript> = std::sync::LazyLock::new(Transcript::default);
 /// The pane body's padding (`p_2`, above and below) and the label line above the transcript
-/// column. The composer and the footer each sit 4 px (`mt_1`) under what is above them.
+/// column.
 const PAD: f32 = 8.;
-const LABEL: f32 = 24.;
+/// The gap over the composer and the gap over the footer; the transcript gives up both.
+const COMPOSER_ABOVE: f32 = 8.;
+const FOOTER_ABOVE: f32 = 4.;
+const STACK_GAPS: f32 = COMPOSER_ABOVE + FOOTER_ABOVE;
+/// The room above the transcript: the pane's title line names the session, so it holds no line.
+const LABEL: f32 = 10.;
+/// The transcript's sides inside the pane's padding: D-Main's 22 pt from the pane's edge.
+const TRANSCRIPT_SIDE: f32 = 14.;
 
 /// What the composer draws above its box (the hint line, the snippet buttons and the chips) and
 /// the + in it.
@@ -3374,11 +3391,10 @@ struct Composer<'a> {
 /// An agent pane's body: its label and state, the transcript column (`column`, the list of its
 /// rows, or `empty` while it has none), and the composer with the draft. Files dropped on the composer or its chips attach.
 #[allow(clippy::too_many_arguments)]
-fn agent_pane(label: &str, pane: &str, agent: Option<&str>, t: Option<&Transcript>, focused: bool, column: Option<rem::RemScope>, empty: Option<gpui::Div>, height: f32, card: Option<gpui::Div>, card_h: f32, list: Option<gpui::Div>, tasks: running::TaskParts, attach: Attach, composer: Composer,
+fn agent_pane(pane: &str, agent: Option<&str>, t: Option<&Transcript>, column: Option<rem::RemScope>, empty: Option<gpui::Div>, height: f32, card: Option<gpui::Div>, card_h: f32, list: Option<gpui::Div>, tasks: running::TaskParts, attach: Attach, composer: Composer,
     footer: FooterRow, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Div {
-    let state = t.map(|t| t.state.as_str()).unwrap_or("connecting");
     let col = div().id(gpui::ElementId::Name(format!("transcript-{pane}").into()))
-        .flex_none().overflow_hidden().h(px((height - LABEL - composer.fit.height - footer.height - 8. - card_h).max(1.)));
+        .flex_none().overflow_hidden().px(px(TRANSCRIPT_SIDE)).h(px((height - LABEL - composer.fit.height - footer.height - STACK_GAPS - card_h).max(1.)));
     let col = match (tasks.full, empty) {
         (Some(full), _) => col.child(full),
         (None, Some(empty)) => col.child(empty),
@@ -3390,7 +3406,7 @@ fn agent_pane(label: &str, pane: &str, agent: Option<&str>, t: Option<&Transcrip
     // As wide as the pane, so a long line (a task's output path, the footer's) truncates
     // instead of widening the body past the pane's edge.
     div().relative().flex().flex_col().w_full().h(px(height.max(1.))).overflow_hidden()
-        .child(div().flex_none().h(px(LABEL)).text_color(rgb(0x8fa89b)).child(format!("{label} · {state}")))
+        .child(div().flex_none().h(px(LABEL)))
         .child(col)
         .children(tasks.strip)
         .children(card)
@@ -3399,27 +3415,39 @@ fn agent_pane(label: &str, pane: &str, agent: Option<&str>, t: Option<&Transcrip
             .children(attach.hint)
             .children(attach.snippets)
             .children(attach.chips)
-            .child(div().relative().flex_none().h(px(composer.fit.height)).mt_1().px_2().py_1().rounded_sm().bg(rgb(0x0e1311))
-                .border_1().border_color(rgb(if focused { 0x7fb89a } else { 0x2c3d34 }))
-                .text_color(rgb(0xd9e8e1)).overflow_hidden()
+            .child(div().relative().flex_none().h(px(composer.fit.height)).mt(px(COMPOSER_ABOVE)).px(px(composer::COMPOSER_SIDE)).pt(px(composer::COMPOSER_TOP)).pb(px(composer::COMPOSER_BOTTOM))
+                .rounded(px(composer::COMPOSER_RADIUS)).bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::LINE_HAIRLINE))
+                .text_color(rgb(crate::racks::TEXT_PRIMARY)).overflow_hidden()
                 .flex().flex_col().gap(px(composer::BUTTON_ROW_GAP))
                 // The draft on the first row (design §8.1), as wide as `composer_fit` wrapped it, so the box is as tall as its lines.
-                .child(div().flex_none().flex().gap_2()
+                .child(div().flex_none().flex().gap_2().px(px(composer::DRAFT_SIDE))
                     .child(div().id(gpui::ElementId::Name(format!("composer-text-{pane}").into())).relative().flex_none().w(px(composer.fit.text_w)).h(px(composer.fit.lines_h))
                         .children(composer.input.map(|input| Input::new(&input).appearance(false).p_0().text_size(gpui::rems(composer::COMPOSER_TEXT_REMS)).h(px(composer.fit.lines_h))))
                         .children(agent.map(|a| recorded(a, "draft", controls))))
-                    .children(composer.error.map(|e| div().flex_none().w(px(composer.fit.error_w)).text_xs().text_color(rgb(if composer.muted { 0x8fa89b } else { 0xe07070 })).child(e.to_owned()))))
-                // The buttons under it: the + at the start, the config controls, the ring, the microphone and the round button at the end.
-                .child(div().flex_none().h(px(composer::ROW_BUTTON)).flex().items_center().gap_2()
+                    .children(composer.error.map(|e| div().flex_none().w(px(composer.fit.error_w)).text_xs().text_color(rgb(if composer.muted { crate::racks::TEXT_SECONDARY } else { crate::racks::STOPPED })).child(e.to_owned()))))
+                // The buttons under it (HANDOFF.md §4.6): the + and the model and mode chips at the start, then the
+                // keys, the ring, the microphone and the round button at the end.
+                .child(div().flex_none().h(px(composer::ROW_BUTTON)).flex().items_center().gap(px(composer::ROW_GAP))
                     .children(attach.plus)
-                    .child(div().flex_1())
                     .children(composer.config)
+                    .child(div().flex_1())
+                    .child(div().flex_none().mr(px(4.)).text_size(px(11.5)).text_color(rgb(crate::racks::TEXT_TERTIARY)).child(composer::KEYS_HINT))
                     .children(composer.ring)
                     .children(composer.mic)
-                    .children(composer.stop))
+                    // While a request waits the round button hides and its slot stays, so the ring and the mic keep their place.
+                    .child(composer.stop.unwrap_or_else(|| div().id("round-slot").flex_none().size(px(composer::ROW_BUTTON)))))
                 .children(agent.map(|a| recorded(a, "composer", controls)))), cx))
         .child(footer_row(pane, agent.unwrap_or(""), t, footer, controls))
         .children(composer.voice)
+}
+
+/// A tool row's height, and the status line's (D-Main).
+const TOOL_ROW: f32 = 28.;
+const STATUS_LINE: f32 = 22.;
+
+/// A message the person sent: a card at the transcript's right, at most 78% of its width (D-Main).
+fn user_bubble(text: gpui::Div) -> gpui::Div {
+    div().max_w(gpui::relative(0.78)).px(px(12.)).py(px(7.)).rounded(px(14.)).bg(rgb(crate::racks::SURFACE_CARD)).text_color(rgb(crate::racks::TEXT_PRIMARY)).child(text)
 }
 
 impl Client {
@@ -3436,7 +3464,15 @@ impl Client {
     fn row_of(&self, agent: &str, past: Option<&str>, t: &Transcript, ix: usize, cx: &mut Context<Self>) -> gpui::Div {
         let live = past.is_none();
         let Some(row) = t.rows.get(ix) else {
-            return if live && t.busy() { div().pb_1().text_color(rgb(0xe0b070)).child("working…") } else { div() };
+            if !(live && t.busy()) {
+                return div();
+            }
+            // HANDOFF.md §4.7: what the turn waits on, then its running background tasks.
+            let waiting = crate::perms::waiting(&self.perms, agent).is_some();
+            let (lead, tasks) = crate::running::status_words(waiting, t.footer.as_ref().map_or(0, |f| f.tasks.len()));
+            return div().h(px(STATUS_LINE)).flex().items_center().gap(px(8.)).text_size(px(13.))
+                .child(div().relative().text_color(rgb(if waiting { crate::racks::NEEDS_YOU } else { crate::racks::TEXT_SECONDARY })).child(lead).child(recorded(agent, "status", &self.controls)))
+                .when_some(tasks, |d, tasks| d.child(div().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("·")).child(div().text_color(rgb(crate::racks::ACCENT)).child(tasks)));
         };
         // An earlier conversation's rows key their texts and caches apart from the live ones.
         let key = past.map_or_else(|| agent.to_owned(), |id| format!("{agent}~{id}"));
@@ -3447,16 +3483,14 @@ impl Client {
         let hover = self.links.hover.as_ref().filter(|h| h.agent == key && h.row == ix).map(|h| (h.block, h.range.clone()));
         let mut texts = Texts { agent: key.clone(), row: ix, next: 0, selection, hover, drawn: &self.drawn, kept, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, dir };
         let el = match &row.kind {
-            Kind::User { text, queued } => div().flex().flex_col()
-                .child(div().flex().gap_2().text_color(rgb(0xe0b070))
-                    .child(div().flex_none().child(if *queued { "queued" } else { "you" }).text_color(rgb(0x8fa89b)).text_xs())
-                    .child(div().flex_1().min_w_0().child(texts.inline("user", &self.linked_text(agent, text), 0xe0b070))))
+            Kind::User { text, queued } => div().flex().flex_col().items_end().pb_1()
+                .when(*queued, |d| d.child(div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("queued")))
+                .child(user_bubble(texts.inline("user", &self.linked_text(agent, text), crate::racks::TEXT_PRIMARY)))
                 .children(row.turn.zip(queue).and_then(|(turn, queue)| composer::queue_line(agent, turn, *queued, false, queue, &self.controls, cx))),
             // Drawn as a queued message is, with the same line under it less Edit.
-            Kind::Reload { text } => div().flex().flex_col()
-                .child(div().flex().gap_2().text_color(rgb(0xe0b070))
-                    .child(div().flex_none().child("queued").text_color(rgb(0x8fa89b)).text_xs())
-                    .child(div().flex_1().min_w_0().child(texts.inline("user", &self.linked_text(agent, text), 0xe0b070))))
+            Kind::Reload { text } => div().flex().flex_col().items_end().pb_1()
+                .child(div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("queued"))
+                .child(user_bubble(texts.inline("user", &self.linked_text(agent, text), crate::racks::TEXT_PRIMARY)))
                 .children(row.turn.zip(queue).and_then(|(turn, queue)| composer::queue_line(agent, turn, true, true, queue, &self.controls, cx))),
             Kind::Reply(x) => {
                 let blocks = {
@@ -3470,7 +3504,7 @@ impl Client {
                     }
                     entry.3.clone()
                 };
-                let mut col = div().flex().flex_col().gap_1().text_color(rgb(0xd9e8e1));
+                let mut col = div().flex().flex_col().gap_1().text_color(rgb(crate::racks::TEXT_PRIMARY));
                 for block in blocks.iter() {
                     col = col.child(block_el(block, &mut texts, &self.highlights, cx));
                 }
@@ -3493,38 +3527,42 @@ impl Client {
                         .child(actions.absolute().top(px(-2.)).right_0().invisible().group_hover(group, |s| s.visible()))
                 }
             }
-            Kind::Thought(x) => div().text_color(rgb(0x6f8a7c)).child(texts.inline("thought", &self.linked_text(agent, x), 0x6f8a7c)),
+            Kind::Thought(x) => div().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(texts.inline("thought", &self.linked_text(agent, x), crate::racks::TEXT_TERTIARY)),
             Kind::Tool { id, title, kind, status, content, detail } => {
                 let info = ToolRow::new(title, kind, status, content, detail.as_deref());
-                let mut line = div().flex().gap_2().items_center().text_color(rgb(0x8fa89b))
-                    .child(div().w(px(18.)).flex_none().text_color(rgb(0x6f8a7c)).child(info.glyph))
+                // HANDOFF.md §4.4: grey glyph, grey text and ›, no background, dots or colour coding.
+                let mut line = div().h(px(TOOL_ROW)).flex().gap(px(10.)).items_center().text_size(px(14.)).text_color(rgb(crate::racks::TEXT_SECONDARY))
+                    .child(div().w(px(18.)).flex_none().flex().justify_center().font_family("Menlo").text_size(px(12.)).child(info.glyph))
                     // One line, clipped at the pane's edge, as ToolViews.swift limits it; the figures after it keep their room.
-                    .child(div().min_w_0().overflow_hidden().whitespace_nowrap().child(texts.inline("tool", &self.linked_text(agent, &info.label), 0x8fa89b)));
+                    .child(div().min_w_0().overflow_hidden().whitespace_nowrap().child(texts.inline("tool", &self.linked_text(agent, &info.label), crate::racks::TEXT_SECONDARY)));
                 if let (Some(a), Some(r)) = (info.added, info.removed) {
-                    line = line.child(div().flex_none().text_xs().text_color(rgb(0x7fb89a)).child(format!("+{a} −{r}")));
+                    line = line.child(div().flex_none().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(format!("+{a} −{r}")));
                 }
-                line = line.child(div().flex_none().text_xs().text_color(rgb(match status.as_str() { "failed" => 0xe07070, "completed" => 0x4f6a5c, _ => 0xe0b070 })).child(status.clone()));
+                // A call that failed or is still waiting says so in words; a finished one says nothing.
+                if status != "completed" {
+                    line = line.child(div().flex_none().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(status.clone()));
+                }
                 if let Some(reason) = info.reason {
-                    line = line.child(div().text_xs().text_color(rgb(0xe07070)).child(reason));
+                    line = line.child(div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(reason));
                 }
                 // A call that started a background task still running reads `● running m:ss`.
                 if let Some(task) = t.footer.as_ref().and_then(|f| crate::running::marked(&f.tasks, id)) {
                     let now = settings::now_ms();
-                    line = line.child(div().text_xs().text_color(rgb(crate::running::tint(task, now))).child(crate::running::mark_text(task, now)));
+                    line = line.child(div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(crate::running::mark_text(task, now)));
                 }
-                line
+                line.child(div().flex_none().text_size(px(12.)).child("›"))
             }
             Kind::Plan(entries) => {
-                let mut plan = div().flex().flex_col().text_color(rgb(0x8fa89b));
+                let mut plan = div().flex().flex_col().text_color(rgb(crate::racks::TEXT_SECONDARY));
                 for e in entries {
-                    plan = plan.child(texts.inline("plan", &self.linked_text(agent, &format!("{} {}", match e.status.as_str() { "completed" => "☑", "in_progress" => "◐", _ => "☐" }, e.content)), 0x8fa89b));
+                    plan = plan.child(texts.inline("plan", &self.linked_text(agent, &format!("{} {}", match e.status.as_str() { "completed" => "☑", "in_progress" => "◐", _ => "☐" }, e.content)), crate::racks::TEXT_SECONDARY));
                 }
                 plan
             }
-            Kind::Mode(m) => div().text_xs().text_color(rgb(0x8fa89b)).child(format!("Mode: {m}")),
+            Kind::Mode(m) => div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(format!("Mode: {m}")),
             Kind::Card(card) => self.card_row(&key, ix, card, cx),
-            Kind::Notice(x) => div().text_xs().text_color(rgb(0x8fa89b)).child(texts.inline("notice", &self.linked_text(agent, x), 0x8fa89b)),
-            Kind::Error(x) => div().text_color(rgb(0xe07070)).child(texts.inline("error", &self.linked_text(agent, x), 0xe07070)),
+            Kind::Notice(x) => div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(texts.inline("notice", &self.linked_text(agent, x), crate::racks::TEXT_SECONDARY)),
+            Kind::Error(x) => div().text_color(rgb(crate::racks::STOPPED)).child(texts.inline("error", &self.linked_text(agent, x), crate::racks::STOPPED)),
         };
         if let Some(kept) = texts.kept {
             self.row_texts.borrow_mut().entry(agent.to_owned()).or_default().insert(ix, kept);
@@ -3570,7 +3608,9 @@ const FOOTER_GAP: f32 = 10.;
 /// The gap between the context ring and its figure.
 const METER_GAP: f32 = 6.;
 /// A control's padding, both sides together.
-const CONTROL_PAD: f32 = 8.;
+const CONTROL_PAD: f32 = 24.;
+/// The model and mode chips' text size (D-Main's model pill).
+const CONTROL_TEXT: f32 = 13.;
 
 /// The footer items that fit a status line `width` wide, and whether some were hidden
 /// (`ChatView.swift`'s `PriorityRow`): items are measured whole and dropped from the end, never clipped.
@@ -3593,12 +3633,12 @@ fn fit_footer(window: &Window, items: Vec<(String, String)>, width: f32) -> (Vec
 fn footer_row(pane: &str, agent: &str, t: Option<&Transcript>, footer: FooterRow, controls: &Rc<crate::view::scoped::Scoped<Control>>) -> gpui::Div {
     let FooterRow { items, more, harness, zone, height } = footer;
     if let Some(lines) = zone {
-        let left = div().flex_1().min_w_0().flex().flex_col().overflow_hidden().whitespace_nowrap().text_xs().text_color(rgb(0x8fa89b))
+        let left = div().flex_1().min_w_0().flex().flex_col().overflow_hidden().whitespace_nowrap().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY))
             .children(lines.iter().map(|runs| zone_line(runs)));
         // Recorded on the reserved box, the room the composer's place depends on.
-        return div().relative().flex_none().h(px(height)).mt_1().flex().items_start().pt(px(3.)).child(left).child(recorded(agent, "footer:zone", controls));
+        return div().relative().flex_none().h(px(height)).mt(px(FOOTER_ABOVE)).flex().items_start().pt(px(3.)).child(left).child(recorded(agent, "footer:zone", controls));
     }
-    let mut left = div().flex().items_center().gap(px(FOOTER_GAP)).overflow_hidden().whitespace_nowrap().flex_1().min_w_0().text_xs().text_color(rgb(0x8fa89b));
+    let mut left = div().flex().items_center().gap(px(FOOTER_GAP)).overflow_hidden().whitespace_nowrap().flex_1().min_w_0().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY));
     for (item, text) in &items {
         let help = footer::item_help(item, text, t.and_then(|t| t.context.as_ref()), t.and_then(|t| t.footer.as_ref()), &harness);
         let id = gpui::ElementId::Name(format!("footer-{pane}-{item}").into());
@@ -3607,7 +3647,7 @@ fn footer_row(pane: &str, agent: &str, t: Option<&Transcript>, footer: FooterRow
     if more {
         left = left.child(div().id(gpui::ElementId::Name(format!("footer-{pane}-more").into())).tooltip(crate::tooltip::tip(footer::MORE_HELP)).flex_none().child("\u{2026}"));
     }
-    div().flex_none().h(px(FOOTER)).mt_1().flex().items_center().child(left)
+    div().flex_none().h(px(FOOTER)).mt(px(FOOTER_ABOVE)).flex().items_center().child(left)
 }
 
 /// One line a zone command printed, in its ANSI colours over the zone's own grey.
@@ -3654,7 +3694,7 @@ fn config_control(pane: &str, agent: &str, option: &wheel_proto::ConfigOption, b
     let settable = !choices.is_empty() && !locked;
     let help = if locked { footer::locked_help(option) } else { footer::control_help(option) };
     let (agent_id, option_id) = (agent.to_owned(), option.id.clone());
-    let mut control = div().id(gpui::ElementId::Name(format!("control-{pane}-{}", option.id).into())).tooltip(crate::tooltip::tip(&help)).relative().flex().flex_none().items_center().px(px(CONTROL_PAD / 2.)).rounded_sm().bg(rgb(0x22302a)).text_xs().text_color(rgb(if settable { 0xd9e8e1 } else { 0x6f8a7c }))
+    let mut control = div().id(gpui::ElementId::Name(format!("control-{pane}-{}", option.id).into())).tooltip(crate::tooltip::tip(&help)).relative().flex().flex_none().items_center().px(px(CONTROL_PAD / 2.)).rounded_full().bg(rgb(crate::racks::SURFACE_RAISED)).text_size(px(CONTROL_TEXT)).text_color(rgb(if settable { crate::racks::TEXT_PRIMARY } else { crate::racks::TEXT_TERTIARY }))
         .child(footer::control_text(option))
         .child(recorded(agent, &option.id, controls));
     if settable {
@@ -3668,16 +3708,16 @@ fn config_control(pane: &str, agent: &str, option: &wheel_proto::ConfigOption, b
     }
     if settable && menu == Some(option.id.as_str()) {
         // Its bounds go to the pane host's overlay, so a card's page view in the transcript never covers it.
-        let mut list = div().relative().flex().flex_col().min_w(px(120.)).rounded_sm().bg(rgb(0x22302a)).border_1().border_color(rgb(0x3d5247)).py_1().text_xs().text_color(rgb(0xd9e8e1))
+        let mut list = div().relative().flex().flex_col().min_w(px(120.)).rounded(px(10.)).bg(rgba(crate::racks::MENU_BG_RGBA)).border_1().border_color(rgb(crate::racks::MENU_BORDER)).py_1().text_xs().text_color(rgb(crate::racks::TEXT_PRIMARY))
             .child(recorded(agent, &format!("menu:{}", option.id), controls))
-            .child(div().px_2().py_1().text_color(rgb(0x8fa89b)).child(option.name.clone()));
+            .child(div().px_2().py_1().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(option.name.clone()));
         let current = footer::control_current(option);
         for (row, (value, name)) in choices.into_iter().enumerate() {
             let (agent_id, option_id, value_id) = (agent.to_owned(), option.id.clone(), value.clone());
             let unchanged = value == current;
             let mut entry = div().relative().px_2().py_1().cursor_pointer().flex().gap_2();
             if row == menu_at {
-                entry = entry.bg(rgb(0x31483e));
+                entry = entry.bg(rgb(crate::racks::MENU_SELECTED));
             }
             list = list.child(entry
                 .child(div().w(px(12.)).child(if unchanged { "✓" } else { "" }))
@@ -3698,7 +3738,7 @@ fn config_control(pane: &str, agent: &str, option: &wheel_proto::ConfigOption, b
 /// The context ring's diameter and stroke, and the gap between composer-row pieces (`gap_2`).
 const RING: f32 = 14.;
 const RING_STROKE: f32 = 2.;
-const ROW_GAP: f32 = 8.;
+const ROW_GAP: f32 = composer::ROW_GAP;
 
 /// What the context ring reads beside it: "37%", or "74K / 200K" while `raw`; "0%" before the agent reports.
 fn context_text(t: Option<&Transcript>, raw: bool) -> String {
@@ -3732,7 +3772,7 @@ fn composer_extras(room: f32, config_w: &[f32], figure_w: f32) -> Extras {
 /// `composer_extras` for transcript `t` in a pane `pane_w` wide.
 fn composer_extras_for(window: &Window, t: Option<&Transcript>, raw: bool, pane_w: f32) -> Extras {
     let measure = |text: &str| title::text_width(window, text, FOOTER_TEXT).ceil();
-    let config: Vec<f32> = row_config(t).into_iter().map(|o| measure(&footer::control_text(o))).collect();
+    let config: Vec<f32> = row_config(t).into_iter().map(|o| title::text_width(window, &footer::control_text(o), CONTROL_TEXT).ceil()).collect();
     composer_extras(pane_w - composer::BUTTON_ROW_CHROME, &config, measure(&context_text(t, raw)))
 }
 
@@ -3742,7 +3782,7 @@ fn composer_extras_for(window: &Window, t: Option<&Transcript>, raw: bool, pane_
 fn context_ring(pane: &str, agent: &str, t: Option<&Transcript>, raw: bool, figure: bool, harness: &str, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
     let context = t.and_then(|t| t.context);
     let fraction = context.as_ref().map(footer::fraction).unwrap_or(0.);
-    let tint = context.as_ref().map(footer::tint).unwrap_or(0x7fb89a);
+    let tint = context.as_ref().map(footer::tint).unwrap_or(crate::racks::ACCENT);
     let text = context_text(t, raw);
     let help = footer::item_help("context", &text, context.as_ref(), t.and_then(|t| t.footer.as_ref()), harness);
     let pane_id = pane.to_owned();
@@ -3757,7 +3797,7 @@ fn context_ring(pane: &str, agent: &str, t: Option<&Transcript>, raw: bool, figu
             cx.notify();
         }))
         .child(canvas(|_, _, _| (), move |bounds, _, window, _| paint_ring(bounds, fraction, tint, window)).flex_none().w(px(RING)).h(px(RING)))
-        .when(figure, |d| d.child(div().text_color(rgb(if context.is_some() { 0x8fa89b } else { 0x4f6a5c })).child(text)))
+        .when(figure, |d| d.child(div().text_color(rgb(if context.is_some() { crate::racks::TEXT_SECONDARY } else { crate::racks::TEXT_TERTIARY })).child(text)))
         .child(recorded(agent, "context", controls))
 }
 
@@ -3811,14 +3851,14 @@ fn footer_items(order: &[String], t: &Transcript, leaf: Option<&Leaf>, agents: &
 }
 
 /// The background of selected text.
-const SELECTION: u32 = 0x3d5a4c;
+const SELECTION: u32 = crate::racks::SELECT_NAVY;
 /// A transcript link, the one under the pointer, and a file link's chip ground.
-const LINK: u32 = 0x7fb89a;
-const LINK_HOVER: u32 = 0xb4e8cb;
-const FILE_CHIP: u32 = 0x1c2b24;
+const LINK: u32 = crate::racks::ACCENT;
+const LINK_HOVER: u32 = crate::racks::CODE_CHIP_TEXT;
+const FILE_CHIP: u32 = crate::racks::CODE_CHIP_BG;
 /// The code block's ground and its header's.
-const CODE_BG: u32 = 0x0b100e;
-const CODE_HEADER: u32 = 0x1a2621;
+const CODE_BG: u32 = crate::racks::SURFACE_CODE;
+const CODE_HEADER: u32 = crate::racks::SURFACE_CONTROL;
 
 /// Hands out the texts of one row in drawing order, recording each in `drawn` and painting the
 /// selection's part of it.
@@ -3890,7 +3930,7 @@ fn highlight_runs(text: &str, runs: &[Run], selected: Option<Range<usize>>, base
 }
 
 fn style_of(mark: &Mark, base: u32) -> HighlightStyle {
-    let mut style = HighlightStyle { color: Some(rgb(mark.color.unwrap_or(if mark.code { 0xe0b070 } else { base })).into()), ..HighlightStyle::default() };
+    let mut style = HighlightStyle { color: Some(rgb(mark.color.unwrap_or(if mark.code { crate::racks::CODE_CHIP_TEXT } else { base })).into()), ..HighlightStyle::default() };
     if mark.bold {
         style.font_weight = Some(FontWeight::BOLD);
     }
@@ -3898,7 +3938,7 @@ fn style_of(mark: &Mark, base: u32) -> HighlightStyle {
         style.font_style = Some(FontStyle::Italic);
     }
     if mark.code {
-        style.background_color = Some(rgb(0x22302a).into());
+        style.background_color = Some(rgb(crate::racks::CODE_CHIP_BG).into());
     }
     if let Some(link) = &mark.link {
         style.color = Some(rgb(LINK).into());
@@ -3920,19 +3960,19 @@ fn style_of(mark: &Mark, base: u32) -> HighlightStyle {
 /// One block of a reply, drawn as WheelUI's `ChatRich` does.
 fn block_el(block: &Block, texts: &mut Texts, highlights: &Highlights, cx: &mut Context<Client>) -> gpui::Div {
     match block {
-        Block::Paragraph(t) => div().child(texts.inline("reply", t, 0xd9e8e1)),
+        Block::Paragraph(t) => div().child(texts.inline("reply", t, crate::racks::TEXT_PRIMARY)),
         Block::Heading { level, text: t } => {
-            let h = div().font_weight(FontWeight::BOLD).child(texts.inline("heading", t, 0xd9e8e1));
+            let h = div().font_weight(FontWeight::BOLD).child(texts.inline("heading", t, crate::racks::TEXT_PRIMARY));
             match level { 1 => h.text_lg(), 2 => h.text_base(), _ => h.text_sm() }
         }
         Block::List(items) => {
             let mut list = div().flex().flex_col();
             for item in items {
                 let line = div().flex().gap_1().pl(px(16. * item.depth as f32))
-                    .child(div().w(px(20.)).flex_none().text_color(rgb(0x8fa89b)).child(item.marker.clone()));
+                    .child(div().w(px(20.)).flex_none().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(item.marker.clone()));
                 list = list.child(match &item.block {
                     Some(b) => line.child(div().flex_1().min_w_0().child(block_el(b, texts, highlights, cx))),
-                    None => line.child(div().flex_1().min_w_0().child(texts.inline("list", &item.text, 0xd9e8e1))),
+                    None => line.child(div().flex_1().min_w_0().child(texts.inline("list", &item.text, crate::racks::TEXT_PRIMARY))),
                 });
             }
             list
@@ -3941,22 +3981,22 @@ fn block_el(block: &Block, texts: &mut Texts, highlights: &Highlights, cx: &mut 
             Ok(el) => el,
             Err(error) => div().flex().flex_col().gap_1()
                 .child(code_el(language.as_deref(), code, texts, highlights, cx))
-                .child(div().text_xs().text_color(rgb(0xe08a7a)).child(format!("Mermaid could not draw this: {error}"))),
+                .child(div().text_xs().text_color(rgb(crate::racks::STOPPED)).child(format!("Mermaid could not draw this: {error}"))),
         },
         Block::Code { language, code, open: false } if charts::is_chart(language.as_deref()) => match charts::chart_el(code, texts, cx) {
             Ok(el) => el,
             Err(error) => div().flex().flex_col().gap_1()
                 .child(code_el(language.as_deref(), code, texts, highlights, cx))
-                .child(div().text_xs().text_color(rgb(0xe08a7a)).child(format!("The chart could not draw: {error}"))),
+                .child(div().text_xs().text_color(rgb(crate::racks::STOPPED)).child(format!("The chart could not draw: {error}"))),
         },
         // A reply's suggested replies are chips, never part of the reply (wheel-grl9.3.6 draws them on the Mac).
         Block::Code { language, .. } if language.as_deref().is_some_and(|l| l.trim().eq_ignore_ascii_case("suggestions")) => div(),
         Block::Code { language, code, .. } => code_el(language.as_deref(), code, texts, highlights, cx),
-        Block::Quote(t) => div().pl_2().border_l_2().border_color(rgb(0x3d5247)).text_color(rgb(0x8fa89b)).child(texts.inline("quote", t, 0x8fa89b)),
+        Block::Quote(t) => div().pl_2().border_l_2().border_color(rgb(crate::racks::MENU_BORDER)).text_color(rgb(crate::racks::TEXT_SECONDARY)).child(texts.inline("quote", t, crate::racks::TEXT_SECONDARY)),
         Block::Table { header, rows } => {
             let cell = |texts: &mut Texts, t: &Text, bold: bool| {
-                let c = div().flex_1().min_w_0().px_1().py_0p5().border_1().border_color(rgb(0x2c3d34)).child(texts.inline("table", t, 0xd9e8e1));
-                if bold { c.font_weight(FontWeight::BOLD).bg(rgb(0x1a2621)) } else { c }
+                let c = div().flex_1().min_w_0().px_1().py_0p5().border_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).child(texts.inline("table", t, crate::racks::TEXT_PRIMARY));
+                if bold { c.font_weight(FontWeight::BOLD).bg(rgb(crate::racks::SURFACE_CONTROL)) } else { c }
             };
             let mut table = div().flex().flex_col();
             let mut head = div().flex();
@@ -3973,7 +4013,7 @@ fn block_el(block: &Block, texts: &mut Texts, highlights: &Highlights, cx: &mut 
             }
             table
         }
-        Block::Rule => div().h(px(1.)).bg(rgb(0x2c3d34)),
+        Block::Rule => div().h(px(1.)).bg(rgb(crate::racks::LINE_HAIRLINE)),
         Block::Image { src, alt } => images::image_el(src, alt, texts, cx),
     }
 }
@@ -3989,12 +4029,12 @@ fn code_el(language: Option<&str>, code: &str, texts: &mut Texts, highlights: &H
         cache.entry(key).or_insert_with(|| markdown::highlight(language, code).map(Rc::new)).clone()
     };
     let highlighted = runs.as_ref().is_some_and(|r| !r.is_empty());
-    let body = texts.styled("code", code, runs.as_deref().map(Vec::as_slice).unwrap_or(&[]), 0xd9e8e1, language, highlighted);
+    let body = texts.styled("code", code, runs.as_deref().map(Vec::as_slice).unwrap_or(&[]), crate::racks::TEXT_PRIMARY, language, highlighted);
     let copied = code.to_owned();
-    div().rounded_sm().bg(rgb(CODE_BG)).border_1().border_color(rgb(0x2c3d34)).flex().flex_col().overflow_hidden()
-        .child(div().h(px(20.)).px_2().flex().items_center().justify_between().bg(rgb(CODE_HEADER)).text_xs().text_color(rgb(0x8fa89b))
+    div().rounded_sm().bg(rgb(CODE_BG)).border_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).flex().flex_col().overflow_hidden()
+        .child(div().h(px(20.)).px_2().flex().items_center().justify_between().bg(rgb(CODE_HEADER)).text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY))
             .child(language.unwrap_or("code").to_owned())
-            .child(div().id(gpui::ElementId::Name(format!("copy-{}-{}", texts.row, texts.next).into())).px_1().rounded_sm().cursor_pointer().bg(rgb(0x22302a)).child("Copy")
+            .child(div().id(gpui::ElementId::Name(format!("copy-{}-{}", texts.row, texts.next).into())).px_1().rounded_sm().cursor_pointer().bg(rgb(crate::racks::SURFACE_RAISED)).child("Copy")
                 .on_mouse_down(MouseButton::Left, cx.listener(move |_, _, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
                     cx.stop_propagation();

@@ -43,48 +43,52 @@ pub fn for_composer<'a>(perms: &'a [PermInfo], own: &str, carded: &[&str]) -> Op
     waiting(perms, own).or_else(|| perms.iter().enumerate().find(|(_, p)| carded.contains(&p.agent.as_str())).map(|(i, p)| (i + 1, p)))
 }
 
-/// The three answers the keyboard gives a permission card.
+/// The two answers the keyboard gives a permission card (HANDOFF.md §7.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
     Deny,
-    Always,
     Allow,
 }
 
 impl Answer {
-    /// The request's option for this answer, when it offers one: Deny is any refusal, Always the
-    /// agent's own allow-always option, Allow the one-time allow, else the first option that is
-    /// neither a refusal, an allow-always nor a question's answer.
+    /// The request's option for this answer, when it offers one: Deny is any refusal, Allow the
+    /// one-time allow, else the first option that is neither a refusal, an allow-always nor a
+    /// question's answer.
     pub fn option(self, perm: &PermInfo) -> Option<&PermOption> {
         let o = &perm.options;
         match self {
             Answer::Deny => o.iter().find(|x| rejects(&x.kind)),
-            Answer::Always => o.iter().find(|x| x.kind == "allow_always"),
             Answer::Allow => o.iter().find(|x| x.kind == "allow_once")
                 .or_else(|| o.iter().find(|x| !rejects(&x.kind) && x.kind != "allow_always" && x.kind != "answer")),
         }
     }
 
-    /// The answer a key in the composer gives: Return with no modifier and an empty draft allows,
-    /// Command-Return always allows, Esc denies. Every other key is the draft's.
+    /// The answer a key in the composer gives: Command-Return allows, and so does Return with no
+    /// modifier and an empty draft; Command-Delete with an empty draft denies, and so does Esc.
+    /// Every other key is the draft's, so Command-Delete in a draft still deletes the line.
     pub fn for_key(key: &str, command: bool, other_modifier: bool, draft_empty: bool) -> Option<Answer> {
         match key {
-            "enter" if command && !other_modifier => Some(Answer::Always),
-            "enter" if !command && !other_modifier && draft_empty => Some(Answer::Allow),
-            "escape" if !command && !other_modifier => Some(Answer::Deny),
+            _ if other_modifier => None,
+            "enter" if command || draft_empty => Some(Answer::Allow),
+            "backspace" if command && draft_empty => Some(Answer::Deny),
+            "escape" if !command => Some(Answer::Deny),
             _ => None,
         }
     }
 }
 
+/// The key a button shows after its name while its pane has the keyboard (HANDOFF.md §7.3).
+pub fn key_hint(option: &PermOption) -> Option<&'static str> {
+    match option.kind.as_str() {
+        "allow_once" => Some("⌘⏎"),
+        "reject_once" => Some("⌘⌫"),
+        _ => None,
+    }
+}
+
 /// The tooltip a button shows: its name, the rule it adds when it adds one, and its key.
 pub fn help(option: &PermOption, perm: &PermInfo, keys: bool) -> String {
-    let key = match option.kind.as_str() {
-        "allow_once" if keys => " (↩)",
-        "allow_always" if keys => " (⌘↩)",
-        "reject_once" if keys => " (Esc)",
-        _ => "",
-    };
+    let key = key_hint(option).filter(|_| keys).map(|k| format!(" ({k})")).unwrap_or_default();
     match (&perm.why.always_rule, option.kind.as_str()) {
         (Some(rule), "allow_always") => format!("{}: adds the rule {rule}{key}", option.name),
         _ => format!("{}{key}", option.name),
@@ -99,9 +103,9 @@ pub struct Button {
     pub prominent: bool,
 }
 
-/// A permission's buttons in the order they sit at the right: the refusals, then the allowances
-/// that last, then the one-time allow, filled. A question has its answers in a column instead and
-/// only its refusals (Skip) in the row.
+/// A permission's buttons from the left, as the Racks card has them (HANDOFF.md §4.5): the
+/// refusals, the one-time allow, filled, then the allowances that last. A question has its answers
+/// in a column instead and only its refusals (Skip) in the row.
 pub fn row(perm: &PermInfo) -> Vec<Button> {
     let button = |o: &PermOption, prominent| Button { option: o.clone(), prominent };
     if is_question(perm) {
@@ -109,8 +113,8 @@ pub fn row(perm: &PermInfo) -> Vec<Button> {
     }
     let allow = Answer::Allow.option(perm).map(|o| o.id.clone());
     let mut out: Vec<Button> = perm.options.iter().filter(|o| rejects(&o.kind)).map(|o| button(o, false)).collect();
-    out.extend(perm.options.iter().filter(|o| !rejects(&o.kind) && Some(&o.id) != allow.as_ref()).map(|o| button(o, false)));
     out.extend(perm.options.iter().filter(|o| Some(&o.id) == allow.as_ref()).map(|o| button(o, true)));
+    out.extend(perm.options.iter().filter(|o| !rejects(&o.kind) && Some(&o.id) != allow.as_ref()).map(|o| button(o, false)));
     out
 }
 
@@ -204,38 +208,46 @@ pub fn content_lines(content: &[ToolContent]) -> Vec<ContentLine> {
 
 /// The card's fixed measures, in points: every line has its own height, so the card's height is
 /// known before it is drawn and the transcript above it gives up exactly that much.
-pub const PADDING: f32 = 10.;
+pub const PADDING: f32 = 12.;
 pub const BORDER: f32 = 1.;
-pub const GAP: f32 = 6.;
+pub const GAP: f32 = 8.;
 pub const LINE: f32 = 16.;
-pub const BUTTON: f32 = 22.;
+pub const BUTTON: f32 = 32.;
+/// The command block's padding above and below its lines.
+pub const CODE_PAD: f32 = 8.;
 /// The space between a question's answer buttons.
 pub const ANSWER_GAP: f32 = 4.;
 /// An answer button's padding above and below its lines.
 pub const ANSWER_PAD: f32 = 4.;
 /// The space between the transcript and the card under it.
-pub const MARGIN: f32 = 4.;
+pub const MARGIN: f32 = 8.;
+
+/// The request's height: a question's title lines, or a permission's command block (the title
+/// and the tool's content, with `CODE_PAD` above and below).
+pub fn request_height(perm: &PermInfo, tool: Option<&ToolLine>) -> f32 {
+    let lines = title_lines(perm).len() as f32 * LINE;
+    if is_question(perm) {
+        return lines;
+    }
+    lines + tool.map_or(0., |t| t.content.len() as f32 * LINE) + 2. * CODE_PAD
+}
 
 /// An answer button: its name line, its description line when it has one, and its padding.
 pub fn answer_height(option: &PermOption) -> f32 {
     2. * ANSWER_PAD + LINE + if option.description.is_some() { LINE } else { 0. }
 }
 
-/// The card's whole height, its margin to the composer included. `tool` is the asking agent's
-/// tool line (`tool_line`), which adds its own line above the title and its content below it.
+/// The card's whole height, its margin to the composer included: the header line (which names
+/// `tool`'s action, the asking agent's tool line from `tool_line`, at its right), the why lines,
+/// then the request. A permission's request is a command block holding the title and the tool's
+/// content; a question's is its title in plain lines.
 pub fn height(perm: &PermInfo, tool: Option<&ToolLine>) -> f32 {
     let mut sections = vec![LINE];
     let why = why_lines(perm).len();
     if why > 0 {
         sections.push(why as f32 * LINE);
     }
-    if tool.is_some() {
-        sections.push(LINE);
-    }
-    sections.push(title_lines(perm).len() as f32 * LINE);
-    if let Some(tool) = tool.filter(|t| !t.content.is_empty()) {
-        sections.push(tool.content.len() as f32 * LINE);
-    }
+    sections.push(request_height(perm, tool));
     if is_question(perm) {
         let answers = answers(perm);
         sections.push(answers.iter().map(|o| answer_height(o)).sum::<f32>() + ANSWER_GAP * answers.len().saturating_sub(1) as f32);
@@ -287,7 +299,10 @@ mod tests {
         assert_eq!(Answer::for_key("enter", false, false, true), Some(Answer::Allow));
         assert_eq!(Answer::for_key("enter", false, false, false), None, "Return with a draft sends the draft");
         assert_eq!(Answer::for_key("enter", false, true, true), None, "Shift-Return is a new line");
-        assert_eq!(Answer::for_key("enter", true, false, false), Some(Answer::Always));
+        assert_eq!(Answer::for_key("enter", true, false, false), Some(Answer::Allow), "Command-Return allows over a draft");
+        assert_eq!(Answer::for_key("backspace", true, false, true), Some(Answer::Deny));
+        assert_eq!(Answer::for_key("backspace", true, false, false), None, "Command-Delete in a draft deletes the line");
+        assert_eq!(Answer::for_key("backspace", false, false, true), None);
         assert_eq!(Answer::for_key("escape", false, false, false), Some(Answer::Deny));
         assert_eq!(Answer::for_key("a", false, false, true), None);
     }
@@ -296,7 +311,6 @@ mod tests {
     fn answers_pick_the_options_the_swift_card_picks() {
         let p = permission();
         assert_eq!(Answer::Allow.option(&p).map(|o| o.id.as_str()), Some("allow"));
-        assert_eq!(Answer::Always.option(&p).map(|o| o.id.as_str()), Some("always"));
         assert_eq!(Answer::Deny.option(&p).map(|o| o.id.as_str()), Some("deny"));
         let q = question();
         assert_eq!(Answer::Allow.option(&q), None, "Return picks no answer to a question");
@@ -304,9 +318,9 @@ mod tests {
     }
 
     #[test]
-    fn the_row_puts_refusals_first_and_the_default_last() {
+    fn the_row_puts_refusals_first_then_the_default() {
         let ids: Vec<(String, bool)> = row(&permission()).into_iter().map(|b| (b.option.id, b.prominent)).collect();
-        assert_eq!(ids, [("deny".into(), false), ("always".into(), false), ("allow".into(), true)]);
+        assert_eq!(ids, [("deny".into(), false), ("allow".into(), true), ("always".into(), false)]);
         let q = question();
         assert!(is_question(&q) && !is_question(&permission()));
         assert_eq!(row(&q).into_iter().map(|b| b.option.id).collect::<Vec<_>>(), ["skip"]);
@@ -316,8 +330,9 @@ mod tests {
     #[test]
     fn help_names_the_rule_and_the_key() {
         let p = permission();
-        assert_eq!(help(&p.options[1], &p, true), "Always allow: adds the rule Bash(rm:*) (⌘↩)");
-        assert_eq!(help(&p.options[0], &p, true), "Allow (↩)");
+        assert_eq!(help(&p.options[1], &p, true), "Always allow: adds the rule Bash(rm:*)");
+        assert_eq!(help(&p.options[0], &p, true), "Allow (⌘⏎)");
+        assert_eq!(help(&p.options[2], &p, true), "Deny (⌘⌫)");
         assert_eq!(help(&p.options[2], &p, false), "Deny");
     }
 
@@ -333,8 +348,8 @@ mod tests {
 
     #[test]
     fn height_counts_every_line() {
-        // header, reason, title, buttons: four sections, three gaps.
-        assert_eq!(height(&permission(), None), 2. * PADDING + LINE + LINE + LINE + BUTTON + 3. * GAP + 2. + MARGIN);
+        // header, reason, the command block (title and its padding), buttons: four sections, three gaps.
+        assert_eq!(height(&permission(), None), 2. * PADDING + LINE + LINE + (LINE + 2. * CODE_PAD) + BUTTON + 3. * GAP + 2. + MARGIN);
         // header, title, two answers (one with a description), Skip.
         let answers = (8. + 2. * LINE) + (8. + LINE) + ANSWER_GAP;
         assert_eq!(height(&question(), None), 2. * PADDING + LINE + LINE + answers + BUTTON + 3. * GAP + 2. + MARGIN);
@@ -369,10 +384,10 @@ mod tests {
         let mut asked = question();
         asked.tool_call = Some("call-1".into());
         assert_eq!(tool_line(&asked, &rows(vec![])), None, "a question draws no tool line");
-        // The tool line adds its own line and one per content line.
-        assert_eq!(height(&permission(), Some(&line)), height(&permission(), None) + 2. * GAP + 3. * LINE);
+        // The tool's action sits in the header; its content adds one line each to the command block.
+        assert_eq!(height(&permission(), Some(&line)), height(&permission(), None) + 2. * LINE);
         let bare = tool_line(&permission(), &rows(vec![])).unwrap();
-        assert_eq!(height(&permission(), Some(&bare)), height(&permission(), None) + GAP + LINE);
+        assert_eq!(height(&permission(), Some(&bare)), height(&permission(), None));
     }
 
     #[test]

@@ -107,8 +107,8 @@ impl Client {
     /// The copy button on reply `ix`, with RowView.swift's glyph and tooltip.
     pub(super) fn copy_button(&self, agent: &str, ix: usize, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let a = agent.to_owned();
-        let glyph = title::symbol(&self.symbols, "doc.on.doc", 11., 0x8fa89b).unwrap_or_else(|| "copy".into_any_element());
-        div().id(gpui::ElementId::Name(format!("copy-{agent}-{ix}").into())).relative().cursor_pointer().text_xs().text_color(rgb(0x8fa89b))
+        let glyph = title::symbol(&self.symbols, "doc.on.doc", 11., crate::racks::TEXT_SECONDARY).unwrap_or_else(|| "copy".into_any_element());
+        div().id(gpui::ElementId::Name(format!("copy-{agent}-{ix}").into())).relative().cursor_pointer().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY))
             .tooltip(tip("Copy this reply"))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                 this.copy_reply(&a, ix, cx);
@@ -121,8 +121,8 @@ impl Client {
     /// The branch button under or over reply `ix`, with RowView.swift's tooltip.
     pub(super) fn fork_button(&self, agent: &str, ix: usize, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let a = agent.to_owned();
-        let glyph = title::symbol(&self.symbols, "arrow.triangle.branch", 11., 0x8fa89b).unwrap_or_else(|| "fork".into_any_element());
-        div().id(gpui::ElementId::Name(format!("fork-{agent}-{ix}").into())).relative().cursor_pointer().text_xs().text_color(rgb(0x8fa89b))
+        let glyph = title::symbol(&self.symbols, "arrow.triangle.branch", 11., crate::racks::TEXT_SECONDARY).unwrap_or_else(|| "fork".into_any_element());
+        div().id(gpui::ElementId::Name(format!("fork-{agent}-{ix}").into())).relative().cursor_pointer().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY))
             .tooltip(tip("Fork the conversation through this turn into a new pane"))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                 this.fork(&a, ix);
@@ -154,7 +154,7 @@ impl Client {
         let switching = self.conversations.switching.get(agent).cloned();
         let rec = |id: &str| recorded(agent, id, &self.controls).into_any_element();
         let now = (now_ms() / 1000) as i64;
-        let mut show_all = div().id(gpui::ElementId::Name(format!("recent-show-all-{agent}").into())).relative().text_xs().text_color(rgb(0x7fb89a));
+        let mut show_all = div().id(gpui::ElementId::Name(format!("recent-show-all-{agent}").into())).relative().text_xs().text_color(rgb(crate::racks::ACCENT));
         if shown {
             let pane = pane.to_owned();
             show_all = show_all.cursor_pointer().hover(|s| s.underline()).child(rec("recent:show-all"))
@@ -166,7 +166,7 @@ impl Client {
         }
         let mut recent = div().w_full().max_w(px(RECENT_W)).flex().flex_col().gap(px(6.))
             .child(div().flex().items_center().px(px(8.)).text_xs()
-                .child(div().flex_1().text_color(rgb(0x6d8379)).child("Recent"))
+                .child(div().flex_1().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("Recent"))
                 .child(show_all.child("Show all…")));
         for slot in 0..RECENT_CARDS {
             recent = recent.child(match cards.get(slot) {
@@ -190,7 +190,7 @@ impl Client {
             recent = recent.opacity(0.);
         }
         div().size_full().flex().flex_col().items_center().justify_center().gap(px(12.)).p(px(24.))
-            .child(div().text_color(rgb(0x8fa89b)).child(EMPTY_PROMPT))
+            .child(div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(EMPTY_PROMPT))
             .child(recent)
     }
     /// The Recent shortcut for `/state` and the check: what it holds and the cards it draws.
@@ -297,7 +297,7 @@ impl Client {
                 }
                 let now = (now_ms() / 1000) as i64;
                 for (day, rows) in conv::grouped(&shown, now) {
-                    list = list.child(div().px(px(8.)).pt(px(4.)).text_xs().text_color(rgb(0x6d8379)).child(day.label()));
+                    list = list.child(div().px(px(8.)).pt(px(4.)).text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(day.label()));
                     for c in rows {
                         let enabled = block.is_none() && !c.current;
                         let busy = switching.as_deref() == Some(c.id.as_str());
@@ -326,7 +326,7 @@ impl Client {
             .child(div().h(px(1.)).w_full().bg(rgb(LINE)))
             .child(list)
             // One slot for both, so nothing moves when a refusal replaces the note.
-            .child(div().h(px(30.)).overflow_hidden().text_xs().text_color(rgb(if refused { 0xb7cbc1 } else { 0x6d8379 })).child(self.conversations.note(&agent)));
+            .child(div().h(px(30.)).overflow_hidden().text_xs().text_color(rgb(if refused { crate::racks::TEXT_CODE } else { crate::racks::TEXT_TERTIARY })).child(self.conversations.note(&agent)));
         // Under the pane's header, at its right edge, as the Swift popover hangs from the header.
         let (leaves, _) = self.scene();
         let r = leaves.iter().find(|l| l.leaf.id == p.pane).map(|l| l.rect).unwrap_or(Rect { x: width - WIDTH - 8., y: HEADER, w: WIDTH, h: 0. });
@@ -373,10 +373,10 @@ fn row_base(card: bool, enabled: bool, bright: bool) -> gpui::Div {
 fn card(base: gpui::Div, c: &ConversationInfo, name: &str, time: Option<String>, mark: Option<&str>) -> gpui::Div {
     let reply = c.last_reply.as_deref().map(conv::reply).unwrap_or_default();
     let head = div().flex().items_center().gap(px(6.)).w_full().whitespace_nowrap().overflow_hidden()
-        .children(mark.map(|m| div().w(px(14.)).flex_none().text_color(rgb(0x7fb89a)).child(m.to_owned())))
+        .children(mark.map(|m| div().w(px(14.)).flex_none().text_color(rgb(crate::racks::ACCENT)).child(m.to_owned())))
         .child(div().flex_1().overflow_hidden().text_ellipsis().font_weight(FontWeight::SEMIBOLD).child(name.to_owned()))
-        .children(time.map(|t| div().flex_none().text_xs().text_color(rgb(0x6d8379)).child(t)));
-    let body = div().h(px(32.)).overflow_hidden().text_xs().text_color(rgb(0x9db3a8)).child(styled_reply(reply));
+        .children(time.map(|t| div().flex_none().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(t)));
+    let body = div().h(px(32.)).overflow_hidden().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(styled_reply(reply));
     base.flex_col().items_start().child(head).child(body)
 }
 
@@ -395,7 +395,7 @@ fn styled_reply(t: Text) -> StyledText {
         font_weight: r.mark.bold.then_some(FontWeight::BOLD),
         font_style: r.mark.italic.then_some(FontStyle::Italic),
         underline: r.mark.link.as_ref().map(|_| UnderlineStyle { thickness: px(1.), ..Default::default() }),
-        color: r.mark.code.then(|| rgb(0xd9e8e1).into()),
+        color: r.mark.code.then(|| rgb(crate::racks::TEXT_PRIMARY).into()),
         ..Default::default()
     })).collect();
     StyledText::new(t.text).with_highlights(highlights)

@@ -91,6 +91,35 @@ impl Client {
         speech::send(Cmd::DictationToggle { agent: agent.to_owned(), window: self.window_id().to_owned() });
     }
 
+    /// The modifiers changed: holding ⌥ alone in a composer dictates into it until let go
+    /// (`composer::TalkHold`, HANDOFF.md §7.3).
+    pub fn talk_modifiers(&mut self, m: &gpui::Modifiers, cx: &mut Context<Self>) {
+        let alone = m.alt && !m.platform && !m.control && !m.shift && !m.function;
+        let agent = self.focused_agent().map(|(a, _)| a).filter(|a| !self.speech.dictation.busy_for(a) && !self.speech.dictation.recording_for(a));
+        let step = self.talk_hold.modifiers(m.alt, alone, agent.as_deref());
+        self.talk_step(step, cx);
+    }
+
+    fn talk_step(&mut self, step: crate::composer::Hold, cx: &mut Context<Self>) {
+        use crate::composer::{Hold, TALK_HOLD_MS};
+        match step {
+            Hold::Arm(id) => {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(TALK_HOLD_MS)).await;
+                    let _ = this.update(cx, |this, cx| {
+                        let step = this.talk_hold.fired(id);
+                        this.talk_step(step, cx);
+                    });
+                }).detach();
+            }
+            Hold::Start(agent) | Hold::Stop(agent) => {
+                self.toggle_dictation(&agent);
+                cx.notify();
+            }
+            Hold::Nothing => {}
+        }
+    }
+
     pub(super) fn download_dictation_model(&mut self) {
         self.press("dictation download".into());
         speech::send(Cmd::DictationDownload);

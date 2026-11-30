@@ -421,6 +421,8 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
     let (run, links_report) = chat_links(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), terms[0].clone(), cx).await?;
     let (run, buttons_inside_short_pane, resolved_from_cli, status_report) = statuses(run, agent_pane.clone(), agent_name.clone(), agent_rect.clone(), cli_path.clone(), cx).await?;
     let (run, splits_above, perm_card, card_shown, answered_by_key, question_card, question_options, clicked, question_answer) = perm_cards(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), cx).await?;
+    let (run, racks_keys_report) = racks_keys(run, agent_pane.clone(), agent_name.clone(), cx).await?;
+    eprintln!("check: perms.racks_keys {racks_keys_report}");
     let (run, agent_view_report) = agent_view_card(run, agent_pane.clone(), agent_name.clone(), cx).await?;
     eprintln!("check: perms.agent_view {agent_view_report}");
     let (run, commands_listed, by_arrows, co_listed, by_tab, by_click, queue_ids, took_back, cleared_queue, queued_then_sent, saw_sending, control_return_ran, esc_stopped) = composer_and_queue(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), cx).await?;
@@ -437,7 +439,7 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
     let composer_report = json!({"commands_listed": commands_listed, "picked_by_arrows": by_arrows, "co_listed": co_listed, "picked_by_tab": by_tab, "picked_by_click": by_click,
         "queued_then_sent": queued_then_sent, "saw_sending_now": saw_sending, "cleared_queue": cleared_queue, "took_back": took_back, "control_return_ran": control_return_ran, "esc_stopped_with_draft": esc_stopped, "queue_actions": queue_ids});
     let perms_report = json!({"card_shown": card_shown, "answered_by_key": answered_by_key, "resolved_from_cli": resolved_from_cli,
-        "question_options": question_options, "buttons_inside_short_pane": buttons_inside_short_pane, "question_answer": question_answer, "questions_clicked": clicked.len(), "card": perm_card, "question_card": question_card, "agent_view": agent_view_report});
+        "racks_keys": racks_keys_report, "question_options": question_options, "buttons_inside_short_pane": buttons_inside_short_pane, "question_answer": question_answer, "questions_clicked": clicked.len(), "card": perm_card, "question_card": question_card, "agent_view": agent_view_report});
     let (run, first_session_id, fixture_space, sidebar_report) = sidebar(run, click.clone(), cx).await?;
     let (run, title_report) = title_and_bottom_rows(run, first_session_id.clone(), fixture_space.clone(), native_panes.clone(), cx).await?;
     let (run, mirrors_report) = mirrors(run, terms[0].clone(), agent_pane.clone(), cli_path.clone(), cx).await?;
@@ -2554,6 +2556,88 @@ async fn perm_cards(run: Run, agent_pane: String, agent_name: String, cli_path: 
     Ok((Run { connection, layouts, window, native, markers, output }, splits_above, perm_card, card_shown, answered_by_key, question_card, question_options, clicked, question_answer))
 }
 
+/// The Racks agent chat (wheel-grl9.3.2): the request card sits above the composer with the
+/// status line over it and no round button beside the draft; Command-Delete denies and
+/// Command-Return allows from the empty composer, and Command-period stops a running turn.
+async fn racks_keys(run: Run, agent_pane: String, agent_name: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
+    #[allow(unused_variables, unused_mut)]
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
+    let rows = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.transcripts.get(&agent_name).map(|t| (t.state.clone(), t.rows.clone())).unwrap_or_default());
+    let replies_since = |rows: &[wheel_gpui::transcript::Row], from: usize| rows.iter().skip(from).filter_map(|r| match &r.kind { Kind::Reply(x) => Some(x.clone()), _ => None }).collect::<Vec<_>>().join("\n");
+    let card_now = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.perm_card_json(&agent_pane));
+    let bounds = |name: &str, cx: &mut AsyncApp| window.update(cx, |c, _, _| c.control_bounds(&agent_name, name));
+    window.update(cx, |c, _, _| c.set_draft(&agent_name, String::new()))?;
+    // Ask, then answer with `key`; the reply names the answer the fake agent got.
+    let mut ask = async |key: Value, cx: &mut AsyncApp| -> Result<(String, Value)> {
+        let from = rows(cx)?.1.len();
+        draw(window, None, cx)?;
+        let mic_before = bounds("dictate", cx)?;
+        type_line(&native, "permission described", cx).await;
+        let mut card = Value::Null;
+        for _ in 0..300 {
+            pump(&mut connection, 100, &mut layouts, window, cx).await?;
+            card = card_now(cx)?;
+            if !card.is_null() && !card["tool"].is_null() {
+                break;
+            }
+        }
+        ensure!(!card.is_null(), "the permission drew no card");
+        draw(window, None, cx)?;
+        let (perm, composer, status) = (bounds("perm-card", cx)?, bounds("composer", cx)?, bounds("status", cx)?);
+        let round = ["stop", "send", "voice"].iter().map(|n| bounds(n, cx)).collect::<Result<Vec<_>>>()?;
+        let mic = bounds("dictate", cx)?;
+        let place = json!({"card": perm.map(|b| [b.1, b.3]), "composer_top": composer.map(|b| b.1), "status_top": status.map(|b| b.1), "round_button_drawn": round.iter().any(Option::is_some),
+            "mic_x_before": mic_before.map(|b| b.0), "mic_x": mic.map(|b| b.0)});
+        ensure!(perm.zip(composer).is_some_and(|(p, c)| p.1 + p.3 <= c.1 + 0.5), "the card is not above the composer: {place}");
+        ensure!(status.zip(perm).is_some_and(|(s, p)| s.1 < p.1), "the status line is not over the card: {place}");
+        ensure!(round.iter().all(Option::is_none), "the round button shows while the request waits: {place}");
+        // The composer's row moves up over the card, but the mic keeps its x: the round button's slot stays.
+        ensure!(mic.zip(mic_before).is_some_and(|(m, b)| (m.0 - b.0).abs() < 0.5 && (m.2 - b.2).abs() < 0.5), "the mic moved when the card came: {place}");
+        draw(window, Some(output.join("racks-chat-request.png")), cx)?;
+        native.call(key);
+        for _ in 0..300 {
+            pump(&mut connection, 100, &mut layouts, window, cx).await?;
+            let (state, rows) = rows(cx)?;
+            let text = replies_since(&rows, from);
+            for answer in ["allow", "deny"] {
+                if card_now(cx)?.is_null() && text.contains(&format!("permission: {answer}")) && state == "ready" {
+                    return Ok((answer.to_owned(), place));
+                }
+            }
+        }
+        Ok((format!("none: {}", replies_since(&rows(cx)?.1, from)), place))
+    };
+    let (by_cmd_delete, place) = ask(json!({"op":"post_key","text":"\u{7f}","code":51,"command":true}), cx).await?;
+    ensure!(by_cmd_delete == "deny", "⌘⌫ on the card answered {by_cmd_delete:?}");
+    let (by_cmd_return, _) = ask(json!({"op":"post_key","text":"\r","code":36,"command":true}), cx).await?;
+    ensure!(by_cmd_return == "allow", "⌘⏎ on the card answered {by_cmd_return:?}");
+    // ⌘. stops a running turn.
+    type_line(&native, "work slowly 20", cx).await;
+    let busy = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.transcripts.get(&agent_name).is_some_and(|t| t.busy()));
+    for _ in 0..100 {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        if busy(cx)? {
+            break;
+        }
+    }
+    ensure!(busy(cx)?, "work slowly 20 never started a turn");
+    draw(window, None, cx)?;
+    draw(window, Some(output.join("racks-chat-working.png")), cx)?;
+    native.call(json!({"op":"post_key","text":".","code":47,"command":true}));
+    let mut stopped = false;
+    for _ in 0..100 {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        if !busy(cx)? {
+            stopped = true;
+            break;
+        }
+    }
+    let stop_press = window.update(cx, |c, _, _| c.presses.iter().any(|p| p == &format!("stop {agent_name}")))?;
+    ensure!(stopped && stop_press, "⌘. left the turn running: stopped {stopped}, stop pressed {stop_press}");
+    let report = json!({"place": place, "cmd_delete": by_cmd_delete, "cmd_return": by_cmd_return, "cmd_period_stopped": stopped});
+    Ok((Run { connection, layouts, window, native, markers, output }, report))
+}
+
 /// The composer's command list, the queue and its actions, Control-Return and Esc.
 async fn composer_and_queue(run: Run, agent_pane: String, agent_name: String, cli_path: String, cx: &mut AsyncApp) -> Result<(Run, Vec<String>, String, Value, String, String, [String; 6], bool, bool, bool, bool, bool, bool)> {
     #[allow(unused_variables, unused_mut)]
@@ -2997,8 +3081,54 @@ async fn dictation(run: Run, agent_name: String, cx: &mut AsyncApp) -> Result<(R
     }
     draw(window, None, cx)?;
     ensure!(state(cx)?["phase"] == "idle" && !drawn("dictation download", cx)?, "Cancel left the prompt: {}", state(cx)?);
+
+    // Hold ⌥ to talk (HANDOFF.md §7.3): ⌥ held alone past `TALK_HOLD_MS` starts dictation as the
+    // microphone does (with no model, the prompt asks); ⌥ with a key typed under it starts none.
+    // Through the window, not the Client entity: the composer's listener updates Client itself.
+    let any: gpui::AnyWindowHandle = window.into();
+    let modifiers = |alt: bool, cx: &mut AsyncApp| any.update(cx, |_, w, cx| {
+        w.dispatch_event(gpui::PlatformInput::ModifiersChanged(gpui::ModifiersChangedEvent { modifiers: gpui::Modifiers { alt, ..Default::default() }, capslock: Default::default() }), cx);
+    });
+    let dictates = |cx: &mut AsyncApp| -> Result<usize> { Ok(window.update(cx, |c, _, _| c.presses.iter().filter(|p| p.starts_with("dictate ")).count())?) };
+    let before_typed = dictates(cx)?;
+    modifiers(true, cx)?;
+    native.call(json!({"op":"post_key","text":"å","code":0,"option":true}));
+    tick(cx, wheel_gpui::composer::TALK_HOLD_MS + 300).await;
+    modifiers(false, cx)?;
+    tick(cx, 100).await;
+    let typed_under_option = dictates(cx)? - before_typed;
+    ensure!(typed_under_option == 0 && state(cx)?["phase"] == "idle", "⌥ with a key typed under it started dictation: {} presses, {}", typed_under_option, state(cx)?);
+    window.update(cx, |c, _, _| c.set_draft(&agent_name, String::new()))?;
+    let before_hold = dictates(cx)?;
+    modifiers(true, cx)?;
+    let mut held = Value::Null;
+    for _ in 0..50 {
+        draw(window, None, cx)?;
+        held = state(cx)?;
+        if held["phase"] == "asking" {
+            break;
+        }
+        tick(cx, 50).await;
+    }
+    ensure!(held["phase"] == "asking" && held["owner"] == agent_name.as_str(), "holding ⌥ started no dictation: {held}");
+    modifiers(false, cx)?;
+    tick(cx, 100).await;
+    let hold_presses = dictates(cx)? - before_hold;
+    ensure!(hold_presses == 2, "holding ⌥ and letting go should toggle dictation twice (start, stop), toggled {hold_presses}");
+    draw(window, None, cx)?;
+    if drawn("dictation cancel", cx)? {
+        press_named(&native, window, &agent_name, "dictation cancel", cx).await?;
+    }
+    for _ in 0..50 {
+        if state(cx)?["phase"] == "idle" {
+            break;
+        }
+        tick(cx, 50).await;
+    }
+    ensure!(state(cx)?["phase"] == "idle", "the ⌥ hold left dictation in {}", state(cx)?);
+    let option_hold = json!({"typed_under_option_toggles": typed_under_option, "held_phase": held["phase"], "hold_toggles": hold_presses});
     let Some(models) = check_models() else {
-        let report = json!({"asked": asked["phase"], "prompt": prompt, "transcribed": "not run: WHEEL_CHECK_SPEECH_MODELS names no folder holding the models"});
+        let report = json!({"asked": asked["phase"], "prompt": prompt, "option_hold": option_hold, "transcribed": "not run: WHEEL_CHECK_SPEECH_MODELS names no folder holding the models"});
         return Ok((Run { connection, layouts, window, native, markers, output }, report));
     };
 
@@ -3043,7 +3173,7 @@ async fn dictation(run: Run, agent_name: String, cx: &mut AsyncApp) -> Result<(R
     draw(window, None, cx)?;
     draw(window, Some(output.join("dictation-done.png")), cx)?;
     window.update(cx, |c, _, _| c.set_draft(&agent_name, String::new()))?;
-    let report = json!({"asked": asked["phase"], "prompt": prompt, "listening_note": listening, "draft": draft, "transcribed_ms": started.elapsed().as_millis() as u64});
+    let report = json!({"asked": asked["phase"], "prompt": prompt, "option_hold": option_hold, "listening_note": listening, "draft": draft, "transcribed_ms": started.elapsed().as_millis() as u64});
     Ok((Run { connection, layouts, window, native, markers, output }, report))
 }
 

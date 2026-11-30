@@ -110,15 +110,15 @@ impl Client {
     pub fn message_menu_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let MessageMenu { agent, row_id, x, y } = self.message_menu.clone()?;
         // It occludes the rows under it, so a right press on the menu never opens another.
-        let mut list = div().occlude().absolute().left(px(x)).top(px(y)).w(px(MENU_W)).py(px(4.)).rounded_md().bg(rgb(0x22302a)).border_1().border_color(rgb(0x3d5247)).flex().flex_col().text_xs()
+        let mut list = div().occlude().absolute().left(px(x)).top(px(y)).w(px(MENU_W)).py(px(4.)).rounded_md().bg(rgb(crate::racks::SURFACE_RAISED)).border_1().border_color(rgb(crate::racks::MENU_BORDER)).flex().flex_col().text_xs()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         for action in MessageAction::ALL {
             if action.separated_above() {
-                list = list.child(div().h(px(1.)).my(px(3.)).bg(rgb(0x3d5247)));
+                list = list.child(div().h(px(1.)).my(px(3.)).bg(rgb(crate::racks::MENU_BORDER)));
             }
             let agent_id = agent.clone();
-            list = list.child(div().relative().h(px(ROW_H)).px(px(10.)).flex().items_center().whitespace_nowrap().overflow_hidden().text_color(rgb(0xd9e8e1))
-                .cursor_pointer().hover(|s| s.bg(rgb(0x31483e))).child(action.title())
+            list = list.child(div().relative().h(px(ROW_H)).px(px(10.)).flex().items_center().whitespace_nowrap().overflow_hidden().text_color(rgb(crate::racks::TEXT_PRIMARY))
+                .cursor_pointer().hover(|s| s.bg(rgb(crate::racks::SURFACE_RAISED))).child(action.title())
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.run_message_action(action, &agent_id, row_id, cx);

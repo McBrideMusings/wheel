@@ -17,9 +17,9 @@ pub(super) struct TaskParts {
     pub full: Option<gpui::Div>,
 }
 
-const RULE: u32 = 0x2c3d34;
-const MUTED: u32 = 0x8fa89b;
-const FAINT: u32 = 0x6f8a7c;
+const RULE: u32 = crate::racks::LINE_HAIRLINE;
+const MUTED: u32 = crate::racks::TEXT_SECONDARY;
+const FAINT: u32 = crate::racks::TEXT_TERTIARY;
 
 fn dot(tint: u32, size: f32) -> gpui::Div {
     div().flex_none().w(px(size)).h(px(size)).rounded_full().bg(rgb(tint))
@@ -167,7 +167,7 @@ impl Client {
 
     fn strip(&self, pane: &str, agent: &str, tasks: &[BackgroundTask], state: &AgentTasks, height: f32, cx: &mut Context<Self>) -> gpui::Div {
         let now = settings::now_ms();
-        let mut rows = div().flex_none().flex().flex_col().mt_1().h(px(height - 4.)).rounded_md().border_1().border_color(rgb(RULE)).bg(rgb(0x121a16)).overflow_hidden();
+        let mut rows = div().flex_none().flex().flex_col().mt_1().h(px(height - 4.)).rounded_md().border_1().border_color(rgb(RULE)).bg(rgb(crate::racks::SURFACE_CODE)).overflow_hidden();
         for (i, task) in tasks.iter().enumerate() {
             if i > 0 {
                 rows = rows.child(div().flex_none().h(px(1.)).bg(rgb(RULE)));
@@ -185,9 +185,9 @@ impl Client {
                     cx.notify();
                 }))
                 .child(dot(if quiet { 0xff9f0a } else { 0x30d158 }, 6.))
-                .child(div().flex_none().max_w(px(220.)).truncate().font_weight(FontWeight::SEMIBOLD).text_color(rgb(0xd9e8e1)).child(task.name.clone()))
+                .child(div().flex_none().max_w(px(220.)).truncate().font_weight(FontWeight::SEMIBOLD).text_color(rgb(crate::racks::TEXT_PRIMARY)).child(task.name.clone()))
                 .child(div().flex_1().min_w_0().truncate().font_family("Menlo").text_color(rgb(if quiet { 0xff9f0a } else { MUTED })).child(running::row_text(task, now, open)))
-                .child(div().flex_none().w(px(52.)).flex().justify_end().text_color(rgb(0xd9e8e1)).child(running::clock(running::elapsed_secs(task, now))))
+                .child(div().flex_none().w(px(52.)).flex().justify_end().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(running::clock(running::elapsed_secs(task, now))))
                 .child(div().id(gpui::ElementId::Name(format!("task-full-{pane}-{}", task.id).into())).relative().flex_none().cursor_pointer().text_color(rgb(MUTED))
                     .tooltip(tip("Show this task's whole output over the transcript"))
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
@@ -201,8 +201,8 @@ impl Client {
             let mut row = div().flex_none().flex().flex_col().child(header);
             if open {
                 let lines = running::detail_lines(task);
-                let lines_box = div().flex_none().h(px(8. + running::LINE * lines.len() as f32)).px(px(7.)).py(px(4.)).rounded(px(5.)).bg(rgb(0x1a2621)).overflow_hidden()
-                    .flex().flex_col().text_xs().font_family("Menlo").text_color(rgb(0xd9e8e1))
+                let lines_box = div().flex_none().h(px(8. + running::LINE * lines.len() as f32)).px(px(7.)).py(px(4.)).rounded(px(5.)).bg(rgb(crate::racks::SURFACE_CONTROL)).overflow_hidden()
+                    .flex().flex_col().text_xs().font_family("Menlo").text_color(rgb(crate::racks::TEXT_PRIMARY))
                     .children(lines.into_iter().map(|l| div().flex_none().h(px(running::LINE)).truncate().child(if l.is_empty() { " ".to_owned() } else { l })));
                 row = row.child(div().flex_none().h(px(running::detail_height(running::detail_lines(task).len()))).pt(px(4.)).px(px(22.)).flex().flex_col().gap(px(4.))
                     .child(lines_box)
@@ -222,7 +222,7 @@ impl Client {
         let lines = running::full_lines(task, read);
         let button = |label: &'static str, id: String, enabled: bool, run: Box<dyn Fn(&mut Client)>, cx: &mut Context<Self>| {
             let el = div().id(gpui::ElementId::Name(format!("{id}-{agent}").into())).relative().flex_none().px_2().py(px(2.)).rounded_sm().text_xs()
-                .bg(rgb(0x31483e)).text_color(rgb(if enabled { 0xd9e8e1 } else { FAINT }))
+                .bg(rgb(crate::racks::SURFACE_RAISED)).text_color(rgb(if enabled { crate::racks::TEXT_PRIMARY } else { FAINT }))
                 .child(label).child(recorded(agent, &id, &self.controls));
             if enabled {
                 el.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
@@ -242,18 +242,18 @@ impl Client {
         }), cx);
         let header = div().flex_none().h(px(36.)).px_3().flex().items_center().gap_2()
             .child(dot(if quiet { 0xff9f0a } else { 0x30d158 }, 7.))
-            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(rgb(0xd9e8e1)).child(task.name.clone()))
-            .child(div().flex_none().w(px(60.)).flex().justify_end().text_color(rgb(0xd9e8e1)).child(running::clock(running::elapsed_secs(task, now))))
+            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(rgb(crate::racks::TEXT_PRIMARY)).child(task.name.clone()))
+            .child(div().flex_none().w(px(60.)).flex().justify_end().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(running::clock(running::elapsed_secs(task, now))))
             .child(reveal).child(close);
         let rule = || div().flex_none().h(px(1.)).bg(rgb(RULE));
-        let mut view = div().size_full().flex().flex_col().overflow_hidden().bg(rgb(0x0b100e)).border_1().border_color(rgb(RULE)).rounded_md().child(header).child(rule());
+        let mut view = div().size_full().flex().flex_col().overflow_hidden().bg(rgb(crate::racks::SURFACE_CODE)).border_1().border_color(rgb(RULE)).rounded_md().child(header).child(rule());
         if tasks.len() > 1 {
             let mut tabs = div().flex_none().h(px(28.)).px_3().flex().items_center().gap_1().text_xs();
             for other in tasks {
                 let (a, id) = (agent.to_owned(), other.id.clone());
                 let shown = other.id == task.id;
                 tabs = tabs.child(div().id(gpui::ElementId::Name(format!("task-tab-{agent}-{}", other.id).into())).relative().flex_none().px_2().py(px(2.)).rounded_sm().cursor_pointer()
-                    .bg(rgb(if shown { 0x31483e } else { 0x1a2621 })).text_color(rgb(if shown { 0xd9e8e1 } else { MUTED }))
+                    .bg(rgb(if shown { crate::racks::SURFACE_RAISED } else { crate::racks::SURFACE_CONTROL })).text_color(rgb(if shown { crate::racks::TEXT_PRIMARY } else { MUTED }))
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                         this.open_full_task(&a, &id);
                         cx.stop_propagation();
@@ -269,7 +269,7 @@ impl Client {
             view = view.child(div().flex_none().h(px(24.)).px_3().flex().items_center().text_xs().font_family("Menlo").text_color(rgb(MUTED))
                 .child(div().flex_1().min_w_0().truncate().child(if task.kind == TaskKind::Shell { format!("$ {first}") } else { first.to_owned() }))).child(rule());
         }
-        let mut output = div().flex_1().min_h_0().px_3().py_2().flex().flex_col().justify_end().overflow_hidden().text_xs().font_family("Menlo").text_color(rgb(0xd9e8e1));
+        let mut output = div().flex_1().min_h_0().px_3().py_2().flex().flex_col().justify_end().overflow_hidden().text_xs().font_family("Menlo").text_color(rgb(crate::racks::TEXT_PRIMARY));
         if read.is_some_and(|(_, truncated)| *truncated) {
             output = output.child(div().flex_none().h(px(running::LINE)).text_color(rgb(FAINT)).child("Earlier output left out: this shows the last 256 KB."));
         }

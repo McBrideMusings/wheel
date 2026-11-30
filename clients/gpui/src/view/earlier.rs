@@ -64,14 +64,14 @@ impl Client {
         let Some(past) = self.earlier.get(agent).and_then(|e| e.list.get(i)) else { return div() };
         let block = self.conversation_block(agent).or(past.missing.then_some("The agent's store no longer holds this conversation"));
         let mut resume = div().id(gpui::ElementId::Name(format!("resume-{agent}-{id}").into())).relative().flex_none()
-            .px(px(8.)).py(px(2.)).rounded(px(5.)).border_1().border_color(rgb(0x3a5046)).text_xs()
-            .text_color(rgb(if block.is_some() { 0x4f6a5c } else { 0xd9e8e1 }))
+            .px(px(8.)).py(px(2.)).rounded(px(5.)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).text_xs()
+            .text_color(rgb(if block.is_some() { crate::racks::TEXT_TERTIARY } else { crate::racks::TEXT_PRIMARY }))
             .tooltip(tip(block.unwrap_or("Continue this conversation")))
             .child("Resume")
             .child(recorded(agent, &format!("resume:{id}"), &self.controls));
         if block.is_none() {
             let (a, c) = (agent.to_owned(), id.clone());
-            resume = resume.cursor_pointer().hover(|s| s.bg(rgb(0x2c3d34)))
+            resume = resume.cursor_pointer().hover(|s| s.bg(rgb(crate::racks::LINE_HAIRLINE)))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.press(format!("resume {a} {c}"));
@@ -81,9 +81,9 @@ impl Client {
         }
         let divider = div().relative().w_full().flex().flex_col().gap(px(6.)).py(px(6.))
             .child(div().flex().items_center().gap(px(10.))
-                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_xs().text_color(rgb(0x8fa89b)).child(past.title()))
+                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(past.title()))
                 .child(resume))
-            .child(div().h(px(1.)).w_full().bg(rgb(0x2c3d34)))
+            .child(div().h(px(1.)).w_full().bg(rgb(crate::racks::LINE_HAIRLINE)))
             .child(recorded(agent, &format!("earlier:{id}"), &self.controls));
         let mut rows = div().w_full().flex().flex_col().opacity(0.5);
         if let Some(chat) = &past.chat {

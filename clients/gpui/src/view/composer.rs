@@ -23,7 +23,7 @@ const SNIPPETS: f32 = 26.;
 
 /// The hint line above the composer; none for an empty hint, which reserves nothing.
 pub(super) fn hint_line(hint: &str) -> Option<gpui::Div> {
-    (!hint.is_empty()).then(|| div().flex_none().h(px(HINT - 4.)).mt_1().text_xs().text_color(rgb(0x8fa89b)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(hint.to_owned()))
+    (!hint.is_empty()).then(|| div().flex_none().h(px(HINT - 4.)).mt_1().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(hint.to_owned()))
 }
 
 /// The `chat.snippets` buttons above `agent`'s composer in `pane`, one line, the ones that do not fit
@@ -36,8 +36,8 @@ pub(super) fn snippet_row(agent: &str, pane: &str, snippets: &[composer::Snippet
     let mut row = div().flex_none().h(px(SNIPPETS - 4.)).mt_1().flex().items_center().gap(px(6.)).overflow_hidden().child(recorded(agent, "snippets", controls));
     for (i, snippet) in snippets.iter().enumerate() {
         let (a, p, text) = (agent.to_owned(), pane.to_owned(), snippet.text.clone());
-        row = row.child(div().id(gpui::ElementId::Name(format!("snippet-{agent}-{i}").into())).relative().flex_none().h(px(SNIPPETS - 4.)).flex().items_center().px_2().rounded(px(6.)).bg(rgb(0x24302a))
-            .text_xs().text_color(rgb(0xd9e8e1)).whitespace_nowrap().cursor_pointer().tooltip(crate::tooltip::tip(&snippet.text))
+        row = row.child(div().id(gpui::ElementId::Name(format!("snippet-{agent}-{i}").into())).relative().flex_none().h(px(SNIPPETS - 4.)).flex().items_center().px_2().rounded(px(6.)).bg(rgb(crate::racks::SURFACE_RAISED))
+            .text_xs().text_color(rgb(crate::racks::TEXT_PRIMARY)).whitespace_nowrap().cursor_pointer().tooltip(crate::tooltip::tip(&snippet.text))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 this.insert_snippet(&a, &p, &text, window, cx);
@@ -51,23 +51,36 @@ pub(super) fn snippet_row(agent: &str, pane: &str, snippets: &[composer::Snippet
 
 /// The lines the composer grows to before a longer draft scrolls inside it.
 const COMPOSER_LINES: usize = 10;
-/// The composer box around its lines: `py_1` above and below, and the 1 px border.
-const COMPOSER_INSET: f32 = 10.;
+/// The Racks composer (HANDOFF.md §4.6, D-Main's desktop sizes): its padding above the draft and
+/// below the button row, its sides, its corner radius and its 1 px border.
+pub(super) const COMPOSER_TOP: f32 = 12.;
+pub(super) const COMPOSER_BOTTOM: f32 = 8.;
+pub(super) const COMPOSER_SIDE: f32 = 8.;
+pub(super) const COMPOSER_RADIUS: f32 = 22.;
+/// The draft's own side padding inside the box, so its first letter lines up with the + under it.
+pub(super) const DRAFT_SIDE: f32 = 8.;
+/// The composer box around its lines: the padding above and below, and the 1 px border.
+const COMPOSER_INSET: f32 = COMPOSER_TOP + COMPOSER_BOTTOM + 2.;
 /// The + at the start of the button row, and the microphone and the round button at its end, each this wide and tall.
-pub(super) const ROW_BUTTON: f32 = 18.;
+pub(super) const ROW_BUTTON: f32 = 32.;
+/// The gap between the button row's items.
+pub(super) const ROW_GAP: f32 = 6.;
+/// The keys the button row names before the microphone (HANDOFF.md §7.3), and the room it keeps.
+pub(super) const KEYS_HINT: &str = "⏎ send · ⌘. stop";
+const KEYS_HINT_W: f32 = 92.;
 /// The room across the composer box that is neither draft nor button: the pane's 1 px border and
-/// `p_2`, the box's border and `px_2`.
-const COMPOSER_CHROME: f32 = 2. + 16. + 2. + 16.;
-/// The button row's room that its extras cannot take: the chrome, then the +, the microphone and
-/// the round button, each with its gap.
-pub(super) const BUTTON_ROW_CHROME: f32 = COMPOSER_CHROME + 3. * (ROW_BUTTON + 8.);
+/// `p_2`, the box's border and its sides.
+const COMPOSER_CHROME: f32 = 2. + 16. + 2. + 2. * COMPOSER_SIDE;
+/// The button row's room that its extras cannot take: the chrome, then the +, the keys, the
+/// microphone and the round button, each with its gap.
+pub(super) const BUTTON_ROW_CHROME: f32 = COMPOSER_CHROME + 3. * (ROW_BUTTON + ROW_GAP) + KEYS_HINT_W + ROW_GAP;
 /// The prompt above the composer that names the model before dictation downloads it: five lines
 /// of `text_xs` and its padding, so the source and the folder show in a split pane.
 const DICTATION_PROMPT: f32 = 84.;
 /// The gap between the draft's last line and the button row under it.
-pub(super) const BUTTON_ROW_GAP: f32 = 4.;
-/// The draft's text size, `text_sm`'s 0.875 rem.
-pub(super) const COMPOSER_TEXT_REMS: f32 = 0.875;
+pub(super) const BUTTON_ROW_GAP: f32 = 10.;
+/// The draft's text size: D-Main's 14.5 pt, over the 16 pt rem.
+pub(super) const COMPOSER_TEXT_REMS: f32 = 14.5 / 16.;
 /// The widest a refusal under the composer's text gets, and the gap before it.
 const ERROR_W: f32 = 260.;
 const ERROR_GAP: f32 = 8.;
@@ -88,7 +101,7 @@ pub(super) struct ComposerFit {
 /// one-line `COMPOSER` height up to `COMPOSER_LINES`, past which the text scrolls.
 pub(super) fn composer_fit(window: &Window, draft: &str, error: Option<&str>, pane_w: f32) -> ComposerFit {
     let error_w = error.map_or(0., |e| (title::text_width(window, e, 12.).ceil()).min(ERROR_W));
-    let text_w = (pane_w - COMPOSER_CHROME - if error.is_some() { error_w + ERROR_GAP } else { 0. }).max(20.);
+    let text_w = (pane_w - COMPOSER_CHROME - 2. * DRAFT_SIDE - if error.is_some() { error_w + ERROR_GAP } else { 0. }).max(20.);
     // At the size the text div sets (`text_sm`), not the window's default.
     let mut style = window.text_style();
     style.font_size = gpui::rems(COMPOSER_TEXT_REMS).into();
@@ -332,17 +345,24 @@ impl Client {
     }
 
     /// A key in the focused composer that is about the turn and its queue, after a waiting
-    /// request had its chance: Esc or Up with nothing typed takes back the unanswered message,
-    /// Esc otherwise stops a running turn, as Control-C does, and Control-Return while a turn
-    /// runs sends the draft to go first.
+    /// request had its chance: Command-period stops a running turn (HANDOFF.md §7.3), as Esc
+    /// and Control-C do; Esc or Up with nothing typed takes back the unanswered message first, and
+    /// Control-Return while a turn runs sends the draft to go first.
     pub(super) fn queue_key(&mut self, e: &KeyDownEvent) -> bool {
         let k = &e.keystroke;
-        if k.modifiers.platform || k.modifiers.alt || self.link != Link::Up {
+        if self.link != Link::Up {
             return false;
         }
         let Some((agent, _)) = self.focused_agent() else { return false };
-        let empty = self.drafts.get(&agent).is_none_or(|d| d.trim().is_empty());
         let busy = self.transcripts.get(&agent).is_some_and(Transcript::busy);
+        if k.modifiers.platform && k.key == "." && !k.modifiers.control && !k.modifiers.alt && !k.modifiers.shift && !e.is_held && busy {
+            self.stop_turn(&agent);
+            return true;
+        }
+        if k.modifiers.platform || k.modifiers.alt {
+            return false;
+        }
+        let empty = self.drafts.get(&agent).is_none_or(|d| d.trim().is_empty());
         let plain = !k.modifiers.control && !k.modifiers.shift && !e.is_held;
         match k.key.as_str() {
             "escape" | "up" if plain && empty && self.take_back(&agent) => true,
@@ -654,7 +674,7 @@ pub(super) fn drop_target(agent: Option<&str>, over: bool, on_drop: fn(&mut Clie
             });
         }).absolute().top_0().left_0().size_full())
         // Over everything else and never part of the layout, so the composer stays where it is.
-        .when(over, |d| d.child(div().absolute().top_0().left_0().size_full().border_1().border_color(rgb(0x7fb89a)).rounded_sm()))
+        .when(over, |d| d.child(div().absolute().top_0().left_0().size_full().border_1().border_color(rgb(crate::racks::ACCENT)).rounded_sm()))
 }
 
 /// The + at the start of the composer row (the phone's `AttachMenu`, design §8.6 K1), `icon`
@@ -664,7 +684,7 @@ pub(super) fn drop_target(agent: Option<&str>, over: bool, on_drop: fn(&mut Clie
 pub(super) fn plus_button(agent: &str, open: bool, at: usize, items: &[PlusAction], icon: Option<gpui::AnyElement>, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
     let a = agent.to_owned();
     let mut button = div().id(gpui::ElementId::Name(format!("plus-{agent}").into())).tooltip(crate::tooltip::tip("Add files and more"))
-        .relative().flex_none().w(px(ROW_BUTTON)).h(px(ROW_BUTTON)).flex().items_center().justify_center().cursor_pointer().text_color(rgb(0x8fa89b))
+        .relative().flex_none().w(px(ROW_BUTTON)).h(px(ROW_BUTTON)).flex().items_center().justify_center().cursor_pointer().rounded_full().bg(rgb(crate::racks::SURFACE_RAISED)).text_color(rgb(crate::racks::TEXT_PRIMARY))
         .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
             // The pane under the button closes any menu on a press; this press is the button's.
             cx.stop_propagation();
@@ -676,13 +696,13 @@ pub(super) fn plus_button(agent: &str, open: bool, at: usize, items: &[PlusActio
         .child(recorded(agent, "plus", controls));
     if open {
         // Recorded as `menu:+`, so the pane host's overlay lets it over a card's page view, as a config menu is.
-        let mut list = div().relative().flex().flex_col().min_w(px(140.)).rounded_sm().bg(rgb(0x22302a)).border_1().border_color(rgb(0x3d5247)).py_1().text_xs().text_color(rgb(0xd9e8e1))
+        let mut list = div().relative().flex().flex_col().min_w(px(140.)).rounded(px(10.)).bg(rgba(crate::racks::MENU_BG_RGBA)).border_1().border_color(rgb(crate::racks::MENU_BORDER)).py_1().text_xs().text_color(rgb(crate::racks::TEXT_PRIMARY))
             .child(recorded(agent, &format!("menu:{PLUS_MENU}"), controls));
         for (row, action) in items.iter().copied().enumerate() {
             let a = agent.to_owned();
             let mut entry = div().relative().px_2().py_1().cursor_pointer().flex().gap_2().whitespace_nowrap();
             if row == at {
-                entry = entry.bg(rgb(0x31483e));
+                entry = entry.bg(rgb(crate::racks::MENU_SELECTED));
             }
             list = list.child(entry
                 .child(action.title())
@@ -708,7 +728,7 @@ pub(super) fn mic_button(agent: &str, d: &crate::dictation::Dictation, icon: Opt
     let a = agent.to_owned();
     let tip = if recording { "Stop dictating and put the text in the message" } else { "Dictate: speak, then press again" };
     div().id(gpui::ElementId::Name(format!("dictate-{agent}").into())).tooltip(crate::tooltip::tip(tip))
-        .relative().flex_none().w(px(ROW_BUTTON)).h(px(ROW_BUTTON)).flex().items_center().justify_center().rounded_sm()
+        .relative().flex_none().w(px(ROW_BUTTON)).h(px(ROW_BUTTON)).flex().items_center().justify_center().rounded_full().bg(rgb(crate::racks::SURFACE_RAISED))
         .when(!busy, |d| d.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
             this.toggle_dictation(&a);
             cx.stop_propagation();
@@ -721,7 +741,7 @@ pub(super) fn mic_button(agent: &str, d: &crate::dictation::Dictation, icon: Opt
 
 /// The symbol and colour the microphone draws for `agent`: a red stop while it records.
 pub(super) fn mic_symbol(d: &crate::dictation::Dictation, agent: &str) -> (&'static str, u32) {
-    if d.recording_for(agent) { ("stop.circle.fill", 0xe07070) } else { ("mic", 0x8fa89b) }
+    if d.recording_for(agent) { ("stop.circle.fill", crate::racks::STOPPED) } else { ("mic", crate::racks::TEXT_PRIMARY) }
 }
 
 /// The prompt's height above `agent`'s composer: there while it asks or downloads.
@@ -735,7 +755,7 @@ pub(super) fn dictation_prompt_height(d: &crate::dictation::Dictation, agent: Op
 /// model on the Mac. While it downloads, its progress and Cancel.
 pub(super) fn dictation_prompt(agent: &str, d: &crate::dictation::Dictation, model: &crate::speech_models::Model, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Div {
     let button = |label: &'static str, id: &'static str, run: fn(&mut Client), cx: &mut Context<Client>| {
-        div().id(gpui::ElementId::Name(format!("dictation-{id}-{agent}").into())).relative().px_2().rounded_sm().cursor_pointer().bg(rgb(0x31483e)).text_color(rgb(0xd9e8e1))
+        div().id(gpui::ElementId::Name(format!("dictation-{id}-{agent}").into())).relative().px_2().rounded_sm().cursor_pointer().bg(rgb(crate::racks::SURFACE_RAISED)).text_color(rgb(crate::racks::TEXT_PRIMARY))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                 run(this);
                 cx.stop_propagation();
@@ -750,8 +770,8 @@ pub(super) fn dictation_prompt(agent: &str, d: &crate::dictation::Dictation, mod
         _ => crate::dictation::prompt(&model, &crate::speech_models::root()),
     };
     let asking = d.phase == crate::dictation::Phase::Asking;
-    div().flex_none().h(px(DICTATION_PROMPT)).mt_1().px_2().py_1().rounded_sm().bg(rgb(0x1f2b26)).border_1().border_color(rgb(0x2c3d34))
-        .flex().gap_2().text_xs().text_color(rgb(0xd9e8e1)).overflow_hidden()
+    div().flex_none().h(px(DICTATION_PROMPT)).mt_1().px_2().py_1().rounded_sm().bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::LINE_HAIRLINE))
+        .flex().gap_2().text_xs().text_color(rgb(crate::racks::TEXT_PRIMARY)).overflow_hidden()
         // The text wraps beside the buttons, so however long the folder is it never pushes them out of the box.
         .child(div().flex_1().min_w_0().h_full().overflow_hidden().child(text))
         .child(div().flex_none().flex().flex_col().gap_1()
@@ -766,10 +786,10 @@ pub(super) fn dictation_prompt(agent: &str, d: &crate::dictation::Dictation, mod
 pub(super) fn right_button(agent: &str, pane: &str, state: crate::composer::RightButton, icon: Option<gpui::AnyElement>, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
     use crate::composer::RightButton::*;
     let (name, tip, fallback, bg) = match state {
-        Stop => ("stop", "Stop (Esc or ⌃C)", "■", 0x31483e),
-        Send => ("send", "Send (Return)", "↑", 0x7fb89a),
-        Voice => ("voice", "Voice mode: talk to the agent and hear it", "◉", 0xd9e8e1),
-        Idle => ("send", "Type a message to send", "↑", 0x31483e),
+        Stop => ("stop", "Stop (⌘. or Esc)", "■", crate::racks::SURFACE_RAISED),
+        Send => ("send", "Send (Return)", "↑", crate::racks::ACCENT),
+        Voice => ("voice", "Voice mode: talk to the agent and hear it", "◉", crate::racks::SURFACE_RAISED),
+        Idle => ("send", "Type a message to send", "↑", crate::racks::SURFACE_RAISED),
     };
     let (a, p) = (agent.to_owned(), pane.to_owned());
     div().id(gpui::ElementId::Name(format!("right-{agent}").into())).tooltip(crate::tooltip::tip(tip))
@@ -793,9 +813,10 @@ pub(super) fn right_button(agent: &str, pane: &str, state: crate::composer::Righ
 pub(super) fn right_symbol(state: crate::composer::RightButton) -> (&'static str, u32) {
     use crate::composer::RightButton::*;
     match state {
-        Stop => ("stop.fill", 0xd9e8e1),
-        Send | Idle => ("arrow.up", 0x0e1311),
-        Voice => ("waveform", 0x0e1311),
+        Stop => ("stop.fill", crate::racks::TEXT_PRIMARY),
+        Voice => ("waveform", crate::racks::TEXT_PRIMARY),
+        Idle => ("arrow.up", crate::racks::TEXT_PRIMARY),
+        Send => ("arrow.up", 0xFFFFFF),
     }
 }
 
@@ -805,23 +826,23 @@ pub(super) fn attachment_chips(agent: &str, tray: &Tray, doc: impl Fn() -> Optio
     let mut row = div().flex_none().h(px(CHIPS - 4.)).mt_1().flex().gap(px(6.)).overflow_hidden().child(recorded(agent, "chips", controls));
     for item in tray.items() {
         let (a, id) = (agent.to_owned(), item.id);
-        let thumb = div().flex_none().w(px(32.)).h(px(32.)).rounded(px(6.)).overflow_hidden().bg(rgb(0x24302a)).flex().items_center().justify_center();
+        let thumb = div().flex_none().w(px(32.)).h(px(32.)).rounded(px(6.)).overflow_hidden().bg(rgb(crate::racks::SURFACE_RAISED)).flex().items_center().justify_center();
         let thumb = if let Some(png) = &item.thumbnail {
             thumb.child(img(std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png.clone()))).w(px(32.)).h(px(32.)).object_fit(gpui::ObjectFit::Cover))
         } else {
             thumb.children(doc())
         };
         let (detail, tint) = match &item.failed {
-            Some(why) => (why.clone(), 0xe07070),
-            None => (item.detail.clone(), 0x8fa89b),
+            Some(why) => (why.clone(), crate::racks::STOPPED),
+            None => (item.detail.clone(), crate::racks::TEXT_SECONDARY),
         };
         row = row.child(div().relative().flex_none().flex().items_center().gap(px(6.)).pl(px(4.)).pr(px(6.)).py(px(4.)).rounded(px(8.))
-            .bg(rgb(if item.failed.is_some() { 0x3a2424 } else { 0x24302a }))
+            .bg(rgb(if item.failed.is_some() { 0x3a2424 } else { crate::racks::SURFACE_RAISED }))
             .child(thumb)
             .child(div().flex().flex_col().max_w(px(160.)).overflow_hidden().whitespace_nowrap().text_xs()
-                .child(div().text_color(rgb(0xd9e8e1)).text_ellipsis().child(item.name.clone()))
+                .child(div().text_color(rgb(crate::racks::TEXT_PRIMARY)).text_ellipsis().child(item.name.clone()))
                 .child(div().text_color(rgb(tint)).text_ellipsis().child(detail)))
-            .child(div().relative().flex_none().cursor_pointer().text_xs().text_color(rgb(0x8fa89b)).child("✕")
+            .child(div().relative().flex_none().cursor_pointer().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("✕")
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                     this.remove_attachment(&a, id);
                     cx.stop_propagation();
@@ -837,19 +858,19 @@ pub(super) fn attachment_chips(agent: &str, tray: &Tray, doc: impl Fn() -> Optio
 /// prefixed name and its description, the highlighted one shaded. A click picks a row.
 pub(super) fn command_list(agent: &str, harness: &str, rows: &[Command], at: usize, prefix: char, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Div {
     let start = (at + 1).saturating_sub(COMMAND_ROWS);
-    let mut list = div().flex_none().flex().flex_col().mt_1().p(px(2.)).rounded_sm().bg(rgb(0x1d2823)).border_1().border_color(rgb(0x2c3d34))
+    let mut list = div().flex_none().flex().flex_col().mt_1().p(px(2.)).rounded_sm().bg(rgb(crate::racks::SURFACE_SHEET)).border_1().border_color(rgb(crate::racks::LINE_HAIRLINE))
         .child(recorded(agent, "command-list", controls));
     for (i, command) in rows.iter().enumerate().skip(start).take(COMMAND_ROWS) {
         let (a, h, name) = (agent.to_owned(), harness.to_owned(), command.name.clone());
         list = list.child(div().relative().h(px(COMMAND_ROW)).flex().items_center().gap_2().px_2().rounded_sm().cursor_pointer().overflow_hidden().whitespace_nowrap()
-            .when(i == at, |d| d.bg(rgb(0x31483e)))
+            .when(i == at, |d| d.bg(rgb(crate::racks::SURFACE_RAISED)))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                 this.pick_command(&a, &h, &name);
                 cx.stop_propagation();
                 cx.notify();
             }))
-            .child(div().text_color(rgb(0xd9e8e1)).child(format!("{prefix}{}", command.name)))
-            .child(div().text_xs().text_color(rgb(0x8fa89b)).child(command.description.clone()))
+            .child(div().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(format!("{prefix}{}", command.name)))
+            .child(div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(command.description.clone()))
             .child(recorded(agent, &format!("command:{}", command.name), controls)));
     }
     list
@@ -861,7 +882,7 @@ pub(super) fn command_list(agent: &str, harness: &str, rows: &[Command], at: usi
 pub(super) fn queue_line(agent: &str, turn: u64, queued: bool, reload: bool, queue: &QueueView, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> Option<gpui::Div> {
     let button = |label: &'static str, id: String, act: fn(&mut Client, &str, u64), cx: &mut Context<Client>| {
         let a = agent.to_owned();
-        div().relative().cursor_pointer().text_color(rgb(0x7fb89a))
+        div().relative().cursor_pointer().text_color(rgb(crate::racks::ACCENT))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                 act(this, &a, turn);
                 cx.stop_propagation();
@@ -874,9 +895,9 @@ pub(super) fn queue_line(agent: &str, turn: u64, queued: bool, reload: bool, que
     if !queued {
         return (queue.unanswered == Some(turn)).then(|| line.child(button("Edit", format!("unsend:edit:{turn}"), Client::edit_message, cx)));
     }
-    let mut line = line.child(div().text_color(rgb(0x8fa89b)).child("Queued"));
+    let mut line = line.child(div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("Queued"));
     if queue.sending_now.contains(&turn) {
-        return Some(line.child(div().text_color(rgb(0x7fb89a)).child("Sending now…")));
+        return Some(line.child(div().text_color(rgb(crate::racks::ACCENT)).child("Sending now…")));
     }
     line = line.child(button("Send now", format!("queue:now:{turn}"), Client::send_now, cx))
         .when(!reload, |line| line.child(button("Edit", format!("queue:edit:{turn}"), Client::edit_message, cx)))
