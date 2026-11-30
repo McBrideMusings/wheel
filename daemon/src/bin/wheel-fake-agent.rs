@@ -34,6 +34,9 @@
 //!   `--disallowedTools` as `<allowed> denied=<disallowed>`, each `-` when unset;
 //! - "slow start" (sent with a `uuid`) is held unread for up to five seconds; an `interrupt`
 //!   meanwhile drops it, names it in `still_queued` and ends the turn with nothing of it kept;
+//! - "dropped by the agent" (sent with a `uuid`) is dropped unread the first time the process
+//!   would take it in: no echo, only a `command_lifecycle` naming it `cancelled`, as Claude Code
+//!   reports a queued message it drops; a later copy of the same text runs;
 //! - "show model" reports `model: <the --model flag>` (`-` when there is none);
 //! - "show voice" fires the `UserPromptSubmit` hooks `initialize` registered, as Claude Code does
 //!   before each prompt, and reports `voice: <the first five words of their additionalContext>`
@@ -326,6 +329,8 @@ struct State {
     waiting: Mutex<HashSet<String>>,
     /// The id of a "slow start" prompt that has not been taken in yet: an interrupt now drops it.
     starting: Mutex<Option<String>>,
+    /// The texts of "dropped by the agent" messages dropped once already; the next copy runs.
+    dropped: Mutex<HashSet<String>>,
     /// The `UserPromptSubmit` hook callback ids `initialize` registered.
     prompt_hooks: Mutex<Vec<String>>,
 }
@@ -1092,6 +1097,7 @@ async fn main() {
         gate: Mutex::new((false, None)),
         waiting: Mutex::new(HashSet::new()),
         starting: Mutex::new(None),
+        dropped: Mutex::new(HashSet::new()),
         prompt_hooks: Mutex::new(Vec::new()),
     });
     let (prompts, mut prompts_rx) = mpsc::unbounded_channel::<Prompt>();
@@ -1303,6 +1309,10 @@ async fn slow_start(state: &State, uuid: &str) -> bool {
 fn taken(out: &Out, state: &State, session: &str, prompt: Prompt) -> Option<String> {
     if let Some(uuid) = &prompt.uuid {
         if !state.waiting.lock().unwrap().remove(uuid) {
+            return None;
+        }
+        if prompt.text.contains("dropped by the agent") && state.dropped.lock().unwrap().insert(prompt.text.clone()) {
+            out.send(json!({"type": "command_lifecycle", "command_uuid": uuid, "state": "cancelled", "session_id": session}));
             return None;
         }
         out.send(json!({

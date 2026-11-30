@@ -4,18 +4,18 @@
 //! wheeld parses the entries, runs `state` on its `every` timer, runs `command` on a press, and
 //! tells every client when a space's list changes. The client only draws it.
 
-use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use wheel_proto::{ServerMsg, SettingOrigin, TitleButtonInfo, TitleSide};
+use wheel_proto::{ServerMsg, SettingOrigin, SpaceInfo, TitleButtonInfo, TitleSide};
 
 use crate::server::AppState;
 use crate::settings::FILE;
 
-/// How often wheeld looks at the files and which `state` commands are due.
-const TICK: Duration = Duration::from_secs(1);
+/// How often the loop looks again for a `wheel.toml` folder it could not watch.
+const WATCH_RETRY: Duration = Duration::from_secs(5);
 /// A `state` command that runs longer than this is killed and counts as printing nothing.
 const STATE_TIMEOUT: Duration = Duration::from_secs(5);
 /// A `command` run by a press is killed after this long.
@@ -188,6 +188,9 @@ pub(crate) fn info(entry: &Entry, printed: Option<&Printed>) -> TitleButtonInfo 
 pub(crate) struct Buttons {
     seen: HashMap<(String, String), Seen>,
     told: HashMap<String, Vec<TitleButtonInfo>>,
+    /// Entries read ahead for a space about to be made, by its real folder, so the layout that
+    /// first lists it can be preceded by its list without reading a file under the spaces lock.
+    ahead: HashMap<String, Vec<Entry>>,
     /// Buttons whose `command` is running, so a second press waits for it.
     pressing: HashSet<(String, String)>,
     /// The id the next `state` run gets.
@@ -245,6 +248,63 @@ impl AppState {
             .collect())
     }
 
+    /// Every space's buttons now, by space id, for the `status` reply.
+    pub(crate) async fn title_button_lists(&self) -> BTreeMap<String, Vec<TitleButtonInfo>> {
+        let spaces: Vec<(String, String)> =
+            self.spaces.lock().unwrap().spaces.iter().map(|s| (s.id.clone(), s.cwd.clone())).collect();
+        let machine = self.machine_file();
+        // Reading a project folder can stall on a guarded or synced volume.
+        let Ok(resolved) = tokio::task::spawn_blocking(move || resolve_all(&machine, &spaces)).await
+        else {
+            return BTreeMap::new();
+        };
+        let buttons = self.title_buttons.lock().unwrap();
+        resolved
+            .into_iter()
+            .map(|(id, _, entries)| {
+                let list = entries.iter().map(|e| info(e, printed_for(&buttons.seen, &id, e))).collect();
+                (id, list)
+            })
+            .collect()
+    }
+
+    /// Read the entries of a space about to be made in `cwd`, off the runtime's threads, for
+    /// [`Self::announce_title_buttons`]. [`Self::forget_title_buttons_ahead`] drops them after.
+    pub(crate) async fn read_title_buttons_ahead(&self, cwd: &str) {
+        let cwd = crate::spaces::real_dir(cwd);
+        let machine = self.machine_file();
+        let dir = cwd.clone();
+        // Reading a project folder can stall on a guarded or synced volume.
+        if let Ok(entries) = tokio::task::spawn_blocking(move || resolve(&machine, &dir)).await {
+            self.title_buttons.lock().unwrap().ahead.insert(cwd, entries);
+        }
+    }
+
+    pub(crate) fn forget_title_buttons_ahead(&self, cwd: &str) {
+        self.title_buttons.lock().unwrap().ahead.remove(&crate::spaces::real_dir(cwd));
+    }
+
+    /// Send `title_buttons_changed` for each of `spaces` its clients were never told about whose
+    /// entries were read ahead, so the layout that first lists a new space reaches a client after
+    /// its buttons and its row draws whole from its first frame. Called with the spaces lock held,
+    /// just before that layout goes out; it reads no file. A space made another way gets its list
+    /// from the next pass of the loop.
+    pub(crate) fn announce_title_buttons(&self, spaces: &[SpaceInfo]) {
+        let mut buttons = self.title_buttons.lock().unwrap();
+        for space in spaces {
+            if buttons.told.contains_key(&space.id) {
+                continue;
+            }
+            let Some(entries) = buttons.ahead.remove(&space.cwd) else {
+                continue;
+            };
+            let list: Vec<TitleButtonInfo> =
+                entries.iter().map(|e| info(e, printed_for(&buttons.seen, &space.id, e))).collect();
+            buttons.told.insert(space.id.clone(), list.clone());
+            let _ = self.global.send(ServerMsg::TitleButtonsChanged { space: space.id.clone(), buttons: list });
+        }
+    }
+
     /// Run button `id`'s `command` in the space's directory, detached; its exit is logged. Refused
     /// for a button with no command, one its `state` printed `enabled: false` for, and one whose
     /// command is still running.
@@ -275,7 +335,7 @@ impl AppState {
             return Ok(());
         };
         tokio::spawn(async move {
-            match run(&command, &cwd, &key.0, PRESS_TIMEOUT).await {
+            match run(&command, &cwd, &key.0, PRESS_TIMEOUT, &state.warden).await {
                 Ok((status, _)) => {
                     tracing::info!(space = %key.0, button = %key.1, %status, "title button command finished")
                 }
@@ -288,23 +348,104 @@ impl AppState {
         Ok(())
     }
 
-    /// Start the loop that keeps every space's buttons current: each second it reads both files
-    /// and starts the `state` commands that are due, and sends `title_buttons_changed` for a space
-    /// whose list is not the one its clients were last told. Call once, inside the tokio runtime.
+    /// Start the loop that keeps every space's buttons current. Each pass reads both files, starts
+    /// the `state` commands that are due in spaces some client's window shows, and sends
+    /// `title_buttons_changed` for a space whose list is not the one its clients were last told.
+    /// A pass runs when one of the files changes, a space is added or removed, a client reports a
+    /// view, a `state` run finishes, or the next `state` command falls due; nothing else wakes it.
+    /// Call once, inside the tokio runtime.
     pub fn start_title_buttons(&self) {
         let Some(state) = self.me.upgrade() else {
             return;
         };
+        let mut spaces_changed = self.global.subscribe();
         tokio::spawn(async move {
-            let mut tick = tokio::time::interval(TICK);
+            // The files the watch covers; `None` while no watch stands.
+            let mut watching: Option<Vec<PathBuf>> = None;
+            let mut watch = None;
+            let mut warned = false;
             loop {
-                tick.tick().await;
-                state.title_buttons_tick().await;
+                // The watch stands before the pass reads, so a save lands in the read or wakes the
+                // next pass.
+                let files = state.title_button_files();
+                let present: Vec<PathBuf> = files
+                    .iter()
+                    .filter(|f| f.parent().is_some_and(Path::is_dir))
+                    .cloned()
+                    .collect();
+                if watching.as_ref() != Some(&present) {
+                    match crate::web::watch_files(&present) {
+                        Ok(w) => {
+                            watch = Some(w);
+                            watching = Some(present.clone());
+                            warned = false;
+                        }
+                        Err(e) => {
+                            if !warned {
+                                tracing::warn!(error = %e, "could not watch the wheel.toml files; retrying every {} s", WATCH_RETRY.as_secs());
+                                warned = true;
+                            }
+                            watch = None;
+                            watching = None;
+                        }
+                    }
+                }
+                // hack: a folder that does not exist yet (an unmounted volume, a project made later)
+                // is looked for again every WATCH_RETRY; watch its nearest existing ancestor if that
+                // delay ever matters.
+                let retry = (watching.is_none() || present.len() < files.len())
+                    .then(|| Instant::now() + WATCH_RETRY);
+                let next = state.title_buttons_tick().await;
+                let until = match (next, retry) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                }
+                .map(tokio::time::Instant::from_std);
+                loop {
+                    tokio::select! {
+                        Some(()) = async {
+                            match watch.as_mut() {
+                                Some((_, rx)) => rx.recv().await,
+                                None => std::future::pending().await,
+                            }
+                        } => {
+                            // A save is often several writes; one pass covers them.
+                            if let Some((_, rx)) = watch.as_mut() {
+                                crate::fswatch::settle(rx, crate::web::DEBOUNCE, crate::web::SETTLE_MOST).await;
+                            }
+                            break;
+                        }
+                        () = state.title_wake.notified() => break,
+                        msg = spaces_changed.recv() => match msg {
+                            Ok(ServerMsg::Spaces { .. }) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
+                            Ok(_) => {}
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                        },
+                        () = async {
+                            match until {
+                                Some(at) => tokio::time::sleep_until(at).await,
+                                None => std::future::pending().await,
+                            }
+                        } => break,
+                    }
+                }
             }
         });
     }
 
-    async fn title_buttons_tick(&self) {
+    /// The files a pass reads: this machine's `wheel.toml` and each space's.
+    fn title_button_files(&self) -> Vec<PathBuf> {
+        let mut files = vec![self.machine_file()];
+        let spaces = self.spaces.lock().unwrap();
+        files.extend(spaces.spaces.iter().map(|s| Path::new(&s.cwd).join(FILE)));
+        files.sort();
+        files.dedup();
+        files
+    }
+
+    /// Run a pass of the loop [`Self::start_title_buttons`] starts. Returns when the next `state`
+    /// command of a shown space falls due, or `None` when none will until something changes.
+    async fn title_buttons_tick(&self) -> Option<Instant> {
         let spaces: Vec<(String, String)> = self
             .spaces
             .lock()
@@ -318,10 +459,14 @@ impl AppState {
         let Ok(resolved) =
             tokio::task::spawn_blocking(move || resolve_all(&machine, &read_spaces)).await
         else {
-            return;
+            return None;
         };
+        // A space no window shows runs no `state` command; once one shows it, its stale `ran`
+        // makes it due on the pass the view report wakes.
+        let shown = self.shown_spaces();
         let mut due: Vec<(String, String, String, String, u64)> = Vec::new();
         let mut changed: Vec<(String, Vec<TitleButtonInfo>)> = Vec::new();
+        let mut next: Option<Instant> = None;
         {
             let mut buttons = self.title_buttons.lock().unwrap();
             let live: Vec<&String> = spaces.iter().map(|(id, _)| id).collect();
@@ -346,7 +491,7 @@ impl AppState {
                         || seen
                             .ran
                             .is_none_or(|t| t.elapsed() >= Duration::from_secs(e.every));
-                    if stale && seen.running.is_none() {
+                    if stale && seen.running.is_none() && shown.contains(space) {
                         if seen.command != *command {
                             seen.printed = None;
                         }
@@ -354,6 +499,10 @@ impl AppState {
                         seen.running = Some(run_id);
                         buttons.next_run += 1;
                         due.push((space.clone(), e.id.clone(), command.clone(), cwd.clone(), run_id));
+                    } else if let (Some(ran), None, true) = (seen.ran, seen.running, shown.contains(space)) {
+                        // A run in flight wakes the loop when it finishes; this one is idle until then.
+                        let at = ran + Duration::from_secs(e.every);
+                        next = Some(next.map_or(at, |n| n.min(at)));
                     }
                 }
                 let list: Vec<TitleButtonInfo> = entries
@@ -373,11 +522,9 @@ impl AppState {
                 .send(ServerMsg::TitleButtonsChanged { space, buttons });
         }
         for (space, id, command, cwd, run_id) in due {
-            let Some(state) = self.me.upgrade() else {
-                return;
-            };
+            let state = self.me.upgrade()?;
             tokio::spawn(async move {
-                let printed = match run(&command, &cwd, &space, STATE_TIMEOUT).await {
+                let printed = match run(&command, &cwd, &space, STATE_TIMEOUT, &state.warden).await {
                     Ok((0, out)) => {
                         let line = out.lines().rev().find(|l| !l.trim().is_empty());
                         match line.map(serde_json::from_str::<Printed>) {
@@ -406,20 +553,26 @@ impl AppState {
                         seen.running = None;
                     }
                 }
+                drop(buttons);
+                state.title_wake.notify_one();
             });
         }
+        next
     }
 }
 
-/// Run `command` through `/bin/sh -c` in `cwd`, as the leader of its own process group; its exit
-/// code and the first [`OUTPUT_CAP`] bytes of stdout. After `limit` the whole group is killed, so a
-/// `state` that backgrounds or pipes into something leaves nothing running.
+/// Run `command` through `/bin/sh -c` in `cwd`, in a warden-led process group
+/// ([`crate::refresh::Group`]); its exit code and the first [`OUTPUT_CAP`] bytes of stdout. The
+/// whole group is killed when the command ends or after `limit`, so a `state` that backgrounds or
+/// pipes into something leaves nothing running, and the warden kills it if wheeld exits mid-run.
 async fn run(
     command: &str,
     cwd: &str,
     space: &str,
     limit: Duration,
+    warden: &Path,
 ) -> Result<(i32, String), String> {
+    let mut group = crate::refresh::Group::arm(space, warden).await?;
     let mut child = tokio::process::Command::new("/bin/sh")
         .arg("-c")
         .arg(command)
@@ -429,10 +582,10 @@ async fn run(
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
-        .process_group(0)
+        .process_group(group.pgid)
+        .kill_on_drop(true)
         .spawn()
         .map_err(|e| e.to_string())?;
-    let pid = child.id().ok_or("the command ended before it started")?;
     let out = child.stdout.take().ok_or("no stdout")?;
     let read = async {
         let mut buf = Vec::new();
@@ -446,8 +599,7 @@ async fn run(
     };
     let result = tokio::time::timeout(limit, read).await;
     // Whatever is left of the group, a finished command's background children included.
-    // SAFETY: killpg takes a plain process group id and touches no memory of ours.
-    unsafe { libc::killpg(pid as i32, libc::SIGKILL) };
+    group.kill();
     result.map_err(|_| format!("ran longer than {} s", limit.as_secs()))?
 }
 

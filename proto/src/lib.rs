@@ -2358,6 +2358,10 @@ pub enum ServerMsg {
         /// Every coding agent's usage as the strip and the Usage window show it.
         #[serde(default)]
         usage_board: Box<UsageBoard>,
+        /// Each space's title-row buttons by space id, as `title_buttons` lists them, so a client
+        /// draws a space's row whole from its first frame.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        title_buttons: std::collections::BTreeMap<String, Vec<TitleButtonInfo>>,
         /// Every agent the daemon knows, with whether its program was found, sorted by name.
         #[serde(default)]
         agents: Vec<AgentInfo>,
@@ -2996,7 +3000,8 @@ pub enum ServerMsg {
         buttons: Vec<TitleButtonInfo>,
     },
     /// A space's title-row buttons changed: the files changed or a `state` command printed
-    /// something new. Sent to every client.
+    /// something new. Sent to every client, and for a space `space_create` makes before the `spaces` broadcast
+    /// that first lists it.
     TitleButtonsChanged {
         space: String,
         buttons: Vec<TitleButtonInfo>,
@@ -4877,8 +4882,9 @@ pub enum PaneKind {
     Plugin { plugin: String, pane: String, extra: Extra },
     /// An agent, named `agent`, that the pane owns: it ends when the pane closes
     /// or changes kind. `agent` names the agent it runs (a key of the `agent.<name>.command`
-    /// settings); `conversation` is that agent's own id for the conversation, saved so a
-    /// restarted daemon can load it. `state` is the agent's state, filled in only in the
+    /// settings); `conversation` is that agent's own id for the conversation, saved once it is
+    /// on disk so a restarted daemon can load it; the listing (`status`) carries the id the
+    /// running agent is in even before then. `state` is the agent's state, filled in only in the
     /// layout listing (`status`): never saved, and never in the layout
     /// broadcast, where `agent_state_changed` carries it. `place` is the directory the agent runs
     /// in when it is not the space's, and the environment values picked for it.

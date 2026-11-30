@@ -1,9 +1,9 @@
 //! The words of the status line under an agent's composer, as the Swift client writes them
 //! (`apple/WheelKit/Sources/WheelKit/ContextUse.swift`, `AgentFooter.swift`,
 //! `AgentCatalog.swift`, `AgentChat.swift`): the context meter's figures, the footer's
-//! directory and background tasks, the agent's home, and the order of its config controls. The
-//! `chat.footer.items` setting names the items and their order.
-use wheel_proto::{AgentFooter, ConfigOption, ContextUse, TaskKind};
+//! directory and background tasks, the agent's login and what pays for it, and the order of its
+//! config controls. The `chat.footer.items` setting names the items and their order.
+use wheel_proto::{AgentFooter, ConfigOption, ContextUse, TaskKind, UsageAccount, UsageBoard};
 
 use crate::terminal::{Look, RgbColor, TermModel, Width};
 
@@ -58,7 +58,7 @@ pub fn zone_runs(lines: &[String], look: &Look, dark: bool) -> Vec<Vec<ZoneRun>>
 }
 
 /// What the line shows, left to right, until the daemon says: `chat.footer.items`' default.
-pub const DEFAULT_ITEMS: [&str; 6] = ["context", "background", "directory", "home", "branch", "changes"];
+pub const DEFAULT_ITEMS: [&str; 7] = ["context", "background", "directory", "branch", "changes", "profile", "billing"];
 
 /// The items a `chat.footer.items` value lists, each once, in order; an empty value lists none.
 pub fn items(value: &str) -> Vec<String> {
@@ -179,6 +179,37 @@ pub fn shown_home(own: Option<&str>, harness: &str, listed: Option<&str>) -> Str
     }
 }
 
+/// The usage account whose login lives in `home` (as [`shown_home`] writes it) among the
+/// `harness`'s accounts on the board, and how many accounts that harness has.
+fn login<'a>(board: &'a UsageBoard, harness: &str, home: &str) -> (Option<&'a UsageAccount>, usize) {
+    let Some(agent) = board.agents.iter().find(|a| a.id == harness) else { return (None, 0) };
+    let mine = std::env::var("HOME").unwrap_or_default();
+    let home = home.trim_end_matches('/');
+    let account = agent.accounts.iter().find(|a| a.dirs.iter().any(|d| with_tilde(d.trim_end_matches('/'), &mine) == home));
+    (account, agent.accounts.len())
+}
+
+/// The login the pane runs under, as the usage strip names it (`.claude-work`), only while its
+/// harness has two or more logins on the board: with one there is nothing to tell apart.
+pub fn profile_text(board: &UsageBoard, harness: &str, home: &str) -> Option<String> {
+    match login(board, harness, home) {
+        (Some(account), logins) if logins >= 2 => Some(account.name.clone()),
+        _ => None,
+    }
+}
+
+/// What pays for the pane's agent: its login's billing (`Max 20x`, `API`) from the usage
+/// reading; for pi, which logs in to each provider, the provider of the model in force (the
+/// `anthropic` of `anthropic/claude-sonnet-4-5`). None while nothing says.
+pub fn billing_text(board: &UsageBoard, harness: &str, home: &str, config: &[ConfigOption]) -> Option<String> {
+    if harness == "pi" {
+        let model = config.iter().find(|o| o.category.as_deref() == Some("model"))?;
+        let current = control_current(model);
+        return current.split_once('/').map(|(provider, _)| provider.to_owned()).filter(|p| !p.is_empty());
+    }
+    login(board, harness, home).0?.usage.reading.as_ref()?.billing.clone()
+}
+
 /// The agent's own categories say what an option is for, so the row can order them without this
 /// wheel knowing any option's name: what answers, then how hard it thinks, then what it may do
 /// without asking. Anything uncategorised sorts last, in the order the agent sent it.
@@ -231,7 +262,9 @@ pub fn item_help(item: &str, text: &str, context: Option<&ContextUse>, footer: O
         "context" => context.map(help_text).unwrap_or_else(|| "The agent has not reported its context use yet".into()),
         "background" => "Background tasks the agent has running".into(),
         "directory" => format!("The directory the agent works in: {}", footer.map(|f| f.directory.as_str()).unwrap_or(text)),
-        "home" => format!("{} is {text}. Set by agent.{harness}.home; chat.footer.items places this text.", home_variable(harness)),
+        "profile" => format!("The {harness} login this pane runs under ({}); shown while {harness} has two or more logins. Set by agent.{harness}.home.", home_variable(harness)),
+        "billing" if harness == "pi" => "The provider of the model pi runs".into(),
+        "billing" => "What pays for this login, from its usage reading".into(),
         "branch" => "The branch checked out in the directory".into(),
         "changes" => "Lines added and removed against HEAD, untracked files not counted".into(),
         _ => return None,
@@ -342,13 +375,36 @@ mod tests {
     fn tooltips_read_as_the_swift_client_writes_them() {
         let f = AgentFooter { directory: "/Users/me/x".into(), ..AgentFooter::default() };
         assert_eq!(item_help("directory", "~/x", None, Some(&f), "claude").as_deref(), Some("The directory the agent works in: /Users/me/x"));
-        assert_eq!(item_help("home", "~/.codex", None, None, "codex").as_deref(), Some("CODEX_HOME is ~/.codex. Set by agent.codex.home; chat.footer.items places this text."));
+        assert_eq!(item_help("profile", ".codex-work", None, None, "codex").as_deref(), Some("The codex login this pane runs under (CODEX_HOME); shown while codex has two or more logins. Set by agent.codex.home."));
+        assert_eq!(item_help("billing", "openai", None, None, "pi").as_deref(), Some("The provider of the model pi runs"));
         assert_eq!(item_help("context", "0%", None, None, "claude").as_deref(), Some("The agent has not reported its context use yet"));
         assert_eq!(item_help("bogus", "x", None, None, "claude"), None);
         let option = |kind| ConfigOption { id: "model".into(), name: "Model".into(), description: Some("Which model answers".into()), category: None, kind };
         assert_eq!(control_help(&option(ConfigKind::Boolean { current: true })), "Model: Which model answers");
         assert_eq!(control_help(&option(ConfigKind::Select { current: "a".into(), choices: vec![] })), "The agent offers no values for \u{201c}Model\u{201d}.");
         assert_eq!(control_help(&option(ConfigKind::Unknown)), "This version of Wheel can't show a \u{201c}Model\u{201d} control.");
+    }
+
+    #[test]
+    fn profile_shows_with_two_logins_and_billing_reads_the_login_or_pis_provider() {
+        let mine = std::env::var("HOME").unwrap_or_default();
+        let account = |name: &str, billing: &str| UsageAccount {
+            id: name.into(), name: name.into(), dirs: vec![format!("{mine}/{name}")],
+            usage: wheel_proto::UsageInfo { kind: wheel_proto::UsageKind::Fresh, reading: Some(wheel_proto::UsageReading { windows: vec![], billing: Some(billing.into()), extra_usage: None, email: None, read_at: 0 }), age_secs: None, why: None, source: String::new() },
+        };
+        let agent = |accounts: Vec<UsageAccount>| wheel_proto::UsageAgent { id: "claude".into(), name: "Claude".into(), shown: true, readable: true, why: None, accounts };
+        let two = UsageBoard { agents: vec![agent(vec![account(".claude", "Max 20x"), account(".claude-work", "API")])], ..Default::default() };
+        let one = UsageBoard { agents: vec![agent(vec![account(".claude", "Max 20x")])], ..Default::default() };
+        assert_eq!(profile_text(&two, "claude", "~/.claude-work").as_deref(), Some(".claude-work"));
+        assert_eq!(profile_text(&one, "claude", "~/.claude"), None);
+        assert_eq!(profile_text(&two, "claude", "~/.elsewhere"), None);
+        assert_eq!(billing_text(&two, "claude", "~/.claude-work/", &[]).as_deref(), Some("API"));
+        assert_eq!(billing_text(&one, "claude", "~/.claude", &[]).as_deref(), Some("Max 20x"));
+        assert_eq!(billing_text(&one, "codex", "~/.codex", &[]), None);
+        let model = |current: &str| ConfigOption { id: "model".into(), name: "Model".into(), description: None, category: Some("model".into()), kind: ConfigKind::Select { current: current.into(), choices: vec![] } };
+        assert_eq!(billing_text(&one, "pi", "~/.pi/agent", &[model("anthropic/claude-sonnet-4-5")]).as_deref(), Some("anthropic"));
+        assert_eq!(billing_text(&one, "pi", "~/.pi/agent", &[model("bare")]), None);
+        assert_eq!(billing_text(&one, "pi", "~/.pi/agent", &[]), None);
     }
 
     #[test]

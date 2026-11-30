@@ -1073,22 +1073,19 @@ impl Agent {
             .or_else(|| self.harness.daemon_home())
             .ok_or("no home directory to find the agent's conversations in")?;
         let (harness, cwd) = (self.harness, self.cwd.clone());
-        let (mut listed, more) = tokio::task::spawn_blocking(move || match harness {
-            Harness::Claude => claude::conversations(&home, &cwd, limit, before.as_ref().map(|(at, id)| (at.as_str(), id.as_deref()))),
-            Harness::Codex => page(
-                crate::resume::codex_conversations(&home, &cwd.display().to_string()),
-                limit,
-                before.as_ref().map(|(at, id)| (at.as_str(), id.as_deref())),
-            ),
-            Harness::Pi => page(
-                crate::resume::pi_conversations(
+        let (mut listed, more) = tokio::task::spawn_blocking(move || {
+            let before = before.as_ref().map(|(at, id)| (at.as_str(), id.as_deref()));
+            match harness {
+                Harness::Claude => claude::conversations(&home, &cwd, limit, before),
+                Harness::Codex => crate::resume::codex_conversations(&home, &cwd.display().to_string(), limit, before),
+                Harness::Pi => crate::resume::pi_conversations(
                     &home,
                     &cwd.display().to_string(),
                     std::env::var_os("PI_CODING_AGENT_SESSION_DIR").as_deref(),
+                    limit,
+                    before,
                 ),
-                limit,
-                before.as_ref().map(|(at, id)| (at.as_str(), id.as_deref())),
-            ),
+            }
         })
         .await
         .map_err(|e| e.to_string())?;
@@ -2636,17 +2633,6 @@ fn content_bytes(content: &[ToolContent]) -> usize {
             ToolContent::Unknown => 0,
         })
         .sum()
-}
-
-/// The page of a listing Codex or Pi built whole: unlike Claude's, theirs has opened every
-/// transcript by the time it is paged, so paging them bounds what a client holds, not what the
-/// daemon reads.
-fn page(list: Vec<ConversationInfo>, limit: Option<usize>, before: Option<(&str, Option<&str>)>) -> (Vec<ConversationInfo>, bool) {
-    let items = list
-        .into_iter()
-        .map(|c| (c.updated_at.clone().unwrap_or_default(), c.id.clone(), c))
-        .collect();
-    crate::resume::select_page(items, limit, before)
 }
 
 /// Whether `command` builds or tests code: a shell command any of whose steps starts with a

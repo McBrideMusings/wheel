@@ -280,6 +280,8 @@ pub struct AppState {
     pub(crate) title_buttons: Mutex<crate::title_buttons::Buttons>,
     /// What each space's `[strip] command` last printed, by space id (`strip.rs`).
     pub(crate) strips: Mutex<HashMap<String, wheel_proto::StripText>>,
+    /// Wakes the title-button loop: a client's view changed or a `state` run finished.
+    pub(crate) title_wake: tokio::sync::Notify,
     /// The merged streams started since this daemon began, by space and group (ADR-0030).
     pub(crate) streams: crate::streams::Streams,
     /// This state, for callbacks an agent runs later and for a task that saves the layout after
@@ -470,6 +472,7 @@ impl AppState {
             runner_feeds: Mutex::new(HashMap::new()),
             title_buttons: Mutex::new(crate::title_buttons::Buttons::default()),
             strips: Mutex::new(HashMap::new()),
+            title_wake: tokio::sync::Notify::new(),
             streams: Default::default(),
             me: me.clone(),
             renderers: Default::default(),
@@ -864,6 +867,15 @@ impl AppState {
                 }
             })),
         };
+        // Two agents writing one transcript would fork it. The locks stay held through the insert,
+        // so a second start of the same conversation sees this one.
+        let claims = self.switching_into.lock().unwrap();
+        let mut agents = self.agents.lock().unwrap();
+        if let Some(id) = &config.conversation {
+            if let Some(holder) = crate::agents::conversation_holder(&claims, &agents, id, name) {
+                return Err(format!("agent {holder} is already in conversation {id}; starting another agent in it would fork it"));
+            }
+        }
         let agent = Agent::start(
             name.into(),
             Some(pane.into()),
@@ -871,7 +883,8 @@ impl AppState {
             self.perms.clone(),
             self.global.clone(),
         );
-        self.agents.lock().unwrap().insert(name.into(), agent.clone());
+        agents.insert(name.into(), agent.clone());
+        drop((agents, claims));
         // After the insert, which the zones' task checks to know the agent is still this one.
         self.watch_zones(pane, &agent);
         self.agent_added.send_replace(());
@@ -1121,6 +1134,7 @@ impl AppState {
             watches: self.watches(),
             refreshes: self.refreshes().await,
             usage_board: Box::new(self.usage_board()),
+            title_buttons: self.title_button_lists().await,
             agents,
             shell_integration: self.shell_problem.lock().unwrap().clone(),
             login_path: self.login_path.lock().unwrap().clone(),
@@ -1476,6 +1490,7 @@ async fn connection(
     state.mac_apps.gone(peer);
     let left = state.views.gone(peer);
     state.panes_shown(&left);
+    state.title_wake.notify_one();
     state.release_sizes(peer, None);
     state.leases_gone(peer);
     global_task.abort();
@@ -2098,9 +2113,12 @@ async fn handle(
                 Err("a space with no window cannot be shown; give focus or background, not both"
                     .to_string())
             } else {
-                state
-                    .space_create(cwd, name, background, pane.as_deref(), session.as_deref())
-                    .map(|s| s.id)
+                state.read_title_buttons_ahead(&cwd).await;
+                let made = state
+                    .space_create(cwd.clone(), name, background, pane.as_deref(), session.as_deref())
+                    .map(|s| s.id);
+                state.forget_title_buttons_ahead(&cwd);
+                made
             };
             if let (true, Ok(id)) = (focus, &made) {
                 let _ = state.focus_requested(Some(id), None);
@@ -2601,6 +2619,7 @@ async fn handle(
                 .views
                 .report(peer, state.client_name(peer, caller), view);
             state.panes_shown(&changed);
+            state.title_wake.notify_one();
             done(req, Ok(()))
         }
         ClientMsg::ClientLs { req } => req.map(|req| ServerMsg::Clients {

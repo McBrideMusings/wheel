@@ -348,6 +348,8 @@ struct Steered {
     /// The id the agent echoes when it takes the message in.
     uuid: String,
     text: String,
+    /// The agent reported dropping it unread while a withdrawal or send-now was asking for it.
+    dropped: bool,
 }
 
 /// The text and thoughts of one message that arrived as stream events, one entry per content
@@ -609,7 +611,7 @@ impl Driver {
                 self.interrupted = true;
             }
         }
-        self.steered.insert(turn, Steered { uuid, text });
+        self.steered.insert(turn, Steered { uuid, text, dropped: false });
         self.write(message).await
     }
 
@@ -620,6 +622,26 @@ impl Driver {
             json!({"subtype": "cancel_async_message", "message_uuid": uuid}),
         )
         .await
+    }
+
+    /// The agent dropped the queued message `uuid` without taking it in (Claude Code's
+    /// `command_lifecycle` reaching `cancelled`): a steered one goes back to the runner's queue,
+    /// unless a withdrawal or send-now is asking for it: that one settles it on its own answer,
+    /// which reads `cancelled: false` once the agent has dropped the message itself.
+    fn steer_dropped(&mut self, uuid: &str) {
+        let Some(turn) = self.steered.iter().find(|(_, held)| held.uuid == uuid).map(|(turn, _)| *turn) else {
+            return;
+        };
+        let asked = self.pending.values().any(|p| matches!(p, Pending::Withdraw { turn: t } | Pending::SendNow { turn: t } if *t == turn));
+        if asked {
+            if let Some(held) = self.steered.get_mut(&turn) {
+                held.dropped = true;
+            }
+            return;
+        }
+        self.steered.remove(&turn);
+        tracing::info!(pid = self.pid, turn, "steered message dropped by the agent");
+        self.emit(DriverEvent::SteerRefused { turn });
     }
 
     async fn output(&mut self, line: &str) -> Result<(), String> {
@@ -691,6 +713,9 @@ impl Driver {
             }
             Some("system") => self.system(&message),
             Some("result") => self.result(&message),
+            Some("command_lifecycle") if message["state"] == "cancelled" => {
+                self.steer_dropped(message["command_uuid"].as_str().unwrap_or_default());
+            }
             Some("conversation_reset") => {
                 // `/clear` keeps the process and starts a new conversation. Its id comes from the
                 // first message after this one, not from `new_conversation_id`.
@@ -1059,7 +1084,7 @@ impl Driver {
             Pending::Withdraw { turn } => {
                 let held = response["response"]["cancelled"] == true;
                 tracing::info!(pid = self.pid, turn, held, "steered message withdrawn");
-                if held {
+                if held || self.steered.get(&turn).is_some_and(|s| s.dropped) {
                     self.steered.remove(&turn);
                 }
             }
@@ -1070,6 +1095,10 @@ impl Driver {
                     if let Some(Steered { text, .. }) = self.steered.remove(&turn) {
                         self.write_steered(turn, text, true).await?;
                     }
+                } else if self.steered.get(&turn).is_some_and(|s| s.dropped) {
+                    // Dropped by the agent before the cancel reached it: back to the queue.
+                    self.steered.remove(&turn);
+                    self.emit(DriverEvent::SteerRefused { turn });
                 }
             }
             Pending::Initialize => {

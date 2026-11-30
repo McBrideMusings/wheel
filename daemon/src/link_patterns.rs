@@ -17,13 +17,23 @@ const FIELDS: [&str; 5] = ["match", "action", "url", "command", "text"];
 /// The list as the setting's value, or why it is refused. All or nothing: a value written through
 /// `wheel config set` with one bad entry is not written.
 pub(crate) fn take(value: &str) -> Result<String, String> {
+    take_list(value, "[{\"match\": \"…\", \"action\": \"open\", \"url\": \"…\"}, …]", entry)
+}
+
+/// The entries of a file's array that are good, as the setting's value, and one line for each that
+/// is not. The good ones stay in force: a regular expression that does not parse costs only its own
+/// link.
+pub(crate) fn from_file(items: &[toml::Value]) -> (String, Vec<String>) {
+    from_file_list(items, entry)
+}
+
+/// A JSON list whose every entry `entry` checks, as the stored value; `example` is the shape named
+/// when the value is not a list. Shared by every setting that is a list of tables.
+pub(crate) fn take_list(value: &str, example: &str, entry: fn(&Value) -> Result<Value, String>) -> Result<String, String> {
     let list: Value = serde_json::from_str(value.trim())
         .map_err(|e| format!("not a JSON list of entries: {e}"))?;
     let Value::Array(items) = list else {
-        return Err(
-            "not a list: write [{\"match\": \"…\", \"action\": \"open\", \"url\": \"…\"}, …]"
-                .into(),
-        );
+        return Err(format!("not a list: write {example}"));
     };
     let mut kept = Vec::new();
     for (i, item) in items.iter().enumerate() {
@@ -32,10 +42,8 @@ pub(crate) fn take(value: &str) -> Result<String, String> {
     Ok(Value::Array(kept).to_string())
 }
 
-/// The entries of a file's array that are good, as the setting's value, and one line for each that
-/// is not. The good ones stay in force: a regular expression that does not parse costs only its own
-/// link.
-pub(crate) fn from_file(items: &[toml::Value]) -> (String, Vec<String>) {
+/// A file's array through `entry`: the good entries as the stored value, a line for each bad one.
+pub(crate) fn from_file_list(items: &[toml::Value], entry: fn(&Value) -> Result<Value, String>) -> (String, Vec<String>) {
     let mut kept = Vec::new();
     let mut problems = Vec::new();
     for (i, item) in items.iter().enumerate() {
@@ -50,7 +58,7 @@ pub(crate) fn from_file(items: &[toml::Value]) -> (String, Vec<String>) {
     (Value::Array(kept).to_string(), problems)
 }
 
-/// The value as the array of inline tables a `wheel.toml` holds. `value` has been through [`take`].
+/// The value as the array of inline tables a `wheel.toml` holds, for any list `take_list` stored.
 pub(crate) fn to_toml(value: &str) -> toml_edit::Value {
     let mut array = toml_edit::Array::new();
     if let Ok(Value::Array(items)) = serde_json::from_str::<Value>(value) {

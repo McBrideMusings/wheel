@@ -175,6 +175,9 @@ pub async fn main() {
                 "get_state",
                 json!({"sessionId": state.id, "thinkingLevel": *state.thinking.lock().unwrap(), "model": {"id": "fake", "provider": "fake", "contextWindow": WINDOW}, "isStreaming": false}),
             )),
+            "get_available_models" => state
+                .out
+                .send(reply("get_available_models", json!({"models": [{"id": "fake", "provider": "fake", "name": "Fake", "contextWindow": WINDOW}]}))),
             "get_available_thinking_levels" => state
                 .out
                 .send(reply("get_available_thinking_levels", json!({"levels": LEVELS}))),

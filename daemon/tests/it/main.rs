@@ -16,4 +16,5 @@ mod shutdown;
 mod spaces;
 mod stopping;
 mod term_size;
+mod title_buttons;
 mod unknown_op;

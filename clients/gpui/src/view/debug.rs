@@ -1001,7 +1001,7 @@ impl Client {
         out["plugins"] = self.plugin_packages.iter().map(|(space, list)| (space.clone(), serde_json::json!(list.iter().flat_map(|p| p.panes.iter().map(move |pane| format!("{}/{}", p.id, pane.id))).collect::<Vec<_>>()))).collect::<serde_json::Map<_, _>>().into();
         out["plugin_errors"] = self.spaces.iter().flat_map(|s| s.all()).filter(|l| l.kind == "plugin" && self.plugins.contains_key(&l.id)).map(|l| (l.id.clone(), json!(self.plugin_error(l)))).collect::<serde_json::Map<_, _>>().into();
         // The popped cards, bottom first, in window coordinates.
-        out["cards"] = layers.iter().filter_map(|l| l.card.as_ref()).map(|c| json!({"panes": c.panes, "frame": [c.frame.x, c.frame.y, c.frame.w, c.frame.h], "grip": [c.grip.x, c.grip.y, c.grip.w, c.grip.h]})).collect();
+        out["cards"] = layers.iter().filter_map(|l| l.card.as_ref()).map(|c| json!({"panes": c.panes, "frame": [c.frame.x, c.frame.y, c.frame.w, c.frame.h], "grip": [c.grip.x, c.grip.y, c.grip.w, c.grip.h], "strip": c.strip.map(|r| [r.x, r.y, r.w, r.h])})).collect();
         out["tray"] = self.tray_json();
         out["pane_info"] = self.pane_info_json();
         out["pane_menu"] = json!(self.pane_menu.as_ref().map(|(pane, x, y, level)| json!({"pane": pane, "at": [x, y], "level": level, "items": self.header_menu(pane, *level).iter().map(|i| i.id.clone()).collect::<Vec<_>>()})));
@@ -1038,7 +1038,8 @@ impl Client {
 
     /// What `agent`'s `[chat.footer]` and `[chat.header]` commands drew (ADR-0035): each zone's
     /// lines as plain text and the rect it took, with the composer's rect, so a check sees the
-    /// composer stay put whatever the footer printed. A zone showing its built-in content is null.
+    /// composer stay put whatever the footer printed, and the composer's hint, placeholder and
+    /// snippet buttons with their rects. A zone showing its built-in content is null.
     fn zones_json(&self, agent: &str) -> Value {
         let rect = |id: &str| self.control_bounds(agent, id).map(|(x, y, w, h)| json!({ "x": x, "y": y, "w": w, "h": h }));
         let zone = |header: bool, id: &str| self.zone_lines(agent, header).map(|lines| json!({
@@ -1046,7 +1047,9 @@ impl Client {
             "coloured": lines.iter().flatten().filter(|r| r.fg.is_some()).count(),
             "rect": rect(id),
         }));
-        json!({ "footer": zone(false, "footer:zone"), "header": zone(true, "header:zone"), "composer": rect("composer") })
+        let look = self.composer_look_for(self.space_id.as_deref());
+        let snippets: Vec<Value> = look.snippets.iter().map(|s| json!({ "label": s.label, "rect": rect(&format!("snippet:{}", s.label)) })).collect();
+        json!({ "footer": zone(false, "footer:zone"), "header": zone(true, "header:zone"), "composer": rect("composer"), "hint": look.hint, "placeholder": look.placeholder, "snippets": snippets })
     }
 }
 

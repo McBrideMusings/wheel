@@ -1917,6 +1917,33 @@ async fn a_restored_agent_pane_resumes_its_conversation() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restore_starts_one_agent_in_a_conversation_two_panes_name() {
+    let dir = Scratch::new("one-holder");
+    let state_file = dir.0.join("spaces.json");
+    // A hand-edited layout gives a second pane the first pane's conversation.
+    let (url, agent) = restart_with_an_agent(env!("CARGO_BIN_EXE_wheel-fake-agent"), &dir.0, || {
+        let mut saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&state_file).unwrap()).unwrap();
+        let pane = saved["spaces"][0]["root"].clone();
+        let mut copy = pane.clone();
+        copy["id"] = serde_json::json!("p-copy");
+        copy["agent"] = serde_json::json!("w-copy");
+        saved["spaces"][0]["root"] = serde_json::json!({"node": "split", "id": "x-copy", "axis": "horizontal", "ratio": 0.5, "a": pane, "b": copy});
+        std::fs::write(&state_file, serde_json::to_vec(&saved).unwrap()).unwrap();
+    })
+    .await;
+    let mut ws = connect(&url).await;
+    // The first pane's agent resumes the conversation; the second is refused (kept, never
+    // ready), so one transcript has one writer.
+    transcript_when(&mut ws, &agent, |events| events.len() >= 4).await;
+    let waited = agent_wait(&mut ws, "p-copy", 2.0, 500).await;
+    assert!(
+        !matches!(waited, ServerMsg::AgentWaited { ready: true, .. }),
+        "the second pane started an agent in the same conversation: {waited:?}"
+    );
+}
+
 /// How many of `events` are the message a restore sends an agent whose turn it ended.
 fn told_turn_ended(events: &[AgentEvent]) -> usize {
     events
@@ -2349,6 +2376,55 @@ async fn a_conversation_cannot_change_while_the_agent_is_working() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_second_agent_resuming_the_conversation_another_is_in_is_refused() {
+    let url = start_daemon().await;
+    let mut ws = connect(&url).await;
+    let first = ready_agent(&url).await;
+    let second = ready_agent(&url).await;
+    attach(&mut ws, &first, 700).await;
+    agent_reply(&mut ws, &first, "hello").await;
+    let listed = conversations_of(&mut ws, &first, 701).await;
+    let held = listed.iter().find(|c| c.current).expect("the first agent is in a conversation").id.clone();
+    let refused = switch_of(&mut ws, &second, 702, Some(&held))
+        .await
+        .expect_err("two agents writing one transcript would fork it");
+    assert!(refused.contains(&first) && refused.contains("already in that conversation"), "{refused}");
+    // The second agent stays where it was, and the first keeps its conversation.
+    let second_listed = conversations_of(&mut ws, &second, 703).await;
+    assert!(!second_listed.iter().any(|c| c.current && c.id == held), "{second_listed:?}");
+    agent_reply(&mut ws, &first, "still mine").await;
+}
+
+/// The conversations `agent` lists after one turn: one current entry in the space's folder.
+async fn listed_after_a_turn(url: &str, agent: &str) -> Vec<wheel_proto::ConversationInfo> {
+    let mut ws = connect(url).await;
+    attach(&mut ws, agent, 710).await;
+    assert!(reply(&mut ws, agent, "list me").await.contains("echo: list me"));
+    let listed = conversations_of(&mut ws, agent, 711).await;
+    let tmp = std::fs::canonicalize("/tmp").unwrap();
+    let current: Vec<_> = listed.iter().filter(|c| c.current).collect();
+    assert_eq!(current.len(), 1, "{listed:?}");
+    assert_eq!(current[0].cwd, tmp.to_string_lossy(), "{listed:?}");
+    listed
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_codex_agent_lists_the_conversations_codex_keeps_for_its_folder() {
+    let url = start_daemon().await;
+    let agent = codex_agent(&url).await;
+    listed_after_a_turn(&url, &agent).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pi_agent_lists_the_conversations_pi_keeps_for_its_folder() {
+    let url = start_daemon().await;
+    let agent = pi_agent(&url).await;
+    let listed = listed_after_a_turn(&url, &agent).await;
+    let current = listed.iter().find(|c| c.current).unwrap();
+    assert_eq!(current.title.as_deref(), Some("list me"), "{listed:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn resuming_a_past_conversation_replays_it_and_an_unknown_id_changes_nothing() {
     let dir = Scratch::new("agent-store-resume");
     let (url, state_file, agent) = agent_with_store(&dir.0).await;
@@ -2640,6 +2716,40 @@ async fn a_message_sent_during_a_turn_goes_to_the_agent_and_joins_that_turn() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_message_the_agent_drops_unread_runs_after_the_turn_instead_of_stalling_the_agent() {
+    let url = start_daemon().await;
+    let mut ws = connect(&url).await;
+    let (pane, agent) = agent_pane(&url, None).await;
+    attach(&mut ws, &agent, 1).await;
+    queue(&mut ws, &agent, "work slowly 3", 2).await;
+    until_thinking(&mut ws).await;
+    // Steered into the turn, then dropped by the agent with no echo: it goes back to the queue
+    // and runs as its own turn once this one ends.
+    queue(&mut ws, &agent, "dropped by the agent", 3).await;
+    let events = events_until_ended(&mut ws, &[1, 2]).await;
+    let first_end = events
+        .iter()
+        .position(|e| matches!(e, AgentEvent::TurnEnd { turn: 1, .. }))
+        .expect("turn 1 ended");
+    let start = events
+        .iter()
+        .position(|e| e == &AgentEvent::TurnStart { turn: 2 })
+        .expect("turn 2 started");
+    assert!(first_end < start, "the dropped message ran after the turn, not inside it: {events:?}");
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, AgentEvent::Text { text } if text.contains("echo: dropped by the agent"))),
+        "{events:?}"
+    );
+    let waited = agent_wait(&mut ws, &pane, 10.0, 4).await;
+    assert!(
+        matches!(waited, ServerMsg::AgentWaited { ready: true, .. }),
+        "{waited:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_queued_message_sent_now_interrupts_the_turn_and_runs_first() {
     let url = start_daemon().await;
     let mut ws = connect(&url).await;
@@ -2800,6 +2910,65 @@ async fn send_now_interrupts_a_codex_turn_that_waits_on_a_permission() {
         })
         .collect();
     assert!(said.contains("echo: two"), "{said:?}");
+}
+
+/// A Codex turn running "hold first 1500 permission" with "two" steered into it (Send now while it
+/// runs), then stopped on the permission request: real Codex discards a steered message its
+/// interrupted turn never read.
+async fn codex_steered_then_blocked(ws: &mut Ws, url: &str) -> String {
+    let agent = codex_agent(url).await;
+    attach(ws, &agent, 1).await;
+    queue(ws, &agent, "hold first 1500 permission", 2).await;
+    until_turn_start(ws, 1).await;
+    queue(ws, &agent, "two", 3).await;
+    let now = ClientMsg::AgentSendNow { req: Some(4), agent: agent.clone(), turn: 2 };
+    assert_eq!(ok_or_error(ws, now, 4).await, ServerMsg::Ok { req: 4 });
+    perm_from(ws, &agent).await;
+    agent
+}
+
+fn said_in(events: &[AgentEvent]) -> String {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn send_now_on_a_steered_codex_message_whose_turn_waits_on_a_permission_runs_it_once() {
+    let url = start_daemon().await;
+    let mut ws = connect(&url).await;
+    let agent = codex_steered_then_blocked(&mut ws, &url).await;
+    let now = ClientMsg::AgentSendNow { req: Some(5), agent: agent.clone(), turn: 2 };
+    assert_eq!(ok_or_error(&mut ws, now, 5).await, ServerMsg::Ok { req: 5 });
+    let events = events_until_ended(&mut ws, &[1, 2]).await;
+    assert!(
+        events.iter().any(|e| matches!(e, AgentEvent::TurnEnd { turn: 1, stop_reason } if stop_reason == "cancelled")),
+        "{events:?}"
+    );
+    assert_eq!(said_in(&events).matches("echo: two").count(), 1, "{events:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_codex_turn_stopped_with_a_steered_message_unread_runs_it_next_instead_of_stalling() {
+    let url = start_daemon().await;
+    let mut ws = connect(&url).await;
+    let agent = codex_agent(&url).await;
+    attach(&mut ws, &agent, 1).await;
+    queue(&mut ws, &agent, "think then hold", 2).await;
+    // Its first thought means Codex has named the turn, so the steer below reaches it.
+    until_thinking(&mut ws).await;
+    queue(&mut ws, &agent, "two", 3).await;
+    let now = ClientMsg::AgentSendNow { req: Some(4), agent: agent.clone(), turn: 2 };
+    assert_eq!(ok_or_error(&mut ws, now, 4).await, ServerMsg::Ok { req: 4 });
+    // Steered into the held turn, then the turn is stopped before it reads the message.
+    let cancel = ClientMsg::AgentCancel { req: Some(5), agent: agent.clone() };
+    assert_eq!(ok_or_error(&mut ws, cancel, 5).await, ServerMsg::Ok { req: 5 });
+    let events = events_until_ended(&mut ws, &[1, 2]).await;
+    assert_eq!(said_in(&events).matches("echo: two").count(), 1, "{events:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -5216,6 +5385,17 @@ async fn a_relaunched_agent_resumes_the_conversation_it_was_in() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn status_names_a_new_agents_conversation_before_its_first_message() {
+    let dir = Scratch::new("agent-listed-conversation");
+    let (url, state_file, _agent) = agent_with_store(&dir.0).await;
+    let listed = layout(&url).await["spaces"][0]["root"]["conversation"]
+        .as_str()
+        .map(ToString::to_string);
+    assert!(listed.is_some(), "status names the conversation the agent is in");
+    assert_eq!(saved_conversation(&state_file), None, "nothing is saved before a turn");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_clear_empties_the_transcript_and_the_pane_saves_the_new_conversation_once_it_has_a_turn()
 {
     let dir = Scratch::new("agent-clear");
@@ -5256,9 +5436,18 @@ async fn a_clear_empties_the_transcript_and_the_pane_saves_the_new_conversation_
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
 
+    // Nothing is saved yet, but the listing already names the conversation the agent is in, so
+    // a reader polling `status` for the new id sees it before the first prompt.
+    let listed = layout(&url).await["spaces"][0]["root"]["conversation"]
+        .as_str()
+        .map(ToString::to_string)
+        .expect("the listing names the fresh conversation");
+    assert_ne!(listed, first);
+
     agent_reply(&mut ws, &agent, "after the clear").await;
     let second = saved_conversation(&state_file).expect("the new conversation is saved");
     assert_ne!(second, first);
+    assert_eq!(second, listed, "the saved id is the one the listing named");
     // The saved id is the one the agent wrote its transcript under, so a restart can reopen it.
     let held = conversations_of(&mut ws, &agent, 900).await;
     assert!(
