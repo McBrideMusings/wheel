@@ -638,6 +638,9 @@ impl Client {
 
     /// wheeld's answer to a `plugin_embed`: the page to show, or why there is none. Returns whether it was one.
     pub(super) fn on_embed_message(&mut self, message: &ServerMsg) -> bool {
+        if self.on_mode_message(message) {
+            return true;
+        }
         let stream_req = match message {
             ServerMsg::PluginStream { req, .. } => Some(*req),
             ServerMsg::Error { req: Some(req), .. } => Some(*req),
@@ -684,6 +687,7 @@ impl Client {
 
     /// A new connection: wheeld may have restarted and forgotten every embed's page, so each is asked for again.
     pub(super) fn embeds_link_up(&mut self) {
+        self.modes_link_up();
         // wheeld may have restarted its backends: every stream asks for its socket again on the next frame.
         for a in self.plugins.values_mut().flat_map(|h| h.embeds.values_mut()).filter_map(|e| e.stream.as_mut()) {
             a.req = None;
@@ -706,6 +710,7 @@ impl Client {
 
     /// The connection dropped: no answer to a `plugin_embed` asked on it comes.
     pub(super) fn embeds_link_down(&mut self) {
+        self.modes_link_down();
         for a in self.plugins.values_mut().flat_map(|h| h.embeds.values_mut()).filter_map(|e| e.artifact.as_mut()) {
             a.req = None;
         }
@@ -773,6 +778,10 @@ impl Client {
                 let placement = place_embed(bounds, body, page.map_or(&[][..], |p| &p.2), hidden, page.map_or(1., |p| p.3));
                 wanted.insert(embed_key(h, &n.id), (what, placement));
             }
+        }
+        // A plugin mode's page shows in a slot of the same kind, over the grid's area.
+        if let Some((key, what, placement)) = self.mode_slot() {
+            wanted.insert(key, (what, placement));
         }
         let gone: Vec<String> = self.embed_slots.keys().filter(|k| !wanted.contains_key(*k)).cloned().collect();
         for key in gone {

@@ -191,6 +191,9 @@ pub struct Shown {
     /// The focused pane's lettermark and name, None while no pane has the focus.
     pub pane: Option<(String, String)>,
     pub agents_mode: bool,
+    /// Whether the shown space offers Agents mode: a `[[mode]]` entry can hide it, and the eye then
+    /// stays in its place disabled.
+    pub agents_offered: bool,
     pub needs_you: bool,
 }
 
@@ -231,6 +234,7 @@ pub fn row(width: f32, shown: &Shown) -> Row {
     let mut eye = chip(Hit::Eye, round(2.), if shown.agents_mode { "Back to the spaces" } else { "Agents" }, "eye");
     eye.active = shown.agents_mode;
     eye.dot = shown.needs_you;
+    eye.enabled = shown.agents_offered || shown.agents_mode;
     let palette = chip(Hit::Palette, round(1.), "Command palette", "command");
     let new = chip(Hit::NewSpace, round(0.), "New space", "plus");
     Row { chips: vec![host, session, actions, eye, palette, new] }
@@ -340,7 +344,18 @@ mod tests {
         row.chips.iter().map(|c| frame_id(&c.hit).unwrap_or_else(|| "title".into())).collect()
     }
     fn shown(pane: Option<(&str, &str)>, agents_mode: bool, needs_you: bool) -> Shown {
-        Shown { space: "wheel".into(), host: "Studio".into(), pane: pane.map(|(m, n)| (m.into(), n.into())), agents_mode, needs_you }
+        Shown { space: "wheel".into(), host: "Studio".into(), pane: pane.map(|(m, n)| (m.into(), n.into())), agents_mode, agents_offered: true, needs_you }
+    }
+
+    #[test]
+    fn a_hidden_agents_mode_disables_the_eye_in_its_place() {
+        let open = row(1200., &shown(None, false, false));
+        let hidden = row(1200., &Shown { agents_offered: false, ..shown(None, false, false) });
+        let eye = |r: &Row| r.chips.iter().find(|c| c.hit == Hit::Eye).cloned().unwrap();
+        assert!(eye(&open).enabled && !eye(&hidden).enabled);
+        assert_eq!(eye(&open).rect, eye(&hidden).rect, "the eye keeps its place");
+        let showing = row(1200., &Shown { agents_offered: false, ..shown(None, true, false) });
+        assert!(eye(&showing).enabled, "the eye still leads back out of Agents mode");
     }
 
     #[test]
