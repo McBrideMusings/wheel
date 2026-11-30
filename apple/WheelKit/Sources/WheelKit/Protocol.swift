@@ -696,8 +696,8 @@ public enum AgentEvent: Sendable, Equatable {
     /// The agent changed its own mode (`mode` is the new mode's id) and offers no `mode` option to show it in.
     case mode(String)
     case turnEnd(turn: UInt64, stopReason: String)
-    /// The agent put a card in its transcript (`wheel agent card`): `title` names the pane or artifact.
-    case card(title: String)
+    /// The agent put a card in its transcript (`wheel agent card`).
+    case card(CardRef)
     /// The message of `turn` was taken back before the agent answered it.
     case retract(turn: UInt64)
     /// A reload of the pane's agent waiting in its queue as `turn`; `text` says what it sets.
@@ -706,8 +706,46 @@ public enum AgentEvent: Sendable, Equatable {
     case other(String)
 }
 
+/// What a `card` transcript item shows (`CardRef` in `proto/src/lib.rs`): a pane by id, in any space, or an artifact's
+/// page, which opens under `/artifacts/<id>/` as a web pane's does. `space` is the space whose project holds a
+/// `project` artifact.
+public enum CardRef: Equatable, Sendable {
+    case pane(String)
+    case artifact(id: String, artifact: ArtifactRef, space: String?)
+    /// A card type, or an artifact scope, this build does not know; a newer daemon may send one.
+    case unknown
+
+    /// The card's name in a line: what voice mode's chip and a copy say.
+    public var title: String {
+        switch self {
+        case let .pane(pane): "Pane \(pane)"
+        case let .artifact(_, artifact, _): artifact.name
+        case .unknown: "Card"
+        }
+    }
+}
+
+extension CardRef: Decodable {
+    private enum K: String, CodingKey { case type, pane, id, name, scope, space }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        switch try c.decode(String.self, forKey: .type) {
+        case "pane": self = .pane(try c.decode(String.self, forKey: .pane))
+        case "artifact":
+            guard let scope = ArtifactScope(rawValue: try c.decode(String.self, forKey: .scope)) else {
+                self = .unknown
+                return
+            }
+            self = .artifact(id: try c.decode(String.self, forKey: .id),
+                             artifact: ArtifactRef(scope: scope, name: try c.decode(String.self, forKey: .name)),
+                             space: try c.decodeIfPresent(String.self, forKey: .space))
+        default: self = .unknown
+        }
+    }
+}
+
 extension AgentEvent: Decodable {
-    private enum K: String, CodingKey { case kind, turn, text, mode, id, title, tool_kind, status, content, entries, stop_reason, message, detail, streamed, card, type, pane, name }
+    private enum K: String, CodingKey { case kind, turn, text, mode, id, title, tool_kind, status, content, entries, stop_reason, message, detail, streamed, card }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         switch try c.decode(String.self, forKey: .kind) {
@@ -731,9 +769,7 @@ extension AgentEvent: Decodable {
         case "mode": self = .mode(try c.decode(String.self, forKey: .mode))
         case "turn_end": self = .turnEnd(turn: try c.decode(UInt64.self, forKey: .turn), stopReason: try c.decode(String.self, forKey: .stop_reason))
         case "card":
-            let card = try c.nestedContainer(keyedBy: K.self, forKey: .card)
-            let kind = try card.decode(String.self, forKey: .type)
-            self = .card(title: kind == "pane" ? "Pane \(try card.decode(String.self, forKey: .pane))" : try card.decode(String.self, forKey: .name))
+            self = .card(try c.decode(CardRef.self, forKey: .card))
         case "retract": self = .retract(turn: try c.decode(UInt64.self, forKey: .turn))
         case "reload": self = .reload(turn: try c.decode(UInt64.self, forKey: .turn), text: try c.decode(String.self, forKey: .text))
         case "error": self = .error(turn: try c.decodeIfPresent(UInt64.self, forKey: .turn), message: try c.decode(String.self, forKey: .message))

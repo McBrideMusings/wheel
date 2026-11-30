@@ -570,6 +570,7 @@ public enum ChatItem: Identifiable {
             case let .plan(entries): return .plain(entries.map(\.content).joined(separator: "\n"))
             case let .notice(text), let .error(text): return .plain(text)
             case let .mode(mode): return .plain("Mode: \(mode)")
+            case let .card(card): return .plain(card.title)
             }
         case let .tools(group), let .work(group):
             // A collapsed line copies its label; opened, the calls under it follow.

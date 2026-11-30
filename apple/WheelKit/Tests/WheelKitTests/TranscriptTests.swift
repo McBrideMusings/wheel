@@ -21,6 +21,17 @@ struct TranscriptTests {
         ])
     }
 
+    /// A card is a row of its own where it arrived, and it ends a thought that was open, as a reply does.
+    @Test func aCardIsARowWhereItArrived() {
+        var t = Transcript()
+        t.apply(.turnStart(turn: 1))
+        t.apply(.thought("looking"))
+        t.apply(.card(.pane("p2")))
+        t.apply(.text("there it is"))
+        #expect(t.rows.map(\.kind) == [.thought("looking"), .card(.pane("p2")), .agent("there it is")])
+        #expect(t.rows[0].open == false)
+    }
+
     @Test func aRevisionReplacesTheStreamedEndOfTheReplyOnce() {
         var t = Transcript()
         t.apply(.text("Before. "))
