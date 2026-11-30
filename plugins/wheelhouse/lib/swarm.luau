@@ -37,17 +37,25 @@ local function about(w)
     return table.concat(parts, " · ")
 end
 
+-- Where a worker stands now: stuck, in flight, or the outcome it settled at ("done" when it logged none).
+local function standing(w)
+    if w.stuck then return "stuck" end
+    if w.in_flight then return "in flight" end
+    return w.outcome or "done"
+end
+
 -- The first row of a worker's section: the bead, when it was launched, what it is and where it stands now.
 local function head_row(w)
-    local state, tone, text
-    if w.stuck then
-        state, tone = "stuck", "bad"
+    local state = standing(w)
+    local tone, text
+    if state == "stuck" then
+        tone = "bad"
         text = "no transcript write since " .. (w.stuck_since_clock or "launch")
-    elseif w.in_flight then
-        state, tone = "in flight", "ok"
+    elseif state == "in flight" then
+        tone = "ok"
         text = if w.last_write_clock then "transcript written " .. w.last_write_clock else "no transcript yet"
     else
-        state, tone = w.outcome or "done", OUTCOME_TONES[w.outcome or ""] or "muted"
+        tone = OUTCOME_TONES[state] or "muted"
         text = (w.outcome_clock or "") .. (if w.outcome_detail and w.outcome_detail ~= "" then "  " .. w.outcome_detail else "")
     end
     return row(w.bead .. ":head", {
@@ -149,13 +157,19 @@ function M.section(snap)
     else
         line ..= " · live"
     end
+    -- Each worker is counted once, where it stands now, so the cells after Launched add up to it.
+    local function at(state)
+        return count(workers, function(w) return standing(w) == state end)
+    end
+    local named = { "in flight", "stuck", "landed", "parked", "failed" }
     local kpi = {
         { "Launched", #workers, "fg" },
-        { "In flight", count(workers, function(w) return w.in_flight end), "ok" },
-        { "Stuck", count(workers, function(w) return w.stuck end), "bad" },
-        { "Landed", count(workers, function(w) return w.outcome == "landed" end), "fg" },
-        { "Parked", count(workers, function(w) return w.outcome == "parked" end), "warn" },
-        { "Failed", count(workers, function(w) return w.outcome == "failed" end), "bad" },
+        { "In flight", at("in flight"), "ok" },
+        { "Stuck", at("stuck"), "bad" },
+        { "Landed", at("landed"), "fg" },
+        { "Parked", at("parked"), "warn" },
+        { "Failed", at("failed"), "bad" },
+        { "Other", count(workers, function(w) return table.find(named, standing(w)) == nil end), "muted" },
     }
     local cards, widths = {}, {}
     for i, k in kpi do
