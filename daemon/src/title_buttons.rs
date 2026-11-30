@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use wheel_proto::{ServerMsg, SettingOrigin, SpaceInfo, TitleButtonInfo, TitleSide};
+use wheel_proto::{ModeInfo, ServerMsg, SettingOrigin, SpaceInfo, TitleButtonInfo, TitleSide};
 
 use crate::server::AppState;
 use crate::settings::FILE;
@@ -188,6 +188,8 @@ pub(crate) fn info(entry: &Entry, printed: Option<&Printed>) -> TitleButtonInfo 
 pub(crate) struct Buttons {
     seen: HashMap<(String, String), Seen>,
     told: HashMap<String, Vec<TitleButtonInfo>>,
+    /// The `[[mode]]` list each space's clients were last told (`modes_changed`).
+    modes_told: HashMap<String, Vec<ModeInfo>>,
     /// Entries read ahead for a space about to be made, by its real folder, so the layout that
     /// first lists it can be preceded by its list without reading a file under the spaces lock.
     ahead: HashMap<String, Vec<Entry>>,
@@ -266,6 +268,19 @@ impl AppState {
                 (id, list)
             })
             .collect()
+    }
+
+    /// Every space's `[[mode]]` entries now, by space id, for the `status` reply.
+    pub(crate) async fn mode_lists(&self) -> BTreeMap<String, Vec<ModeInfo>> {
+        let spaces: Vec<(String, String)> =
+            self.spaces.lock().unwrap().spaces.iter().map(|s| (s.id.clone(), s.cwd.clone())).collect();
+        let machine = self.machine_file();
+        // Reading a project folder can stall on a guarded or synced volume.
+        tokio::task::spawn_blocking(move || {
+            spaces.iter().map(|(id, cwd)| (id.clone(), crate::modes::resolve(&machine, cwd))).collect()
+        })
+        .await
+        .unwrap_or_default()
     }
 
     /// Read the entries of a space about to be made in `cwd`, off the runtime's threads, for
@@ -446,6 +461,8 @@ impl AppState {
     /// Run a pass of the loop [`Self::start_title_buttons`] starts. Returns when the next `state`
     /// command of a shown space falls due, or `None` when none will until something changes.
     async fn title_buttons_tick(&self) -> Option<Instant> {
+        // Taken before the spaces are listed, so a mode page made after it is never judged by older entries.
+        let read = Instant::now();
         let spaces: Vec<(String, String)> = self
             .spaces
             .lock()
@@ -456,21 +473,36 @@ impl AppState {
             .collect();
         let machine = self.machine_file();
         let read_spaces = spaces.clone();
-        let Ok(resolved) =
-            tokio::task::spawn_blocking(move || resolve_all(&machine, &read_spaces)).await
+        let Ok((resolved, modes)) = tokio::task::spawn_blocking(move || {
+            let modes: Vec<(String, Vec<ModeInfo>)> = read_spaces
+                .iter()
+                .map(|(id, cwd)| (id.clone(), crate::modes::resolve(&machine, cwd)))
+                .collect();
+            (resolve_all(&machine, &read_spaces), modes)
+        })
+        .await
         else {
             return None;
         };
+        self.drop_mode_pages(&modes, read);
         // A space no window shows runs no `state` command; once one shows it, its stale `ran`
         // makes it due on the pass the view report wakes.
         let shown = self.shown_spaces();
         let mut due: Vec<(String, String, String, String, u64)> = Vec::new();
         let mut changed: Vec<(String, Vec<TitleButtonInfo>)> = Vec::new();
+        let mut modes_changed: Vec<(String, Vec<ModeInfo>)> = Vec::new();
         let mut next: Option<Instant> = None;
         {
             let mut buttons = self.title_buttons.lock().unwrap();
             let live: Vec<&String> = spaces.iter().map(|(id, _)| id).collect();
             buttons.told.retain(|space, _| live.contains(&space));
+            buttons.modes_told.retain(|space, _| live.contains(&space));
+            for (space, list) in &modes {
+                if buttons.modes_told.get(space) != Some(list) {
+                    buttons.modes_told.insert(space.clone(), list.clone());
+                    modes_changed.push((space.clone(), list.clone()));
+                }
+            }
             buttons.seen.retain(|(space, _), _| live.contains(&space));
             for (space, cwd, entries) in &resolved {
                 let wanted: Vec<&str> = entries
@@ -514,6 +546,10 @@ impl AppState {
                     changed.push((space.clone(), list));
                 }
             }
+        }
+        for (space, modes) in modes_changed {
+            tracing::info!(%space, count = modes.len(), "modes changed");
+            let _ = self.global.send(ServerMsg::ModesChanged { space, modes });
         }
         for (space, buttons) in changed {
             tracing::info!(%space, count = buttons.len(), "title buttons changed");

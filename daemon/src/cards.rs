@@ -95,8 +95,8 @@ impl AppState {
         }
     }
 
-    /// What the page with id `id` shows and the directory of its space: a web pane's artifact, or
-    /// an artifact card's. None for any other id.
+    /// What the page with id `id` shows and the directory of its space: a web pane's artifact, an
+    /// artifact card's, a plugin pane's embed or a plugin mode's. None for any other id.
     pub(crate) fn page_artifact(&self, id: &str) -> Option<(ArtifactRef, String)> {
         let pane = self.spaces.lock().unwrap().spaces.iter().find_map(|s| match crate::spaces::space_find(s, id) {
             Some(wheel_proto::PaneKind::Web { artifact, .. }) => Some((artifact.clone(), s.cwd.clone())),
@@ -104,6 +104,7 @@ impl AppState {
         });
         pane.or_else(|| self.card_pages.lock().unwrap().get(id).map(|p| (p.artifact.clone(), p.cwd.clone())))
             .or_else(|| self.embed_pages.lock().unwrap().get(id).map(|p| (p.artifact.clone(), p.cwd.clone())))
+            .or_else(|| self.mode_pages.lock().unwrap().get(id).map(|p| (p.artifact.clone(), p.cwd.clone())))
     }
 
     /// The page plugin pane `pane` shows artifact `name` in (`plugin_embed`, ADR-0047): the name

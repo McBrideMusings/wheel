@@ -119,7 +119,7 @@ impl Client {
             "previous-space" | "next-space" => spaces() > 1,
             "last-space" => spaces() > 0,
             "settings" => true,
-            "toggle-sidebar" | "usage" | "mode-spaces" | "mode-agents" | "mode-orchestrator" | "pin-on-top" => true,
+            "toggle-sidebar" | "usage" | "pin-on-top" => true,
             "processes" => self.space_id.is_some(),
             "zoom-pane" => self.zoom_enabled(),
             "switch-view" => self.focused_leaf().is_some_and(|l| self.other_view(&l).is_some()),
@@ -132,6 +132,9 @@ impl Client {
                 }
                 if let Some(id) = other.strip_prefix("title-") {
                     return self.title_button_rows().iter().any(|(b, _)| b == id);
+                }
+                if let Some(mode) = other.strip_prefix("mode-") {
+                    return self.mode_offered(mode);
                 }
                 if let Some(name) = other.strip_prefix("run-") {
                     return up && self.runners_space == self.space_id && self.runners.iter().any(|r| r == name);
@@ -204,9 +207,6 @@ impl Client {
             "processes" => self.toggle_processes(),
             "pin-on-top" => self.set_pinned(!self.pinned),
             "usage" => self.toggle_usage(),
-            "mode-spaces" => self.set_mode("spaces"),
-            "mode-agents" => self.set_mode("agents"),
-            "mode-orchestrator" => self.set_mode("orchestrator"),
             "command-palette" => self.open_command_palette(Mode::Root),
             "shortcuts" => self.toggle_shortcuts(),
             "settings" => self.toggle_settings(),
@@ -253,6 +253,8 @@ impl Client {
                     }
                 } else if let Some(id) = other.strip_prefix("title-") {
                     self.press_plugin(id);
+                } else if let Some(mode) = other.strip_prefix("mode-") {
+                    self.set_mode(mode);
                 } else if let Some(name) = other.strip_prefix("run-") {
                     self.start_runner(name);
                 }
@@ -628,7 +630,7 @@ impl Client {
         }
         let spaces: Vec<OpenSpace> = self.spaces.iter().map(|s| OpenSpace { id: s.id.clone(), name: s.name.clone(), dir: s.cwd.clone() }).collect();
         let panes: Vec<OpenPane> = self.spaces.iter().flat_map(|s| leaves_of(&s.root).into_iter().map(|l| OpenPane { id: l.id.clone(), space: s.id.clone(), space_name: s.name.clone(), name: palette_name(l) })).collect();
-        let actions: Vec<PaletteAction> = self.all_actions().into_iter().chain(actions::runner_actions(&self.runners)).chain(actions::title_button_actions(&self.title_button_rows()))
+        let actions: Vec<PaletteAction> = self.all_actions().into_iter().chain(actions::runner_actions(&self.runners)).chain(actions::title_button_actions(&self.title_button_rows())).chain(actions::plugin_mode_actions(&self.modes_offered()))
             .filter(|a| self.action_enabled(&a.id))
             .map(|a| PaletteAction { shortcut: self.keymap.symbol(&a.id), id: a.id, title: a.title })
             .collect();

@@ -270,6 +270,9 @@ pub struct AppState {
     /// The page of each artifact a plugin pane embeds (`plugin_embed`), keyed by its page id: the
     /// `cards::EMBEDS_KEPT` each plugin pane used last. Served like a web pane's.
     pub(crate) embed_pages: Mutex<HashMap<String, crate::cards::EmbedPage>>,
+    /// The page each plugin window mode shows (`mode_page`), keyed by its page id: one per space
+    /// and mode. Served like a web pane's.
+    pub(crate) mode_pages: Mutex<HashMap<String, crate::modes::ModePage>>,
     /// Orders the uses of embed pages, so a pane past its limit drops the one it used least lately.
     pub(crate) embed_seq: std::sync::atomic::AtomicU64,
     /// The refresh runner of each web pane whose artifact declares a command, keyed by pane id.
@@ -469,6 +472,7 @@ impl AppState {
             pages: Mutex::new(HashMap::new()),
             card_pages: Mutex::new(HashMap::new()),
             embed_pages: Mutex::new(HashMap::new()),
+            mode_pages: Mutex::new(HashMap::new()),
             embed_seq: std::sync::atomic::AtomicU64::new(0),
             refreshers: Mutex::new(crate::refresh::Refreshers::new()),
             apps: Mutex::new(crate::app::Apps::new()),
@@ -1138,6 +1142,7 @@ impl AppState {
             refreshes: self.refreshes().await,
             usage_board: Box::new(self.usage_board()),
             title_buttons: self.title_button_lists().await,
+            modes: self.mode_lists().await,
             agents,
             shell_integration: self.shell_problem.lock().unwrap().clone(),
             login_path: self.login_path.lock().unwrap().clone(),
@@ -3205,6 +3210,16 @@ async fn handle(
             }
             None
         }
+        ClientMsg::ModePage { req, space, mode } => match state.mode_page(&space, &mode) {
+            Ok((found, id)) => {
+                tracing::info!(%peer, %space, %mode, page = %id, "mode page");
+                req.map(|req| ServerMsg::ModePage { req, space, mode, artifact: found.name().to_string(), scope: found.scope(), id })
+            }
+            Err(message) => {
+                tracing::warn!(%peer, %space, %mode, %message, "mode page refused");
+                Some(failed(req, message))
+            }
+        },
         ClientMsg::PluginEmbed { req, pane, artifact } => match state.plugin_embed(&pane, &artifact) {
             Ok((found, id)) => {
                 tracing::info!(%peer, %pane, %artifact, page = %id, "plugin embed");

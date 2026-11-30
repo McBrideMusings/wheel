@@ -727,8 +727,8 @@ impl Client {
             }
             "/mode" => {
                 let Some(mode) = q("mode") else { return refuse(BAD, "mode= is required") };
-                if !header::MODES.iter().any(|m| m.0 == mode) {
-                    return refuse(BAD, "mode is spaces, agents or orchestrator");
+                if !self.mode_offered(&mode) {
+                    return refuse(BAD, "mode is one the window offers: spaces, agents, orchestrator or a plugin mode of the shown space");
                 }
                 self.set_mode(&mode);
                 None
@@ -983,6 +983,7 @@ impl Client {
         out["directory"] = json!(crate::directory::groups().iter().map(|g| json!({"server": g.key, "name": g.name, "color": g.color, "platform": g.platform, "up": g.up, "sessions": g.sessions.iter().map(|(id, name)| json!({"id": id, "name": name})).collect::<Vec<_>>()})).collect::<Vec<_>>());
         out["link_opacity"] = json!(self.link_opacity());
         out["orchestrator"] = self.orchestrator_json();
+        out["modes"] = self.modes_json();
         out["last_link"] = json!(self.links.last);
         out["link_cards"] = json!({"drawn": self.links.cards.get().0, "unplaced": self.links.cards.get().1});
         out["link_settings"] = json!(self.links.settings.iter().map(|(space, l)| json!({"space": space, "open_os": l.open_os, "modifier": format!("{:?}", l.modifier)})).collect::<Vec<_>>());
