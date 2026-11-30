@@ -164,6 +164,10 @@ public enum ClientMsg: Sendable, Equatable {
     /// The phone's Apple push token (hex), for the notifications the daemon sends. Paired devices
     /// only; the daemon answers `ok`. Needs a server speaking protocol 8.
     case pushRegister(req: UInt64?, token: String)
+    /// A Live Activity push token (hex): with no `session`, the push-to-start token wheeld starts a
+    /// session's activity with; with one, that session's running activity's own token. Paired
+    /// devices only; the daemon answers `ok`.
+    case activityRegister(req: UInt64?, token: String, session: String?)
     /// The artifacts of `space` (the machine's only, with none), project first then machine: what a
     /// pane picker offers. Replies `artifacts`.
     case artifactLs(req: UInt64?, space: String?)
@@ -422,6 +426,9 @@ public enum ClientMsg: Sendable, Equatable {
             o = ["op": "device_revoke", "id": id]; put(req)
         case let .pushRegister(req, token):
             o = ["op": "push_register", "token": token]; put(req)
+        case let .activityRegister(req, token, session):
+            o = ["op": "activity_register", "token": token]; put(req)
+            if let session { o["session"] = session }
         case let .artifactLs(req, space):
             o = ["op": "artifact_ls"]; put(req)
             if let space { o["space"] = space }

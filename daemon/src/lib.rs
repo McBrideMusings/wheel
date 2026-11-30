@@ -41,6 +41,7 @@ mod pane_info;
 mod pi;
 mod procs;
 mod proxy;
+mod activity;
 mod push;
 pub mod pty;
 mod refresh;

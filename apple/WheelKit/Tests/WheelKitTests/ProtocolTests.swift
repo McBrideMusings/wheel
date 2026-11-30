@@ -267,6 +267,13 @@ struct ProtocolTests {
         #expect(try ClientMsg.pushRegister(req: 3, token: "ab12").json() == #"{"op":"push_register","req":3,"token":"ab12"}"#)
     }
 
+    @Test func registersLiveActivityTokens() throws {
+        let start = try JSONSerialization.jsonObject(with: Data(ClientMsg.activityRegister(req: 4, token: "cd34", session: nil).json().utf8)) as? [String: AnyHashable]
+        #expect(start == ["op": "activity_register", "req": 4, "token": "cd34"])
+        let running = try JSONSerialization.jsonObject(with: Data(ClientMsg.activityRegister(req: nil, token: "ef56", session: "n1").json().utf8)) as? [String: AnyHashable]
+        #expect(running == ["op": "activity_register", "token": "ef56", "session": "n1"])
+    }
+
     /// The daemon asks for a pane drawn with `render_pane`; the client's answers carry the same id.
     @Test func rendersAPaneOnRequest() throws {
         guard case let .renderPane(id, pane, full) = try ServerMsg.decode(#"{"ev":"render_pane","id":4,"pane":"p6","full":true}"#)

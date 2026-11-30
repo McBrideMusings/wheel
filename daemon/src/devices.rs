@@ -5,6 +5,7 @@
 //! `devices.json` in the instance directory, so a copy of that file opens nothing. Revoking a
 //! device deletes its row, which refuses its credential from then on.
 
+use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -31,6 +32,12 @@ struct Device {
     /// The phone's push token, once it has registered one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     push_token: Option<String>,
+    /// The phone's Live Activity push-to-start token, once it has registered one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    activity_start: Option<String>,
+    /// The push token of each session's running Live Activity, by session id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    activities: BTreeMap<String, String>,
 }
 
 struct Pending {
@@ -187,6 +194,8 @@ impl Devices {
             paired_ms: at,
             last_seen_ms: at,
             push_token: None,
+            activity_start: None,
+            activities: BTreeMap::new(),
         });
         if !self.save(&inner) {
             // A device the daemon would forget at its next start is not paired.
@@ -240,6 +249,34 @@ impl Devices {
             .devices
             .iter()
             .filter_map(|d| Some((d.id.clone(), d.push_token.clone()?)))
+            .collect()
+    }
+
+    /// Keep `token` as device `id`'s push-to-start token (no `session`), or as the token of its
+    /// Live Activity for `session`; `None` forgets it. False when no such device is paired or the
+    /// file cannot be written.
+    pub fn set_activity_token(&self, id: &str, session: Option<&str>, token: Option<String>) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        let Some(device) = inner.devices.iter_mut().find(|d| d.id == id) else {
+            return false;
+        };
+        let changed = match (session, token) {
+            (None, token) => std::mem::replace(&mut device.activity_start, token.clone()) != token,
+            (Some(s), Some(t)) => device.activities.insert(s.to_string(), t.clone()).as_ref() != Some(&t),
+            (Some(s), None) => device.activities.remove(s).is_some(),
+        };
+        !changed || self.save(&inner)
+    }
+
+    /// Every paired device's Live Activity tokens: its id, its push-to-start token and its
+    /// running activities' tokens by session.
+    pub fn activity_tokens(&self) -> Vec<(String, Option<String>, BTreeMap<String, String>)> {
+        let inner = self.inner.lock().unwrap();
+        inner
+            .devices
+            .iter()
+            .filter(|d| d.activity_start.is_some() || !d.activities.is_empty())
+            .map(|d| (d.id.clone(), d.activity_start.clone(), d.activities.clone()))
             .collect()
     }
 
@@ -334,6 +371,26 @@ mod tests {
         assert_eq!(Devices::load(&dir).push_tokens(), vec![(id.clone(), "ab12".to_string())]);
         assert!(devices.set_push_token(&id, None));
         assert!(Devices::load(&dir).push_tokens().is_empty());
+    }
+
+    #[test]
+    fn live_activity_tokens_are_kept_per_session_and_forgotten_one_by_one() {
+        let dir = crate::test_support::scratch();
+        let devices = Devices::load(&dir);
+        let (token, _) = devices.issue();
+        let (id, _) = devices.redeem(&token, "phone").unwrap();
+        assert!(devices.activity_tokens().is_empty());
+        assert!(devices.set_activity_token(&id, None, Some("aa".into())));
+        assert!(devices.set_activity_token(&id, Some("s1"), Some("bb".into())));
+        assert!(devices.set_activity_token(&id, Some("s2"), Some("cc".into())));
+        assert!(!devices.set_activity_token("d99", None, Some("ff".into())));
+        let kept = Devices::load(&dir).activity_tokens();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].1.as_deref(), Some("aa"));
+        assert_eq!(kept[0].2.get("s1").map(String::as_str), Some("bb"));
+        assert!(devices.set_activity_token(&id, Some("s1"), None));
+        let kept = Devices::load(&dir).activity_tokens();
+        assert_eq!(kept[0].2.keys().collect::<Vec<_>>(), vec!["s2"]);
     }
 
     #[test]
