@@ -1172,7 +1172,8 @@ public final class PaneRuntime {
         // The budget stays spent once hit, so a script that caught the budget's error is stopped
         // by it again; a memory error caught by the script and replaced is the script's own error.
         if limits.hitBudget != 0 { throw Failure.stepBudget(message) }
-        if status == Int32(LUA_ERRMEM.rawValue) {
+        // `mount` runs `view` under its own pcall and raises the error again, unchanged, as a runtime error.
+        if status == Int32(LUA_ERRMEM.rawValue) || (limits.hitMemory != 0 && message == "not enough memory") {
             lua_gc(L, Int32(LUA_GCCOLLECT.rawValue), 0)
             throw Failure.memory("the script ran past its memory limit of \(limits.memoryLimit) bytes")
         }
