@@ -21,7 +21,7 @@ pub mod menubar;
 pub mod motion;
 pub mod native;
 pub mod pairing;
-pub mod palette;
+pub mod pane_picker;
 pub mod pane_header;
 pub mod perms;
 pub mod popped;
