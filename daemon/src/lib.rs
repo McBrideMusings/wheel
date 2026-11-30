@@ -49,7 +49,7 @@ mod reload;
 pub mod remote;
 mod render;
 mod resume;
-mod runner_feed;
+mod builtin_feed;
 mod server;
 mod settings;
 mod snippets;

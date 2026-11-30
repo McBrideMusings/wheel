@@ -1,0 +1,292 @@
+<!doctype html>
+<!--
+  Streams: one card per [streams] group of this space's wheel.toml over this machine's (ADR-0030).
+  Start and Stop run `wheel stream start|stop` in this pane's space; below the cards, the selected
+  group's merged lines, its Copy button and its output file. wheeld pushes the groups and each
+  started group's latest lines whenever a wheel.toml changes or a group starts, emits or stops, so
+  nothing here polls or reloads. The look is Wheel's design system, `.wheel/wheel.css`.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Streams</title>
+<link rel="stylesheet" href=".wheel/wheel.css">
+<style>
+.top { justify-content: flex-start; }
+.top #reload { margin-left: auto; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
+.card { cursor: pointer; }
+.card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.card .head { grid-template-columns: minmax(0, 1fr) auto auto; height: var(--row-tall); }
+.card .head .name { font-weight: 600; }
+.card .head .state { color: var(--secondary); font-size: var(--callout); font-variant-numeric: tabular-nums; }
+.card .head .state.on { color: var(--green); }
+/* A fixed width, so Start, Stop and Starting… never move the button or its neighbours. */
+.card .head button { width: 84px; }
+.card .src { grid-template-columns: minmax(60px, max-content) minmax(0, 1fr); }
+.card .src .cmd { font-family: var(--mono); font-size: var(--callout); color: var(--secondary); }
+.card .problem { height: auto; min-height: var(--row); padding: 4px 12px; font-size: var(--callout); color: var(--red); background: var(--red-fill); white-space: pre-wrap; }
+/* Three lines reserved, so an error or a Starting… line never moves the output below it. */
+.status { height: 48px; overflow: auto; margin: 10px 2px 0; font-size: var(--callout); color: var(--secondary); white-space: pre-wrap; }
+.status.bad { color: var(--red); }
+.out[hidden] { display: none; }
+.out .bar { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: 8px; margin: 14px 2px 6px; }
+.out .bar .name { font-weight: 700; }
+.out .bar .n { color: var(--secondary); font-size: var(--callout); font-variant-numeric: tabular-nums; }
+.out .bar #copy { justify-self: end; }
+.out .file { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; margin: 0 2px 6px; font-size: var(--callout); color: var(--secondary); }
+.out .file code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.out pre.log { margin: 0; padding: 6px 10px; height: max(180px, 55vh); overflow: auto; white-space: pre; }
+/* Icon buttons: a 14 px glyph in currentColor; the name is the aria-label and the tooltip. */
+button.icon { display: inline-grid; place-items: center; width: 28px; height: 22px; padding: 0; }
+button.icon svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+</style>
+</head>
+<body>
+<main class="page">
+  <div class="top">
+    <h1>Streams</h1>
+    <span class="sub" id="sub">Loading…</span>
+    <button id="reload" class="icon" type="button" aria-label="Reload" title="Reload"><svg viewBox="0 0 16 16"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M12.4 1.6v2.9H9.5"/></svg></button>
+  </div>
+  <div id="list" aria-live="polite"></div>
+  <div id="status" class="status" role="status"></div>
+  <section id="out" class="out" hidden>
+    <div class="bar">
+      <span class="name" id="out-name"></span>
+      <span class="n" id="out-n"></span>
+      <span></span>
+      <button id="copy" type="button">Copy</button>
+    </div>
+    <div class="file">
+      <code id="file"></code>
+      <button id="copy-file" class="icon" type="button" aria-label="Copy file path" title="Copy file path"><!-- Lucide "copy", ISC License, lucide.dev --><svg viewBox="0 0 24 24" style="stroke-width: 2.6"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg></button>
+    </div>
+    <pre class="log" id="lines" tabindex="0" aria-label="Merged lines"></pre>
+  </section>
+</main>
+<script src=".wheel/client.js"></script>
+<script>
+  // What wheeld pushes: {groups, runs}. `groups` is `wheel stream ls --json`; `runs` holds, for
+  // each group started since wheeld began, {running, file, lines, tail}.
+  const list = document.getElementById("list");
+  const sub = document.getElementById("sub");
+  const status = document.getElementById("status");
+  const out = document.getElementById("out");
+  const linesView = document.getElementById("lines");
+  let groups = [];
+  let runs = {};
+  let selected = null;
+  // The group whose Start or Stop is in flight, and what it is doing.
+  let busy = null;
+
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+
+  function say(text, bad) {
+    status.className = bad ? "status bad" : "status";
+    status.textContent = text;
+  }
+
+  function count(n, one, many) {
+    return n.toLocaleString() + " " + (n === 1 ? one : many);
+  }
+
+  // Each group's card and the parts of it a push changes, by group. A push rebuilds the cards only
+  // when the groups or their sources changed; otherwise it updates these in place, so a running
+  // group's pushes never replace a button between the press and the release of a click.
+  let cards = new Map();
+  let built = "";
+
+  function card(g) {
+    const box = el("div", "group card");
+    const head = el("div", "row head");
+    const state = el("span", "state");
+    const button = el("button");
+    button.type = "button";
+    button.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const now = groups.find((x) => x.group === g.group);
+      if (now) (now.running ? stop : start)(g.group);
+    });
+    head.append(el("span", "name one", g.group), state, button);
+    box.append(head);
+    for (const s of g.sources) {
+      const row = el("div", "row src");
+      const cmd = el("span", "cmd one", s.command);
+      cmd.title = s.command;
+      row.append(el("span", "one", s.name), cmd);
+      box.append(row);
+      if (s.problem) box.append(el("div", "problem", s.name + ": " + s.problem));
+    }
+    box.addEventListener("click", () => {
+      selected = g.group;
+      draw();
+    });
+    cards.set(g.group, { box, state, button });
+    return box;
+  }
+
+  function update(g) {
+    const { box, state, button } = cards.get(g.group);
+    const run = runs[g.group];
+    box.classList.toggle("selected", g.group === selected);
+    state.classList.toggle("on", g.running);
+    if (g.running) {
+      state.textContent = "running · " + count(run ? run.lines : 0, "line", "lines");
+    } else {
+      state.textContent = run ? "stopped · " + count(run.lines, "line", "lines") : "stopped";
+    }
+    button.className = g.running ? "" : "primary";
+    if (busy && busy.group === g.group) {
+      button.textContent = busy.what;
+      button.disabled = true;
+    } else {
+      button.textContent = g.running ? "Stop" : "Start";
+      button.disabled = !g.running && (g.sources.some((s) => s.problem) || g.sources.length === 0);
+    }
+    button.setAttribute("aria-label", button.textContent + " " + g.group);
+  }
+
+  function draw() {
+    sub.textContent = count(groups.length, "group", "groups");
+    if (groups.length === 0) {
+      built = "";
+      cards = new Map();
+      list.innerHTML = "";
+      const p = el("p", "notice");
+      p.innerHTML = 'No streams yet. Add a <code>[streams.&lt;name&gt;]</code> table to this project\'s <code>wheel.toml</code>; the list updates when you save.';
+      list.append(p);
+      showOutput();
+      return;
+    }
+    // The selected group stays selected while it has lines to show; otherwise the first running
+    // group, else the first one started.
+    const named = new Set(groups.map((g) => g.group));
+    if (!selected || !runs[selected] || !named.has(selected)) {
+      const running = groups.find((g) => g.running && runs[g.group]);
+      const started = groups.find((g) => runs[g.group]);
+      selected = (running || started || {}).group || null;
+    }
+    const shape = JSON.stringify(groups.map((g) => [g.group, g.origin, g.sources]));
+    if (shape !== built) {
+      built = shape;
+      cards = new Map();
+      list.innerHTML = "";
+      for (const [machine, title] of [[false, "This project"], [true, "This machine"]]) {
+        const mine = groups.filter((g) => (g.origin === "machine") === machine);
+        if (mine.length === 0) continue;
+        const heading = el("div", "heading", title + " ");
+        heading.append(el("span", "n", String(mine.length)));
+        const box = el("div", "cards");
+        box.append(...mine.map(card));
+        list.append(heading, box);
+      }
+    }
+    groups.forEach(update);
+    showOutput();
+  }
+
+  // The selected group's lines, newest at the bottom; it follows new lines unless the person has
+  // scrolled up.
+  function showOutput() {
+    const run = selected && runs[selected];
+    out.hidden = !run;
+    if (!run) return;
+    document.getElementById("out-name").textContent = selected;
+    const shown = run.tail.length < run.lines ? "last " + run.tail.length.toLocaleString() + " of " : "";
+    document.getElementById("out-n").textContent = shown + count(run.lines, "line", "lines") + (run.running ? "" : " · stopped");
+    document.getElementById("file").textContent = run.file;
+    document.getElementById("file").title = run.file;
+    const text = run.tail.join("\n");
+    if (linesView.textContent === text) return;
+    const atEnd = linesView.scrollTop + linesView.clientHeight >= linesView.scrollHeight - 4;
+    linesView.textContent = text;
+    if (atEnd) linesView.scrollTop = linesView.scrollHeight;
+  }
+
+  function receive(value) {
+    if (!value || !Array.isArray(value.groups)) return;
+    groups = value.groups;
+    runs = value.runs || {};
+    draw();
+  }
+
+  async function copy(text, button) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (e) {
+      // A page the clipboard API refuses still copies through a selection, inside the click.
+      const area = el("textarea");
+      area.value = text;
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.append(area);
+      area.select();
+      const ok = document.execCommand("copy");
+      area.remove();
+      if (!ok) {
+        say("Copying failed: " + (e.message || e), true);
+        return;
+      }
+    }
+    button.classList.add("done");
+    say("Copied " + (button.id === "copy" ? count(text ? text.split("\n").length : 0, "line", "lines") : "the file path") + ".");
+  }
+
+  async function act(group, args, doing) {
+    busy = { group, what: doing };
+    say(doing.replace("…", "") + " " + group + "…");
+    draw();
+    let failed = null;
+    try {
+      const reply = await window.wheel.run({ command: 'wheel stream ' + args + ' "$GROUP"', cwd: "/", env: { GROUP: group } });
+      if (reply.exit !== undefined && reply.exit !== 0) failed = (reply.output || "exit " + reply.exit).trim();
+    } catch (e) {
+      failed = String(e.message || e);
+    }
+    busy = null;
+    if (failed !== null) {
+      say(group + (args === "start" ? " did not start:\n" : " did not stop:\n") + failed, true);
+    } else {
+      say("");
+      if (args === "start") selected = group;
+    }
+    draw();
+  }
+  const start = (group) => act(group, "start", "Starting…");
+  const stop = (group) => act(group, "stop", "Stopping…");
+
+  // Reload lists the groups again through the CLI, for a change wheeld could not watch.
+  async function reload() {
+    try {
+      const reply = await window.wheel.run({ command: "wheel stream ls --json", cwd: "/" });
+      if (reply.exit !== undefined && reply.exit !== 0) {
+        say("Listing the streams failed (exit " + reply.exit + "):\n" + (reply.output || ""), true);
+        return;
+      }
+      groups = JSON.parse(reply.output);
+      draw();
+    } catch (e) {
+      say("Listing the streams failed: " + (e.message || e), true);
+    }
+  }
+
+  document.getElementById("copy").addEventListener("click", (e) => copy(linesView.textContent, e.currentTarget));
+  document.getElementById("copy-file").addEventListener("click", (e) => copy(document.getElementById("file").textContent, e.currentTarget));
+  document.getElementById("reload").addEventListener("click", reload);
+  if (window.wheel) {
+    window.wheel.onData(receive);
+  } else {
+    list.innerHTML = "";
+    list.append(el("p", "notice bad", "The page channel (.wheel/client.js) did not load, so this page cannot reach wheeld."));
+  }
+</script>
+</body>
+</html>

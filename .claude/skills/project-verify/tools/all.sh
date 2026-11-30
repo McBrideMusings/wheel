@@ -3,7 +3,7 @@
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 failed=0
 app="${WHEEL_MAC_APP:-$here/../../../../clients/gpui/target/app/Wheel.app}"
-for s in daemon spaces web wheelhouse-agents builtins runner streams-run usage-review browser settings usage usage-strip control pairing background-spaces window-commands tab-click space-menu status hotkeys beads-press-mac pane-kind-menu mac-builtins shortcut-sheet terminal-look permissions companion ios-web ios-turns-terminal processes; do
+for s in daemon spaces web wheelhouse-agents builtins runner streams-run streams-page usage-review browser settings usage usage-strip control pairing background-spaces window-commands tab-click space-menu status hotkeys beads-press-mac pane-kind-menu mac-builtins shortcut-sheet terminal-look permissions companion ios-web ios-turns-terminal processes; do
   printf '%-12s ' "$s"
   # The Mac checks (every script that sources mac-lib.sh at its top level) drive the built app, and
   # the iOS ones the simulator build; without one they are skipped, not failed. A script that sources
