@@ -1,5 +1,8 @@
 //! A plugin pane's state machine (ADR-0041, ADR-0052): the Luau script's `view` reconciled into
-//! a [`ViewTree`] after every send or reload. Every table the script puts where a component
+//! a [`ViewTree`] after every send or reload. A view that binds a `ui.state`, `ui.computed` or
+//! `ui.each` is mounted: it runs once per load, and a send, a feed change or a Canvas size runs
+//! only the computations that read what changed, then reconciles the tree they leave when one
+//! wrote something. Every table the script puts where a component
 //! raises one is sent to the script's `update` when the component raises it, with the
 //! component's own fields for the event added where the table has no such key. A control with an
 //! `on_change` table sends it with `value` set to what the control wrote. `view` gets `context`
@@ -19,7 +22,7 @@ use std::time::Instant;
 use serde_json::{Map, Value as Json};
 
 use crate::tree::{Raised, ViewNode, ViewTree, canonical, text};
-use crate::{FeedRead, Failure, Host, Limits, PaneRuntime};
+use crate::{FeedRead, Failure, Host, Limits, PaneRuntime, feed_key, params_of};
 
 /// What the pane asks its host to do.
 #[derive(Clone, Debug, PartialEq)]
@@ -40,7 +43,10 @@ pub struct Perf {
     pub view_ms: f64,
     pub reconcile_ms: f64,
     pub nodes: usize,
+    /// Times `view` ran.
     pub renders: usize,
+    /// Times a mounted view ran only what changed.
+    pub flushes: usize,
 }
 
 /// A feed read by name and params; params are compared as canonical JSON text.
@@ -56,18 +62,13 @@ struct Feeds {
     stale: HashSet<FeedKey>,
     /// The feeds the render in progress has read.
     asked: HashMap<FeedKey, Json>,
+    /// Every feed read since the last `view`, by [`feed_key`], so a mounted view's live feeds
+    /// map back to their name and params.
+    read: HashMap<String, (FeedKey, Json)>,
 }
 
 fn key(name: &str, params: &Json) -> FeedKey {
     (name.to_owned(), canonical(params))
-}
-
-/// Params are an object; a Luau `{}` reaches here as an empty array, and none as null.
-fn params_of(given: &Json) -> Json {
-    match given {
-        Json::Array(a) if a.is_empty() => Json::Object(Map::new()),
-        _ => given.clone(),
-    }
 }
 
 pub struct PluginPane {
@@ -179,6 +180,7 @@ impl PluginPane {
                 let k = key(name, &params);
                 let mut f = feeds.borrow_mut();
                 let read = FeedRead { value: f.values.get(&k).cloned().unwrap_or(Json::Null), stale: f.stale.contains(&k) };
+                f.read.insert(feed_key(name, &params), (k.clone(), params.clone()));
                 f.asked.insert(k, params);
                 read
             }),
@@ -239,11 +241,9 @@ impl PluginPane {
         if self.runtime.is_none() {
             return;
         }
-        match self.render() {
-            Ok(()) if !self.load_failed => self.error = None,
-            Ok(()) => {}
-            Err(e) => self.fail(&e),
-        }
+        let changed = format!("feed:{}", feed_key(feed, params));
+        let result = self.refresh(Some(&changed));
+        self.settle(result);
     }
 
     /// wheeld refused a `feed_subscribe`: the feed is not held, so the next render subscribes it
@@ -341,7 +341,13 @@ impl PluginPane {
         let start = Instant::now();
         let sent = runtime.send(msg);
         self.perf.update_ms = ms(start);
-        match sent.and_then(|()| self.render()) {
+        let result = sent.and_then(|()| self.refresh(None));
+        self.settle(result);
+    }
+
+    /// A good render clears the error unless the script itself failed to load.
+    fn settle(&mut self, result: Result<(), Failure>) {
+        match result {
             Ok(()) if !self.load_failed => self.error = None,
             Ok(()) => {}
             Err(e) => self.fail(&e),
@@ -354,18 +360,59 @@ impl PluginPane {
         self.error = Some(one_line(&line));
     }
 
+    /// Runs `view` from the top and reconciles its tree.
     fn render(&mut self) -> Result<(), Failure> {
         let Some(runtime) = self.runtime.as_mut() else { return Ok(()) };
-        self.feeds.borrow_mut().asked.clear();
+        {
+            let mut f = self.feeds.borrow_mut();
+            f.asked.clear();
+            f.read.clear();
+        }
         let start = Instant::now();
         let view = runtime.view(&Json::Object(self.context.clone()))?;
         self.perf.view_ms = ms(start);
+        self.perf.renders += 1;
+        self.live_feeds();
         self.sync_feeds();
+        self.draw(&view)
+    }
+
+    /// After a change: a mounted view runs what `changed` (`feed:<key>`, `size:<canvas key>`, or
+    /// None for states `update` set) made stale and reconciles the tree only when something
+    /// wrote; any other view renders again.
+    fn refresh(&mut self, changed: Option<&str>) -> Result<(), Failure> {
+        let Some(runtime) = self.runtime.as_mut() else { return Ok(()) };
+        if !runtime.mounted() {
+            return self.render();
+        }
         let start = Instant::now();
-        self.tree.reconcile(&view);
+        let flushed = runtime.flush(changed)?;
+        self.perf.view_ms = ms(start);
+        self.perf.flushes += 1;
+        self.live_feeds();
+        self.sync_feeds();
+        match flushed {
+            Some(view) => self.draw(&view),
+            None => Ok(()),
+        }
+    }
+
+    /// A mounted view subscribes exactly the feeds its live computations read.
+    fn live_feeds(&mut self) {
+        let Some(runtime) = self.runtime.as_ref() else { return };
+        if !runtime.mounted() {
+            return;
+        }
+        let mut f = self.feeds.borrow_mut();
+        let live: HashMap<FeedKey, Json> = runtime.feeds().iter().filter_map(|k| f.read.get(k).cloned()).collect();
+        f.asked = live;
+    }
+
+    fn draw(&mut self, view: &crate::PaneNode) -> Result<(), Failure> {
+        let start = Instant::now();
+        self.tree.reconcile(view);
         self.perf.reconcile_ms = ms(start);
         self.perf.nodes = self.tree.written();
-        self.perf.renders += 1;
         match self.tree.duplicate() {
             Some(at) => Err(Failure::View(format!("view: duplicate key {at}"))),
             None => Ok(()),
@@ -430,11 +477,8 @@ impl PluginPane {
         if !runtime.set_canvas_size(key, width, height) {
             return;
         }
-        match self.render() {
-            Ok(()) if !self.load_failed => self.error = None,
-            Ok(()) => {}
-            Err(e) => self.fail(&e),
-        }
+        let result = self.refresh(Some(&format!("size:{key}")));
+        self.settle(result);
     }
 
     // MARK: for a check

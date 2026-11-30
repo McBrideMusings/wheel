@@ -135,6 +135,7 @@ return { init = init, update = update, view = view }
 - A `Canvas` with `draw` draws again in a mounted view when its size changes, writing its `commands`.
 - A view that binds nothing keeps the whole-view model: `view` runs after every message and its tree is reconciled whole. A `update` that returns a new state table in a mounted view replaces the table, but the view keeps the states it bound.
 - A reload mounts the new script's `view` from the top; the states in the state table carry over through `init(previous)`. A computation that raises keeps the last good value on screen, puts the error in the pane header and runs again on the next flush.
+- On the Mac, wheel-luau (`clients/gpui/luau/src/ui.luau`) runs the same records, tracking and keyed `ui.each` as WheelLuau. GPUI reconciles whole trees, so `PaneRuntime::flush(changed)` returns the mounted view's whole tree as it draws now when a computation wrote something (None when nothing did) in place of handles and `ViewOp`s, and `PluginPane` reconciles it: a send, a feed change or a Canvas size runs no `view` (`perf.flushes` counts flushes, `perf.renders` counts views). A feed's key is `wheel_luau::feed_key(name, params)`. `clients/gpui/luau/tests/fine_grained.rs` ports `FineGrainedTests`.
 
 ### Canvas with a `draw` function
 

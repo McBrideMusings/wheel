@@ -29,7 +29,7 @@ use std::fmt;
 use std::rc::Rc;
 
 use base64::Engine;
-use mlua::{Function, Lua, MultiValue, Table, Value, VmState};
+use mlua::{FromLuaMulti, Function, Lua, MultiValue, Table, Value, VmState};
 use serde_json::{Map, Value as Json};
 
 pub use canvas_font::{CanvasFont, Design, Metrics};
@@ -60,6 +60,20 @@ impl FeedRead {
     pub fn new(value: Json) -> Self {
         Self { value, stale: false }
     }
+}
+
+/// Params are an object; a Luau `{}` reaches here as an empty array, and none as null.
+pub(crate) fn params_of(given: &Json) -> Json {
+    match given {
+        Json::Array(a) if a.is_empty() => Json::Object(Map::new()),
+        _ => given.clone(),
+    }
+}
+
+/// A feed's name and params as one string: a mounted view re-runs what read the feed on
+/// [`PaneRuntime::flush`] with `feed:<this>`, and [`PaneRuntime::feeds`] lists the live ones.
+pub fn feed_key(name: &str, params: &Json) -> String {
+    format!("{name} {}", tree::canonical(&params_of(params)))
 }
 
 type FeedFn = dyn Fn(&str, &Json) -> FeedRead;
@@ -243,9 +257,9 @@ if results == 0 then
     end
 end
 return function(...)
-    local ok, a, b = host(...)
+    local ok, a, b, c = host(...)
     if not ok then error(a, 0) end
-    return a, b
+    return a, b, c
 end
 "#;
 
@@ -263,8 +277,26 @@ pub struct PaneRuntime {
     /// A weak-keyed set of the command lists the `ui` prelude recorded; [`Self::to_json`] counts
     /// each one's values apart from the view's.
     canvases: Table,
-    /// `data.feed`, wrapped.
-    feed: Function,
+    /// The weak map from each `ui.state` and `ui.computed` to its record, which [`Self::to_json`]
+    /// reads a value from.
+    records: Table,
+    /// The `ui` prelude's own functions: `begin`, `finish`, `unmount`, `flush`, `tree` and `feed`.
+    internals: Table,
+    /// Whether the last `view` bound a state, computed or each: it ran once, and `flush` runs what
+    /// changes.
+    mounted: bool,
+    /// Times `view` ran.
+    view_runs: usize,
+    /// The feed keys ([`feed_key`]) the mounted view's live computations read, after the last
+    /// `view` or `flush`.
+    feeds: Vec<String>,
+}
+
+/// What a conversion to JSON reads apart from the value: the command lists, counted on their own,
+/// and the records, whose state or computed converts as its value.
+struct Marks<'a> {
+    canvases: &'a Table,
+    records: &'a Table,
 }
 
 impl PaneRuntime {
@@ -284,7 +316,7 @@ impl PaneRuntime {
             measure_cache: RefCell::new(HashMap::new()),
         });
         let lua = Lua::new();
-        let (require, sizes, canvases, feed) = prepare_globals(&lua, &shared).map_err(|e| Failure::Runtime(message(&e)))?;
+        let (require, sizes, canvases, records, internals) = prepare_globals(&lua, &shared).map_err(|e| Failure::Runtime(message(&e)))?;
         let mut runtime = Self {
             lua,
             shared,
@@ -294,7 +326,11 @@ impl PaneRuntime {
             require,
             sizes,
             canvases,
-            feed,
+            records,
+            internals,
+            mounted: false,
+            view_runs: 0,
+            feeds: Vec::new(),
         };
         runtime.module = runtime.load(source)?;
         runtime.state = runtime.init_state(&runtime.module.clone(), None)?;
@@ -313,7 +349,9 @@ impl PaneRuntime {
     }
 
     /// The tree `view(state, data)` returns. `data`'s fields reach the script as a table, beside
-    /// `data.feed`.
+    /// `data.feed`. A view that binds a `ui.state`, `ui.computed` or `ui.each` is mounted: it runs
+    /// once, and later changes come from [`Self::flush`]. Calling `view` again mounts it again
+    /// from the top.
     pub fn view(&mut self, data: &Json) -> Result<PaneNode, Failure> {
         let Some(view) = self.function("view") else { return Err(Failure::Module("the module has no view function".into())) };
         let table = match data {
@@ -321,11 +359,89 @@ impl PaneRuntime {
             _ => Value::Table(self.lua.create_table().map_err(|e| Failure::Runtime(message(&e)))?),
         };
         if let Value::Table(t) = &table {
-            t.set("feed", self.feed.clone()).map_err(|e| Failure::Runtime(message(&e)))?;
+            t.set("feed", self.internal("feed")?).map_err(|e| Failure::Runtime(message(&e)))?;
         }
-        let result = self.call(&view, MultiValue::from_vec(vec![self.state.clone(), table]))?;
-        let value = self.to_json(&result).map_err(|e| Failure::View(format!("view returned {e}")))?;
-        PaneNode::from_json(value).ok_or_else(|| Failure::View("view returned something that is not a component tree".into()))
+        self.mounted = false;
+        self.view_runs += 1;
+        let (begin, finish) = (self.internal("begin")?, self.internal("finish")?);
+        let mounted = self
+            .call(&begin, MultiValue::new())
+            .and_then(|_| self.call(&view, MultiValue::from_vec(vec![self.state.clone(), table])))
+            .and_then(|tree| self.call_as::<(Value, bool)>(&finish, MultiValue::from_vec(vec![tree])))
+            .and_then(|(result, bound)| Ok((self.node(&result, "view")?, bound)));
+        let (node, bound) = match mounted {
+            Ok(m) => m,
+            Err(e) => {
+                self.unmount();
+                return Err(e);
+            }
+        };
+        self.mounted = bound;
+        self.feeds.clear();
+        if bound {
+            self.flush(None)?;
+        }
+        Ok(node)
+    }
+
+    /// Runs every computation a state change made stale in the mounted view. `changed` names an
+    /// outside source first marked changed: `feed:<feed_key>` or `size:<canvas key>`. Returns the
+    /// whole tree as it draws now when a computation wrote a new value or child list, None when
+    /// nothing changed or the view is not mounted.
+    pub fn flush(&mut self, changed: Option<&str>) -> Result<Option<PaneNode>, Failure> {
+        if !self.mounted {
+            return Ok(None);
+        }
+        let flush = self.internal("flush")?;
+        let bump = match changed {
+            Some(source) => Value::String(self.lua.create_string(source).map_err(|e| Failure::Runtime(message(&e)))?),
+            None => Value::Nil,
+        };
+        let (wrote, live): (bool, Value) = self.call_as(&flush, MultiValue::from_vec(vec![bump]))?;
+        self.feeds = match self.to_json(&live) {
+            Ok(Json::Array(keys)) => keys.into_iter().filter_map(|k| k.as_str().map(str::to_owned)).collect(),
+            _ => Vec::new(),
+        };
+        if !wrote {
+            return Ok(None);
+        }
+        let tree = self.internal("tree")?;
+        let result = self.call(&tree, MultiValue::new())?;
+        self.node(&result, "flush").map(Some)
+    }
+
+    /// Whether the last `view` bound a state, computed or each.
+    pub fn mounted(&self) -> bool {
+        self.mounted
+    }
+
+    /// Times `view` ran.
+    pub fn view_runs(&self) -> usize {
+        self.view_runs
+    }
+
+    /// The feed keys ([`feed_key`]) the mounted view's live computations read.
+    pub fn feeds(&self) -> &[String] {
+        &self.feeds
+    }
+
+    fn node(&self, result: &Value, what: &str) -> Result<PaneNode, Failure> {
+        let value = self.to_json(result).map_err(|e| Failure::View(format!("{what} returned {e}")))?;
+        PaneNode::from_json(value).ok_or_else(|| Failure::View(format!("{what} returned something that is not a component tree")))
+    }
+
+    /// Stops the mounted view's computations, or the scope a `view` that raised left open.
+    fn unmount(&mut self) {
+        if let Ok(unmount) = self.internal("unmount") {
+            let _ = self.call(&unmount, MultiValue::new());
+        }
+        self.mounted = false;
+        self.feeds.clear();
+    }
+
+    /// The prelude's own function `name`.
+    fn internal(&self, name: &str) -> Result<Function, Failure> {
+        self.internals.raw_get(name).map_err(|e| Failure::Runtime(message(&e)))
     }
 
     /// Runs `source` as the pane's module, with `modules` for its `require`, and hands the current
@@ -343,6 +459,10 @@ impl PaneRuntime {
         });
         match loaded {
             Ok((module, state)) => {
+                if self.mounted {
+                    // The new module's view mounts from the top; the old one's effects stop.
+                    self.unmount();
+                }
                 self.module = module;
                 self.state = state;
                 Ok(())
@@ -429,6 +549,11 @@ impl PaneRuntime {
 
     /// Calls `f` with the limits on and returns its first result.
     fn call(&self, f: &Function, args: MultiValue) -> Result<Value, Failure> {
+        self.call_as(f, args)
+    }
+
+    /// Calls `f` with the limits on and returns its results as `R`.
+    fn call_as<R: FromLuaMulti>(&self, f: &Function, args: MultiValue) -> Result<R, Failure> {
         let limits = self.shared.limits;
         // The incremental collector's threshold can sit far above the live heap, so garbage from
         // earlier entries would count against this one.
@@ -443,7 +568,7 @@ impl PaneRuntime {
         call_args.extend(args);
         // SAFETY: the closure touches only the stack exec_raw hands it, holds nothing that needs
         // dropping across lua_error, and leaves either the call's results or nothing raised.
-        let result = unsafe { self.lua.exec_raw::<Value>(call_args, |state| raw_call(state, &out_of_memory)) };
+        let result = unsafe { self.lua.exec_raw::<R>(call_args, |state| raw_call(state, &out_of_memory)) };
         self.shared.enforce(&self.lua, false);
         result.map_err(|e| {
             let text = message(&e);
@@ -472,13 +597,13 @@ impl PaneRuntime {
     /// other values are null.
     fn to_json(&self, value: &Value) -> Result<Json, TooLarge> {
         let mut visited = 0;
-        to_json(&self.canvases, value, 0, &mut visited, MAX_NODES, false)
+        to_json(&Marks { canvases: &self.canvases, records: &self.records }, value, 0, &mut visited, MAX_NODES, false)
     }
 }
 
 /// `ui`, whose fields build components under the names they are read by, `require` and `wheel`,
 /// then the sandbox that freezes them with every library.
-fn prepare_globals(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<(Table, Table, Table, Function)> {
+fn prepare_globals(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<(Table, Table, Table, Table, Table)> {
     let globals = lua.globals();
     globals.raw_set("os", Value::Nil)?;
     let interrupt = shared.clone();
@@ -506,6 +631,7 @@ fn prepare_globals(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<(Table, Table
 
     let sizes = lua.create_table()?;
     let canvases = lua.create_table()?;
+    let records = lua.create_table()?;
     let measure = {
         let shared = shared.clone();
         lua.create_function(move |lua, (text, font): (Value, Value)| {
@@ -532,8 +658,6 @@ fn prepare_globals(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<(Table, Table
             Ok((m.width, m.ascent, m.descent))
         })?
     };
-    let ui: Table = compile(lua, include_str!("ui.luau"), "=ui")?.call((measure, sizes.clone(), canvases.clone()))?;
-    globals.raw_set("ui", ui)?;
 
     let require = lua.create_table()?;
     require.raw_set("loaded", lua.create_table()?)?;
@@ -557,24 +681,27 @@ fn prepare_globals(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<(Table, Table
     let wrapper = compile(lua, HOST_WRAPPER, "=host")?;
     let feed_host = {
         let shared = shared.clone();
-        let canvases = canvases.clone();
+        let (canvases, records) = (canvases.clone(), records.clone());
         lua.create_function(move |lua, args: MultiValue| {
             let _lifted = Lifted::new(lua, &shared);
-            let (name, params) = match host_args(&canvases, &args) {
+            let (name, params) = match host_args(&Marks { canvases: &canvases, records: &records }, &args) {
                 Ok(a) => a,
                 Err(m) => return Ok(MultiValue::from_vec(vec![Value::Boolean(false), Value::String(lua.create_string(m)?)])),
             };
             let read = (shared.host.feed)(&name, &params);
-            Ok(MultiValue::from_vec(vec![Value::Boolean(true), push(lua, &read.value, 0)?, Value::Boolean(read.stale)]))
+            let key = Value::String(lua.create_string(feed_key(&name, &params))?);
+            Ok(MultiValue::from_vec(vec![Value::Boolean(true), push(lua, &read.value, 0)?, Value::Boolean(read.stale), key]))
         })?
     };
-    let feed: Function = wrapper.call((feed_host, 2))?;
+    let feed: Function = wrapper.call((feed_host, 3))?;
+    let (ui, internals): (Table, Table) = compile(lua, include_str!("ui.luau"), "=ui")?.call((measure, sizes.clone(), canvases.clone(), feed, records.clone()))?;
+    globals.raw_set("ui", ui)?;
     let action_host = {
         let shared = shared.clone();
-        let canvases = canvases.clone();
+        let (canvases, records) = (canvases.clone(), records.clone());
         lua.create_function(move |lua, args: MultiValue| {
             let _lifted = Lifted::new(lua, &shared);
-            match host_args(&canvases, &args) {
+            match host_args(&Marks { canvases: &canvases, records: &records }, &args) {
                 Ok((name, params)) => {
                     (shared.host.action)(&name, &params);
                     Ok((true, Value::Nil))
@@ -589,16 +716,16 @@ fn prepare_globals(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<(Table, Table
     // mlua adds `loadstring` to Luau's libraries; WheelLuau's `luaL_openlibs` VM has none.
     globals.raw_set("loadstring", Value::Nil)?;
     lua.sandbox(true)?;
-    Ok((require, sizes, canvases, feed))
+    Ok((require, sizes, canvases, records, internals))
 }
 
 /// A host call's `(name, params)`: the name must be a string, and params, when given, convert.
-fn host_args(canvases: &Table, args: &MultiValue) -> Result<(String, Json), String> {
+fn host_args(marks: &Marks, args: &MultiValue) -> Result<(String, Json), String> {
     let Some(Value::String(name)) = args.front() else { return Err("the first argument must be a name".into()) };
     let params = match args.get(1) {
         Some(v) => {
             let mut visited = 0;
-            to_json(canvases, v, 0, &mut visited, MAX_NODES, false).map_err(|e| format!("the arguments are {e}"))?
+            to_json(marks, v, 0, &mut visited, MAX_NODES, false).map_err(|e| format!("the arguments are {e}"))?
         }
         None => Json::Null,
     };
@@ -701,7 +828,7 @@ fn key(n: f64) -> String {
     if n == n.round() && n.abs() < 1e15 { format!("{}", n as i64) } else { format!("{n}") }
 }
 
-fn to_json(canvases: &Table, value: &Value, depth: usize, visited: &mut usize, limit: usize, in_canvas: bool) -> Result<Json, TooLarge> {
+fn to_json(marks: &Marks, value: &Value, depth: usize, visited: &mut usize, limit: usize, in_canvas: bool) -> Result<Json, TooLarge> {
     *visited += 1;
     if *visited > limit {
         return Err(TooLarge { canvas: in_canvas });
@@ -716,15 +843,20 @@ fn to_json(canvases: &Table, value: &Value, depth: usize, visited: &mut usize, l
             if depth >= MAX_DEPTH {
                 return Err(TooLarge { canvas: false });
             }
-            if !in_canvas && canvases.raw_get::<bool>(t.clone()).unwrap_or(false) {
+            if !in_canvas && marks.canvases.raw_get::<bool>(t.clone()).unwrap_or(false) {
                 let mut own = 0;
-                return to_json(canvases, value, depth, &mut own, MAX_CANVAS_VALUES, true);
+                return to_json(marks, value, depth, &mut own, MAX_CANVAS_VALUES, true);
+            }
+            // A `ui.state` or `ui.computed` is its value.
+            if let Ok(Value::Table(record)) = marks.records.raw_get::<Value>(t.clone()) {
+                let inner: Value = record.raw_get("value").unwrap_or(Value::Nil);
+                return to_json(marks, &inner, depth + 1, visited, limit, in_canvas);
             }
             let mut by_index: BTreeMap<i64, Json> = BTreeMap::new();
             let mut fields: Map<String, Json> = Map::new();
             for pair in t.pairs::<Value, Value>() {
                 let Ok((k, v)) = pair else { continue };
-                let item = to_json(canvases, &v, depth + 1, visited, limit, in_canvas)?;
+                let item = to_json(marks, &v, depth + 1, visited, limit, in_canvas)?;
                 let n = match k {
                     Value::Integer(i) => i as f64,
                     Value::Number(n) => n,
