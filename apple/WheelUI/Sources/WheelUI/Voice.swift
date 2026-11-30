@@ -76,8 +76,10 @@ public final class Voice {
     @ObservationIgnored private var vad: VadManager?
     @ObservationIgnored private var saidCount = 0
     @ObservationIgnored private var levelAt = Date.distantPast
-    /// A reply that came while the person was mid-turn, spoken once that turn is done.
-    @ObservationIgnored private var waiting: String?
+    /// Speech that came while the person was mid-turn, spoken once that turn is done, with what to tell when it ends.
+    @ObservationIgnored private var waiting: (text: String, done: @MainActor (Bool) -> Void)?
+    /// Told when what plays now ends: true when it played to its end, false when it was cut off.
+    @ObservationIgnored private var spoken: (@MainActor (Bool) -> Void)?
 
     private init() {}
 
@@ -139,7 +141,7 @@ public final class Voice {
         muted = on
         audio?.muted = on
         if on, phase == .hearing { phase = .listening }
-        if on, overheard { overheard = false; turn = []; audio?.duck(false) }
+        if on, overheard || beganOverSpeech { overheard = false; beganOverSpeech = false; turn = []; audio?.duck(false) }
         level = 0
     }
 
@@ -148,25 +150,31 @@ public final class Voice {
         if phase == .listening || phase == .transcribing { phase = .thinking }
     }
 
-    /// Say the agent's reply (markdown); speaking over it interrupts it. A reply that comes while
-    /// the person is mid-turn waits until that turn is sent, so neither is lost.
-    public func speak(_ reply: String) {
-        guard let audio, phase != .off else { return }
+    /// Say `reply` (markdown); speaking over it interrupts it. Speech that comes while the person is
+    /// mid-turn waits until that turn is sent, so neither is lost. `done` is told true once it has
+    /// played, false when it was cut off, dropped or never played.
+    public func speak(_ reply: String, done: @escaping @MainActor (Bool) -> Void) {
+        guard let audio, phase != .off else { done(false); return }
         if phase == .hearing || phase == .transcribing {
-            waiting = reply
+            waiting?.done(false)
+            waiting = (reply, done)
             return
         }
         let text = SpokenText.from(reply)
         guard !text.isEmpty else {
             if phase == .thinking { phase = .listening }
+            done(true)
             return
         }
+        ended(false)
+        spoken = done
         caption = text
         phase = .speaking
         UILog.info("voice: speaking \(text.count) character(s)")
         audio.speak(text) { [weak self] in
             guard let self, self.phase == .speaking else { return }
             self.stoppedSpeaking()
+            self.ended(true)
         }
     }
 
@@ -176,12 +184,21 @@ public final class Voice {
         guard phase == .speaking else { return }
         audio?.silence()
         stoppedSpeaking()
+        ended(false)
         UILog.info("voice: interrupted")
+    }
+
+    /// Tell whoever asked for the speech that played last how it ended.
+    private func ended(_ finished: Bool) {
+        let done = spoken
+        spoken = nil
+        done?(finished)
     }
 
     /// The reply's audio ended: listen, or keep hearing the sound that began over it as a turn.
     private func stoppedSpeaking() {
         phase = overheard ? .hearing : .listening
+        if overheard { beganOverSpeech = true }
         overheard = false
         level = 0
     }
@@ -215,6 +232,8 @@ public final class Voice {
     /// A sound began while the reply was spoken: the reply plays quieter until the sound ends and
     /// its words show whether it was meant to stop the reply.
     @ObservationIgnored private var overheard = false
+    /// The sound being heard began over speech that has since ended: its words still interrupt.
+    @ObservationIgnored private var beganOverSpeech = false
     @ObservationIgnored private var pending: [[Float]] = []
 
     /// One `VadManager.chunkSize` chunk of 16 kHz audio from the microphone.
@@ -258,8 +277,9 @@ public final class Voice {
         let samples = turn
         turn = []
         // The reply may end while this transcribes; what the sound began over decides, not what plays now.
-        let overSpeech = overheard
+        let overSpeech = overheard || beganOverSpeech
         overheard = false
+        beganOverSpeech = false
         if !overSpeech { phase = .transcribing }
         let seconds = String(format: "%.1f", Double(samples.count) / 16_000)
         var text = ""
@@ -274,9 +294,14 @@ public final class Voice {
         if overSpeech {
             if SpokenFiller.isFiller(text, whileSpeaking: true) {
                 audio?.duck(false)
+                // The speech ended while the sound was judged: nothing is heard now.
+                if phase == .hearing { phase = .listening }
                 UILog.info("voice: kept speaking over \(text.count) character(s) of filler from \(seconds) s")
             } else {
                 if phase == .speaking { audio?.silence() }
+                ended(false)
+                waiting?.done(false)
+                waiting = nil
                 UILog.info("voice: interrupted by \(text.count) character(s) from \(seconds) s")
                 heardTurn(text, owner: owner)
             }
@@ -291,7 +316,7 @@ public final class Voice {
         }
         if let reply = waiting {
             waiting = nil
-            speak(reply)
+            speak(reply.text, done: reply.done)
         }
     }
 
@@ -310,8 +335,12 @@ public final class Voice {
     }
 
     private func stopAudio() {
+        let left = waiting
         waiting = nil
+        left?.done(false)
+        ended(false)
         overheard = false
+        beganOverSpeech = false
         audio?.stop()
         audio = nil
         turn = []

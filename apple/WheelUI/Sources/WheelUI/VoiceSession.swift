@@ -1,5 +1,6 @@
 #if os(iOS)
 import Foundation
+import NaturalLanguage
 import Observation
 
 /// What voice mode's session needs of the audio: `Voice` on a device, a fake in a test.
@@ -8,7 +9,8 @@ public protocol VoiceEngine: AnyObject {
     func start(for owner: String)
     func stop(for owner: String)
     func sent()
-    func speak(_ reply: String)
+    /// Say `text`; `done` is told true once it has played, false when it was cut off or never played.
+    func speak(_ text: String, done: @escaping @MainActor (Bool) -> Void)
 }
 
 extension Voice: VoiceEngine {}
@@ -69,6 +71,19 @@ public final class VoiceSession {
     /// This connection's id from `lease_claimed`; a `lease` event naming another owner means the lease left.
     @ObservationIgnored private var mine: String?
     @ObservationIgnored private var lastHeard = 0
+    /// wheeld streams the voice agent's words (`voice_said`); without it the last reply is spoken at turn end.
+    @ObservationIgnored private var streamed = false
+    /// The voiced agent's turn the words below belong to.
+    @ObservationIgnored private var saidTurn: UInt64 = 0
+    /// Words of `saidTurn` not yet known to end a sentence.
+    @ObservationIgnored private var partial = ""
+    /// Finished sentences waiting for the one being spoken.
+    @ObservationIgnored private var sentences: [String] = []
+    @ObservationIgnored private var talking = false
+    /// Turns up to this one were cut off: their later words are not spoken.
+    @ObservationIgnored private var cutThrough: UInt64 = 0
+    /// Bumped on every open and close, so speech that ends after them changes nothing.
+    @ObservationIgnored private var speech = 0
 
     public init(engine: any VoiceEngine) { self.engine = engine }
 
@@ -79,8 +94,11 @@ public final class VoiceSession {
     /// Whether voice mode may open: wheeld takes the lease and the agent line.
     public static func offered(by ops: Set<String>) -> Bool { ops.contains("lease_claim") && ops.contains("agent_voice") }
 
-    /// The button on the composer: claim the lease, then listen.
-    public func open(agent: String, title: String, subtitle: String, heard: Int) {
+    /// Whether wheeld streams the voice agent's words, so they are spoken as they come.
+    public static func streams(by ops: Set<String>) -> Bool { ops.contains("voice_said") }
+
+    /// The button on the composer: claim the lease, then listen. `streamed`: the server sends `voice_said`.
+    public func open(agent: String, title: String, subtitle: String, heard: Int, streamed: Bool) {
         guard stage == .off, transport != nil else { return }
         stage = .claiming
         layout = .layer
@@ -91,6 +109,8 @@ public final class VoiceSession {
         card = nil
         mine = nil
         lastHeard = heard
+        self.streamed = streamed
+        quiet()
         transport?.claim()
     }
 
@@ -145,6 +165,17 @@ public final class VoiceSession {
         mine = nil
         card = nil
         self.notice = notice
+        quiet()
+    }
+
+    /// Forget every word not yet spoken, and any speech still out.
+    private func quiet() {
+        speech += 1
+        saidTurn = 0
+        partial = ""
+        sentences = []
+        talking = false
+        cutThrough = 0
     }
 
     /// `Voice.said` changed: a new turn of this conversation goes to the agent as the person's message.
@@ -155,10 +186,64 @@ public final class VoiceSession {
         engine.sent()
     }
 
-    /// An agent's turn ended: its last reply is spoken when voice mode talks to that agent.
+    /// An agent's turn ended: its last reply is spoken when voice mode talks to that agent and the
+    /// server streams no voice agent's words.
     public func turnEnded(agent name: String, reply: String) {
-        guard stage == .on, name == agent else { return }
-        engine.speak(reply)
+        guard stage == .on, !streamed, name == agent else { return }
+        engine.speak(reply) { _ in }
+    }
+
+    /// `voice_said`: a chunk of what the voice agent says for `name`'s turn `turn`. Each sentence is
+    /// spoken once it is finished, in order; `done` finishes what is left. Words of a newer turn drop
+    /// what an older one still had queued.
+    public func voiceSaid(agent name: String, turn: UInt64, text: String, done: Bool) {
+        guard stage == .on, streamed, name == agent, turn > cutThrough, turn >= saidTurn else { return }
+        if turn > saidTurn {
+            saidTurn = turn
+            partial = ""
+            sentences = []
+        }
+        partial += text
+        let (found, rest) = Self.sentences(in: partial, finished: done)
+        partial = rest
+        sentences += found
+        speakNext()
+    }
+
+    private func speakNext() {
+        guard !talking, !sentences.isEmpty else { return }
+        talking = true
+        let turn = saidTurn
+        let mine = speech
+        engine.speak(sentences.removeFirst()) { [weak self] finished in
+            guard let self, mine == self.speech else { return }
+            self.talking = false
+            if finished {
+                self.speakNext()
+            } else {
+                // Cut off: nothing more of this turn is spoken.
+                self.cutThrough = max(self.cutThrough, turn)
+                if self.saidTurn <= turn {
+                    self.partial = ""
+                    self.sentences = []
+                }
+            }
+        }
+    }
+
+    /// `text` cut into sentences, blank ones left out, and the words after the last one known to be
+    /// finished. Unless `finished`, the last sentence is kept back: the next chunk may go on with it.
+    static func sentences(in text: String, finished: Bool) -> (sentences: [String], rest: String) {
+        let tokenizer = NLTokenizer(unit: .sentence)
+        tokenizer.string = text
+        var ranges = tokenizer.tokens(for: text.startIndex..<text.endIndex)
+        var rest = ""
+        if !finished, let last = ranges.popLast() { rest = String(text[last.lowerBound...]) }
+        let sentences = ranges.compactMap { range -> String? in
+            let sentence = text[range].trimmingCharacters(in: .whitespacesAndNewlines)
+            return sentence.isEmpty ? nil : sentence
+        }
+        return (sentences, rest)
     }
 
     /// The agent showed a card after voice opened.
