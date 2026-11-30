@@ -39,7 +39,7 @@ public struct ServerOffer: Equatable, Sendable {
         "push_register", "recorded", "remote_info", "render_offer", "render_refused", "rendered", "run",
         "runner_ls", "session_close", "session_move", "session_new", "session_rename", "setting_set",
         "setting_unset", "settings_file_ensure", "settings_ls", "space_close", "space_create", "space_procs",
-        "space_recent", "space_rename", "split_ratio", "status", "svg_image", "task_output", "term_attach",
+        "space_recent", "space_rename", "split_ratio", "status", "svg_image", "task_output", "task_stop", "term_attach",
         "term_close", "term_detach", "term_input", "term_open", "term_resize", "title_button_ls",
         "title_button_press", "usage", "view", "window_answer", "window_offer",
     ]

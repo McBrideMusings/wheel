@@ -86,15 +86,12 @@ public final class AgentChat: ObservableObject {
     /// the daemon has sent it.
     @Published public var footer: AgentFooter? {
         didSet {
-            // A task that ended takes its open row, full view and output with it.
+            // A task that ended takes its full view and output with it.
             let running = Set(footer?.tasks.map(\.id) ?? [])
-            expandedTasks.formIntersection(running)
             if let shown = fullTask, !running.contains(shown) { fullTask = nil }
             taskOutputs = taskOutputs.filter { running.contains($0.key) }
         }
     }
-    /// The running tasks whose strip row is open to its last lines.
-    @Published public var expandedTasks = Set<String>()
     /// The running task the full view shows over the transcript; nil while it is closed.
     @Published public var fullTask: String?
     /// The output the full view last read for each task, with whether earlier output was left out.

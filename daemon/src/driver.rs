@@ -166,6 +166,9 @@ pub enum DriverEvent {
     Tasks(Vec<wheel_proto::BackgroundTask>),
     /// Output the agent streamed for its running task `id`.
     TaskOutput { id: String, chunk: String },
+    /// The agent said how its task `id` ended. It may say so before or after the task leaves
+    /// `Tasks`.
+    TaskEnded { id: String, end: wheel_proto::TaskEnd },
     /// The agent refused the message [`DriverInput::steer`] sent as `turn` (no turn was running to
     /// take it, say), or dropped it unread; it was not taken in and goes back to the queue.
     SteerRefused { turn: u64 },
@@ -206,6 +209,11 @@ pub(crate) enum Input {
         id: String,
         value: String,
         reply: oneshot::Sender<Result<Vec<ConfigOption>, String>>,
+    },
+    /// Stop the running background task `id`.
+    StopTask {
+        id: String,
+        reply: oneshot::Sender<Result<(), String>>,
     },
 }
 
@@ -257,6 +265,16 @@ impl DriverInput {
         self.put(Input::Answer { request, choice })
     }
 
+    /// Stop the running background task `id`. The answer says whether the agent took the request;
+    /// the task's end arrives as `TaskEnded` and its leaving `Tasks`.
+    pub async fn stop_task(&self, id: String) -> Result<(), String> {
+        let (reply, answer) = oneshot::channel();
+        self.put(Input::StopTask { id, reply })?;
+        answer
+            .await
+            .map_err(|_| "the agent process stopped before it answered".to_string())?
+    }
+
     /// Change one option. The answer is the agent's whole list as it stands after the change.
     pub async fn set_option(&self, id: String, value: String) -> Result<Vec<ConfigOption>, String> {
         let (reply, answer) = oneshot::channel();
@@ -278,6 +296,8 @@ pub struct DriverHandle {
     /// ([`DriverInput::withdraw`]). Only then is a message steered the moment it is sent; without
     /// it a message waits in the queue, where Remove and Edit work, until Send now steers it.
     pub withdraws: bool,
+    /// Whether the agent stops one background task on request ([`DriverInput::stop_task`]).
+    pub stops_tasks: bool,
     /// Kills the process group when the agent is dropped.
     pub(crate) _group: ProcessGroup,
 }

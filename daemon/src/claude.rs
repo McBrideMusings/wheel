@@ -307,6 +307,7 @@ pub fn launch(launch: Launch) -> Result<DriverHandle, String> {
         events: events_rx,
         steers: true,
         withdraws: true,
+        stops_tasks: true,
         _group: ProcessGroup(pid),
     })
 }
@@ -331,6 +332,10 @@ fn hook_answer(request: &Value, voice: bool) -> Value {
 enum Pending {
     Initialize,
     Interrupt,
+    StopTask {
+        id: String,
+        reply: oneshot::Sender<Result<(), String>>,
+    },
     SetOption {
         id: String,
         value: String,
@@ -591,6 +596,11 @@ impl Driver {
                 };
                 self.request(Pending::SetOption { id, value, reply }, request)
                     .await
+            }
+            Input::StopTask { id, reply } => {
+                tracing::info!(pid = self.pid, task = %id, "stopping background task");
+                let request = json!({"subtype": "stop_task", "task_id": id});
+                self.request(Pending::StopTask { id, reply }, request).await
             }
         }
     }
@@ -870,6 +880,11 @@ impl Driver {
                 self.emit(DriverEvent::Tasks(tasks));
             }
             Some("task_started" | "task_progress" | "task_notification") => {
+                if let Some(end) = task_end(message) {
+                    let id = message["task_id"].as_str().unwrap_or_default().to_string();
+                    tracing::info!(pid = self.pid, task = %id, status = ?end.status, exit_code = ?end.exit_code, "background task ended");
+                    self.emit(DriverEvent::TaskEnded { id, end });
+                }
                 if self.background.update(message, self.pid) {
                     let tasks = self.background.list();
                     self.emit(DriverEvent::Tasks(tasks));
@@ -1170,6 +1185,10 @@ impl Driver {
                 };
                 tracing::info!(pid = self.pid, option = %id, %value, ok = answer.is_ok(), "agent option set");
                 let _ = reply.send(answer);
+            }
+            Pending::StopTask { id, reply } => {
+                tracing::info!(pid = self.pid, task = %id, refused = ?refused, "background task stop answered");
+                let _ = reply.send(refused.map_or(Ok(()), Err));
             }
         }
         Ok(())
@@ -1847,7 +1866,7 @@ pub(crate) fn iso8601(at: std::time::SystemTime) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_task_notification, output_file_named, prompt_text, reply_excerpt, words, Background, Rest, Streamed};
+    use super::{is_task_notification, output_file_named, prompt_text, reply_excerpt, task_end, words, Background, Rest, Streamed};
     use serde_json::json;
 
     #[test]
@@ -1902,6 +1921,21 @@ mod tests {
         assert!(!cut.contains('[') && !cut.contains("]("), "{cut}");
         let code = format!("{} run `cargo test -p wheeld --lib resume and then more words that run on forever", "z ".repeat(140));
         assert!(!reply_excerpt(&code).contains('`'));
+    }
+
+    #[test]
+    fn a_task_notification_says_how_its_task_ended() {
+        use wheel_proto::TaskStatus;
+        let end = |status: &str, summary: &str| {
+            task_end(&json!({"subtype": "task_notification", "task_id": "t", "status": status, "summary": summary}))
+                .map(|e| (e.status, e.exit_code))
+        };
+        assert_eq!(end("failed", "Background command \"build\" failed (exit code 2)"), Some((TaskStatus::Failed, Some(2))));
+        assert_eq!(end("completed", "Background command \"x\" completed (exit code 0)"), Some((TaskStatus::Completed, Some(0))));
+        assert_eq!(end("completed", "Agent \"find\" finished"), Some((TaskStatus::Completed, None)));
+        assert_eq!(end("killed", "stopped"), Some((TaskStatus::Stopped, None)));
+        assert_eq!(end("running", ""), None);
+        assert_eq!(task_end(&json!({"subtype": "task_progress", "status": "completed"})), None);
     }
 
     #[test]
@@ -2279,10 +2313,7 @@ impl Background {
     /// Take the whole set from `background_tasks_changed`: tasks it lists stay or join, stamped
     /// with the time they first appear; tasks it leaves out have ended.
     fn set(&mut self, message: &Value, pid: u32) {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
+        let now = now_ms();
         let live: Vec<&Value> = message["tasks"]
             .as_array()
             .map(|tasks| tasks.iter().filter(|t| t["ambient"] != true).collect())
@@ -2355,6 +2386,35 @@ impl Background {
         }
         changed
     }
+}
+
+/// How a `task_notification` says its task ended: its `status`, and the exit code its summary
+/// names ("Background command \"build\" failed (exit code 2)"). None for any other message, or a
+/// status that is not an end.
+fn task_end(message: &Value) -> Option<wheel_proto::TaskEnd> {
+    use wheel_proto::TaskStatus;
+    if message["subtype"] != "task_notification" {
+        return None;
+    }
+    let status = match message["status"].as_str()? {
+        "completed" => TaskStatus::Completed,
+        "failed" => TaskStatus::Failed,
+        "killed" | "stopped" | "cancelled" => TaskStatus::Stopped,
+        _ => return None,
+    };
+    let summary = message["summary"].as_str().unwrap_or_default();
+    let exit_code = summary.rsplit_once("(exit code ").and_then(|(_, rest)| {
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '-').collect();
+        digits.parse().ok()
+    });
+    Some(wheel_proto::TaskEnd { status, exit_code, ended_ms: now_ms() })
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// The file Claude Code says a background command writes to, from its result's text: "Output is

@@ -29,6 +29,7 @@ struct ProtocolTests {
         #expect(try ClientMsg.agentAttach(req: 5, agent: "w1").json() == #"{"agent":"w1","op":"agent_attach","req":5}"#)
         #expect(try ClientMsg.agentSend(req: nil, agent: "w5", text: "hi").json() == #"{"agent":"w5","op":"agent_send","text":"hi"}"#)
         #expect(try ClientMsg.agentCancel(req: 6, agent: "w5").json() == #"{"agent":"w5","op":"agent_cancel","req":6}"#)
+        #expect(try ClientMsg.taskStop(req: 7, agent: "w5", task: "bash-1").json() == #"{"agent":"w5","op":"task_stop","req":7,"task":"bash-1"}"#)
         #expect(try ClientMsg.agentUnsend(req: 7, agent: "w5", turn: 3).json() == #"{"agent":"w5","op":"agent_unsend","req":7,"turn":3}"#)
         #expect(try ClientMsg.agentSendNow(req: 9, agent: "w5", turn: 4).json() == #"{"agent":"w5","op":"agent_send_now","req":9,"turn":4}"#)
         #expect(try ClientMsg.agentClearQueue(req: 8, agent: "w5").json() == #"{"agent":"w5","op":"agent_clear_queue","req":8}"#)
@@ -521,6 +522,22 @@ struct ProtocolTests {
         #expect(context?.helpText == "Context window: 53,000 of 200,000 tokens used (27%)")
         guard case let .agentContext(_, cleared) = try ServerMsg.decode(#"{"ev":"agent_context","agent":"w3"}"#) else { Issue.record("wrong case"); return }
         #expect(cleared == nil)
+    }
+
+    @Test func decodesFinishedTasksWithHowEachEnded() throws {
+        let json = #"{"ev":"agent_footer","agent":"w3","footer":{"directory":"/p","finished":[{"id":"bash-1","kind":"shell","name":"Build","started_ms":1000,"end":{"status":"failed","exit_code":2,"ended_ms":39000}},{"id":"a1","kind":"agent","name":"find","started_ms":1000,"end":{"status":"completed","ended_ms":5000}},{"id":"b2","kind":"shell","name":"x","started_ms":1000,"end":{"status":"later_word","ended_ms":2000}}]}}"#
+        guard case let .agentFooter(_, footer) = try ServerMsg.decode(json) else { Issue.record("wrong case"); return }
+        #expect(footer.tasks.isEmpty && footer.finished.count == 3)
+        #expect(!footer.stopsTasks)
+        guard case let .agentFooter(_, stopping) = try ServerMsg.decode(#"{"ev":"agent_footer","agent":"w3","footer":{"directory":"/p","stops_tasks":true}}"#) else { Issue.record("wrong case"); return }
+        #expect(stopping.stopsTasks)
+        #expect(footer.finished[0].end == RunningTask.End(status: .failed, exitCode: 2, endedMs: 39000))
+        #expect(footer.finished[0].end?.label == "Failed · exit 2")
+        #expect(footer.finished[1].end?.label == "Completed")
+        // A status this build does not know reads as Ended rather than failing the footer.
+        #expect(footer.finished[2].end?.status == .ended)
+        #expect(RunningTask.End(status: .completed, exitCode: 0, endedMs: 1).label == "Completed")
+        #expect(RunningTask.End(status: .stopped, endedMs: 1).label == "Stopped")
     }
 
     @Test func decodesTheFooterAndReadsItsBackgroundTasks() throws {

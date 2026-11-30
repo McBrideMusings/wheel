@@ -1767,6 +1767,25 @@ async fn handle(
             });
             None
         }
+        ClientMsg::TaskStop { req, agent, task } => {
+            let state = state.clone();
+            let out = out.clone();
+            tokio::spawn(async move {
+                let stopped = match state.agent(&agent) {
+                    Ok(found) => found.stop_task(task).await,
+                    Err(e) => Err(e),
+                };
+                let reply = match stopped {
+                    Ok(()) => match req {
+                        Some(req) => ServerMsg::Ok { req },
+                        None => return,
+                    },
+                    Err(message) => failed(req, message),
+                };
+                let _ = out.send(reply).await;
+            });
+            None
+        }
         ClientMsg::AgentDetach { agent } => {
             let agent = match state.resolve_agent(&agent) {
                 Ok(found) => found.agent.name.clone(),

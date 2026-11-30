@@ -230,6 +230,23 @@ public enum Racks {
         public static let modelPillGap: CGFloat = 6
     }
 
+    /// A sheet's chrome and rows (HANDOFF.md §4.9, R10).
+    public enum Sheet {
+        public static let header: CGFloat = 64
+        public static let headerTop: CGFloat = 8
+        public static let close: CGFloat = 46
+        public static let sectionTop: CGFloat = 18
+        public static let sectionSide: CGFloat = 24
+        public static let rowRadius: CGFloat = 22
+        public static let glyph: CGFloat = 20
+        public static let glyphTop: CGFloat = 2
+        public static let lineGap: CGFloat = 4
+        public static let stop: CGFloat = 36
+        public static let stopLine: CGFloat = 2
+        public static let stopSquare: CGFloat = 10
+        public static let stopSquareRadius: CGFloat = 2
+    }
+
     /// Corner radii from HANDOFF.md §3; capsules and round buttons use height / 2.
     public enum Radius {
         public static let rowCard: CGFloat = 26

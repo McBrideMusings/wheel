@@ -1,105 +1,7 @@
 import SwiftUI
 import WheelKit
 
-/// The background tasks an agent has running, one row each, above its composer: a dot (amber once
-/// its output has been quiet five minutes), its name, its latest output line or a subagent's
-/// progress, and how long it has run. A click opens the row to its last lines; ⤢ opens the full
-/// view over the transcript. Draws nothing while no task runs.
-public struct RunningStrip: View {
-    @ObservedObject var chat: AgentChat
-
-    public init(chat: AgentChat) { self.chat = chat }
-
-    public var body: some View {
-        let tasks = chat.footer?.tasks ?? []
-        if !tasks.isEmpty {
-            TimelineView(.periodic(from: .now, by: 1)) { timeline in
-                VStack(spacing: 0) {
-                    ForEach(Array(tasks.enumerated()), id: \.element.id) { index, task in
-                        if index > 0 { Divider() }
-                        StripRow(chat: chat, task: task, now: timeline.date)
-                    }
-                }
-            }
-            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
-        }
-    }
-}
-
-private struct StripRow: View {
-    @ObservedObject var chat: AgentChat
-    let task: RunningTask
-    let now: Date
-
-    private var open: Bool { chat.expandedTasks.contains(task.id) }
-
-    var body: some View {
-        let quiet = task.quiet(at: now)
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Circle().fill(quiet == nil ? Color.green : Color.orange).frame(width: 6, height: 6)
-                Text(task.name)
-                    .font(.callout.weight(.semibold))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: 220, alignment: .leading)
-                    .fixedSize(horizontal: true, vertical: false)
-                Text(open ? "" : quiet.map { "no output for \(Int($0 / 60))m · \(task.latest)" } ?? task.latest)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(quiet == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.orange))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text(RunningTask.clock(task.elapsed(at: now)))
-                    .font(.callout.monospacedDigit())
-                    .frame(minWidth: 52, alignment: .trailing)
-                Button { chat.fullTask = task.id } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right").font(.caption)
-                }
-                .buttonStyle(.borderless)
-                .help("Show this task's whole output over the transcript")
-                .accessibilityIdentifier("task-full-\(task.id)")
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if open { chat.expandedTasks.remove(task.id) } else { chat.expandedTasks.insert(task.id) }
-            }
-            .help(task.command ?? task.name)
-            if open { StripDetail(task: task, now: now).padding(.leading, 14) }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .accessibilityIdentifier("task-row-\(task.id)")
-    }
-}
-
-/// A strip row opened: its last lines (a subagent's brief instead), when it started, how long
-/// since its output grew, and where the output goes.
-private struct StripDetail: View {
-    let task: RunningTask
-    let now: Date
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            let lines = task.kind == .agent ? [task.command ?? task.latest] : (task.tail.isEmpty ? [task.latest] : task.tail)
-            Text(lines.joined(separator: "\n"))
-                .font(.caption.monospaced())
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 4)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 5))
-            Text(TaskFacts.line(task, now: now))
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-        }
-    }
-}
-
-enum TaskFacts {
+public enum TaskFacts {
     static let time: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "h:mma"
@@ -110,7 +12,7 @@ enum TaskFacts {
 
     /// `started 1:19pm · last output 2s ago · /private/tmp/…/b8jhu969e.output`, with only the
     /// facts the task has.
-    static func line(_ task: RunningTask, now: Date) -> String {
+    public static func line(_ task: RunningTask, now: Date) -> String {
         var parts = ["started \(time.string(from: Date(timeIntervalSince1970: Double(task.startedMs) / 1000)))"]
         if task.kind == .agent {
             if let tokens = task.tokens { parts.append(String(format: "%.1fk tokens", Double(tokens) / 1000)) }

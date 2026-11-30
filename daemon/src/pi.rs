@@ -139,6 +139,7 @@ pub fn launch(launch: Launch) -> Result<DriverHandle, String> {
         events: events_rx,
         steers: true,
         withdraws: true,
+        stops_tasks: false,
         _group: ProcessGroup(pid),
     })
 }
@@ -408,6 +409,10 @@ impl Driver {
                     line.extend(answer.clone());
                 }
                 self.write(line).await
+            }
+            Input::StopTask { reply, .. } => {
+                let _ = reply.send(Err("pi runs no background tasks".into()));
+                Ok(())
             }
             Input::SetOption { id, value, reply } => {
                 let valid: Vec<String> = match id.as_str() {

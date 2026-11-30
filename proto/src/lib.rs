@@ -679,6 +679,14 @@ pub enum ClientMsg {
         agent: String,
         task: String,
     },
+    /// Stop the running background task `task` of `agent`, as the agent's own stop does. Replies
+    /// `ok` once the agent took the request; the task leaves `tasks` for `finished` when it ends.
+    TaskStop {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        agent: String,
+        task: String,
+    },
     /// Ask how remote clients reach this daemon. Replies `remote`.
     RemoteInfo {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4221,6 +4229,13 @@ pub struct AgentFooter {
     /// The running background tasks, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tasks: Vec<BackgroundTask>,
+    /// The background tasks that have ended, newest first, at most [`FINISHED_TASKS`]; each
+    /// carries its `end`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub finished: Vec<BackgroundTask>,
+    /// Whether the agent stops one running task on request (`task_stop`); Claude Code does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stops_tasks: bool,
     /// The config directory the agent runs with (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
     /// `PI_CODING_AGENT_DIR`); none when it runs with the agent's own default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4300,6 +4315,36 @@ pub struct BackgroundTask {
     pub last_tool: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens: Option<u64>,
+    /// How it ended; none while it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<TaskEnd>,
+}
+
+/// How many ended background tasks an agent's footer keeps.
+pub const FINISHED_TASKS: usize = 20;
+
+/// How a background task ended, as the agent reported it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TaskEnd {
+    pub status: TaskStatus,
+    /// A command's exit code, when the agent gave one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    /// When wheeld heard it ended, unix ms.
+    pub ended_ms: u64,
+}
+
+/// What a background task's end was.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStatus {
+    Completed,
+    Failed,
+    /// Stopped before it finished, by the person or the agent.
+    Stopped,
+    /// It left the agent's list with no word of how.
+    #[default]
+    Ended,
 }
 
 /// What a background task is: a command, or a subagent.

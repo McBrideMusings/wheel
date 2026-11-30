@@ -12,20 +12,27 @@ public struct AgentFooter: Decodable, Equatable, Sendable {
     public let removed: UInt32
     /// The background tasks running, oldest first.
     public let tasks: [RunningTask]
+    /// The background tasks that ended, newest first, each with its `end`.
+    public let finished: [RunningTask]
+    /// Whether the agent stops one running task on request (`task_stop`).
+    public let stopsTasks: Bool
     /// The config directory the agent runs with (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
     /// `PI_CODING_AGENT_DIR`); nil when it runs with the agent's own default.
     public let home: String?
 
-    public init(directory: String, branch: String? = nil, added: UInt32 = 0, removed: UInt32 = 0, tasks: [RunningTask] = [], home: String? = nil) {
+    public init(directory: String, branch: String? = nil, added: UInt32 = 0, removed: UInt32 = 0, tasks: [RunningTask] = [], finished: [RunningTask] = [], stopsTasks: Bool = false, home: String? = nil) {
         self.directory = directory
         self.branch = branch
         self.added = added
         self.removed = removed
         self.tasks = tasks
+        self.finished = finished
+        self.stopsTasks = stopsTasks
         self.home = home
     }
 
-    private enum CodingKeys: String, CodingKey { case directory, branch, added, removed, tasks, home }
+    private enum CodingKeys: String, CodingKey { case directory, branch, added, removed, tasks, finished, home
+        case stopsTasks = "stops_tasks" }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -34,6 +41,8 @@ public struct AgentFooter: Decodable, Equatable, Sendable {
         added = try c.decodeIfPresent(UInt32.self, forKey: .added) ?? 0
         removed = try c.decodeIfPresent(UInt32.self, forKey: .removed) ?? 0
         tasks = try c.decodeIfPresent([RunningTask].self, forKey: .tasks) ?? []
+        finished = try c.decodeIfPresent([RunningTask].self, forKey: .finished) ?? []
+        stopsTasks = try c.decodeIfPresent(Bool.self, forKey: .stopsTasks) ?? false
         home = try c.decodeIfPresent(String.self, forKey: .home)
     }
 
@@ -60,6 +69,39 @@ public struct AgentFooter: Decodable, Equatable, Sendable {
 public struct RunningTask: Decodable, Equatable, Sendable, Identifiable {
     public enum Kind: String, Decodable, Sendable { case shell, agent }
 
+    /// How a task ended. `TaskEnd` in `proto/src/lib.rs` is its twin.
+    public struct End: Decodable, Equatable, Sendable {
+        public enum Status: String, Decodable, Sendable { case completed, failed, stopped, ended }
+        public let status: Status
+        public let exitCode: Int32?
+        public let endedMs: UInt64
+
+        public init(status: Status, exitCode: Int32? = nil, endedMs: UInt64) {
+            self.status = status; self.exitCode = exitCode; self.endedMs = endedMs
+        }
+
+        private enum CodingKeys: String, CodingKey { case status, exitCode = "exit_code", endedMs = "ended_ms" }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            status = (try? c.decode(Status.self, forKey: .status)) ?? .ended
+            exitCode = try c.decodeIfPresent(Int32.self, forKey: .exitCode)
+            endedMs = try c.decodeIfPresent(UInt64.self, forKey: .endedMs) ?? 0
+        }
+
+        /// What a finished row says: `Completed`, `Failed · exit 2`, `Stopped`, `Ended`.
+        public var label: String {
+            let word = switch status {
+            case .completed: "Completed"
+            case .failed: "Failed"
+            case .stopped: "Stopped"
+            case .ended: "Ended"
+            }
+            guard let exitCode, status != .completed else { return word }
+            return "\(word) · exit \(exitCode)"
+        }
+    }
+
     public let id: String
     public let kind: Kind
     /// The agent's one-line description; for Codex, the command.
@@ -81,19 +123,21 @@ public struct RunningTask: Decodable, Equatable, Sendable, Identifiable {
     public let toolUses: UInt32?
     public let lastTool: String?
     public let tokens: UInt64?
+    /// How it ended; nil while it runs.
+    public let end: End?
 
-    public init(id: String, kind: Kind, name: String, command: String? = nil, call: String? = nil, startedMs: UInt64, outputPath: String? = nil, tail: [String] = [], outputBytes: UInt64 = 0, outputError: String? = nil, lastOutputMs: UInt64? = nil, toolUses: UInt32? = nil, lastTool: String? = nil, tokens: UInt64? = nil) {
+    public init(id: String, kind: Kind, name: String, command: String? = nil, call: String? = nil, startedMs: UInt64, outputPath: String? = nil, tail: [String] = [], outputBytes: UInt64 = 0, outputError: String? = nil, lastOutputMs: UInt64? = nil, toolUses: UInt32? = nil, lastTool: String? = nil, tokens: UInt64? = nil, end: End? = nil) {
         self.id = id; self.kind = kind; self.name = name; self.command = command; self.call = call
         self.startedMs = startedMs; self.outputPath = outputPath; self.tail = tail; self.outputBytes = outputBytes
         self.outputError = outputError; self.lastOutputMs = lastOutputMs; self.toolUses = toolUses
-        self.lastTool = lastTool; self.tokens = tokens
+        self.lastTool = lastTool; self.tokens = tokens; self.end = end
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, kind, name, command, call, tail
         case startedMs = "started_ms", outputPath = "output_path", outputBytes = "output_bytes"
         case outputError = "output_error", lastOutputMs = "last_output_ms", toolUses = "tool_uses"
-        case lastTool = "last_tool", tokens
+        case lastTool = "last_tool", tokens, end
     }
 
     public init(from decoder: Decoder) throws {
@@ -112,6 +156,7 @@ public struct RunningTask: Decodable, Equatable, Sendable, Identifiable {
         toolUses = try c.decodeIfPresent(UInt32.self, forKey: .toolUses)
         lastTool = try c.decodeIfPresent(String.self, forKey: .lastTool)
         tokens = try c.decodeIfPresent(UInt64.self, forKey: .tokens)
+        end = try c.decodeIfPresent(End.self, forKey: .end)
     }
 
     /// Output older than this with the task still running reads as quiet.

@@ -21,6 +21,20 @@ final class PhoneModel {
         taskOutputAsks[req] = (chat.name, task)
         client.send(.taskOutput(req: req, agent: chat.name, task: task))
     }
+    /// The `task_stop` requests in flight: which task each reply belongs to.
+    @ObservationIgnored private var taskStopAsks: [UInt64: String] = [:]
+    /// Why the Mac refused to stop a task, by task id, shown under its row.
+    private(set) var taskStopRefusals: [String: String] = [:]
+
+    /// Ask the agent to stop one of its running background tasks.
+    func stopTask(_ chat: AgentChat, task: String) {
+        guard let client else { return }
+        let req = client.req()
+        taskStopAsks[req] = task
+        taskStopRefusals[task] = nil
+        Log.info("task stop \(chat.name)/\(task): asked")
+        client.send(.taskStop(req: req, agent: chat.name, task: task))
+    }
     private(set) var pairing: Pairing?
     private(set) var connection: DaemonClient.Connection = .connecting
     /// Set when the Mac presented a certificate other than the one the pairing pins.
@@ -944,6 +958,7 @@ final class PhoneModel {
                 Log.info("artifacts: \(list.count) listed")
             }
         case let .ok(req):
+            if let task = taskStopAsks.removeValue(forKey: req) { Log.info("task stop \(task): taken") }
             voiceNameReqs.remove(req)
             consoleAnswered(req)
             menuReqs.remove(req)
@@ -983,6 +998,10 @@ final class PhoneModel {
             }
             if let req, voiceNameReqs.remove(req) != nil { voice.end(message) }
             if let req { taskOutputAsks[req] = nil }
+            if let req, let task = taskStopAsks.removeValue(forKey: req) {
+                taskStopRefusals[task] = message
+                Log.info("task stop \(task) refused: \(message)")
+            }
             if let req, let pane = consoleAnswered(req) {
                 Log.info("browser pane \(pane) console report refused: \(message)")
             }

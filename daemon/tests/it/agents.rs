@@ -1083,6 +1083,33 @@ async fn running_background_tasks_reach_clients_with_command_call_and_live_outpu
         }
     }
 
+    // Stopping the command asks the agent; it leaves the running list for the finished one,
+    // stopped, with the last lines it wrote.
+    send(&mut ws, ClientMsg::TaskStop { req: Some(43), agent: agent.clone(), task: "bash-1".into() }).await;
+    loop {
+        match recv(&mut ws).await {
+            ServerMsg::Ok { req: 43 } => break,
+            ServerMsg::Error { req: Some(43), message, .. } => panic!("task stop failed: {message}"),
+            _ => {}
+        }
+    }
+    let footer = footer_until(&mut ws, &agent, |f| f.tasks.len() == 2 && f.finished.len() == 1).await;
+    assert!(footer.stops_tasks, "Claude Code stops one task on request");
+    let stopped = &footer.finished[0];
+    assert_eq!(stopped.id, "bash-1");
+    let end = stopped.end.clone().expect("a finished task has its end");
+    assert_eq!((end.status, end.exit_code), (wheel_proto::TaskStatus::Stopped, None));
+    assert!(end.ended_ms >= stopped.started_ms);
+    assert_eq!(stopped.tail.last().map(String::as_str), Some("line 4"));
+    assert!(footer.tasks.iter().all(|t| t.end.is_none()));
+    send(&mut ws, ClientMsg::TaskStop { req: Some(44), agent: agent.clone(), task: "bash-1".into() }).await;
+    loop {
+        if let ServerMsg::Error { req: Some(44), message, .. } = recv(&mut ws).await {
+            assert_eq!(message, "no running background task bash-1");
+            break;
+        }
+    }
+
     attach_and_send(&mut ws, &agent, "end background").await;
     footer_until(&mut ws, &agent, |f| f.tasks.is_empty()).await;
     send(&mut ws, ClientMsg::TaskOutput { req: Some(42), agent: agent.clone(), task: "bash-1".into() }).await;
@@ -1091,6 +1118,32 @@ async fn running_background_tasks_reach_clients_with_command_call_and_live_outpu
             assert_eq!(message, "no running background task bash-1");
             break;
         }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ended_background_tasks_are_kept_with_their_status_and_exit_code() {
+    use wheel_proto::TaskStatus;
+    let url = start_daemon().await;
+    let mut ws = connect(&url).await;
+    let agent = ready_agent(&url).await;
+    attach_and_send(&mut ws, &agent, "start background").await;
+    footer_until(&mut ws, &agent, |f| f.tasks.len() == 3).await;
+    // The command's end arrives before it leaves the list, the subagents' after: both reach it.
+    attach_and_send(&mut ws, &agent, "end background").await;
+    let footer = footer_until(&mut ws, &agent, |f| {
+        f.tasks.is_empty()
+            && f.finished.len() == 3
+            && f.finished.iter().all(|t| t.end.as_ref().is_some_and(|e| e.status != TaskStatus::Ended))
+    })
+    .await;
+    let failed = footer.finished.iter().find(|t| t.id == "bash-1").unwrap();
+    let end = failed.end.clone().unwrap();
+    assert_eq!((end.status, end.exit_code), (TaskStatus::Failed, Some(2)));
+    assert_eq!(failed.tail, vec!["line 1", "line 2", "line 3"]);
+    for id in ["agent-1", "agent-2"] {
+        let done = footer.finished.iter().find(|t| t.id == id).unwrap();
+        assert_eq!(done.end.as_ref().map(|e| e.status), Some(TaskStatus::Completed));
     }
 }
 

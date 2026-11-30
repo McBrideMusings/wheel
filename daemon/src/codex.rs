@@ -215,6 +215,7 @@ pub fn launch(launch: Launch) -> Result<DriverHandle, String> {
         events: events_rx,
         steers: true,
         withdraws: false,
+        stops_tasks: false,
         _group: ProcessGroup(pid),
     })
 }
@@ -468,6 +469,10 @@ impl Driver {
                 };
                 self.write(json!({"id": approval.id, "result": {"decision": decision}}))
                     .await
+            }
+            Input::StopTask { reply, .. } => {
+                let _ = reply.send(Err("Codex stops a command only with the turn running it".into()));
+                Ok(())
             }
             Input::SetOption { id, value, reply } => {
                 let permission = match id.as_str() {
@@ -1036,6 +1041,9 @@ impl Driver {
                     self.transcript(update);
                 }
                 if item["type"] == "commandExecution" {
+                    if let Some(end) = command_end(item) {
+                        self.emit(DriverEvent::TaskEnded { id: id.to_string(), end });
+                    }
                     self.command_ended(id);
                 }
             }
@@ -1393,6 +1401,23 @@ fn history(thread: &Value) -> History {
         history.turns.push((prompt, events));
     }
     history
+}
+
+/// How a completed `commandExecution` item ended: its `status` and `exitCode`.
+fn command_end(item: &Value) -> Option<wheel_proto::TaskEnd> {
+    use wheel_proto::TaskStatus;
+    let exit_code = item["exitCode"].as_i64().map(|c| c as i32);
+    let status = match item["status"].as_str() {
+        Some("completed") if exit_code.is_none_or(|c| c == 0) => TaskStatus::Completed,
+        Some("completed" | "failed") => TaskStatus::Failed,
+        Some("declined") => TaskStatus::Stopped,
+        _ => return None,
+    };
+    let ended_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    Some(wheel_proto::TaskEnd { status, exit_code, ended_ms })
 }
 
 #[cfg(test)]

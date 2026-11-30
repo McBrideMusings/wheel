@@ -152,6 +152,8 @@ public enum ClientMsg: Sendable, Equatable {
     /// How remote clients reach this daemon. Replies `remote`.
     /// Read a running background task's recent output; replies `taskOutput`.
     case taskOutput(req: UInt64?, agent: String, task: String)
+    /// Stop a running background task, as the agent's own stop does; replies `ok`.
+    case taskStop(req: UInt64?, agent: String, task: String)
     case remoteInfo(req: UInt64?)
     /// Make a one-time pairing token; the daemon answers `pairing`. Local clients only.
     case pairingIssue(req: UInt64?)
@@ -414,6 +416,8 @@ public enum ClientMsg: Sendable, Equatable {
             if dueOnly { o["due_only"] = true }
         case let .taskOutput(req, agent, task):
             o = ["op": "task_output", "agent": agent, "task": task]; put(req)
+        case let .taskStop(req, agent, task):
+            o = ["op": "task_stop", "agent": agent, "task": task]; put(req)
         case let .remoteInfo(req):
             o = ["op": "remote_info"]; put(req)
         case let .pairingIssue(req):

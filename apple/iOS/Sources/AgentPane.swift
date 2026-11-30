@@ -110,10 +110,7 @@ struct AgentPane: View {
         // The Racks style is dark only (HANDOFF.md §1); the chat's system colours follow it.
         .environment(\.colorScheme, .dark)
         .sheet(isPresented: $tasksOpen) {
-            ScrollView { RunningStrip(chat: chat).padding(Racks.Space.listSide) }
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-                .onChange(of: chat.fullTask) { _, task in if task != nil { tasksOpen = false } }
+            TasksSheet(model: model, chat: chat) { tasksOpen = false }
         }
         // Voice mode covers the pane it was opened in; a pane swiped away from, or a button, leaves the pill.
         .overlay {

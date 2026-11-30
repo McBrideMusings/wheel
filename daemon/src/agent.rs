@@ -16,7 +16,7 @@
 //! and bumps `conversation_changes`, which makes every attached client re-attach and take the new
 //! transcript whole. Both are refused while a turn is running or a message is queued.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -172,6 +172,11 @@ enum Cmd {
         value: String,
         reply: oneshot::Sender<Result<(), String>>,
     },
+    /// Stop the running background task `task`.
+    StopTask {
+        task: String,
+        reply: oneshot::Sender<Result<(), String>>,
+    },
     /// Put the agent in another conversation: a fresh one, or the past one `load` names. Only
     /// read between turns, so the conversation never changes under a running prompt.
     Switch {
@@ -247,6 +252,8 @@ pub struct Agent {
     tasks: Mutex<Vec<BackgroundTask>>,
     /// The running tasks' output: watched files and streamed text.
     outputs: Mutex<TaskOutputs>,
+    /// The tasks that have ended, and ends heard for tasks still running.
+    ended: Mutex<EndedTasks>,
     /// Says a task's output changed; the footer is sent again at most once a second.
     output_ping: mpsc::UnboundedSender<()>,
     /// The agent's id for this conversation, once it has one.
@@ -462,6 +469,7 @@ impl Agent {
             agent_pid: AtomicU32::new(0),
             tasks: Mutex::new(Vec::new()),
             outputs: Mutex::new(TaskOutputs::default()),
+            ended: Mutex::new(EndedTasks::default()),
             output_ping: output_ping.clone(),
             conversation_id: Mutex::new(config.conversation.clone()),
             restored: AtomicBool::new(config.restored || config.fork.is_some()),
@@ -1194,6 +1202,8 @@ impl Agent {
         self.set_title_locked(&mut inner, None);
         drop(inner);
         self.set_context(None);
+        *self.ended.lock().unwrap() = EndedTasks::default();
+        self.update_footer(|footer| footer.finished.clear());
     }
 
     /// What the conversation is called, once it has a first message.
@@ -1268,6 +1278,11 @@ impl Agent {
             if changed {
                 let shells = tasks.iter().filter(|t| t.kind == wheel_proto::TaskKind::Shell).count();
                 tracing::info!(agent = %self.name, shells, agents = tasks.len() - shells, ids = ?ids(&tasks), "background tasks");
+                // A task leaving the list has ended: it keeps its last lines, read before its
+                // output stops being watched.
+                let mut gone: Vec<BackgroundTask> = held.iter().filter(|t| !tasks.iter().any(|n| n.id == t.id)).cloned().collect();
+                self.outputs.lock().unwrap().fill(&mut gone);
+                self.ended.lock().unwrap().finish(gone);
             }
             *held = tasks.clone();
             changed
@@ -1284,6 +1299,28 @@ impl Agent {
             let _ = self.output_ping.send(());
         }
         joined_or_ended
+    }
+
+    /// Record how the task `id` ended; a task still running takes it when it leaves the list.
+    fn task_ended(self: &Arc<Self>, id: String, end: wheel_proto::TaskEnd) {
+        if self.ended.lock().unwrap().end(id, end) {
+            let agent = self.clone();
+            tokio::task::spawn_blocking(move || agent.publish_tasks());
+        }
+    }
+
+    /// Stop the running background task `task`; the answer says whether the agent took the request.
+    pub async fn stop_task(&self, task: String) -> Result<(), String> {
+        if !self.tasks.lock().unwrap().iter().any(|t| t.id == task) {
+            return Err(format!("no running background task {task}"));
+        }
+        let (reply, answer) = oneshot::channel();
+        self.cmds
+            .send(Cmd::StopTask { task, reply })
+            .map_err(|_| format!("agent {} is not running", self.name))?;
+        answer
+            .await
+            .map_err(|_| format!("agent {} stopped before it answered", self.name))?
     }
 
     /// Take output the agent streamed for a running task; the footer follows within a second.
@@ -1303,7 +1340,11 @@ impl Agent {
         let held = self.tasks.lock().unwrap();
         let mut tasks = held.clone();
         self.outputs.lock().unwrap().fill(&mut tasks);
-        self.update_footer(|footer| footer.tasks = tasks);
+        let finished: Vec<BackgroundTask> = self.ended.lock().unwrap().finished.iter().cloned().collect();
+        self.update_footer(|footer| {
+            footer.tasks = tasks;
+            footer.finished = finished;
+        });
         drop(held);
     }
 
@@ -1761,6 +1802,8 @@ impl Agent {
         });
         if let Ok(agent) = &launched {
             self.agent_pid.store(agent._group.0, Ordering::SeqCst);
+            let stops = agent.stops_tasks;
+            self.update_footer(|footer| footer.stops_tasks = stops);
         }
         launched
     }
@@ -2161,6 +2204,12 @@ impl Agent {
                     Some(Cmd::Cancel { turn }) => {
                         tracing::info!(agent = %self.name, turn, "cancel dropped; that turn already ended");
                     }
+                    Some(Cmd::StopTask { task, reply }) => {
+                        let input = agent.input.clone();
+                        tokio::spawn(async move {
+                            let _ = reply.send(input.stop_task(task).await);
+                        });
+                    }
                     Some(Cmd::SetConfig { config: option, value, reply }) => {
                         // An option the agent takes only at a turn's start would not apply to the
                         // running turn while the value shown said it had, so it is refused until
@@ -2241,6 +2290,7 @@ impl Agent {
                         }
                     }
                     Some(DriverEvent::TaskOutput { id, chunk }) => self.take_task_output(&id, &chunk),
+                    Some(DriverEvent::TaskEnded { id, end }) => self.task_ended(id, end),
                     Some(DriverEvent::Commands(commands)) => self.set_commands(commands),
                     // The agent wrote nothing for the new conversation yet, so its id is not
                     // saved until a prompt reaches it, and the old transcript goes.
@@ -2565,6 +2615,47 @@ async fn wait_ready(agent: &mut DriverHandle) -> Result<Ready, Stop> {
     }
 }
 
+/// The background tasks an agent has finished, newest first, and the ends the agent reported for
+/// tasks still in its list.
+#[derive(Default)]
+struct EndedTasks {
+    finished: VecDeque<BackgroundTask>,
+    early: HashMap<String, wheel_proto::TaskEnd>,
+}
+
+impl EndedTasks {
+    /// Move tasks that left the running list here, each with the end heard for it, or `Ended`.
+    fn finish(&mut self, gone: Vec<BackgroundTask>) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        for mut task in gone {
+            let end = self.early.remove(&task.id).unwrap_or(wheel_proto::TaskEnd { ended_ms: now, ..Default::default() });
+            task.end = Some(end);
+            self.finished.retain(|t| t.id != task.id);
+            self.finished.push_front(task);
+        }
+        self.finished.truncate(wheel_proto::FINISHED_TASKS);
+    }
+
+    /// Take the end the agent reported for `id`. True when a finished task changed; a task still
+    /// running keeps it until it leaves the list.
+    fn end(&mut self, id: String, end: wheel_proto::TaskEnd) -> bool {
+        if let Some(task) = self.finished.iter_mut().find(|t| t.id == id) {
+            let ended_ms = task.end.as_ref().map_or(end.ended_ms, |e| e.ended_ms);
+            task.end = Some(wheel_proto::TaskEnd { ended_ms, ..end });
+            return true;
+        }
+        // Ends for tasks never listed are not kept forever.
+        if self.early.len() > 64 {
+            self.early.clear();
+        }
+        self.early.insert(id, end);
+        false
+    }
+}
+
 /// Run a config set beside the loop that reads commands rather than inside it. The set waits on
 /// the agent, and a slow agent must not stop a cancel from being heard.
 fn spawn_config_set(
@@ -2735,6 +2826,7 @@ mod tests {
             agent_pid: AtomicU32::new(0),
             tasks: Mutex::new(Vec::new()),
             outputs: Mutex::new(TaskOutputs::default()),
+            ended: Mutex::new(EndedTasks::default()),
             output_ping: output_ping.clone(),
             conversation_id: Mutex::new(None),
             restored: AtomicBool::new(false),

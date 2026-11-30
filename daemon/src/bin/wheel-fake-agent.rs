@@ -745,7 +745,13 @@ async fn answer(turn: &mut Turn, args: &Args, text: &str) {
         turn.out.send(json!({"type": "system", "subtype": "task_progress", "task_id": "agent-1", "tool_use_id": "bg-call-2", "usage": {"total_tokens": 26666, "tool_uses": 2, "duration_ms": 12063}, "last_tool_name": "Bash", "session_id": turn.session}));
     }
     if text.contains("end background") {
+        // How each ended, as Claude Code says it: the command failed with its exit code in the
+        // summary, the subagents completed.
+        turn.out.send(json!({"type": "system", "subtype": "task_notification", "task_id": "bash-1", "tool_use_id": "bg-call-1", "status": "failed", "summary": "Background command \"Build the Release app\" failed (exit code 2)", "output_file": "", "session_id": turn.session}));
         turn.out.send(json!({"type": "system", "subtype": "background_tasks_changed", "tasks": [], "session_id": turn.session}));
+        for id in ["agent-1", "agent-2"] {
+            turn.out.send(json!({"type": "system", "subtype": "task_notification", "task_id": id, "status": "completed", "summary": "Agent finished", "output_file": "", "session_id": turn.session}));
+        }
     }
     if text.contains("reflect") && !turn.think(&["pondering ", "the question"], 0).await {
         return out_of_time(turn);
@@ -1389,6 +1395,20 @@ fn control(out: &Out, state: &State, message: &Value) {
                 .collect();
             state.interrupt.notify_waiters();
             success(json!({"still_queued": held}));
+        }
+        // Stops `bash-1` of "start background" as Claude Code stops a task: the answer, then its
+        // end and the set without it.
+        Some("stop_task") => {
+            let task = request["task_id"].as_str().unwrap_or_default();
+            if task != "bash-1" {
+                return refuse(format!("no task {task}"));
+            }
+            success(json!({}));
+            out.send(json!({"type": "system", "subtype": "task_notification", "task_id": "bash-1", "status": "killed", "summary": "Background command \"Build the Release app\" was stopped", "output_file": ""}));
+            out.send(json!({"type": "system", "subtype": "background_tasks_changed", "tasks": [
+                {"task_id": "agent-1", "task_type": "local_agent", "subagent_type": "Explore", "description": "find callers"},
+                {"task_id": "agent-2", "task_type": "local_agent", "subagent_type": "code-reviewer", "description": "review the diff"},
+            ]}));
         }
         Some("cancel_async_message") => {
             let uuid = request["message_uuid"].as_str().unwrap_or_default();
