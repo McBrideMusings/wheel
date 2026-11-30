@@ -4,7 +4,6 @@
 mod driver;
 mod agent_feeds;
 mod agents;
-mod app;
 mod artifacts;
 mod authorship;
 mod backends;

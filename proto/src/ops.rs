@@ -16,6 +16,7 @@ pub const BREAKS: &[(u32, &str)] = &[
     (3, "an orchestrator's inbox is files in its folder: inbox_list, inbox_ack and inbox_reply are removed"),
     (4, "wheeld holds no orchestrator: the orchestrator_* ops, the Orchestrator space, agent_send's and pane_start's from, and push_send's task are removed"),
     (5, "wheeld runs no MCP artifacts: artifact_tools, artifact_call and artifact_read, their replies tools, tool_result and resource, and mcp_updated are removed"),
+    (6, "wheeld runs no app artifacts: artifact_app_status, artifact_app_logs and artifact_app_control and their replies app and app_logs are removed"),
 ];
 
 /// This build's compatibility level: the last entry of [`BREAKS`].
