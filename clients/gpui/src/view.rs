@@ -1499,6 +1499,10 @@ impl Client {
     pub fn config_controls(&self, agent: &str) -> Vec<(String, String)> {
         self.transcripts.get(agent).map(|t| t.config.iter().map(|o| (o.id.clone(), footer::control_text(o))).collect()).unwrap_or_default()
     }
+    /// The ids of `agent`'s config controls drawn disabled now: the ones it takes only at a turn's start, while a turn runs.
+    pub fn config_locked(&self, agent: &str) -> Vec<String> {
+        self.transcripts.get(agent).map(|t| t.config.iter().filter(|o| footer::locked(o, t.busy())).map(|o| o.id.clone()).collect()).unwrap_or_default()
+    }
     /// Where control `id` of `agent` was drawn in the last frame, as (x, y, w, h).
     pub fn control_bounds(&self, agent: &str, id: &str) -> Option<(f32, f32, f32, f32)> {
         self.controls.borrow().iter().find(|c| c.agent == agent && c.id == id)
@@ -1805,6 +1809,12 @@ impl Client {
     /// out those rows again and keeps the measured heights of the rest. A transcript replaced from
     /// its first row (an attach, a resume) follows the stream again from its end.
     fn sync_columns(&mut self) {
+        // A menu open on a control that just locked closes, so it does not come back on its own when the turn ends.
+        if let Some((agent, id)) = &self.menu
+            && self.transcripts.get(agent).is_some_and(|t| t.config.iter().any(|o| &o.id == id && footer::locked(o, t.busy())))
+        {
+            self.menu = None;
+        }
         let transcripts = &self.transcripts;
         self.columns.retain(|a, _| transcripts.contains_key(a));
         self.row_texts.get_mut().retain(|a, _| transcripts.contains_key(a));
@@ -2612,7 +2622,7 @@ impl Client {
         });
         let voice = agent.and_then(|a| self.voice_layer(a, &p.leaf.label, harness, fit.height, body, cx));
         // As tall as the row's buttons.
-        let config = agent.filter(|_| extras.config).map(|a| row_config(t).into_iter().map(|o| config_control(&p.leaf.id, a, o, menu.as_deref(), self.menu_at, &self.controls, cx).h(px(composer::ROW_BUTTON))).collect()).unwrap_or_default();
+        let config = agent.filter(|_| extras.config).map(|a| row_config(t).into_iter().map(|o| config_control(&p.leaf.id, a, o, t.is_some_and(|t| t.busy()), menu.as_deref(), self.menu_at, &self.controls, cx).h(px(composer::ROW_BUTTON))).collect()).unwrap_or_default();
         let ring = agent.map(|a| context_ring(&p.leaf.id, a, t, raw, extras.figure, harness, &self.controls, cx));
         let over = cx.has_active_drag() && agent.is_some_and(|a| self.file_drag.as_ref().is_some_and(|(held, _)| held == a));
         (agent_pane(&p.leaf.label, &p.leaf.id, agent, t, focused, column, empty, body, card, card_h + list_h + chips_h + tasks.height, list, tasks, Attach { hint, snippets, chips, plus, over }, Composer { fit, input, error, muted, config, ring, mic, stop, voice }, footer, &self.controls, cx), composer_h)
@@ -3653,11 +3663,15 @@ fn row_config(t: Option<&Transcript>) -> Vec<&wheel_proto::ConfigOption> {
 
 /// One config control: its current choice in a chip that opens the menu of its choices when
 /// `menu` names it, the row `menu_at` lit for the arrow keys and Return.
-fn config_control(pane: &str, agent: &str, option: &wheel_proto::ConfigOption, menu: Option<&str>, menu_at: usize, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
+fn config_control(pane: &str, agent: &str, option: &wheel_proto::ConfigOption, busy: bool, menu: Option<&str>, menu_at: usize, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
     let choices = footer::control_choices(option);
-    let settable = !choices.is_empty();
+    // The agent takes this option only when a turn starts and one is running: the chip stays where it is, disabled, until
+    // the turn ends, and the server refuses a set meanwhile.
+    let locked = footer::locked(option, busy);
+    let settable = !choices.is_empty() && !locked;
+    let help = if locked { footer::locked_help(option) } else { footer::control_help(option) };
     let (agent_id, option_id) = (agent.to_owned(), option.id.clone());
-    let mut control = div().id(gpui::ElementId::Name(format!("control-{pane}-{}", option.id).into())).tooltip(crate::tooltip::tip(&footer::control_help(option))).relative().flex().flex_none().items_center().px(px(CONTROL_PAD / 2.)).rounded_sm().bg(rgb(0x22302a)).text_xs().text_color(rgb(if settable { 0xd9e8e1 } else { 0x6f8a7c }))
+    let mut control = div().id(gpui::ElementId::Name(format!("control-{pane}-{}", option.id).into())).tooltip(crate::tooltip::tip(&help)).relative().flex().flex_none().items_center().px(px(CONTROL_PAD / 2.)).rounded_sm().bg(rgb(0x22302a)).text_xs().text_color(rgb(if settable { 0xd9e8e1 } else { 0x6f8a7c }))
         .child(footer::control_text(option))
         .child(recorded(agent, &option.id, controls));
     if settable {
@@ -3669,7 +3683,7 @@ fn config_control(pane: &str, agent: &str, option: &wheel_proto::ConfigOption, m
             cx.notify();
         }));
     }
-    if menu == Some(option.id.as_str()) {
+    if settable && menu == Some(option.id.as_str()) {
         // Its bounds go to the pane host's overlay, so a card's page view in the transcript never covers it.
         let mut list = div().relative().flex().flex_col().min_w(px(120.)).rounded_sm().bg(rgb(0x22302a)).border_1().border_color(rgb(0x3d5247)).py_1().text_xs().text_color(rgb(0xd9e8e1))
             .child(recorded(agent, &format!("menu:{}", option.id), controls))

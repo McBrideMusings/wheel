@@ -70,8 +70,14 @@ private struct AgentSettingsSheet: View {
     var body: some View {
         Form {
             if !chat.config.isEmpty {
+                // An option the agent takes only at a turn's start is disabled while one runs; the server refuses it then.
+                let locked = chat.config.filter { $0.nextTurn && chat.isBusy }
                 Section {
-                    ForEach(chat.config) { option in row(option) }
+                    ForEach(chat.config) { option in row(option).disabled(option.nextTurn && chat.isBusy) }
+                } footer: {
+                    if !locked.isEmpty {
+                        Text("\(locked.map(\.name).joined(separator: ", ")) can be changed when the turn ends. The agent takes it only at the start of a turn.")
+                    }
                 }
             }
             Section {

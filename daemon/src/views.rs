@@ -315,6 +315,7 @@ impl AppState {
             return;
         };
         let pane = pane.to_string();
+        let global = self.global.clone();
         tokio::spawn(async move {
             for (config, value) in options {
                 let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
@@ -332,13 +333,42 @@ impl AppState {
                     tracing::warn!(%pane, %config, %value, "agent view never offered the option; not restored");
                     continue;
                 }
-                match agent.set_config(config.clone(), value.clone()).await {
-                    Ok(()) => {
-                        tracing::info!(%pane, %config, %value, "agent view takes the option the pane had")
+                // An option the agent takes only at a turn's start is refused while one runs, so
+                // the restore waits for the agent's state to leave Busy and tries again. A value
+                // the person picked meanwhile wins over the carried one.
+                let attached = agent.attach();
+                let current = |options: &[wheel_proto::ConfigOption]| {
+                    options.iter().find(|o| o.id == config).and_then(|o| match &o.kind {
+                        wheel_proto::ConfigKind::Select { current, .. } => Some(current.clone()),
+                        _ => None,
+                    })
+                };
+                let next_turn = attached.config.iter().any(|o| o.id == config && o.next_turn);
+                let before = current(&attached.config);
+                loop {
+                    // Subscribed before the state is read, so a turn that ends between the two still wakes the wait.
+                    let mut states = global.subscribe();
+                    while next_turn && matches!(agent.state(), wheel_proto::AgentState::Busy { .. }) {
+                        // Any message, or a lag that may have dropped the state change, reads the state again.
+                        if let Err(tokio::sync::broadcast::error::RecvError::Closed) = states.recv().await {
+                            break;
+                        }
                     }
-                    Err(e) => {
-                        tracing::warn!(%pane, %config, %value, error = %e, "could not restore the option the pane had")
+                    if next_turn && current(&agent.attach().config) != before {
+                        tracing::info!(%pane, %config, %value, "option changed while the turn ran; the carried value is dropped");
+                        break;
                     }
+                    match agent.set_config(config.clone(), value.clone()).await {
+                        Ok(()) => {
+                            tracing::info!(%pane, %config, %value, "agent view takes the option the pane had");
+                        }
+                        // A turn started between the wait and the set: wait for that one too.
+                        Err(_) if next_turn && matches!(agent.state(), wheel_proto::AgentState::Busy { .. }) => continue,
+                        Err(e) => {
+                            tracing::warn!(%pane, %config, %value, error = %e, "could not restore the option the pane had");
+                        }
+                    }
+                    break;
                 }
             }
         });

@@ -97,11 +97,18 @@ fn select(
         name: name.into(),
         description: None,
         category: category.map(Into::into),
+        next_turn: false,
         kind: ConfigKind::Select {
             current: current.into(),
             choices,
         },
     }
+}
+
+/// `option` as one the chat changes only from the next turn: the model and the effort travel with
+/// `turn/start` and nothing else, so a running turn keeps the values it started with.
+fn next_turn(option: ConfigOption) -> ConfigOption {
+    ConfigOption { next_turn: true, ..option }
 }
 
 fn choice(value: &str, name: &str, description: Option<&str>) -> ConfigChoice {
@@ -557,17 +564,17 @@ impl Driver {
             if !choices.iter().any(|c| c.value == self.model) {
                 choices.insert(0, choice(&self.model, &self.model, None));
             }
-            options.push(select("model", "Model", Some("model"), &self.model, choices));
+            options.push(next_turn(select("model", "Model", Some("model"), &self.model, choices)));
         }
         if let (Some(model), Some(effort)) = (self.current_model(), &self.effort) {
             if !model.efforts.is_empty() {
-                options.push(select(
+                options.push(next_turn(select(
                     "effort",
                     "Effort",
                     Some("thought_level"),
                     effort,
                     model.efforts.iter().map(|(v, d)| choice(v, v, Some(d))).collect(),
-                ));
+                )));
             }
         }
         let mut policy = mode_option(&self.policy);
