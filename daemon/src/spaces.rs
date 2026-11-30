@@ -735,6 +735,7 @@ impl AppState {
                 if let PaneKind::Agent {
                     agent,
                     harness,
+                    conversation,
                     state,
                     model,
                     context,
@@ -748,6 +749,11 @@ impl AppState {
                     *state = running.as_ref().map(|s| Box::new(s.state()));
                     *model = running.as_ref().and_then(|s| s.model());
                     *context = running.as_ref().and_then(|s| s.context());
+                    // The saved id waits for the conversation to reach disk; a reader asking now
+                    // wants the one the agent is in, as `pane info` reports it.
+                    if let Some(live) = running.as_ref().and_then(|s| s.conversation_id()) {
+                        *conversation = Some(live);
+                    }
                     if let Some(running) = &running {
                         *permissions = self.current_permissions(running);
                     }
@@ -947,6 +953,7 @@ impl AppState {
     /// Send the layout to every client without writing it: for a change a restart need not keep,
     /// such as an agent's context figure, which the next save carries and the agent reports again.
     fn broadcast_layout(&self, spaces: &Spaces) {
+        self.announce_title_buttons(&spaces.spaces);
         let _ = self.global.send(ServerMsg::Spaces {
             spaces: spaces.spaces.clone(),
             sessions: spaces.sessions.clone(),

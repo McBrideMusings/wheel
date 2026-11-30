@@ -122,6 +122,11 @@ impl AppState {
         // Before the TUI is stopped, so a program that is missing leaves the terminal as it was.
         self.agent_ready(kind.name())
             .map_err(|why| format!("{pane}'s conversation cannot be shown as a chat: {why}"))?;
+        // Also before the TUI is stopped: spawn_agent refuses a conversation another agent holds.
+        let holder = crate::agents::conversation_holder(&self.switching_into.lock().unwrap(), &self.agents.lock().unwrap(), &agent.conversation, "");
+        if let Some(holder) = holder {
+            return Err(format!("agent {holder} is already in {pane}'s conversation; showing it as a chat would fork it"));
+        }
         let home = agent
             .home
             .as_ref()

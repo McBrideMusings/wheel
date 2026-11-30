@@ -9,6 +9,19 @@ use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc};
 pub const LEAST: (f32, f32) = (280., 180.);
 /// The square at a card's bottom right corner that resizes it.
 pub const GRIP: f32 = 16.;
+/// How tall the strip along the top of a card of two or more panes is, which moves the card while
+/// each pane's header drags that pane.
+pub const STRIP: f32 = 12.;
+
+/// The strip that moves a card at `frame` holding `panes` panes, and the rect its panes fill. A
+/// one-pane card has no strip: its header moves it, as a window's only tab moves the window.
+pub fn strip_and_body(frame: Rect, panes: usize) -> (Option<Rect>, Rect) {
+    if panes < 2 {
+        return (None, frame);
+    }
+    let strip = Rect { h: STRIP.min(frame.h), ..frame };
+    (Some(strip), Rect { y: frame.y + strip.h, h: frame.h - strip.h, ..frame })
+}
 
 /// Where card `index` sits in a grid `w` by `h` (grid coordinates, top left origin): where one of
 /// its panes was left, else a cascade step from the grid's top left; always inside the grid.
@@ -73,6 +86,8 @@ pub struct Card {
     pub panes: Vec<String>,
     pub frame: Rect,
     pub grip: Rect,
+    /// The strip that moves a card of two or more panes; none on a one-pane card.
+    pub strip: Option<Rect>,
 }
 
 /// One layer of what the grid draws: the space's grid (no card), or one card and its panes.
@@ -82,7 +97,7 @@ pub struct Layer {
     pub dividers: Vec<Divider>,
 }
 
-/// A drag on a card: its header moves it, its corner resizes it. `pane` is any pane of the card.
+/// A drag on a card: its strip (or a one-pane card's header) moves it, its corner resizes it. `pane` is any pane of the card.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CardDrag {
     pub pane: String,
@@ -188,6 +203,15 @@ mod tests {
 
     fn tree(id: &str) -> Tree {
         Tree::Pane(Leaf { id: id.into(), kind: "empty".into(), label: String::new(), term: None, url: None, scope: None, agent: None, harness: None, name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false })
+    }
+
+    #[test]
+    fn only_a_card_of_two_or_more_panes_has_a_strip() {
+        let frame = Rect { x: 10., y: 20., w: 300., h: 200. };
+        assert_eq!(strip_and_body(frame, 1), (None, frame));
+        let (strip, body) = strip_and_body(frame, 2);
+        assert_eq!(strip, Some(Rect { x: 10., y: 20., w: 300., h: STRIP }));
+        assert_eq!(body, Rect { x: 10., y: 20. + STRIP, w: 300., h: 200. - STRIP });
     }
 
     #[test]

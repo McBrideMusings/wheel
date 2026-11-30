@@ -28,23 +28,30 @@ pub struct AgentWaited {
     pub ready: bool,
 }
 
+/// The agent other than `asking` that is in conversation `id`, or is being moved into it: two agents
+/// writing one transcript would fork it.
+pub(crate) fn conversation_holder(
+    switching_into: &std::collections::HashMap<String, String>,
+    agents: &std::collections::HashMap<String, Arc<Agent>>,
+    id: &str,
+    asking: &str,
+) -> Option<String> {
+    if let Some(other) = switching_into.get(id).filter(|name| *name != asking) {
+        return Some(other.clone());
+    }
+    agents
+        .values()
+        .find(|a| a.name != asking && a.conversation_id().as_deref() == Some(id))
+        .map(|a| a.name.clone())
+}
+
 impl AppState {
     /// Reserve conversation `id` for `asking`: Err with the other agent's name when another agent is
     /// in it or is being moved into it. The caller removes the reservation from `switching_into`
     /// once its switch has ended; by then a successful switch has set the agent's own id.
     pub(crate) fn claim_conversation(&self, id: &str, asking: &Arc<Agent>) -> Result<(), String> {
         let mut claims = self.switching_into.lock().unwrap();
-        if let Some(other) = claims.get(id).filter(|name| **name != asking.name) {
-            return Err(other.clone());
-        }
-        let held = self
-            .agents
-            .lock()
-            .unwrap()
-            .values()
-            .find(|a| !Arc::ptr_eq(a, asking) && a.conversation_id().as_deref() == Some(id))
-            .map(|a| a.name.clone());
-        if let Some(name) = held {
+        if let Some(name) = conversation_holder(&claims, &self.agents.lock().unwrap(), id, &asking.name) {
             return Err(name);
         }
         claims.insert(id.to_string(), asking.name.clone());

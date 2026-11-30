@@ -5,7 +5,7 @@
 //! unset), whose first line names the thread's id and directory and which holds a `task_started`
 //! event when a turn begins, `user_message` and `agent_message` events for what was said, and a
 //! `task_complete` (or `turn_aborted`) event when it ends. Resuming an id with no rollout is an
-//! error, as Codex's is. `turn/interrupt` stops the running turn.
+//! error, as Codex's is. `turn/interrupt` stops the running turn, which discards what was steered into it unread.
 //! `model/list` offers `fake-codex`, the hidden `fake-codex-mini` and `gpt-6.1-terra` (left out
 //! when started with `--no-terra`); `thread/start` answers with the `model` it was given,
 //! `fake-codex` without one.
@@ -26,6 +26,8 @@
 //!   reports `edit: <decision>`;
 //! - "reflect" streams the reasoning summary `pondering ` and `the question`;
 //! - "work slowly" works for 30 s unless interrupted;
+//! - "think then hold" streams the thought `thinking` at once, then holds for 10 s unless
+//!   interrupted;
 //! - "hold first N" stays silent for N ms (3000 when no number follows) unless interrupted;
 //! - "die now" exits with status 3 mid-turn.
 //!
@@ -461,6 +463,19 @@ async fn run_turn(state: Arc<State>, turn: String, prompt: String, policy: Strin
     if prompt.contains("die now") {
         std::process::exit(3);
     }
+    if prompt.contains("think then hold") {
+        let item = json!({"type": "reasoning", "id": "think-hold", "summary": ["thinking"], "content": []});
+        out.notify("item/started", at(json!({"item": item})));
+        out.notify("item/reasoning/summaryTextDelta", at(json!({"itemId": "think-hold", "delta": "thinking", "summaryIndex": 0})));
+        out.notify("item/completed", at(json!({"item": item})));
+        let waiting = state.interrupt.notified();
+        if !state.interrupted.load(Ordering::SeqCst) {
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(10)) => {}
+                _ = waiting => {}
+            }
+        }
+    }
     if let Some(rest) = prompt.split("hold first").nth(1) {
         let ms = rest.split_whitespace().next().and_then(|n| n.parse().ok()).unwrap_or(3000);
         let waiting = state.interrupt.notified();
@@ -562,8 +577,12 @@ async fn run_turn(state: Arc<State>, turn: String, prompt: String, policy: Strin
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
-    // Messages steered into the turn are taken in before its reply, each under the id it came with.
-    let steered = std::mem::take(&mut *state.steered.lock().unwrap());
+    // Messages steered into the turn are taken in before its reply, each under the id it came with;
+    // an interrupted turn discards them unread, as Codex does.
+    let mut steered = std::mem::take(&mut *state.steered.lock().unwrap());
+    if state.interrupted.load(Ordering::SeqCst) {
+        steered.clear();
+    }
     for (client_id, text) in &steered {
         let item = json!({"type": "userMessage", "id": format!("steered-{client_id}"), "clientId": client_id, "content": [{"type": "text", "text": text}]});
         out.notify("item/started", at(json!({"item": item})));

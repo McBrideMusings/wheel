@@ -92,6 +92,59 @@ impl Target {
     }
 }
 
+/// What each file a watch saw written held then, so a write of the same bytes reloads nothing.
+#[derive(Default)]
+struct Seen(HashMap<PathBuf, Option<[u8; 32]>>);
+
+impl Seen {
+    /// Past this many files the map starts over, so a script writing new names forever does not
+    /// grow it without end; a file forgotten reloads once more.
+    const MOST: usize = 4096;
+    /// A file larger than this is taken as changed unread: hashing it would cost more than the
+    /// reload saves.
+    const LARGEST: u64 = 256 << 20;
+
+    /// Record what each of `paths` holds now (None when it is gone); true when any differs from
+    /// what was recorded, was never recorded, or cannot be read as a file.
+    fn changed(&mut self, paths: &[PathBuf]) -> bool {
+        if self.0.len() + paths.len() > Self::MOST {
+            self.0.clear();
+        }
+        let mut changed = false;
+        for path in paths {
+            let now = match std::fs::metadata(path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Ok(m) if m.is_file() && m.len() <= Self::LARGEST => match digest(path) {
+                    Some(d) => Some(d),
+                    None => {
+                        self.0.remove(path);
+                        changed = true;
+                        continue;
+                    }
+                },
+                _ => {
+                    self.0.remove(path);
+                    changed = true;
+                    continue;
+                }
+            };
+            if self.0.insert(path.clone(), now) != Some(now) {
+                changed = true;
+            }
+        }
+        changed
+    }
+}
+
+/// The SHA-256 of the file at `path`, read in pieces.
+fn digest(path: &Path) -> Option<[u8; 32]> {
+    use sha2::Digest;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hash = sha2::Sha256::new();
+    std::io::copy(&mut file, &mut hash).ok()?;
+    Some(hash.finalize().into())
+}
+
 /// Move `watcher` off `from` and onto where a watch of `dir` belongs now.
 fn arm<W: Watcher>(
     watcher: &mut W,
@@ -442,6 +495,7 @@ impl AppState {
         let task = tokio::spawn(async move {
             // The entry is read once to start with, then whenever its file changes.
             let mut check = follow.is_some();
+            let mut seen = Seen::default();
             loop {
                 // The entry was repointed: leave the old folder, watch the new one, and reload,
                 // since the page is a different one now.
@@ -466,6 +520,7 @@ impl AppState {
                         .inspect_err(|e| tracing::warn!(pane = %id, ?role, dir = %folder, error = %e, "could not watch the web pane's folder; retrying every second"))
                         .ok();
                     while rx.try_recv().is_ok() {}
+                    seen = Seen::default();
                     *now.lock().unwrap() = armed;
                     tracing::info!(pane = %id, ?role, path = %folder, changes = 0, appeared = false, "pane reload");
                     let _ = global.send(ServerMsg::PaneReload { pane: id.clone() });
@@ -477,6 +532,7 @@ impl AppState {
                         continue;
                     };
                     while rx.try_recv().is_ok() {}
+                    seen = Seen::default();
                     // Whatever changed while nothing watched is unknown, so the page reloads.
                     if !next.waiting {
                         tracing::info!(pane = %id, ?role, path = %folder, changes = 0, appeared = true, "pane reload");
@@ -520,16 +576,22 @@ impl AppState {
                 events.extend(crate::fswatch::settle(&mut rx, DEBOUNCE, SETTLE_MOST).await);
                 // A hidden file is never served, so `.git` churn or an editor's swap file does not
                 // reload the page; the rename onto the real name does.
-                let shown = events
+                let mut touched: Vec<PathBuf> = events
                     .iter()
                     .flat_map(|e| e.paths.iter())
-                    .find(|p| was.shows(p))
-                    .cloned();
+                    .filter(|p| was.shows(p))
+                    .cloned()
+                    .collect();
+                touched.sort_unstable();
+                touched.dedup();
+                let shown = touched.first().cloned();
                 // A folder removed and made again within one debounce still exists, but a watch
                 // on it may have died with the old one, so any event on the folder itself re-arms.
                 let root_touched =
                     !was.waiting && events.iter().any(|e| e.paths.contains(&was.path));
-                if root_touched || Target::of(Path::new(&folder)).as_ref() != Some(&was) {
+                let rearmed =
+                    root_touched || Target::of(Path::new(&folder)).as_ref() != Some(&was);
+                if rearmed {
                     let next = arm(&mut watcher, Some(&was), &id, role, &folder)
                         .inspect_err(|e| tracing::warn!(pane = %id, ?role, dir = %folder, error = %e, "could not watch the web pane's folder; retrying every second"))
                         .ok();
@@ -539,6 +601,23 @@ impl AppState {
                     was.waiting && now.lock().unwrap().as_ref().is_some_and(|t| !t.waiting);
                 if shown.is_none() && !appeared {
                     continue;
+                }
+                // A refresh that writes what is there already changes nothing the page shows.
+                // What the page got after a reload not weighed here is unknown, so it starts over.
+                if appeared || rearmed {
+                    seen = Seen::default();
+                } else {
+                    let (back, changed) = tokio::task::spawn_blocking(move || {
+                        let changed = seen.changed(&touched);
+                        (seen, changed)
+                    })
+                    .await
+                    .unwrap_or_else(|_| (Seen::default(), true));
+                    seen = back;
+                    if !changed {
+                        tracing::debug!(pane = %id, ?role, changes = events.len(), "files rewritten with the same bytes; no reload");
+                        continue;
+                    }
                 }
                 let path = shown.unwrap_or_else(|| PathBuf::from(&folder));
                 tracing::info!(pane = %id, ?role, path = %path.display(), changes = events.len(), appeared, "pane reload");
@@ -1548,6 +1627,24 @@ async fn artifact(
         )
             .into_response();
     }
+    // A reload asks again for every file the page names; one whose version is the one the web
+    // view holds is answered 304 with no body, so an unchanged image is not sent again.
+    let tag = std::fs::metadata(&file).ok().map(|m| etag(&m));
+    if let Some(tag) = &tag {
+        if matches_none(&headers, tag) {
+            tracing::debug!(via, file = %file.display(), "artifact unchanged: 304");
+            return (
+                StatusCode::NOT_MODIFIED,
+                [
+                    (header::ETAG, tag.clone()),
+                    (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+                ],
+            )
+                .into_response();
+        }
+    }
+    let mut req = req;
+    validate_by_tag(req.headers_mut(), tag.as_ref());
     // ServeFile answers a `Range` with 206 and only those bytes: a video player loads its file in
     // ranges, and a whole file for each range has it fetch the file over and over.
     let served = match ServeFile::new(&file).try_call(req).await {
@@ -1564,10 +1661,54 @@ async fn artifact(
     let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
     tracing::debug!(via, file = %file.display(), status = status.as_u16(), range, "artifact served");
     let mut response = served.map(axum::body::Body::new);
+    let out = response.headers_mut();
+    // `no-cache` keeps a copy but asks again on every use, so a changed file is never shown stale.
+    out.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    if let Some(tag) = tag.filter(|_| status.is_success()) {
+        out.insert(header::ETAG, tag);
+    }
     response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
+}
+
+/// A file's version, from its length, modification time to the nanosecond and inode: a rewrite
+/// or a rename onto the name changes it, where `Last-Modified` alone misses a rewrite within the
+/// same second.
+fn etag(meta: &std::fs::Metadata) -> HeaderValue {
+    use std::os::unix::fs::MetadataExt;
+    let tag = format!(
+        "\"{:x}-{:x}.{:x}-{:x}\"",
+        meta.len(),
+        meta.mtime(),
+        meta.mtime_nsec(),
+        meta.ino()
+    );
+    HeaderValue::from_str(&tag).unwrap_or_else(|_| HeaderValue::from_static("\"\""))
+}
+
+/// Whether `If-None-Match` in `headers` names `tag` (weakly, as RFC 9110 compares it for a GET).
+fn matches_none(headers: &HeaderMap, tag: &HeaderValue) -> bool {
+    let Ok(tag) = tag.to_str() else { return false };
+    headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(|t| t.trim().trim_start_matches("W/"))
+        .any(|t| t == "*" || t == tag)
+}
+
+/// Leave `tag` the only validator ServeFile weighs: it compares dates to the second, so a file
+/// rewritten within a second of the copy a client holds would be answered 304. A `Range` sent
+/// `If-Range` an older version is dropped, so the whole new file comes back.
+fn validate_by_tag(headers: &mut HeaderMap, tag: Option<&HeaderValue>) {
+    headers.remove(header::IF_NONE_MATCH);
+    headers.remove(header::IF_MODIFIED_SINCE);
+    headers.remove(header::IF_UNMODIFIED_SINCE);
+    if let Some(asked) = headers.remove(header::IF_RANGE) {
+        if tag != Some(&asked) {
+            headers.remove(header::RANGE);
+        }
+    }
 }
 
 #[cfg(test)]

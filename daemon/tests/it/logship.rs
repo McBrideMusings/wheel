@@ -123,6 +123,7 @@ async fn call(ws: &mut Ws, msg: ClientMsg) -> ServerMsg {
         match serde_json::from_str(&text).unwrap() {
             ServerMsg::Spaces { .. }
             | ServerMsg::StatusChanged { .. }
+            | ServerMsg::TitleButtonsChanged { .. }
             | ServerMsg::Settings { req: None, .. } => {}
             reply => return reply,
         }
