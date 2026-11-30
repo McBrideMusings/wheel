@@ -49,6 +49,7 @@ pub struct Button {
     /// Read for `[prs.buttons]` only: a Repo button's is always empty.
     pub on: Vec<String>,
     pub run: String,
+    pub providers: crate::core::buttons::Providers,
     /// Run it with `PR_WORKTREE` set to a worktree on the PR's or branch's branch, made first when none exists.
     pub worktree: bool,
 }
@@ -64,8 +65,9 @@ pub fn buttons_in(files: &[crate::core::buttons::File], view: &str) -> Vec<Butto
         .into_iter()
         .map(|(name, s)| Button {
             name,
+            providers: crate::core::buttons::Providers::read(s),
             label: s.get("label").and_then(|v| v.as_str()).map(String::from),
-            on: s.get("on").filter(|_| view == "prs").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default(),
+            on: s.get("on").filter(|_| view != "repo").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default(),
             run: s.get("run").and_then(|v| v.as_str()).unwrap_or("").to_string(),
             worktree: s.get("worktree").and_then(|v| v.as_bool()).unwrap_or(false),
         })
@@ -312,12 +314,14 @@ impl Target {
 
 /// Run button `b` of `view` (`prs` or `repo`) for `target`, in a worktree first when the button asks for one. `fork_pr`
 /// is the target's PR number when that PR comes from a fork.
-pub fn run_button(origin: &Origin, view: &str, repo: &str, target: &Target, fork_pr: Option<i64>, b: &Button) -> Result<(), String> {
+pub fn run_button(origin: &Origin, view: &str, repo: &str, target: &Target, fork_pr: Option<i64>, b: &Button, provider: Option<&str>) -> Result<(), String> {
+    let provider = b.providers.selected(label(b), provider)?;
     let wt = if b.worktree { Some(worktree(&origin.dir, repo, &target.branch, fork_pr)?) } else { None };
     let number = target.number.map(|n| n.to_string()).unwrap_or_default();
     let (title, branch, url) = (target.title.clone(), target.branch.clone(), target.url.clone());
     let mut env = vec![("PR_NUMBER", number.as_str()), ("PR_TITLE", title.as_str()), ("PR_BRANCH", branch.as_str()), ("PR_URL", url.as_str()),
         ("PR_REPO", repo), ("PR_PATH", origin.dir.as_str())];
+    if let Some(p) = provider { env.push(("WHEEL_ACTION_PROVIDER", p)); }
     if let Some(w) = &wt {
         env.push(("PR_WORKTREE", w.as_str()));
     }
@@ -387,13 +391,13 @@ mod tests {
         assert_eq!(crate::core::git::current_branch(&a).as_deref(), Some("feat/x"));
         sh(&work, &["commit", "-q", "--allow-empty", "-m", "two"]);
         sh(&work, &["push", "-q", "upstream", "HEAD:refs/heads/feat/x"]);
-        let again = worktree(dir, "owner/repo", "feat/x", None).unwrap();
+        let again = worktree(dir, "owner/repo", ("feat/x"), None).unwrap();
         assert_eq!(std::fs::canonicalize(&again).unwrap(), std::fs::canonicalize(&a).unwrap(), "the second call finds the first");
         assert_eq!(sh(std::path::Path::new(&again),&["log", "-1", "--format=%s"]).trim(), "two", "the second call fast-forwards to the remote's branch");
         sh(&work, &["branch", "local-only"]);
-        let l = worktree(dir, "owner/repo", "local-only", None).unwrap();
+        let l = worktree(dir, "owner/repo", ("local-only"), None).unwrap();
         assert_eq!(crate::core::git::current_branch(&l).as_deref(), Some("local-only"), "a branch with no PR and no remote branch gets a worktree on the local branch");
-        assert!(worktree(dir, "owner/repo", "nowhere", None).is_err(), "a branch neither local nor on the remote has none to make");
+        assert!(worktree(dir, "owner/repo", ("nowhere"), None).is_err(), "a branch neither local nor on the remote has none to make");
         let _ = std::fs::remove_dir_all(&root);
     }
 }
