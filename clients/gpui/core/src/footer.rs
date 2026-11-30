@@ -420,7 +420,7 @@ mod tests {
         assert_eq!(billing_text(&two, "claude", "~/.claude-work/", &[]).as_deref(), Some("API"));
         assert_eq!(billing_text(&one, "claude", "~/.claude", &[]).as_deref(), Some("Max 20x"));
         assert_eq!(billing_text(&one, "codex", "~/.codex", &[]), None);
-        let model = |current: &str| ConfigOption { id: "model".into(), name: "Model".into(), description: None, category: Some("model".into()), kind: ConfigKind::Select { current: current.into(), choices: vec![] } };
+        let model = |current: &str| ConfigOption { id: "model".into(), name: "Model".into(), description: None, category: Some("model".into()), next_turn: false, kind: ConfigKind::Select { current: current.into(), choices: vec![] } };
         assert_eq!(billing_text(&one, "pi", "~/.pi/agent", &[model("anthropic/claude-sonnet-4-5")]).as_deref(), Some("anthropic"));
         assert_eq!(billing_text(&one, "pi", "~/.pi/agent", &[model("bare")]), None);
         assert_eq!(billing_text(&one, "pi", "~/.pi/agent", &[]), None);

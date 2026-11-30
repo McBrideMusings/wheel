@@ -1765,11 +1765,6 @@ impl Agent {
         launched
     }
 
-    /// Which program this agent runs.
-    pub fn harness(&self) -> Harness {
-        self.harness
-    }
-
     /// The agent's program, with any arguments of its own.
     pub fn command(&self) -> &str {
         &self.command
