@@ -8633,9 +8633,49 @@ async fn card_drops_and_tray(run: Run, mut debug: wheel_gpui::debug::Server, bea
         && s["cards"].as_array().is_some_and(|c| c.len() == 1 && c[0]["panes"] == json!([grid_b, grid_c])));
     let (b_in, c_in) = (frame(&docked_in_card, &grid_b), frame(&docked_in_card, &grid_c));
     ensure!(b_in[0] < c_in[0] && b_in[1] == c_in[1] && !grid_panes(&docked_in_card).contains(&grid_b), "in the card the second pane is at {b_in:?} and the third at {c_in:?}");
-    // The card's header dragged to the grid's left edge.
+    // wheel-f6y5.13: a card of two panes has a strip along its top that moves it, and its panes
+    // fill the card below it; each pane's header drags that pane, here out of the card into the grid.
     let card = card_now(&docked_in_card);
-    let head = [card[0] + 40., card[1] + 11.];
+    let strip = four(&docked_in_card["cards"][0]["strip"]);
+    let strip_h = f64::from(wheel_gpui::popped::STRIP);
+    ensure!(near(strip, [card[0], card[1], card[2], strip_h]) && (b_in[1] - (card[1] + strip_h)).abs() < 0.5,
+        "the two-pane card {card:?} has strip {} and its panes start at y {}", docked_in_card["cards"][0]["strip"], b_in[1]);
+    let a_at = frame(&docked_in_card, &grid_a);
+    let out_to = [a_at[0] + 20., a_at[1] + a_at[3] * 0.5];
+    ensure!(!in_card(out_to, card), "the grid pane's left side at {out_to:?} is under the card {card:?}");
+    let b_head = [b_in[0] + 30., b_in[1] + 11.];
+    native.call(json!({"op":"post_mouse","kind":"down","point":b_head}));
+    pump(&mut connection, 100, &mut layouts, window, cx).await?;
+    native.call(json!({"op":"post_mouse","kind":"drag","point":[b_head[0] + 20., b_head[1] + 20.]}));
+    pump(&mut connection, 100, &mut layouts, window, cx).await?;
+    native.call(json!({"op":"post_mouse","kind":"drag","point":out_to}));
+    pump(&mut connection, 300, &mut layouts, window, cx).await?;
+    let dragging_out = state!();
+    ensure!(dragging_out["card_drag"].is_null() && dragging_out["sidebar"]["pane_drag"]["drop"] == json!({"target": grid_a, "zone": "left"}),
+        "the header of the card's pane dragged to {out_to:?} reads card drag {} and pane drag {}", dragging_out["card_drag"], dragging_out["sidebar"]["pane_drag"]);
+    draw(window, Some(output.join("client-card-pane-out.png")), cx)?;
+    native.call(json!({"op":"post_mouse","kind":"up","point":out_to}));
+    let out_of_card = until!("the second pane docked left of the grid's browser, the third alone in its card", |s: &Value| grid_panes(s).contains(&grid_b)
+        && s["cards"].as_array().is_some_and(|c| c.len() == 1 && c[0]["panes"] == json!([grid_c]) && c[0]["strip"].is_null()));
+    let (b_out, a_out) = (frame(&out_of_card, &grid_b), frame(&out_of_card, &grid_a));
+    ensure!(b_out[0] < a_out[0] && b_out[1] == a_out[1], "out of the card the second pane is at {b_out:?} and the grid browser at {a_out:?}");
+    let pane_out_report = json!({"strip": strip, "drop": dragging_out["sidebar"]["pane_drag"]["drop"], "card_panes_after": out_of_card["cards"][0]["panes"], "b": b_out, "a": a_out});
+    // Docked into the card again for the strip's drag below.
+    let card = card_now(&out_of_card);
+    let b_grip = [b_out[0] + 30., b_out[1] + 11.];
+    ensure!(!in_card(b_grip, card), "the second pane's header at {b_grip:?} is under the card {card:?}");
+    let onto = [card[0] + 20., card[1] + card[3] * 0.5];
+    native.call(json!({"op":"post_mouse","kind":"down","point":b_grip}));
+    pump(&mut connection, 100, &mut layouts, window, cx).await?;
+    native.call(json!({"op":"post_mouse","kind":"drag","point":[b_grip[0] + 20., b_grip[1] + 20.]}));
+    pump(&mut connection, 100, &mut layouts, window, cx).await?;
+    native.call(json!({"op":"post_mouse","kind":"drag","point":onto}));
+    pump(&mut connection, 300, &mut layouts, window, cx).await?;
+    native.call(json!({"op":"post_mouse","kind":"up","point":onto}));
+    let docked_in_card = until!("the second pane docked in the card again", |s: &Value| s["cards"].as_array().is_some_and(|c| c.len() == 1 && c[0]["panes"] == json!([grid_b, grid_c])));
+    // The card's strip dragged to the grid's left edge.
+    let card = card_now(&docked_in_card);
+    let head = [card[0] + 40., card[1] + strip_h / 2.];
     let edge_at = [area[0] + 6., head[1]];
     native.call(json!({"op":"post_mouse","kind":"down","point":head}));
     pump(&mut connection, 100, &mut layouts, window, cx).await?;
@@ -8652,7 +8692,7 @@ async fn card_drops_and_tray(run: Run, mut debug: wheel_gpui::debug::Server, bea
     let to_tray = until!("both card panes in the tray", |s: &Value| s["cards"].as_array().is_some_and(Vec::is_empty) && s["edge_bar"].is_null()
         && site_list(s, "backgrounded").as_array().is_some_and(|b| b.len() == 2 && b.contains(&json!(grid_b)) && b.contains(&json!(grid_c))));
     let card_drops_report = json!({"dock": over_card["sidebar"]["pane_drag"]["drop"], "dock_highlight": over_card["grid_drop_highlight"], "card_panes": docked_in_card["cards"][0]["panes"],
-        "edge": at_edge["card_drag"]["edge"], "edge_bar": at_edge["edge_bar"], "backgrounded": site_list(&to_tray, "backgrounded"), "tray_chip": to_tray["tray"]["chip"]});
+        "edge": at_edge["card_drag"]["edge"], "edge_bar": at_edge["edge_bar"], "backgrounded": site_list(&to_tray, "backgrounded"), "tray_chip": to_tray["tray"]["chip"], "pane_out": pane_out_report});
     for pane in [&grid_b, &grid_c] {
         let (ok, _, err) = run_pumped(&["pane", "background", pane], &mut connection, &mut layouts, window, cx).await?;
         ensure!(ok, "wheel pane background {pane} back to the grid failed: {err}");
