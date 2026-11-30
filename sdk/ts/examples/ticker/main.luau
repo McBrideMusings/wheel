@@ -21,7 +21,7 @@ local function view(state, data)
     local list = if log and log.lines then log.lines else {}
     return ui.Column{
         modifiers = { { padding = 16 } },
-        ui.Text{ text = "Tick " .. tostring(n) .. " at " .. time .. (if stale then " (stale)" else ""), variant = "h2" },
+        ui.Text{ text = "Tick " .. tostring(n) .. " at " .. time .. (if stale then " (stale)" else ""), modifiers = { { font = { size = 20, weight = "bold" } } } },
         ui.Text("Lines: " .. tostring(#list)),
         ui.Button{ child = ui.Text("Echo"), action = { type = "echo" } },
         ui.Text(state.out),

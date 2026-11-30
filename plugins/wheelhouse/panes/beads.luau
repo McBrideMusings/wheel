@@ -585,7 +585,7 @@ local function detail(ix, st, id)
         if act.help ~= "" then e.help = act.help end
         table.insert(footer, kit.button(act.label, { type = "press", bead = b.id }, e))
     end
-    return ui.Modal{ presented = true, dismissAction = { type = "close_detail" }, actions = footer, body }
+    return ui.Modal{ presented = true, dismissAction = { type = "close_detail" }, actions = kit.pages(footer), kit.page(body) }
 end
 
 -- ───────────────────────────── Focus and Graph ─────────────────────────────
@@ -674,7 +674,7 @@ local function more_sheet(more)
     })
     return ui.Modal{
         presented = true, dismissAction = { type = "graph_escape" },
-        ui.Column{ spacing = 8, modifiers = { { padding = 18 } }, kit.label(more.title or "", { size = 13, weight = "semibold" }), t },
+        kit.page(ui.Column{ spacing = 8, modifiers = { { padding = 18 } }, kit.label(more.title or "", { size = 13, weight = "semibold" }), t }),
     }
 end
 
@@ -1000,4 +1000,4 @@ local function view(state, data)
     return page(state, data, snap, stale, panes)
 end
 
-return { init = init, update = update, view = view }
+return { init = init, update = update, view = function(s, d) return kit.page(view(s, d)) end }

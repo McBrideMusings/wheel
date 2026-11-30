@@ -327,4 +327,4 @@ local function view(state, data)
     return ui.Column{ spacing = 0, align = "stretch", table.unpack(parts) }
 end
 
-return { init = init, update = update, view = view }
+return { init = init, update = update, view = function(s, d) return kit.page(view(s, d)) end }

@@ -53,4 +53,4 @@ local function view(_state, data)
     return ui.Column{ align = "stretch", kit.box("v", body, { align = "stretch", spacing = 0, padding = { 12, 16, 32, 16 } }) }
 end
 
-return { init = init, update = update, view = view }
+return { init = init, update = update, view = function(s, d) return kit.page(view(s, d)) end }

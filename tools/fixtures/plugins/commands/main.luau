@@ -35,7 +35,7 @@ local function view(state, data)
     local lines = note.value or {}
     return ui.Column{
         modifiers = { { padding = 16 } },
-        ui.Text{ text = "Now " .. tostring(if now.value then now.value.now else "--"), variant = "h2" },
+        ui.Text{ text = "Now " .. tostring(if now.value then now.value.now else "--"), modifiers = { { font = { size = 20, weight = "bold" } } } },
         ui.Text("Note lines: " .. tostring(#lines) .. ", last: " .. (lines[#lines] or "none")),
         ui.Text("Note error: " .. (note.error or "none")),
         ui.TextField{ label = "Text", value = state.draft, on_change = { type = "draft" } },

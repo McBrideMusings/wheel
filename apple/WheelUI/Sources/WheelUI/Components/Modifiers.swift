@@ -8,7 +8,7 @@ import SwiftUI
 // colour name; padding: n | [v, h] | [top, right, bottom, left] | {horizontal|vertical|top|bottom|leading|trailing: n};
 // frame: {width, height, minWidth, idealWidth, maxWidth, minHeight, idealHeight, maxHeight ("infinity" or n), alignment};
 // fixedSize: true | {horizontal, vertical}; overlay: {stroke: colour,
-// cornerRadius}; clipShape: {cornerRadius}; opacity; lineLimit; truncationMode (head, middle, tail); multilineTextAlignment; textSelection; textCase; tracking; help;
+// cornerRadius}; clipShape: {cornerRadius}; textFieldStyle: automatic, plain or roundedBorder; opacity; lineLimit; truncationMode (head, middle, tail); multilineTextAlignment; textSelection; textCase; tracking; help;
 // disabled, accessibilityLabel; hoverEffect: "highlight" (a rounded fill while the pointer is over an enabled control: SwiftUI's own
 // effect on iOS, drawn here on macOS, where SwiftUI has none) or "none" (no hover feedback, the default one included: see
 // `paneHover`); pointerStyle: "link" (the pointing-hand cursor, macOS); onHover: a table raised with `hovering` each time the
@@ -203,6 +203,13 @@ struct PaneModifiers: ViewModifier {
         case "offset":
             if let o = arg.dictionaryValue {
                 return AnyView(v.offset(x: o["x"]?.numberValue ?? 0, y: o["y"]?.numberValue ?? 0))
+            }
+        case "textFieldStyle":
+            switch arg.stringValue {
+            case "plain": return AnyView(v.textFieldStyle(.plain))
+            case "roundedBorder": return AnyView(v.textFieldStyle(.roundedBorder))
+            case "automatic": return AnyView(v.textFieldStyle(.automatic))
+            default: break
             }
         case "lineLimit": if let n = arg.numberValue { return AnyView(v.lineLimit(Int(n))) }
         case "truncationMode":

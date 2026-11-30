@@ -52,28 +52,21 @@ public enum ViewPerf {
 struct PaneTreeView: View {
     let tree: ViewTree
     var body: some View {
-        // The Mac's body size on every platform, so a page reads the same on a phone; a `font` modifier on a component still wins.
-        if let root = tree.root { PaneNodeView(node: root, tree: tree).font(.system(size: 13)) }
+        // A page with no `font` modifier reads in SwiftUI's own body font.
+        if let root = tree.root { PaneNodeView(node: root, tree: tree) }
     }
 }
 
-// MARK: Text — `text`, `variant` (h1 to h5, body, caption). Body sets no font, so a `font` modifier on it takes effect.
+// MARK: Text — `text`, `markdown`. It sets no font, so a page's `font` modifiers decide its size and weight.
 struct PaneText: View {
     let node: ViewNode
     var body: some View {
         // `markdown: true` reads the text as inline Markdown (bold, italic, code, links), as SwiftUI's own Text does.
         let raw = node.props["text"]?.text ?? ""
-        let t = node.props["markdown"]?.boolValue == true
-            ? Text((try? AttributedString(markdown: raw, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(raw))
-            : Text(raw)
-        switch node.props["variant"]?.stringValue {
-        case "h1": t.font(.system(size: 28, weight: .bold))
-        case "h2": t.font(.system(size: 20, weight: .bold))
-        case "h3": t.font(.system(size: 17, weight: .semibold))
-        case "h4": t.font(.system(size: 15, weight: .bold))
-        case "h5": t.font(.system(size: 14, weight: .semibold))
-        case "caption": t.font(.system(size: 12)).foregroundStyle(.secondary)
-        default: t
+        if node.props["markdown"]?.boolValue == true {
+            Text((try? AttributedString(markdown: raw, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(raw))
+        } else {
+            Text(raw)
         }
     }
 }
@@ -355,13 +348,7 @@ struct PaneTextField: View {
         switch node.props["variant"]?.stringValue {
         case "longText": TextEditor(text: binding).overlay(alignment: .topLeading) { if binding.wrappedValue.isEmpty { Text(label).foregroundStyle(.tertiary).padding(6) } }
         case "obscured": SecureField(label, text: binding)
-        case "number": TextField(label, text: binding).autocorrectionDisabled()
-        default:
-            // A filled, bordered box, so it reads as something to tap on a dark page.
-            TextField(label, text: binding).autocorrectionDisabled().textFieldStyle(.plain)
-                .padding(.horizontal, 10).padding(.vertical, 8)
-                .background(Color.secondary.opacity(0.16), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondary.opacity(0.45)))
+        default: TextField(label, text: binding).autocorrectionDisabled()
         }
     }
 }

@@ -10,6 +10,26 @@
 
 local NONE = {}
 
+-- `node` with the page's base font, 13 pt, the Mac's body size, so the page reads the same on a phone; outermost, so a font the
+-- node sets itself still wins.
+local function with_base_font(node)
+    local n = table.clone(node)
+    n.modifiers = table.clone(node.modifiers or {})
+    table.insert(n.modifiers, { font = { size = 13 } })
+    return n
+end
+
+-- A TextField's modifiers: `modifiers` around a filled, bordered box, so the field reads as something to tap on a dark page.
+local function field_box(modifiers)
+    local m = {
+        { textFieldStyle = "plain" }, { padding = { vertical = 8, horizontal = 10 } }, { background = "controlBackground" },
+        { clipShape = { cornerRadius = 8 } }, { overlay = { stroke = "separator", cornerRadius = 8 } },
+    }
+    for _, x in modifiers do table.insert(m, x) end
+    return m
+end
+
+
 local VIEWS = {
     { "routes", "Routes" }, { "skills", "Skills" }, { "guidance", "Guidance" }, { "permissions", "Permissions" },
     { "hooks", "Hooks" }, { "mcp", "MCP" }, { "vault", "Vault" }, { "doctor", "Doctor" },
@@ -225,7 +245,7 @@ local function routes_view(s, data, dir)
         ui.Text{ text = "This folder (" .. leaf(dir) .. ")  " .. table.concat(here, " · "), modifiers = { { lineLimit = 2 } } },
         feed_error(w),
         ui.Row{
-            ui.TextField{ label = "Path", value = path, on_change = { type = "path" }, modifiers = { { frame = { maxWidth = "infinity" } } } },
+            ui.TextField{ label = "Path", value = path, on_change = { type = "path" }, modifiers = field_box({ { frame = { maxWidth = "infinity" } } }) },
             picker(options, profile, { type = "profile" }),
             ui.CheckBox{ label = "Permanent", value = s.permanent, on_change = { type = "permanent" } },
             ui.Button{ child = ui.Text("Add route"), action = { type = "add", dir = dir, path = path, profile = profile } },
@@ -492,4 +512,4 @@ local function view(s, data)
     return ui.Column(root)
 end
 
-return { init = init, update = update, view = view }
+return { init = init, update = update, view = function(s, d) return with_base_font(view(s, d)) end }

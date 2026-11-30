@@ -61,6 +61,29 @@
           "label" : "Path",
           "modifiers" : [
             {
+              "textFieldStyle" : "plain"
+            },
+            {
+              "padding" : {
+                "horizontal" : 10,
+                "vertical" : 8
+              }
+            },
+            {
+              "background" : "controlBackground"
+            },
+            {
+              "clipShape" : {
+                "cornerRadius" : 8
+              }
+            },
+            {
+              "overlay" : {
+                "cornerRadius" : 8,
+                "stroke" : "separator"
+              }
+            },
+            {
               "frame" : {
                 "maxWidth" : "infinity"
               }
@@ -200,6 +223,11 @@
   "modifiers" : [
     {
       "padding" : 12
+    },
+    {
+      "font" : {
+        "size" : 13
+      }
     }
   ],
   "spacing" : 8

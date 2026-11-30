@@ -68,7 +68,7 @@ local function vision_row(st, snap)
         local draft = st.draft or ""
         local field = ui.TextField{
             label = "What this project is for", value = draft, variant = "shortText", on_change = { type = "set_draft" },
-            modifiers = { { frame = { minWidth = 120, maxWidth = "infinity" } } },
+            modifiers = kit.field({ { frame = { minWidth = 120, maxWidth = "infinity" } } }),
         }
         local save = kit.button("Save", { type = "save_vision" }, { disabled = string.match(draft, "^%s*$") ~= nil })
         local cancel = kit.button("Cancel", { type = "cancel_vision" }, { style = "link" })
@@ -152,4 +152,4 @@ local function update(state, msg)
     end
 end
 
-return { init = init, update = update, view = view }
+return { init = init, update = update, view = function(s, d) return kit.page(view(s, d)) end }

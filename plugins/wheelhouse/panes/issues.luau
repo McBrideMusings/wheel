@@ -158,7 +158,7 @@ local function modal(st, issue)
     if issue.state == "open" then
         table.insert(footer, kit.button("Close issue", { type = "close_issue" }, { help = "Close this issue on GitHub" }))
     end
-    return ui.Modal{ presented = true, dismissAction = { type = "close_detail" }, actions = footer, body }
+    return ui.Modal{ presented = true, dismissAction = { type = "close_detail" }, actions = kit.pages(footer), kit.page(body) }
 end
 
 -- ───────────────────────────── the page ─────────────────────────────
@@ -218,7 +218,7 @@ local function page(st, data, snap)
     local draft = st.draft or ""
     local field = ui.TextField{
         label = "New issue title", value = draft, variant = "shortText", on_change = { type = "set_draft" },
-        modifiers = { { frame = { minWidth = 120, maxWidth = "infinity" } } },
+        modifiers = kit.field({ { frame = { minWidth = 120, maxWidth = "infinity" } } }),
     }
     local create = kit.button("Create", { type = "create_issue" }, {
         disabled = failed or string.match(draft, "^%s*$") ~= nil, help = "Open this issue on GitHub",
@@ -337,4 +337,4 @@ local function view(state, data)
     return page(state, data, snap)
 end
 
-return { init = init, update = update, view = view }
+return { init = init, update = update, view = function(s, d) return kit.page(view(s, d)) end }

@@ -242,7 +242,7 @@ end
 function M.find(l, beside)
     local field = ui.TextField{
         label = "Search", value = l.q, variant = "shortText", on_change = { type = "list.query" },
-        modifiers = { { frame = { minWidth = 120, maxWidth = "infinity" } } },
+        modifiers = kit.field({ { frame = { minWidth = 120, maxWidth = "infinity" } } }),
     }
     -- What sits beside the field is offered its width first, so the field shrinks to make room for it.
     local kids, widths = { field }, { "flex" }

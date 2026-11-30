@@ -148,5 +148,12 @@
     }
   ],
   "component" : "Column",
+  "modifiers" : [
+    {
+      "font" : {
+        "size" : 13
+      }
+    }
+  ],
   "spacing" : 0
 }

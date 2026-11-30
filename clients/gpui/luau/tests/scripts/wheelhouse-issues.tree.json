@@ -196,6 +196,29 @@
               "label" : "New issue title",
               "modifiers" : [
                 {
+                  "textFieldStyle" : "plain"
+                },
+                {
+                  "padding" : {
+                    "horizontal" : 10,
+                    "vertical" : 8
+                  }
+                },
+                {
+                  "background" : "controlBackground"
+                },
+                {
+                  "clipShape" : {
+                    "cornerRadius" : 8
+                  }
+                },
+                {
+                  "overlay" : {
+                    "cornerRadius" : 8,
+                    "stroke" : "separator"
+                  }
+                },
+                {
                   "frame" : {
                     "maxWidth" : "infinity",
                     "minWidth" : 120
@@ -263,6 +286,29 @@
               "component" : "TextField",
               "label" : "Search",
               "modifiers" : [
+                {
+                  "textFieldStyle" : "plain"
+                },
+                {
+                  "padding" : {
+                    "horizontal" : 10,
+                    "vertical" : 8
+                  }
+                },
+                {
+                  "background" : "controlBackground"
+                },
+                {
+                  "clipShape" : {
+                    "cornerRadius" : 8
+                  }
+                },
+                {
+                  "overlay" : {
+                    "cornerRadius" : 8,
+                    "stroke" : "separator"
+                  }
+                },
                 {
                   "frame" : {
                     "maxWidth" : "infinity",
@@ -764,5 +810,12 @@
       "spacing" : 0
     }
   ],
-  "component" : "Column"
+  "component" : "Column",
+  "modifiers" : [
+    {
+      "font" : {
+        "size" : 13
+      }
+    }
+  ]
 }

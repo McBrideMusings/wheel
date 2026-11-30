@@ -13,6 +13,32 @@ function M.colour(tone)
     return COLOURS[tone]
 end
 
+-- `node` with the page's base font, 13 pt, the Mac's body size, so the page reads the same on a phone. It goes outermost, so a
+-- font the node sets itself still wins. A presented Modal draws over the page, outside it, so its content and actions take it too.
+function M.page(node)
+    local n = table.clone(node)
+    n.modifiers = table.clone(node.modifiers or {})
+    table.insert(n.modifiers, { font = { size = 13 } })
+    return n
+end
+
+-- Each of `nodes` with the page's base font.
+function M.pages(nodes)
+    local out = {}
+    for i, n in nodes do out[i] = M.page(n) end
+    return out
+end
+
+-- A TextField's modifiers: `modifiers` around a filled, bordered box, so the field reads as something to tap on a dark page.
+function M.field(modifiers)
+    local m = {
+        { textFieldStyle = "plain" }, { padding = { vertical = 8, horizontal = 10 } }, { background = "controlBackground" },
+        { clipShape = { cornerRadius = 8 } }, { overlay = { stroke = "separator", cornerRadius = 8 } },
+    }
+    for _, x in modifiers do table.insert(m, x) end
+    return m
+end
+
 -- Adds a modifier to a node.
 function M.modify(node, modifier)
     local m = node.modifiers

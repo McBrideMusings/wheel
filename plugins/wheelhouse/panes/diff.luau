@@ -382,4 +382,4 @@ local function view(state, data)
     return page(state, snap)
 end
 
-return { init = init, update = update, view = view }
+return { init = init, update = update, view = function(s, d) return kit.page(view(s, d)) end }
