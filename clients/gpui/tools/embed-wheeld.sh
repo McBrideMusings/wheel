@@ -19,8 +19,7 @@ fi
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 
-# wheeld builds into the repo's own target directory, which the copies below read.
-env -u CARGO_TARGET_DIR cargo build --manifest-path "$REPO/Cargo.toml" -p wheeld --bin wheeld -p wheel-cli --bin wheel -p wheel-runner --bin wheel-runner $CARGO_FLAGS
+bash "$REPO/tools/build-server.sh" "$CONFIGURATION"
 
 # wheeld ships as its own bundle, Wheel Server: macOS names that bundle (its Info.plist name,
 # icon and folder usage strings) in Privacy & Security, and a grant to it is what terminals and

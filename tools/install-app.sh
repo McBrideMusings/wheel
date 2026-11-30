@@ -32,10 +32,24 @@ say() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
 say "install-app $VARIANT from $ROOT"
 
 [ "$("$ROOT/tools/signing-identity")" = - ] && say "warning: no Apple Development certificate in the keychain; signing ad hoc"
+# wheeld, wheel and wheel-runner build in the repo's target directory and the client in its own, so
+# the two cargo builds run at once; build.py's embed step then finds the server binaries built.
+[ "$VARIANT" = release ] && CONFIGURATION=Release || CONFIGURATION=Debug
+SERVER_LOG="$LOG_DIR/deploy-$VARIANT-server.log"
+say "building wheeld, wheel and wheel-runner ($CONFIGURATION); cargo's output is in $SERVER_LOG"
+bash "$ROOT/tools/build-server.sh" "$CONFIGURATION" >"$SERVER_LOG" 2>&1 &
+server_pid=$!
 GPUI_LOG="$LOG_DIR/deploy-$VARIANT-build.log"
 say "building the GPUI client ($VARIANT); the build's output is in $GPUI_LOG"
 # build.py's last line is the bundle it made; everything else it and its tools print is in the log.
-if ! python3 "$ROOT/clients/gpui/tools/build.py" "$VARIANT" >"$GPUI_LOG" 2>&1; then
+gpui_status=0; python3 "$ROOT/clients/gpui/tools/build.py" "$VARIANT" >"$GPUI_LOG" 2>&1 || gpui_status=$?
+server_status=0; wait "$server_pid" || server_status=$?
+if [ "$server_status" -ne 0 ]; then
+  tail -5 "$SERVER_LOG"
+  say "wheeld build failed (see $SERVER_LOG); nothing was installed"
+  exit 1
+fi
+if [ "$gpui_status" -ne 0 ]; then
   tail -5 "$GPUI_LOG"
   say "build failed (see $GPUI_LOG); nothing was installed"
   exit 1
