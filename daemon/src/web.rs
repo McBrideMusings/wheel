@@ -404,7 +404,7 @@ impl AppState {
             .lock()
             .unwrap()
             .insert(pane.to_string(), watches);
-        self.start_runner_feed(pane, artifact, cwd);
+        self.start_builtin_feed(pane, artifact, cwd);
     }
 
     /// One watch of `dir` for pane `pane`, running until the [`Watch`] is dropped. None when the
@@ -641,7 +641,7 @@ impl AppState {
         // which kills its command, so nothing is still writing what is about to be removed.
         self.stop_app(pane);
         self.stop_refresh(pane);
-        self.stop_runner_feed(pane);
+        self.stop_builtin_feed(pane);
         self.drop_page(pane);
         if self.watchers.lock().unwrap().remove(pane).is_some() {
             tracing::info!(%pane, "stopped watching web pane");

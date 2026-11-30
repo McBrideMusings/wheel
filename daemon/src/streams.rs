@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, BufReader};
-use tokio::sync::{broadcast, mpsc, Notify};
+use tokio::sync::{broadcast, mpsc, watch, Notify};
 use wheel_proto::{
     rfc3339_ms, unix_ms_now, SettingOrigin, StartKind, StreamGroupInfo, StreamLine,
     StreamSourceInfo, StreamStatus, TermText,
@@ -227,6 +227,8 @@ pub(crate) struct Running {
     stop: Notify,
     /// Lines emitted; mirrors `held.emitted` for readers that take no lock.
     count: AtomicU64,
+    /// [`Streams::changed`], bumped when this group emits or stops.
+    changed: watch::Sender<u64>,
 }
 
 impl Running {
@@ -277,6 +279,17 @@ impl Running {
         (lines, rx)
     }
 
+    /// The last `n` emitted lines as plain text, oldest first.
+    pub(crate) fn recent(&self, n: usize) -> Vec<String> {
+        let held = self.held.lock().unwrap();
+        let skip = held.lines.len().saturating_sub(n);
+        held.lines
+            .iter()
+            .skip(skip)
+            .map(|(_, l)| l.plain())
+            .collect()
+    }
+
     /// Kill every source's process group, end the pipeline and tell followers. A second call does
     /// nothing.
     fn stop(&self, why: &str) {
@@ -291,6 +304,7 @@ impl Running {
         }
         // The merger flushes what it holds, then ends the stream.
         self.stop.notify_one();
+        self.changed.send_modify(|n| *n += 1);
         tracing::info!(space = %self.space, group = %self.group, %why, pgids = ?groups.iter().map(|(_, g)| *g).collect::<Vec<_>>(), "stream stopped");
     }
 
@@ -312,7 +326,9 @@ impl Running {
             let _ = self.events.send(Event::Line(line));
         }
         self.count.store(held.emitted, Ordering::SeqCst);
+        drop(held);
         let _ = file.flush();
+        self.changed.send_modify(|n| *n += 1);
     }
 }
 
@@ -524,12 +540,31 @@ async fn read_pane(
 }
 
 /// Every running or stopped group, by space and group.
-#[derive(Default)]
 pub(crate) struct Streams {
     all: Mutex<BTreeMap<(String, String), Arc<Running>>>,
+    /// Bumped whenever a group starts, emits, stops or is forgotten, for the streams page's feed.
+    changed: watch::Sender<u64>,
+}
+
+impl Default for Streams {
+    fn default() -> Self {
+        Streams {
+            all: Mutex::default(),
+            changed: watch::channel(0).0,
+        }
+    }
 }
 
 impl Streams {
+    /// A receiver that wakes whenever any group starts, emits, stops or is forgotten.
+    pub(crate) fn subscribe(&self) -> watch::Receiver<u64> {
+        self.changed.subscribe()
+    }
+
+    fn bump(&self) {
+        self.changed.send_modify(|n| *n += 1);
+    }
+
     pub(crate) fn get(&self, space: &str, group: &str) -> Option<Arc<Running>> {
         self.all
             .lock()
@@ -561,6 +596,8 @@ impl Streams {
             }
             true
         });
+        drop(all);
+        self.bump();
     }
 
     /// Tell the reader of the run source whose pane `pane` is that the pane was dropped. Called
@@ -734,6 +771,7 @@ impl AppState {
             panes: Mutex::new(BTreeMap::new()),
             stop: Notify::new(),
             count: AtomicU64::new(0),
+            changed: self.streams.changed.clone(),
         });
         // Checked and inserted under one lock, so two starts of a group never both spawn.
         {
@@ -744,6 +782,7 @@ impl AppState {
             }
             all.insert(key, run.clone());
         }
+        self.streams.bump();
         let forget = |run: &Running| {
             self.stream_end(run, "a source did not start");
             let mut all = self.streams.all.lock().unwrap();
@@ -753,6 +792,8 @@ impl AppState {
             {
                 all.remove(&(run.space.clone(), run.group.clone()));
             }
+            drop(all);
+            self.streams.bump();
         };
         let (tx, rx) = mpsc::unbounded_channel();
         let mut tasks = vec![tokio::spawn(merge(run.clone(), rx, file))];

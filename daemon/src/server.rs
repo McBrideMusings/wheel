@@ -274,8 +274,8 @@ pub struct AppState {
     pub(crate) refreshers: Mutex<crate::refresh::Refreshers>,
     /// The app process of each web pane whose artifact declares one, keyed by pane id.
     pub(crate) apps: Mutex<crate::app::Apps>,
-    /// The `[runner]` watch of each web pane showing the runner built-in, keyed by pane id.
-    pub(crate) runner_feeds: Mutex<HashMap<String, crate::runner_feed::Feed>>,
+    /// The wheel.toml watch of each web pane showing the runner or streams built-in, keyed by pane id.
+    pub(crate) builtin_feeds: Mutex<HashMap<String, crate::builtin_feed::Feed>>,
     /// Each space's title-row buttons: the `state` output seen and the list clients were told (ADR-0037).
     pub(crate) title_buttons: Mutex<crate::title_buttons::Buttons>,
     /// What each space's `[strip] command` last printed, by space id (`strip.rs`).
@@ -469,7 +469,7 @@ impl AppState {
             embed_seq: std::sync::atomic::AtomicU64::new(0),
             refreshers: Mutex::new(crate::refresh::Refreshers::new()),
             apps: Mutex::new(crate::app::Apps::new()),
-            runner_feeds: Mutex::new(HashMap::new()),
+            builtin_feeds: Mutex::new(HashMap::new()),
             title_buttons: Mutex::new(crate::title_buttons::Buttons::default()),
             strips: Mutex::new(HashMap::new()),
             title_wake: tokio::sync::Notify::new(),
