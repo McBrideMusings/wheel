@@ -39,6 +39,12 @@ pub struct PaneImages {
     evals: HashMap<u64, futures::channel::oneshot::Sender<Result<String, String>>>,
 }
 
+/// Whether a native view's last placement leaves it showing on screen: not hidden under a card or
+/// out of the window, and not faded out. No placement yet counts as showing (a card's page view).
+fn shows_native(placement: Option<&Placement>) -> bool {
+    placement.is_none_or(|(_, hidden, _, alpha)| !hidden && *alpha > 0.)
+}
+
 impl PaneImages {
     /// Answer wheeld's render `id` of `pane` with a cut of the window's next frame.
     pub fn render_for_wheeld(&mut self, id: u64, pane: &str) {
@@ -74,8 +80,7 @@ impl Client {
         let status = self.native.status();
         // The artifact cards' page views in agent transcripts are pasted as the panes' are.
         let renders = self.native_panes.clone().into_iter().chain(self.card_views.keys().cloned()).map(|pane| {
-            let entry = &status["panes"][pane.as_str()];
-            if entry["hidden"] == true || entry["alpha"].as_f64().unwrap_or(1.) <= 0. {
+            if !shows_native(self.placed.get(&pane)) {
                 return (pane, None);
             }
             let (send, receive) = futures::channel::oneshot::channel();
@@ -96,6 +101,24 @@ impl Client {
             self.pane_images.evals.remove(id);
         }
     }
+    /// Whether `pane`'s picture is the bridge's render of its native view: it has one and it is on
+    /// screen. Otherwise the window's own drawing is what the person sees (a chat, a browser pane
+    /// whose load failed under its card, a pane whose view is hidden) and its picture is cut from it.
+    pub fn native_on_screen(&self, pane: &str) -> bool {
+        self.native_panes.iter().any(|p| p == pane) && shows_native(self.placed.get(pane))
+    }
+    /// `wheel pane shot` of a pane the window may not draw itself: the bridge's render of its native
+    /// view when it is on screen, else a cut of the window's next frame. False when this client does not show it.
+    pub fn render_opened_for_wheeld(&mut self, id: u64, pane: &str) -> bool {
+        if !self.opened.contains_key(pane) {
+            return false;
+        }
+        if self.native_on_screen(pane) {
+            return self.native.render(id, pane, false);
+        }
+        self.pane_images.render_for_wheeld(id, pane);
+        true
+    }
     /// Run `js` in web or browser pane `pane`'s page for the debug server: its id, and the channel
     /// its result (JSON text) or the page's error comes down.
     pub fn eval_for_debug(&mut self, pane: &str, js: &str) -> (u64, futures::channel::oneshot::Receiver<Result<String, String>>) {
@@ -113,8 +136,8 @@ impl Client {
             self.pane_images.render_plugin(None, pane);
             return;
         }
-        if !self.native_panes.iter().any(|p| p == pane) {
-            // The window draws this pane itself (a chat, a terminal): no native view has a picture of it to give.
+        if !self.native_on_screen(pane) {
+            // The window draws this pane itself (a chat, a terminal, a browser pane whose load failed or whose view is hidden).
             self.pane_images.window_shots.push(pane.to_owned());
             return;
         }
@@ -262,6 +285,15 @@ mod tests {
 
     fn png(image: image::RgbaImage) -> Vec<u8> {
         encode(image).unwrap()
+    }
+
+    #[test]
+    fn a_view_hidden_under_a_card_or_faded_out_is_not_what_is_on_screen() {
+        let placed = |hidden, alpha| ([0.; 4], hidden, vec![], alpha);
+        assert!(shows_native(None));
+        assert!(shows_native(Some(&placed(false, 1.))));
+        assert!(!shows_native(Some(&placed(true, 1.))));
+        assert!(!shows_native(Some(&placed(false, 0.))));
     }
 
     #[test]

@@ -756,7 +756,11 @@ impl Client {
                             } else if self.plugins.contains_key(pane) {
                                 // A plugin page is cut from the next frame too, its embeds' native views drawn in.
                                 self.pane_images.render_plugin(Some(*id), pane);
-                            } else if !(self.opened.contains_key(pane) && self.native.render(*id, pane, *full)) {
+                            } else if *full {
+                                if !(self.opened.contains_key(pane) && self.native.render(*id, pane, true)) {
+                                    self.send(&ClientMsg::RenderRefused { id: *id, message: "not shown".into() });
+                                }
+                            } else if !self.render_opened_for_wheeld(*id, pane) {
                                 self.send(&ClientMsg::RenderRefused { id: *id, message: "not shown".into() });
                             }
                             return false;
