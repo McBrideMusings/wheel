@@ -11,7 +11,7 @@ mod servers;
 mod statusline;
 
 use std::io::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -4389,7 +4389,19 @@ async fn artifact_new(
     url: Option<String>,
 ) -> Result<(), Fail> {
     let path = path.map(from_here).transpose()?;
-    let files = post_files(files)?;
+    let mut files = post_files(files)?;
+    let snapshot = patch_snapshot(&files)?;
+    if let Some(snapshot) = &snapshot {
+        if files.iter().any(|f| f.name == SNAPSHOT) {
+            return Err(Fail::Other(format!(
+                "{SNAPSHOT} would be in the post twice: the post holds a patch, whose snapshot takes that name"
+            )));
+        }
+        files.push(wheel_proto::PostFile {
+            name: SNAPSHOT.into(),
+            from: snapshot.path().display().to_string(),
+        });
+    }
     let artifact = artifact_of(conn, |req| ClientMsg::ArtifactNew {
         req: Some(req),
         name,
@@ -4407,6 +4419,7 @@ async fn artifact_new(
         by: std::env::var("WHEEL_PANE").ok().filter(|p| !p.is_empty()),
     })
     .await?;
+    drop(snapshot);
     println!("{}", artifact.url.as_deref().unwrap_or(&artifact.dir));
     eprintln!(
         "[{} artifact {} — {}]",
@@ -4415,6 +4428,125 @@ async fn artifact_new(
         artifact.title
     );
     Ok(())
+}
+
+/// The post file holding a patch's snapshot: `{"files": {"<path>": "<contents>"}}`.
+const SNAPSHOT: &str = "snapshot.json";
+/// yourturn's limits on what one review snapshots.
+const SNAPSHOT_FILES: usize = 100;
+const SNAPSHOT_FILE_BYTES: u64 = 1 << 20;
+const SNAPSHOT_BYTES: u64 = 10 << 20;
+
+/// For a post holding a `.patch` or `.diff`, every file the patch's new side names, read now from
+/// the working tree (the git checkout around this directory, else this directory), so the page can
+/// show the lines around each hunk after the tree moves on. Written to a temporary file the daemon
+/// copies into the post; None when the post holds no patch or the patch names no readable file.
+fn patch_snapshot(files: &[wheel_proto::PostFile]) -> Result<Option<Scratch>, Fail> {
+    let patches: Vec<&wheel_proto::PostFile> = files
+        .iter()
+        .filter(|f| {
+            Path::new(&f.name)
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("patch") || x.eq_ignore_ascii_case("diff"))
+        })
+        .collect();
+    if patches.is_empty() {
+        return Ok(None);
+    }
+    let here = std::env::current_dir().map_err(|e| Fail::Other(format!("this directory: {e}")))?;
+    // The checkout's top: the nearest folder up from here holding `.git` (a folder, or the file
+    // a linked worktree has).
+    let root = here
+        .ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .map(Path::to_path_buf)
+        .unwrap_or(here);
+    let mut paths: Vec<String> = Vec::new();
+    for patch in patches {
+        let bytes = std::fs::read(&patch.from)
+            .map_err(|e| Fail::Other(format!("{}: {e}", patch.from)))?;
+        for path in patched_paths(&String::from_utf8_lossy(&bytes)) {
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+    }
+    let snapshot = snapshot_of(&root, &paths);
+    if snapshot.is_empty() {
+        return Ok(None);
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let file = Scratch(std::env::temp_dir().join(format!(
+        "wheel-snapshot-{}-{nanos}.json",
+        std::process::id()
+    )));
+    let bytes = serde_json::to_vec(&serde_json::json!({ "files": snapshot })).map_err(other)?;
+    std::fs::write(file.path(), bytes)
+        .map_err(|e| Fail::Other(format!("write {}: {e}", file.path().display())))?;
+    Ok(Some(file))
+}
+
+/// A temporary file, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// The paths a patch's `+++` lines name, less the `b/` prefix and any timestamp; a deleted file
+/// (`/dev/null`) and a path that could leave the checkout (absolute, or with `..`) are left out.
+fn patched_paths(patch: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in patch.lines() {
+        let Some(path) = line.strip_prefix("+++ ") else { continue };
+        let path = path.split('\t').next().unwrap_or("").trim_end();
+        let path = path.strip_prefix("b/").unwrap_or(path);
+        let plain = !path.is_empty()
+            && Path::new(path)
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)));
+        if plain && !out.iter().any(|p| p == path) {
+            out.push(path.to_string());
+        }
+    }
+    out
+}
+
+/// Each path's contents under `root` that is a UTF-8 file of at most a megabyte, up to 100 files
+/// and 10 MB in all. A path whose real location, links followed, is outside `root` is skipped, so a
+/// patch naming a link to a key elsewhere never copies the key.
+fn snapshot_of(root: &Path, paths: &[String]) -> serde_json::Map<String, serde_json::Value> {
+    let mut out = serde_json::Map::new();
+    let Ok(root) = root.canonicalize() else { return out };
+    let mut total = 0;
+    for path in paths {
+        if out.len() == SNAPSHOT_FILES {
+            break;
+        }
+        let Ok(file) = root.join(path).canonicalize() else { continue };
+        if !file.starts_with(&root) {
+            continue;
+        }
+        let Ok(meta) = std::fs::metadata(&file) else { continue };
+        if !meta.is_file() || meta.len() > SNAPSHOT_FILE_BYTES || total + meta.len() > SNAPSHOT_BYTES {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&file) else { continue };
+        total += meta.len();
+        out.insert(path.clone(), serde_json::Value::String(text));
+    }
+    out
 }
 
 /// What a post holds: each file given, under its own name, and for a markdown file every local
@@ -7495,6 +7627,37 @@ mod markdown_reference_tests {
     fn an_image_and_a_link_to_one_file_count_as_an_image() {
         let text = "[big](p.png) then ![small](p.png)";
         assert_eq!(markdown_references(text), vec![("p.png".to_string(), true)]);
+    }
+}
+
+#[cfg(test)]
+mod patch_snapshot_tests {
+    use super::{patched_paths, snapshot_of};
+
+    #[test]
+    fn takes_each_new_side_path_once_and_skips_deleted_and_escaping_ones() {
+        let patch = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1 @@\n-x\n+y\n\
+                     --- a/gone.rs\n+++ /dev/null\n\
+                     --- old.txt\t2026-01-01\n+++ new.txt\t2026-01-02\n\
+                     +++ b/../etc/passwd\n+++ b/src/a.rs\n";
+        assert_eq!(patched_paths(patch), vec!["src/a.rs", "new.txt"]);
+    }
+
+    #[test]
+    fn reads_utf8_files_under_the_root_and_skips_missing_binary_and_escaping_ones() {
+        let root = std::env::temp_dir().join(format!("wheel-snapshot-test-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.rs"), "one\ntwo\n").unwrap();
+        std::fs::write(root.join("bin"), [0xff, 0xfe]).unwrap();
+        let outside = root.with_extension("outside");
+        std::fs::write(&outside, "secret\n").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("key")).unwrap();
+        let paths = ["src/a.rs", "bin", "missing", "key"].map(String::from);
+        let got = snapshot_of(&root, &paths);
+        std::fs::remove_dir_all(&root).unwrap();
+        std::fs::remove_file(&outside).unwrap();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got["src/a.rs"], "one\ntwo\n");
     }
 }
 

@@ -154,6 +154,26 @@ a top-level `<script>`) when the person has to try it: hover, click, right-click
 in the frame, and the Option tabs switch between the variants. A static `--kind mockup` page shows
 screens only; use it for looks, never for behaviour.
 
+## Showing a change, and getting line comments: the `diff` built-in
+
+`diff` draws every `.patch` or `.diff` file in a post. The person hovers a line, clicks its `+`
+(shift-click a second line for a range) and writes a comment, then Send review stores them all with
+an overall note:
+
+```bash
+wheel artifact builtin install diff              # once per machine
+git diff > change.patch
+wheel artifact new change --renderer diff change.patch
+wheel pane kind <pane> web --artifact change
+wheel artifact state <pane> review --wait
+# {"comments":[{"patch":"change.patch","path":"src/a.rs","side":"new","startLine":12,"endLine":14,"snippet":"…","body":"…"}],"note":"…"}
+```
+
+Run `artifact new` inside the checkout the patch came from: it snapshots each file the patch
+changes, as it is now, into the post's `snapshot.json` (up to 100 files, 1 MB each, 10 MB in all),
+so the page can show the unchanged lines around each hunk. A file that has changed since the patch
+was made shows only its hunks.
+
 ## Rules
 
 - Leave panes you did not make alone unless the person asks.
