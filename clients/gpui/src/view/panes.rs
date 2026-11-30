@@ -405,6 +405,7 @@ impl Client {
     pub fn open_pane_menu(&mut self, pane: &str, x: f32, y: f32, level: u8) {
         self.close_space_menu();
         self.message_menu = None;
+        self.link_menu = None;
         let h = self.pane_menu_height(pane, level);
         let x = x.min(self.viewport.0 - MENU_W - 4.).max(0.);
         let y = y.min(self.viewport.1 - h - 4.).max(0.);

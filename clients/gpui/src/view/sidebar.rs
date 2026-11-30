@@ -905,6 +905,7 @@ impl Client {
         let y = y.min(self.viewport.1 - h - 4.).max(0.);
         self.pane_menu = None;
         self.message_menu = None;
+        self.link_menu = None;
         self.space_menu = Some((space.to_owned(), x, y));
         self.sync_sidebar_overlay();
     }
@@ -1212,6 +1213,8 @@ impl Client {
             Some(Rect { x, y, w: super::panes::MENU_W, h: self.pane_menu_height(&pane, level) })
         } else if let Some(m) = self.message_menu.as_ref() {
             Some(Rect { x: m.x, y: m.y, w: super::messages::MENU_W, h: Self::message_menu_height() })
+        } else if let Some(m) = self.link_menu.as_ref() {
+            Some(m.bounds(self.viewport))
         } else if let Some(r) = self.footer_menu_rect() {
             Some(r)
         } else if let Some(h) = self.grid_drop_highlight() {

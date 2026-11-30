@@ -23,6 +23,7 @@ mod images;
 mod links;
 mod little;
 mod menubar;
+mod link_menu;
 mod messages;
 mod metrics;
 pub use menubar::{MenuBar, Popover, focused_client, menu_bar, reopen, start as start_menu_bar};
@@ -490,6 +491,7 @@ pub struct Client {
     pub pane_menu: Option<(String, f32, f32, u8)>,
     /// The message menu a right-click on a message opened.
     message_menu: Option<messages::MessageMenu>,
+    link_menu: Option<link_menu::LinkMenu>,
     /// What the app's speech last said it was doing (`crate::speech`): dictation and voice audio.
     speech: voice::SpeechState,
     /// Voice mode, open over one agent pane of this window (`view/voice.rs`).
@@ -626,7 +628,7 @@ impl Client {
             session_show_req: None, orchestrator_dir: None, session_to_show: None, symbols: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], toasts_all: false, procs: crate::procs::Procs::default(), queue: crate::queue::Tray::default(), topic: crate::topic::Line::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
-            sidebar_open: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, message_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
+            sidebar_open: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
             window_name: None, name_edit: None, pending_show: None, title_set: String::new(), little: false, pump: None,
         }
     }
@@ -1630,6 +1632,10 @@ impl Client {
             self.close_message_menu();
             closed = true;
         }
+        if self.link_menu.is_some() {
+            self.close_link_menu();
+            closed = true;
+        }
         if self.tray_open.is_some() {
             self.close_tray();
             closed = true;
@@ -2145,6 +2151,10 @@ impl Client {
         }
         if k.key == "escape" && self.message_menu.is_some() {
             self.close_message_menu();
+            return true;
+        }
+        if k.key == "escape" && self.link_menu.is_some() {
+            self.close_link_menu();
             return true;
         }
         if k.key == "escape" && (self.tray_is_open() || self.tray_drag.is_some()) {
@@ -3088,7 +3098,7 @@ impl Render for Client {
         if !little && self.sidebar_shown() && self.session_id.is_some() && !matches!(self.link, Link::Incompatible { .. }) {
             root = root.child(self.sidebar_element(cx));
         }
-        root = root.children(self.preview_card()).children(self.space_menu_overlay(cx)).children(self.pane_menu_overlay(cx)).children(self.message_menu_overlay(cx)).children(self.title_overlays(cx)).children(self.space_drop_outline()).children(self.drag_chip()).children(self.space_drag_capture(cx));
+        root = root.children(self.preview_card()).children(self.space_menu_overlay(cx)).children(self.pane_menu_overlay(cx)).children(self.message_menu_overlay(cx)).children(self.link_menu_overlay(cx)).children(self.title_overlays(cx)).children(self.space_drop_outline()).children(self.drag_chip()).children(self.space_drag_capture(cx));
         // While a card, a divider or a pane is dragged, a layer over the whole window takes the
         // pointer: a card's backdrop occludes the root, whose listeners hear only a pointer over nothing else.
         if self.card_drag.is_some() || self.drag.is_some() || self.pane_drag.is_some() || self.tray_drag.is_some() || self.surface_holds_pointer() {
@@ -3529,6 +3539,11 @@ impl Client {
         // A message's right-click opens the message menu; its bounds are recorded for the check.
         let el = if live && matches!(row.kind, Kind::User { .. } | Kind::Reply(_)) {
             messages::message_presses(el.relative(), agent, ix, cx).child(recorded(agent, &format!("message:{ix}"), &self.controls))
+        } else if let (true, Kind::Tool { content, .. }) = (live, &row.kind)
+            && let Some(path) = ToolRow::diff_paths(content).into_iter().next()
+        {
+            // An edit row's right-click opens the link menu for the file it changed.
+            link_menu::edit_presses(el.relative(), agent, &path, cx).child(recorded(agent, &format!("edit:{ix}"), &self.controls))
         } else {
             el
         };

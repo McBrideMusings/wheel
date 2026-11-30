@@ -15,6 +15,7 @@ pub mod status_item;
 pub mod video_stream;
 pub mod web;
 pub mod window;
+pub mod workspace;
 
 pub use dialogs::{Alert, Answer, Dialogs, MenuItem};
 pub use status_item::{ItemEvent, MenuEntry, StatusItem};

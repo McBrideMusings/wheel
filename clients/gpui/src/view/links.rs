@@ -51,6 +51,8 @@ pub struct LinkState {
     pub(super) cards: Cell<(u64, u64)>,
     /// What the last click on a link did, for `/state`.
     pub last: Option<Value>,
+    /// What the link menu's last item did, for `/state` `link_menu`.
+    pub menu_last: Option<Value>,
 }
 /// A transcript link the pointer is over: the text it is in and its byte range there.
 #[derive(Clone, Debug, PartialEq)]
