@@ -74,7 +74,9 @@ w config set usage.labels folder --machine >/dev/null
 w space new /tmp >/dev/null
 LOGIN_PANE="$(w space ls | jget spaces.0.root.id)"
 w pane start "$LOGIN_PANE" agent >/dev/null
-w usage >/dev/null
+# No `wheel usage` first (wheel-32cu.7): wheeld reads every login once when it starts.
+billing_shown() { [ "$(w status --json | jget spaces.0.root.login.billing)" = "Max 20x" ]; }
+check "status --json names the billing before any client asks for usage" poll 5 billing_shown
 eq "status --json: login.home is the agent.claude.home setting, trailing / dropped" "$(w status --json | jget spaces.0.root.login.home)" "$WORK"
 eq "status --json: login.billing comes from the reading of that home" "$(w status --json | jget spaces.0.root.login.billing)" "Max 20x"
 eq "status --json: login.email too, with usage.labels naming only folder" "$(w status --json | jget spaces.0.root.login.email)" "pat@work.example"
