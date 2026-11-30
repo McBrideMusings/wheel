@@ -859,6 +859,15 @@ impl AppState {
                 }
             })),
         };
+        // Two agents writing one transcript would fork it. The locks stay held through the insert,
+        // so a second start of the same conversation sees this one.
+        let claims = self.switching_into.lock().unwrap();
+        let mut agents = self.agents.lock().unwrap();
+        if let Some(id) = &config.conversation {
+            if let Some(holder) = crate::agents::conversation_holder(&claims, &agents, id, name) {
+                return Err(format!("agent {holder} is already in conversation {id}; starting another agent in it would fork it"));
+            }
+        }
         let agent = Agent::start(
             name.into(),
             Some(pane.into()),
@@ -866,7 +875,8 @@ impl AppState {
             self.perms.clone(),
             self.global.clone(),
         );
-        self.agents.lock().unwrap().insert(name.into(), agent.clone());
+        agents.insert(name.into(), agent.clone());
+        drop((agents, claims));
         // After the insert, which the zones' task checks to know the agent is still this one.
         self.watch_zones(pane, &agent);
         self.agent_added.send_replace(());

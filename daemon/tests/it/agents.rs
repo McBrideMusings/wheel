@@ -1917,6 +1917,33 @@ async fn a_restored_agent_pane_resumes_its_conversation() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restore_starts_one_agent_in_a_conversation_two_panes_name() {
+    let dir = Scratch::new("one-holder");
+    let state_file = dir.0.join("spaces.json");
+    // A hand-edited layout gives a second pane the first pane's conversation.
+    let (url, agent) = restart_with_an_agent(env!("CARGO_BIN_EXE_wheel-fake-agent"), &dir.0, || {
+        let mut saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&state_file).unwrap()).unwrap();
+        let pane = saved["spaces"][0]["root"].clone();
+        let mut copy = pane.clone();
+        copy["id"] = serde_json::json!("p-copy");
+        copy["agent"] = serde_json::json!("w-copy");
+        saved["spaces"][0]["root"] = serde_json::json!({"node": "split", "id": "x-copy", "axis": "horizontal", "ratio": 0.5, "a": pane, "b": copy});
+        std::fs::write(&state_file, serde_json::to_vec(&saved).unwrap()).unwrap();
+    })
+    .await;
+    let mut ws = connect(&url).await;
+    // The first pane's agent resumes the conversation; the second is refused (kept, never
+    // ready), so one transcript has one writer.
+    transcript_when(&mut ws, &agent, |events| events.len() >= 4).await;
+    let waited = agent_wait(&mut ws, "p-copy", 2.0, 500).await;
+    assert!(
+        !matches!(waited, ServerMsg::AgentWaited { ready: true, .. }),
+        "the second pane started an agent in the same conversation: {waited:?}"
+    );
+}
+
 /// How many of `events` are the message a restore sends an agent whose turn it ended.
 fn told_turn_ended(events: &[AgentEvent]) -> usize {
     events
