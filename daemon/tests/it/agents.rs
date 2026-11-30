@@ -2376,6 +2376,55 @@ async fn a_conversation_cannot_change_while_the_agent_is_working() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_second_agent_resuming_the_conversation_another_is_in_is_refused() {
+    let url = start_daemon().await;
+    let mut ws = connect(&url).await;
+    let first = ready_agent(&url).await;
+    let second = ready_agent(&url).await;
+    attach(&mut ws, &first, 700).await;
+    agent_reply(&mut ws, &first, "hello").await;
+    let listed = conversations_of(&mut ws, &first, 701).await;
+    let held = listed.iter().find(|c| c.current).expect("the first agent is in a conversation").id.clone();
+    let refused = switch_of(&mut ws, &second, 702, Some(&held))
+        .await
+        .expect_err("two agents writing one transcript would fork it");
+    assert!(refused.contains(&first) && refused.contains("already in that conversation"), "{refused}");
+    // The second agent stays where it was, and the first keeps its conversation.
+    let second_listed = conversations_of(&mut ws, &second, 703).await;
+    assert!(!second_listed.iter().any(|c| c.current && c.id == held), "{second_listed:?}");
+    agent_reply(&mut ws, &first, "still mine").await;
+}
+
+/// The conversations `agent` lists after one turn: one current entry in the space's folder.
+async fn listed_after_a_turn(url: &str, agent: &str) -> Vec<wheel_proto::ConversationInfo> {
+    let mut ws = connect(url).await;
+    attach(&mut ws, agent, 710).await;
+    assert!(reply(&mut ws, agent, "list me").await.contains("echo: list me"));
+    let listed = conversations_of(&mut ws, agent, 711).await;
+    let tmp = std::fs::canonicalize("/tmp").unwrap();
+    let current: Vec<_> = listed.iter().filter(|c| c.current).collect();
+    assert_eq!(current.len(), 1, "{listed:?}");
+    assert_eq!(current[0].cwd, tmp.to_string_lossy(), "{listed:?}");
+    listed
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_codex_agent_lists_the_conversations_codex_keeps_for_its_folder() {
+    let url = start_daemon().await;
+    let agent = codex_agent(&url).await;
+    listed_after_a_turn(&url, &agent).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pi_agent_lists_the_conversations_pi_keeps_for_its_folder() {
+    let url = start_daemon().await;
+    let agent = pi_agent(&url).await;
+    let listed = listed_after_a_turn(&url, &agent).await;
+    let current = listed.iter().find(|c| c.current).unwrap();
+    assert_eq!(current.title.as_deref(), Some("list me"), "{listed:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn resuming_a_past_conversation_replays_it_and_an_unknown_id_changes_nothing() {
     let dir = Scratch::new("agent-store-resume");
     let (url, state_file, agent) = agent_with_store(&dir.0).await;
