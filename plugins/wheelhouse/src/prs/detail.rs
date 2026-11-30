@@ -391,13 +391,13 @@ mod tests {
         assert_eq!(crate::core::git::current_branch(&a).as_deref(), Some("feat/x"));
         sh(&work, &["commit", "-q", "--allow-empty", "-m", "two"]);
         sh(&work, &["push", "-q", "upstream", "HEAD:refs/heads/feat/x"]);
-        let again = worktree(dir, "owner/repo", ("feat/x"), None).unwrap();
+        let again = worktree(dir, "owner/repo", "feat/x", None).unwrap();
         assert_eq!(std::fs::canonicalize(&again).unwrap(), std::fs::canonicalize(&a).unwrap(), "the second call finds the first");
         assert_eq!(sh(std::path::Path::new(&again),&["log", "-1", "--format=%s"]).trim(), "two", "the second call fast-forwards to the remote's branch");
         sh(&work, &["branch", "local-only"]);
-        let l = worktree(dir, "owner/repo", ("local-only"), None).unwrap();
+        let l = worktree(dir, "owner/repo", "local-only", None).unwrap();
         assert_eq!(crate::core::git::current_branch(&l).as_deref(), Some("local-only"), "a branch with no PR and no remote branch gets a worktree on the local branch");
-        assert!(worktree(dir, "owner/repo", ("nowhere"), None).is_err(), "a branch neither local nor on the remote has none to make");
+        assert!(worktree(dir, "owner/repo", "nowhere", None).is_err(), "a branch neither local nor on the remote has none to make");
         let _ = std::fs::remove_dir_all(&root);
     }
 }
