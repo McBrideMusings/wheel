@@ -427,12 +427,14 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
     let (run, commands_listed, by_arrows, co_listed, by_tab, by_click, queue_ids, took_back, cleared_queue, queued_then_sent, saw_sending, control_return_ran, esc_stopped) = composer_and_queue(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), cx).await?;
     let (run, attachments_report) = attachments(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), cx).await?;
     let (run, conversations_from, listed, old_id, new_id, new_id_differs, recent_report, resumed_rows, codex_pane_streams, earlier_report) = conversations(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), cx).await?;
+    let (run, paging_report) = conversation_paging(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), old_id.clone(), cx).await?;
+    eprintln!("check: conversations.paging {paging_report}");
     let (run, fork_row, fork_text, fork_rows, reply_buttons, fork_report) = fork_and_reply_buttons(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), cx).await?;
     let (run, message_menu_report, scroll_report) = message_menu_and_scroll(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), old_id.clone(), splits_above.clone(), click.clone(), fork_row.clone(), fork_text.clone(), cx).await?;
     let (run, running_report) = running_strip(run, agent_pane.clone(), agent_name.clone(), cx).await?;
     let (run, running_full_report) = running_full_view(run, agent_pane.clone(), agent_name.clone(), cx).await?;
     let (run, plus_menu_report) = plus_menu(run, agent_name.clone(), cx)?;
-    let conversations_report = json!({"plus_menu": plus_menu_report, "reply_buttons": reply_buttons, "recent": recent_report, "earlier": earlier_report, "listed": listed, "new_id_differs": new_id_differs, "resumed_rows": resumed_rows, "codex_pane_streams": codex_pane_streams, "old_id": old_id, "new_id": new_id, "opened_from": conversations_from});
+    let conversations_report = json!({"plus_menu": plus_menu_report, "reply_buttons": reply_buttons, "recent": recent_report, "earlier": earlier_report, "listed": listed, "new_id_differs": new_id_differs, "resumed_rows": resumed_rows, "codex_pane_streams": codex_pane_streams, "old_id": old_id, "new_id": new_id, "opened_from": conversations_from, "paging": paging_report});
     let composer_report = json!({"commands_listed": commands_listed, "picked_by_arrows": by_arrows, "co_listed": co_listed, "picked_by_tab": by_tab, "picked_by_click": by_click,
         "queued_then_sent": queued_then_sent, "saw_sending_now": saw_sending, "cleared_queue": cleared_queue, "took_back": took_back, "control_return_ran": control_return_ran, "esc_stopped_with_draft": esc_stopped, "queue_actions": queue_ids});
     let perms_report = json!({"card_shown": card_shown, "answered_by_key": answered_by_key, "resolved_from_cli": resolved_from_cli,
@@ -3282,6 +3284,118 @@ async fn conversations(run: Run, agent_pane: String, agent_name: String, cli_pat
         }
     }
     Ok((Run { connection, layouts, window, native, markers, output }, conversations_from, listed, old_id, new_id, new_id_differs, recent_report, resumed_rows, codex_pane_streams, earlier_report))
+}
+
+/// The Conversations popover drops a page of a listing a newer one replaced, and a search pages
+/// through every conversation on its own: a match past the first page shows with no scroll.
+async fn conversation_paging(run: Run, agent_pane: String, agent_name: String, cli_path: String, old_id: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
+    #[allow(unused_variables, unused_mut)]
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
+    let convs_now = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.conversations_json());
+    let listing_reqs = |c: &Client| -> Vec<u64> {
+        let mut reqs: Vec<u64> = c.conversations.reqs.iter().filter(|(_, r)| matches!(r, wheel_gpui::conversations::Req::List { more: false, .. })).map(|(k, _)| *k).collect();
+        reqs.sort_unstable();
+        reqs
+    };
+    let until_loaded = async |connection: &mut Connection, layouts: &mut usize, what: &str, cx: &mut AsyncApp| -> Result<Value> {
+        for _ in 0..100 {
+            pump(connection, 100, layouts, window, cx).await?;
+            let now = window.update(cx, |c, _, _| c.conversations_json())?;
+            if now["listing"] == "loaded" && now["loading_more"] == false {
+                return Ok(now);
+            }
+        }
+        anyhow::bail!("{what}: the popover never finished listing: {}", window.update(cx, |c, _, _| c.conversations_json())?)
+    };
+    // A first listing's page arriving after a second listing began changes nothing: the popover
+    // opens, opens again before either answer, and the first one's page, carrying a row wheeld
+    // never listed, arrives while the second waits.
+    let (first, second) = window.update(cx, |c, _, _| {
+        c.open_conversations(&agent_pane);
+        let first = listing_reqs(c);
+        c.open_conversations(&agent_pane);
+        (first, listing_reqs(c))
+    })?;
+    ensure!(first.len() == 1 && second.len() == 2 && second[0] == first[0], "two openings should wait on two listings: {first:?} then {second:?}");
+    let stale = wheel_proto::ConversationInfo { id: "stale-row".into(), cwd: String::new(), title: Some("A page of the replaced listing".into()), updated_at: None, current: false, last_reply: None };
+    let page = ServerMsg::Conversations { req: first[0], agent: agent_name.clone(), conversations: vec![stale], more: false };
+    cx.update(|app| wheel_gpui::deliver(app, window, Event::Message(Box::new(page))))?;
+    let after_stale = convs_now(cx)?;
+    ensure!(after_stale["listing"] == "loading", "the replaced listing's page filled the popover: {after_stale}");
+    let fresh = until_loaded(&mut connection, &mut layouts, "the second listing", cx).await?;
+    let fresh_ids: Vec<String> = fresh["rows"].as_array().into_iter().flatten().filter_map(|r| r["id"].as_str().map(str::to_owned)).collect();
+    ensure!(!fresh_ids.iter().any(|i| i == "stale-row") && fresh_ids.contains(&old_id), "the second listing should hold {old_id} and no stale row: {fresh}");
+    window.update(cx, |c, _, _| c.close_conversations())?;
+    // A search finds a conversation on the second page: 25 more conversations sit in the stand-in
+    // Claude's store, older than the agent's own, and the oldest names a word no other holds.
+    let wheel = |args: &[&str]| -> Result<String> {
+        let out = std::process::Command::new(&cli_path).args(["--url", &default_url(), "--token-file", &default_token_file().to_string_lossy()]).args(args).output()?;
+        ensure!(out.status.success(), "wheel {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    };
+    let claude_home = PathBuf::from(wheel(&["config", "get", "agent.claude.home"])?);
+    ensure!(claude_home.is_absolute(), "agent.claude.home is unset: {claude_home:?}");
+    let store = std::fs::read_dir(claude_home.join("projects")).into_iter().flatten().flatten().map(|e| e.path())
+        .find(|dir| dir.join(format!("{old_id}.jsonl")).exists())
+        .ok_or_else(|| anyhow::anyhow!("no store under {claude_home:?} holds {old_id}.jsonl"))?;
+    // The seeded files leave the store on every way out of this step, a failed one included.
+    struct RemovedOnDrop(Vec<PathBuf>);
+    impl Drop for RemovedOnDrop {
+        fn drop(&mut self) {
+            for path in &self.0 {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+    const SEEDED: u64 = 25;
+    let base = now_ms() & 0xffff_ffff_0000;
+    let mut seeded = RemovedOnDrop(vec![]);
+    let mut needle_id = String::new();
+    for i in 0..SEEDED {
+        let id = format!("00000000-0000-4000-9000-{:012x}", base + i);
+        let prompt = if i == SEEDED - 1 { "Where does the zebrafinch parser live?".to_owned() } else { format!("Paging filler {i}") };
+        let lines = [
+            json!({"type": "user", "sessionId": id, "message": {"role": "user", "content": prompt}}),
+            json!({"type": "assistant", "sessionId": id, "message": {"role": "assistant", "content": [{"type": "text", "text": format!("Filler reply {i}.")}]}}),
+        ];
+        let path = store.join(format!("{id}.jsonl"));
+        std::fs::write(&path, lines.iter().map(|l| format!("{l}\n")).collect::<String>())?;
+        seeded.0.push(path.clone());
+        // Two days old and a minute older each, so the agent's own conversations list first.
+        let at = std::time::SystemTime::now() - Duration::from_secs(2 * 86_400 + 60 * i);
+        std::fs::File::options().write(true).open(&path)?.set_modified(at)?;
+        if i == SEEDED - 1 {
+            needle_id = id;
+        }
+    }
+    window.update(cx, |c, _, _| c.open_conversations(&agent_pane))?;
+    let first_page = until_loaded(&mut connection, &mut layouts, "the first page", cx).await?;
+    let first_rows = first_page["rows"].as_array().map(Vec::len).unwrap_or(0);
+    ensure!(first_rows == wheel_gpui::conversations::PAGE as usize && first_page["more"] == true, "the first page should hold {} rows with more after: {first_page}", wheel_gpui::conversations::PAGE);
+    ensure!(first_page["rows"].as_array().is_some_and(|r| r.iter().all(|r| r["id"] != needle_id.as_str())), "{needle_id} is on the first page, so the search proves no paging: {first_page}");
+    // The ask for page 2 names the first page's last row; the log is a capped ring, so the check
+    // looks for that one line rather than counting.
+    let (_, before, before_id) = window.update(cx, |c, _, _| c.conversations.next_page())?.ok_or_else(|| anyhow::anyhow!("the first page leaves no next page to ask for: {first_page}"))?;
+    let page_two_ask = format!("conversations ask {agent_name} for {} after {before} {before_id}", wheel_gpui::conversations::PAGE);
+    type_text(&native, "zebrafinch", cx).await;
+    let mut found = Value::Null;
+    for _ in 0..100 {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        found = convs_now(cx)?;
+        if found["rows"].as_array().is_some_and(|r| r.iter().any(|r| r["id"] == needle_id.as_str())) {
+            break;
+        }
+    }
+    let asked_page_two = window.update(cx, |c, _, _| c.toast_log.iter().any(|l| *l == page_two_ask))?;
+    let rows: Vec<String> = found["rows"].as_array().into_iter().flatten().filter_map(|r| r["id"].as_str().map(str::to_owned)).collect();
+    ensure!(found["query"] == "zebrafinch" && rows == [needle_id.clone()], "searching `zebrafinch` should list {needle_id} alone after paging (asked for page 2: {asked_page_two}): {found}");
+    ensure!(asked_page_two, "the search found {needle_id} without asking for page 2 (`{page_two_ask}`): {found}");
+    draw(window, Some(output.join("client-conversations-search-page-2.png")), cx)?;
+    window.update(cx, |c, _, _| c.close_conversations())?;
+    drop(seeded);
+    Ok((Run { connection, layouts, window, native, markers, output }, json!({
+        "stale_dropped": true, "second_listing_rows": fresh_ids.len(), "first_page_rows": first_rows, "seeded": SEEDED, "asked_page_two": asked_page_two, "found": needle_id,
+    })))
 }
 
 /// Fork from a reply, and the reply's copy and play buttons.
