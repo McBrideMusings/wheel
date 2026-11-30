@@ -2498,7 +2498,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "Image variants: icon, avatar, smallFeature, mediumFeature, largeFeature, header"
+                                    "text" : "Image takes url and fit (contain, cover); VideoPlayer takes url. Each is as large as the frame it is given: a frame modifier sizes it and clipShape rounds it, the client sets neither."
                                   }
                                 ],
                                 "component" : "Column",
@@ -2581,7 +2581,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "Image variants: icon, avatar, smallFeature, mediumFeature, largeFeature, header"
+                                "text" : "Image takes url and fit (contain, cover); VideoPlayer takes url. Each is as large as the frame it is given: a frame modifier sizes it and clipShape rounds it, the client sets neither."
                               }
                             ],
                             "component" : "Column",
@@ -4890,7 +4890,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "longText"
+                                    "text" : "longText: a TextEditor, as tall as its text; frame minHeight 60 here"
                                   }
                                 ],
                                 "component" : "Column",
@@ -4915,6 +4915,13 @@
                                   {
                                     "component" : "TextField",
                                     "label" : "Notes",
+                                    "modifiers" : [
+                                      {
+                                        "frame" : {
+                                          "minHeight" : 60
+                                        }
+                                      }
+                                    ],
                                     "value" : "",
                                     "variant" : "longText"
                                   }
@@ -4965,11 +4972,18 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "longText"
+                                "text" : "longText: a TextEditor, as tall as its text; frame minHeight 60 here"
                               },
                               {
                                 "component" : "TextField",
                                 "label" : "Notes",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "minHeight" : 60
+                                    }
+                                  }
+                                ],
                                 "value" : "",
                                 "variant" : "longText"
                               }
@@ -7138,6 +7152,242 @@
                                 ],
                                 "value" : [
                                   "a"
+                                ],
+                                "variant" : "mutuallyExclusive"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "Action provider"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "ChoicePicker",
+                                    "displayStyle" : "menu",
+                                    "label" : "Action provider",
+                                    "modifiers" : [
+                                      {
+                                        "fixedSize" : true
+                                      }
+                                    ],
+                                    "options" : [
+                                      {
+                                        "label" : "Default agent",
+                                        "value" : "default"
+                                      },
+                                      {
+                                        "label" : "Claude",
+                                        "value" : "claude"
+                                      },
+                                      {
+                                        "label" : "Codex",
+                                        "value" : "codex"
+                                      }
+                                    ],
+                                    "value" : [
+                                      "default"
+                                    ],
+                                    "variant" : "mutuallyExclusive"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "Action provider"
+                              },
+                              {
+                                "component" : "ChoicePicker",
+                                "displayStyle" : "menu",
+                                "label" : "Action provider",
+                                "modifiers" : [
+                                  {
+                                    "fixedSize" : true
+                                  }
+                                ],
+                                "options" : [
+                                  {
+                                    "label" : "Default agent",
+                                    "value" : "default"
+                                  },
+                                  {
+                                    "label" : "Claude",
+                                    "value" : "claude"
+                                  },
+                                  {
+                                    "label" : "Codex",
+                                    "value" : "codex"
+                                  }
+                                ],
+                                "value" : [
+                                  "default"
                                 ],
                                 "variant" : "mutuallyExclusive"
                               }
@@ -10938,6 +11188,470 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
+                                    "text" : "no frame: as wide as its widest child"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "text" : "short"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "a longer line"
+                                      }
+                                    ],
+                                    "component" : "Column",
+                                    "modifiers" : [
+                                      {
+                                        "padding" : 4
+                                      },
+                                      {
+                                        "overlay" : {
+                                          "stroke" : "separator"
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "no frame: as wide as its widest child"
+                              },
+                              {
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "text" : "short"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "a longer line"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "padding" : 4
+                                  },
+                                  {
+                                    "overlay" : {
+                                      "stroke" : "separator"
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "frame maxWidth infinity: takes the width offered"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "text" : "short"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "a longer line"
+                                      }
+                                    ],
+                                    "component" : "Column",
+                                    "modifiers" : [
+                                      {
+                                        "frame" : {
+                                          "alignment" : "leading",
+                                          "maxWidth" : "infinity"
+                                        }
+                                      },
+                                      {
+                                        "padding" : 4
+                                      },
+                                      {
+                                        "overlay" : {
+                                          "stroke" : "separator"
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "frame maxWidth infinity: takes the width offered"
+                              },
+                              {
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "text" : "short"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "a longer line"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : 4
+                                  },
+                                  {
+                                    "overlay" : {
+                                      "stroke" : "separator"
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
                                     "text" : "in a row beside a Table: keeps its own height"
                                   }
                                 ],
@@ -11208,302 +11922,6 @@
                                 ],
                                 "component" : "Row",
                                 "justify" : "start"
-                              }
-                            ],
-                            "component" : "Column",
-                            "modifiers" : [
-                              {
-                                "padding" : {
-                                  "vertical" : 8
-                                }
-                              },
-                              {
-                                "frame" : {
-                                  "alignment" : "leading",
-                                  "maxWidth" : "infinity"
-                                }
-                              }
-                            ]
-                          },
-                          {
-                            "component" : "Divider"
-                          }
-                        ],
-                        "component" : "Column"
-                      }
-                    ],
-                    "component" : "ViewThatFits",
-                    "in" : "horizontal"
-                  },
-                  {
-                    "children" : [
-                      {
-                        "children" : [
-                          {
-                            "align" : "start",
-                            "children" : [
-                              {
-                                "align" : "start",
-                                "children" : [
-                                  {
-                                    "component" : "Text",
-                                    "modifiers" : [
-                                      {
-                                        "fontWeight" : "semibold"
-                                      }
-                                    ],
-                                    "text" : ""
-                                  }
-                                ],
-                                "component" : "Column",
-                                "modifiers" : [
-                                  {
-                                    "frame" : {
-                                      "alignment" : "leading",
-                                      "width" : 130
-                                    }
-                                  },
-                                  {
-                                    "padding" : {
-                                      "trailing" : 12,
-                                      "vertical" : 8
-                                    }
-                                  }
-                                ]
-                              },
-                              {
-                                "align" : "start",
-                                "children" : [
-                                  {
-                                    "component" : "Text",
-                                    "modifiers" : [
-                                      {
-                                        "foregroundStyle" : "secondary"
-                                      }
-                                    ],
-                                    "text" : ""
-                                  }
-                                ],
-                                "component" : "Column",
-                                "modifiers" : [
-                                  {
-                                    "frame" : {
-                                      "alignment" : "leading",
-                                      "width" : 130
-                                    }
-                                  },
-                                  {
-                                    "padding" : {
-                                      "trailing" : 12,
-                                      "vertical" : 8
-                                    }
-                                  }
-                                ]
-                              },
-                              {
-                                "align" : "start",
-                                "children" : [
-                                  {
-                                    "component" : "Text",
-                                    "modifiers" : [
-                                      {
-                                        "font" : {
-                                          "size" : 12
-                                        }
-                                      },
-                                      {
-                                        "foregroundStyle" : "secondary"
-                                      },
-                                      {
-                                        "foregroundStyle" : "secondary"
-                                      }
-                                    ],
-                                    "text" : "children with a `key`: type in a field, then Reverse; each field moves with its text"
-                                  }
-                                ],
-                                "component" : "Column",
-                                "modifiers" : [
-                                  {
-                                    "frame" : {
-                                      "alignment" : "leading",
-                                      "width" : 230
-                                    }
-                                  },
-                                  {
-                                    "padding" : {
-                                      "trailing" : 12,
-                                      "vertical" : 8
-                                    }
-                                  }
-                                ]
-                              },
-                              {
-                                "align" : "start",
-                                "children" : [
-                                  {
-                                    "align" : "start",
-                                    "children" : [
-                                      {
-                                        "align" : "start",
-                                        "children" : [
-                                          {
-                                            "component" : "TextField",
-                                            "key" : "a",
-                                            "label" : "Field a",
-                                            "modifiers" : [
-                                              {
-                                                "frame" : {
-                                                  "width" : 180
-                                                }
-                                              }
-                                            ]
-                                          },
-                                          {
-                                            "component" : "TextField",
-                                            "key" : "b",
-                                            "label" : "Field b",
-                                            "modifiers" : [
-                                              {
-                                                "frame" : {
-                                                  "width" : 180
-                                                }
-                                              }
-                                            ]
-                                          },
-                                          {
-                                            "component" : "TextField",
-                                            "key" : "c",
-                                            "label" : "Field c",
-                                            "modifiers" : [
-                                              {
-                                                "frame" : {
-                                                  "width" : 180
-                                                }
-                                              }
-                                            ]
-                                          }
-                                        ],
-                                        "component" : "Column"
-                                      },
-                                      {
-                                        "action" : {
-                                          "type" : "reverse"
-                                        },
-                                        "child" : {
-                                          "component" : "Text",
-                                          "text" : "Reverse"
-                                        },
-                                        "component" : "Button"
-                                      }
-                                    ],
-                                    "component" : "Column"
-                                  }
-                                ],
-                                "component" : "Column",
-                                "modifiers" : [
-                                  {
-                                    "frame" : {
-                                      "alignment" : "leading",
-                                      "maxWidth" : "infinity"
-                                    }
-                                  },
-                                  {
-                                    "padding" : {
-                                      "trailing" : 12,
-                                      "vertical" : 8
-                                    }
-                                  }
-                                ]
-                              }
-                            ],
-                            "component" : "Row",
-                            "justify" : "start"
-                          },
-                          {
-                            "component" : "Divider"
-                          }
-                        ],
-                        "component" : "Column"
-                      },
-                      {
-                        "children" : [
-                          {
-                            "align" : "start",
-                            "children" : [
-                              {
-                                "component" : "Text",
-                                "modifiers" : [
-                                  {
-                                    "font" : {
-                                      "size" : 12
-                                    }
-                                  },
-                                  {
-                                    "foregroundStyle" : "secondary"
-                                  },
-                                  {
-                                    "foregroundStyle" : "secondary"
-                                  }
-                                ],
-                                "text" : "children with a `key`: type in a field, then Reverse; each field moves with its text"
-                              },
-                              {
-                                "align" : "start",
-                                "children" : [
-                                  {
-                                    "align" : "start",
-                                    "children" : [
-                                      {
-                                        "component" : "TextField",
-                                        "key" : "a",
-                                        "label" : "Field a",
-                                        "modifiers" : [
-                                          {
-                                            "frame" : {
-                                              "width" : 180
-                                            }
-                                          }
-                                        ]
-                                      },
-                                      {
-                                        "component" : "TextField",
-                                        "key" : "b",
-                                        "label" : "Field b",
-                                        "modifiers" : [
-                                          {
-                                            "frame" : {
-                                              "width" : 180
-                                            }
-                                          }
-                                        ]
-                                      },
-                                      {
-                                        "component" : "TextField",
-                                        "key" : "c",
-                                        "label" : "Field c",
-                                        "modifiers" : [
-                                          {
-                                            "frame" : {
-                                              "width" : 180
-                                            }
-                                          }
-                                        ]
-                                      }
-                                    ],
-                                    "component" : "Column"
-                                  },
-                                  {
-                                    "action" : {
-                                      "type" : "reverse"
-                                    },
-                                    "child" : {
-                                      "component" : "Text",
-                                      "text" : "Reverse"
-                                    },
-                                    "component" : "Button"
-                                  }
-                                ],
-                                "component" : "Column"
                               }
                             ],
                             "component" : "Column",
@@ -14481,6 +14899,838 @@
                         }
                       }
                     ],
+                    "text" : "Bound state"
+                  },
+                  {
+                    "component" : "Text",
+                    "modifiers" : [
+                      {
+                        "foregroundStyle" : "secondary"
+                      },
+                      {
+                        "padding" : {
+                          "bottom" : 8
+                        }
+                      }
+                    ],
+                    "text" : "A view that binds a ui.state or ui.computed runs once; a change writes only the properties and child lists that read it."
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "Component"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "SwiftUI"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "Option"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "Example"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "ui.computed"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "@State"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "a Text whose text is a ui.computed reading the count state; Add sets the state from update, and the view does not run again"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "monospacedDigit" : true
+                                          },
+                                          {
+                                            "frame" : {
+                                              "alignment" : "leading",
+                                              "width" : 90
+                                            }
+                                          }
+                                        ],
+                                        "text" : "Count 0"
+                                      },
+                                      {
+                                        "action" : {
+                                          "type" : "inc"
+                                        },
+                                        "child" : {
+                                          "component" : "Text",
+                                          "text" : "Add"
+                                        },
+                                        "component" : "Button"
+                                      }
+                                    ],
+                                    "component" : "Row",
+                                    "justify" : "start"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "ui.computed"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "@State"
+                                  }
+                                ],
+                                "component" : "Row",
+                                "justify" : "start"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "a Text whose text is a ui.computed reading the count state; Add sets the state from update, and the view does not run again"
+                              },
+                              {
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "monospacedDigit" : true
+                                      },
+                                      {
+                                        "frame" : {
+                                          "alignment" : "leading",
+                                          "width" : 90
+                                        }
+                                      }
+                                    ],
+                                    "text" : "Count 0"
+                                  },
+                                  {
+                                    "action" : {
+                                      "type" : "inc"
+                                    },
+                                    "child" : {
+                                      "component" : "Text",
+                                      "text" : "Add"
+                                    },
+                                    "component" : "Button"
+                                  }
+                                ],
+                                "component" : "Row",
+                                "justify" : "start"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "ui.each"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "ForEach"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "ui.each(state, key, fn) over a list of keys; type in a field, then Reverse; each field moves with its text, and fn ran once per key"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "align" : "start",
+                                    "children" : [
+                                      {
+                                        "align" : "start",
+                                        "children" : [
+                                          {
+                                            "component" : "TextField",
+                                            "key" : "a",
+                                            "label" : "Field a",
+                                            "modifiers" : [
+                                              {
+                                                "frame" : {
+                                                  "width" : 180
+                                                }
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "component" : "TextField",
+                                            "key" : "b",
+                                            "label" : "Field b",
+                                            "modifiers" : [
+                                              {
+                                                "frame" : {
+                                                  "width" : 180
+                                                }
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "component" : "TextField",
+                                            "key" : "c",
+                                            "label" : "Field c",
+                                            "modifiers" : [
+                                              {
+                                                "frame" : {
+                                                  "width" : 180
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        ],
+                                        "component" : "Column",
+                                        "key" : "keyed"
+                                      },
+                                      {
+                                        "action" : {
+                                          "type" : "reverse"
+                                        },
+                                        "child" : {
+                                          "component" : "Text",
+                                          "text" : "Reverse"
+                                        },
+                                        "component" : "Button"
+                                      }
+                                    ],
+                                    "component" : "Column"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "ui.each"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "ForEach"
+                                  }
+                                ],
+                                "component" : "Row",
+                                "justify" : "start"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "ui.each(state, key, fn) over a list of keys; type in a field, then Reverse; each field moves with its text, and fn ran once per key"
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "align" : "start",
+                                    "children" : [
+                                      {
+                                        "component" : "TextField",
+                                        "key" : "a",
+                                        "label" : "Field a",
+                                        "modifiers" : [
+                                          {
+                                            "frame" : {
+                                              "width" : 180
+                                            }
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "component" : "TextField",
+                                        "key" : "b",
+                                        "label" : "Field b",
+                                        "modifiers" : [
+                                          {
+                                            "frame" : {
+                                              "width" : 180
+                                            }
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "component" : "TextField",
+                                        "key" : "c",
+                                        "label" : "Field c",
+                                        "modifiers" : [
+                                          {
+                                            "frame" : {
+                                              "width" : 180
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    ],
+                                    "component" : "Column",
+                                    "key" : "keyed"
+                                  },
+                                  {
+                                    "action" : {
+                                      "type" : "reverse"
+                                    },
+                                    "child" : {
+                                      "component" : "Text",
+                                      "text" : "Reverse"
+                                    },
+                                    "component" : "Button"
+                                  }
+                                ],
+                                "component" : "Column"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  }
+                ],
+                "component" : "Column",
+                "modifiers" : [
+                  {
+                    "padding" : 20
+                  },
+                  {
+                    "frame" : {
+                      "alignment" : "leading",
+                      "maxWidth" : "infinity"
+                    }
+                  }
+                ]
+              },
+              "component" : "Card"
+            }
+          ],
+          "component" : "Column",
+          "modifiers" : [
+            {
+              "padding" : {
+                "top" : 24
+              }
+            }
+          ]
+        },
+        {
+          "children" : [
+            {
+              "child" : {
+                "align" : "start",
+                "children" : [
+                  {
+                    "component" : "Text",
+                    "modifiers" : [
+                      {
+                        "font" : {
+                          "size" : 20,
+                          "weight" : "bold"
+                        }
+                      }
+                    ],
                     "text" : "Navigation and presentation"
                   },
                   {
@@ -15021,7 +16271,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "button opens content in a sheet with a title bar and Done (`title`)"
+                                    "text" : "button opens content in a sheet with a title bar and Done (`title`); the sheet is as large as its content, here padding 20 and frame minWidth 380, minHeight 420"
                                   }
                                 ],
                                 "component" : "Column",
@@ -15068,6 +16318,13 @@
                                       "modifiers" : [
                                         {
                                           "padding" : 20
+                                        },
+                                        {
+                                          "frame" : {
+                                            "alignment" : "topLeading",
+                                            "minHeight" : 420,
+                                            "minWidth" : 380
+                                          }
                                         },
                                         {
                                           "font" : {
@@ -15160,7 +16417,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "button opens content in a sheet with a title bar and Done (`title`)"
+                                "text" : "button opens content in a sheet with a title bar and Done (`title`); the sheet is as large as its content, here padding 20 and frame minWidth 380, minHeight 420"
                               },
                               {
                                 "component" : "Modal",
@@ -15187,6 +16444,13 @@
                                   "modifiers" : [
                                     {
                                       "padding" : 20
+                                    },
+                                    {
+                                      "frame" : {
+                                        "alignment" : "topLeading",
+                                        "minHeight" : 420,
+                                        "minWidth" : 380
+                                      }
                                     },
                                     {
                                       "font" : {
@@ -15316,7 +16580,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "presented true: dims its own pane and draws a card as wide as the pane inside a 24 pt margin, with a Close icon in the top right corner (a click on the dimmed pane and Esc close it too; the footer holds only actions); dismissAction is raised on close; actions (component ids) draw in the footer left of Close; not shown"
+                                    "text" : "presented true: dims its own pane and draws a card as wide as the pane inside a 24 pt margin, with a Close icon in the top right corner that the content keeps 22 pt clear of, and no padding of its own: the page pads the content (a click on the dimmed pane and Esc close it too; the footer holds only actions); dismissAction is raised on close; actions (component ids) draw in the footer left of Close; not shown"
                                   }
                                 ],
                                 "component" : "Column",
@@ -15394,7 +16658,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "presented true: dims its own pane and draws a card as wide as the pane inside a 24 pt margin, with a Close icon in the top right corner (a click on the dimmed pane and Esc close it too; the footer holds only actions); dismissAction is raised on close; actions (component ids) draw in the footer left of Close; not shown"
+                                "text" : "presented true: dims its own pane and draws a card as wide as the pane inside a 24 pt margin, with a Close icon in the top right corner that the content keeps 22 pt clear of, and no padding of its own: the page pads the content (a click on the dimmed pane and Esc close it too; the footer holds only actions); dismissAction is raised on close; actions (component ids) draw in the footer left of Close; not shown"
                               },
                               {
                                 "component" : "Text",
@@ -22807,6 +24071,7 @@
                                               {
                                                 "key" : "id",
                                                 "mono" : true,
+                                                "size" : 11,
                                                 "sort" : 1,
                                                 "text" : "a-1"
                                               },
@@ -22824,6 +24089,7 @@
                                               {
                                                 "key" : "id",
                                                 "mono" : true,
+                                                "size" : 11,
                                                 "sort" : 2,
                                                 "text" : "b-2"
                                               },
@@ -22842,6 +24108,7 @@
                                               {
                                                 "key" : "id",
                                                 "mono" : true,
+                                                "size" : 11,
                                                 "sort" : 3,
                                                 "text" : "c-3"
                                               },
@@ -22864,6 +24131,7 @@
                                               {
                                                 "key" : "id",
                                                 "mono" : true,
+                                                "size" : 11,
                                                 "sort" : 4,
                                                 "text" : "d-4"
                                               },
@@ -22891,6 +24159,7 @@
                                               {
                                                 "key" : "id",
                                                 "mono" : true,
+                                                "size" : 11,
                                                 "sort" : 5,
                                                 "text" : "e-5"
                                               },
@@ -23033,6 +24302,7 @@
                                           {
                                             "key" : "id",
                                             "mono" : true,
+                                            "size" : 11,
                                             "sort" : 1,
                                             "text" : "a-1"
                                           },
@@ -23050,6 +24320,7 @@
                                           {
                                             "key" : "id",
                                             "mono" : true,
+                                            "size" : 11,
                                             "sort" : 2,
                                             "text" : "b-2"
                                           },
@@ -23068,6 +24339,7 @@
                                           {
                                             "key" : "id",
                                             "mono" : true,
+                                            "size" : 11,
                                             "sort" : 3,
                                             "text" : "c-3"
                                           },
@@ -23090,6 +24362,7 @@
                                           {
                                             "key" : "id",
                                             "mono" : true,
+                                            "size" : 11,
                                             "sort" : 4,
                                             "text" : "d-4"
                                           },
@@ -23117,6 +24390,7 @@
                                           {
                                             "key" : "id",
                                             "mono" : true,
+                                            "size" : 11,
                                             "sort" : 5,
                                             "text" : "e-5"
                                           },
@@ -23316,6 +24590,7 @@
                                               {
                                                 "key" : "id",
                                                 "mono" : true,
+                                                "size" : 11,
                                                 "sort" : 2,
                                                 "text" : "b-2"
                                               },
@@ -23333,6 +24608,7 @@
                                               {
                                                 "key" : "id",
                                                 "mono" : true,
+                                                "size" : 11,
                                                 "sort" : 1,
                                                 "text" : "a-1"
                                               },
@@ -23448,6 +24724,7 @@
                                           {
                                             "key" : "id",
                                             "mono" : true,
+                                            "size" : 11,
                                             "sort" : 2,
                                             "text" : "b-2"
                                           },
@@ -23465,6 +24742,7 @@
                                           {
                                             "key" : "id",
                                             "mono" : true,
+                                            "size" : 11,
                                             "sort" : 1,
                                             "text" : "a-1"
                                           },
@@ -23662,6 +24940,7 @@
                                               {
                                                 "key" : "id",
                                                 "mono" : true,
+                                                "size" : 11,
                                                 "sort" : 1,
                                                 "text" : "a-1"
                                               },
@@ -23679,6 +24958,7 @@
                                               {
                                                 "key" : "id",
                                                 "mono" : true,
+                                                "size" : 11,
                                                 "sort" : 2,
                                                 "text" : "b-2"
                                               },
@@ -23696,6 +24976,7 @@
                                               {
                                                 "key" : "id",
                                                 "mono" : true,
+                                                "size" : 11,
                                                 "sort" : 3,
                                                 "text" : "c-3"
                                               },
@@ -23818,6 +25099,7 @@
                                           {
                                             "key" : "id",
                                             "mono" : true,
+                                            "size" : 11,
                                             "sort" : 1,
                                             "text" : "a-1"
                                           },
@@ -23835,6 +25117,7 @@
                                           {
                                             "key" : "id",
                                             "mono" : true,
+                                            "size" : 11,
                                             "sort" : 2,
                                             "text" : "b-2"
                                           },
@@ -23852,6 +25135,7 @@
                                           {
                                             "key" : "id",
                                             "mono" : true,
+                                            "size" : 11,
                                             "sort" : 3,
                                             "text" : "c-3"
                                           },
@@ -23882,6 +25166,422 @@
                                 "sortAction" : {
                                   "type" : "act"
                                 }
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "a tree column (tree: true) draws each row's fold control (▾, ▸ when collapsed; a click raises foldAction with its {path}) in a slot indent points wide, and moves the row in depth × indent points (indent 18 here); a cell's size, weight and mono set its font, and what it leaves out comes from the Table's font (13 pt here): mono size 11, size 12 weight semibold, plain"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "columns" : [
+                                      {
+                                        "key" : "title",
+                                        "label" : "Title",
+                                        "tree" : true
+                                      },
+                                      {
+                                        "key" : "id",
+                                        "label" : "ID",
+                                        "width" : 90
+                                      },
+                                      {
+                                        "key" : "state",
+                                        "label" : "State",
+                                        "width" : 80
+                                      }
+                                    ],
+                                    "component" : "Table",
+                                    "empty" : "None",
+                                    "foldAction" : {
+                                      "type" : "act"
+                                    },
+                                    "indent" : 18,
+                                    "modifiers" : [
+                                      {
+                                        "frame" : {
+                                          "height" : 130
+                                        }
+                                      }
+                                    ],
+                                    "rowAction" : {
+                                      "type" : "act"
+                                    },
+                                    "sections" : [
+                                      {
+                                        "count" : 3,
+                                        "rows" : [
+                                          {
+                                            "cells" : [
+                                              {
+                                                "key" : "title",
+                                                "text" : "Parent"
+                                              },
+                                              {
+                                                "key" : "id",
+                                                "mono" : true,
+                                                "size" : 11,
+                                                "text" : "w-1"
+                                              },
+                                              {
+                                                "key" : "state",
+                                                "size" : 12,
+                                                "text" : "open",
+                                                "tone" : "ok",
+                                                "weight" : "semibold"
+                                              }
+                                            ],
+                                            "collapsed" : false,
+                                            "depth" : 0,
+                                            "id" : "p",
+                                            "kids" : true,
+                                            "path" : "p"
+                                          },
+                                          {
+                                            "cells" : [
+                                              {
+                                                "key" : "title",
+                                                "text" : "Child"
+                                              },
+                                              {
+                                                "key" : "id",
+                                                "mono" : true,
+                                                "size" : 11,
+                                                "text" : "w-1.1"
+                                              },
+                                              {
+                                                "key" : "state",
+                                                "size" : 12,
+                                                "text" : "blocked",
+                                                "tone" : "warn",
+                                                "weight" : "semibold"
+                                              }
+                                            ],
+                                            "collapsed" : false,
+                                            "depth" : 1,
+                                            "id" : "c",
+                                            "kids" : true,
+                                            "path" : "c"
+                                          },
+                                          {
+                                            "cells" : [
+                                              {
+                                                "key" : "title",
+                                                "text" : "Grandchild, no fold"
+                                              },
+                                              {
+                                                "key" : "id",
+                                                "mono" : true,
+                                                "size" : 11,
+                                                "text" : "w-1.1.1"
+                                              },
+                                              {
+                                                "key" : "state",
+                                                "text" : "done"
+                                              }
+                                            ],
+                                            "collapsed" : false,
+                                            "depth" : 2,
+                                            "id" : "g",
+                                            "kids" : false,
+                                            "path" : "g"
+                                          }
+                                        ],
+                                        "title" : ""
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "a tree column (tree: true) draws each row's fold control (▾, ▸ when collapsed; a click raises foldAction with its {path}) in a slot indent points wide, and moves the row in depth × indent points (indent 18 here); a cell's size, weight and mono set its font, and what it leaves out comes from the Table's font (13 pt here): mono size 11, size 12 weight semibold, plain"
+                              },
+                              {
+                                "columns" : [
+                                  {
+                                    "key" : "title",
+                                    "label" : "Title",
+                                    "tree" : true
+                                  },
+                                  {
+                                    "key" : "id",
+                                    "label" : "ID",
+                                    "width" : 90
+                                  },
+                                  {
+                                    "key" : "state",
+                                    "label" : "State",
+                                    "width" : 80
+                                  }
+                                ],
+                                "component" : "Table",
+                                "empty" : "None",
+                                "foldAction" : {
+                                  "type" : "act"
+                                },
+                                "indent" : 18,
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "height" : 130
+                                    }
+                                  }
+                                ],
+                                "rowAction" : {
+                                  "type" : "act"
+                                },
+                                "sections" : [
+                                  {
+                                    "count" : 3,
+                                    "rows" : [
+                                      {
+                                        "cells" : [
+                                          {
+                                            "key" : "title",
+                                            "text" : "Parent"
+                                          },
+                                          {
+                                            "key" : "id",
+                                            "mono" : true,
+                                            "size" : 11,
+                                            "text" : "w-1"
+                                          },
+                                          {
+                                            "key" : "state",
+                                            "size" : 12,
+                                            "text" : "open",
+                                            "tone" : "ok",
+                                            "weight" : "semibold"
+                                          }
+                                        ],
+                                        "collapsed" : false,
+                                        "depth" : 0,
+                                        "id" : "p",
+                                        "kids" : true,
+                                        "path" : "p"
+                                      },
+                                      {
+                                        "cells" : [
+                                          {
+                                            "key" : "title",
+                                            "text" : "Child"
+                                          },
+                                          {
+                                            "key" : "id",
+                                            "mono" : true,
+                                            "size" : 11,
+                                            "text" : "w-1.1"
+                                          },
+                                          {
+                                            "key" : "state",
+                                            "size" : 12,
+                                            "text" : "blocked",
+                                            "tone" : "warn",
+                                            "weight" : "semibold"
+                                          }
+                                        ],
+                                        "collapsed" : false,
+                                        "depth" : 1,
+                                        "id" : "c",
+                                        "kids" : true,
+                                        "path" : "c"
+                                      },
+                                      {
+                                        "cells" : [
+                                          {
+                                            "key" : "title",
+                                            "text" : "Grandchild, no fold"
+                                          },
+                                          {
+                                            "key" : "id",
+                                            "mono" : true,
+                                            "size" : 11,
+                                            "text" : "w-1.1.1"
+                                          },
+                                          {
+                                            "key" : "state",
+                                            "text" : "done"
+                                          }
+                                        ],
+                                        "collapsed" : false,
+                                        "depth" : 2,
+                                        "id" : "g",
+                                        "kids" : false,
+                                        "path" : "g"
+                                      }
+                                    ],
+                                    "title" : ""
+                                  }
+                                ]
                               }
                             ],
                             "component" : "Column",

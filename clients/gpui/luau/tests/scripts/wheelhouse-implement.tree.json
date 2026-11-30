@@ -678,6 +678,37 @@
               "variant" : "shortText"
             },
             {
+              "component" : "ChoicePicker",
+              "displayStyle" : "menu",
+              "label" : "Action provider",
+              "modifiers" : [
+                {
+                  "fixedSize" : true
+                }
+              ],
+              "on_change" : {
+                "type" : "set_provider"
+              },
+              "options" : [
+                {
+                  "label" : "Default agent",
+                  "value" : "default"
+                },
+                {
+                  "label" : "Claude",
+                  "value" : "claude"
+                },
+                {
+                  "label" : "Codex",
+                  "value" : "codex"
+                }
+              ],
+              "value" : [
+                "default"
+              ],
+              "variant" : "mutuallyExclusive"
+            },
+            {
               "action" : {
                 "type" : "start_agent"
               },

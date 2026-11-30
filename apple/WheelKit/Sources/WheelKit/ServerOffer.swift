@@ -25,7 +25,7 @@ public struct ServerOffer: Equatable, Sendable {
 
     /// Every op this app's `ClientMsg` sends; ProtocolTests holds it to the encoder's op names.
     public static let known: Set<String> = [
-        "agent_attach", "agent_cancel", "agent_clear_queue", "agent_config_set",
+        "activity_register", "agent_attach", "agent_cancel", "agent_clear_queue", "agent_config_set",
         "agent_conversation_history", "agent_conversation_ls", "agent_conversation_new",
         "agent_conversation_resume", "agent_detach", "agent_fork", "agent_homes", "agent_notice_dismiss",
         "agent_send", "agent_send_now", "agent_unsend", "agent_voice", "artifact_ls", "builtin_install",

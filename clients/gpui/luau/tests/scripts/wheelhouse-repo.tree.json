@@ -767,90 +767,135 @@
               "spacing" : 6
             },
             {
+              "align" : "center",
               "children" : [
                 {
-                  "component" : "Text",
+                  "component" : "ChoicePicker",
+                  "displayStyle" : "menu",
+                  "label" : "Action provider",
                   "modifiers" : [
                     {
-                      "font" : {
-                        "design" : "default",
-                        "size" : 12,
-                        "weight" : "regular"
-                      }
-                    },
-                    {
-                      "monospacedDigit" : true
+                      "fixedSize" : true
                     }
                   ],
-                  "text" : "Actions ⌄"
+                  "on_change" : {
+                    "type" : "set_provider"
+                  },
+                  "options" : [
+                    {
+                      "label" : "Default agent",
+                      "value" : "default"
+                    },
+                    {
+                      "label" : "Claude",
+                      "value" : "claude"
+                    },
+                    {
+                      "label" : "Codex",
+                      "value" : "codex"
+                    }
+                  ],
+                  "value" : [
+                    "default"
+                  ],
+                  "variant" : "mutuallyExclusive"
                 },
                 {
-                  "align" : "start",
                   "children" : [
                     {
-                      "action" : {
-                        "type" : "cleanup"
-                      },
-                      "child" : {
-                        "component" : "Text",
-                        "text" : "Clean up merged  0"
-                      },
-                      "component" : "Button",
+                      "component" : "Text",
                       "modifiers" : [
                         {
-                          "padding" : [
-                            2,
-                            5
-                          ]
+                          "font" : {
+                            "design" : "default",
+                            "size" : 12,
+                            "weight" : "regular"
+                          }
                         },
                         {
-                          "disabled" : true
-                        },
-                        {
-                          "help" : "Delete the 0 merged, squash-merged or gone branches, each worktree first"
-                        },
-                        {
-                          "accessibilityLabel" : "Delete the 0 merged, squash-merged or gone branches, each worktree first"
+                          "monospacedDigit" : true
                         }
                       ],
-                      "variant" : "borderless"
+                      "text" : "Actions ⌄"
                     },
                     {
-                      "action" : {
-                        "copy" : {
-                          "text" : "fix\/text-fields-input aaa\/aaaaaa-aaaa-aaaaaaaaaaaa aaaa\/aaaaa-aa4a.20.1-aaaaaaa-aaaaa chore\/remove-read-aloud design-refs aaa\/aaaaaaaa-aaaaa-aaaaaa aaaa\/aaaaa-a1aa.2-aaaaaaaa-aaa-aaaaa aaaaa\/aaaaa-a8aa.2-aaaa-aaaa aaaaaaaaaa-aaaaaaaa-aaaaaaaa aaaa\/aaaaa-a1aa.2-aaaaaaaa-aaaaaaaaa feat\/phone-ota aaaa\/aaaaa-4a1a.1-aaaa-aaaaaaa"
-                        }
-                      },
-                      "child" : {
-                        "component" : "Text",
-                        "text" : "Copy IDs"
-                      },
-                      "component" : "Button",
-                      "modifiers" : [
+                      "align" : "start",
+                      "children" : [
                         {
-                          "padding" : [
-                            2,
-                            5
-                          ]
+                          "action" : {
+                            "type" : "cleanup"
+                          },
+                          "child" : {
+                            "component" : "Text",
+                            "text" : "Clean up merged  0"
+                          },
+                          "component" : "Button",
+                          "modifiers" : [
+                            {
+                              "padding" : [
+                                2,
+                                5
+                              ]
+                            },
+                            {
+                              "disabled" : true
+                            },
+                            {
+                              "help" : "Delete the 0 merged, squash-merged or gone branches, each worktree first"
+                            },
+                            {
+                              "accessibilityLabel" : "Delete the 0 merged, squash-merged or gone branches, each worktree first"
+                            }
+                          ],
+                          "variant" : "borderless"
                         },
                         {
-                          "pointerStyle" : "link"
-                        },
-                        {
-                          "help" : "Copy the 12 listed branch names, space separated"
-                        },
-                        {
-                          "accessibilityLabel" : "Copy the 12 listed branch names, space separated"
+                          "action" : {
+                            "copy" : {
+                              "text" : "fix\/text-fields-input aaa\/aaaaaa-aaaa-aaaaaaaaaaaa aaaa\/aaaaa-aa4a.20.1-aaaaaaa-aaaaa chore\/remove-read-aloud design-refs aaa\/aaaaaaaa-aaaaa-aaaaaa aaaa\/aaaaa-a1aa.2-aaaaaaaa-aaa-aaaaa aaaaa\/aaaaa-a8aa.2-aaaa-aaaa aaaaaaaaaa-aaaaaaaa-aaaaaaaa aaaa\/aaaaa-a1aa.2-aaaaaaaa-aaaaaaaaa feat\/phone-ota aaaa\/aaaaa-4a1a.1-aaaa-aaaaaaa"
+                            }
+                          },
+                          "child" : {
+                            "component" : "Text",
+                            "text" : "Copy IDs"
+                          },
+                          "component" : "Button",
+                          "modifiers" : [
+                            {
+                              "padding" : [
+                                2,
+                                5
+                              ]
+                            },
+                            {
+                              "pointerStyle" : "link"
+                            },
+                            {
+                              "help" : "Copy the 12 listed branch names, space separated"
+                            },
+                            {
+                              "accessibilityLabel" : "Copy the 12 listed branch names, space separated"
+                            }
+                          ],
+                          "variant" : "borderless"
                         }
                       ],
-                      "variant" : "borderless"
+                      "component" : "Column",
+                      "spacing" : 6
                     }
                   ],
-                  "component" : "Column",
-                  "spacing" : 6
+                  "component" : "Popover"
                 }
               ],
-              "component" : "Popover"
+              "component" : "Row",
+              "modifiers" : [
+                {
+                  "fixedSize" : {
+                    "horizontal" : true
+                  }
+                }
+              ],
+              "spacing" : 6
             }
           ],
           "component" : "Row",

@@ -551,120 +551,165 @@
               "spacing" : 6
             },
             {
+              "align" : "center",
               "children" : [
                 {
-                  "component" : "Text",
+                  "component" : "ChoicePicker",
+                  "displayStyle" : "menu",
+                  "label" : "Action provider",
                   "modifiers" : [
                     {
-                      "font" : {
-                        "design" : "default",
-                        "size" : 12,
-                        "weight" : "regular"
-                      }
-                    },
-                    {
-                      "monospacedDigit" : true
+                      "fixedSize" : true
                     }
                   ],
-                  "text" : "Actions ⌄"
+                  "on_change" : {
+                    "type" : "set_provider"
+                  },
+                  "options" : [
+                    {
+                      "label" : "Default agent",
+                      "value" : "default"
+                    },
+                    {
+                      "label" : "Claude",
+                      "value" : "claude"
+                    },
+                    {
+                      "label" : "Codex",
+                      "value" : "codex"
+                    }
+                  ],
+                  "value" : [
+                    "default"
+                  ],
+                  "variant" : "mutuallyExclusive"
                 },
                 {
-                  "align" : "start",
                   "children" : [
                     {
-                      "action" : {
-                        "copy" : {
-                          "text" : ""
-                        }
-                      },
-                      "child" : {
-                        "component" : "Text",
-                        "text" : "Copy IDs"
-                      },
-                      "component" : "Button",
+                      "component" : "Text",
                       "modifiers" : [
                         {
-                          "padding" : [
-                            2,
-                            5
-                          ]
+                          "font" : {
+                            "design" : "default",
+                            "size" : 12,
+                            "weight" : "regular"
+                          }
                         },
                         {
-                          "disabled" : true
-                        },
-                        {
-                          "help" : "Copy the 0 listed issue numbers, space separated"
-                        },
-                        {
-                          "accessibilityLabel" : "Copy the 0 listed issue numbers, space separated"
+                          "monospacedDigit" : true
                         }
                       ],
-                      "variant" : "borderless"
+                      "text" : "Actions ⌄"
                     },
                     {
-                      "action" : {
-                        "script" : "iterate",
-                        "type" : "list.run"
-                      },
-                      "child" : {
-                        "component" : "Text",
-                        "text" : "Iterate  0"
-                      },
-                      "component" : "Button",
-                      "modifiers" : [
+                      "align" : "start",
+                      "children" : [
                         {
-                          "padding" : [
-                            2,
-                            5
-                          ]
+                          "action" : {
+                            "copy" : {
+                              "text" : ""
+                            }
+                          },
+                          "child" : {
+                            "component" : "Text",
+                            "text" : "Copy IDs"
+                          },
+                          "component" : "Button",
+                          "modifiers" : [
+                            {
+                              "padding" : [
+                                2,
+                                5
+                              ]
+                            },
+                            {
+                              "disabled" : true
+                            },
+                            {
+                              "help" : "Copy the 0 listed issue numbers, space separated"
+                            },
+                            {
+                              "accessibilityLabel" : "Copy the 0 listed issue numbers, space separated"
+                            }
+                          ],
+                          "variant" : "borderless"
                         },
                         {
-                          "disabled" : true
+                          "action" : {
+                            "script" : "iterate",
+                            "type" : "list.run"
+                          },
+                          "child" : {
+                            "component" : "Text",
+                            "text" : "Iterate  0"
+                          },
+                          "component" : "Button",
+                          "modifiers" : [
+                            {
+                              "padding" : [
+                                2,
+                                5
+                              ]
+                            },
+                            {
+                              "disabled" : true
+                            },
+                            {
+                              "help" : "Iterate over the 0 listed issues"
+                            },
+                            {
+                              "accessibilityLabel" : "Iterate over the 0 listed issues"
+                            }
+                          ],
+                          "variant" : "borderless"
                         },
                         {
-                          "help" : "Iterate over the 0 listed issues"
-                        },
-                        {
-                          "accessibilityLabel" : "Iterate over the 0 listed issues"
+                          "action" : {
+                            "script" : "swarm",
+                            "type" : "list.run"
+                          },
+                          "child" : {
+                            "component" : "Text",
+                            "text" : "Swarm  0"
+                          },
+                          "component" : "Button",
+                          "modifiers" : [
+                            {
+                              "padding" : [
+                                2,
+                                5
+                              ]
+                            },
+                            {
+                              "disabled" : true
+                            },
+                            {
+                              "help" : "Swarm over the 0 listed issues"
+                            },
+                            {
+                              "accessibilityLabel" : "Swarm over the 0 listed issues"
+                            }
+                          ],
+                          "variant" : "borderless"
                         }
                       ],
-                      "variant" : "borderless"
-                    },
-                    {
-                      "action" : {
-                        "script" : "swarm",
-                        "type" : "list.run"
-                      },
-                      "child" : {
-                        "component" : "Text",
-                        "text" : "Swarm  0"
-                      },
-                      "component" : "Button",
-                      "modifiers" : [
-                        {
-                          "padding" : [
-                            2,
-                            5
-                          ]
-                        },
-                        {
-                          "disabled" : true
-                        },
-                        {
-                          "help" : "Swarm over the 0 listed issues"
-                        },
-                        {
-                          "accessibilityLabel" : "Swarm over the 0 listed issues"
-                        }
-                      ],
-                      "variant" : "borderless"
+                      "component" : "Column",
+                      "spacing" : 6
                     }
                   ],
-                  "component" : "Column",
-                  "spacing" : 6
+                  "component" : "Popover"
                 }
               ],
-              "component" : "Popover"
+              "component" : "Row",
+              "modifiers" : [
+                {
+                  "fixedSize" : {
+                    "horizontal" : true
+                  }
+                }
+              ],
+              "spacing" : 6
             }
           ],
           "component" : "Row",

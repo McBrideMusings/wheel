@@ -799,149 +799,194 @@
               "spacing" : 6
             },
             {
+              "align" : "center",
               "children" : [
                 {
-                  "component" : "Text",
+                  "component" : "ChoicePicker",
+                  "displayStyle" : "menu",
+                  "label" : "Action provider",
                   "modifiers" : [
                     {
-                      "font" : {
-                        "design" : "default",
-                        "size" : 12,
-                        "weight" : "regular"
-                      }
-                    },
-                    {
-                      "monospacedDigit" : true
+                      "fixedSize" : true
                     }
                   ],
-                  "text" : "Actions ⌄"
+                  "on_change" : {
+                    "type" : "set_provider"
+                  },
+                  "options" : [
+                    {
+                      "label" : "Default agent",
+                      "value" : "default"
+                    },
+                    {
+                      "label" : "Claude",
+                      "value" : "claude"
+                    },
+                    {
+                      "label" : "Codex",
+                      "value" : "codex"
+                    }
+                  ],
+                  "value" : [
+                    "default"
+                  ],
+                  "variant" : "mutuallyExclusive"
                 },
                 {
-                  "align" : "start",
                   "children" : [
                     {
-                      "action" : {
-                        "copy" : {
-                          "text" : ""
-                        }
-                      },
-                      "child" : {
-                        "component" : "Text",
-                        "text" : "Copy IDs"
-                      },
-                      "component" : "Button",
+                      "component" : "Text",
                       "modifiers" : [
                         {
-                          "padding" : [
-                            2,
-                            5
-                          ]
+                          "font" : {
+                            "design" : "default",
+                            "size" : 12,
+                            "weight" : "regular"
+                          }
                         },
                         {
-                          "disabled" : true
-                        },
-                        {
-                          "help" : "Copy the 0 listed PR numbers, space separated"
-                        },
-                        {
-                          "accessibilityLabel" : "Copy the 0 listed PR numbers, space separated"
+                          "monospacedDigit" : true
                         }
                       ],
-                      "variant" : "borderless"
+                      "text" : "Actions ⌄"
                     },
                     {
-                      "action" : {
-                        "name" : "review",
-                        "type" : "list_button"
-                      },
-                      "child" : {
-                        "component" : "Text",
-                        "text" : "Review  0"
-                      },
-                      "component" : "Button",
-                      "modifiers" : [
+                      "align" : "start",
+                      "children" : [
                         {
-                          "padding" : [
-                            2,
-                            5
-                          ]
+                          "action" : {
+                            "copy" : {
+                              "text" : ""
+                            }
+                          },
+                          "child" : {
+                            "component" : "Text",
+                            "text" : "Copy IDs"
+                          },
+                          "component" : "Button",
+                          "modifiers" : [
+                            {
+                              "padding" : [
+                                2,
+                                5
+                              ]
+                            },
+                            {
+                              "disabled" : true
+                            },
+                            {
+                              "help" : "Copy the 0 listed PR numbers, space separated"
+                            },
+                            {
+                              "accessibilityLabel" : "Copy the 0 listed PR numbers, space separated"
+                            }
+                          ],
+                          "variant" : "borderless"
                         },
                         {
-                          "disabled" : true
+                          "action" : {
+                            "name" : "review",
+                            "type" : "list_button"
+                          },
+                          "child" : {
+                            "component" : "Text",
+                            "text" : "Review  0"
+                          },
+                          "component" : "Button",
+                          "modifiers" : [
+                            {
+                              "padding" : [
+                                2,
+                                5
+                              ]
+                            },
+                            {
+                              "disabled" : true
+                            },
+                            {
+                              "help" : "Review on each of the 0 PRs it applies to: runs wheel.toml [prs.buttons.review] once per PR"
+                            },
+                            {
+                              "accessibilityLabel" : "Review on each of the 0 PRs it applies to: runs wheel.toml [prs.buttons.review] once per PR"
+                            }
+                          ],
+                          "variant" : "borderless"
                         },
                         {
-                          "help" : "Review on each of the 0 PRs it applies to: runs wheel.toml [prs.buttons.review] once per PR"
+                          "action" : {
+                            "name" : "mergeable",
+                            "type" : "list_button"
+                          },
+                          "child" : {
+                            "component" : "Text",
+                            "text" : "Aaaa aaaaaaaaa  0"
+                          },
+                          "component" : "Button",
+                          "modifiers" : [
+                            {
+                              "padding" : [
+                                2,
+                                5
+                              ]
+                            },
+                            {
+                              "disabled" : true
+                            },
+                            {
+                              "help" : "Aaaa aaaaaaaaa on each of the 0 PRs it applies to: runs wheel.toml [prs.buttons.mergeable] once per PR"
+                            },
+                            {
+                              "accessibilityLabel" : "Aaaa aaaaaaaaa on each of the 0 PRs it applies to: runs wheel.toml [prs.buttons.mergeable] once per PR"
+                            }
+                          ],
+                          "variant" : "borderless"
                         },
                         {
-                          "accessibilityLabel" : "Review on each of the 0 PRs it applies to: runs wheel.toml [prs.buttons.review] once per PR"
+                          "action" : {
+                            "name" : "implement",
+                            "type" : "list_button"
+                          },
+                          "child" : {
+                            "component" : "Text",
+                            "text" : "Implement  0"
+                          },
+                          "component" : "Button",
+                          "modifiers" : [
+                            {
+                              "padding" : [
+                                2,
+                                5
+                              ]
+                            },
+                            {
+                              "disabled" : true
+                            },
+                            {
+                              "help" : "Implement on each of the 0 PRs it applies to: runs wheel.toml [prs.buttons.implement] once per PR"
+                            },
+                            {
+                              "accessibilityLabel" : "Implement on each of the 0 PRs it applies to: runs wheel.toml [prs.buttons.implement] once per PR"
+                            }
+                          ],
+                          "variant" : "borderless"
                         }
                       ],
-                      "variant" : "borderless"
-                    },
-                    {
-                      "action" : {
-                        "name" : "mergeable",
-                        "type" : "list_button"
-                      },
-                      "child" : {
-                        "component" : "Text",
-                        "text" : "Aaaa aaaaaaaaa  0"
-                      },
-                      "component" : "Button",
-                      "modifiers" : [
-                        {
-                          "padding" : [
-                            2,
-                            5
-                          ]
-                        },
-                        {
-                          "disabled" : true
-                        },
-                        {
-                          "help" : "Aaaa aaaaaaaaa on each of the 0 PRs it applies to: runs wheel.toml [prs.buttons.mergeable] once per PR"
-                        },
-                        {
-                          "accessibilityLabel" : "Aaaa aaaaaaaaa on each of the 0 PRs it applies to: runs wheel.toml [prs.buttons.mergeable] once per PR"
-                        }
-                      ],
-                      "variant" : "borderless"
-                    },
-                    {
-                      "action" : {
-                        "name" : "implement",
-                        "type" : "list_button"
-                      },
-                      "child" : {
-                        "component" : "Text",
-                        "text" : "Implement  0"
-                      },
-                      "component" : "Button",
-                      "modifiers" : [
-                        {
-                          "padding" : [
-                            2,
-                            5
-                          ]
-                        },
-                        {
-                          "disabled" : true
-                        },
-                        {
-                          "help" : "Implement on each of the 0 PRs it applies to: runs wheel.toml [prs.buttons.implement] once per PR"
-                        },
-                        {
-                          "accessibilityLabel" : "Implement on each of the 0 PRs it applies to: runs wheel.toml [prs.buttons.implement] once per PR"
-                        }
-                      ],
-                      "variant" : "borderless"
+                      "component" : "Column",
+                      "spacing" : 6
                     }
                   ],
-                  "component" : "Column",
-                  "spacing" : 6
+                  "component" : "Popover"
                 }
               ],
-              "component" : "Popover"
+              "component" : "Row",
+              "modifiers" : [
+                {
+                  "fixedSize" : {
+                    "horizontal" : true
+                  }
+                }
+              ],
+              "spacing" : 6
             }
           ],
           "component" : "Row",

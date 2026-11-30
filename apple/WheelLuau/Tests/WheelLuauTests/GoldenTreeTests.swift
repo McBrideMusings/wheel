@@ -29,10 +29,23 @@ import WheelKit
     }
 
     static func json(_ node: PaneNode) -> JSONValue {
-        var fields = node.props
+        var fields = node.props.mapValues(unmounted)
         fields["component"] = .string(node.component)
         if !node.children.isEmpty { fields["children"] = .array(node.children.map(json)) }
         return .object(fields)
+    }
+
+    /// `value` without the mount handles (`__node`, `__keep`) a node nested in a property carries: the
+    /// Rust runtime mounts no views, so the recorded tree holds only what the page drew.
+    static func unmounted(_ value: JSONValue) -> JSONValue {
+        switch value {
+        case var .object(o):
+            o.removeValue(forKey: "__node")
+            o.removeValue(forKey: "__keep")
+            return .object(o.mapValues(unmounted))
+        case let .array(a): return .array(a.map(unmounted))
+        default: return value
+        }
     }
 
     @Test func everyPaneScriptDrawsItsRecordedTree() throws {
