@@ -30,7 +30,7 @@ pub enum TitleMenu {
     Mode,
     /// The title's own menu: Rename Space… and Rename Window….
     Title,
-    /// The host/space pill's menu: the session's spaces, then the session menu's rows.
+    /// The host/space pill's menu, drawn and driven by `switcher.rs`.
     Switcher,
 }
 
@@ -82,18 +82,6 @@ pub fn session_rows(groups: &[crate::directory::Group], shown: &Shown) -> Vec<Me
     rows.push(row("rename-session".into(), "Rename Session…".into(), shown.session.is_some() && shown.up, false, false));
     rows.push(row("close-session".into(), "Close Session…".into(), shown.session.is_some(), false, false));
     rows.push(row("add-server".into(), "Add Server…".into(), true, false, true));
-    rows
-}
-
-/// The host/space pill's rows: the session's spaces (`space:<id>`, the shown one checked), then
-/// the session menu's rows under a separator.
-pub fn switcher_rows(spaces: &[(String, String)], shown: Option<&str>, session: Vec<MenuRow>) -> Vec<MenuRow> {
-    let mut rows: Vec<MenuRow> = spaces.iter().map(|(id, name)| MenuRow { id: format!("space:{id}"), title: name.clone(), enabled: true, checked: Some(id.as_str()) == shown, divided: false, heading: None }).collect();
-    let first = rows.len();
-    rows.extend(session);
-    if let Some(row) = rows.get_mut(first).filter(|_| first > 0) {
-        row.divided = true;
-    }
     rows
 }
 
@@ -234,7 +222,7 @@ impl Client {
             self.close_title_menu();
         }
         match hit {
-            Hit::Host => self.toggle_title_menu(TitleMenu::Switcher),
+            Hit::Host => if self.switcher_open() { self.close_title_menu() } else { self.open_switcher() },
             Hit::SessionPill => {}
             Hit::SessionActions => {
                 let at = self.header_chips().into_iter().find(|c| c.hit == Hit::SessionActions).map(|c| c.rect);
@@ -366,10 +354,8 @@ impl Client {
     /// and Close Session… (SessionMenu.swift); or the modes with the current one checked.
     pub fn title_menu_rows(&self, menu: TitleMenu) -> Vec<MenuRow> {
         match menu {
-            TitleMenu::Switcher => {
-                let spaces: Vec<(String, String)> = self.session_spaces().iter().map(|s| (s.id.clone(), s.name.clone())).collect();
-                switcher_rows(&spaces, self.space_id.as_deref(), self.title_menu_rows(TitleMenu::Session))
-            }
+            // The switcher's rows are `switcher_rows`.
+            TitleMenu::Switcher => vec![],
             TitleMenu::Session => session_rows(&crate::directory::groups(), &Shown { server: self.server(), session: self.session_id.as_deref(), up: self.link == Link::Up, sessions: &self.sessions }),
             TitleMenu::Title => vec![
                 MenuRow { id: "rename-space".into(), title: "Rename Space…".into(), enabled: self.space_id.is_some(), checked: false, divided: false, heading: None },
@@ -381,6 +367,10 @@ impl Client {
     /// Run a row of the open menu, which closes.
     pub fn run_title_menu(&mut self, id: &str) {
         let Some(menu) = self.title_menu else { return };
+        if menu == TitleMenu::Switcher {
+            self.run_switcher(id);
+            return;
+        }
         let Some(row) = self.title_menu_rows(menu).into_iter().find(|r| r.id == id) else {
             self.log(format!("title menu: no row {id}"));
             return;
@@ -566,7 +556,7 @@ impl Client {
     /// The open menu's card and its rows, each at its rectangle under the menu's button; what
     /// the element draws and a check presses.
     pub fn title_menu_placed(&self) -> Option<(Rect, Vec<(MenuRow, Rect)>)> {
-        let menu = self.title_menu?;
+        let menu = self.title_menu.filter(|m| *m != TitleMenu::Switcher)?;
         let anchor = self.header_chips().into_iter().find(|c| c.hit == match menu { TitleMenu::Session => Hit::SessionMenu, TitleMenu::Mode => Hit::Mode, TitleMenu::Title => Hit::Title, TitleMenu::Switcher => Hit::Host })?.rect;
         let width = MENU_W;
         // A menu under a button near the right edge opens leftward to stay inside the window.
@@ -585,6 +575,9 @@ impl Client {
     }
     /// The open menu under its button.
     fn title_menu_element(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        if self.switcher_open() {
+            return self.switcher_element(cx);
+        }
         let (card_rect, rows) = self.title_menu_placed()?;
         let mut card = div().absolute().left(px(card_rect.x)).top(px(card_rect.y)).w(px(card_rect.w)).h(px(card_rect.h)).rounded_md().bg(rgb(CARD_BG)).border_1().border_color(rgb(LINE))
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()));
@@ -973,8 +966,8 @@ impl Client {
             "strips": self.strips.iter().map(|(space, text)| (space.clone(), json!(text))).collect::<serde_json::Map<_, _>>(),
             "strip_line": self.strip_line().map(|runs| runs.iter().map(|r| r.text.as_str()).collect::<String>()),
             "row": row.chips.iter().map(|c| json!({"id": header::frame_id(&c.hit).unwrap_or_else(|| "title".into()), "label": c.label, "icon": c.icon, "badge": c.badge, "tint": c.tint, "enabled": c.enabled, "pressable": c.pressable, "active": c.active, "dot": c.dot, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]})).collect::<Vec<_>>(),
-            "menu": self.title_menu.map(|m| json!({"kind": match m { TitleMenu::Session => "session", TitleMenu::Mode => "mode", TitleMenu::Title => "title", TitleMenu::Switcher => "switcher" },
-                "rows": self.title_menu_placed().map(|(_, rows)| rows.iter().map(|(r, rect)| json!({"id": r.id, "title": r.title, "enabled": r.enabled, "checked": r.checked, "heading": r.heading.is_some(), "mark": r.heading.as_ref().map(|(icon, color)| json!({"icon": icon, "color": color})), "frame": [rect.x, rect.y, rect.w, rect.h]})).collect::<Vec<_>>()).unwrap_or_default()})),
+            "menu": if self.switcher_open() { self.switcher_json() } else { json!(self.title_menu.map(|m| json!({"kind": match m { TitleMenu::Session => "session", TitleMenu::Mode => "mode", TitleMenu::Title => "title", TitleMenu::Switcher => "switcher" },
+                "rows": self.title_menu_placed().map(|(_, rows)| rows.iter().map(|(r, rect)| json!({"id": r.id, "title": r.title, "enabled": r.enabled, "checked": r.checked, "heading": r.heading.is_some(), "mark": r.heading.as_ref().map(|(icon, color)| json!({"icon": icon, "color": color})), "frame": [rect.x, rect.y, rect.w, rect.h]})).collect::<Vec<_>>()).unwrap_or_default()}))) },
             "mode": self.mode,
             "pinned": self.pinned,
             "connection_badge": self.connection_badge().1,

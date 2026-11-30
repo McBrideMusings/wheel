@@ -54,6 +54,7 @@ mod running;
 mod settings;
 pub mod server;
 mod sidebar;
+mod switcher;
 mod title;
 mod toasts;
 mod tray;
@@ -433,6 +434,8 @@ pub struct Client {
     strip_cache: RefCell<Option<ZoneCached>>,
     /// The menu open under a title-row button.
     pub title_menu: Option<TitleMenu>,
+    /// The host and space switcher's filter, selection and stage while it is the open menu.
+    pub switcher: switcher::State,
     /// What the body draws: one of `header::MODES`' ids (`WindowMode`).
     pub mode: String,
     /// The space Spaces mode showed when Orchestrator mode put the Orchestrator space in its place;
@@ -643,7 +646,7 @@ impl Client {
             keymap: Keymap::default(), keybind: String::new(), runners: vec![], runners_space: None, command_palette: None, recent_dirs: vec![], palette_artifacts: vec![], palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, routed: vec![], actions_log: vec![], close_window_requested: false,
             settings_open: false, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), settings_status_poll: false, settings_edit: None, command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, running: Default::default(),
-            posted: vec![], toast_sources, title_buttons: HashMap::new(), modes: HashMap::new(), mode_page: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, mode: "spaces".into(), spaces_mode_space: None, surface, pinned: false, usage_open: false, usage_refreshing: false,
+            posted: vec![], toast_sources, title_buttons: HashMap::new(), modes: HashMap::new(), mode_page: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), mode: "spaces".into(), spaces_mode_space: None, surface, pinned: false, usage_open: false, usage_refreshing: false,
             session_show_req: None, orchestrator_dir: None, session_to_show: None, symbols: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], toasts_all: false, procs: crate::procs::Procs::default(), queue: crate::queue::Tray::default(), topic: crate::topic::Line::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
@@ -2136,6 +2139,9 @@ impl Client {
         }
         if self.usage_open && k.key == "escape" && self.confirmation.is_none() {
             self.close_usage();
+            return true;
+        }
+        if self.switcher_open() && self.switcher_key(&k.key) {
             return true;
         }
         if self.title_menu.is_some() && k.key == "escape" {

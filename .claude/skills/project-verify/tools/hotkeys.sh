@@ -178,7 +178,7 @@ NS="$(w session new Other)"
 W2="$(w window new)"
 wait_st ".window_info.windows.windows | map(.id) | index(\"$W2\") != null" 10
 app_post "/title?id=host&window=$W1" >/dev/null
-app_post "/titlemenu?action=select&item=session:$NS&window=$W1" >/dev/null
+app_post "/titlemenu?action=select&item=session:local:$NS&window=$W1" >/dev/null
 wait_st ".window_info.windows.windows[] | select(.id == \"$W1\") | .session == \"$NS\"" 10
 eq "⇧⌘W is taken" "$(app_post "/key?keys=shift%2Bcmd%2Bw&window=$W2" | jq -r .taken)" "true"
 wins() { w window ls --json | jq -r "$1"; }

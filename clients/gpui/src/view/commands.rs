@@ -110,7 +110,7 @@ impl Client {
         let spaces = || self.session_spaces().len();
         match id {
             "open-folder" | "new-window" | "command-palette" | "shortcuts" | "close-window" | "rename-window" => true,
-            "new-space" => up,
+            "new-space" | "new-session" => up,
             "close-pane" => if routing { self.space().is_some() } else { self.focused_leaf().is_some() },
             "close-space" => self.space().is_some(),
             "split-right" | "split-down" | "pane-terminal" | "pane-browser" | "pane-artifact" => has_pane(),
@@ -183,6 +183,9 @@ impl Client {
             return;
         }
         self.note_action(format!("{id}: run"));
+        if self.switcher_open() {
+            self.close_title_menu();
+        }
         let focused = self.focus.current.clone();
         match id {
             "open-folder" => {
@@ -190,6 +193,7 @@ impl Client {
                 self.choose_folder(cx);
             }
             "new-window" => self.new_window(cx),
+            "new-session" => self.new_session_named(None),
             "new-space" => self.open_new_space_palette(),
             "close-pane" => {
                 if let Some(pane) = focused {

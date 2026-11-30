@@ -1095,7 +1095,7 @@ impl Render for Popover {
         let held = self.menu.clone();
         // The popover closes through the window the row is in: GPUI holds that window while it
         // dispatches the press, so its handle cannot reach it then.
-        let new_window = menu.row("macwindow", "New Window", Some("⌘N")).on_mouse_up(MouseButton::Left, move |_, window, cx| {
+        let new_window = menu.row("macwindow", "New Window", Some("⇧⌘N")).on_mouse_up(MouseButton::Left, move |_, window, cx| {
             window.remove_window();
             held.update(cx, |m, cx| {
                 m.popover = None;

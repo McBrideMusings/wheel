@@ -246,7 +246,7 @@ async fn pick_mode(window: ClientWindow, mode: &str, cx: &mut AsyncApp) -> Resul
 /// button, then one on the session's row in the switcher.
 async fn switch_session(window: ClientWindow, session: &str, cx: &mut AsyncApp) -> Result<()> {
     click_chip(window, Hit::Host, cx).await?;
-    let (native, row) = window.update(cx, |c, _, _| (c.native(), c.title_menu_placed().and_then(|(_, rows)| rows.into_iter().find(|(r, _)| r.id == format!("session:{session}")).map(|(_, r)| r))))?;
+    let (native, row) = window.update(cx, |c, _, _| (c.native(), c.switcher_placed().and_then(|(rows, placed)| rows.into_iter().zip(placed.rows).find(|(r, _)| r.id == format!("session:{}:{session}", c.server())).map(|(_, r)| r))))?;
     let row = row.ok_or_else(|| anyhow::anyhow!("the switcher lists no {session}"))?;
     let at = [f64::from(row.x + row.w / 2.), f64::from(row.y + row.h / 2.)];
     native.call(json!({"op":"post_mouse","kind":"down","point":at}));
@@ -4458,14 +4458,14 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, fixture_space
     ensure!(actions[0] >= pill[0] && actions[0] + actions[2] <= pill[0] + pill[2] + 0.5 && actions[1] >= pill[1] && actions[1] + actions[3] <= pill[1] + pill[3] + 0.5, "the session actions {actions:?} should sit inside the session pill {pill:?}");
     let outer: Vec<[f64; 4]> = frames.iter().enumerate().filter(|(i, _)| *i != 2).map(|(_, f)| *f).collect();
     ensure!(outer.windows(2).all(|w| w[0][0] + w[0][2] <= w[1][0] + 0.5), "the row's chips overlap or run out of order: {frames:?}");
-    // A real click on the host opens the switcher: the session's spaces with the shown one checked, then the session menu's rows.
+    // A real click on the host opens the switcher (D3): Orchestrator first, a section per host with the shown session's spaces and the shown one checked, then the three actions.
     click_chip(window, Hit::Host, cx).await?;
     let switcher = title_state(cx)?["menu"].clone();
     let switcher_ids: Vec<String> = switcher["rows"].as_array().into_iter().flatten().filter_map(|r| r["id"].as_str().map(str::to_owned)).collect();
     let session_count = window.update(cx, |c, _, _| c.state_json()["sessions"].as_array().map(Vec::len).unwrap_or(0))?;
     let current_row = switcher["rows"].as_array().and_then(|r| r.iter().find(|r| r["id"] == format!("space:{fixture_space}")).cloned()).unwrap_or(Value::Null);
     ensure!(switcher["kind"] == "switcher" && current_row["checked"] == true, "the switcher: {switcher}");
-    ensure!(switcher_ids.iter().any(|id| id == &format!("session:{first_session_id}")) && switcher_ids.ends_with(&["new-session".to_owned(), "rename-session".to_owned(), "close-session".to_owned(), "add-server".to_owned()]) && session_count > 0, "the switcher's session rows: {switcher}");
+    ensure!(switcher_ids.first().map(String::as_str) == Some("orchestrator") && switcher_ids.ends_with(&["new-session".to_owned(), "new-session-on-host".to_owned(), "add-server".to_owned()]) && session_count > 0, "the switcher's rows: {switcher}");
     window.update(cx, |c, _, cx| c.key(&gpui::KeyDownEvent { keystroke: wheel_gpui::keymap::KeyChord::parse("escape").unwrap().keystroke(), is_held: false, prefer_character_input: false }, cx))?;
     ensure!(title_state(cx)?["menu"].is_null(), "Esc did not close the switcher");
     // The eye takes the window to Agents mode and back.

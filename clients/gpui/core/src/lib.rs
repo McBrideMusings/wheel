@@ -40,6 +40,7 @@ pub mod speech_settings;
 pub mod spoken;
 pub mod status;
 pub mod strip;
+pub mod switcher;
 pub mod toasts;
 pub mod terminal;
 pub mod topic;

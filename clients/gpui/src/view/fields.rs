@@ -15,6 +15,7 @@ pub enum FieldId {
     SpaceName,
     WindowName,
     CommandSearch,
+    SwitcherFilter,
     ConversationSearch,
     ProcessFilter,
     SettingsSearch(Topic),
@@ -57,6 +58,9 @@ impl Client {
         if let Some(p) = &self.command_palette {
             open.push((FieldId::CommandSearch, p.query.clone(), p.placeholder().to_string()));
         }
+        if self.switcher_open() {
+            open.push((FieldId::SwitcherFilter, self.switcher.filter.clone(), self.switcher_placeholder().to_owned()));
+        }
         if self.settings_open {
             match &self.settings_edit {
                 Some(SettingsEdit::Field(f)) => open.push((FieldId::SettingValue(f.clone()), self.settings.text(f), String::new())),
@@ -98,6 +102,7 @@ impl Client {
                 }
             }
             FieldId::CommandSearch => self.command_palette_typed(&text),
+            FieldId::SwitcherFilter => self.switcher_typed(&text),
             FieldId::ConversationSearch => {
                 let Some(p) = self.conversations.open.as_mut() else { return };
                 p.query = text.replace(['\n', '\r'], " ");

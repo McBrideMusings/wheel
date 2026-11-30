@@ -766,6 +766,31 @@ impl Client {
                 }
                 None
             }
+            // The host and space switcher: open, close, type the filter, move the selection, or choose a row.
+            "/switcher" => {
+                match q("action").as_deref() {
+                    Some("open") => {
+                        if !self.switcher_open() {
+                            self.open_switcher();
+                        }
+                    }
+                    Some("close") => self.close_title_menu(),
+                    Some("type") if self.switcher_open() => self.switcher_typed(&q("text").unwrap_or_default()),
+                    Some("key") if self.switcher_open() => {
+                        let Some(key) = q("key") else { return refuse(BAD, "key= is required") };
+                        if !self.switcher_key(&key) {
+                            return refuse(BAD, "key is escape, up, down, tab or enter");
+                        }
+                    }
+                    Some("select") if self.switcher_open() => {
+                        let Some(item) = q("item") else { return refuse(BAD, "item= is required") };
+                        self.run_switcher(&item);
+                    }
+                    Some("type" | "key" | "select") => return refuse(BAD, "the switcher is not open"),
+                    _ => return refuse(BAD, "action is open, close, type, key or select"),
+                }
+                None
+            }
             "/mode" => {
                 let Some(mode) = q("mode") else { return refuse(BAD, "mode= is required") };
                 if !self.mode_offered(&mode) {
