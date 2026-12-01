@@ -2277,14 +2277,14 @@ async fn statuses(run: Run, agent_pane: String, agent_name: String, agent_rect: 
     for _ in 0..300 {
         pump(&mut connection, 100, &mut layouts, window, cx).await?;
         let status = status_now(cx)?;
-        if status == Some(wheel_proto::PaneStatus::Working) && !saw_working {
+        if matches!(status, Some(wheel_proto::PaneStatus::Working { .. })) && !saw_working {
             saw_working = true;
             draw(window, None, cx)?;
             draw(window, Some(output.join("client-status-working.png")), cx)?;
             marks_while_working = window.update(cx, |c, _, _| c.space_marks())?;
         }
         let (state, rows) = rows(cx)?;
-        if saw_working && state == "ready" && rows.iter().all(|r| !r.open) && status != Some(wheel_proto::PaneStatus::Working) {
+        if saw_working && state == "ready" && rows.iter().all(|r| !r.open) && !matches!(status, Some(wheel_proto::PaneStatus::Working { .. })) {
             break;
         }
     }
@@ -2327,7 +2327,7 @@ async fn statuses(run: Run, agent_pane: String, agent_name: String, agent_rect: 
         pump(&mut connection, 100, &mut layouts, window, cx).await?;
         let status = status_now(cx)?;
         let (state, rows) = rows(cx)?;
-        if !matches!(status, Some(wheel_proto::PaneStatus::NeedsYou { .. } | wheel_proto::PaneStatus::Working)) && state == "ready" && rows.iter().all(|r| !r.open) {
+        if !matches!(status, Some(wheel_proto::PaneStatus::NeedsYou { .. } | wheel_proto::PaneStatus::Working { .. })) && state == "ready" && rows.iter().all(|r| !r.open) {
             after_answer = status;
             break;
         }

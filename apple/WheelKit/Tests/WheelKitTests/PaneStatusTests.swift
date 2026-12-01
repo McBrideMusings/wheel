@@ -8,9 +8,17 @@ struct PaneStatusTests {
     @Test func readsEveryPaneAndSpaceStatusFromTheListing() throws {
         guard case let .status(_, _, _, _, _, _, spaces, _, _, _, _, _, _, _) = try ServerMsg.decode(listing) else { Issue.record("wrong case"); return }
         #expect(spaces[0].status == .needsYou(waiting: 2))
-        #expect(spaces[0].paneStatuses == ["p1": .needsYou(waiting: 2), "p2": .working])
+        #expect(spaces[0].paneStatuses == ["p1": .needsYou(waiting: 2), "p2": .working()])
         // Status is not part of what a pane is.
         #expect(spaces[0].root.panes.map(\.id) == ["p1", "p2"])
+    }
+
+    @Test func aWorkingStatusCarriesItsProgress() throws {
+        let status = try JSONDecoder().decode(PaneStatus.self, from: Data(#"{"kind":"working","progress":40}"#.utf8))
+        #expect(status == .working(progress: 40))
+        #expect(status.label == "Working, 40%")
+        #expect(status.rank == .working)
+        #expect(PaneStatus.working().label == "Working")
     }
 
     @Test func aWaitingStatusCarriesItsReason() throws {
@@ -49,7 +57,7 @@ struct PaneStatusTests {
         #expect(status == .stopped)
         #expect(spaceStatus == .stopped)
         let before = SpaceInfo(id: "s1", name: "s1", cwd: "/tmp", root: .pane(id: "p2", kind: .empty), focus: "p2",
-                               status: .working, paneStatuses: ["p2": .working])
+                               status: .working(), paneStatuses: ["p2": .working()])
         let after = before.applying(pane: pane, status: status, spaceStatus: spaceStatus)
         #expect(after.status == .stopped)
         #expect(after.paneStatuses == ["p2": .stopped])
@@ -80,9 +88,9 @@ struct PaneStatusTests {
         func pane(_ n: Int) -> Node { .pane(id: "p\(n)", kind: .empty) }
         let root = Node.split(id: "x", axis: .horizontal, ratio: 0.5, a: pane(1), b: .split(id: "y", axis: .horizontal, ratio: 0.5, a: pane(2), b: .split(id: "z", axis: .horizontal, ratio: 0.5, a: pane(3), b: .split(id: "w", axis: .horizontal, ratio: 0.5, a: pane(4), b: .split(id: "v", axis: .horizontal, ratio: 0.5, a: pane(5), b: pane(6))))))
         let space = SpaceInfo(id: "s1", name: "s1", cwd: "/tmp", root: root, focus: "p1", status: .needsYou(waiting: 1),
-                              paneStatuses: ["p1": .idle, "p2": .working, "p3": .needsYou(waiting: 1), "p4": .working, "p5": .stopped, "p6": .idle])
+                              paneStatuses: ["p1": .idle, "p2": .working(), "p3": .needsYou(waiting: 1), "p4": .working(), "p5": .stopped, "p6": .idle])
         let all = space.agentStatuses(shown: Set(StatusRank.allCases))
-        #expect(all.marks == [.needsYou(waiting: 1), .stopped, .working, .working])
+        #expect(all.marks == [.needsYou(waiting: 1), .stopped, .working(), .working()])
         #expect(all.more == 2)
         let noIdle = space.agentStatuses(shown: [.needsYou, .stopped, .working])
         #expect(noIdle.marks.count == 4 && noIdle.more == 0)

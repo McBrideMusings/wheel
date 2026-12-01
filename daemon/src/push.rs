@@ -323,14 +323,17 @@ impl AppState {
         })
     }
 
-    /// What the agent in `pane` is waiting on, from the permission request in front of it.
-    fn waiting_on(&self, pane: &str) -> String {
+    /// What the agent in `pane` is waiting on: the permission request in front of it, else the
+    /// reason its status gives (a terminal agent's hook, a program's OSC 7501 message).
+    fn waiting_on(&self, pane: &str, reason: Option<String>) -> String {
         let agent = self.pane_agent(pane);
         let perms = self.perms.list();
         perms
             .iter()
             .find(|p| agent.as_deref() == Some(p.agent.as_str()) || p.agent == pane)
-            .map_or_else(|| "Waiting for you".to_string(), |p| p.title.clone())
+            .map(|p| p.title.clone())
+            .or(reason)
+            .unwrap_or_else(|| "Waiting for you".to_string())
     }
 }
 
@@ -488,17 +491,18 @@ pub(crate) fn follow(state: Arc<AppState>) {
                     let Some(new) = status else { continue };
                     let name = state.pane_space(&pane).map_or(space.clone(), |(_, n)| n);
                     match new {
-                        PaneStatus::NeedsYou { .. } if !matches!(old, Some(PaneStatus::NeedsYou { .. })) => {
-                            let body = state.waiting_on(&pane);
+                        PaneStatus::NeedsYou { reason, .. } if !matches!(old, Some(PaneStatus::NeedsYou { .. })) => {
+                            let body = state.waiting_on(&pane, reason);
                             state.push_notify(Notice { event: Event::NeedsYou, space, pane, title: format!("{name} needs you"), body });
                         }
-                        PaneStatus::Stopped { .. } if old.is_some_and(|o| !matches!(o, PaneStatus::Stopped { .. })) => {
+                        PaneStatus::Stopped { reason } if old.is_some_and(|o| !matches!(o, PaneStatus::Stopped { .. })) => {
                             state.push_notify(Notice {
                                 event: Event::Failed,
                                 space,
                                 pane,
                                 title: format!("{name} stopped"),
-                                body: "The agent stopped and will not run again".into(),
+                                // A program in a terminal says why it failed (OSC 7501 error).
+                                body: reason.unwrap_or_else(|| "The agent stopped and will not run again".into()),
                             });
                         }
                         _ => {}

@@ -39,6 +39,7 @@ mod page_run;
 mod pane_info;
 mod pi;
 mod procs;
+mod program_status;
 mod proxy;
 mod activity;
 mod push;

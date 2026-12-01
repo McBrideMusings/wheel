@@ -2803,7 +2803,7 @@ impl Client {
         let r = p.rect;
         let native = self.native_panes.contains(&p.leaf.id);
         crate::crash_guard::mark_pane(&p.leaf.id);
-        let spinner = matches!(p.leaf.status, Some(PaneStatus::Working)).then(|| self.spinner(&p.leaf.id, cx));
+        let spinner = matches!(p.leaf.status, Some(PaneStatus::Working { .. })).then(|| self.spinner(&p.leaf.id, cx));
         let body = if self.quarantine.isolates_pane(&p.leaf.id) { self.quarantine_card(&p.leaf.id, &p.leaf.kind, cx) } else { match p.leaf.kind.as_str() {
             "browser" if native => {
                 let state = self.browsers.get(&p.leaf.id).cloned().unwrap_or_default();

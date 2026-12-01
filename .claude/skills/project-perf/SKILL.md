@@ -26,6 +26,7 @@ Wheel; `--live` only reads the running one. Each records with the app's `POST /m
 | layout | `bash .claude/skills/project-verify/tools/grid-motion.sh` | anything under `clients/gpui`; a change to spaces or terminals |
 | build | `bash .claude/skills/project-verify/tools/perf-build.sh` | a test that runs cargo, a change to `Cargo.toml`, `.cargo/config.toml` or a build script |
 | transcript links | `python3 clients/gpui/tools/check.py` (its `chat_links` step; `target/check/links-cost.json`) | `clients/gpui/src/chat_links.rs`, `clients/gpui/src/view/links.rs`, or how the GPUI transcript caches and measures rows |
+| terminal output | `cargo test -p wheeld --release --lib program_status::tests::scan_throughput -- --ignored --nocapture` | `daemon/src/program_status.rs`, or how `daemon/src/pty.rs`'s reader thread handles output |
 | plugin keystroke | `bash .claude/skills/project-verify/tools/perf-plugin.sh` | anything under `apple/WheelUI/Sources/WheelUI/Plugin` or `Components`, `apple/WheelLuau`, `clients/gpui/src/view/plugin*.rs`, or a wheelhouse pane script |
 
 ## chat
@@ -157,6 +158,18 @@ second message naming the same file and pane, then reads `/state` `links` before
 | generation moves, two layout broadcasts and one turn | 0 | 0 | 8 (a move on every layout and every repeated file answer) |
 | columns measured again from the first row, same | 0 | 0 | 8 |
 | replies whose links were made again, same | | 1 (the new reply) | 24 |
+
+## terminal output
+
+Every chunk a terminal's program writes goes through the reader thread's scan for OSC 7501, OSC 9;4, OSC 133 A
+and `ESC c` (`program_status::Scanner`) before the screen sees it, so the scan's speed caps how fast a terminal can
+print. The test feeds 64 MB in 16 KB chunks, once as plain lines with no escape and once dense with colour
+escapes, and prints MB/s for each.
+
+| Measure | Limit | Now | Broken |
+| --- | --- | --- | --- |
+| plain output, MB/s | over 2000 | 3554 | 920 (Ground read a byte at a time with a per-byte allocation, no ESC search) |
+| output dense with colour escapes, MB/s | over 300 | 1491 | |
 
 ## plugin keystroke
 

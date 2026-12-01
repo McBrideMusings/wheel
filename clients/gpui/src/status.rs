@@ -23,7 +23,7 @@ pub fn dot_with(status: &PaneStatus, shown: &HashSet<&'static str>, id: impl Int
     // Hovering the mark names its status, as the Swift client's `.help(status.label)` does.
     let slot = div().id(id.clone()).tooltip(crate::tooltip::tip(&label(status))).w(px(12.)).h(px(12.)).flex().items_center().justify_center().flex_none();
     let mark = match status {
-        PaneStatus::Working => return Some(match spinner {
+        PaneStatus::Working { .. } => return Some(match spinner {
             Some(view) => slot.child(view),
             None => slot.child(arc(id)),
         }.into_any_element()),

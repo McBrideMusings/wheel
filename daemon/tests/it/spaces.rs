@@ -4716,7 +4716,7 @@ async fn a_terminal_pane_follows_what_its_agent_reports() {
     };
     // A reason is kept for a waiting agent, cut to one line, and dropped for any other status.
     for (reported, why, shown) in [
-        (ReportedStatus::Working, Some("not waiting"), PaneStatus::Working),
+        (ReportedStatus::Working, Some("not waiting"), PaneStatus::Working { progress: None }),
         (
             ReportedStatus::NeedsYou,
             Some("Bash: make\ntest "),
@@ -4791,7 +4791,7 @@ async fn a_terminal_pane_follows_what_its_agent_reports() {
     ok(&mut ws, typed(21, b"\r")).await;
     assert_eq!(
         layout(&mut ws).await.0[0].status,
-        Some(PaneStatus::Working),
+        Some(PaneStatus::Working { progress: None }),
         "answering the prompt is working again"
     );
     ok(&mut ws, report_why(ReportedStatus::NeedsYou, Some("Bash: make"))).await;
@@ -8596,5 +8596,121 @@ async fn an_unreadable_layout_is_moved_aside_and_wheeld_starts_empty() {
         std::fs::read_to_string(dir.join(&aside[0])).unwrap(),
         "{\"spaces\": [{\"id\": 7}]"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The status wheeld shows for `pane`.
+fn status_of(root: &Node, pane: &str) -> Option<wheel_proto::PaneStatus> {
+    match root {
+        Node::Pane { id, status, .. } if id == pane => status.clone(),
+        Node::Pane { .. } => None,
+        Node::Split { a, b, .. } => status_of(a, pane).or_else(|| status_of(b, pane)),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn any_program_in_a_terminal_reports_its_status_in_band() {
+    use base64::Engine;
+    use wheel_proto::PaneStatus;
+    let dir = std::env::temp_dir().join(format!("wheel-program-status-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
+    let report = |body: &str| format!("printf '\\033]7501;{body}\\033\\\\'\n");
+    let script = |name: &str, body: String| {
+        let path = dir.join(name);
+        std::fs::write(&path, body).unwrap();
+        path.display().to_string()
+    };
+    // A state file starts the terminal sampler, as every real wheeld has one.
+    let (url, _daemon) = start_daemon(Some(dir.join("spaces.json"))).await;
+    let mut ws = connect(&url).await;
+    created(&mut ws, new_space("/tmp")).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let space = spaces[0].id.clone();
+    let pane = first_pane(&spaces[0].root);
+    ok(&mut ws, terminal(&pane)).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let term = term_of(&spaces[0], &pane).expect("a terminal");
+    let mut req = 100;
+    let mut typed = async |ws: &mut Ws, text: &str| {
+        req += 1;
+        ok(ws, ClientMsg::TermInput { req: Some(req), id: term.clone(), data: wheel_proto::encode_bytes(text.as_bytes()) }).await;
+    };
+    let view = |pane: Option<&str>| ClientMsg::View {
+        req: Some(40),
+        window: "w1".into(),
+        session: None,
+        space: Some(space.clone()),
+        pane: pane.map(str::to_owned),
+    };
+    async fn until(ws: &mut Ws, pane: &str, want: Option<PaneStatus>, what: &str) {
+        let mut seen = None;
+        for _ in 0..300 {
+            seen = status_of(&layout(ws).await.0[0].root, pane);
+            if seen == want {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("{what}: wanted {want:?}, the pane shows {seen:?}");
+    }
+
+    // Case 1: a program that is no coding agent says it works, then that it is idle. No client
+    // shows the pane, so the finished turn reads done until one does, as a hook report's does.
+    let s = script("work-idle.sh", format!("{}sleep 1\n{}sleep 30\n", report("state=working:app=build"), report("state=idle:app=build")));
+    typed(&mut ws, &format!("sh {s}\r")).await;
+    until(&mut ws, &pane, Some(PaneStatus::Working { progress: None }), "working").await;
+    until(&mut ws, &pane, Some(PaneStatus::Done), "idle after working, unseen").await;
+    ok(&mut ws, view(Some(&pane))).await;
+    until(&mut ws, &pane, Some(PaneStatus::Idle), "idle once shown").await;
+    ok(&mut ws, view(None)).await;
+    typed(&mut ws, "\x03").await;
+    until(&mut ws, &pane, None, "the idle record ends with its program").await;
+
+    // Case 3: working clears when its program exits, with no last report and no prompt mark.
+    let s = script("work-exit.sh", format!("{}sleep 1\n", report("state=working")));
+    typed(&mut ws, &format!("sh {s}\r")).await;
+    until(&mut ws, &pane, Some(PaneStatus::Working { progress: None }), "working").await;
+    until(&mut ws, &pane, None, "working clears on exit").await;
+    // ... and when a new shell prompt begins (OSC 133 A), the program still running.
+    let s = script("work-prompt.sh", format!("{}sleep 1\nprintf '\\033]133;A\\007'\nsleep 30\n", report("state=working")));
+    typed(&mut ws, &format!("sh {s}\r")).await;
+    until(&mut ws, &pane, Some(PaneStatus::Working { progress: None }), "working").await;
+    until(&mut ws, &pane, None, "working clears at a prompt mark").await;
+    typed(&mut ws, "\x03").await;
+
+    // Case 4: done outlives its program and stays until a client shows the pane.
+    let s = script("done.sh", report(&format!("state=done:msg={}", b64("Built 3 targets"))));
+    typed(&mut ws, &format!("sh {s}\r")).await;
+    until(&mut ws, &pane, Some(PaneStatus::Done), "done").await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    until(&mut ws, &pane, Some(PaneStatus::Done), "done survives its program's exit and the sampler").await;
+    ok(&mut ws, view(Some(&pane))).await;
+    until(&mut ws, &pane, None, "done goes once shown").await;
+    ok(&mut ws, view(None)).await;
+
+    // Blocked asks for the person, with the program's message as the reason; error stops.
+    let s = script(
+        "blocked.sh",
+        format!("{}sleep 30\n", report(&format!("state=blocked:kind=permission:msg={}", b64("Deploy to prod?")))),
+    );
+    typed(&mut ws, &format!("sh {s}\r")).await;
+    until(&mut ws, &pane, Some(PaneStatus::NeedsYou { waiting: 1, reason: Some("Deploy to prod?".into()) }), "blocked").await;
+    typed(&mut ws, "\x03").await;
+    until(&mut ws, &pane, None, "blocked clears when its program is interrupted").await;
+    let s = script("error.sh", report(&format!("state=error:msg={}", b64("exit 2"))));
+    typed(&mut ws, &format!("sh {s}\r")).await;
+    until(&mut ws, &pane, Some(PaneStatus::Stopped { reason: Some("exit 2".into()) }), "error").await;
+    ok(&mut ws, view(Some(&pane))).await;
+    until(&mut ws, &pane, None, "error goes once shown").await;
+    ok(&mut ws, view(None)).await;
+
+    // Case 5: OSC 9;4 progress, read once a full reset has ended the OSC 7501 reports above.
+    let s = script("progress.sh", "printf '\\033c\\033]9;4;1;40\\007'\nsleep 30\n".into());
+    typed(&mut ws, &format!("sh {s}\r")).await;
+    until(&mut ws, &pane, Some(PaneStatus::Working { progress: Some(40) }), "progress").await;
+    typed(&mut ws, "\x03").await;
+    until(&mut ws, &pane, None, "progress clears when its program is interrupted").await;
     let _ = std::fs::remove_dir_all(&dir);
 }

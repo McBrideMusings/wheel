@@ -134,7 +134,7 @@ public enum SessionCaption {
     /// The question asked before closing a space whose agents are working, or nil when none is:
     /// "Close wheel? 2 agents are working. Closing ends them and every terminal in it."
     public static func closeQuestion(_ space: SpaceInfo) -> String? {
-        let working = space.paneStatuses.values.filter { $0 == .working }.count
+        let working = space.paneStatuses.values.filter { $0.rank == .working }.count
         guard working > 0 else { return nil }
         return working == 1
             ? "Close \(space.name)? 1 agent is working. Closing ends it and every terminal in it."

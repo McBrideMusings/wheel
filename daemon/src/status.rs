@@ -65,9 +65,9 @@ pub(crate) fn pane_status(
             reason: message.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_owned),
         },
         AgentState::Busy { .. } | AgentState::Starting | AgentState::Switching => {
-            PaneStatus::Working
+            PaneStatus::Working { progress: None }
         }
-        AgentState::Ready if background > 0 => PaneStatus::Working,
+        AgentState::Ready if background > 0 => PaneStatus::Working { progress: None },
         AgentState::Ready | AgentState::Unknown(_) => PaneStatus::Idle,
     })
 }
@@ -105,19 +105,20 @@ impl AppState {
                             waiting,
                             reason: None,
                         }),
-                    // A terminal's agent says for itself, through the hooks its wrapper added.
-                    PaneKind::Terminal {
-                        term,
-                        agent: Some(_),
-                        ..
-                    } => reports.get(term).map(|reported| match reported.status {
-                        ReportedStatus::NeedsYou => PaneStatus::NeedsYou {
-                            waiting: 1,
-                            reason: reported.reason.clone(),
-                        },
-                        ReportedStatus::Working => PaneStatus::Working,
-                        ReportedStatus::Idle => PaneStatus::Idle,
-                    }),
+                    // A terminal's agent says for itself, through the hooks its wrapper added, and
+                    // any program in it through OSC 7501 or OSC 9;4; the higher rank shows.
+                    PaneKind::Terminal { term, agent, .. } => {
+                        let hook = agent.as_ref().and(reports.get(term)).map(|reported| match reported.status {
+                            ReportedStatus::NeedsYou => PaneStatus::NeedsYou {
+                                waiting: 1,
+                                reason: reported.reason.clone(),
+                            },
+                            ReportedStatus::Working => PaneStatus::Working { progress: None },
+                            ReportedStatus::Idle => PaneStatus::Idle,
+                        });
+                        let program = self.terms.lock().unwrap().get(term).and_then(|h| h.term.program_status());
+                        PaneStatus::of_space(hook.into_iter().chain(program))
+                    }
                     _ => None,
                 };
                 let in_turn = match kind {
@@ -129,7 +130,7 @@ impl AppState {
                     }
                     PaneKind::Terminal { .. } => matches!(
                         status,
-                        Some(PaneStatus::Working | PaneStatus::NeedsYou { .. })
+                        Some(PaneStatus::Working { .. } | PaneStatus::NeedsYou { .. })
                     ),
                     _ => false,
                 };
@@ -171,6 +172,7 @@ impl AppState {
     /// sent.
     pub(crate) fn refresh_statuses(&self) {
         let spaces = self.spaces();
+        self.program_status_seen(&spaces);
         // A turn ended when a pane that was in a turn is now idle; this pass reads statuses
         // without the done mark, which the second pass adds.
         let mut turning = std::collections::HashSet::new();
@@ -271,6 +273,19 @@ impl AppState {
         self.refresh_statuses();
     }
 
+    /// A program's done or error record waits for the person; a client showing its pane is the
+    /// person seeing it, whether it was shown before the record came or after.
+    fn program_status_seen(&self, spaces: &Spaces) {
+        let terms = self.terms.lock().unwrap();
+        for (pane, kind) in spaces.spaces.iter().flat_map(|space| space_panes(space)) {
+            if let PaneKind::Terminal { term, .. } = kind {
+                if let Some(held) = terms.get(term).filter(|_| self.views.shows(pane)) {
+                    held.term.program_status_seen();
+                }
+            }
+        }
+    }
+
     /// The panes whose last turn ended after they were last shown, and that no client shows now.
     fn done_panes(&self) -> std::collections::HashSet<String> {
         let book = self.statuses.lock().unwrap();
@@ -323,7 +338,7 @@ mod tests {
     #[test]
     fn a_ready_agent_with_background_tasks_is_working() {
         assert_eq!(pane_status(Some(&AgentState::Ready), 0, 0), Some(PaneStatus::Idle));
-        assert_eq!(pane_status(Some(&AgentState::Ready), 0, 2), Some(PaneStatus::Working));
+        assert_eq!(pane_status(Some(&AgentState::Ready), 0, 2), Some(PaneStatus::Working { progress: None }));
     }
 
     #[test]
