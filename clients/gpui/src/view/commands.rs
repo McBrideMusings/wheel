@@ -47,7 +47,7 @@ pub struct PaletteReqs {
 /// What a pane is called in the palette.
 pub fn palette_name(leaf: &Leaf) -> String {
     match leaf.kind.as_str() {
-        "empty" => "Empty pane".into(),
+        "empty" => crate::tray::NEW_PANE.into(),
         "terminal" => "Terminal".into(),
         "agent" => capitalized(leaf.agent.as_deref().unwrap_or("agent")),
         _ => leaf.label.clone(),

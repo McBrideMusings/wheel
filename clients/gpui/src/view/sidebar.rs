@@ -933,7 +933,7 @@ impl Client {
             "agent" => capitalized(leaf.harness.as_deref().unwrap_or("agent")),
             "web" | "plugin" => leaf.label.clone(),
             "browser" => "Browser".into(),
-            "empty" => "Empty pane".into(),
+            "empty" => crate::tray::NEW_PANE.into(),
             _ => leaf.id.clone(),
         }
     }

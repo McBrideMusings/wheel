@@ -143,7 +143,8 @@ impl Client {
             return header::orchestrator_row(self.viewport.0, &plugins, self.space_id.is_some(), &name, self.pinned, queue.as_ref().map(|q| (q.count, q.tone.as_str())), topic, self.server_mark().as_ref());
         }
         let host = crate::directory::groups().into_iter().find(|g| g.key == self.server()).map_or_else(|| self.server().to_owned(), |g| g.name);
-        let pane = self.focus.current.as_deref().and_then(|id| self.leaf(id)).map(|leaf| (header::tile_mark(&leaf.kind, leaf.harness.as_deref()).to_owned(), self.pane_label(&leaf)));
+        // A pane with no type yet gets no tile; its dimmed name says it is waiting for one.
+        let pane = self.focus.current.as_deref().and_then(|id| self.leaf(id)).map(|leaf| (if leaf.kind == "empty" { String::new() } else { header::tile_mark(&leaf.kind, leaf.harness.as_deref()).to_owned() }, self.pane_label(&leaf)));
         let needs_you = self.session_spaces().iter().flat_map(|s| s.shown()).any(|l| matches!(l.status, Some(PaneStatus::NeedsYou { .. })));
         header::row(self.viewport.0, &header::Shown { space: name, host, pane, agents_mode: self.mode == "agents", agents_offered: self.mode_offered("agents"), needs_you, sidebar: self.sidebar_shown() })
     }
@@ -464,7 +465,8 @@ impl Client {
                     el = if self.renaming_window() {
                         el.child(div().flex_1().min_w(px(0.)).overflow_hidden().child(self.window_title_element(&chip.label)))
                     } else {
-                        el.child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().text_size(px(13.)).text_color(rgb(if chip.label.is_empty() { racks::TEXT_TERTIARY } else { racks::TEXT_PRIMARY }))
+                        let placeholder = chip.label.is_empty() || chip.icon.is_empty();
+                        el.child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().text_size(px(13.)).text_color(rgb(if placeholder { racks::TEXT_TERTIARY } else { racks::TEXT_PRIMARY }))
                             .child(if chip.label.is_empty() { "No pane".to_owned() } else { chip.label.clone() }))
                     };
                 }
