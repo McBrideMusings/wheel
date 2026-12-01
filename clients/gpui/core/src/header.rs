@@ -277,10 +277,10 @@ fn tabs(list: &[Tab], x: f32, end: f32) -> Vec<Chip> {
     // Count by width, not by dividing: a quotient that is exactly n in reals can floor to n - 1 in f32.
     let fit = (1..=n).take_while(|&k| k as f32 * w + (k as f32 - 1.) * TAB_GAP <= room + 0.5).count();
     let mut picked: Vec<&Tab> = list.iter().take(fit).collect();
-    if let (Some(shown), Some(last)) = (list.iter().position(|t| t.shown), fit.checked_sub(1)) {
-        if shown > last {
-            picked[last] = &list[shown];
-        }
+    if let (Some(shown), Some(last)) = (list.iter().position(|t| t.shown), fit.checked_sub(1))
+        && shown > last
+    {
+        picked[last] = &list[shown];
     }
     picked.into_iter().enumerate().map(|(i, tab)| {
         let mut c = chip(Hit::Tab(tab.id.clone()), Rect { x: x + i as f32 * (w + TAB_GAP), y: TAB_Y, w, h: TAB_H }, &tab.name, "");
