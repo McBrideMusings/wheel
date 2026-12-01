@@ -4450,7 +4450,7 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
     // Spaces mode: the session pill, a tab per space of the session, the eye, the palette, new space.
     let order = row_ids(&title);
     let tab_ids: Vec<String> = window.update(cx, |c, _, _| c.session_spaces().iter().map(|s| format!("tab-{}", s.id)).collect())?;
-    let mut want = vec!["host".to_owned()];
+    let mut want = vec!["sidebar".to_owned(), "host".to_owned()];
     want.extend(tab_ids);
     want.extend(["eye", "palette", "new-space"].map(str::to_owned));
     ensure!(order == want, "the Spaces row's order: {order:?}, want {want:?} ({title})");
