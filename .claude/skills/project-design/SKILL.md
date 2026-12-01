@@ -27,11 +27,16 @@ against it; it holds no design itself.
    A page that will show on the phone is checked at 390 pt first: set its split with
    `wheel pane ratio <split> <share>` until `wheel pane shot` is about 780 px wide, and look at
    every section.
-6. **Lint**: `tools/lint.sh` exits 0.
+6. **Match a reference.** When the request points at a reference (another app, a screenshot, a
+   comp), put each rendered PNG beside it and list every element that differs: placement, size,
+   fill, icon, spacing. A difference left is not done. A snapshot draws the app's own content
+   only: the traffic lights and any native title bar strip are AppKit's and never appear in it,
+   so the window's title-bar setup is read in the code and stated, never assumed from a shot.
+7. **Lint**: `tools/lint.sh` exits 0.
 
 `tools/shots.sh` needs the GPUI app (`python3 clients/gpui/tools/build.py`, or one named by `WHEEL_MAC_APP`) and
 `cargo build`, the same as `project-verify`'s Mac checks, whose `lib.sh` and `mac-lib.sh` it
 sources. It runs its own daemon and app and never touches the person's running Wheel.
 
-Done means every state of every touched surface was rendered and looked at, `DESIGN.md`
+Done means every state of every touched surface was rendered and looked at (beside the reference, when there is one), `DESIGN.md`
 describes what was built, and `tools/lint.sh` passes.
