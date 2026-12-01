@@ -13,6 +13,8 @@ use std::cell::Cell;
 pub struct LinkState {
     /// `chat.links.*` and `links.*` as resolved for each space; `None` is the machine's.
     pub settings: HashMap<Option<String>, Settings>,
+    /// Each (space, key) value `settings` was made from, so the same value again changes nothing.
+    setting_values: HashMap<(Option<String>, String), String>,
     /// Each (directory, path) asked about, and the answer.
     probes: RefCell<HashMap<(String, String), Probe>>,
     /// Files a frame found that wheeld has not been asked about yet.
@@ -31,6 +33,9 @@ pub struct LinkState {
     /// Moves when what a link shows changed (a probe's answer, a pane's chip, an agent's space
     /// or directory, a setting), so a reply's cached links are made again.
     generation: Cell<u64>,
+    /// Moves per directory when a file there was answered (a probe, an image), so only the
+    /// transcripts whose paths start there are made again.
+    dirs: std::cell::RefCell<HashMap<String, u64>>,
     /// What the links last read from the layout: every pane's chip, every agent's space and
     /// directory. The generation moves only when it differs.
     read_from_layout: Vec<String>,
@@ -80,8 +85,17 @@ impl LinkState {
     pub fn generation(&self) -> u64 {
         self.generation.get()
     }
+    /// What the links of a transcript whose paths start in `dir` were made from: the window's
+    /// generation and `dir`'s.
+    pub fn generation_in(&self, dir: &str) -> (u64, u64) {
+        (self.generation.get(), self.dirs.borrow().get(dir).copied().unwrap_or(0))
+    }
     pub fn moved(&self) {
         self.generation.set(self.generation.get() + 1);
+    }
+    /// A file in `dir` was answered: only the transcripts reading paths from `dir` change.
+    pub fn moved_in(&self, dir: &str) {
+        *self.dirs.borrow_mut().entry(dir.to_owned()).or_default() += 1;
     }
     /// Files asked about whose answers have not come.
     pub fn waiting(&self) -> usize {
@@ -103,9 +117,16 @@ impl Client {
     /// Take one resolved setting for `space`.
     pub(super) fn link_setting(&mut self, space: Option<&str>, key: &str, value: &str) {
         if key.starts_with("chat.links.") || key.starts_with("links.") {
+            // What `space` read for `key` before: its own value, else the machine's. A space's
+            // settings come each time it is first shown, mostly the values it already reads.
+            let values = &mut self.links.setting_values;
+            let before = values.get(&(space.map(str::to_owned), key.to_owned())).or_else(|| values.get(&(None, key.to_owned()))).cloned();
+            values.insert((space.map(str::to_owned), key.to_owned()), value.to_owned());
             let base = self.link_settings(space);
             self.links.settings.entry(space.map(str::to_owned)).or_insert(base).apply(key, value);
-            self.links.moved();
+            if before.as_deref() != Some(value) {
+                self.links.moved();
+            }
         }
     }
     /// The chip for pane `id`: `p1958 · Claude`; none when no space holds it.
@@ -231,8 +252,8 @@ impl Client {
         self.log(format!("link file {} in {}: {}", key.1, key.0, if found { resolved } else { "missing" }));
         let answer = if found { Probe::Found(resolved.to_owned()) } else { Probe::Missing };
         // The same answer again (a re-ask after a row) changes nothing a link shows.
-        if self.links.probes.borrow_mut().insert(key, answer.clone()).as_ref() != Some(&answer) {
-            self.links.moved();
+        if self.links.probes.borrow_mut().insert(key.clone(), answer.clone()).as_ref() != Some(&answer) {
+            self.links.moved_in(&key.0);
         }
         true
     }
@@ -479,5 +500,22 @@ pub(super) fn card_text(address: &str) -> String {
         Some(Target::Space(name)) => format!("Space {name}"),
         Some(Target::Artifact(name)) => format!("Artifact {name}"),
         _ => address.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LinkState;
+
+    #[test]
+    fn an_answer_moves_only_its_directory() {
+        let links = LinkState::default();
+        let (a, b) = (links.generation_in("/a"), links.generation_in("/b"));
+        links.moved_in("/a");
+        assert_ne!(links.generation_in("/a"), a);
+        assert_eq!(links.generation_in("/b"), b);
+        let b = links.generation_in("/b");
+        links.moved();
+        assert_ne!(links.generation_in("/b"), b, "a window-wide change moves every directory");
     }
 }

@@ -53,23 +53,32 @@ core, and under 120 `file_peek` lines a minute in `~/Library/Logs/wheel/wheeld.l
 
 Sixteen spaces, each an agent pane of 40 replies and a terminal, the last on screen: four sidebar toggles, then 2.5 s
 of window resize, then, with the sidebar open, 4 s idle and eight switches among the first four spaces (`POST
-/spacetap`, what a click on a sidebar row runs), every request with `quiet=1`. A hidden space stays mounted and must
-cost nothing when the grid changes size.
+/spacetap`, what a click on a sidebar row runs), then the same eight through the title row's tabs (`POST
+/title?id=tab-<space>`), every request with `quiet=1`. Before the switches the second space's transcript is scrolled to
+its top (`POST /pane/scroll`); `/state` `panes.<p>.scroll` must read the same after all sixteen. A hidden space stays
+mounted and must cost nothing when the grid changes size.
 
-| Measure | Limit | Now (4 spaces of 3 replies) |
+| Measure | Limit | Now (16 spaces of 40 replies) |
 | --- | --- | --- |
 | panes of a hidden space that draw their body, sidebar toggles or window resize | none | none |
 | terminal resizes, four sidebar toggles | 8 | 4 |
-| four sidebar toggles, duration | 5 s | 3.3 s |
-| eight switches: each switches the space | 8 | 8 |
-| press to the end of the frame that shows the space | 17 ms | 4-10 ms |
-| worst frame, eight switches (`BIG=<n>`: 100 ms) | 50 ms | 9.5 ms |
+| four sidebar toggles, duration | 5 s | 3.5 s |
+| eight switches, row taps and tab presses: each switches the space | 8 | 8 |
+| press to the end of the frame that shows the space, row taps and tab presses | 17 ms | 4-9 ms |
+| worst frame, eight switches each way (`BIG=<n>`: 100 ms) | 50 ms | 9 ms (`BIG=300`: 7 ms) |
+| a transcript scrolled to its top, after sixteen switches | same top, offset, not following | same |
+| a browser pane's native view after the switches: hidden spaces', the shown space's | hidden, shown | hidden, shown |
+
+A switch's frame is mostly text shaping. GPUI keeps a shaped line only into the next frame, so `vendor/gpui_macos`'s
+`layout_line` keeps lines across frames (two generations of 8192) and a space shown again shapes none of the lines it
+showed before. A file link's answer moves only its directory's transcripts (`LinkState::generation_in`), and the
+NSWindow title is set after the frame paints.
 
 The shown agent pane draws its body again on every frame its size changes, since GPUI caches a pane's body per size
 (`Bodies::draws` counts the cache misses): 8 bodies for the toggles' 8 frames, 302 for the resize's 302. A count of
 bodies therefore grows with the frames the motion takes, and the check names the panes instead: any pane outside the
 shown space in `.bodies` fails it. Idle 4 s with the sidebar open draws 0 frames; eight switches cost the main thread
-69 ms.
+64-70 ms.
 
 ## long chat
 

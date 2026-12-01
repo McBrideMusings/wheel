@@ -231,7 +231,10 @@ impl Client {
         }
         match hit {
             Hit::Host => if self.switcher_open() { self.close_title_menu() } else { self.open_switcher() },
-            Hit::Tab(space) => self.select_space(&space.clone()),
+            Hit::Tab(space) => {
+                self.metrics.borrow_mut().pressed(space);
+                self.select_space(&space.clone());
+            }
             Hit::Eye => self.set_mode(if self.mode == "agents" { "spaces" } else { "agents" }),
             Hit::Sidebar => self.toggle_sidebar(),
             Hit::SessionMenu => self.toggle_title_menu(TitleMenu::Session),

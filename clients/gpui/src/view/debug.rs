@@ -234,13 +234,20 @@ impl Client {
                 self.show_plugin(&pane, &plugin, &plugin_pane);
                 None
             }
-            // Scrolls a plugin pane's view with no pointer: `dy=<points>` (positive is down) or `to=top|bottom`; answers the pane's `fills` and `scroll` offsets.
+            // Scrolls a plugin pane's view or an agent pane's transcript with no pointer: `dy=<points>` (positive is down) or
+            // `to=top|bottom`; a plugin pane answers its `fills` and `scroll` offsets; an agent pane's shows in `/state` `panes.<p>.scroll`.
             "/pane/scroll" => {
                 let Some(pane) = q("pane") else { return refuse(BAD, "pane= and dy=<points> or to=top|bottom are required") };
                 let dy = q("dy").map(|d| d.parse::<f64>());
                 if !matches!(dy, None | Some(Ok(_))) || matches!(dy, Some(Ok(d)) if !d.is_finite()) { return refuse(BAD, "dy= must be a number") }
                 if dy.is_none() && !matches!(q("to").as_deref(), Some("top" | "bottom")) { return refuse(BAD, "pane= and dy=<points> or to=top|bottom are required") }
-                Some(self.plugin_op(&pane, &json!({"action":"scroll","dy":dy.and_then(Result::ok),"to":q("to")}), cx))
+                if let Some(agent) = self.leaf(&pane).and_then(|l| l.agent) {
+                    if !self.scroll_column(&agent, dy.and_then(Result::ok), q("to").as_deref()) { return refuse(MISSING, "that agent pane's transcript has not been laid out") }
+                    cx.notify();
+                    None
+                } else {
+                    Some(self.plugin_op(&pane, &json!({"action":"scroll","dy":dy.and_then(Result::ok),"to":q("to")}), cx))
+                }
             }
             "/start" => {
                 let (Some(pane), Some(kind)) = (q("pane"), q("kind")) else { return refuse(BAD, "pane= and kind=terminal|agent are required") };
@@ -524,7 +531,6 @@ impl Client {
             "/spacetap" => {
                 let Some(space) = q("space") else { return refuse(BAD, "space= is required") };
                 let Some(r) = self.space_hit_rect(&space) else { return refuse(MISSING, "no such space in this window") };
-                self.metrics.borrow_mut().pressed(&space);
                 self.space_press_down(&space, r.x + r.w / 2., r.y + r.h / 2.);
                 self.pointer_up(cx);
                 None
@@ -965,6 +971,7 @@ impl Client {
                 if let Some(agent) = &leaf.agent {
                     entry["draft"] = json!(self.drafts.get(agent).cloned().unwrap_or_default());
                     entry["rows"] = json!(self.transcripts.get(agent).map(|t| t.rows.len()).unwrap_or(0));
+                    entry["scroll"] = json!(self.column_scroll(agent).map(|(top, offset, following)| json!({"top": top, "offset": offset, "following": following})));
                     entry["last_reply"] = json!(self.transcripts.get(agent).and_then(|t| t.rows.iter().rev().find_map(|r| match &r.kind {
                         crate::transcript::Kind::Reply(text) => Some(text.clone()),
                         _ => None,
