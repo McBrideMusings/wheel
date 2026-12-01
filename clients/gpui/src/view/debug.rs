@@ -736,7 +736,7 @@ impl Client {
                 None
             }
             // A press on a title-row control by its id (`sidebar`, `session`, `mode`, `plugin-<id>`,
-            // `processes`, `palette`, `pin`, `new-space`, `host`, `session-actions`, `eye`), through the row's own press.
+            // `processes`, `palette`, `pin`, `new-space`, `host`, `tab-<space>`, `eye`), through the row's own press.
             "/title" => {
                 let Some(id) = q("id") else { return refuse(BAD, "id= is required") };
                 let Some(chip) = self.header_chips().into_iter().find(|c| header::frame_id(&c.hit).as_deref() == Some(id.as_str())) else {

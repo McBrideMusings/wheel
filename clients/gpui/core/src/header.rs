@@ -1,6 +1,7 @@
-//! The window's title row (ADR-0060). In Spaces and Agents mode it holds the traffic lights, the
-//! host/space pill (globe, the space's name, the host under it), the session tab pill (the focused
-//! pane's tile, its name and `•••`), and at the right end three round buttons: the eye, ⌘ and +.
+//! The window's title row (ADR-0061). In Spaces and Agents mode it holds the traffic lights, the
+//! session pill (the host's mark, the session's name, the host under it), a tab per space of the
+//! session (its name and how many panes it holds), and at the right end three round buttons: the
+//! eye, ⌘ and +.
 //! Orchestrator mode keeps its own row: the sidebar button, the session and mode menus, the left
 //! `[[title.button]]` entries, the title with the topic line under it, then the right entries, the
 //! queue tray, Processes, ⌘K, the pin, New Space and the settings gear. Every control holds a fixed
@@ -39,9 +40,13 @@ pub const PILL_H: f32 = 34.0;
 pub const PILL_Y: f32 = (HEIGHT - PILL_H) / 2.0;
 pub const PILL_GAP: f32 = 10.0;
 pub const HOST_W: f32 = 150.0;
-pub const SESSION_PILL_W: f32 = 240.0;
-/// The session pill's `•••`: 24 pt square, 6 pt in from the pill's right end.
-pub const ACTIONS_W: f32 = 24.0;
+/// A space's tab: 180 pt wide while every tab fits, narrower down to 100 pt when they do not, 30 pt
+/// tall, 4 pt apart; the tabs that still do not fit are left out, never the shown one.
+pub const TAB_W: f32 = 180.0;
+pub const TAB_MIN_W: f32 = 100.0;
+pub const TAB_H: f32 = 30.0;
+pub const TAB_Y: f32 = (HEIGHT - TAB_H) / 2.0;
+pub const TAB_GAP: f32 = 4.0;
 pub const ROUND: f32 = 32.0;
 pub const ROUND_Y: f32 = (HEIGHT - ROUND) / 2.0;
 pub const ROUND_TRAILING: f32 = 12.0;
@@ -94,12 +99,10 @@ pub fn tile_mark(kind: &str, harness: Option<&str>) -> &'static str {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Hit {
-    /// The host/space pill; a press opens the space switcher.
+    /// The session pill: the host's mark, the session and the host; a press opens the switcher.
     Host,
-    /// The session tab pill: the focused pane's tile and name.
-    SessionPill,
-    /// The pill's `•••`; a press opens the focused pane's ⋯ menu.
-    SessionActions,
+    /// A space's tab, by the space's id; a press shows the space.
+    Tab(String),
     /// The eye; a press shows Agents mode, or Spaces mode again.
     Eye,
     Sidebar,
@@ -128,11 +131,11 @@ pub struct Chip {
     pub rect: Rect,
     /// A pill's or the title's text, a button's tooltip.
     pub label: String,
-    /// The line under the host pill's name: the host.
+    /// The line under the session pill's name: the host.
     pub detail: String,
-    /// The eye while Agents mode shows; the pin while it is on.
+    /// The eye while Agents mode shows; the pin while it is on; the shown space's tab.
     pub active: bool,
-    /// The SF Symbol a button draws; the session pill's lettermark; empty for ⌘K and the title.
+    /// The SF Symbol a button or the session pill draws; empty for ⌘K, the title and a tab.
     pub icon: String,
     pub badge: Option<String>,
     pub tint: Option<String>,
@@ -153,8 +156,7 @@ pub struct Row {
 pub fn frame_id(hit: &Hit) -> Option<String> {
     Some(match hit {
         Hit::Host => "host".into(),
-        Hit::SessionPill => "session-pill".into(),
-        Hit::SessionActions => "session-actions".into(),
+        Hit::Tab(id) => format!("tab-{id}"),
         Hit::Eye => "eye".into(),
         Hit::Sidebar => "sidebar".into(),
         Hit::SessionMenu => "session".into(),
@@ -183,13 +185,23 @@ pub struct ServerMark {
     pub session: String,
 }
 
-/// What the Spaces and Agents row shows: the space and its host, the focused pane, the mode.
+/// One space's tab: its id, its name, how many panes it holds, and whether the window shows it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tab {
+    pub id: String,
+    pub name: String,
+    pub panes: usize,
+    pub shown: bool,
+}
+
+/// What the Spaces and Agents row shows: the session and its host, the session's spaces, the mode.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
-    pub space: String,
+    pub session: String,
     pub host: String,
-    /// The focused pane's lettermark and name, None while no pane has the focus.
-    pub pane: Option<(String, String)>,
+    /// The host's SF Symbol: a Mac or a rack.
+    pub host_icon: String,
+    pub tabs: Vec<Tab>,
     pub agents_mode: bool,
     /// Whether the shown space offers Agents mode: a `[[mode]]` entry can hide it, and the eye then
     /// stays in its place disabled.
@@ -224,22 +236,46 @@ fn plugin(info: &TitleButtonInfo, x: f32) -> Chip {
 /// The Spaces and Agents row for a window `width` points wide.
 pub fn row(width: f32, shown: &Shown) -> Row {
     let host_x = if shown.sidebar { crate::racks::desktop::SIDEBAR_WIDTH + PILL_GAP } else { LIGHTS_W + PILL_GAP };
-    let mut host = chip(Hit::Host, Rect { x: host_x, y: PILL_Y, w: HOST_W, h: PILL_H }, &shown.space, "globe");
+    let mut host = chip(Hit::Host, Rect { x: host_x, y: PILL_Y, w: HOST_W, h: PILL_H }, &shown.session, &shown.host_icon);
     host.detail = shown.host.clone();
-    let pill = Rect { x: host_x + HOST_W + PILL_GAP, y: PILL_Y, w: SESSION_PILL_W, h: PILL_H };
-    let (mark, name) = shown.pane.clone().unwrap_or_default();
-    let mut session = chip(Hit::SessionPill, pill, &name, &mark);
-    session.pressable = false;
-    let mut actions = chip(Hit::SessionActions, Rect { x: pill.x + pill.w - 6. - ACTIONS_W, y: (HEIGHT - ACTIONS_W) / 2., w: ACTIONS_W, h: ACTIONS_W }, "Pane actions", "ellipsis");
-    actions.enabled = shown.pane.is_some();
     let round = |i: f32| Rect { x: width - ROUND_TRAILING - ROUND - i * (ROUND + PILL_GAP), y: ROUND_Y, w: ROUND, h: ROUND };
-    let mut eye = chip(Hit::Eye, round(2.), if shown.agents_mode { "Back to the spaces" } else { "Agents" }, "eye");
-    eye.active = shown.agents_mode;
-    eye.dot = shown.needs_you;
-    eye.enabled = shown.agents_offered || shown.agents_mode;
-    let palette = chip(Hit::Palette, round(1.), "Command palette", "command");
-    let new = chip(Hit::NewSpace, round(0.), "New space", "plus");
-    Row { chips: if shown.sidebar { vec![host, session, actions] } else { vec![host, session, actions, eye, palette, new] } }
+    let tabs_x = host_x + HOST_W + PILL_GAP;
+    let tabs_end = if shown.sidebar { width - ROUND_TRAILING } else { round(2.).x - PILL_GAP };
+    let mut chips = vec![host];
+    chips.extend(tabs(&shown.tabs, tabs_x, tabs_end));
+    if !shown.sidebar {
+        let mut eye = chip(Hit::Eye, round(2.), if shown.agents_mode { "Back to the spaces" } else { "Agents" }, "eye");
+        eye.active = shown.agents_mode;
+        eye.dot = shown.needs_you;
+        eye.enabled = shown.agents_offered || shown.agents_mode;
+        chips.extend([eye, chip(Hit::Palette, round(1.), "Command palette", "command"), chip(Hit::NewSpace, round(0.), "New space", "plus")]);
+    }
+    Row { chips }
+}
+
+/// The tabs laid from `x` to `end`: `TAB_W` each while all fit, else narrower down to `TAB_MIN_W`;
+/// past that the last ones are left out, and the shown tab takes the last place when it was one.
+fn tabs(list: &[Tab], x: f32, end: f32) -> Vec<Chip> {
+    let room = (end - x).max(0.);
+    let n = list.len();
+    if n == 0 {
+        return vec![];
+    }
+    let w = ((room - TAB_GAP * (n as f32 - 1.)) / n as f32).clamp(TAB_MIN_W, TAB_W);
+    // Count by width, not by dividing: a quotient that is exactly n in reals can floor to n - 1 in f32.
+    let fit = (1..=n).take_while(|&k| k as f32 * w + (k as f32 - 1.) * TAB_GAP <= room + 0.5).count();
+    let mut picked: Vec<&Tab> = list.iter().take(fit).collect();
+    if let (Some(shown), Some(last)) = (list.iter().position(|t| t.shown), fit.checked_sub(1)) {
+        if shown > last {
+            picked[last] = &list[shown];
+        }
+    }
+    picked.into_iter().enumerate().map(|(i, tab)| {
+        let mut c = chip(Hit::Tab(tab.id.clone()), Rect { x: x + i as f32 * (w + TAB_GAP), y: TAB_Y, w, h: TAB_H }, &tab.name, "");
+        c.active = tab.shown;
+        c.badge = Some(tab.panes.to_string());
+        c
+    }).collect()
 }
 
 /// The Orchestrator row for a window `width` points wide. `plugins` are the space's merged
@@ -345,18 +381,21 @@ mod tests {
     fn ids(row: &Row) -> Vec<String> {
         row.chips.iter().map(|c| frame_id(&c.hit).unwrap_or_else(|| "title".into())).collect()
     }
-    fn shown(pane: Option<(&str, &str)>, agents_mode: bool, needs_you: bool) -> Shown {
-        Shown { space: "wheel".into(), host: "Studio".into(), pane: pane.map(|(m, n)| (m.into(), n.into())), agents_mode, agents_offered: true, needs_you, sidebar: false }
+    fn tab(id: &str, panes: usize, shown: bool) -> Tab {
+        Tab { id: id.into(), name: format!("space {id}"), panes, shown }
+    }
+    fn shown(tabs: Vec<Tab>, agents_mode: bool, needs_you: bool) -> Shown {
+        Shown { session: "rex-style-header".into(), host: "Studio".into(), host_icon: "desktopcomputer".into(), tabs, agents_mode, agents_offered: true, needs_you, sidebar: false }
     }
 
     #[test]
     fn a_hidden_agents_mode_disables_the_eye_in_its_place() {
-        let open = row(1200., &shown(None, false, false));
-        let hidden = row(1200., &Shown { agents_offered: false, ..shown(None, false, false) });
+        let open = row(1200., &shown(vec![], false, false));
+        let hidden = row(1200., &Shown { agents_offered: false, ..shown(vec![], false, false) });
         let eye = |r: &Row| r.chips.iter().find(|c| c.hit == Hit::Eye).cloned().unwrap();
         assert!(eye(&open).enabled && !eye(&hidden).enabled);
         assert_eq!(eye(&open).rect, eye(&hidden).rect, "the eye keeps its place");
-        let showing = row(1200., &Shown { agents_offered: false, ..shown(None, true, false) });
+        let showing = row(1200., &Shown { agents_offered: false, ..shown(vec![], true, false) });
         assert!(eye(&showing).enabled, "the eye still leads back out of Agents mode");
     }
 
@@ -371,26 +410,47 @@ mod tests {
     }
 
     #[test]
-    fn the_row_holds_the_two_pills_then_the_eye_the_palette_and_new_space_at_fixed_places() {
-        let r = row(1400., &shown(Some(("CC", "Tighten iOS composer")), false, false));
-        assert_eq!(ids(&r), ["host", "session-pill", "session-actions", "eye", "palette", "new-space"]);
+    fn the_row_holds_the_session_pill_a_tab_per_space_then_the_eye_the_palette_and_new_space() {
+        let r = row(1400., &shown(vec![tab("a", 3, false), tab("b", 1, true)], false, false));
+        assert_eq!(ids(&r), ["host", "tab-a", "tab-b", "eye", "palette", "new-space"]);
         assert_eq!(r.chips[0].rect, Rect { x: 82., y: 7., w: 150., h: 34. });
-        assert_eq!((r.chips[0].label.as_str(), r.chips[0].detail.as_str()), ("wheel", "Studio"));
-        assert_eq!(r.chips[1].rect, Rect { x: 242., y: 7., w: 240., h: 34. });
-        assert_eq!((r.chips[1].icon.as_str(), r.chips[1].label.as_str()), ("CC", "Tighten iOS composer"));
-        assert_eq!(r.chips[2].rect, Rect { x: 452., y: 12., w: 24., h: 24. });
+        assert_eq!((r.chips[0].label.as_str(), r.chips[0].detail.as_str(), r.chips[0].icon.as_str()), ("rex-style-header", "Studio", "desktopcomputer"));
+        assert_eq!(r.chips[1].rect, Rect { x: 242., y: 9., w: 180., h: 30. });
+        assert_eq!(r.chips[2].rect.x, 426.);
+        assert_eq!((r.chips[1].label.as_str(), r.chips[1].badge.as_deref(), r.chips[1].active), ("space a", Some("3"), false));
+        assert!(r.chips[2].active, "the shown space's tab is marked");
         assert_eq!(r.chips[5].rect, Rect { x: 1356., y: 8., w: 32., h: 32. });
         assert_eq!(r.chips[4].rect.x, 1314.);
         assert_eq!(r.chips[3].rect.x, 1272.);
-        assert!(r.chips[2].enabled);
-        assert!(!row(1400., &shown(None, false, false)).chips[2].enabled, "no focused pane: the ••• has nothing to open");
+    }
+
+    #[test]
+    fn tabs_narrow_to_fit_then_leave_out_the_last_but_never_the_shown_one() {
+        let many: Vec<Tab> = (0..12).map(|i| tab(&i.to_string(), 1, i == 11)).collect();
+        let r = row(1000., &shown(many, false, false));
+        let tabs: Vec<&Chip> = r.chips.iter().filter(|c| matches!(c.hit, Hit::Tab(_))).collect();
+        assert!(tabs.iter().all(|t| t.rect.w == TAB_MIN_W));
+        let eye = r.chips.iter().find(|c| c.hit == Hit::Eye).unwrap().rect;
+        assert!(tabs.last().unwrap().rect.x + TAB_MIN_W <= eye.x - PILL_GAP);
+        assert_eq!(tabs.last().unwrap().hit, Hit::Tab("11".into()), "the shown tab stays in the row");
+        for width in 600..=2000 {
+            for n in 2..=13 {
+                let r = row(width as f32, &shown((0..n).map(|i| tab(&i.to_string(), 1, i == 0)).collect(), false, false));
+                let drawn: Vec<&Chip> = r.chips.iter().filter(|c| matches!(c.hit, Hit::Tab(_))).collect();
+                if drawn.first().is_some_and(|t| t.rect.w > TAB_MIN_W) {
+                    assert_eq!(drawn.len(), n, "at {width} pt all {n} narrowed tabs fit");
+                }
+            }
+        }
+        let three = row(1000., &shown((0..3).map(|i| tab(&i.to_string(), 1, i == 0)).collect(), false, false));
+        assert!(three.chips.iter().filter(|c| matches!(c.hit, Hit::Tab(_))).all(|t| t.rect.w == TAB_W));
     }
 
     #[test]
     fn a_state_change_moves_no_neighbour() {
         let rects = |r: &Row| r.chips.iter().map(|c| c.rect).collect::<Vec<_>>();
-        let plain = row(1200., &shown(Some(("CC", "a")), false, false));
-        let busy = row(1200., &shown(Some(("π", "a pane name far longer than the pill could ever hold")), true, true));
+        let plain = row(1200., &shown(vec![tab("a", 1, true)], false, false));
+        let busy = row(1200., &Shown { session: "a session name far longer than the pill could ever hold".into(), ..shown(vec![tab("a", 9, true)], true, true) });
         assert_eq!(rects(&plain), rects(&busy));
         let eye = busy.chips.iter().find(|c| c.hit == Hit::Eye).unwrap();
         assert!(eye.active && eye.dot);
@@ -435,7 +495,7 @@ mod tests {
 
     #[test]
     fn with_the_sidebar_the_eye_palette_and_new_leave_the_row_and_the_pills_start_right_of_it() {
-        let row = row(1200., &Shown { sidebar: true, ..shown(Some(("CC", "Tighten")), false, false) });
+        let row = row(1200., &Shown { sidebar: true, ..shown(vec![tab("a", 1, true)], false, false) });
         assert!(row.chips.iter().all(|c| !matches!(c.hit, Hit::Eye | Hit::Palette | Hit::NewSpace)));
         let host = row.chips.iter().find(|c| c.hit == Hit::Host).unwrap();
         assert!(host.rect.x > crate::racks::desktop::SIDEBAR_WIDTH);

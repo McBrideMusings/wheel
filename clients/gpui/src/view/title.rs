@@ -142,11 +142,13 @@ impl Client {
             let topic = self.shown_topic().map(|t| t.title.as_str());
             return header::orchestrator_row(self.viewport.0, &plugins, self.space_id.is_some(), &name, self.pinned, queue.as_ref().map(|q| (q.count, q.tone.as_str())), topic, self.server_mark().as_ref());
         }
-        let host = crate::directory::groups().into_iter().find(|g| g.key == self.server()).map_or_else(|| self.server().to_owned(), |g| g.name);
-        // A pane with no type yet gets no tile; its dimmed name says it is waiting for one.
-        let pane = self.focus.current.as_deref().and_then(|id| self.leaf(id)).map(|leaf| (if leaf.kind == "empty" { String::new() } else { header::tile_mark(&leaf.kind, leaf.harness.as_deref()).to_owned() }, self.pane_label(&leaf)));
+        let group = crate::directory::groups().into_iter().find(|g| g.key == self.server());
+        let (host, host_icon) = group.as_ref().map_or_else(|| (self.server().to_owned(), "desktopcomputer".to_owned()), |g| (g.name.clone(), g.icon().to_owned()));
+        // With no session listed (an older wheeld), the pill names the space as the row did before sessions.
+        let session = self.sessions.iter().find(|s| Some(&s.id) == self.session_id.as_ref()).map_or(name, |s| s.name.clone());
+        let tabs = self.session_spaces().iter().map(|s| header::Tab { id: s.id.clone(), name: s.name.clone(), panes: s.shown().filter(|l| l.kind != "empty").count(), shown: Some(&s.id) == self.space_id.as_ref() }).collect();
         let needs_you = self.session_spaces().iter().flat_map(|s| s.shown()).any(|l| matches!(l.status, Some(PaneStatus::NeedsYou { .. })));
-        header::row(self.viewport.0, &header::Shown { space: name, host, pane, agents_mode: self.mode == "agents", agents_offered: self.mode_offered("agents"), needs_you, sidebar: self.sidebar_shown() })
+        header::row(self.viewport.0, &header::Shown { session, host, host_icon, tabs, agents_mode: self.mode == "agents", agents_offered: self.mode_offered("agents"), needs_you, sidebar: self.sidebar_shown() })
     }
     /// The row's chips: every button, tab and the title, with the rectangle a check presses.
     pub fn header_chips(&self) -> Vec<header::Chip> {
@@ -224,18 +226,7 @@ impl Client {
         }
         match hit {
             Hit::Host => if self.switcher_open() { self.close_title_menu() } else { self.open_switcher() },
-            Hit::SessionPill => {}
-            Hit::SessionActions => {
-                let at = self.header_chips().into_iter().find(|c| c.hit == Hit::SessionActions).map(|c| c.rect);
-                match (self.focus.current.clone(), at) {
-                    (Some(pane), Some(r)) => {
-                        // At the pane's own header level, so the menu offers what a narrow header dropped from its bar.
-                        let level = self.header_level(&pane);
-                        self.open_pane_menu(&pane, r.x, r.y + r.h + 4., level);
-                    }
-                    _ => self.log("title session-actions: no focused pane".into()),
-                }
-            }
+            Hit::Tab(space) => self.select_space(&space.clone()),
             Hit::Eye => self.set_mode(if self.mode == "agents" { "spaces" } else { "agents" }),
             Hit::Sidebar => self.toggle_sidebar(),
             Hit::SessionMenu => self.toggle_title_menu(TitleMenu::Session),
@@ -448,33 +439,27 @@ impl Client {
             let mut el = div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).flex().items_center().justify_center().overflow_hidden().whitespace_nowrap();
             match &chip.hit {
                 Hit::Host => {
-                    // Globe, then the space's name over the host's (D-Main), each cut at the end.
-                    el = el.justify_start().gap(px(8.)).pl(px(10.)).pr(px(12.)).rounded(px(header::PILL_H / 2.)).bg(rgb(racks::TITLEBAR_HOST_PILL)).cursor_pointer()
-                        .children(self.symbol("globe", 13., racks::TEXT_CODE))
+                    // The host's mark, then the session's name over the host's (Rex's session picker), each cut at the end.
+                    // Spaces mode draws no window title, so Rename Window's field takes the session's line.
+                    let name = if self.renaming_window() {
+                        div().min_w(px(0.)).overflow_hidden().child(self.window_title_element(&chip.label))
+                    } else {
+                        div().overflow_hidden().text_ellipsis().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_PRIMARY)).child(chip.label.clone())
+                    };
+                    el = el.justify_start().gap(px(8.)).px(px(8.)).rounded(px(8.)).cursor_pointer().hover(|s| s.bg(rgb(racks::TITLEBAR_HOST_PILL)))
+                        .children(self.symbol(&chip.icon, 14., racks::TEXT_SECONDARY))
                         .child(div().flex().flex_col().min_w(px(0.)).overflow_hidden().line_height(px(13.))
-                            .child(div().overflow_hidden().text_ellipsis().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_PRIMARY)).child(chip.label.clone()))
+                            .child(name)
                             .child(div().overflow_hidden().text_ellipsis().text_size(px(10.5)).text_color(rgb(racks::TEXT_SECONDARY)).child(chip.detail.clone())));
                 }
-                Hit::SessionPill => {
-                    // The focused pane's tile and name; the ••• sits over the pill's right end as its own chip.
-                    let tile = (!chip.icon.is_empty()).then(|| div().w(px(22.)).h(px(22.)).flex_none().rounded(px(6.)).bg(rgb(racks::SURFACE_RAISED)).flex().items_center().justify_center()
-                        .text_size(px(8.)).font_weight(FontWeight::BOLD).text_color(rgb(racks::TEXT_PRIMARY)).child(chip.icon.clone()));
-                    el = el.justify_start().gap(px(8.)).pl(px(6.)).pr(px(6. + header::ACTIONS_W + 8.)).rounded(px(header::PILL_H / 2.)).bg(rgb(racks::TITLEBAR_SESSION_PILL))
-                        .children(tile);
-                    // Spaces mode draws no window title, so Rename Window's field takes the pill's name.
-                    el = if self.renaming_window() {
-                        el.child(div().flex_1().min_w(px(0.)).overflow_hidden().child(self.window_title_element(&chip.label)))
-                    } else {
-                        let placeholder = chip.label.is_empty() || chip.icon.is_empty();
-                        el.child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().text_size(px(13.)).text_color(rgb(if placeholder { racks::TEXT_TERTIARY } else { racks::TEXT_PRIMARY }))
-                            .child(if chip.label.is_empty() { "No pane".to_owned() } else { chip.label.clone() }))
-                    };
-                }
-                Hit::SessionActions => {
-                    el = el.rounded(px(header::ACTIONS_W / 2.)).text_size(px(11.)).text_color(rgb(if chip.enabled { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY })).child("•••");
-                    if chip.enabled {
-                        el = el.cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)));
-                    }
+                Hit::Tab(_) => {
+                    // The space's name cut at the end, then how many panes it holds; the shown tab is filled.
+                    el = el.justify_start().gap(px(8.)).px(px(10.)).rounded(px(8.)).cursor_pointer()
+                        .bg(rgb(if chip.active { racks::TITLEBAR_SESSION_PILL } else { racks::WINDOW_BG }))
+                        .when(!chip.active, |d| d.hover(|s| s.bg(rgb(racks::TITLEBAR_HOST_PILL))))
+                        .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().text_size(px(12.5)).text_color(rgb(if chip.active { racks::TEXT_PRIMARY } else { racks::TEXT_SECONDARY })).child(chip.label.clone()))
+                        .children(chip.badge.clone().map(|n| div().flex_none().min_w(px(18.)).h(px(16.)).px(px(4.)).rounded(px(8.)).bg(rgb(racks::SURFACE_RAISED)).flex().items_center().justify_center()
+                            .text_size(px(10.)).text_color(rgb(racks::TEXT_SECONDARY)).child(n)));
                 }
                 Hit::Eye | Hit::Palette | Hit::NewSpace if r.w == header::ROUND => {
                     // A round 32 pt button; the eye fills with the accent in Agents mode and carries the needs-you dot.

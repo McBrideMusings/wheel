@@ -1,0 +1,5 @@
+# ADR-0061: The title row holds the session pill, the space tabs and three round buttons
+
+In Spaces and Agents mode the Mac window's title row follows Rex's header, with Wheel's session › space › pane for Rex's session › tab › pane: the traffic lights; the session pill (150 pt: the host's mark, the session's name, the host's name under it), which opens the space switcher; a tab per space of the session, in the session's order, each showing the space's name and how many panes hold something, the shown one filled, a press showing its space; and at the right end the round 32 pt eye, ⌘ and + of ADR-0060. Tabs are 180 × 30 pt and 4 pt apart while they fit, narrow together to 100 pt when they do not, and past that leave out the last ones (never the shown one), which stay reachable from the switcher, the sidebar and ⌘1–9. A pane's tile and name appear in the sidebar and on the pane's title line, never in the title row; Rename Window's field takes the session pill's name line.
+
+Supersedes ADR-0060's first paragraph where it describes the host/space pill and the session tab pill; the rest of ADR-0060 stands.

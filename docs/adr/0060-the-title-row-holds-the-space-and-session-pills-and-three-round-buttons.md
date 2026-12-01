@@ -9,3 +9,5 @@ wheeld still merges `[[title.button]]` entries by id as ADR-0037 says. In Spaces
 Each pane is a 10 pt rounded frame in `pane.bg` with a 1 pt `pane.border` (`pane.borderFocused` on the focused pane), 8 pt from its neighbours, under a 30 pt title line: a 16 pt tile, the title, then 22 pt buttons in `pane.chromeIcon`. By default that line holds split right, split down, duplicate, maximize and close; every other header control (browser controls, the chat/terminal switch, conversations, pane info, copy pane image, pop out, background) is in the pane's ⋯ menu, which a right click on the title line or the session pill's `•••` opens. Settings › Pane header still moves any control into the bar, into the menu, or off. Duplicate splits right and shows the same thing in the new pane: an agent pane starts the same harness, a terminal starts a shell, a browser opens the same page; any other kind leaves the new pane empty.
 
 Supersedes ADR-0037 for where the client draws the title row's built-in buttons and the entries in Spaces and Agents mode.
+
+ADR-0061 supersedes this ADR's first paragraph: the title row holds the session pill and a tab per space.

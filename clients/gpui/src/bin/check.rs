@@ -4447,17 +4447,17 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, fixture_space
     pump(&mut connection, 200, &mut layouts, window, cx).await?;
     let title = title_state(cx)?;
     draw(window, None, cx)?;
-    // Spaces mode: the host, the session pill and its actions, the eye, the palette, new space.
+    // Spaces mode: the session pill, a tab per space of the session, the eye, the palette, new space.
     let order = row_ids(&title);
-    ensure!(order == ["host", "session-pill", "session-actions", "eye", "palette", "new-space"], "the Spaces row's order: {order:?} ({title})");
-    ensure!(chip_of(&title, "session-pill")["pressable"] == false, "the session pill should not be pressable: {}", chip_of(&title, "session-pill"));
+    let tab_ids: Vec<String> = window.update(cx, |c, _, _| c.session_spaces().iter().map(|s| format!("tab-{}", s.id)).collect())?;
+    let mut want = vec!["host".to_owned()];
+    want.extend(tab_ids);
+    want.extend(["eye", "palette", "new-space"].map(str::to_owned));
+    ensure!(order == want, "the Spaces row's order: {order:?}, want {want:?} ({title})");
+    let shown_tab = window.update(cx, |c, _, _| c.space_id().map(|s| format!("tab-{s}")))?.unwrap_or_default();
+    ensure!(chip_of(&title, &shown_tab)["active"] == true, "the shown space's tab is not marked: {}", chip_of(&title, &shown_tab));
     let frames: Vec<[f64; 4]> = title["row"].as_array().unwrap().iter().map(|c| [c["frame"][0].as_f64().unwrap(), c["frame"][1].as_f64().unwrap(), c["frame"][2].as_f64().unwrap(), c["frame"][3].as_f64().unwrap()]).collect();
-    // The session pill holds its actions button at its right end (D-Main); every other chip sits
-    // wholly right of the one before.
-    let (pill, actions) = (frames[1], frames[2]);
-    ensure!(actions[0] >= pill[0] && actions[0] + actions[2] <= pill[0] + pill[2] + 0.5 && actions[1] >= pill[1] && actions[1] + actions[3] <= pill[1] + pill[3] + 0.5, "the session actions {actions:?} should sit inside the session pill {pill:?}");
-    let outer: Vec<[f64; 4]> = frames.iter().enumerate().filter(|(i, _)| *i != 2).map(|(_, f)| *f).collect();
-    ensure!(outer.windows(2).all(|w| w[0][0] + w[0][2] <= w[1][0] + 0.5), "the row's chips overlap or run out of order: {frames:?}");
+    ensure!(frames.windows(2).all(|w| w[0][0] + w[0][2] <= w[1][0] + 0.5), "the row's chips overlap or run out of order: {frames:?}");
     // A real click on the host opens the switcher (D3): Orchestrator first, a section per host with the shown session's spaces and the shown one checked, then the three actions.
     click_chip(window, Hit::Host, cx).await?;
     let switcher = title_state(cx)?["menu"].clone();
@@ -4906,7 +4906,7 @@ async fn second_window_and_space_drags(run: Run, saved_file: PathBuf, native_pan
     let (second_session, second_space) = (std::env::var("WHEEL_CLIENT_SECOND_SESSION")?, std::env::var("WHEEL_CLIENT_SECOND_SPACE")?);
     let id1 = window.update(cx, |c, _, _| c.window_id().to_owned())?;
     let chips_first = window.update(cx, |c, _, _| c.header_chips())?;
-    ensure!(chips_first.iter().any(|c| c.hit == Hit::Host) && chips_first.iter().any(|c| c.hit == Hit::SessionPill), "the title row lacks the host or the session pill: {chips_first:?}");
+    ensure!(chips_first.iter().any(|c| c.hit == Hit::Host) && chips_first.iter().any(|c| matches!(c.hit, Hit::Tab(_))), "the title row lacks the session pill or the tabs: {chips_first:?}");
     reported(&id1, "the first session", |w| w.1 == first_session && w.2 == first_space, cx).await?;
     switch_session(window, &second_session, cx).await?;
     let on_second = shown(window, cx)?;
@@ -5634,7 +5634,7 @@ async fn window_commands(run: Run, first_session: Option<String>, id1: String, c
     // Rename Window… from the palette's action: the title row shows the field, in the session pill in Spaces mode.
     window.update(cx, |c, _, cx| c.run_action("rename-window", cx))?;
     press(window, &["shift-d", "e", "s", "k"].map(chord), cx)?;
-    ensure!(window.update(cx, |c, _, _| c.renaming_window() && c.header_chips().iter().any(|chip| chip.hit == Hit::Title || chip.hit == Hit::SessionPill))?, "Rename Window shows no field in the title row");
+    ensure!(window.update(cx, |c, _, _| c.renaming_window() && c.header_chips().iter().any(|chip| chip.hit == Hit::Title || chip.hit == Hit::Host))?, "Rename Window shows no field in the title row");
     draw(window, Some(output.join("client-window-rename.png")), cx)?;
     let enter = wheel_gpui::keymap::KeyChord::parse("enter").unwrap().keystroke();
     window.update(cx, |c, _, cx| c.key(&gpui::KeyDownEvent { keystroke: enter.clone(), is_held: false, prefer_character_input: false }, cx))?;
