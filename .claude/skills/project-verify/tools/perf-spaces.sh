@@ -8,6 +8,10 @@
 # Then eight switches among the first four spaces (POST /spacetap, what a click on a sidebar row
 # runs, 0.6 s apart, the sidebar open), recorded the same way, with each tap's time from the press
 # to the end of the frame that shows the space (GPUI draws the selection, title and grid in one frame); BIG=<n> gives the second of those spaces n replies, so the switch draws a long transcript.
+# Then the same eight switches through the title row's tabs (POST /title?id=tab-<space>, the tab's own press).
+# The second space's transcript is scrolled to its top first (POST /pane/scroll) and must keep its
+# place through every switch. The first two spaces also hold a browser pane: after the switches, the
+# hidden one's native view must be hidden (so it sets no cursor over the shown space) and the shown one's not.
 # Limits are in project-perf. WHEEL_SHOTS=<dir> keeps the table as perf-spaces.txt.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"
@@ -17,6 +21,7 @@ SPACES="${SPACES:-16}"
 REPLIES="${REPLIES:-40}"
 BIG="${BIG:-0}"
 FIRST=()
+AGENTS=()
 MSG='## Reply N
 
 Prose with `inline code`, a path apple/Mac/Sources/AppModel.swift:120, a missing one missing/fileN.swift:9 and **bold** text long enough to wrap across lines in a narrow pane.
@@ -32,8 +37,11 @@ for s in $(seq 1 "$SPACES"); do
   S="$(w space new "$SCR/proj$s")"
   FIRST+=("$S")
   A="$(w space ls | jq -r --arg s "$S" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id')"
+  AGENTS+=("$A")
   T="$(w pane split "$A" right)"
   w pane kind "$T" terminal >/dev/null
+  # The first two spaces also hold a browser pane, a native view whose space is hidden most of the run.
+  if [ "$s" -le 2 ]; then B="$(w pane split "$T" down)"; w pane kind "$B" browser --page about:blank >/dev/null; fi
   w pane start "$A" agent >/dev/null
   count="$REPLIES"
   if [ "$s" = 2 ] && [ "$BIG" -gt 0 ]; then count="$BIG"; fi
@@ -60,11 +68,30 @@ switches() {
   for n in "$@"; do app_post "/spacetap?space=${FIRST[$n]}&quiet=1" >/dev/null; sleep 0.6; done
   app_post "/metrics?action=stop"
 }
+# tabs <n>...: the same through a press on each named space's tab in the title row.
+tabs() {
+  app_post "/metrics?action=start" >/dev/null
+  for n in "$@"; do app_post "/title?id=tab-${FIRST[$n]}&quiet=1" >/dev/null; sleep 0.6; done
+  app_post "/metrics?action=stop"
+}
+# scrolled: the second space's transcript position, top row, offset into it and whether it follows the stream.
+scrolled() { st -c --arg p "${AGENTS[1]}" '.panes[$p].scroll | [.top, (.offset | floor), .following]'; }
+# A transcript scrolled back keeps its place: show the second space, scroll its transcript to the top.
+app_post "/focus?space=${FIRST[1]}&quiet=1" >/dev/null; sleep 1
+app_post "/pane/scroll?pane=${AGENTS[1]}&to=top" >/dev/null; sleep 1
+SCROLLED="$(scrolled)"
+check "the second space's transcript scrolls to its top ($SCROLLED)" test "$SCROLLED" = '[0,0,false]'
+app_post "/focus?space=$S&quiet=1" >/dev/null; sleep 1
 # A tap is a click on a sidebar row, so the sidebar shows for the idle recording and the switches.
 app_post "/sidebar?open=true&quiet=1" >/dev/null; sleep 1
 app_post "/metrics?action=start" >/dev/null; sleep 4; IDLE="$(app_post "/metrics?action=stop")"
 FIRSTVISIT="$(switches 0 1 2 3)"
 SWITCH="$(switches 0 1 2 3 0 1 2 3)"
+TABS="$(tabs 0 1 2 3 0 1 2 3)"
+app_post "/focus?space=${FIRST[1]}&quiet=1" >/dev/null; sleep 1
+AFTER="$(scrolled)"
+# A hidden space's native views stay hidden after the switches, so none sets the cursor over the space on screen.
+NATIVE="$(st -c --arg s "${FIRST[1]}" '[.panes | to_entries[] | select(.value.kind == "browser") | {shown: (.value.space == $s), hidden: .value.bridge.hidden}] | group_by(.shown) | map({shown: .[0].shown, hidden: (map(.hidden) | unique)})')"
 # The panes of a hidden space whose body drew in a recording: a body redraws when its pane's size
 # changes, so the shown space's panes redraw as the grid moves, and no other pane may.
 SHOWN_PANES="$(st -c --arg s "$S" '[.spaces[] | select(.id == $s) | .panes[]]')"
@@ -97,6 +124,12 @@ echo "  per tap, press to the end of the frame that shows the space (ms): $(fiel
 check "eight taps: each switches the space" test "$(field "$SWITCH" '.switches | length')" -eq 8
 check "eight taps: the space draws within 17 ms of the press" test "$(field "$SWITCH" '[.switches[].press_to_frame_ms] | max')" -le 17
 check "eight space switches: no frame over $SWITCH_LIMIT ms" test "$(field "$SWITCH" '.frame_ms.max | floor')" -le "$SWITCH_LIMIT"
+echo "eight tab presses: worst frame $(field "$TABS" .frame_ms.max) ms, $(field "$TABS" .frames) frames, press to frame (ms): $(field "$TABS" '[.switches[] | .press_to_frame_ms | tostring] | join(" ")')"
+check "eight tab presses: each switches the space" test "$(field "$TABS" '.switches | length')" -eq 8
+check "eight tab presses: the space draws within 17 ms of the press" test "$(field "$TABS" '[.switches[].press_to_frame_ms] | max')" -le 17
+check "eight tab presses: no frame over $SWITCH_LIMIT ms" test "$(field "$TABS" '.frame_ms.max | floor')" -le "$SWITCH_LIMIT"
+check "a transcript scrolled to its top keeps its place through sixteen switches ($SCROLLED, then $AFTER)" test "$AFTER" = "$SCROLLED"
+check "after the switches, every hidden space's native view is hidden and the shown one is not ($NATIVE)" test "$NATIVE" = '[{"shown":false,"hidden":[true]},{"shown":true,"hidden":[false]}]'
 check "four sidebar toggles draw no hidden pane's body (${SB:-none} did)" test -z "$SB"
 check "four sidebar toggles resize only the terminal on screen (at most 8)" test "$(field "$SIDEBAR" .term_resizes)" -le 8
 check "four sidebar toggles finish within 5 s" test "$(field "$SIDEBAR" '.duration_ms | floor')" -le 5000

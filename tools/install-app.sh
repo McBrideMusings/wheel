@@ -4,8 +4,8 @@
 #   install-app.sh release   /Applications/Wheel.app (com.piercemakes.wheel, wheeld on 7420)
 #   install-app.sh dev       /Applications/Wheel Dev.app (com.piercemakes.wheel.dev, the DEV icon,
 #                            the debug wheeld on 7422)
-# clients/gpui/tools/build.py makes and signs the bundle (its Swift bridge compiles WheelKit from
-# source; no Xcode build runs), and tools/swap-app.sh puts it in place: the running app is
+# clients/gpui/tools/build.py makes and signs the bundle (cargo only; no Swift or Xcode build
+# runs), and tools/swap-app.sh puts it in place: the running app is
 # stopped only for the two renames that swap the bundles, then relaunched. wheeld is left running:
 # it runs from a copy in Application Support, outside the bundle, so the stop never reaches it, and
 # the app offers a server restart itself when the bundled one differs (ADR-0020). Output also goes

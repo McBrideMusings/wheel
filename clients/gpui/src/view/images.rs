@@ -218,9 +218,9 @@ impl Client {
             Load::Failed { error, .. } => self.log(format!("chat image {} in {}: {error}", key.1, key.0)),
             Load::Waiting => {}
         }
+        // The row grows to the picture's height: the columns reading paths from its directory are measured again.
+        self.links.moved_in(&key.0);
         self.images.loads.borrow_mut().insert(key, load);
-        // The row grows to the picture's height: every column is measured again.
-        self.links.moved();
         true
     }
 }

@@ -250,6 +250,7 @@ impl Client {
             return;
         }
         self.press(format!("space row {space} at ({x:.0},{y:.0})"));
+        self.metrics.borrow_mut().pressed(space);
         self.close_space_menu();
         if self.rename.as_ref().is_some_and(|r| r.space != space || r.pane.is_some()) {
             self.cancel_rename();

@@ -71,6 +71,44 @@ struct MacTextSystemState {
     font_ids_by_postscript_name: HashMap<String, FontId>,
     font_ids_by_font_key: HashMap<FontKey, SmallVec<[FontId; 4]>>,
     postscript_names_by_font_id: HashMap<FontId, String>,
+    /// Lines shaped before, so a text shown again (a window switching what it shows) is not
+    /// shaped anew: gpui's own line cache keeps a line only into the next frame.
+    shaped: Generations<(String, u32, SmallVec<[FontRun; 2]>), LineLayout>,
+}
+
+/// A cache of two generations: a new entry goes in the current one, a hit in the previous one
+/// moves to the current one, and when the current one holds `keep` entries it becomes the
+/// previous one, dropping what was not used since the last turn.
+struct Generations<K, V> {
+    keep: usize,
+    current: HashMap<K, V>,
+    previous: HashMap<K, V>,
+}
+
+impl<K: std::hash::Hash + Eq, V> Generations<K, V> {
+    fn new(keep: usize) -> Self {
+        Self { keep, current: HashMap::default(), previous: HashMap::default() }
+    }
+    fn get(&mut self, key: &K) -> Option<&V>
+    where
+        K: Clone,
+    {
+        if !self.current.contains_key(key) {
+            let value = self.previous.remove(key)?;
+            self.insert(key.clone(), value);
+        }
+        self.current.get(key)
+    }
+    fn insert(&mut self, key: K, value: V) {
+        if self.current.len() >= self.keep {
+            self.previous = std::mem::take(&mut self.current);
+        }
+        self.current.insert(key, value);
+    }
+}
+
+fn copy_layout(l: &LineLayout) -> LineLayout {
+    LineLayout { font_size: l.font_size, width: l.width, ascent: l.ascent, descent: l.descent, runs: l.runs.clone(), len: l.len }
 }
 
 impl MacTextSystem {
@@ -84,6 +122,7 @@ impl MacTextSystem {
             font_ids_by_postscript_name: HashMap::default(),
             font_ids_by_font_key: HashMap::default(),
             postscript_names_by_font_id: HashMap::default(),
+            shaped: Generations::new(8192),
         }))
     }
 }
@@ -204,7 +243,14 @@ impl PlatformTextSystem for MacTextSystem {
     }
 
     fn layout_line(&self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
-        self.0.write().layout_line(text, font_size, font_runs)
+        let mut state = self.0.write();
+        let key = (text.to_owned(), f32::from(font_size).to_bits(), SmallVec::from_slice(font_runs));
+        if let Some(line) = state.shaped.get(&key) {
+            return copy_layout(line);
+        }
+        let line = state.layout_line(text, font_size, font_runs);
+        state.shaped.insert(key, copy_layout(&line));
+        line
     }
 
     fn recommended_rendering_mode(
@@ -766,8 +812,21 @@ mod lenient_font_attributes {
 
 #[cfg(test)]
 mod tests {
+    use super::Generations;
     use crate::MacTextSystem;
     use gpui::{FontRun, GlyphId, PlatformTextSystem, font, px};
+
+    #[test]
+    fn generations_keep_what_was_used_since_the_last_turn() {
+        let mut cache = Generations::new(2);
+        cache.insert("a", 1);
+        cache.insert("b", 2);
+        cache.insert("c", 3); // the turn: a and b become the previous generation
+        assert_eq!(cache.get(&"a"), Some(&1), "a hit in the previous generation survives");
+        cache.insert("d", 4); // the second turn drops what was not used: b
+        assert_eq!(cache.get(&"b"), None);
+        assert_eq!(cache.get(&"c"), Some(&3));
+    }
 
     #[test]
     fn test_layout_line_bom_char() {
