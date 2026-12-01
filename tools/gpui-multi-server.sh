@@ -136,7 +136,7 @@ M2=$(debug GET "/state?window=$W1")
 [ "$(echo "$M2" | field "[r['id'] for r in d['title']['menu']['rows'] if r['heading']]")" = "['server:local', 'server:$B_ID']" ] && pass "two servers: a heading per server, this Mac first" || fail "two-server headings: $(echo "$M2" | field "[r['id'] for r in d['title']['menu']['rows']]")"
 B_ROW=$(echo "$M2" | field "next(r['id'] for r in d['title']['menu']['rows'] if r['id'].startswith('session:$B_ID:'))")
 [ -n "$B_ROW" ] && pass "B's sessions are listed under its heading ($B_ROW)" || fail "no session row of B"
-[ "$(echo "$M2" | field "[c['icon'] for c in d['title']['row'] if c['id'] == 'session']")" = "['desktopcomputer']" ] && pass "two servers: the session button carries this Mac's mark" || fail "two-server session button: $(echo "$M2" | field "[c for c in d['title']['row'] if c['id'] == 'session']")"
+[ "$(echo "$M2" | field "[c['icon'] for c in d['title']['row'] if c['id'] == 'session']")" = "['laptopcomputer']" ] && pass "two servers: the session button carries this Mac's mark" || fail "two-server session button: $(echo "$M2" | field "[c for c in d['title']['row'] if c['id'] == 'session']")"
 [ -n "${SHOTS:-}" ] && debug POST "/window/snapshot?window=$W1&path=$SHOTS/menu-two-servers.png" > /dev/null
 A_NAME=$(echo "$M2" | field "d['directory'][0]['name']")
 debug POST "/titlemenu?window=$W1&action=close" > /dev/null

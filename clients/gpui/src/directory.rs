@@ -36,7 +36,7 @@ pub struct Group {
 impl Group {
     /// The SF Symbol that marks the server: a Mac or a rack.
     pub fn icon(&self) -> &'static str {
-        if self.platform.starts_with("linux") { "server.rack" } else { "desktopcomputer" }
+        if self.platform.starts_with("linux") { "server.rack" } else { "laptopcomputer" }
     }
 }
 

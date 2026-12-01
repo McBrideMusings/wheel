@@ -1,7 +1,7 @@
-//! The window's title row (ADR-0061). In Spaces and Agents mode it holds the traffic lights, the
-//! session pill (the host's mark, the session's name, the host under it), a tab per space of the
-//! session (its name and how many panes it holds), and at the right end three round buttons: the
-//! eye, ⌘ and +.
+//! The window's title row (ADR-0061), drawn under a transparent title bar as Rex draws its header.
+//! In Spaces and Agents mode it holds the traffic lights, the session pill (the host's mark, the
+//! session's name, the host under it), a tab per space of the session (a tile per pane, then the
+//! space's name), and at the right end three glyph buttons: the eye, ⌘ and +.
 //! Orchestrator mode keeps its own row: the sidebar button, the session and mode menus, the left
 //! `[[title.button]]` entries, the title with the topic line under it, then the right entries, the
 //! queue tray, Processes, ⌘K, the pin, New Space and the settings gear. Every control holds a fixed
@@ -12,9 +12,12 @@ use crate::layout::Rect;
 use wheel_proto::{TitleButtonInfo, TitleSide};
 
 /// The row's height, the same in every mode so the grid never moves when the mode changes.
-pub const HEIGHT: f32 = 48.0;
-/// The width the traffic lights take at the left end.
-pub const LIGHTS_W: f32 = 72.0;
+pub const HEIGHT: f32 = 40.0;
+/// The width the traffic lights take at the left end, and where AppKit places the first light
+/// (`TitlebarOptions::traffic_light_position`): 14 pt in, centred on the row (a light is 14 pt).
+pub const LIGHTS_W: f32 = 80.0;
+pub const LIGHTS_X: f32 = 14.0;
+pub const LIGHTS_Y: f32 = (HEIGHT - 14.0) / 2.0;
 /// The Orchestrator row's button slot (minWidth 28, minHeight 26).
 pub const BUTTON_W: f32 = 28.0;
 pub const BUTTON_H: f32 = 26.0;
@@ -34,22 +37,28 @@ pub const TITLE_Y: f32 = (HEIGHT - TITLE_H - TOPIC_H) / 2.0;
 /// The grid's and the sidebar's inset from the window's left edge.
 pub const MARGIN: f32 = 10.0;
 
-/// The Spaces and Agents row (D-Main): pills 34 pt tall, round buttons 32 pt, 10 pt apart, 12 pt
-/// from the right edge. The pills hold a fixed width and cut their text at the end.
-pub const PILL_H: f32 = 34.0;
+/// The Spaces and Agents row (Rex's header): the session pill 30 pt tall at a fixed width, cutting
+/// its text at the end, then the tabs, and glyph buttons 28 pt square, 6 pt apart, 10 pt from the
+/// right edge.
+pub const PILL_H: f32 = 30.0;
 pub const PILL_Y: f32 = (HEIGHT - PILL_H) / 2.0;
 pub const PILL_GAP: f32 = 10.0;
 pub const HOST_W: f32 = 150.0;
-/// A space's tab: 180 pt wide while every tab fits, narrower down to 100 pt when they do not, 30 pt
+/// A space's tab: 240 pt wide while every tab fits, narrower down to 100 pt when they do not, 30 pt
 /// tall, 4 pt apart; the tabs that still do not fit are left out, never the shown one.
-pub const TAB_W: f32 = 180.0;
+pub const TAB_W: f32 = 240.0;
 pub const TAB_MIN_W: f32 = 100.0;
 pub const TAB_H: f32 = 30.0;
 pub const TAB_Y: f32 = (HEIGHT - TAB_H) / 2.0;
 pub const TAB_GAP: f32 = 4.0;
-pub const ROUND: f32 = 32.0;
-pub const ROUND_Y: f32 = (HEIGHT - ROUND) / 2.0;
-pub const ROUND_TRAILING: f32 = 12.0;
+/// A tab's pane tiles: up to three, 18 pt, each 12 pt right of the one before.
+pub const TILE: f32 = 18.0;
+pub const TILE_STEP: f32 = 12.0;
+pub const TILES_MAX: usize = 3;
+pub const GLYPH: f32 = 28.0;
+pub const GLYPH_Y: f32 = (HEIGHT - GLYPH) / 2.0;
+pub const GLYPH_GAP: f32 = 6.0;
+pub const GLYPH_TRAILING: f32 = 10.0;
 
 /// The words a new session's name is made from (WheelKit `SessionNames`).
 const ADJECTIVES: [&str; 25] = ["bold", "brisk", "calm", "clear", "cool", "crisp", "dusky", "eager", "faint", "gentle", "golden", "hazy", "hushed", "keen", "lucid", "mellow", "misty", "quiet", "rapid", "silver", "steady", "swift", "tidal", "warm", "wild"];
@@ -137,6 +146,8 @@ pub struct Chip {
     pub active: bool,
     /// The SF Symbol a button or the session pill draws; empty for ⌘K, the title and a tab.
     pub icon: String,
+    /// A tab's pane tiles: each pane's lettermark, in the space's order.
+    pub marks: Vec<String>,
     pub badge: Option<String>,
     pub tint: Option<String>,
     /// The eye's orange dot: some agent needs the person.
@@ -185,12 +196,13 @@ pub struct ServerMark {
     pub session: String,
 }
 
-/// One space's tab: its id, its name, how many panes it holds, and whether the window shows it.
+/// One space's tab: its id, its name, the lettermark of each pane that holds something, and
+/// whether the window shows it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tab {
     pub id: String,
     pub name: String,
-    pub panes: usize,
+    pub marks: Vec<String>,
     pub shown: bool,
 }
 
@@ -212,7 +224,7 @@ pub struct Shown {
 }
 
 fn chip(hit: Hit, rect: Rect, label: &str, icon: &str) -> Chip {
-    Chip { hit, rect, label: label.to_owned(), detail: String::new(), active: false, icon: icon.to_owned(), badge: None, tint: None, dot: false, enabled: true, pressable: true }
+    Chip { hit, rect, label: label.to_owned(), detail: String::new(), active: false, icon: icon.to_owned(), marks: vec![], badge: None, tint: None, dot: false, enabled: true, pressable: true }
 }
 
 fn slot(x: f32) -> Rect {
@@ -235,20 +247,20 @@ fn plugin(info: &TitleButtonInfo, x: f32) -> Chip {
 
 /// The Spaces and Agents row for a window `width` points wide.
 pub fn row(width: f32, shown: &Shown) -> Row {
-    let host_x = if shown.sidebar { crate::racks::desktop::SIDEBAR_WIDTH + PILL_GAP } else { LIGHTS_W + PILL_GAP };
+    let host_x = if shown.sidebar { crate::racks::desktop::SIDEBAR_WIDTH + PILL_GAP } else { LIGHTS_W };
     let mut host = chip(Hit::Host, Rect { x: host_x, y: PILL_Y, w: HOST_W, h: PILL_H }, &shown.session, &shown.host_icon);
     host.detail = shown.host.clone();
-    let round = |i: f32| Rect { x: width - ROUND_TRAILING - ROUND - i * (ROUND + PILL_GAP), y: ROUND_Y, w: ROUND, h: ROUND };
+    let glyph = |i: f32| Rect { x: width - GLYPH_TRAILING - GLYPH - i * (GLYPH + GLYPH_GAP), y: GLYPH_Y, w: GLYPH, h: GLYPH };
     let tabs_x = host_x + HOST_W + PILL_GAP;
-    let tabs_end = if shown.sidebar { width - ROUND_TRAILING } else { round(2.).x - PILL_GAP };
+    let tabs_end = if shown.sidebar { width - GLYPH_TRAILING } else { glyph(2.).x - PILL_GAP };
     let mut chips = vec![host];
     chips.extend(tabs(&shown.tabs, tabs_x, tabs_end));
     if !shown.sidebar {
-        let mut eye = chip(Hit::Eye, round(2.), if shown.agents_mode { "Back to the spaces" } else { "Agents" }, "eye");
+        let mut eye = chip(Hit::Eye, glyph(2.), if shown.agents_mode { "Back to the spaces" } else { "Agents" }, "eye");
         eye.active = shown.agents_mode;
         eye.dot = shown.needs_you;
         eye.enabled = shown.agents_offered || shown.agents_mode;
-        chips.extend([eye, chip(Hit::Palette, round(1.), "Command palette", "command"), chip(Hit::NewSpace, round(0.), "New space", "plus")]);
+        chips.extend([eye, chip(Hit::Palette, glyph(1.), "Command palette", "command"), chip(Hit::NewSpace, glyph(0.), "New space", "plus")]);
     }
     Row { chips }
 }
@@ -273,7 +285,7 @@ fn tabs(list: &[Tab], x: f32, end: f32) -> Vec<Chip> {
     picked.into_iter().enumerate().map(|(i, tab)| {
         let mut c = chip(Hit::Tab(tab.id.clone()), Rect { x: x + i as f32 * (w + TAB_GAP), y: TAB_Y, w, h: TAB_H }, &tab.name, "");
         c.active = tab.shown;
-        c.badge = Some(tab.panes.to_string());
+        c.marks = tab.marks.clone();
         c
     }).collect()
 }
@@ -382,10 +394,10 @@ mod tests {
         row.chips.iter().map(|c| frame_id(&c.hit).unwrap_or_else(|| "title".into())).collect()
     }
     fn tab(id: &str, panes: usize, shown: bool) -> Tab {
-        Tab { id: id.into(), name: format!("space {id}"), panes, shown }
+        Tab { id: id.into(), name: format!("space {id}"), marks: vec!["CC".into(); panes], shown }
     }
     fn shown(tabs: Vec<Tab>, agents_mode: bool, needs_you: bool) -> Shown {
-        Shown { session: "rex-style-header".into(), host: "Studio".into(), host_icon: "desktopcomputer".into(), tabs, agents_mode, agents_offered: true, needs_you, sidebar: false }
+        Shown { session: "rex-style-header".into(), host: "Studio".into(), host_icon: "laptopcomputer".into(), tabs, agents_mode, agents_offered: true, needs_you, sidebar: false }
     }
 
     #[test]
@@ -411,17 +423,18 @@ mod tests {
 
     #[test]
     fn the_row_holds_the_session_pill_a_tab_per_space_then_the_eye_the_palette_and_new_space() {
+        assert_eq!(LIGHTS_X + 3. * 14. + 2. * 6. <= LIGHTS_W, true, "the lights end before the pill");
         let r = row(1400., &shown(vec![tab("a", 3, false), tab("b", 1, true)], false, false));
         assert_eq!(ids(&r), ["host", "tab-a", "tab-b", "eye", "palette", "new-space"]);
-        assert_eq!(r.chips[0].rect, Rect { x: 82., y: 7., w: 150., h: 34. });
-        assert_eq!((r.chips[0].label.as_str(), r.chips[0].detail.as_str(), r.chips[0].icon.as_str()), ("rex-style-header", "Studio", "desktopcomputer"));
-        assert_eq!(r.chips[1].rect, Rect { x: 242., y: 9., w: 180., h: 30. });
-        assert_eq!(r.chips[2].rect.x, 426.);
-        assert_eq!((r.chips[1].label.as_str(), r.chips[1].badge.as_deref(), r.chips[1].active), ("space a", Some("3"), false));
+        assert_eq!(r.chips[0].rect, Rect { x: 80., y: 5., w: 150., h: 30. });
+        assert_eq!((r.chips[0].label.as_str(), r.chips[0].detail.as_str(), r.chips[0].icon.as_str()), ("rex-style-header", "Studio", "laptopcomputer"));
+        assert_eq!(r.chips[1].rect, Rect { x: 240., y: 5., w: 240., h: 30. });
+        assert_eq!(r.chips[2].rect.x, 484.);
+        assert_eq!((r.chips[1].label.as_str(), r.chips[1].marks.len(), r.chips[1].active), ("space a", 3, false));
         assert!(r.chips[2].active, "the shown space's tab is marked");
-        assert_eq!(r.chips[5].rect, Rect { x: 1356., y: 8., w: 32., h: 32. });
-        assert_eq!(r.chips[4].rect.x, 1314.);
-        assert_eq!(r.chips[3].rect.x, 1272.);
+        assert_eq!(r.chips[5].rect, Rect { x: 1362., y: 6., w: 28., h: 28. });
+        assert_eq!(r.chips[4].rect.x, 1328.);
+        assert_eq!(r.chips[3].rect.x, 1294.);
     }
 
     #[test]
@@ -442,7 +455,7 @@ mod tests {
                 }
             }
         }
-        let three = row(1000., &shown((0..3).map(|i| tab(&i.to_string(), 1, i == 0)).collect(), false, false));
+        let three = row(1200., &shown((0..3).map(|i| tab(&i.to_string(), 1, i == 0)).collect(), false, false));
         assert!(three.chips.iter().filter(|c| matches!(c.hit, Hit::Tab(_))).all(|t| t.rect.w == TAB_W));
     }
 

@@ -198,7 +198,7 @@ final class ServerList {
 /// A server is its model: the list and the session bar key it by the model's identity.
 extension PhoneModel: Identifiable {}
 
-/// A server's mark: its system colour on a server glyph (a Mac's `desktopcomputer`, a Linux
+/// A server's mark: its system colour on a server glyph (a Mac's `laptopcomputer`, a Linux
 /// server's `server.rack`), beside its name when `named` (ADR-0057). Drawn only with several servers.
 struct ServerMark: View {
     let model: PhoneModel
@@ -215,7 +215,7 @@ struct ServerMark: View {
     }
 
     static func symbol(platform: String?) -> String {
-        platform?.hasPrefix("linux") == true ? "server.rack" : "desktopcomputer"
+        platform?.hasPrefix("linux") == true ? "server.rack" : "laptopcomputer"
     }
 
     /// The system colour `server.color` names; the secondary colour for none or one this app does not know.

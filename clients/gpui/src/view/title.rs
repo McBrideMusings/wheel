@@ -143,10 +143,15 @@ impl Client {
             return header::orchestrator_row(self.viewport.0, &plugins, self.space_id.is_some(), &name, self.pinned, queue.as_ref().map(|q| (q.count, q.tone.as_str())), topic, self.server_mark().as_ref());
         }
         let group = crate::directory::groups().into_iter().find(|g| g.key == self.server());
-        let (host, host_icon) = group.as_ref().map_or_else(|| (self.server().to_owned(), "desktopcomputer".to_owned()), |g| (g.name.clone(), g.icon().to_owned()));
+        // This Mac's own wheeld reads "This Mac", as Rex names the local host.
+        let (host, host_icon) = match group.as_ref() {
+            _ if self.server() == "local" => ("This Mac".to_owned(), "laptopcomputer".to_owned()),
+            Some(g) => (g.name.clone(), g.icon().to_owned()),
+            None => (self.server().to_owned(), "laptopcomputer".to_owned()),
+        };
         // With no session listed (an older wheeld), the pill names the space as the row did before sessions.
         let session = self.sessions.iter().find(|s| Some(&s.id) == self.session_id.as_ref()).map_or(name, |s| s.name.clone());
-        let tabs = self.session_spaces().iter().map(|s| header::Tab { id: s.id.clone(), name: s.name.clone(), panes: s.shown().filter(|l| l.kind != "empty").count(), shown: Some(&s.id) == self.space_id.as_ref() }).collect();
+        let tabs = self.session_spaces().iter().map(|s| header::Tab { id: s.id.clone(), name: s.name.clone(), marks: s.shown().filter(|l| l.kind != "empty").map(|l| header::tile_mark(&l.kind, l.harness.as_deref()).to_owned()).collect(), shown: Some(&s.id) == self.space_id.as_ref() }).collect();
         let needs_you = self.session_spaces().iter().flat_map(|s| s.shown()).any(|l| matches!(l.status, Some(PaneStatus::NeedsYou { .. })));
         header::row(self.viewport.0, &header::Shown { session, host, host_icon, tabs, agents_mode: self.mode == "agents", agents_offered: self.mode_offered("agents"), needs_you, sidebar: self.sidebar_shown() })
     }
@@ -215,7 +220,7 @@ impl Client {
         }
         let group = groups.iter().find(|g| g.key == self.server());
         let session = self.sessions.iter().find(|s| Some(&s.id) == self.session_id.as_ref()).map_or_else(|| "Session".to_owned(), |s| s.name.clone());
-        Some(header::ServerMark { icon: group.map_or("desktopcomputer", |g| g.icon()).to_owned(), tint: group.and_then(|g| g.color.clone()), session })
+        Some(header::ServerMark { icon: group.map_or("laptopcomputer", |g| g.icon()).to_owned(), tint: group.and_then(|g| g.color.clone()), session })
     }
     /// A press on a chip of the row.
     pub fn press_title(&mut self, hit: &Hit) {
@@ -433,8 +438,19 @@ impl Client {
         self.warm_sidebar_symbols();
         let row = self.title_row();
         let (w, _) = self.viewport;
-        let mut bar = div().absolute().left_0().top_0().w(px(w)).h(px(header::HEIGHT)).bg(rgb(racks::WINDOW_BG));
+        // The row is the window's title bar: a press on its empty part drags the window, a double press zooms it.
+        let mut bar = div().absolute().left_0().top_0().w(px(w)).h(px(header::HEIGHT)).bg(rgb(racks::WINDOW_BG))
+            .on_mouse_down(MouseButton::Left, |e: &MouseDownEvent, window, _| if e.click_count >= 2 { window.titlebar_double_click() } else { window.start_window_move() });
+        // A hairline between two tabs neither of which is shown, as Rex separates its tabs.
+        let mut prev_tab: Option<bool> = None;
         for chip in row.chips {
+            if let Hit::Tab(_) = chip.hit {
+                if prev_tab == Some(false) && !chip.active {
+                    let x = chip.rect.x - header::TAB_GAP / 2. - 0.5;
+                    bar = bar.child(div().absolute().left(px(x)).top(px(chip.rect.y + 8.)).w(px(1.)).h(px(chip.rect.h - 16.)).bg(rgb(racks::PANE_BORDER)));
+                }
+                prev_tab = Some(chip.active);
+            }
             let (r, hit) = (chip.rect, chip.hit.clone());
             let mut el = div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).flex().items_center().justify_center().overflow_hidden().whitespace_nowrap();
             match &chip.hit {
@@ -447,28 +463,37 @@ impl Client {
                         div().overflow_hidden().text_ellipsis().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_PRIMARY)).child(chip.label.clone())
                     };
                     el = el.justify_start().gap(px(8.)).px(px(8.)).rounded(px(8.)).cursor_pointer().hover(|s| s.bg(rgb(racks::TITLEBAR_HOST_PILL)))
-                        .children(self.symbol(&chip.icon, 14., racks::TEXT_SECONDARY))
+                        .children(self.symbol(&chip.icon, 16., racks::TEXT_SECONDARY))
                         .child(div().flex().flex_col().min_w(px(0.)).overflow_hidden().line_height(px(13.))
                             .child(name)
                             .child(div().overflow_hidden().text_ellipsis().text_size(px(10.5)).text_color(rgb(racks::TEXT_SECONDARY)).child(chip.detail.clone())));
                 }
                 Hit::Tab(_) => {
-                    // The space's name cut at the end, then how many panes it holds; the shown tab is filled.
-                    el = el.justify_start().gap(px(8.)).px(px(10.)).rounded(px(8.)).cursor_pointer()
+                    // A tile per pane (three at most, overlapping, then +n), then the space's name; the shown tab is filled and outlined.
+                    let tiles = chip.marks.iter().take(header::TILES_MAX).enumerate().map(|(i, mark)| {
+                        div().absolute().left(px(i as f32 * header::TILE_STEP)).top_0().w(px(header::TILE)).h(px(header::TILE)).rounded(px(5.))
+                            .bg(rgb(racks::SURFACE_RAISED)).border_1().border_color(rgb(racks::WINDOW_BG)).flex().items_center().justify_center()
+                            .text_size(px(7.5)).font_weight(FontWeight::BOLD).text_color(rgb(racks::TEXT_PRIMARY)).child(mark.clone())
+                    });
+                    let shown = chip.marks.len().min(header::TILES_MAX);
+                    let stack_w = if shown == 0 { 0. } else { header::TILE + (shown as f32 - 1.) * header::TILE_STEP };
+                    let more = chip.marks.len().saturating_sub(header::TILES_MAX);
+                    el = el.justify_start().gap(px(8.)).px(px(8.)).rounded(px(8.)).cursor_pointer().border_1()
+                        .border_color(rgb(if chip.active { racks::PANE_BORDER_FOCUSED } else { racks::WINDOW_BG }))
                         .bg(rgb(if chip.active { racks::TITLEBAR_SESSION_PILL } else { racks::WINDOW_BG }))
                         .when(!chip.active, |d| d.hover(|s| s.bg(rgb(racks::TITLEBAR_HOST_PILL))))
-                        .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().text_size(px(12.5)).text_color(rgb(if chip.active { racks::TEXT_PRIMARY } else { racks::TEXT_SECONDARY })).child(chip.label.clone()))
-                        .children(chip.badge.clone().map(|n| div().flex_none().min_w(px(18.)).h(px(16.)).px(px(4.)).rounded(px(8.)).bg(rgb(racks::SURFACE_RAISED)).flex().items_center().justify_center()
-                            .text_size(px(10.)).text_color(rgb(racks::TEXT_SECONDARY)).child(n)));
+                        .when(shown > 0, |d| d.child(div().relative().flex_none().w(px(stack_w)).h(px(header::TILE)).children(tiles)))
+                        .when(more > 0, |d| d.child(div().flex_none().text_size(px(10.)).text_color(rgb(racks::TEXT_TERTIARY)).child(format!("+{more}"))))
+                        .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().text_size(px(12.5)).text_color(rgb(if chip.active { racks::TEXT_PRIMARY } else { racks::TEXT_SECONDARY })).child(chip.label.clone()));
                 }
-                Hit::Eye | Hit::Palette | Hit::NewSpace if r.w == header::ROUND => {
-                    // A round 32 pt button; the eye fills with the accent in Agents mode and carries the needs-you dot.
-                    let fill = if chip.active { racks::ACCENT } else { racks::TITLEBAR_BUTTON };
+                Hit::Eye | Hit::Palette | Hit::NewSpace if r.w == header::GLYPH => {
+                    // A bare 28 pt glyph button, filled only under the pointer; the eye takes the accent in Agents mode and carries the needs-you dot.
+                    let colour = if chip.active { racks::ACCENT } else if chip.enabled { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY };
                     let face: gpui::AnyElement = match &chip.hit {
-                        Hit::Palette => div().text_size(px(15.)).line_height(px(15.)).text_color(rgb(racks::TEXT_PRIMARY)).child("⌘").into_any_element(),
-                        _ => self.symbol(&chip.icon, 13., racks::TEXT_PRIMARY).unwrap_or_else(|| div().child(chip.icon.clone()).into_any_element()),
+                        Hit::Palette => div().text_size(px(14.)).line_height(px(14.)).text_color(rgb(colour)).child("⌘").into_any_element(),
+                        _ => self.symbol(&chip.icon, 14., colour).unwrap_or_else(|| div().child(chip.icon.clone()).into_any_element()),
                     };
-                    el = el.rounded(px(header::ROUND / 2.)).bg(rgb(fill)).cursor_pointer().child(face)
+                    el = el.rounded(px(6.)).cursor_pointer().hover(|s| s.bg(rgb(racks::TITLEBAR_BUTTON))).child(face)
                         .when(chip.dot, |d| d.child(div().absolute().top(px(2.)).right(px(2.)).w(px(8.)).h(px(8.)).rounded(px(4.)).bg(rgb(racks::NEEDS_YOU))));
                 }
                 Hit::Topic => {
@@ -952,7 +977,7 @@ impl Client {
             "buttons": self.title_buttons.iter().map(|(space, list)| (space.clone(), json!(list))).collect::<serde_json::Map<_, _>>(),
             "strips": self.strips.iter().map(|(space, text)| (space.clone(), json!(text))).collect::<serde_json::Map<_, _>>(),
             "strip_line": self.strip_line().map(|runs| runs.iter().map(|r| r.text.as_str()).collect::<String>()),
-            "row": row.chips.iter().map(|c| json!({"id": header::frame_id(&c.hit).unwrap_or_else(|| "title".into()), "label": c.label, "icon": c.icon, "badge": c.badge, "tint": c.tint, "enabled": c.enabled, "pressable": c.pressable, "active": c.active, "dot": c.dot, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]})).collect::<Vec<_>>(),
+            "row": row.chips.iter().map(|c| json!({"id": header::frame_id(&c.hit).unwrap_or_else(|| "title".into()), "label": c.label, "icon": c.icon, "marks": c.marks, "badge": c.badge, "tint": c.tint, "enabled": c.enabled, "pressable": c.pressable, "active": c.active, "dot": c.dot, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]})).collect::<Vec<_>>(),
             "menu": if self.switcher_open() { self.switcher_json() } else { json!(self.title_menu.map(|m| json!({"kind": match m { TitleMenu::Session => "session", TitleMenu::Mode => "mode", TitleMenu::Title => "title", TitleMenu::Switcher => "switcher" },
                 "rows": self.title_menu_placed().map(|(_, rows)| rows.iter().map(|(r, rect)| json!({"id": r.id, "title": r.title, "enabled": r.enabled, "checked": r.checked, "heading": r.heading.is_some(), "mark": r.heading.as_ref().map(|(icon, color)| json!({"icon": icon, "color": color})), "frame": [rect.x, rect.y, rect.w, rect.h]})).collect::<Vec<_>>()).unwrap_or_default()}))) },
             "mode": self.mode,

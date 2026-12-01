@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # § 4 The Spaces and Agents title row (ADR-0061): the session pill, a tab per space of the session,
-# then the eye, ⌘ and + (round, 32 pt) at the right edge, and nothing else. The pill and the round
-# buttons keep their size and place at 1, 3 and 10 spaces and in Agents mode; the tabs are 180 pt
+# then the eye, ⌘ and + (bare glyphs, 28 pt) at the right edge, and nothing else, in a 40 pt row
+# under a transparent title bar. The pill and the glyph buttons keep their size and place at 1, 3
+# and 10 spaces and in Agents mode; the tabs are 240 pt
 # while they fit and narrow to stay left of the eye; everything stays inside the window, and the
 # window opens with the sidebar closed. Reads the real frames from `GET /geometry` (`title_buttons`,
 # `viewport`) and `.title.row` in /state, and presses each control through `POST /title?id=`: ⌘ and
@@ -36,10 +37,10 @@ press() { app_post "/title?id=$1" >/dev/null; }
 echo "     viewport: $(geo | jq -c .viewport)"
 eq "the window opens with the sidebar closed" "$(st '.sidebar.open')" "false"
 eq "the row holds the session pill, the space's tab and three round buttons, nothing else" "$(geo | jq -r '.title_buttons | keys | join(",")')" "eye,host,new-space,palette,tab-${IDS[0]}"
-eq "the one tab is the shown space's, marked, with a pane count" "$(st -c '.title.row[] | select(.id == "tab-'"${IDS[0]}"'") | [.active, (.badge | test("^[0-9]+$"))]')" '[true,true]'
-eq "the eye, ⌘ and + are 32 pt squares" "$(geo | jq -r '[.title_buttons.eye, .title_buttons.palette, .title_buttons["new-space"] | select(.[2] == 32 and .[3] == 32)] | length')" "3"
-eq "the session pill is 150 x 34 and a tab 180 x 30" "$(geo | jq -r '[.title_buttons.host[2:], .title_buttons["tab-'"${IDS[0]}"'"][2:]] | map(map(floor)) | tostring')" "[[150,34],[180,30]]"
-eq "the buttons sit in order eye, ⌘, + with 10 pt between" "$(geo | jq -r '.title_buttons | [.palette[0] - .eye[0], .["new-space"][0] - .palette[0]] | tostring')" "[42,42]"
+eq "the one tab is the shown space's, marked, with a tile per pane and no badge" "$(st -c '.title.row[] | select(.id == "tab-'"${IDS[0]}"'") | [.active, (.marks | type), .badge]')" '[true,"array",null]'
+eq "the eye, ⌘ and + are 28 pt squares" "$(geo | jq -r '[.title_buttons.eye, .title_buttons.palette, .title_buttons["new-space"] | select(.[2] == 28 and .[3] == 28)] | length')" "3"
+eq "the session pill is 150 x 30 and a tab 240 x 30" "$(geo | jq -r '[.title_buttons.host[2:], .title_buttons["tab-'"${IDS[0]}"'"][2:]] | map(map(floor)) | tostring')" "[[150,30],[240,30]]"
+eq "the buttons sit in order eye, ⌘, + with 6 pt between" "$(geo | jq -r '.title_buttons | [.palette[0] - .eye[0], .["new-space"][0] - .palette[0]] | tostring')" "[34,34]"
 eq "the controls sit inside the window, the pills left of the buttons" "$(inside)" "1"
 ONE="$(frames)"
 shot 1-space
@@ -48,7 +49,7 @@ for d in 2 3; do mkdir -p "$SCR/proj$d"; w space new "$SCR/proj$d" >/dev/null; d
 wait_st '.window_info.windows.windows[0].spaces | length == 3' 10
 sleep 0.4
 eq "three spaces move no control" "$(frames)" "$ONE"
-eq "three tabs, 180 pt each, 4 pt apart" "$(tabs | jq -c '[map(.[2] | floor), [range(1; length) as $i | (.[$i][0] - .[$i-1][0] - .[$i-1][2] | round)]]')" "[[180,180,180],[4,4]]"
+eq "three tabs, 240 pt each, 4 pt apart" "$(tabs | jq -c '[map(.[2] | floor), [range(1; length) as $i | (.[$i][0] - .[$i-1][0] - .[$i-1][2] | round)]]')" "[[240,240,240],[4,4]]"
 shot 3-spaces
 
 for d in 4 5 6 7 8 9 10; do mkdir -p "$SCR/proj$d"; w space new "$SCR/proj$d" >/dev/null; done
@@ -58,7 +59,7 @@ eq "ten spaces move no control" "$(frames)" "$ONE"
 eq "with ten spaces the controls sit inside the window" "$(inside)" "1"
 shot 10-spaces
 
-eq "with ten spaces the tabs narrowed to 100 pt and the row holds seven" "$(tabs | jq -c '[length, (map(.[2] | floor) | unique)]')" "[7,[100]]"
+eq "with ten spaces the tabs narrowed to 100 pt and the row holds eight" "$(tabs | jq -c '[length, (map(.[2] | floor) | unique)]')" "[8,[100]]"
 # A press on a tab shows its space and marks its tab: the last tab the row holds.
 ACTIVE="$(geo | jq -r '.title_buttons | to_entries | map(select(.key | startswith("tab-"))) | max_by(.value[0]) | .key | ltrimstr("tab-")')"
 press "tab-$ACTIVE"
@@ -107,7 +108,7 @@ wait_st '.sidebar.open == true' 3
 sleep 0.5
 eq "⌃⌘S opens the sidebar" "$(st '.sidebar.open')" "true"
 eq "with the sidebar open the eye, palette and new space left the row for the sidebar" "$(geo | jq -r '[.title_buttons | keys[] | select(startswith("tab-") | not)] | join(",")')" "host"
-eq "the sidebar's top row holds them, 28 pt each, inside 48 pt" "$(st '.sidebar | [.top.eye, .top.palette, .top.new] | map(.[2] == 28 and .[1] + .[3] <= 48) | all')" "true"
+eq "the sidebar's top row holds them, 28 pt each, inside 40 pt" "$(st '.sidebar | [.top.eye, .top.palette, .top.new] | map(.[2] == 28 and .[1] + .[3] <= 40) | all')" "true"
 eq "the pills start right of the 280 pt sidebar" "$(geo | jq -r '.title_buttons.host[0] > 280')" "true"
 shot sidebar-open
 

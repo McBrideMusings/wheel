@@ -178,7 +178,7 @@ impl Client {
         }
         self.sidebar_warm = true;
         let orchestrator = header::MODES.iter().find(|m| m.0 == "orchestrator").map_or("square.grid.2x2", |m| m.2);
-        for (name, size, colour) in [("sidebar.left", 14., crate::racks::TEXT_SECONDARY), ("desktopcomputer", 14., crate::racks::TEXT_SECONDARY), ("desktopcomputer", 14., crate::racks::TEXT_TERTIARY),
+        for (name, size, colour) in [("sidebar.left", 14., crate::racks::TEXT_SECONDARY), ("laptopcomputer", 14., crate::racks::TEXT_SECONDARY), ("laptopcomputer", 14., crate::racks::TEXT_TERTIARY),
             ("server.rack", 14., crate::racks::TEXT_SECONDARY), ("server.rack", 14., crate::racks::TEXT_TERTIARY), ("rectangle.stack", 11., crate::racks::TEXT_SECONDARY),
             ("gearshape", 14., crate::racks::TEXT_SECONDARY), (orchestrator, 14., crate::racks::TEXT_SECONDARY), ("globe", 14., crate::racks::TEXT_SECONDARY),
             ("eye", 13., crate::racks::TEXT_TERTIARY)] {
@@ -1386,7 +1386,7 @@ impl Client {
             let colour = if up { racks::TEXT_PRIMARY } else { racks::TEXT_TERTIARY };
             let name = group.map_or_else(|| key.clone(), |g| g.name.clone());
             inner = inner.child(div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).px(px(8.)).flex().items_center().gap(px(8.))
-                .children(self.symbol(group.map_or("desktopcomputer", |g| g.icon()), 14., if up { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY }))
+                .children(self.symbol(group.map_or("laptopcomputer", |g| g.icon()), 14., if up { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY }))
                 .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(rgb(colour)).child(name)));
         }
 

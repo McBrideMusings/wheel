@@ -440,8 +440,8 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
         "queued_then_sent": queued_then_sent, "saw_sending_now": saw_sending, "cleared_queue": cleared_queue, "took_back": took_back, "control_return_ran": control_return_ran, "esc_stopped_with_draft": esc_stopped, "queue_actions": queue_ids});
     let perms_report = json!({"card_shown": card_shown, "answered_by_key": answered_by_key, "resolved_from_cli": resolved_from_cli,
         "racks_keys": racks_keys_report, "question_options": question_options, "buttons_inside_short_pane": buttons_inside_short_pane, "question_answer": question_answer, "questions_clicked": clicked.len(), "card": perm_card, "question_card": question_card, "agent_view": agent_view_report});
-    let (run, first_session_id, fixture_space, sidebar_report) = sidebar(run, click.clone(), cx).await?;
-    let (run, title_report) = title_and_bottom_rows(run, first_session_id.clone(), fixture_space.clone(), native_panes.clone(), cx).await?;
+    let (run, first_session_id, sidebar_report) = sidebar(run, click.clone(), cx).await?;
+    let (run, title_report) = title_and_bottom_rows(run, first_session_id.clone(), native_panes.clone(), cx).await?;
     let (run, mirrors_report) = mirrors(run, terms[0].clone(), agent_pane.clone(), cli_path.clone(), cx).await?;
     let (run, agents_report) = agents_surface(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), cx).await?;
     let (run, restore, first_session, first_space, both, distinct, hidden_native, second, second_session, native2, id1, id2, f1, f2, dragged, drag_dir, from2, over_window, window2_sees, after_window, desk, little_id, little_owner, little_frame, over_desk_floats, aim, chip_expect, chip_over_window) = second_window_and_space_drags(run, saved_file.clone(), native_panes.clone(), webs.clone(), cx).await?;
@@ -4212,7 +4212,7 @@ async fn message_menu_and_scroll(run: Run, agent_pane: String, agent_name: Strin
 
 /// The spaces sidebar: rows, the context menu, rename, reorder, a pane moved by its header,
 /// the hover preview, close and the toggle.
-async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, String, String, Value)> {
+async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, String, Value)> {
     #[allow(unused_variables, unused_mut)]
     let Run { mut connection, mut layouts, window, native, markers, output } = run;
     // The spaces sidebar (wheel-ynjo.5). Four more spaces join the first session, so the sidebar
@@ -4427,12 +4427,12 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
     native.call(json!({"op":"post_mouse","kind":"down","point":click}));
     native.call(json!({"op":"post_mouse","kind":"up","point":click}));
     tick(cx, 300).await;
-    Ok((Run { connection, layouts, window, native, markers, output }, first_session_id, fixture_space, sidebar_report))
+    Ok((Run { connection, layouts, window, native, markers, output }, first_session_id, sidebar_report))
 }
 
 /// The title row and the bottom row: commands, the mode menu, the session menu, tabs, the
 /// strip and the Usage window.
-async fn title_and_bottom_rows(run: Run, first_session_id: String, fixture_space: String, native_panes: Vec<(String, String)>, cx: &mut AsyncApp) -> Result<(Run, Value)> {
+async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes: Vec<(String, String)>, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
     let Run { mut connection, mut layouts, window, native, markers, output } = run;
     // The title row and the bottom row (wheel-ynjo.6; ADR-0037, ADR-0034). The fixture's machine
@@ -4458,13 +4458,14 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, fixture_space
     ensure!(chip_of(&title, &shown_tab)["active"] == true, "the shown space's tab is not marked: {}", chip_of(&title, &shown_tab));
     let frames: Vec<[f64; 4]> = title["row"].as_array().unwrap().iter().map(|c| [c["frame"][0].as_f64().unwrap(), c["frame"][1].as_f64().unwrap(), c["frame"][2].as_f64().unwrap(), c["frame"][3].as_f64().unwrap()]).collect();
     ensure!(frames.windows(2).all(|w| w[0][0] + w[0][2] <= w[1][0] + 0.5), "the row's chips overlap or run out of order: {frames:?}");
-    // A real click on the host opens the switcher (D3): Orchestrator first, a section per host with the shown session's spaces and the shown one checked, then the three actions.
+    // A real click on the session pill opens the switcher: Orchestrator first, a section per host with its sessions and the shown one checked, then the three actions.
     click_chip(window, Hit::Host, cx).await?;
     let switcher = title_state(cx)?["menu"].clone();
+    let shown_session_row = window.update(cx, |c, _, _| format!("session:{}:{}", c.server(), c.session_id().unwrap_or_default()))?;
     let switcher_ids: Vec<String> = switcher["rows"].as_array().into_iter().flatten().filter_map(|r| r["id"].as_str().map(str::to_owned)).collect();
     let session_count = window.update(cx, |c, _, _| c.state_json()["sessions"].as_array().map(Vec::len).unwrap_or(0))?;
-    let current_row = switcher["rows"].as_array().and_then(|r| r.iter().find(|r| r["id"] == format!("space:{fixture_space}")).cloned()).unwrap_or(Value::Null);
-    ensure!(switcher["kind"] == "switcher" && current_row["checked"] == true, "the switcher: {switcher}");
+    let current_row = switcher["rows"].as_array().and_then(|r| r.iter().find(|r| r["id"] == shown_session_row).cloned()).unwrap_or(Value::Null);
+    ensure!(switcher["kind"] == "switcher" && current_row["checked"] == true && !switcher_ids.iter().any(|id| id.starts_with("space:")), "the switcher: {switcher}");
     ensure!(switcher_ids.first().map(String::as_str) == Some("orchestrator") && switcher_ids.ends_with(&["new-session".to_owned(), "new-session-on-host".to_owned(), "add-server".to_owned()]) && session_count > 0, "the switcher's rows: {switcher}");
     window.update(cx, |c, _, cx| c.key(&gpui::KeyDownEvent { keystroke: wheel_gpui::keymap::KeyChord::parse("escape").unwrap().keystroke(), is_held: false, prefer_character_input: false }, cx))?;
     ensure!(title_state(cx)?["menu"].is_null(), "Esc did not close the switcher");

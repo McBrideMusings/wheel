@@ -215,6 +215,8 @@ pub fn create_window(
             window_min_size: min_size,
             focus: !hidden,
             show: !hidden,
+            // The title row draws under a transparent title bar with the lights inside it (ADR-0061).
+            titlebar: Some(gpui::TitlebarOptions { title: None, appears_transparent: true, traffic_light_position: Some(point(px(wheel_gpui_core::header::LIGHTS_X), px(wheel_gpui_core::header::LIGHTS_Y))) }),
             ..Default::default()
         },
         |_, cx| {

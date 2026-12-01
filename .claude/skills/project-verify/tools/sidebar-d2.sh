@@ -62,7 +62,7 @@ check "the sidebar shows" wait_st '.sidebar.shown == true' 5
 sleep 1
 eq "it is 280 pt wide" "$(st '.sidebar.frame[2] | floor')" "280"
 eq "case 1: the title row drew the eye, palette and new space out" "$(geo | jq -r '[.title_buttons | keys[] | select(startswith("tab-") | not)] | join(",")')" "host"
-eq "case 1: the sidebar's top row holds them, each inside the 48 pt top row" "$(st '.sidebar.top | [.eye, .palette, .new] | map(.[1] + .[3] <= 48 and .[0] + .[2] <= 280) | all')" "true"
+eq "case 1: the sidebar's top row holds them, each inside the 40 pt top row" "$(st '.sidebar.top | [.eye, .palette, .new] | map(.[1] + .[3] <= 40 and .[0] + .[2] <= 280) | all')" "true"
 eq "one host group" "$(st '.sidebar.hosts | length')" "1"
 eq "a label per space" "$(st '.sidebar.rows | length')" "13"
 eq "case 2: every session row is 34 pt tall" "$(st -c '[.sidebar.rows[].pane_rows[].frame[3]] | unique')" "[34.0]"

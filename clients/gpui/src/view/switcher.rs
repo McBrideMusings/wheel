@@ -1,6 +1,6 @@
 //! The host and space switcher the title row's host pill opens (D3, ADR-0057): a filter field,
-//! Orchestrator, a section per host the app knows with a new-session button and its spaces or
-//! sessions, then New Session, New Session on Host… and Add Remote Host…. The rows and their
+//! Orchestrator, a section per host the app knows with a new-session button and its sessions,
+//! then New Session, New Session on Host… and Add Remote Host…. The rows and their
 //! places are `crate::switcher`; this draws them, takes the keys and runs the row chosen.
 use super::fields::FieldId;
 use super::title::TitleMenu;
@@ -36,36 +36,33 @@ impl Client {
         if self.switcher.stage == Stage::Hosts { HOSTS_PLACEHOLDER } else { PLACEHOLDER }
     }
 
-    /// The hosts as the rows list them: each connected server, this window's with the shown
-    /// session's spaces and the sessions the window could show instead.
+    /// The hosts as the rows list them: each connected server with its sessions, this window's
+    /// session checked.
     fn switcher_hosts(&self) -> Vec<Host> {
         let here = self.server();
         let up = self.link == Link::Up;
-        let spaces: Vec<(String, String)> = self.session_spaces().iter().map(|s| (s.id.clone(), s.name.clone())).collect();
         let own = |name: String, icon: &str, color: Option<String>| Host {
-            key: here.to_owned(), name, icon: icon.to_owned(), color, up, current: true, spaces: spaces.clone(), shown: self.space_id.clone(),
-            sessions: self.sessions.iter().filter(|s| Some(&s.id) != self.session_id.as_ref()).map(|s| (s.id.clone(), s.name.clone())).collect(),
+            key: here.to_owned(), name, icon: icon.to_owned(), color, up, current: true,
+            sessions: self.sessions.iter().map(|s| (s.id.clone(), s.name.clone())).collect(), shown: self.session_id.clone(),
         };
+        let other = |g: &crate::directory::Group| Host { key: g.key.clone(), name: g.name.clone(), icon: g.icon().into(), color: g.color.clone(), up: g.up, current: false, sessions: g.sessions.clone(), shown: None };
         let groups = crate::directory::groups();
         if !groups.iter().any(|g| g.key == here) {
-            return std::iter::once(own("This Mac".into(), "desktopcomputer", None))
-                .chain(groups.iter().map(|g| Host { key: g.key.clone(), name: g.name.clone(), icon: g.icon().into(), color: g.color.clone(), up: g.up, current: false, spaces: vec![], shown: None, sessions: g.sessions.clone() })).collect();
+            return std::iter::once(own("This Mac".into(), "laptopcomputer", None)).chain(groups.iter().map(other)).collect();
         }
-        groups.iter().map(|g| if g.key == here { own(g.name.clone(), g.icon(), g.color.clone()) } else {
-            Host { key: g.key.clone(), name: g.name.clone(), icon: g.icon().into(), color: g.color.clone(), up: g.up, current: false, spaces: vec![], shown: None, sessions: g.sessions.clone() }
-        }).collect()
+        // This Mac's own wheeld reads "This Mac", as the session pill names it.
+        let name = |g: &crate::directory::Group| if g.key == "local" { "This Mac".to_owned() } else { g.name.clone() };
+        groups.iter().map(|g| if g.key == here { own(name(g), g.icon(), g.color.clone()) } else { other(g) }).collect()
     }
     /// The rows now: the filter and the stage applied.
     pub fn switcher_rows(&self) -> Vec<Row> {
         let hosts = self.switcher_hosts();
-        let keys = |i: usize| if i < 8 { self.keymap.symbol(&format!("space-{}", i + 1)) } else { self.keymap.symbol("last-space") };
         let input = Input {
             hosts: &hosts,
             orchestrator: self.mode_offered("orchestrator"),
             orchestrator_keys: self.keymap.symbol("mode-orchestrator"),
             new_session_keys: self.keymap.symbol("new-session"),
             can_create: self.link == Link::Up,
-            space_keys: &keys,
         };
         rows_of::rows(&input, self.switcher.stage, &self.switcher.filter)
     }
@@ -144,8 +141,6 @@ impl Client {
         self.close_title_menu();
         if id == "orchestrator" {
             self.set_mode("orchestrator");
-        } else if let Some(space) = id.strip_prefix("space:") {
-            self.select_space(space);
         } else if let Some(rest) = id.strip_prefix("session:") {
             match rest.split_once(':') {
                 Some((server, session)) if server != self.server() => crate::directory::ask(crate::directory::Ask::Switch { window: self.window_id.clone(), server: server.to_owned(), session: session.to_owned() }),
@@ -252,7 +247,7 @@ impl Client {
         let id = row.id.clone();
         let text = if row.enabled { racks::TEXT_PRIMARY } else { racks::TEXT_TERTIARY };
         let lead = match row.kind {
-            Kind::Space | Kind::Session => div().w(px(22.)).flex_none().flex().justify_center().text_size(px(13.)).child(if row.checked { "✓" } else { "" }).into_any_element(),
+            Kind::Session => div().w(px(22.)).flex_none().flex().justify_center().text_size(px(13.)).child(if row.checked { "✓" } else { "" }).into_any_element(),
             _ => div().w(px(22.)).flex_none().flex().justify_center().children(self.symbol(&row.icon, 16., racks::TEXT_CODE)).into_any_element(),
         };
         let el = at(div()).px(px(10.)).rounded(px(10.)).flex().items_center().gap(px(8.)).text_size(px(14.)).text_color(rgb(text))
