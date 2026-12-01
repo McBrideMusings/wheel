@@ -486,7 +486,7 @@ impl Client {
                         .when(more > 0, |d| d.child(div().flex_none().text_size(px(10.)).text_color(rgb(racks::TEXT_TERTIARY)).child(format!("+{more}"))))
                         .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().text_size(px(12.5)).text_color(rgb(if chip.active { racks::TEXT_PRIMARY } else { racks::TEXT_SECONDARY })).child(chip.label.clone()));
                 }
-                Hit::Eye | Hit::Palette | Hit::NewSpace if r.w == header::GLYPH => {
+                Hit::Sidebar | Hit::Eye | Hit::Palette | Hit::NewSpace if r.w == header::GLYPH => {
                     // A bare 28 pt glyph button, filled only under the pointer; the eye takes the accent in Agents mode and carries the needs-you dot.
                     let colour = if chip.active { racks::ACCENT } else if chip.enabled { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY };
                     let face: gpui::AnyElement = match &chip.hit {

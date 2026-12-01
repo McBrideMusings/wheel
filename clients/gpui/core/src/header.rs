@@ -1,5 +1,5 @@
 //! The window's title row (ADR-0061), drawn under a transparent title bar as Rex draws its header.
-//! In Spaces and Agents mode it holds the traffic lights, the session pill (the host's mark, the
+//! In Spaces and Agents mode it holds the traffic lights, the sidebar button, the session pill (the host's mark, the
 //! session's name, the host under it), a tab per space of the session (a tile per pane, then the
 //! space's name), and at the right end three glyph buttons: the eye, ⌘ and +.
 //! Orchestrator mode keeps its own row: the sidebar button, the session and mode menus, the left
@@ -247,13 +247,16 @@ fn plugin(info: &TitleButtonInfo, x: f32) -> Chip {
 
 /// The Spaces and Agents row for a window `width` points wide.
 pub fn row(width: f32, shown: &Shown) -> Row {
-    let host_x = if shown.sidebar { crate::racks::desktop::SIDEBAR_WIDTH + PILL_GAP } else { LIGHTS_W };
+    // The sidebar button sits where the sidebar's own toggle does, so it never moves as the sidebar opens.
+    let toggle = Rect { x: LIGHTS_W + 8., y: GLYPH_Y, w: GLYPH, h: GLYPH };
+    let host_x = if shown.sidebar { crate::racks::desktop::SIDEBAR_WIDTH + PILL_GAP } else { toggle.x + GLYPH + GLYPH_GAP };
     let mut host = chip(Hit::Host, Rect { x: host_x, y: PILL_Y, w: HOST_W, h: PILL_H }, &shown.session, &shown.host_icon);
     host.detail = shown.host.clone();
     let glyph = |i: f32| Rect { x: width - GLYPH_TRAILING - GLYPH - i * (GLYPH + GLYPH_GAP), y: GLYPH_Y, w: GLYPH, h: GLYPH };
     let tabs_x = host_x + HOST_W + PILL_GAP;
     let tabs_end = if shown.sidebar { width - GLYPH_TRAILING } else { glyph(2.).x - PILL_GAP };
-    let mut chips = vec![host];
+    let mut chips = if shown.sidebar { vec![] } else { vec![chip(Hit::Sidebar, toggle, "Show the sidebar", "sidebar.left")] };
+    chips.push(host);
     chips.extend(tabs(&shown.tabs, tabs_x, tabs_end));
     if !shown.sidebar {
         let mut eye = chip(Hit::Eye, glyph(2.), if shown.agents_mode { "Back to the spaces" } else { "Agents" }, "eye");
@@ -425,16 +428,18 @@ mod tests {
     fn the_row_holds_the_session_pill_a_tab_per_space_then_the_eye_the_palette_and_new_space() {
         assert_eq!(LIGHTS_X + 3. * 14. + 2. * 6. <= LIGHTS_W, true, "the lights end before the pill");
         let r = row(1400., &shown(vec![tab("a", 3, false), tab("b", 1, true)], false, false));
-        assert_eq!(ids(&r), ["host", "tab-a", "tab-b", "eye", "palette", "new-space"]);
-        assert_eq!(r.chips[0].rect, Rect { x: 80., y: 5., w: 150., h: 30. });
-        assert_eq!((r.chips[0].label.as_str(), r.chips[0].detail.as_str(), r.chips[0].icon.as_str()), ("rex-style-header", "Studio", "laptopcomputer"));
-        assert_eq!(r.chips[1].rect, Rect { x: 240., y: 5., w: 240., h: 30. });
-        assert_eq!(r.chips[2].rect.x, 484.);
-        assert_eq!((r.chips[1].label.as_str(), r.chips[1].marks.len(), r.chips[1].active), ("space a", 3, false));
-        assert!(r.chips[2].active, "the shown space's tab is marked");
-        assert_eq!(r.chips[5].rect, Rect { x: 1362., y: 6., w: 28., h: 28. });
-        assert_eq!(r.chips[4].rect.x, 1328.);
-        assert_eq!(r.chips[3].rect.x, 1294.);
+        assert_eq!(ids(&r), ["sidebar", "host", "tab-a", "tab-b", "eye", "palette", "new-space"]);
+        assert_eq!(r.chips[0].rect, Rect { x: 88., y: 6., w: 28., h: 28. });
+        assert_eq!(r.chips[0].rect, crate::sidebar::top(Rect { x: 0., y: 0., w: crate::sidebar::WIDTH, h: 600. }).toggle, "the button sits where the sidebar's toggle does");
+        assert_eq!(r.chips[1].rect, Rect { x: 122., y: 5., w: 150., h: 30. });
+        assert_eq!((r.chips[1].label.as_str(), r.chips[1].detail.as_str(), r.chips[1].icon.as_str()), ("rex-style-header", "Studio", "laptopcomputer"));
+        assert_eq!(r.chips[2].rect, Rect { x: 282., y: 5., w: 240., h: 30. });
+        assert_eq!(r.chips[3].rect.x, 526.);
+        assert_eq!((r.chips[2].label.as_str(), r.chips[2].marks.len(), r.chips[2].active), ("space a", 3, false));
+        assert!(r.chips[3].active, "the shown space's tab is marked");
+        assert_eq!(r.chips[6].rect, Rect { x: 1362., y: 6., w: 28., h: 28. });
+        assert_eq!(r.chips[5].rect.x, 1328.);
+        assert_eq!(r.chips[4].rect.x, 1294.);
     }
 
     #[test]
@@ -509,7 +514,7 @@ mod tests {
     #[test]
     fn with_the_sidebar_the_eye_palette_and_new_leave_the_row_and_the_pills_start_right_of_it() {
         let row = row(1200., &Shown { sidebar: true, ..shown(vec![tab("a", 1, true)], false, false) });
-        assert!(row.chips.iter().all(|c| !matches!(c.hit, Hit::Eye | Hit::Palette | Hit::NewSpace)));
+        assert!(row.chips.iter().all(|c| !matches!(c.hit, Hit::Sidebar | Hit::Eye | Hit::Palette | Hit::NewSpace)), "the sidebar's top row holds them");
         let host = row.chips.iter().find(|c| c.hit == Hit::Host).unwrap();
         assert!(host.rect.x > crate::racks::desktop::SIDEBAR_WIDTH);
     }

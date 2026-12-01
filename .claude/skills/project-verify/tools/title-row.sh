@@ -36,7 +36,7 @@ press() { app_post "/title?id=$1" >/dev/null; }
 
 echo "     viewport: $(geo | jq -c .viewport)"
 eq "the window opens with the sidebar closed" "$(st '.sidebar.open')" "false"
-eq "the row holds the session pill, the space's tab and three round buttons, nothing else" "$(geo | jq -r '.title_buttons | keys | join(",")')" "eye,host,new-space,palette,tab-${IDS[0]}"
+eq "the row holds the sidebar button, the session pill, the space's tab and three glyph buttons, nothing else" "$(geo | jq -r '.title_buttons | keys | join(",")')" "eye,host,new-space,palette,sidebar,tab-${IDS[0]}"
 eq "the one tab is the shown space's, marked, with a tile per pane and no badge" "$(st -c '.title.row[] | select(.id == "tab-'"${IDS[0]}"'") | [.active, (.marks | type), .badge]')" '[true,"array",null]'
 eq "the eye, ⌘ and + are 28 pt squares" "$(geo | jq -r '[.title_buttons.eye, .title_buttons.palette, .title_buttons["new-space"] | select(.[2] == 28 and .[3] == 28)] | length')" "3"
 eq "the session pill is 150 x 30 and a tab 240 x 30" "$(geo | jq -r '[.title_buttons.host[2:], .title_buttons["tab-'"${IDS[0]}"'"][2:]] | map(map(floor)) | tostring')" "[[150,30],[240,30]]"
@@ -59,7 +59,7 @@ eq "ten spaces move no control" "$(frames)" "$ONE"
 eq "with ten spaces the controls sit inside the window" "$(inside)" "1"
 shot 10-spaces
 
-eq "with ten spaces the tabs narrowed to 100 pt and the row holds eight" "$(tabs | jq -c '[length, (map(.[2] | floor) | unique)]')" "[8,[100]]"
+eq "with ten spaces the tabs narrowed to 100 pt and the row holds seven" "$(tabs | jq -c '[length, (map(.[2] | floor) | unique)]')" "[7,[100]]"
 # A press on a tab shows its space and marks its tab: the last tab the row holds.
 ACTIVE="$(geo | jq -r '.title_buttons | to_entries | map(select(.key | startswith("tab-"))) | max_by(.value[0]) | .key | ltrimstr("tab-")')"
 press "tab-$ACTIVE"
@@ -103,6 +103,14 @@ app_post "/action?id=processes" >/dev/null
 wait_st ".processes_card.space == \"$ACTIVE\"" 5
 eq "Processes opens its card for the shown space" "$(st '.processes_card.space')" "$ACTIVE"
 app_post "/key?keys=escape" >/dev/null
+eq "the sidebar button sits left of the session pill, where the sidebar's toggle sits" "$(geo | jq -c '.title_buttons | [.sidebar, (.sidebar[0] + .sidebar[2] < .host[0])]')" "[[88.0,6.0,28.0,28.0],true]"
+press sidebar
+wait_st '.sidebar.open == true' 3
+sleep 0.5
+eq "the sidebar button opens the sidebar" "$(st '.sidebar.open')" "true"
+app_post "/sidebarpress?id=toggle" >/dev/null
+wait_st '.sidebar.open == false' 3
+eq "the sidebar's toggle, in the same place, closes it" "$(st '.sidebar.open')" "false"
 app_post "/key?keys=ctrl%2Bcmd%2Bs" >/dev/null
 wait_st '.sidebar.open == true' 3
 sleep 0.5
