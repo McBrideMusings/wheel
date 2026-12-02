@@ -52,6 +52,7 @@ pub fn fixed() -> Vec<Action> {
         action("equalize-splits", "Equalize Panes", Some("ctrl+cmd+equal")),
         action("zoom-pane", "Zoom Pane", Some("shift+cmd+enter")),
         action("switch-view", "Switch Agent Pane Between Chat and Terminal", Some("shift+cmd+t")),
+        action("voice-here", "Move Voice to This Pane", None),
         action("pane-terminal", "Show a Terminal in This Pane", None),
         action("pane-browser", "Show a Browser in This Pane", None),
         action("pane-artifact", "Show an Artifact in This Pane…", None),
@@ -104,7 +105,7 @@ pub fn shortcut_groups() -> Vec<(&'static str, Vec<String>)> {
             "resize-left", "resize-right", "resize-up", "resize-down", "equalize-splits", "zoom-pane"].map(String::from).to_vec()),
         ("Spaces", spaces),
         ("Windows", ["new-session", "new-window", "close-window", "rename-window", "open-folder", "toggle-sidebar", "processes", "pin-on-top", "mode-spaces", "mode-agents", "mode-orchestrator", "settings", "command-palette", "shortcuts"].map(String::from).to_vec()),
-        ("Agent", vec!["switch-view".into()]),
+        ("Agent", vec!["switch-view".into(), "voice-here".into()]),
     ]
 }
 

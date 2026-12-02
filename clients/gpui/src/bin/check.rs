@@ -3179,9 +3179,11 @@ async fn dictation(run: Run, agent_name: String, cx: &mut AsyncApp) -> Result<(R
 
 /// The round button at the composer's end (wheel-eg4e.19.31) and voice mode behind it
 /// (wheel-e1xk.11): voice with nothing typed, Send with a draft, Stop while the agent works; with no
-/// models voice names the download; with them it opens a layer over the pane, hears a spoken turn
-/// (a `say` clip standing in for the microphone), sends it, speaks the reply (silently), mutes,
-/// shrinks to the pill and back, and X closes it and gives the lease back.
+/// models voice names the download; its pill takes the composer's place, every other agent pane
+/// loses its composer, and the pill floats over the window while its pane is off screen, its name
+/// leading back; with the models it hears a spoken turn (a `say` clip standing in for the
+/// microphone), sends it, speaks the reply (silently), mutes, and X closes it and gives the lease
+/// back.
 async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
     let Run { mut connection, mut layouts, window, native, markers, output } = run;
@@ -3234,7 +3236,7 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
     ensure!(!busy(cx)?, "the slow turn never ended");
     draw(window, None, cx)?;
 
-    // The layer covers the pane: zoomed, as the full view of a short grid pane is.
+    // Zoomed, as the full view of a short grid pane is.
     let mut run = Run { connection, layouts, window, native, markers, output };
     zoom_pane(&mut run, &agent_pane, true, cx).await?;
     let Run { mut connection, mut layouts, window, native, markers, output } = run;
@@ -3253,8 +3255,106 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
             break;
         }
     }
-    ensure!(asking["phase"] == "asking" && drawn("voice-download", cx)? && drawn("voice-layer", cx)?, "with no models voice asked nothing: {asking}");
+    ensure!(asking["phase"] == "asking" && drawn("voice-download", cx)? && drawn("voice-pill", cx)?, "with no models voice asked nothing: {asking}");
+    ensure!(!drawn("composer", cx)? && !drawn("draft", cx)?, "the voiced pane still draws its composer beside the pill");
     draw(window, Some(output.join("voice-asking.png")), cx)?;
+
+    // Another agent pane beside it draws no composer while voice talks to this one.
+    let mut run = Run { connection, layouts, window, native, markers, output };
+    zoom_pane(&mut run, &agent_pane, false, cx).await?;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
+    let (ok, out, err) = run_pumped(&["pane", "split", &agent_pane, "right"], &mut connection, &mut layouts, window, cx).await?;
+    ensure!(ok, "wheel pane split for the second agent failed: {err}");
+    let other_pane = out.lines().last().unwrap_or_default().trim().to_owned();
+    let (ok, out, err) = run_pumped(&["pane", "start", &other_pane, "agent"], &mut connection, &mut layouts, window, cx).await?;
+    ensure!(ok, "wheel pane start for the second agent failed: {err}");
+    let other: Value = serde_json::from_str(&out).unwrap_or_default();
+    let other_agent = other["agent"].as_str().unwrap_or_default().to_owned();
+    let other_drawn = |name: &str, cx: &mut AsyncApp| -> Result<bool> { Ok(window.update(cx, |c, _, _| c.control_bounds(&other_agent, name))?.is_some()) };
+    for _ in 0..100 {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        draw(window, None, cx)?;
+        if window.update(cx, |c, _, _| c.transcripts.contains_key(&other_agent))? && drawn("voice-pill", cx)? {
+            break;
+        }
+    }
+    draw(window, None, cx)?;
+    ensure!(window.update(cx, |c, _, _| c.transcripts.contains_key(&other_agent))?, "the second agent {other_agent} in {other_pane} never came up: {out}");
+    ensure!(!other_drawn("composer", cx)? && !other_drawn("draft", cx)? && !other_drawn("voice", cx)?, "the second agent pane draws a composer while voice talks to {agent_name}");
+    // Its hidden composer takes no key: a stored draft stays unsent through Enter.
+    window.update(cx, |c, _, _| {
+        c.set_draft(&other_agent, "unseen draft".into());
+        c.focus_pane(&other_pane);
+    })?;
+    let rows_before = window.update(cx, |c, _, _| c.transcripts.get(&other_agent).map_or(0, |t| t.rows.len()))?;
+    press(window, &[chord("enter")], cx)?;
+    pump(&mut connection, 300, &mut layouts, window, cx).await?;
+    let (rows_after, draft) = window.update(cx, |c, _, _| (c.transcripts.get(&other_agent).map_or(0, |t| t.rows.len()), c.draft(&other_agent)))?;
+    ensure!(rows_after == rows_before && draft == "unseen draft", "Enter in the hidden composer of {other_pane} sent its draft: rows {rows_before} -> {rows_after}, draft {draft:?}");
+    window.update(cx, |c, _, _| c.set_draft(&other_agent, String::new()))?;
+    ensure!(drawn("voice-pill", cx)? && !drawn("voice-float", cx)? && state(cx)?["session"]["place"] == "docked", "with its pane on screen the pill is not docked: {}", state(cx)?);
+    // In the short pane the pill and its X stay inside the pane: the prompt gives way, not them.
+    let pane_frame: Vec<f32> = serde_json::from_value(window.update(cx, |c, _, _| c.state_json()["panes"][agent_pane.as_str()]["frame"].clone())?).unwrap_or_default();
+    let end = bounds("voice-end", cx)?;
+    ensure!(pane_frame.len() == 4 && end.is_some_and(|e| e.1 + e.3 <= pane_frame[1] + pane_frame[3] && e.0 + e.2 <= pane_frame[0] + pane_frame[2]) && drawn("voice-download", cx)?, "the pill's X {end:?} is past the small pane {pane_frame:?}, or Download went with the prompt");
+    draw(window, Some(output.join("voice-docked-beside.png")), cx)?;
+
+    // The other pane zoomed hides the voiced one: the pill floats over the window, voice goes on.
+    let mut run = Run { connection, layouts, window, native, markers, output };
+    zoom_pane(&mut run, &other_pane, true, cx).await?;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
+    draw(window, None, cx)?;
+    let floating = state(cx)?;
+    ensure!(floating["session"]["place"] == "floating" && floating["phase"] != "off" && drawn("voice-float", cx)? && drawn("voice-name", cx)?, "with its pane off screen the pill did not float: {floating}");
+    ensure!(!other_drawn("composer", cx)?, "the zoomed second agent pane draws a composer under the floating pill");
+    draw(window, Some(output.join("voice-floating.png")), cx)?;
+    // Its name leads back to the voiced pane.
+    press_named(&native, window, &agent_name, "voice-name", cx).await?;
+    for _ in 0..30 {
+        pump(&mut connection, 50, &mut layouts, window, cx).await?;
+        draw(window, None, cx)?;
+        if state(cx)?["session"]["place"] == "docked" {
+            break;
+        }
+    }
+    ensure!(state(cx)?["session"]["place"] == "docked" && !drawn("voice-float", cx)? && drawn("voice-pill", cx)?, "the floating pill's name did not lead back: {}", state(cx)?);
+    // Move Voice to This Pane, with the keyboard in the second agent pane: the pill and the
+    // composers swap places, then it moves back.
+    for (to_pane, to_agent, from_agent) in [(&other_pane, &other_agent, &agent_name), (&agent_pane, &agent_name, &other_agent)] {
+        window.update(cx, |c, _, _| c.focus_pane(to_pane))?;
+        draw(window, None, cx)?;
+        ensure!(window.update(cx, |c, _, _| c.action_enabled("voice-here"))?, "Move Voice to This Pane is not offered in {to_pane}");
+        window.update(cx, |c, _, cx| c.run_action("voice-here", cx))?;
+        for _ in 0..30 {
+            pump(&mut connection, 50, &mut layouts, window, cx).await?;
+            draw(window, None, cx)?;
+            if state(cx)?["session"]["agent"] == to_agent.as_str() {
+                break;
+            }
+        }
+        let moved = state(cx)?;
+        let has = |agent: &str, name: &str, cx: &mut AsyncApp| -> Result<bool> { Ok(window.update(cx, |c, _, _| c.control_bounds(agent, name))?.is_some()) };
+        ensure!(moved["session"]["agent"] == to_agent.as_str() && has(to_agent, "voice-pill", cx)? && !has(to_agent, "composer", cx)? && !has(from_agent, "composer", cx)? && !has(from_agent, "voice-pill", cx)?,
+            "Move Voice to This Pane did not move the pill to {to_agent}: {moved}");
+        if to_agent == &other_agent {
+            draw(window, Some(output.join("voice-moved.png")), cx)?;
+        }
+    }
+    let (ok, _, err) = run_pumped(&["pane", "close", &other_pane], &mut connection, &mut layouts, window, cx).await?;
+    ensure!(ok, "wheel pane close for the second agent failed: {err}");
+    // Focusing the panes above revived and lapsed the second pane's zoom; the zoom button is
+    // pressed once the grid has stopped moving, where its frame is.
+    for _ in 0..60 {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        draw(window, None, cx)?;
+        if window.update(cx, |c, _, _| c.state_json()["grid_motion"]["moving"] != true)? {
+            break;
+        }
+    }
+    let mut run = Run { connection, layouts, window, native, markers, output };
+    zoom_pane(&mut run, &agent_pane, true, cx).await?;
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
+    draw(window, None, cx)?;
     press_named(&native, window, &agent_name, "voice-end", cx).await?;
     for _ in 0..30 {
         pump(&mut connection, 100, &mut layouts, window, cx).await?;
@@ -3262,9 +3362,9 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
             break;
         }
     }
-    ensure!(state(cx)?["phase"] == "off" && !drawn("voice-layer", cx)?, "X left the asking layer open: {}", state(cx)?);
+    ensure!(state(cx)?["phase"] == "off" && !drawn("voice-pill", cx)? && drawn("composer", cx)?, "X left the asking pill open: {}", state(cx)?);
     let Some(models) = check_models() else {
-        let report = json!({"asked": asking["phase"], "turn": "not run: WHEEL_CHECK_SPEECH_MODELS names no folder holding the models"});
+        let report = json!({"asked": asking["phase"], "floated": floating["session"]["place"], "turn": "not run: WHEEL_CHECK_SPEECH_MODELS names no folder holding the models"});
         let mut run = Run { connection, layouts, window, native, markers, output };
         zoom_pane(&mut run, &agent_pane, false, cx).await?;
         return Ok((run, report));
@@ -3307,7 +3407,7 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
     ensure!(spoken.contains("run the tests"), "voice sent {spoken:?}, not the clip's words; phases {seen:?}; {v}");
     ensure!(seen.iter().any(|p| p == "speaking") && v["caption"].as_str().is_some_and(|c| c.contains("echo")), "the reply was not spoken: phases {seen:?}; {v}");
     draw(window, None, cx)?;
-    ensure!(drawn("voice-layer", cx)? && drawn("voice-mute", cx)? && drawn("voice-end", cx)? && drawn("voice-type", cx)? && drawn("voice-panes", cx)?, "the layer lacks its controls");
+    ensure!(drawn("voice-pill", cx)? && drawn("voice-orb", cx)? && drawn("voice-mute", cx)? && drawn("voice-end", cx)?, "the pill lacks its controls");
 
     press_named(&native, window, &agent_name, "voice-mute", cx).await?;
     for _ in 0..20 {
@@ -3320,13 +3420,6 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
     ensure!(state(cx)?["muted"] == true, "mute did not mute: {}", state(cx)?);
     draw(window, Some(output.join("voice-muted.png")), cx)?;
     press_named(&native, window, &agent_name, "voice-mute", cx).await?;
-    press_named(&native, window, &agent_name, "voice-panes", cx).await?;
-    draw(window, None, cx)?;
-    ensure!(drawn("voice-pill", cx)? && !drawn("voice-layer", cx)?, "the panes button left no pill");
-    draw(window, Some(output.join("voice-pill.png")), cx)?;
-    press_named(&native, window, &agent_name, "voice-orb", cx).await?;
-    draw(window, None, cx)?;
-    ensure!(drawn("voice-layer", cx)?, "the pill's orb did not bring the layer back");
     let holder = v["session"]["holder"].clone();
     press_named(&native, window, &agent_name, "voice-end", cx).await?;
     for _ in 0..30 {
@@ -3337,8 +3430,8 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
     }
     draw(window, None, cx)?;
     let closed = state(cx)?;
-    ensure!(closed["phase"] == "off" && closed["session"].is_null() && !drawn("voice-layer", cx)? && drawn("voice", cx)?, "X left voice mode open: {closed}");
-    let report = json!({"asked": asking["phase"], "phases": seen, "sent": spoken, "caption": v["caption"], "lease_holder": holder, "seconds": seconds});
+    ensure!(closed["phase"] == "off" && closed["session"].is_null() && !drawn("voice-pill", cx)? && drawn("voice", cx)?, "X left voice mode open: {closed}");
+    let report = json!({"asked": asking["phase"], "floated": floating["session"]["place"], "phases": seen, "sent": spoken, "caption": v["caption"], "lease_holder": holder, "seconds": seconds});
     let mut run = Run { connection, layouts, window, native, markers, output };
     zoom_pane(&mut run, &agent_pane, false, cx).await?;
     Ok((run, report))

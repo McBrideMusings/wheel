@@ -44,12 +44,14 @@ impl Client {
         if ix < earlier {
             return self.earlier_item(agent, ix, cx).into_any_element();
         }
-        if earlier > 0 && self.transcripts.get(agent).is_some_and(|t| t.rows.is_empty() && !t.busy()) {
+        let prompt = earlier > 0 && self.transcripts.get(agent).is_some_and(|t| t.rows.is_empty() && !t.busy());
+        if prompt && ix == earlier {
             // The prompt and the Recent shortcut an empty transcript shows, under the dividers.
             let pane = self.spaces.iter().flat_map(|s| s.all()).find(|l| l.kind == "agent" && l.mirror.is_none() && l.agent.as_deref() == Some(agent)).map(|l| l.id.clone()).unwrap_or_default();
             return div().w_full().h(px(EMPTY_H)).child(self.empty_conversation(&pane, agent, cx)).into_any_element();
         }
-        self.row_el(agent, ix - earlier, cx).into_any_element()
+        // An item after the prompt (voice's live bubble) is the live transcript's next one.
+        self.row_el(agent, ix - earlier - usize::from(prompt), cx).into_any_element()
     }
     /// Earlier conversation `i` of `agent`: its divider, then its rows dimmed once read. Drawing
     /// it the first time asks wheeld for its events.

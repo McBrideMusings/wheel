@@ -1,6 +1,7 @@
 //! The composer's microphone and voice mode in a window (wheel-e1xk.2, wheel-e1xk.11,
 //! `docs/voice-mode/index.md`): dictation into this window's draft, and voice mode as a layer over
-//! the agent pane whose composer opened it, or a pill over its transcript. The audio and the
+//! the agent pane whose composer opened it: its pill in that pane's composer place, floating over
+//! the window while the pane is off screen, and every other composer hidden. The audio and the
 //! models are the app's one `crate::speech`; this window holds wheeld's `voice` lease while its
 //! layer is open and names the agent with `agent_voice`, so its turns carry the voice line
 //! (ADR-0055).
@@ -9,17 +10,14 @@ use crate::dictation::Dictation;
 use crate::speech::{self, Cmd};
 use crate::voice::{self, Phase, Session, Voice};
 
-/// The orb's full width on the layer, and on the pill.
-const ORB: f32 = 120.;
-/// The outer ring's widest reach past the orb, and the orb's largest scale (`orb`): the orb's box holds both, so a ring never covers the word under it.
-const RING_GROW: f32 = 68.;
-const MAX_SCALE: f32 = 1.2;
-const PILL_ORB: f32 = 28.;
-/// The pill's height.
-const PILL: f32 = 48.;
-/// The layer's header and bottom row.
-const HEADER: f32 = 44.;
-const BOTTOM: f32 = 48.;
+/// The pill's height, docked in the composer's place and floating (spike voice-pill-mac).
+pub(super) const PILL: f32 = 52.;
+/// The floating pill's width and its gap above the window's bottom row.
+const FLOAT_W: f32 = 520.;
+const FLOAT_GAP: f32 = 16.;
+/// The level meter's bars: how many, and the tallest.
+const BARS: usize = 7;
+const BAR_H: f32 = 18.;
 
 /// What the app's speech last said it was doing, as this window shows it.
 #[derive(Clone, Default)]
@@ -95,7 +93,7 @@ impl Client {
     /// (`composer::TalkHold`, HANDOFF.md §7.3).
     pub fn talk_modifiers(&mut self, m: &gpui::Modifiers, cx: &mut Context<Self>) {
         let alone = m.alt && !m.platform && !m.control && !m.shift && !m.function;
-        let agent = self.focused_agent().map(|(a, _)| a).filter(|a| !self.speech.dictation.busy_for(a) && !self.speech.dictation.recording_for(a));
+        let agent = self.typing_agent().map(|(a, _)| a).filter(|a| !self.speech.dictation.busy_for(a) && !self.speech.dictation.recording_for(a));
         let step = self.talk_hold.modifiers(m.alt, alone, agent.as_deref());
         self.talk_step(step, cx);
     }
@@ -143,7 +141,8 @@ impl Client {
         self.server_has("lease_claim") && self.server_has("agent_voice")
     }
 
-    /// The round button with an empty draft: open voice mode over `pane`, talking to `agent`.
+    /// The round button with an empty draft, or Move Voice to This Pane: voice mode talks to
+    /// `agent` in `pane`, ending it wherever this window had it.
     pub(super) fn open_voice(&mut self, agent: &str, pane: &str) {
         if self.voice.as_ref().is_some_and(|s| s.agent == agent) {
             return;
@@ -151,10 +150,9 @@ impl Client {
         self.close_voice();
         self.press(format!("voice {agent}"));
         let req = self.req();
-        let rows_at_open = self.transcripts.get(agent).map_or(0, |t| t.rows.len());
         let sent = self.speech.voice.said.as_ref().map_or(0, |s| s.id);
         let streamed = self.server_has("voice_said");
-        let session = Session { agent: agent.to_owned(), pane: pane.to_owned(), claim_req: Some(req), sent, rows_at_open, streamed, ..Default::default() };
+        let session = Session { agent: agent.to_owned(), pane: pane.to_owned(), claim_req: Some(req), sent, streamed, ..Default::default() };
         speech::send(Cmd::VoiceStart(session.owner(self.window_id())));
         self.voice = Some(session);
         self.send(&ClientMsg::LeaseClaim { req: Some(req), key: "voice".into() });
@@ -231,17 +229,11 @@ impl Client {
         match action {
             "end" => self.close_voice(),
             "mute" => speech::send(Cmd::VoiceMute(!self.speech.voice.muted)),
-            "orb" => match self.voice.as_mut() {
-                Some(s) if s.pill => s.pill = false,
-                _ => speech::send(Cmd::VoiceInterrupt),
-            },
-            "panes" | "type" | "card" => {
-                let Some(s) = self.voice.as_mut() else { return };
-                s.pill = true;
-                let (agent, pane) = (s.agent.clone(), s.pane.clone());
-                self.follow_end(&agent);
-                if action == "type" {
-                    self.focus.current = Some(pane);
+            "orb" => speech::send(Cmd::VoiceInterrupt),
+            // The floating pill's name: back to the voiced pane, wherever it is.
+            "name" => {
+                if let Some(pane) = self.voice.as_ref().map(|s| s.pane.clone()) {
+                    self.show_pane(&pane);
                 }
             }
             "download" => speech::send(Cmd::VoiceDownload),
@@ -249,119 +241,181 @@ impl Client {
         }
     }
 
-    /// The layer or the pill for `agent`'s pane, while this window's voice mode talks to it.
-    pub(super) fn voice_layer(&self, agent: &str, label: &str, harness: &str, composer_h: f32, height: f32, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let s = self.voice.as_ref().filter(|s| s.agent == agent)?;
+    /// Where `agent`'s composer goes while this window's voice mode is on (`voice::slot`).
+    pub(super) fn voice_slot(&self, agent: &str) -> voice::Slot {
+        voice::slot(self.voice.as_ref().map(|s| s.agent.as_str()), agent)
+    }
+
+    /// The voice session and where its pill draws this frame, among the panes the window shows.
+    pub(super) fn voice_place(&self) -> Option<(String, voice::Place)> {
+        let s = self.voice.as_ref()?;
+        // A grid pane another pane's zoom hides stays in the scene, slid past the grid's edge.
+        let zoomed = self.zoomed_here().map(str::to_owned);
+        let hidden = |id: &str| zoomed.as_deref().is_some_and(|z| z != id) && self.space().is_some_and(|sp| sp.root.holds(id));
+        let scene = self.scene().0;
+        Some((s.agent.clone(), s.place(scene.iter().map(|p| p.leaf.id.as_str()).filter(|id| !hidden(id)))))
+    }
+
+    /// The floating pill, over the window at its bottom centre, while the voiced pane is off screen.
+    pub(super) fn voice_float(&self, w: f32, h: f32, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let (agent, place) = self.voice_place()?;
+        if place != voice::Place::Floating {
+            return None;
+        }
+        let label = self.voice.as_ref().and_then(|s| self.spaces.iter().flat_map(|sp| sp.all()).find(|l| l.id == s.pane)).map(|l| self.pane_label(l)).unwrap_or_else(|| agent.clone());
+        let width = FLOAT_W.min(w - 32.);
+        Some(div().absolute().left(px((w - width) / 2.)).w(px(width)).top(px(h - crate::view::BOTTOM - FLOAT_GAP - PILL))
+            .child(self.voice_pill(&agent, Some(&label), vec![], false, cx))
+            .into_any_element())
+    }
+
+    /// The voiced agent, while voice hears the person speak and turns it into text.
+    pub(super) fn voice_hearing(&self) -> Option<String> {
         let v = &self.speech.voice;
-        let look = voice::orb(v.phase, v.muted, v.level);
-        let button = |name: &'static str, symbol: &str, fallback: &'static str, lit: bool, cx: &mut Context<Self>| {
-            let icon = self.symbol(symbol, 14., if lit { crate::racks::BG_PANE } else { crate::racks::TEXT_PRIMARY }).unwrap_or_else(|| div().text_sm().child(fallback).into_any_element());
-            div().id(gpui::ElementId::Name(format!("voice-{name}-{agent}").into())).relative().flex_none().w(px(36.)).h(px(36.)).rounded_full()
-                .flex().items_center().justify_center().cursor_pointer().bg(rgb(if lit { crate::racks::TEXT_PRIMARY } else { crate::racks::SURFACE_CONTROL }))
-                .on_mouse_down(MouseButton::Left, cx.listener({
-                    let a = agent.to_owned();
-                    move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        if name == "plus" { this.pick_files(&a, cx) } else { this.voice_action(name) }
-                        cx.notify();
-                    }
-                }))
-                .child(icon)
-                .child(recorded(agent, &format!("voice-{name}"), &self.controls))
+        let hearing = matches!(v.phase, Phase::Hearing | Phase::Transcribing) && !v.muted;
+        self.voice.as_ref().filter(|_| hearing).map(|s| s.agent.clone())
+    }
+
+    /// The person's speech, live (R6's dashed bubble): the microphone's level while they talk,
+    /// until the transcribed turn takes its place as their message. Speech has no words before it
+    /// is transcribed, so the bubble shows the level, not text.
+    pub(super) fn voice_bubble(&self, agent: &str) -> gpui::Div {
+        let v = &self.speech.voice;
+        let words = if v.phase == Phase::Transcribing { "Turning your words into text…" } else { "You’re speaking" };
+        let level = if v.phase == Phase::Hearing { v.level } else { 0. };
+        div().flex().flex_col().items_end().pb_1()
+            .child(div().relative().max_w(gpui::relative(0.78)).px(px(12.)).py(px(7.)).rounded(px(14.)).border_1().border_dashed().border_color(rgb(crate::racks::ACCENT))
+                .flex().items_center().gap(px(10.)).text_color(rgb(crate::racks::TEXT_SECONDARY))
+                .child(words)
+                .child(div().flex_none().h(px(BAR_H)).flex().items_center().gap(px(3.))
+                    .children(meter_bars(level).into_iter().map(|f| div().w(px(3.)).rounded(px(1.5)).h(px(3. + (BAR_H - 3.) * f)).bg(rgb(crate::racks::ACCENT)))))
+                .child(recorded(agent, "voice-bubble", &self.controls)))
+    }
+
+    /// The room voice's download prompt takes above the docked pill: while it asks or downloads,
+    /// and only when `room` (the pane's height left over the pill, the footer and a line of
+    /// transcript) holds it, so the pill and its X never go past the pane's edge; otherwise the
+    /// pill carries Download itself.
+    pub(super) fn voice_prompt_height(&self, slot: voice::Slot, room: f32) -> f32 {
+        let asking = matches!(self.speech.voice.phase, Phase::Asking | Phase::Downloading);
+        let h = composer::DICTATION_PROMPT + 4.;
+        if slot == voice::Slot::Pill && asking && room >= h { h } else { 0. }
+    }
+
+    /// What the speech models download fetches, how big, from where and where it is kept, with
+    /// Download (ADR-0013); while it downloads, its progress. Above the docked pill, in the shape
+    /// dictation's prompt has.
+    pub(super) fn voice_prompt(&self, agent: &str, cx: &mut Context<Self>) -> gpui::Div {
+        let v = &self.speech.voice;
+        let models = [self.speech.manage.chosen, crate::speech_models::SILERO_VAD].iter().map(|m| m.described()).collect::<Vec<_>>().join(" and ");
+        let text = if v.phase == Phase::Downloading {
+            format!("Downloading the speech models, {}%", (v.progress * 100.).floor() as u32)
+        } else {
+            format!("Voice mode turns your speech into text on this Mac, and hears when you stop, with two models Wheel downloads once: {models}, into {}. Your voice never leaves the Mac; only the text you say is sent.", crate::speech_models::root().display())
         };
-        let caption = v.caption.as_deref().filter(|_| v.phase == Phase::Speaking).map(|c| voice::caption(c, 160));
-        let mute = |cx: &mut Context<Self>| button("mute", if v.muted { "mic.slash.fill" } else { "mic.slash" }, "m", v.muted, cx);
-        if s.pill {
-            let orb = div().id(gpui::ElementId::Name(format!("voice-orb-{agent}").into())).relative().flex_none().w(px(PILL_ORB)).h(px(PILL_ORB)).rounded_full()
-                .bg(rgb(look.color)).cursor_pointer()
+        div().flex_none().h(px(composer::DICTATION_PROMPT)).mt_1().px_2().py_1().rounded_sm().bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::LINE_HAIRLINE))
+            .flex().gap_2().text_xs().text_color(rgb(crate::racks::TEXT_PRIMARY)).overflow_hidden()
+            .child(div().flex_1().min_w_0().h_full().overflow_hidden().child(text))
+            .when(v.phase == Phase::Asking, |d| d.child(div().id(gpui::ElementId::Name(format!("voice-download-{agent}").into())).relative().flex_none().h(px(22.)).px_2().rounded_sm().cursor_pointer()
+                .bg(rgb(crate::racks::SURFACE_RAISED)).text_color(rgb(crate::racks::TEXT_PRIMARY)).child("Download")
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                     cx.stop_propagation();
-                    this.voice_action("orb");
+                    this.voice_action("download");
                     cx.notify();
                 }))
-                .child(recorded(agent, "voice-orb", &self.controls));
-            let text = div().flex_1().min_w_0().flex().flex_col().overflow_hidden()
-                .child(div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(look.word))
-                .children(caption.map(|c| div().text_sm().text_color(rgb(crate::racks::TEXT_PRIMARY)).whitespace_nowrap().overflow_hidden().text_ellipsis().child(c)));
-            return Some(div().absolute().left(px(8.)).right(px(8.)).bottom(px(composer_h + footer_height(self.transcripts.get(agent)) + 12.)).h(px(PILL)).px_2().rounded_full()
-                .bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).flex().items_center().gap_2()
-                .child(orb).child(text)
-                .child(mute(cx))
-                .child(button("end", "xmark", "×", true, cx))
-                .child(recorded(agent, "voice-pill", &self.controls))
-                .into_any_element());
-        }
-        let card = self.transcripts.get(agent).and_then(|t| t.rows.iter().skip(s.rows_at_open).rev().find_map(|r| match &r.kind {
-            crate::transcript::Kind::Card(c) => Some(voice::card_title(c)),
-            _ => None,
-        }));
-        // As big as the pane leaves room for between the header and the bottom row, at most `ORB` at its largest scale with its rings.
-        let box_h = (height - LABEL - HEADER - BOTTOM - 48.).clamp(PILL_ORB, ORB * MAX_SCALE + RING_GROW);
-        let room = ((box_h - RING_GROW) / MAX_SCALE).max(PILL_ORB);
-        let size = room * if card.is_some() { 0.6 } else { 1. } * look.scale;
-        let ring = |grow: f32, alpha: u32| div().absolute().rounded_full().border_1().border_color(gpui::rgba((crate::racks::ACCENT << 8) | alpha)).w(px(size + grow)).h(px(size + grow));
-        let listening = matches!(v.phase, Phase::Listening | Phase::Hearing) && !v.muted && box_h >= room * MAX_SCALE + RING_GROW;
-        let orb = div().id(gpui::ElementId::Name(format!("voice-orb-{agent}").into())).relative().flex_none().w(px(box_h.max(room * 1.5))).h(px(box_h)).flex().items_center().justify_center().cursor_pointer()
+                .child(recorded(agent, "voice-download", &self.controls))))
+    }
+
+    /// The pill (spike voice-pill-mac): the state word and the level meter, the spoken caption or
+    /// what voice needs, then `config` (the agent's model chip when docked), mute and X. `name`, on
+    /// the floating pill, leads it and takes the person back to the pane.
+    pub(super) fn voice_pill(&self, agent: &str, name: Option<&str>, config: Vec<gpui::Stateful<gpui::Div>>, prompted: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let v = &self.speech.voice;
+        let look = voice::look(v.phase, v.muted);
+        let floating = name.is_some();
+        let button = |id: &'static str, symbol: &str, fallback: &'static str, lit: bool, cx: &mut Context<Self>| {
+            let icon = self.symbol(symbol, 14., if lit { crate::racks::BG_PANE } else { crate::racks::TEXT_PRIMARY }).unwrap_or_else(|| div().text_sm().child(fallback).into_any_element());
+            div().id(gpui::ElementId::Name(format!("voice-{id}-{agent}").into())).relative().flex_none().size(px(34.)).rounded_full()
+                .flex().items_center().justify_center().cursor_pointer()
+                .bg(rgb(if lit { crate::racks::TEXT_PRIMARY } else { crate::racks::SURFACE_CONTROL })).border_1().border_color(rgb(crate::racks::LINE_DIVIDER))
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.voice_action(id);
+                    cx.notify();
+                }))
+                .child(icon)
+                .child(recorded(agent, &format!("voice-{id}"), &self.controls))
+        };
+        let live = matches!(v.phase, Phase::Listening | Phase::Hearing | Phase::Speaking) && !v.muted;
+        let meter = div().flex_none().h(px(BAR_H)).flex().items_center().gap(px(3.))
+            .children(meter_bars(if live { v.level } else { 0. }).into_iter().map(|f| div().w(px(3.)).rounded(px(1.5)).h(px(3. + (BAR_H - 3.) * f)).bg(rgb(look.color)).when(!live, |d| d.opacity(0.35))));
+        // The word and the meter interrupt speech when pressed, as the orb did.
+        // In a narrow pane the word gives way first, so mute and X always stay inside the pill.
+        let state = div().id(gpui::ElementId::Name(format!("voice-orb-{agent}").into())).relative().flex_shrink(1.).min_w_0().flex().items_center().gap(px(10.)).cursor_pointer()
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
                 this.voice_action("orb");
                 cx.notify();
             }))
-            .when(listening, |d| d.child(ring(28. + 40. * v.level, 0x50)).child(ring(14. + 20. * v.level, 0x90)))
-            .child(div().rounded_full().w(px(size)).h(px(size)).bg(rgb(look.color)).when(v.muted, |d| d.opacity(0.5)))
+            .child(div().min_w_0().overflow_hidden().text_ellipsis().text_sm().text_color(rgb(look.color)).whitespace_nowrap().child(look.word))
+            .child(meter)
             .child(recorded(agent, "voice-orb", &self.controls));
-        let space = self.space_id.as_deref().and_then(|id| self.space_name(id)).unwrap_or_default();
-        let context = if space.is_empty() { harness.to_owned() } else { format!("{space} · {harness}") };
-        let header = div().flex_none().h(px(HEADER)).flex().items_center().px_3().pt_2()
-            .child(div().flex_1().flex().flex_col()
-                .child(div().text_base().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(label.to_owned()))
-                .child(div().text_xs().text_color(rgb(crate::racks::ACCENT)).child(context)))
-            .child(button("panes", "square.on.square", "▢", false, cx));
-        let root = crate::speech_models::root();
+        let caption = v.caption.as_deref().filter(|_| v.phase == Phase::Speaking).map(|c| voice::caption(c, 160));
+        let note = v.problem.clone().map(|p| (p, crate::racks::STOPPED))
+            .or_else(|| caption.map(|c| (c, crate::racks::TEXT_PRIMARY)));
+        let text = div().flex_1().min_w_0().overflow_hidden().text_sm().whitespace_nowrap().text_ellipsis()
+            .children(note.map(|(n, color)| div().text_color(rgb(color)).overflow_hidden().text_ellipsis().child(n)));
+        // With no prompt above it, the pill offers the download itself; the prompt's words are its tip.
         let models = [self.speech.manage.chosen, crate::speech_models::SILERO_VAD].iter().map(|m| m.described()).collect::<Vec<_>>().join(" and ");
-        // The middle gives up room first, so the header and the bottom row stay in a short pane.
-        let middle = div().flex_1().min_h_0().overflow_hidden().flex().flex_col().items_center().justify_center().gap_2()
-            .children(card.map(|title| div().id(gpui::ElementId::Name(format!("voice-card-{agent}").into())).relative().px_3().py_2().rounded_md().bg(rgb(crate::racks::SURFACE_CONTROL)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER))
-                .cursor_pointer().text_sm().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(title)
-                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.voice_action("card");
-                    cx.notify();
-                }))
-                .child(recorded(agent, "voice-card", &self.controls))))
-            .child(orb)
-            .child(div().text_sm().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(look.word))
-            .children(caption.map(|c| div().max_w(px(420.)).px_3().text_center().text_sm().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(c)))
-            .children(v.problem.clone().map(|p| div().max_w(px(420.)).px_3().text_center().text_xs().text_color(rgb(crate::racks::STOPPED)).child(p)))
-            .when(v.phase == Phase::Asking, |d| d.child(div().max_w(px(420.)).px_3().flex().flex_col().items_center().gap_2()
-                .child(div().text_xs().text_center().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(format!("Voice mode turns your speech into text on this Mac, and hears when you stop, with two models Wheel downloads once: {models}, into {}. Your voice never leaves the Mac; only the text you say is sent.", root.display())))
-                .child(div().id(gpui::ElementId::Name(format!("voice-download-{agent}").into())).relative().px_3().py_1().rounded_sm().cursor_pointer().bg(rgb(crate::racks::SURFACE_SELECTED)).text_sm().text_color(rgb(crate::racks::TEXT_PRIMARY)).child("Download")
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.voice_action("download");
-                        cx.notify();
-                    }))
-                    .child(recorded(agent, "voice-download", &self.controls)))))
-            .when(v.phase == Phase::Downloading, |d| d.child(div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(format!("Downloading the speech models, {}%", (v.progress * 100.).floor() as u32))));
-        let typing = div().id(gpui::ElementId::Name(format!("voice-type-{agent}").into())).relative().flex_1().h(px(36.)).rounded_full().bg(rgb(crate::racks::SURFACE_CONTROL)).px_3()
-            .flex().items_center().cursor_pointer().text_sm().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("Type instead…")
+        let download = (v.phase == Phase::Asking && !prompted).then(|| div().id(gpui::ElementId::Name(format!("voice-download-{agent}").into())).relative().flex_none().h(px(30.)).px_3().rounded_full()
+            .flex().items_center().cursor_pointer().bg(rgb(crate::racks::SURFACE_SELECTED)).text_sm().text_color(rgb(crate::racks::TEXT_PRIMARY)).child("Download")
+            .tooltip(crate::tooltip::tip(&format!("Voice mode turns your speech into text on this Mac, and hears when you stop, with two models Wheel downloads once: {models}, into {}. Your voice never leaves the Mac; only the text you say is sent.", crate::speech_models::root().display())))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
-                this.voice_action("type");
+                this.voice_action("download");
                 cx.notify();
             }))
-            .child(recorded(agent, "voice-type", &self.controls));
-        let bottom = div().flex_none().h(px(BOTTOM)).flex().items_center().gap_2().px_3()
-            .child(button("plus", "plus", "+", false, cx))
-            .child(typing)
-            .child(mute(cx))
-            .child(button("end", "xmark", "×", true, cx));
-        Some(div().id(gpui::ElementId::Name(format!("voice-layer-{agent}").into())).absolute().top(px(LABEL)).left_0().right_0().bottom_0().bg(rgb(crate::racks::WINDOW_BG))
-            .flex().flex_col()
-            // The layer takes every press in the pane, so nothing under it moves.
+            .child(recorded(agent, "voice-download", &self.controls)));
+        let lead = name.map(|n| div().id(gpui::ElementId::Name(format!("voice-name-{agent}").into())).relative().flex_none().max_w(px(200.)).cursor_pointer()
+            .text_sm().font_weight(gpui::FontWeight::MEDIUM).text_color(rgb(crate::racks::TEXT_PRIMARY)).whitespace_nowrap().overflow_hidden().text_ellipsis().child(n.to_owned())
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.voice_action("name");
+                cx.notify();
+            }))
+            .child(recorded(agent, "voice-name", &self.controls)));
+        div().id(gpui::ElementId::Name(format!("voice-pill-{agent}").into())).relative().flex_none().h(px(PILL)).w_full().rounded_full()
+            .pl(px(14.)).pr(px(8.)).flex().items_center().gap(px(10.))
+            .bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER))
+            .when(floating, |d| d.shadow_lg())
+            // The pill takes its presses, so nothing under a floating one moves.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(header).child(middle).child(bottom)
-            .child(recorded(agent, "voice-layer", &self.controls))
-            .into_any_element())
+            .children(lead)
+            .child(state)
+            .child(text)
+            .children(download)
+            .child(div().flex_shrink(1.).min_w_0().overflow_hidden().flex().items_center().gap(px(6.)).children(config))
+            .child(button("mute", if v.muted { "mic.slash.fill" } else { "mic.slash" }, "m", v.muted, cx))
+            .child(button("end", "xmark", "×", true, cx))
+            .child(recorded(agent, "voice-pill", &self.controls))
+            .when(floating, |d| d.child(recorded(agent, "voice-float", &self.controls)))
+            .into_any_element()
+    }
+}
+
+/// The level meter's bar heights, `0..=1` of the tallest, for a level of `0..=1`: a fixed shape
+/// scaled by the level, so a still level draws still bars.
+fn meter_bars(level: f32) -> [f32; BARS] {
+    const SHAPE: [f32; BARS] = [0.35, 0.7, 1., 0.55, 0.85, 0.4, 0.65];
+    let level = level.clamp(0., 1.);
+    SHAPE.map(|s| s * level)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_meter_is_flat_at_silence_and_full_at_the_loudest() {
+        assert!(super::meter_bars(0.).iter().all(|&b| b == 0.));
+        assert_eq!(super::meter_bars(5.).iter().cloned().fold(0., f32::max), 1.);
     }
 }

@@ -76,7 +76,7 @@ const COMPOSER_CHROME: f32 = 2. + 16. + 2. + 2. * COMPOSER_SIDE;
 pub(super) const BUTTON_ROW_CHROME: f32 = COMPOSER_CHROME + 3. * (ROW_BUTTON + ROW_GAP) + KEYS_HINT_W + ROW_GAP;
 /// The prompt above the composer that names the model before dictation downloads it: five lines
 /// of `text_xs` and its padding, so the source and the folder show in a split pane.
-const DICTATION_PROMPT: f32 = 84.;
+pub(super) const DICTATION_PROMPT: f32 = 84.;
 /// The gap between the draft's last line and the button row under it.
 pub(super) const BUTTON_ROW_GAP: f32 = 10.;
 /// The draft's text size: D-Main's 14.5 pt, over the 16 pt rem.
@@ -151,6 +151,12 @@ pub(super) struct AgentReq {
 impl Client {
     /// The focused pane's agent and harness, when it is an agent pane or an AgentChat embed holds
     /// the keyboard.
+    /// `focused_agent` while its pane draws a composer: voice mode puts the pill in the voiced
+    /// pane's composer place and hides every other agent's, so no key reaches a draft not on screen.
+    pub(super) fn typing_agent(&self) -> Option<(String, String)> {
+        self.focused_agent().filter(|(a, _)| self.voice_slot(a) == crate::voice::Slot::Composer)
+    }
+
     pub(super) fn focused_agent(&self) -> Option<(String, String)> {
         let pane = self.keyboard_target()?;
         let leaf = match self.embedded_agent_leaf(&pane) {
@@ -278,7 +284,7 @@ impl Client {
         if typing_elsewhere {
             return None;
         }
-        self.focused_agent().map(|(agent, _)| agent)
+        self.typing_agent().map(|(agent, _)| agent)
     }
 
     /// Put the keyboard where `wanted_input` says, else on the root.
@@ -311,7 +317,7 @@ impl Client {
         if k.modifiers.platform || k.modifiers.alt || (k.modifiers.control && k.key != "enter") {
             return false;
         }
-        let Some((agent, harness)) = self.focused_agent() else { return false };
+        let Some((agent, harness)) = self.typing_agent() else { return false };
         let (rows, at, Some(prefix)) = self.command_matches(&agent, &harness) else { return false };
         if rows.is_empty() {
             return false;
@@ -353,7 +359,7 @@ impl Client {
         if self.link != Link::Up {
             return false;
         }
-        let Some((agent, _)) = self.focused_agent() else { return false };
+        let Some((agent, _)) = self.typing_agent() else { return false };
         let busy = self.transcripts.get(&agent).is_some_and(Transcript::busy);
         if k.modifiers.platform && k.key == "." && !k.modifiers.control && !k.modifiers.alt && !k.modifiers.shift && !e.is_held && busy {
             self.stop_turn(&agent);

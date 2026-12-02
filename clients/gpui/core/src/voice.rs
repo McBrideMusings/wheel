@@ -5,7 +5,6 @@
 //! the app runs the audio and the models they ask for.
 use std::collections::VecDeque;
 use unicode_segmentation::UnicodeSegmentation;
-use wheel_proto::CardRef;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Phase {
@@ -443,16 +442,12 @@ impl Voice {
 pub struct Session {
     pub agent: String,
     pub pane: String,
-    /// Shrunk to the pill over the transcript (the panes button, Type instead…, a card).
-    pub pill: bool,
     /// The `lease_claim` request, until wheeld answers it.
     pub claim_req: Option<u64>,
     /// This connection's id as the `voice` lease names its holder, once claimed.
     pub holder: Option<String>,
     /// The last spoken turn already sent, so the same turn is never sent twice.
     pub sent: u64,
-    /// The transcript's row count when voice opened: a card after it shows above the orb.
-    pub rows_at_open: usize,
     /// wheeld streams the voice agent's words (`voice_said`); without it the last reply is spoken
     /// when the agent's turn ends.
     pub streamed: bool,
@@ -482,50 +477,61 @@ impl Session {
         !self.streamed
     }
 
-    /// Whether its pane is among `shown`: voice ends once it is not, since nothing on screen would
-    /// say the microphone is open.
-    pub fn shown<'a>(&self, mut shown: impl Iterator<Item = &'a str>) -> bool {
-        shown.any(|p| p == self.pane)
+    /// Where its pill draws: in its pane's composer slot while the pane is among `shown`, else
+    /// floating over the window, so the voice state and its X stay on screen.
+    pub fn place<'a>(&self, mut shown: impl Iterator<Item = &'a str>) -> Place {
+        if shown.any(|p| p == self.pane) { Place::Docked } else { Place::Floating }
     }
 }
 
-/// How the orb looks: its colour, its size against the full orb (`0..=1.2`), and the word under it.
+/// Where a session's pill draws (`Session::place`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Docked,
+    Floating,
+}
+
+/// What an agent pane draws where its composer goes while a window's voice mode talks to
+/// `voiced`: the pill for the voiced agent, nothing for any other, so no other composer looks
+/// usable; the composer when voice is off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot {
+    Composer,
+    Pill,
+    Hidden,
+}
+
+pub fn slot(voiced: Option<&str>, agent: &str) -> Slot {
+    match voiced {
+        None => Slot::Composer,
+        Some(v) if v == agent => Slot::Pill,
+        Some(_) => Slot::Hidden,
+    }
+}
+
+/// How the pill shows the voice state: the word and its colour (spike voice-r6-mac, variant
+/// Line). Mute wins over the phase.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Orb {
+pub struct Look {
     pub color: u32,
-    pub scale: f32,
     pub word: &'static str,
 }
 
-/// The orb for `phase`, `muted` and the `level` moving it (design §5 Orb states): Listening blue
-/// with rings at the microphone's level, Thinking grey, Speaking bright with the speech's level,
-/// Muted dimmed.
-pub fn orb(phase: Phase, muted: bool, level: f32) -> Orb {
-    let level = level.clamp(0., 1.);
+pub fn look(phase: Phase, muted: bool) -> Look {
     if muted {
-        return Orb { color: 0x3a4a63, scale: 0.9, word: "Muted" };
+        return Look { color: crate::racks::STOPPED, word: "Muted" };
     }
     match phase {
-        Phase::Listening => Orb { color: 0x5b8def, scale: 0.92 + 0.2 * level, word: "Listening" },
-        Phase::Hearing => Orb { color: 0x5b8def, scale: 0.95 + 0.25 * level, word: "Listening" },
-        Phase::Transcribing | Phase::Thinking => Orb { color: 0x7d8794, scale: 0.9, word: "Thinking" },
-        Phase::Speaking => Orb { color: 0x9cc2ff, scale: 0.95 + 0.25 * level, word: "Speaking · tap to interrupt" },
-        Phase::Asking | Phase::Downloading => Orb { color: 0x3a4a63, scale: 0.85, word: "Needs the speech models" },
-        Phase::Starting => Orb { color: 0x3a4a63, scale: 0.85, word: "Starting…" },
-        Phase::Off => Orb { color: 0x3a4a63, scale: 0.85, word: "Off" },
+        Phase::Listening | Phase::Hearing => Look { color: crate::racks::ACCENT, word: "Listening" },
+        Phase::Transcribing | Phase::Thinking => Look { color: crate::racks::TEXT_SECONDARY, word: "Thinking" },
+        Phase::Speaking => Look { color: crate::racks::DONE, word: "Speaking · click to interrupt" },
+        Phase::Asking | Phase::Downloading => Look { color: crate::racks::TEXT_SECONDARY, word: "Needs the speech models" },
+        Phase::Starting => Look { color: crate::racks::TEXT_SECONDARY, word: "Starting…" },
+        Phase::Off => Look { color: crate::racks::TEXT_SECONDARY, word: "Off" },
     }
 }
 
-/// The name a card's chip above the orb shows.
-pub fn card_title(card: &CardRef) -> String {
-    match card {
-        CardRef::Pane { pane } => format!("Pane {pane}"),
-        CardRef::Artifact { name, .. } => name.clone(),
-        CardRef::Unknown => "A card".into(),
-    }
-}
-
-/// The caption under the orb: what is being said, cut to its last `max` characters so the newest
+/// The pill's caption: what is being said, cut to its last `max` characters so the newest
 /// words stay in view.
 pub fn caption(text: &str, max: usize) -> String {
     let count = text.chars().count();
@@ -624,7 +630,7 @@ mod tests {
     }
 
     #[test]
-    fn a_session_sends_each_turn_once_and_ends_when_its_pane_goes() {
+    fn a_session_sends_each_turn_once_and_floats_when_its_pane_is_off_screen() {
         let mut v = listening();
         let mut s = Session { agent: "a1".into(), pane: "p1".into(), ..Default::default() };
         v.heard_start(1);
@@ -633,8 +639,8 @@ mod tests {
         assert_eq!(s.take_said("w2", &v), None, "another window's session takes nothing");
         assert_eq!(s.take_said("w1", &v).as_deref(), Some("hello"));
         assert_eq!(s.take_said("w1", &v), None);
-        assert!(s.shown(["p0", "p1"].into_iter()));
-        assert!(!s.shown(["p0"].into_iter()));
+        assert_eq!(s.place(["p0", "p1"].into_iter()), Place::Docked);
+        assert_eq!(s.place(["p0"].into_iter()), Place::Floating, "off screen, the pill floats; voice does not end");
     }
 
     #[test]
@@ -773,13 +779,18 @@ mod tests {
     }
 
     #[test]
-    fn the_orb_follows_the_phase_and_mute_wins() {
-        assert_eq!(orb(Phase::Listening, false, 0.).word, "Listening");
-        assert!(orb(Phase::Listening, false, 1.).scale > orb(Phase::Listening, false, 0.).scale);
-        assert_eq!(orb(Phase::Thinking, false, 1.).scale, 0.9);
-        assert_eq!(orb(Phase::Speaking, false, 0.).word, "Speaking · tap to interrupt");
-        assert_eq!(orb(Phase::Speaking, true, 0.5).word, "Muted");
-        assert_eq!(orb(Phase::Listening, false, 7.).scale, orb(Phase::Listening, false, 1.).scale);
+    fn the_pill_names_the_phase_and_mute_wins() {
+        assert_eq!(look(Phase::Hearing, false).word, "Listening");
+        assert_eq!(look(Phase::Transcribing, false), look(Phase::Thinking, false));
+        assert_eq!(look(Phase::Speaking, false).word, "Speaking · click to interrupt");
+        assert_eq!(look(Phase::Speaking, true).word, "Muted");
+    }
+
+    #[test]
+    fn only_the_voiced_agent_keeps_a_slot_and_it_is_the_pill() {
+        assert_eq!(slot(None, "a1"), Slot::Composer);
+        assert_eq!(slot(Some("a1"), "a1"), Slot::Pill);
+        assert_eq!(slot(Some("a1"), "a2"), Slot::Hidden);
     }
 
     #[test]
@@ -787,11 +798,5 @@ mod tests {
         assert_eq!(caption("short", 10), "short");
         assert_eq!(caption("one two three four", 10), "…hree four");
         assert_eq!(caption("one two three four", 10).chars().count(), 10);
-    }
-
-    #[test]
-    fn a_card_is_named_by_what_it_shows() {
-        assert_eq!(card_title(&CardRef::Pane { pane: "p5".into() }), "Pane p5");
-        assert_eq!(card_title(&CardRef::Unknown), "A card");
     }
 }

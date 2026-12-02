@@ -123,6 +123,8 @@ impl Client {
             "processes" => self.space_id.is_some(),
             "zoom-pane" => self.zoom_enabled(),
             "switch-view" => self.focused_leaf().is_some_and(|l| self.other_view(&l).is_some()),
+            // Voice talks to another agent and the keyboard is in an agent pane (spike voice-away-mac, Moved).
+            "voice-here" => self.focused_leaf().and_then(|l| l.agent).is_some_and(|a| self.voice_slot(&a) == crate::voice::Slot::Hidden),
             other => {
                 if let Some(n) = other.strip_prefix("space-").and_then(|n| n.parse::<usize>().ok()) {
                     return spaces() >= n;
@@ -230,6 +232,11 @@ impl Client {
             "switch-view" => {
                 if let Some(pane) = focused {
                     self.switch_view(&pane);
+                }
+            }
+            "voice-here" => {
+                if let Some((agent, pane)) = self.focused_leaf().and_then(|l| l.agent.clone().map(|a| (a, l.id))) {
+                    self.open_voice(&agent, &pane);
                 }
             }
             "pane-terminal" | "pane-browser" => {
