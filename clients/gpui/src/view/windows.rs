@@ -293,24 +293,12 @@ impl Client {
         self.space_id = None;
         self.session_to_show = None;
         self.session_show_req = None;
-        self.orchestrator_dir = None;
         self.agent_reqs.clear();
         self.split_reqs.clear();
         self.duplicates.clear();
         // Not Connecting: the new subscription's `Up` runs the reset a reconnect runs.
         self.link = Link::Down("switching servers".into());
         self.publish();
-    }
-    /// Orchestrator mode shows the one orchestrator (ADR-0054): while this window's wheeld has no
-    /// space on its orchestrator's folder and another server's does, the window moves there.
-    pub fn follow_orchestrator(&mut self) {
-        if self.little || self.mode != "orchestrator" || self.link != Link::Up || self.orchestrator_dir.is_none() || self.orchestrator_space().is_some() {
-            return;
-        }
-        if let Some((server, session)) = crate::directory::orchestrator_elsewhere(self.server()) {
-            self.log(format!("window {}: no orchestrator space on server {}; server {server} has one, switching", self.short_id(), self.server()));
-            crate::directory::ask(crate::directory::Ask::Switch { window: self.window_id.clone(), server, session });
-        }
     }
     /// Add Server…: a card with a field for the code `wheel remote pair` prints.
     pub fn begin_add_server(&mut self) {

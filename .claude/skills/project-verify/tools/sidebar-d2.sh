@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # § 4 The optional sidebar (D2): 280 pt, closed at launch. Shown, it holds the toggle, the eye, ⌘ and +
 # in its top row (the title row draws none of them), a host group with a label per space and a 34 pt
-# row per pane (a 20 pt tile and a status dot), and settings, the orchestrator and add host at the
+# row per pane (a 20 pt tile and a status dot), and settings and add host at the
 # bottom. Space A holds two agent panes (one waiting on a permission, one working), B an agent whose
 # turn ended (done), D a terminal. Shots go to $WHEEL_SHOTS (default $SCR/shots): sidebar-hidden,
 # sidebar-shown, sidebar-selected-row, sidebar-row-needs-you.

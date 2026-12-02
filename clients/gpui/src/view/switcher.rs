@@ -1,12 +1,12 @@
-//! The host and space switcher the title row's host pill opens (D3, ADR-0057): a filter field,
-//! Orchestrator, a section per host the app knows with a new-session button and its sessions,
-//! then New Session, New Session on Host… and Add Remote Host…. The rows and their
-//! places are `crate::switcher`; this draws them, takes the keys and runs the row chosen.
+//! The session switcher the title row's host pill opens (D3, ADR-0057), laid out as Rex's: a
+//! filter field, a section per host the app knows with a new-session button and its sessions,
+//! then New Session and Add Remote Host…. The rows and their places are `crate::switcher`; this
+//! draws them, takes the keys and runs the row chosen.
 use super::fields::FieldId;
 use super::title::TitleMenu;
 use super::*;
 use crate::racks;
-use crate::switcher::{self as rows_of, Host, Input, Kind, Row, Stage};
+use crate::switcher::{self as rows_of, Entry, Host, Input, Kind, Row};
 use serde_json::{Value, json};
 
 /// The switcher's own state while it is open.
@@ -15,13 +15,10 @@ pub struct State {
     pub filter: String,
     /// The id of the row the keyboard is on.
     pub selected: Option<String>,
-    pub stage: Stage,
 }
 
 /// The filter field's placeholder.
 pub const PLACEHOLDER: &str = "Filter or create…";
-/// The placeholder while New Session on Host… lists the hosts.
-pub const HOSTS_PLACEHOLDER: &str = "Filter hosts…";
 
 impl Client {
     pub fn open_switcher(&mut self) {
@@ -32,20 +29,23 @@ impl Client {
     pub fn switcher_open(&self) -> bool {
         self.title_menu == Some(TitleMenu::Switcher)
     }
-    pub fn switcher_placeholder(&self) -> &'static str {
-        if self.switcher.stage == Stage::Hosts { HOSTS_PLACEHOLDER } else { PLACEHOLDER }
-    }
-
     /// The hosts as the rows list them: each connected server with its sessions, this window's
-    /// session checked.
+    /// session checked and each of its sessions carrying its agents' most urgent mark (the other
+    /// hosts' spaces are not held here, so their sessions carry none).
     fn switcher_hosts(&self) -> Vec<Host> {
         let here = self.server();
         let up = self.link == Link::Up;
+        let entries = self.sessions.iter().map(|s| Entry {
+            id: s.id.clone(), name: s.name.clone(),
+            status: crate::status::most_urgent(self.spaces.iter().filter(|sp| s.spaces.contains(&sp.id)), &self.status_dots),
+        }).collect::<Vec<_>>();
         let own = |name: String, icon: &str, color: Option<String>| Host {
-            key: here.to_owned(), name, icon: icon.to_owned(), color, up, current: true,
-            sessions: self.sessions.iter().map(|s| (s.id.clone(), s.name.clone())).collect(), shown: self.session_id.clone(),
+            key: here.to_owned(), name, icon: icon.to_owned(), color, up, current: true, sessions: entries.clone(), shown: self.session_id.clone(),
         };
-        let other = |g: &crate::directory::Group| Host { key: g.key.clone(), name: g.name.clone(), icon: g.icon().into(), color: g.color.clone(), up: g.up, current: false, sessions: g.sessions.clone(), shown: None };
+        let other = |g: &crate::directory::Group| Host {
+            key: g.key.clone(), name: g.name.clone(), icon: g.icon().into(), color: g.color.clone(), up: g.up, current: false,
+            sessions: g.sessions.iter().map(|(id, name)| Entry { id: id.clone(), name: name.clone(), status: None }).collect(), shown: None,
+        };
         let groups = crate::directory::groups();
         if !groups.iter().any(|g| g.key == here) {
             return std::iter::once(own("This Mac".into(), "laptopcomputer", None)).chain(groups.iter().map(other)).collect();
@@ -54,17 +54,15 @@ impl Client {
         let name = |g: &crate::directory::Group| if g.key == "local" { "This Mac".to_owned() } else { g.name.clone() };
         groups.iter().map(|g| if g.key == here { own(name(g), g.icon(), g.color.clone()) } else { other(g) }).collect()
     }
-    /// The rows now: the filter and the stage applied.
+    /// The rows now, the filter applied.
     pub fn switcher_rows(&self) -> Vec<Row> {
         let hosts = self.switcher_hosts();
         let input = Input {
             hosts: &hosts,
-            orchestrator: self.mode_offered("orchestrator"),
-            orchestrator_keys: self.keymap.symbol("mode-orchestrator"),
             new_session_keys: self.keymap.symbol("new-session"),
             can_create: self.link == Link::Up,
         };
-        rows_of::rows(&input, self.switcher.stage, &self.switcher.filter)
+        rows_of::rows(&input, &self.switcher.filter)
     }
     /// The card and each row's place under the host pill.
     pub fn switcher_placed(&self) -> Option<(Vec<Row>, rows_of::Placed)> {
@@ -86,19 +84,11 @@ impl Client {
         let rows = self.switcher_rows();
         self.switcher.selected = if self.switcher.filter.is_empty() { rows_of::first(&rows) } else { rows.iter().find(|r| r.selectable()).map(|r| r.id.clone()) };
     }
-    /// A key while the switcher is open: arrows move, Return chooses, Esc goes back a stage or closes.
+    /// A key while the switcher is open: arrows move, Return chooses, Esc closes.
     /// Text, and chords the keymap owns, are not its.
     pub fn switcher_key(&mut self, key: &str) -> bool {
         match key {
-            "escape" => {
-                if self.switcher.stage == Stage::Hosts {
-                    self.switcher.stage = Stage::Root;
-                    self.switcher.filter.clear();
-                    self.switcher.selected = rows_of::first(&self.switcher_rows());
-                } else {
-                    self.close_title_menu();
-                }
-            }
+            "escape" => self.close_title_menu(),
             "up" | "down" | "tab" => {
                 let rows = self.switcher_rows();
                 self.switcher.selected = rows_of::step(&rows, self.switcher.selected.as_deref(), if key == "up" { -1 } else { 1 });
@@ -131,17 +121,9 @@ impl Client {
             return;
         }
         self.log(format!("switcher: {id}"));
-        if id == "new-session-on-host" {
-            self.switcher.stage = Stage::Hosts;
-            self.switcher.filter.clear();
-            self.switcher.selected = rows_of::first(&self.switcher_rows());
-            return;
-        }
         let create = row.filter(|r| r.kind == Kind::Create).map(|_| self.switcher.filter.trim().to_owned());
         self.close_title_menu();
-        if id == "orchestrator" {
-            self.set_mode("orchestrator");
-        } else if let Some(rest) = id.strip_prefix("session:") {
+        if let Some(rest) = id.strip_prefix("session:") {
             match rest.split_once(':') {
                 Some((server, session)) if server != self.server() => crate::directory::ask(crate::directory::Ask::Switch { window: self.window_id.clone(), server: server.to_owned(), session: session.to_owned() }),
                 Some((_, session)) => self.select_session(session),
@@ -181,8 +163,7 @@ impl Client {
         json!({
             "kind": "switcher",
             "filter": self.switcher.filter,
-            "placeholder": self.switcher_placeholder(),
-            "stage": format!("{:?}", self.switcher.stage).to_lowercase(),
+            "placeholder": PLACEHOLDER,
             "selected": self.switcher.selected,
             "card": frame(placed.card),
             "field": frame(placed.field),
@@ -191,6 +172,7 @@ impl Client {
             "rows": rows.iter().zip(&placed.rows).map(|(r, rect)| json!({
                 "id": r.id, "title": r.title, "keys": r.trailing, "checked": r.checked, "enabled": r.enabled,
                 "heading": r.kind == Kind::Heading, "selected": self.switcher.selected.as_deref() == Some(r.id.as_str()),
+                "status": r.status.as_ref().map(crate::status::rank),
                 "button": r.button.as_ref().map(|(id, on)| json!({"id": id, "enabled": on, "frame": frame(rows_of::button_rect(*rect))})),
                 "frame": frame(*rect),
             })).collect::<Vec<_>>(),
@@ -206,9 +188,9 @@ impl Client {
             .border_1().border_color(rgb(racks::MENU_BORDER)).shadow_lg().overflow_hidden()
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()));
         let (fx, fy) = rel(placed.field);
-        el = el.child(div().absolute().left(px(fx)).top(px(fy)).w(px(placed.field.w)).h(px(placed.field.h)).rounded(px(12.)).bg(rgb(racks::SURFACE_RAISED)).px(px(12.)).flex().items_center().gap(px(8.))
-            .text_size(px(14.)).text_color(rgb(racks::TEXT_PRIMARY))
-            .children(self.symbol("magnifyingglass", 14., racks::TEXT_SECONDARY))
+        el = el.child(div().absolute().left(px(fx)).top(px(fy)).w(px(placed.field.w)).h(px(placed.field.h)).rounded(px(8.)).bg(rgb(racks::SURFACE_RAISED)).px(px(8.)).flex().items_center().gap(px(6.))
+            .text_size(px(13.)).text_color(rgb(racks::TEXT_PRIMARY))
+            .children(self.symbol("magnifyingglass", 12., racks::TEXT_SECONDARY))
             .child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().child(self.field_element(&FieldId::SwitcherFilter, &self.switcher.filter))));
         let (lx, ly) = rel(placed.list);
         let mut list = div().relative().w(px(placed.list.w)).h(px(placed.content));
@@ -226,20 +208,25 @@ impl Client {
         let at = |d: gpui::Div| d.absolute().left(px(rect.x - list.x)).top(px(rect.y - list.y)).w(px(rect.w)).h(px(rect.h));
         if row.kind == Kind::Heading {
             let colour = super::title::tint(row.color.as_deref()).unwrap_or(racks::TEXT_SECONDARY);
-            let mut head = at(div()).pl(px(10.)).pr(px(6.)).flex().items_center().gap(px(8.)).text_size(px(13.)).text_color(rgb(racks::TEXT_SECONDARY))
-                .child(div().w(px(22.)).flex_none().flex().justify_center().children(self.symbol(&row.icon, 14., colour)))
+            let mut head = at(div()).pl(px(6.)).pr(px(2.)).flex().items_center().gap(px(6.)).text_size(px(13.)).text_color(rgb(racks::TEXT_SECONDARY))
+                .child(div().w(px(18.)).flex_none().flex().justify_center().children(self.symbol(&row.icon, 13., colour)))
                 .child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(row.title.clone()));
             if let Some((button, on)) = row.button.clone() {
                 let tone = if on { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY };
-                let mut b = div().w(px(rows_of::BUTTON)).h(px(rows_of::BUTTON)).flex_none().flex().items_center().justify_center().children(self.symbol("plus.rectangle.on.rectangle", 15., tone));
-                if on {
-                    b = b.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                        this.run_switcher(&button);
-                        cx.stop_propagation();
-                        cx.notify();
-                    }));
-                }
-                head = head.child(b);
+                let b = div().id(gpui::SharedString::from(button.clone())).w(px(rows_of::BUTTON)).h(px(rows_of::BUTTON)).flex_none().rounded(px(6.)).flex().items_center().justify_center()
+                    .children(self.symbol("plus.rectangle.on.rectangle", 13., tone));
+                head = head.child(if on {
+                    let tip = format!("New Session on {}", row.title);
+                    b.cursor_pointer().hover(|s| s.bg(rgba(racks::HOVER_RGBA))).active(|s| s.bg(rgb(racks::MENU_SELECTED))).tooltip(crate::tooltip::tip(&tip))
+                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                            this.run_switcher(&button);
+                            cx.stop_propagation();
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                } else {
+                    b.into_any_element()
+                });
             }
             return head.into_any_element();
         }
@@ -247,14 +234,18 @@ impl Client {
         let id = row.id.clone();
         let text = if row.enabled { racks::TEXT_PRIMARY } else { racks::TEXT_TERTIARY };
         let lead = match row.kind {
-            Kind::Session => div().w(px(22.)).flex_none().flex().justify_center().text_size(px(13.)).child(if row.checked { "✓" } else { "" }).into_any_element(),
-            _ => div().w(px(22.)).flex_none().flex().justify_center().children(self.symbol(&row.icon, 16., racks::TEXT_CODE)).into_any_element(),
+            Kind::Session => div().w(px(18.)).flex_none().flex().justify_center().text_size(px(12.)).child(if row.checked { "✓" } else { "" }).into_any_element(),
+            _ => div().w(px(18.)).flex_none().flex().justify_center().children(self.symbol(&row.icon, 13., racks::TEXT_CODE)).into_any_element(),
         };
-        let el = at(div()).px(px(10.)).rounded(px(10.)).flex().items_center().gap(px(8.)).text_size(px(14.)).text_color(rgb(text))
+        // The name and its mark sit together, as Rex's blue dot follows the session's name.
+        let name = div().flex_1().min_w(px(0.)).flex().items_center().gap(px(6.))
+            .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(row.title.clone()))
+            .children(row.status.as_ref().and_then(|s| crate::status::dot(s, &self.status_dots, gpui::ElementId::Name(format!("switcher-dot-{}", row.id).into()))));
+        let el = at(div()).px(px(6.)).rounded(px(7.)).flex().items_center().gap(px(6.)).text_size(px(13.)).font_weight(gpui::FontWeight::MEDIUM).text_color(rgb(text))
             .when(selected, |d| d.bg(rgb(racks::MENU_SELECTED)))
             .child(lead)
-            .child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(row.title.clone()))
-            .child(div().flex_none().text_size(px(12.5)).text_color(if selected { rgba(racks::ON_ACCENT_HINT_RGBA) } else { rgb(racks::TEXT_SECONDARY) }).child(row.trailing.clone()));
+            .child(name)
+            .child(div().flex_none().text_size(px(12.)).text_color(if selected { rgba(racks::ON_ACCENT_HINT_RGBA) } else { rgb(racks::TEXT_SECONDARY) }).child(row.trailing.clone()));
         if !row.enabled {
             return el.into_any_element();
         }

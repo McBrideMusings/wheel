@@ -78,6 +78,21 @@ pub fn agent_statuses(space: &Space, shown: &HashSet<&'static str>, limit: usize
     (all.into_iter().map(|(_, _, s)| s).collect(), more)
 }
 
+/// The most urgent status `shown` draws among `spaces`' agents, a space's own status standing in
+/// when none of its panes sent one: the one mark a session carries in the switcher.
+pub fn most_urgent<'a>(spaces: impl IntoIterator<Item = &'a Space>, shown: &HashSet<&'static str>) -> Option<PaneStatus> {
+    spaces.into_iter().flat_map(|space| space_marks(space, shown, 1).0).min_by_key(order)
+}
+
+/// The marks a space draws: its agents' (`agent_statuses`), or, when no pane sent a status (a
+/// daemon that predates per-pane statuses), the space's own alone.
+pub fn space_marks(space: &Space, shown: &HashSet<&'static str>, limit: usize) -> (Vec<PaneStatus>, usize) {
+    if space.all().all(|l| l.status.is_none()) {
+        return (space.status.clone().filter(|s| shown.contains(rank(s))).into_iter().collect(), 0);
+    }
+    agent_statuses(space, shown, limit)
+}
+
 pub const ORANGE: u32 = 0xff9f0a;
 pub const RED: u32 = 0xff453a;
 pub const BLUE: u32 = 0x0a84ff;
@@ -137,5 +152,17 @@ mod tests {
         assert_eq!(more, 1);
         let (hidden, more) = agent_statuses(&space, &listed("needs_you"), AGENT_DOT_LIMIT);
         assert_eq!((hidden.len(), more), (1, 0));
+    }
+
+    #[test]
+    fn a_session_carries_its_most_urgent_shown_mark() {
+        let space = |id: &str, root: Tree, status: Option<PaneStatus>| Space { id: id.into(), name: id.into(), cwd: "/w".into(), root, status, popped: vec![], backgrounded: vec![], frames: Default::default(), background: false };
+        let done = space("a", leaf("a", Some(PaneStatus::Done)), None);
+        let idle = space("b", leaf("b", Some(PaneStatus::Idle)), None);
+        let old = space("c", leaf("c", None), Some(PaneStatus::Stopped { reason: None }));
+        assert_eq!(most_urgent([&idle, &done], &all_ranks()), Some(PaneStatus::Done));
+        assert_eq!(most_urgent([&idle, &done, &old], &all_ranks()), Some(PaneStatus::Stopped { reason: None }));
+        assert_eq!(most_urgent([&idle, &done, &old], &listed("idle")), Some(PaneStatus::Idle));
+        assert_eq!(most_urgent([&idle], &listed("done")), None);
     }
 }

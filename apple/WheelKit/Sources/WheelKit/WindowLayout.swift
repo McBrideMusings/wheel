@@ -48,15 +48,13 @@ public struct WindowRecord: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-/// The built-in modes a window's body can show, the same three the Mac's title row offers
+/// The built-in modes a window's body can show, the same two the Mac's title row offers
 /// (`clients/gpui/src/header.rs` `MODES`); any other id is a plugin's mode.
 public enum WindowMode {
     /// The sidebar of spaces and the grid of panes.
     public static let spaces = "spaces"
     /// Every agent of the session as a card on one surface.
     public static let agents = "agents"
-    /// The orchestrator's chat.
-    public static let orchestrator = "orchestrator"
 
     /// One row of the mode menu: the mode's id, its title and its SF Symbol.
     public struct Entry: Equatable, Sendable {
@@ -72,7 +70,6 @@ public enum WindowMode {
     public static let menu = [
         spacesEntry,
         Entry(id: agents, title: "Agents", symbol: "rectangle.3.group"),
-        Entry(id: orchestrator, title: "Orchestrator", symbol: "bubble.left.and.text.bubble.right"),
     ]
     /// Every built-in mode's id, in menu order.
     public static let builtIn = menu.map(\.id)

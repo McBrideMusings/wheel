@@ -13,7 +13,7 @@ use crate::settings::FILE;
 
 /// The modes every client has, which an entry can only hide. `spaces` is what a window falls back
 /// to, so it never hides.
-pub(crate) const BUILT_IN: [&str; 3] = ["spaces", "agents", "orchestrator"];
+pub(crate) const BUILT_IN: [&str; 2] = ["spaces", "agents"];
 
 #[derive(serde::Deserialize)]
 struct Raw {
@@ -212,7 +212,7 @@ icon = "checklist"
 artifact = "review-board"
 
 [[mode]]
-id = "orchestrator"
+id = "agents"
 hidden = true
 label = "ignored"
 
@@ -233,7 +233,7 @@ artifact = "y"
             SettingOrigin::Machine,
         );
         let ids: Vec<&str> = got.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(ids, ["review", "orchestrator"], "spaces never hides; a new mode needs label, icon and artifact; a repeated id is skipped");
+        assert_eq!(ids, ["review", "agents"], "spaces never hides; a new mode needs label, icon and artifact; a repeated id is skipped");
         assert_eq!(got[0].artifact.as_deref(), Some("review-board"));
         assert_eq!((got[1].hidden, got[1].label.as_str(), got[1].artifact.as_ref()), (true, "", None));
     }

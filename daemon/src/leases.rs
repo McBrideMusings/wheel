@@ -210,9 +210,9 @@ mod tests {
         assert_eq!(l.claim("voice", a, say).unwrap(), "127.0.0.1:1");
         l.claim("voice", b, say).unwrap();
         assert!(l.release("voice", a, say).is_err());
-        l.claim("orchestrator", a, say).unwrap();
+        l.claim("other", a, say).unwrap();
         assert_eq!(
-            l.holders().get("orchestrator").map(String::as_str),
+            l.holders().get("other").map(String::as_str),
             Some("127.0.0.1:1")
         );
         l.gone(a, say);
@@ -230,8 +230,8 @@ mod tests {
             [
                 "voice=127.0.0.1:1",
                 "voice=127.0.0.1:2",
-                "orchestrator=127.0.0.1:1",
-                "orchestrator=-",
+                "other=127.0.0.1:1",
+                "other=-",
                 "voice=-"
             ]
         );

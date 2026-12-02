@@ -3,32 +3,12 @@
 //! live rows, a divider with its first message and Resume, then its rows at half opacity. A
 //! conversation is read the first time its item is drawn. The model is `crate::earlier`.
 use super::*;
-use crate::earlier::earlier_ids;
 use crate::tooltip::tip;
 use serde_json::Value;
-
-/// The op that reads a past conversation; without it no earlier conversation is drawn.
-const OP: &str = "agent_conversation_history";
 /// The height the empty transcript's prompt and Recent shortcut take under earlier conversations.
 const EMPTY_H: f32 = 260.;
 
 impl Client {
-    /// Give each agent pane in the orchestrator's space the conversations it showed before the
-    /// current one; runs on every layout and when the orchestrator's folder changes. Any other
-    /// agent pane draws its current conversation alone, and an agent no such pane shows drops its store.
-    pub(super) fn sync_earlier(&mut self) {
-        let reads = self.server_has(OP);
-        let orchestrator = self.orchestrator_space().map(str::to_owned);
-        let shown: Vec<(String, Vec<String>)> = self.spaces.iter().filter(|s| orchestrator.as_ref() == Some(&s.id)).flat_map(|s| s.all())
-            .filter(|l| l.kind == "agent" && l.mirror.is_none())
-            .filter_map(|l| Some((l.agent.clone()?, earlier_ids(&l.visited, reads).to_vec()))).collect();
-        self.earlier.retain(|agent, _| shown.iter().any(|(a, _)| a == agent));
-        for (agent, ids) in shown {
-            if self.earlier.entry(agent.clone()).or_default().show(&ids) {
-                self.log(format!("agent {agent} earlier conversations: {}", ids.join(",")));
-            }
-        }
-    }
     /// How many earlier conversations `agent`'s column draws above its rows.
     pub(super) fn earlier_len(&self, agent: &str) -> usize {
         self.earlier.get(agent).map_or(0, |e| e.list.len())

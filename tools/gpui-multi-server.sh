@@ -13,8 +13,7 @@
 #   - the session menu (wheel-2aln.9): with one server today's rows then Add Server… and no mark;
 #     with two a heading per server, the session button's mark and Settings naming the server;
 #     pressing B's session moves the window to B (B lists it, A drops it, windows.json names B);
-#     New Session on this Mac from that window makes the session on A and moves the window back;
-#     Orchestrator mode moves a window to the server whose orchestrator folder has a space.
+#     New Session on this Mac from that window makes the session on A and moves the window back.
 # The server list goes to a scratch file (WHEEL_GPUI_SERVERS_FILE); the credential goes to the
 # login Keychain under "Wheel App Server" and B's id, and the cleanup deletes it. Prints PASS or
 # FAIL per check; kills what it starts by pid.
@@ -174,17 +173,6 @@ NEW=$(on "$T/a" "$AL" session ls --json | python3 -c 'import json,sys; d=json.lo
 S1A=$(debug GET "/state?window=$W1")
 [ "$(echo "$S1A" | field "d['window_server']")" = local ] && [ "$(echo "$S1A" | field "d['session']")" = "$NEW" ] && pass "$W1 moves back to A and shows the new session" || fail "after New Session on A, $W1: $(echo "$S1A" | field "d['window_server'], d['session']")"
 
-# Orchestrator mode follows the one orchestrator: A has no space on its orchestrator folder, B
-# opens one on its own (the default, orchestrator/ beside its machine file), so W1 moves to B.
-mkdir -p "$T/b/orchestrator"
-SO=$(on "$T/b" "$BL" space new "$T/b/orchestrator" --name orch-on-b)
-debug POST "/titlemenu?window=$W1&action=open&menu=mode" > /dev/null
-debug POST "/titlemenu?window=$W1&action=select&item=mode:orchestrator" > /dev/null
-for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "d['window_server']")" = "$B_ID" ] && [ "$(debug GET "/state?window=$W1" | field "d['active']")" = "$SO" ] && break; sleep 0.2; done
-SOR=$(debug GET "/state?window=$W1")
-[ "$(echo "$SOR" | field "d['window_server']")" = "$B_ID" ] && [ "$(echo "$SOR" | field "d['active']")" = "$SO" ] && pass "Orchestrator mode moves $W1 to B's orchestrator space $SO" || fail "orchestrator follow, $W1: $(echo "$SOR" | field "d['window_server'], d['active'], d['title']['mode']")"
-debug POST "/titlemenu?window=$W1&action=open&menu=mode" > /dev/null
-debug POST "/titlemenu?window=$W1&action=select&item=mode:spaces" > /dev/null
 debug POST "/titlemenu?window=$W1&action=open&menu=session" > /dev/null
 debug POST "/titlemenu?window=$W1&action=select&item=session:local:$NEW" > /dev/null
 for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "d['window_server']")" = local ] && [ "$(debug GET "/state?window=$W1" | field "d['connection']")" = connected ] && break; sleep 0.2; done

@@ -22,34 +22,22 @@ enum TitleMenuRequest: Equatable {
     case forget(server: ObjectIdentifier)
 }
 
-/// The phone's title, at the bar's left: the mode toggle ("Spaces ⌄"), a tap on which swaps Spaces and Orchestrator,
-/// and the context line under it. In Spaces mode the line is the shown space and page, with the space's dots and how
-/// many agents wait for the person in any space, and a tap opens the space switcher; in Orchestrator mode the
-/// carousel's `detail` stands there (the topic, then the model or the page's name). The count has a reserved slot,
-/// blank at zero, so the name never moves.
+/// The phone's title, at the bar's left: the shown space and page, with the space's dots and how many agents wait for
+/// the person in any space, and a tap opens the space switcher. The count has a reserved slot, blank at zero, so the
+/// name never moves.
 struct TitleButton: View {
     let model: PhoneModel
     /// The space switcher's sheet.
     @Binding var open: Bool
-    /// The shown page's name, for Spaces mode's context line.
+    /// The shown page's name, for the context line.
     var pageName: String?
-    /// Orchestrator mode's lines under the title.
-    var detail: AnyView?
 
     /// The shown space's name.
     private var name: String { model.activeSpace?.name ?? "No space" }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ModeToggle(mode: model.mode) { model.setMode($0) }
-                .frame(height: Self.rowHeight)
-                .alignmentGuide(.titleRow) { $0[VerticalAlignment.center] }
-            if model.mode == WindowMode.orchestrator {
-                detail
-            } else {
-                contextLine
-            }
-        }
+        contextLine
+            .alignmentGuide(.titleRow) { $0[VerticalAlignment.center] }
     }
 
     private var contextLine: some View {
@@ -80,35 +68,6 @@ struct TitleButton: View {
         .accessibilityValue(waiting > 0 ? "\(waiting) waiting" : "")
     }
 
-    /// The title row's height in every mode, so switching modes moves no control.
-    private static let rowHeight: CGFloat = 22
-}
-
-/// The bar's title: the shown mode's name and a ⌄. The phone has two modes, so a tap swaps Spaces and Orchestrator
-/// with no menu.
-private struct ModeToggle: View {
-    let mode: String
-    let pick: (String) -> Void
-
-    var body: some View {
-        let shown = WindowMode.entry(mode)
-        Button {
-            let next = mode == WindowMode.orchestrator ? WindowMode.spaces : WindowMode.orchestrator
-            Log.info("mode toggle: \(mode) -> \(next)")
-            pick(next)
-        } label: {
-            HStack(spacing: 4) {
-                Text(shown.title).font(.headline).lineLimit(1)
-                Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-            }
-            .foregroundStyle(.primary)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Mode")
-        .accessibilityValue(shown.title)
-        .accessibilityIdentifier("mode")
-    }
 }
 
 /// The Thumb sheet: the shown session's spaces as a flat list in the session's own order (the Mac

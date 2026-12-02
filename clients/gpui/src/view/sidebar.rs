@@ -177,10 +177,9 @@ impl Client {
             return;
         }
         self.sidebar_warm = true;
-        let orchestrator = header::MODES.iter().find(|m| m.0 == "orchestrator").map_or("square.grid.2x2", |m| m.2);
         for (name, size, colour) in [("sidebar.left", 14., crate::racks::TEXT_SECONDARY), ("laptopcomputer", 14., crate::racks::TEXT_SECONDARY), ("laptopcomputer", 14., crate::racks::TEXT_TERTIARY),
             ("server.rack", 14., crate::racks::TEXT_SECONDARY), ("server.rack", 14., crate::racks::TEXT_TERTIARY), ("rectangle.stack", 11., crate::racks::TEXT_SECONDARY),
-            ("gearshape", 14., crate::racks::TEXT_SECONDARY), (orchestrator, 14., crate::racks::TEXT_SECONDARY), ("globe", 14., crate::racks::TEXT_SECONDARY),
+            ("gearshape", 14., crate::racks::TEXT_SECONDARY), ("globe", 14., crate::racks::TEXT_SECONDARY),
             ("eye", 13., crate::racks::TEXT_TERTIARY)] {
             drop(self.symbol(name, size, colour));
         }
@@ -215,15 +214,11 @@ impl Client {
         let (left, top) = if self.sidebar_shown() { (sidebar::WIDTH + sidebar::GAP, (HEADER - TITLE) / 2.) } else { (inset, HEADER) };
         Rect { x: left, y: top, w: (self.viewport.0 - left - inset).max(0.), h: (self.viewport.1 - top - BOTTOM).max(0.) }
     }
-    /// Whether the sidebar draws: the person's choice, except in Orchestrator mode, which has one agent and no spaces to list.
+    /// Whether the sidebar draws: the person's choice.
     pub fn sidebar_shown(&self) -> bool {
-        self.sidebar_open && self.mode != "orchestrator"
+        self.sidebar_open
     }
     pub fn set_sidebar(&mut self, open: bool) {
-        // Orchestrator mode draws no sidebar, so a toggle there would change nothing the person sees.
-        if self.mode == "orchestrator" {
-            return;
-        }
         if self.sidebar_open != open {
             self.sidebar_open = open;
             self.log(format!("sidebar: {}", if open { "shown" } else { "hidden" }));
@@ -1255,7 +1250,7 @@ impl Client {
     }
     /// The pane host's hole for the menu or the preview, which sit over the grid's native views.
     pub(super) fn sync_sidebar_overlay(&mut self) {
-        if self.command_palette.is_some() || self.shortcuts_open || self.settings_open || self.confirmation.is_some() || self.pairing.open || self.procs.open.is_some() || self.queue.open || self.topic.open {
+        if self.command_palette.is_some() || self.shortcuts_open || self.settings_open || self.confirmation.is_some() || self.pairing.open || self.procs.open.is_some() {
             return;
         }
         // GPUI draws over the native views only inside one rect: the open menu, else the lit drop
@@ -1300,7 +1295,7 @@ impl Client {
         json!({
             "open": self.sidebar_open, "shown": self.sidebar_shown(), "frame": [r.x, r.y, r.w, r.h], "rows": rows,
             "top": {"toggle": rect(top.toggle), "eye": rect(top.eye), "palette": rect(top.palette), "new": rect(top.new)},
-            "footer": sidebar::footer(r).iter().zip(["settings", "orchestrator", "add-host"]).map(|(f, name)| json!({"id": name, "frame": rect(*f)})).collect::<Vec<_>>(),
+            "footer": sidebar::footer(r).iter().zip(["settings", "add-host"]).map(|(f, name)| json!({"id": name, "frame": rect(*f)})).collect::<Vec<_>>(),
             "scroll": self.sidebar_scroll, "content": placed.content, "list": [r.x, sidebar::TOP_H, r.w, sidebar::list_height(r)],
             "hosts": placed.hosts.iter().map(|(key, f)| json!({"host": key, "frame": rect(*f)})).collect::<Vec<_>>(),
             "host_sessions": placed.sessions.iter().map(|(host, session, f)| json!({"host": host, "session": session, "frame": rect(*f)})).collect::<Vec<_>>(),
@@ -1503,22 +1498,13 @@ impl Client {
             }))
             .child(inner));
 
-        // The bottom row: settings, the orchestrator, add host.
-        let [settings, orchestrator, add_host] = sidebar::footer(r);
-        let orchestrator_icon = header::MODES.iter().find(|m| m.0 == "orchestrator").map_or("square.grid.2x2", |m| m.2);
+        // The bottom row: settings, add host.
+        let [settings, add_host] = sidebar::footer(r);
         bar = bar.child(at(settings, "sidebar-settings", "Settings").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
             .children(self.symbol("gearshape", 14., racks::TEXT_SECONDARY))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
                 this.press_title(&header::Hit::Settings);
-                cx.notify();
-            })));
-        bar = bar.child(at(orchestrator, "sidebar-orchestrator", "Orchestrator").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
-            .children(self.symbol(orchestrator_icon, 14., racks::TEXT_SECONDARY))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                cx.stop_propagation();
-                this.press("sidebar orchestrator".into());
-                this.set_mode("orchestrator");
                 cx.notify();
             })));
         bar = bar.child(at(add_host, "sidebar-add-host", "Add a host").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))

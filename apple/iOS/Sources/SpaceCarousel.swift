@@ -17,8 +17,6 @@ struct SpaceCarousel: View {
     @State private var sheetFit: CGFloat = 420
     /// The panes button's list, in place of the page: the space's panes, then its agents.
     @State private var panesOpen = false
-    /// The queue tray's sheet, in Orchestrator mode.
-    @State private var queueOpen = false
     /// What the title menu asked for, presented once its sheet has closed.
     @State private var queued: TitleMenuRequest?
     @State private var renaming: (space: String, name: String)?
@@ -57,8 +55,6 @@ struct SpaceCarousel: View {
                             } done: {
                                 panesOpen = false
                             }
-                        } else if model.mode == WindowMode.orchestrator && model.activeSpace == nil {
-                            NoOrchestrator(model: model)
                         } else if panes.isEmpty && pages.tray.isEmpty {
                             ContentUnavailableView(pinnedIDs.isEmpty ? connectionText : "Every pane is pinned", systemImage: "rectangle.on.rectangle")
                                 .accessibilityIdentifier("no panes")
@@ -75,7 +71,6 @@ struct SpaceCarousel: View {
                             .tabViewStyle(.page(indexDisplayMode: .never))
                         }
                     }
-                    .overlay { if !panesOpen { floatButton(pages: pages, landscape: landscape) } }
                     // Voice mode shrunk floats over whichever pane is showing.
                     .overlay(alignment: .top) {
                         if model.voice.stage != .off, model.voice.layout == .pill { VoicePill(model: model).padding(.top, 6) }
@@ -84,8 +79,8 @@ struct SpaceCarousel: View {
                     .overlay(alignment: .top) {
                         if model.showsServerBehind { ServerBehindNotice(model: model).padding(.horizontal, 12).padding(.top, 6) }
                     }
-                    .padding(.bottom, !panesOpen && spacesMode && !orchestratorMode && model.activeSpace.flatMap { model.sheet(in: $0.id) } != nil ? PinSheetView<EmptyView>.headerHeight : 0)
-                    if !panesOpen, spacesMode, !orchestratorMode, let space = model.activeSpace, let sheet = model.sheet(in: space.id),
+                    .padding(.bottom, !panesOpen && spacesMode && model.activeSpace.flatMap { model.sheet(in: $0.id) } != nil ? PinSheetView<EmptyView>.headerHeight : 0)
+                    if !panesOpen, spacesMode, let space = model.activeSpace, let sheet = model.sheet(in: space.id),
                        let pane = space.allPanes.first(where: { $0.id == sheet.pane }) {
                         PinSheetView(model: model, space: space, sheet: sheet, pane: pane) { kindView($0) }
                     }
@@ -108,17 +103,6 @@ struct SpaceCarousel: View {
             }
             .onChange(of: trayIDs) { _, ids in trayChanged(ids) }
             .onChange(of: pinnedIDs) { old, new in pinsChanged(from: old, to: new) }
-            .onChange(of: orchestratorMode ? pages.pageIDs : [], initial: true) { _, ids in
-                if !ids.isEmpty { Log.info("orchestrator pages: \(ids.joined(separator: ", "))") }
-            }
-            // A pane link in a reply slides to its page.
-            .onChange(of: model.orchestratorPage) { _, shown in
-                if let chat = model.orchestratorPane, (shown ?? chat) != page { go(shown ?? chat) }
-            }
-            // Entering the mode shows the page it showed last, else the chat.
-            .onChange(of: model.orchestratorPane, initial: true) { _, chat in
-                if let chat { page = model.orchestratorPage.flatMap { pages.pageIDs.contains($0) ? $0 : nil } ?? chat }
-            }
             .onChange(of: shownPageName(pages: pages), initial: true) { _, name in Log.info("page name: \(name ?? "none")") }
             .onChange(of: panesOpen) { _, open in Log.info("panes list \(open ? "open" : "closed"): \(panes.count) panes") }
             .modifier(KeyboardWatch(up: $keyboardUp))
@@ -129,16 +113,9 @@ struct SpaceCarousel: View {
                 }
             }
         }
-        // Another mode or space shows its pages, never the list.
-        // Back in Spaces, the page the space showed last.
-        .onChange(of: model.mode) { _, _ in
-            panesOpen = false
-            if !orchestratorMode { follow(model.activeSpace?.focus) }
-        }
         .onChange(of: model.activeSpace?.id) { _, _ in panesOpen = false }
-        // Orchestrator mode's pages are the phone's own: no other client's focus moves them.
-        .onChange(of: model.activeSpace?.focus, initial: true) { _, focus in if !orchestratorMode { follow(focus) } }
-        .onChange(of: model.activeSpace?.id) { _, _ in if !orchestratorMode { follow(model.activeSpace?.focus) } }
+        .onChange(of: model.activeSpace?.focus, initial: true) { _, focus in follow(focus) }
+        .onChange(of: model.activeSpace?.id) { _, _ in follow(model.activeSpace?.focus) }
         .onChange(of: page, initial: true) { _, new in model.show(pane: new == Pages.trayID ? openTray : new) }
         .onChange(of: openTray) { _, open in
             guard page == Pages.trayID else { return }
@@ -259,7 +236,6 @@ struct SpaceCarousel: View {
                 .overlay(SwipeArea.tint.allowsHitTesting(false))
         } else if case let .agent(agent, harness, _) = pane.kind, let chat = model.chats[agent] {
             AgentPane(model: model, pane: pane.id, agent: agent, harness: harness, chat: chat,
-                      orchestrator: pane.id == model.orchestratorPane,
                       back: { Log.info("agent header: back"); titleOpen = true },
                       switcher: { Log.info("agent header: panes"); panesOpen = true })
                 // Behind the page, so what scrolls sideways on its own fill (a code block) stays untinted.
@@ -284,30 +260,28 @@ struct SpaceCarousel: View {
         }
     }
 
-    /// The shown space's pages; in Orchestrator mode the orchestrator's chat leads them.
-    private var pages: Pages { Pages(model.activeSpace, pinned: pinnedIDs, chat: model.orchestratorPane) }
+    /// The shown space's pages.
+    private var pages: Pages { Pages(model.activeSpace, pinned: pinnedIDs) }
 
     private var trayIDs: [String] { pages.tray.map(\.id) }
 
-    /// The shown page's name: the context line's pane in Spaces mode, and in Orchestrator mode the line under the topic
-    /// on every page but the chat. Nil on the chat, on the backgrounded panes' list, and with no page.
+    /// The shown page's name: the context line's pane. Nil on the backgrounded panes' list and with no page.
     private func shownPageName(pages: Pages) -> String? {
         let ids = pages.pageIDs
-        guard let space = model.activeSpace, let shown = ids.contains(page ?? "") ? page : ids.first, shown != model.orchestratorPane else { return nil }
+        guard let space = model.activeSpace, let shown = ids.contains(page ?? "") ? page : ids.first else { return nil }
         if shown == Pages.trayID { return openTray.map { model.pageName($0, in: space) } }
         return model.pageName(shown, in: space)
     }
 
     /// The shown space's pinned panes, drawn in the sheet and left out of the pages.
-    /// Orchestrator mode draws no pin sheet, so a pane pinned in Spaces mode is one of its pages.
-    private var pinnedIDs: [String] { orchestratorMode ? [] : model.activeSpace.map { model.pins.pinned(in: $0.id) } ?? [] }
+    private var pinnedIDs: [String] { model.activeSpace.map { model.pins.pinned(in: $0.id) } ?? [] }
 
     /// The page on screen was pinned: its neighbour takes its place, the next page else the one before, the backgrounded
     /// panes' page included. With no page on screen (every pane was pinned), the first page there is now.
     private func pinsChanged(from old: [String], to new: [String]) {
-        let now = Pages(model.activeSpace, pinned: new, chat: model.orchestratorPane).pageIDs
+        let now = Pages(model.activeSpace, pinned: new).pageIDs
         guard page == nil || !now.contains(page ?? "") else { return }
-        let was = Pages(model.activeSpace, pinned: old, chat: model.orchestratorPane).pageIDs
+        let was = Pages(model.activeSpace, pinned: old).pageIDs
         guard let page, let i = was.firstIndex(of: page) else {
             self.page = now.first
             return
@@ -321,9 +295,7 @@ struct SpaceCarousel: View {
         if ids.isEmpty, page == Pages.trayID { page = model.activeSpace?.focus }
     }
 
-    private var orchestratorMode: Bool { model.mode == WindowMode.orchestrator }
-
-    /// Whether the body shows a space's pages: Spaces mode's space, or the orchestrator's space in Orchestrator mode.
+    /// Whether the body shows a space's pages.
     private var showsPages: Bool { model.activeSpace != nil }
 
     /// The page on screen: the pane open in place on the backgrounded panes' page, else the page's pane.
@@ -347,7 +319,7 @@ struct SpaceCarousel: View {
             if ids.indices.contains(target) { go(ids[target]) }
         }
         return HStack(alignment: .titleRow) {
-            TitleButton(model: model, open: $titleOpen, pageName: shownPageName(pages: pages), detail: orchestratorDetail(pages: pages))
+            TitleButton(model: model, open: $titleOpen, pageName: shownPageName(pages: pages))
                 // The space switcher is a sheet, not a popover: a popover is as tall as its content and clips it, so a
                 // long list of spaces could not be scrolled or reached.
                 .sheet(isPresented: $titleOpen) {
@@ -361,22 +333,6 @@ struct SpaceCarousel: View {
                 // Leaves the bar's buttons on the right uncovered.
                 .frame(maxWidth: 240, alignment: .leading)
             Spacer()
-            // Orchestrator mode's queue tray, with no Queue pane in the orchestrator's space the slot is gone.
-            if orchestratorMode, let queue = model.orchestratorQueue {
-                QueueButton(queue: queue) {
-                    Log.info("queue sheet: tray tapped, \(queue.count) waiting")
-                    queueOpen = true
-                }
-                .frame(width: 28)
-                .sheet(isPresented: $queueOpen) {
-                    QueueSheet(queue: model.orchestratorQueue ?? queue) { item in
-                        queueOpen = false
-                        model.ask(about: item)
-                    }
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
-                }
-            }
             PanesButton(count: panes.count, needsYou: model.sessionNeedsYou > 0, open: panesOpen) {
                 Log.info("panes button: \(panesOpen ? "close" : "open"), \(model.sessionNeedsYou) waiting")
                 panesOpen.toggle()
@@ -384,8 +340,7 @@ struct SpaceCarousel: View {
             .disabled(!spacesMode)
             // One ⋯ holds the pane's actions and Settings. The pane's logo and status dot are in the
             // agent header below, once. With no pane to act on, the ⋯ holds Settings alone.
-            // Orchestrator mode is for talking to the orchestrator: no pane to split, change or close, so Settings alone.
-            if spacesMode, !orchestratorMode, let current = panes.first(where: { $0.id == page }) ?? panes.first {
+            if spacesMode, let current = panes.first(where: { $0.id == page }) ?? panes.first {
                 PaneMenu(model: model, pane: current.id, kind: current.kind) { openSettings(.global) }
             } else {
                 Menu {
@@ -398,7 +353,7 @@ struct SpaceCarousel: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
-        // From the top, so the lines under the title in each mode never move the title row or its buttons.
+        // From the top, so the line under the title never moves the title row or its buttons.
         .frame(minHeight: 50, alignment: .top)
         // A drag across the bar changes page: a web page can take every drag inside it, so the bar is the strip it can
         // never take.
@@ -432,7 +387,7 @@ struct SpaceCarousel: View {
         showsPages && !panesOpen && !keyboardUp && !pages.pageIDs.isEmpty
     }
 
-    /// The pane pill: one item per page (in Orchestrator mode the chat first, then the panes it shows), the tray's
+    /// The pane pill: one item per page, the tray's
     /// page last, and a + whose menu makes a pane beside the shown one.
     private func pill(pages: Pages) -> some View {
         let space = model.activeSpace
@@ -440,7 +395,7 @@ struct SpaceCarousel: View {
         var items = pages.panes.map { pane in
             PillItem(id: pane.id,
                      glyph: PillItem.glyph(pane.kind,
-                                           plugin: model.pluginPanes[pane.id] != nil, chat: pane.id == model.orchestratorPane),
+                                           plugin: model.pluginPanes[pane.id] != nil),
                      label: space.map { model.pageName(pane.id, in: $0) } ?? pane.id,
                      needsYou: needs(pane.id))
         }
@@ -478,36 +433,6 @@ struct SpaceCarousel: View {
     private func newPane(_ kind: PhoneModel.NewPane) {
         guard let beside = besidePane else { return }
         model.newPane(beside: beside, kind)
-    }
-
-    /// Under Orchestrator mode's title: the current topic's line on every page, which opens its notes, then the
-    /// shown page's name on every page but the chat (whose model menu is on its composer).
-    private func orchestratorDetail(pages: Pages) -> AnyView? {
-        guard orchestratorMode else { return nil }
-        let topic = model.orchestratorTopic
-        let onChat = model.orchestratorPane != nil
-            && (pages.pageIDs.contains(page ?? "") ? page : pages.pageIDs.first) == model.orchestratorPane
-        let name = onChat ? nil : shownPageName(pages: pages)
-        guard topic != nil || name != nil else { return nil }
-        return AnyView(VStack(alignment: .leading, spacing: 0) {
-            if let topic { TopicLine(topic: topic) }
-            if let name {
-                Text(name).font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                    .frame(minHeight: 22)
-                    .accessibilityIdentifier("page name")
-            }
-        })
-    }
-
-    /// Orchestrator mode's way back to the chat, over every page but the chat, clear of the bottom bar.
-    @ViewBuilder private func floatButton(pages: Pages, landscape: Bool) -> some View {
-        if let chatPane = model.orchestratorPane, let shown = pages.pageIDs.contains(page ?? "") ? page : pages.pageIDs.first, shown != chatPane,
-           case let .agent(agent, _, _)? = model.activeSpace?.allPanes.first(where: { $0.id == chatPane })?.kind, let chat = model.chats[agent] {
-            OrchestratorFloat(chat: chat, waiting: model.perms.filter { $0.agent == chat.name }.count) {
-                Log.info("float: back to the chat")
-                go(chatPane)
-            }
-        }
     }
 
     /// A swipe sideways this far across the top bar changes page.
@@ -746,28 +671,6 @@ private struct PanesButton: View {
     }
 }
 
-/// Orchestrator mode's body while no space is open on the orchestrator's folder (ADR-0054): where to open one.
-private struct NoOrchestrator: View {
-    let model: PhoneModel
-
-    var body: some View {
-        let entry = WindowMode.entry(WindowMode.orchestrator)
-        VStack(spacing: 6) {
-            Image(systemName: entry.symbol).font(.system(size: 28)).foregroundStyle(.secondary)
-            Text(entry.title).font(.headline)
-            Text(model.orchestratorDir.map { "Open a space with an agent pane on \($0)" } ?? "Waiting for wheeld's settings")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
-                .accessibilityIdentifier("orchestrator empty")
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("no orchestrator")
-    }
-}
-
 /// A plugin pane's page: the script's view, and over its top edge the script's last failure while it lasts, as the
 /// Mac shows it in the pane's header. The line lies over the view, so nothing in the view moves when it comes or goes;
 /// the last good view stays under it.
@@ -930,8 +833,7 @@ private struct PanePlaceholder: View {
 }
 
 /// The pages of the shown space: grid panes in reading order, then each popped window's panes,
-/// then, only when the tray holds any, one last page listing the backgrounded panes. In Orchestrator mode the global
-/// orchestrator's chat is the first page wherever its pane sits, and there is no tray page: that surface lists no panes.
+/// then, only when the tray holds any, one last page listing the backgrounded panes.
 private struct Pages {
     /// The tray page's tag: no pane has this id.
     static let trayID = "tray"
@@ -940,13 +842,12 @@ private struct Pages {
     let popped: [(id: String, kind: PaneKind)]
     let tray: [(id: String, kind: PaneKind)]
 
-    /// The pages of `space`, less the `pinned` panes the sheet draws, led by the `chat` pane when there is one.
-    init(_ space: SpaceInfo?, pinned: [String] = [], chat: String? = nil) {
-        let leaving = Set(pinned + [chat].compactMap { $0 })
-        let lead = space?.allPanes.first { $0.id == chat }
-        grid = (lead.map { [$0] } ?? []) + (space?.root.readingOrder ?? []).filter { !leaving.contains($0.id) }
+    /// The pages of `space`, less the `pinned` panes the sheet draws.
+    init(_ space: SpaceInfo?, pinned: [String] = []) {
+        let leaving = Set(pinned)
+        grid = (space?.root.readingOrder ?? []).filter { !leaving.contains($0.id) }
         popped = (space?.popped.flatMap(\.readingOrder) ?? []).filter { !leaving.contains($0.id) }
-        tray = lead != nil ? [] : (space?.backgrounded.flatMap(\.panes) ?? []).filter { !leaving.contains($0.id) }
+        tray = (space?.backgrounded.flatMap(\.panes) ?? []).filter { !leaving.contains($0.id) }
     }
 
     var panes: [(id: String, kind: PaneKind)] { grid + popped }

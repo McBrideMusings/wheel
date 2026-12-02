@@ -59,7 +59,7 @@ impl Client {
             open.push((FieldId::CommandSearch, p.query.clone(), p.placeholder().to_string()));
         }
         if self.switcher_open() {
-            open.push((FieldId::SwitcherFilter, self.switcher.filter.clone(), self.switcher_placeholder().to_owned()));
+            open.push((FieldId::SwitcherFilter, self.switcher.filter.clone(), super::switcher::PLACEHOLDER.to_owned()));
         }
         if self.settings_open {
             match &self.settings_edit {

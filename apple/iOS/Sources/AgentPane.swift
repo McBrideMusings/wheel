@@ -3,15 +3,13 @@ import WheelKit
 import WheelUI
 
 /// An agent pane on the phone: the agent's conversation, the request it waits on, and a composer,
-/// all from WheelUI and bound to the agent the daemon holds. The orchestrator's chat in Orchestrator mode has
-/// no header row and talks to it by name: the top bar already names it.
+/// all from WheelUI and bound to the agent the daemon holds.
 struct AgentPane: View {
     let model: PhoneModel
     let pane: String
     let agent: String
     let harness: String
     @ObservedObject var chat: AgentChat
-    var orchestrator = false
     /// The header's back button and title pill: the spaces and sessions, and the space's panes.
     /// Nil where the chat is embedded in another pane, which has no carousel to go back to.
     var back: (() -> Void)?
@@ -30,13 +28,11 @@ struct AgentPane: View {
         let asking = mine + model.perms.filter { $0.agent != chat.name && carded.contains($0.agent) }
         let tray = model.trays[pane]
         VStack(spacing: 0) {
-            if !orchestrator {
-                AgentHeader(model: model, pane: pane, agent: agent, harness: harness, chat: chat,
-                            back: back, switcher: switcher, voice: openVoice)
-            }
+            AgentHeader(model: model, pane: pane, agent: agent, harness: harness, chat: chat,
+                        back: back, switcher: switcher, voice: openVoice)
             TranscriptView(
                 chat: chat,
-                empty: orchestrator ? "Message the orchestrator." : "Give this agent a task.",
+                empty: "Give this agent a task.",
                 permissions: PermissionQueue(agent: chat.name, perms: model.perms),
                 look: model.appearance(forAgent: chat.name),
                 earlier: model.earlier(for: pane)
@@ -79,7 +75,7 @@ struct AgentPane: View {
             }
             Composer(
                 placeholder: chat.isBusy ? "Queue for after this turn…"
-                    : orchestrator ? "Message" : "Reply to \(AgentInfo.title(of: agent)) or hold to talk",
+                    : "Reply to \(AgentInfo.title(of: agent)) or hold to talk",
                 draft: $chat.draft,
                 error: chat.error,
                 enabled: model.isConnected,
@@ -121,14 +117,14 @@ struct AgentPane: View {
         // Voice mode covers the pane it was opened in; a pane swiped away from, or a button, leaves the pill.
         .overlay {
             if model.voice.agent == chat.name, model.voice.stage != .off, model.voice.layout == .layer {
-                VoiceLayer(model: model, pane: pane, chat: chat, tray: tray, harness: harness, orchestrator: orchestrator)
+                VoiceLayer(model: model, pane: pane, chat: chat, tray: tray, harness: harness)
             }
         }
         .onDisappear {
             if model.voice.agent == chat.name, model.voice.layout == .layer { model.voice.shrink() }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(orchestrator ? "orchestrator chat" : "agent pane \(pane)")
+        .accessibilityIdentifier("agent pane \(pane)")
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
     }
@@ -141,7 +137,7 @@ struct AgentPane: View {
 
     /// Voice mode for this chat; nil where wheeld does not offer it.
     private var openVoice: (() -> Void)? {
-        model.voiceOffered ? { model.openVoice(chat, pane: pane, harness: harness, orchestrator: orchestrator) } : nil
+        model.voiceOffered ? { model.openVoice(chat, pane: pane, harness: harness) } : nil
     }
 
     private func hideKeyboard(_ how: String) {

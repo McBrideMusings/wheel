@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # § The session switcher (ADR-0061, wheel-grl9.3.4): the title row's session pill opens a card with
-# a "Filter or create…" field, Orchestrator ⌘0 first, a section per host (a heading with a
-# new-session button, then its sessions with the shown one checked), then New Session ⌘N, New
-# Session on Host… and Add Remote Host…. The spaces are the title row's tabs and never rows here.
-# Case 1: Orchestrator is first and choosing it switches to the orchestrator. Case 2: the host
-# section lists every session and checks the shown one. Also choosing a session, ⌘1–⌘3 and ⌘0
-# from the window, the filter, create-from-filter, the keyboard, and New Session on Host…. Shots
+# a "Filter or create…" field, a section per host (a heading with a new-session button that makes
+# a session on that host, then its sessions with the shown one checked and each its agents' most
+# urgent mark), then New Session ⌘N and Add Remote Host…, laid out as Rex's (194 pt wide, 28 pt
+# rows). The spaces are the title row's tabs and never rows here.
+# Case 2: the host section lists every session and checks the shown one. Also choosing a session, ⌘1–⌘3
+# from the window, the filter, create-from-filter, the keyboard, and the heading's button. Shots
 # go to $WHEEL_SHOTS (default $SCR/shots): one-host, filtered, create-from-filter. Several hosts are
 # not driven here: a second host needs a paired wheeld, and pairing keeps its credential in the
 # login Keychain, which a hidden run must not prompt for; `core/src/switcher.rs`'s tests cover the
@@ -43,18 +43,18 @@ WORK="$(w session new work)"
 GROVE="$(w session new lucid-grove)"
 sleep 1
 
-# Case 1 and 2: open it from the session pill, as a person does.
+# Case 2: open it from the session pill, as a person does.
 app_post "/title?id=host" >/dev/null
 check "a press on the session pill opens the switcher" wait_st '.title.menu.kind == "switcher"' 5
 check "the switcher lists the three sessions" wait_st '[.title.menu.rows[] | select(.id | startswith("session:"))] | length == 3' 5
-eq "case 1: Orchestrator ⌘0 is the first row" "$(menu -c '.title.menu.rows[0] | [.id, .title, .keys] | join("|")')" "orchestrator|Orchestrator|⌘0"
 eq "the filter field says Filter or create…" "$(menu '.title.menu.placeholder')" "Filter or create…"
 eq "one host heading" "$(menu '[.title.menu.rows[] | select(.heading)] | length')" "1"
 eq "case 2: the host section lists the sessions in order, and no space" "$(menu -c '[.title.menu.rows[] | select(.heading | not) | .id | select(startswith("session:") or startswith("space:"))]')" "[\"session:local:$MAIN\",\"session:local:$WORK\",\"session:local:$GROVE\"]"
 eq "case 2: exactly the shown session is checked" "$(menu -c '[.title.menu.rows[] | select(.checked) | .id]')" "[\"session:local:$MAIN\"]"
 eq "the shown session starts selected" "$(menu '.title.menu.selected')" "session:local:$MAIN"
-eq "the actions close the card, in order" "$(menu -c '[.title.menu.rows[-3:][] | [.id, .title, .keys] | join("|")]')" '["new-session|New Session|⌘N","new-session-on-host|New Session on Host…|","add-server|Add Remote Host…|"]'
-eq "the card is 348 pt wide and the field 330 x 36" "$(menu -c '[.title.menu.card[2], .title.menu.field[2], .title.menu.field[3]]')" "[348.0,330.0,36.0]"
+eq "the actions close the card, in order" "$(menu -c '[.title.menu.rows[-2:][] | [.id, .title, .keys] | join("|")]')" '["new-session|New Session|⌘N","add-server|Add Remote Host…|"]'
+eq "the card is 194 pt wide and the field 182 x 30" "$(menu -c '[.title.menu.card[2], .title.menu.field[2], .title.menu.field[3]]')" "[194.0,182.0,30.0]"
+eq "the sessions sit 28 pt apart" "$(menu -c '[.title.menu.rows[] | select(.id | startswith("session:")) | .frame[1]] | [.[1] - .[0], .[2] - .[1]]')" "[28,28]"
 eq "the host heading's button sits in the heading" "$(menu '.title.menu.rows[] | select(.heading) | .button.id | startswith("new-session:")')" "true"
 shot one-host
 
@@ -79,7 +79,7 @@ app_post "/switcher?action=type&text=GROVE" >/dev/null
 check "typed keys land in the filter field" wait_st '.title.menu.filter == "GROVE"' 5
 check "typing a filter narrows the rows" wait_st '.title.menu.rows | map(.id) | length == 2' 5
 eq "the heading stays and only lucid-grove matches" "$(menu -c '[.title.menu.rows[] | select(.heading | not) | .title]')" '["lucid-grove"]'
-eq "the filter drops Orchestrator and the actions" "$(menu '[.title.menu.rows[] | select(.id == "orchestrator" or .id == "new-session")] | length')" "0"
+eq "the filter drops the actions" "$(menu '[.title.menu.rows[] | select(.id == "new-session")] | length')" "0"
 eq "the keyboard is on the match" "$(menu '.title.menu.selected')" "session:local:$GROVE"
 shot filtered
 
@@ -107,28 +107,17 @@ check "⌘2 shows the second space, its tab marked" wait_st ".active == \"$S2\" 
 app_post "/key?keys=cmd%2B1" >/dev/null
 check "⌘1 shows the first space" wait_st ".active == \"$S1\"" 5
 
-# Orchestrator: the row, and ⌘0, switch to the orchestrator.
+# The heading's button makes a session on its host and shows it.
 app_post "/title?id=host" >/dev/null
-check "reopen for Orchestrator" wait_st '.title.menu.kind == "switcher"' 5
-app_post "/switcher?action=select&item=orchestrator" >/dev/null
-check "case 1: choosing Orchestrator switches to it" wait_st '.title.mode == "orchestrator" and .title.menu == null' 5
-app_post "/mode?mode=spaces" >/dev/null
-check "back to Spaces" wait_st '.title.mode == "spaces"' 5
-app_post "/key?keys=cmd%2B0" >/dev/null
-check "⌘0 switches to the orchestrator from the window" wait_st '.title.mode == "orchestrator"' 5
-app_post "/mode?mode=spaces" >/dev/null
-check "back to Spaces again" wait_st '.title.mode == "spaces"' 5
-
-# New Session on Host… lists the hosts.
+check "reopen for the heading's button" wait_st '.title.menu.kind == "switcher"' 5
+NSESS="$(w session ls --json | jq 'length')"
+app_post "/switcher?action=select&item=new-session:local" >/dev/null
+check "the heading's button makes a session on its host" poll 10 sh -c "[ \"\$('$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' session ls --json | jq 'length')\" = $((NSESS + 1)) ]"
+check "the card closed" wait_st '.title.menu == null' 5
 app_post "/title?id=host" >/dev/null
-check "reopen for the hosts stage" wait_st '.title.menu.kind == "switcher"' 5
-app_post "/switcher?action=select&item=new-session-on-host" >/dev/null
-check "New Session on Host… lists the hosts" wait_st '.title.menu.stage == "hosts" and (.title.menu.rows | length == 1)' 5
-eq "the host row reads New Session on <host>" "$(menu '.title.menu.rows[0].title | startswith("New Session on ")')" "true"
+check "reopen for Esc" wait_st '.title.menu.kind == "switcher"' 5
 app_post "/switcher?action=key&key=escape" >/dev/null
-eq "Esc goes back to the root list" "$(menu '.title.menu.stage')" "root"
-app_post "/switcher?action=key&key=escape" >/dev/null
-eq "Esc again closes the card" "$(menu '.title.menu')" "null"
+eq "Esc closes the card" "$(menu '.title.menu')" "null"
 
 app_post "/switcher?action=close" >/dev/null
 finish

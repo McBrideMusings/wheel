@@ -469,7 +469,6 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
     let (run, notices_report) = notices(run, native_panes.clone(), cx).await?;
     let (run, debug, bearer, unauthorized, origin_refused, missing, state_keys, sleep_row, lists_seen, card_rows, snapshot_bytes, stopped, front_refused, fixture_space) = debug_server_and_processes(run, terms.clone(), cx).await?;
     let (run, debug, grid, grid_a, grid_b, grid_c, a, c, menu_ids, docked, area, popped_card_report) = pane_grid(run, first_session_id.clone(), debug, bearer.clone(), cx).await?;
-    let (run, debug, orchestrator_mode_report) = orchestrator_mode(run, grid.clone(), debug, bearer.clone(), cx).await?;
     let (run, debug, card_drops_report, tray_report) = card_drops_and_tray(run, debug, bearer.clone(), grid.clone(), grid_a.clone(), grid_b.clone(), grid_c.clone(), area.clone(), cx).await?;
     let (run, debug, zoom_report) = zoom(run, debug, bearer.clone(), grid.clone(), grid_a.clone(), grid_b.clone(), grid_c.clone(), cli.clone(), cx).await?;
     let (run, debug, header_report, new_space) = pane_header(run, debug, bearer.clone(), grid.clone(), grid_a.clone(), grid_b.clone(), cli.clone(), fixture_space.clone(), cx).await?;
@@ -479,7 +478,6 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
     };
     let mut pane_grid_report = json!({"space": grid, "panes": [grid_a, grid_b, grid_c], "menu": menu_ids, "swap": {"from": a, "to": c}, "popped_card": popped_card_report, "tray": tray_report,
         "dock": {"second": frame(&docked, &grid_b), "first": frame(&docked, &grid_a)}, "moved_to": new_space});
-    pane_grid_report["orchestrator_mode"] = orchestrator_mode_report;
     pane_grid_report["zoom"] = zoom_report;
     pane_grid_report["card_drops"] = card_drops_report;
     pane_grid_report["header"] = header_report;
@@ -3701,16 +3699,15 @@ async fn conversations(run: Run, agent_pane: String, agent_name: String, cli_pat
         }
     }
     ensure!(resumed_rows > 0, "resuming {old_id}: popover {}, rows {:?}", convs_now(cx)?, rows(cx)?.1.iter().take(4).map(|r| format!("{:?}", r.kind)).collect::<Vec<_>>());
-    // Earlier conversations draw only in the orchestrator's space: this pane, in an ordinary
-    // space and back in the old conversation with the new one visited, draws none
-    // (`orchestrator_mode` checks the dividers and Resume).
+    // Earlier conversations draw nowhere: this pane, back in the old conversation with the new one
+    // visited, draws none.
     let earlier_report = {
         let mut earlier = Value::Null;
         for _ in 0..20 {
             pump(&mut connection, 100, &mut layouts, window, cx).await?;
             draw(window, None, cx)?;
             earlier = pane_now(cx)?["earlier"].clone();
-            ensure!(earlier.as_array().is_some_and(Vec::is_empty), "the pane in an ordinary space drew earlier conversations: {earlier}");
+            ensure!(earlier.as_array().is_some_and(Vec::is_empty), "the pane drew earlier conversations: {earlier}");
         }
         json!({"ordinary": earlier})
     };
@@ -4551,7 +4548,7 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
     ensure!(chip_of(&title, &shown_tab)["active"] == true, "the shown space's tab is not marked: {}", chip_of(&title, &shown_tab));
     let frames: Vec<[f64; 4]> = title["row"].as_array().unwrap().iter().map(|c| [c["frame"][0].as_f64().unwrap(), c["frame"][1].as_f64().unwrap(), c["frame"][2].as_f64().unwrap(), c["frame"][3].as_f64().unwrap()]).collect();
     ensure!(frames.windows(2).all(|w| w[0][0] + w[0][2] <= w[1][0] + 0.5), "the row's chips overlap or run out of order: {frames:?}");
-    // A real click on the session pill opens the switcher: Orchestrator first, a section per host with its sessions and the shown one checked, then the three actions.
+    // A real click on the session pill opens the switcher: a section per host with its sessions and the shown one checked, then New Session and Add Remote Host…, the hosts undivided.
     click_chip(window, Hit::Host, cx).await?;
     let switcher = title_state(cx)?["menu"].clone();
     let shown_session_row = window.update(cx, |c, _, _| format!("session:{}:{}", c.server(), c.session_id().unwrap_or_default()))?;
@@ -4559,7 +4556,7 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
     let session_count = window.update(cx, |c, _, _| c.state_json()["sessions"].as_array().map(Vec::len).unwrap_or(0))?;
     let current_row = switcher["rows"].as_array().and_then(|r| r.iter().find(|r| r["id"] == shown_session_row).cloned()).unwrap_or(Value::Null);
     ensure!(switcher["kind"] == "switcher" && current_row["checked"] == true && !switcher_ids.iter().any(|id| id.starts_with("space:")), "the switcher: {switcher}");
-    ensure!(switcher_ids.first().map(String::as_str) == Some("orchestrator") && switcher_ids.ends_with(&["new-session".to_owned(), "new-session-on-host".to_owned(), "add-server".to_owned()]) && session_count > 0, "the switcher's rows: {switcher}");
+    ensure!(switcher_ids.first().is_some_and(|id| id.starts_with("host:")) && switcher_ids.ends_with(&["new-session".to_owned(), "add-server".to_owned()]) && session_count > 0, "the switcher's rows: {switcher}");
     window.update(cx, |c, _, cx| c.key(&gpui::KeyDownEvent { keystroke: wheel_gpui::keymap::KeyChord::parse("escape").unwrap().keystroke(), is_held: false, prefer_character_input: false }, cx))?;
     ensure!(title_state(cx)?["menu"].is_null(), "Esc did not close the switcher");
     // The eye takes the window to Agents mode and back.
@@ -4574,82 +4571,18 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
         draw(window, Some(output.join(format!("client-mode-{mode}.png"))), cx)?;
         ensure!(row_ids(&title_state(cx)?) == order, "the row changed in {mode} mode: {}", title_state(cx)?["row"]);
     }
-    // The actions ⌥⌘1–3 run take the window to each mode too.
-    for (action, mode) in [("mode-orchestrator", "orchestrator"), ("mode-agents", "agents"), ("mode-spaces", "spaces")] {
+    // The actions ⌥⌘1 and ⌥⌘2 run take the window to each mode too.
+    for (action, mode) in [("mode-agents", "agents"), ("mode-spaces", "spaces")] {
         ensure!(window.update(cx, |c, _, _| c.action_enabled(action))?, "{action} is disabled");
         window.update(cx, |c, _, cx| c.run_action(action, cx))?;
         draw(window, None, cx)?;
         ensure!(title_state(cx)?["mode"] == mode, "{action} left the mode at {}", title_state(cx)?["mode"]);
     }
-    // The pin (through the client's own entry point; its button is Orchestrator mode's).
+    // The pin (through the client's own entry point).
     window.update(cx, |c, _, _| c.set_pinned(true))?;
     ensure!(title_state(cx)?["pinned"] == true && log_has(cx, " pinned")?, "the pin did not take");
     window.update(cx, |c, _, _| c.set_pinned(false))?;
     ensure!(title_state(cx)?["pinned"] == false && log_has(cx, " unpinned")?, "the pin did not come off");
-    // The session menu, under Orchestrator mode's session button (the switcher holds its rows in
-    // Spaces mode, where no button anchors it).
-    window.update(cx, |c, _, _| c.set_mode("orchestrator"))?;
-    draw(window, None, cx)?;
-    window.update(cx, |c, _, _| c.toggle_title_menu(wheel_gpui::view::TitleMenu::Session))?;
-    let session_menu = title_state(cx)?["menu"].clone();
-    let menu_ids: Vec<String> = session_menu["rows"].as_array().unwrap_or(&vec![]).iter().map(|r| r["id"].as_str().unwrap_or_default().to_owned()).collect();
-    ensure!(session_menu["kind"] == "session" && menu_ids.len() == session_count + 4 && menu_ids[session_count..] == ["new-session", "rename-session", "close-session", "add-server"] && menu_ids[0] == format!("session:{first_session_id}") && session_menu["rows"][0]["checked"] == true, "the session menu: {session_menu}");
-    window.update(cx, |c, _, cx| c.key(&gpui::KeyDownEvent { keystroke: wheel_gpui::keymap::KeyChord::parse("escape").unwrap().keystroke(), is_held: false, prefer_character_input: false }, cx))?;
-    ensure!(title_state(cx)?["menu"].is_null(), "Esc did not close the session menu");
-    // Orchestrator mode keeps the plugin entries, the gear, the mode and session buttons.
-    window.update(cx, |c, _, _| c.set_mode("orchestrator"))?;
-    let mut orch = Value::Null;
-    for _ in 0..60 {
-        pump(&mut connection, 200, &mut layouts, window, cx).await?;
-        orch = title_state(cx)?;
-        if chip_of(&orch, "plugin-build")["badge"] == "2" && chip_of(&orch, "plugin-vpn")["icon"] == "lock.open" {
-            break;
-        }
-    }
-    draw(window, Some(output.join("client-title-row.png")), cx)?;
-    let orch_order = row_ids(&orch);
-    ensure!(orch_order.iter().any(|id| id == "mode") && orch_order.iter().any(|id| id == "session") && orch_order.last().is_some_and(|id| id == "settings"), "Orchestrator mode's row: {orch_order:?} ({orch})");
-    let build = chip_of(&orch, "plugin-build");
-    ensure!(build["icon"] == "hammer.fill" && build["tint"] == "green" && build["badge"] == "2", "the machine entry's state did not land: {build}");
-    let vpn = chip_of(&orch, "plugin-vpn");
-    ensure!(vpn["label"] == "Project VPN" && vpn["pressable"] == true, "the project's vpn entry: {vpn}");
-    ensure!(chip_of(&orch, "plugin-deploy")["pressable"] == false, "deploy has no command and should not be pressable");
-    // A real click on vpn runs the project's command in the space's directory.
-    let project_dir = std::path::PathBuf::from(std::env::var("WHEEL_CLIENT_HTML")?).parent().unwrap().to_path_buf();
-    let pressed_file = project_dir.join("pressed.txt");
-    if let Err(e) = std::fs::remove_file(&pressed_file) && e.kind() != std::io::ErrorKind::NotFound {
-        anyhow::bail!("could not clear {}: {e}", pressed_file.display());
-    }
-    click_chip(window, Hit::Plugin("vpn".into()), cx).await?;
-    let mut pressed = String::new();
-    for _ in 0..50 {
-        pump(&mut connection, 100, &mut layouts, window, cx).await?;
-        if let Ok(text) = std::fs::read_to_string(&pressed_file)
-            && !text.trim().is_empty()
-        {
-            pressed = text.trim().to_owned();
-            break;
-        }
-    }
-    ensure!(pressed == "project-pressed", "the vpn press did not run the project's command: {pressed:?}");
-    window.update(cx, |c, _, _| c.press_plugin("deploy"))?;
-    ensure!(log_has(cx, "title button deploy: an indicator")?, "a press on deploy should be ignored and logged");
-    // The gear at the row's right end opens Settings (design §8.1).
-    ensure!(chip_of(&orch, "settings")["icon"] == "gearshape", "the gear: {}", chip_of(&orch, "settings"));
-    click_chip(window, Hit::Settings, cx).await?;
-    ensure!(window.update(cx, |c, _, _| c.settings_open)?, "a click on the gear opened no Settings");
-    window.update(cx, |c, _, _| c.close_settings())?;
-    draw(window, None, cx)?;
-    // The mode menu, opened by a real click: the three modes with the shown one checked.
-    click_chip(window, Hit::Mode, cx).await?;
-    let menu = title_state(cx)?["menu"].clone();
-    let mode_ids: Vec<String> = menu["rows"].as_array().into_iter().flatten().filter_map(|r| r["id"].as_str().map(str::to_owned)).collect();
-    ensure!(menu["kind"] == "mode" && mode_ids == ["mode:spaces", "mode:agents", "mode:orchestrator"] && menu["rows"][2]["checked"] == true, "the mode menu: {menu}");
-    window.update(cx, |c, _, _| c.close_title_menu())?;
-    // The session menu, opened by a real click.
-    click_chip(window, Hit::SessionMenu, cx).await?;
-    ensure!(title_state(cx)?["menu"]["kind"] == "session", "the session button opened no session menu: {}", title_state(cx)?["menu"]);
-    window.update(cx, |c, _, _| c.close_title_menu())?;
     window.update(cx, |c, _, _| c.set_mode("spaces"))?;
     window.update(cx, |c, _, _| c.set_sidebar(true))?;
     draw(window, None, cx)?;
@@ -4687,7 +4620,7 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
     window.update(cx, |c, _, cx| c.key(&gpui::KeyDownEvent { keystroke: wheel_gpui::keymap::KeyChord::parse("escape").unwrap().keystroke(), is_held: false, prefer_character_input: false }, cx))?;
     draw(window, None, cx)?;
     ensure!(!window.update(cx, |c, _, _| c.usage_open)?, "Esc did not close the Usage window");
-    let title_report = json!({"order": order, "build": build, "vpn": vpn, "pressed": pressed, "modes": modes_seen, "mode_menu": mode_ids, "session_menu": menu_ids, "switcher": switcher_ids, "orchestrator_row": orch_order,
+    let title_report = json!({"order": order, "modes": modes_seen, "switcher": switcher_ids,
         "badge": tabs["connection_badge"], "strip": summary, "meters_after_full": meters, "full_row": full_row});
     Ok((Run { connection, layouts, window, native, markers, output }, title_report))
 }
@@ -8757,232 +8690,6 @@ async fn debug_server_and_processes(run: Run, terms: Vec<&String>, cx: &mut Asyn
 }
 
 /// The pane grid: a space of its own, splits, a real header drag, dock, and a popped card.
-/// Orchestrator mode (ADR-0054): with no space open on the orchestrator's folder it says which
-/// folder to open one on (case 5); once a space with an agent pane is open there it draws that
-/// space's grid (case 1); `wheel pane place` moves its popped pane (case 3) and a real header drag
-/// and corner drag move and resize it (case 4). Leaving the mode shows the Spaces mode space again.
-async fn orchestrator_mode(run: Run, grid: String, mut debug: wheel_gpui::debug::Server, bearer: String, cx: &mut AsyncApp) -> Result<(Run, wheel_gpui::debug::Server, Value)> {
-    #[allow(unused_variables, unused_mut)]
-    let Run { mut connection, mut layouts, window, native, markers, output } = run;
-    let auth: [(&str, &str); 1] = [("Authorization", &bearer)];
-    macro_rules! state {
-        () => { http(&mut debug, "GET", "/state", &auth, &mut connection, &mut layouts, window, cx).await?.1 };
-    }
-    macro_rules! until {
-        ($what:expr, $cond:expr) => {{
-            let mut got = Value::Null;
-            let mut held = false;
-            for _ in 0..100 {
-                pump(&mut connection, 100, &mut layouts, window, cx).await?;
-                draw(window, None, cx)?;
-                got = state!();
-                if got["grid_motion"]["moving"] != true && ($cond)(&got) {
-                    held = true;
-                    break;
-                }
-            }
-            ensure!(held, "{} never happened: {}", $what, got);
-            got
-        }};
-    }
-    let four = |v: &Value| -> [f64; 4] { [0, 1, 2, 3].map(|i| v[i].as_f64().unwrap_or(-1.)) };
-    let near = |a: [f64; 4], b: [f64; 4]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.5);
-    // The orchestrator's folder, as the fixture wheeld's `orchestrator.dir` setting resolves it.
-    let start = until!("the orchestrator folder read from wheeld's settings", |s: &Value| s["orchestrator"]["dir"].is_string());
-    ensure!(start["active"] == grid.as_str(), "before Orchestrator mode the window shows {}", start["active"]);
-    let dir = start["orchestrator"]["dir"].as_str().unwrap_or_default().to_owned();
-    ensure!(start["orchestrator"]["space"].is_null(), "a space is open on the orchestrator folder {dir} before this step made one: {}", start["orchestrator"]);
-    // Case 5: with no space open on the folder, the mode draws its empty state naming the folder.
-    pick_mode(window, "orchestrator", cx).await?;
-    until!("Orchestrator mode's empty state", |s: &Value| s["title"]["mode"] == "orchestrator" && s["orchestrator"]["empty"] == true);
-    draw(window, Some(output.join("client-orchestrator-empty.png")), cx)?;
-    std::fs::create_dir_all(&dir)?;
-    let (ok, out, err) = run_pumped(&["space", "new", &dir, "--name", "orchestrator"], &mut connection, &mut layouts, window, cx).await?;
-    ensure!(ok, "wheel space new {dir} failed: {err}");
-    let made = out.trim().to_owned();
-    let first_pane = |s: &Value| -> Option<String> {
-        s["spaces"].as_array().and_then(|a| a.iter().find(|x| x["id"] == made.as_str())).and_then(|x| x["panes"][0].as_str()).map(str::to_owned)
-    };
-    let listed = until!("the orchestrator's space listed", |s: &Value| first_pane(s).is_some());
-    let first = first_pane(&listed).unwrap_or_default();
-    let (ok, _, err) = run_pumped(&["pane", "start", &first, "agent"], &mut connection, &mut layouts, window, cx).await?;
-    ensure!(ok, "wheel pane start {first} agent failed: {err}");
-    let shown = until!("the orchestrator's space shown by the mode", |s: &Value| s["title"]["mode"] == "orchestrator" && s["orchestrator"]["space"] == made.as_str()
-        && s["active"] == made.as_str() && s["orchestrator"]["empty"] == false);
-    let space = shown["orchestrator"]["space"].as_str().unwrap_or_default().to_owned();
-    let panes_of = |s: &Value| -> Vec<String> {
-        s["spaces"].as_array().and_then(|a| a.iter().find(|x| x["id"] == space.as_str())).and_then(|x| x["panes"].as_array())
-            .map(|p| p.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default()
-    };
-    let shown = until!("an agent pane in the orchestrator's space's grid", |s: &Value| panes_of(s).iter().any(|p| s["panes"][p.as_str()]["kind"] == "agent" && s["panes"][p.as_str()]["frame"].is_array()));
-    let pane = panes_of(&shown).into_iter().find(|p| shown["panes"][p.as_str()]["kind"] == "agent").unwrap_or_default();
-    let area = four(&json!(window.update(cx, |c, _, _| { let r = c.grid_area(); [r.x, r.y, r.w, r.h] })?));
-    let pane_frame = four(&shown["panes"][pane.as_str()]["frame"]);
-    ensure!(pane_frame[0] >= area[0] - 0.5 && pane_frame[1] >= area[1] - 0.5 && pane_frame[2] > 100. && pane_frame[3] > 100., "the orchestrator pane draws at {pane_frame:?} in a grid at {area:?}");
-    ensure!(window.update(cx, |c, _, _| c.grid_drawn_count())? == panes_of(&shown).len(), "the mode drew {} of the space's {} panes", window.update(cx, |c, _, _| c.grid_drawn_count())?, panes_of(&shown).len());
-    draw(window, Some(output.join("client-orchestrator-space.png")), cx)?;
-        // No sidebar in Orchestrator mode (wheel-eg4e.19.22): the grid starts one pane gap in from the window's left edge, the title shows in
-    // place of tabs, and the sidebar button holds its place, disabled. The person's own choice is kept for Spaces mode.
-    let sidebar_open = shown["sidebar"]["open"] == true;
-    let sidebar_chip = shown["title"]["row"].as_array().and_then(|r| r.iter().find(|c| c["id"] == "sidebar")).cloned().unwrap_or(Value::Null);
-    let titled = shown["title"]["row"].as_array().into_iter().flatten().any(|c| c["id"] == "title");
-    ensure!(shown["sidebar"]["shown"] == false && area[0] == f64::from(wheel_gpui::racks::desktop::PANE_GAP) && sidebar_chip["enabled"] == false && titled,
-        "Orchestrator mode drew the sidebar: shown {}, grid {area:?}, sidebar button {sidebar_chip}, title shown {titled}", shown["sidebar"]["shown"]);
-    window.update(cx, |c, _, _| c.toggle_sidebar())?;
-    ensure!(window.update(cx, |c, _, _| c.sidebar_open)? == sidebar_open, "a sidebar toggle in Orchestrator mode changed the person's choice");
-    // Case 3: the orchestrator pane popped, then placed by `wheel pane place`.
-    let (ok, _, err) = run_pumped(&["pane", "pop", &pane], &mut connection, &mut layouts, window, cx).await?;
-    ensure!(ok, "wheel pane pop {pane} failed: {err}");
-    let card_now = |s: &Value| four(&s["cards"][0]["frame"]);
-    let popped = until!("the orchestrator pane in a card", |s: &Value| s["cards"].as_array().is_some_and(|c| c.len() == 1) && s["cards"][0]["panes"] == json!([pane]));
-    let popped_at = card_now(&popped);
-    let (ok, _, err) = run_pumped(&["pane", "place", &pane, "--frame", "60,50,420,300"], &mut connection, &mut layouts, window, cx).await?;
-    ensure!(ok, "wheel pane place {pane} failed: {err}");
-    let placed_at = [area[0] + 60., area[1] + 50., 420., 300.];
-    until!("the card at the frame wheel pane place set", |s: &Value| near(card_now(s), placed_at));
-    draw(window, Some(output.join("client-orchestrator-placed.png")), cx)?;
-    // Case 4: a real drag on the card's header moves it; its corner resizes it.
-    let header_at = [placed_at[0] + 40., placed_at[1] + 11.];
-    let moved_by = [90., 40.];
-    native.call(json!({"op":"post_mouse","kind":"down","point":header_at}));
-    pump(&mut connection, 100, &mut layouts, window, cx).await?;
-    for step in 1..=4 {
-        let k = f64::from(step) / 4.;
-        native.call(json!({"op":"post_mouse","kind":"drag","point":[header_at[0] + moved_by[0] * k, header_at[1] + moved_by[1] * k]}));
-        pump(&mut connection, 60, &mut layouts, window, cx).await?;
-    }
-    native.call(json!({"op":"post_mouse","kind":"up","point":[header_at[0] + moved_by[0], header_at[1] + moved_by[1]]}));
-    let want = [placed_at[0] + moved_by[0], placed_at[1] + moved_by[1], placed_at[2], placed_at[3]];
-    let moved = until!("the card moved by its header", |s: &Value| s["card_drag"].is_null() && near(card_now(s), want));
-    let corner = four(&moved["cards"][0]["grip"]);
-    let at = [corner[0] + corner[2] / 2., corner[1] + corner[3] / 2.];
-    native.call(json!({"op":"post_mouse","kind":"down","point":at}));
-    pump(&mut connection, 100, &mut layouts, window, cx).await?;
-    native.call(json!({"op":"post_mouse","kind":"drag","point":[at[0] + 50., at[1] + 40.]}));
-    pump(&mut connection, 100, &mut layouts, window, cx).await?;
-    native.call(json!({"op":"post_mouse","kind":"up","point":[at[0] + 50., at[1] + 40.]}));
-    let want = [want[0], want[1], want[2] + 50., want[3] + 40.];
-    until!("the card resized by its corner", |s: &Value| s["card_drag"].is_null() && near(card_now(s), want));
-    draw(window, Some(output.join("client-orchestrator-dragged.png")), cx)?;
-    let (ok, out, err) = run_pumped(&["pane", "ls", "--json"], &mut connection, &mut layouts, window, cx).await?;
-    let rows: Value = serde_json::from_str(&out).unwrap_or(Value::Null);
-    let f = rows.as_array().and_then(|r| r.iter().find(|r| r["pane"] == pane.as_str())).map(|r| r["frame"].clone()).unwrap_or(Value::Null);
-    let listed = [f["x"].as_f64().unwrap_or(-1.), f["y"].as_f64().unwrap_or(-1.), f["w"].as_f64().unwrap_or(-1.), f["h"].as_f64().unwrap_or(-1.)];
-    let in_grid = [want[0] - area[0], want[1] - area[1], want[2], want[3]];
-    ensure!(ok && near(listed, in_grid), "after the drags wheel pane ls --json lists {listed:?} for {pane}, not {in_grid:?} ({err})");
-    // The queue tray (wheel-zxts.6.1): a queue in the orchestrator's folder with one P0 item, read through a
-    // backgrounded Queue pane, badges the tray red; its card lists the item, and pressing the item asks about it.
-    let run_in = |prog: &str, args: &[&str]| std::process::Command::new(prog).args(args).current_dir(&dir).output();
-    ensure!(run_in("git", &["init", "-q"])?.status.success(), "git init in {dir} failed");
-    let init = run_in("bd", &["init", "--quiet", "--prefix", "oq"])?;
-    ensure!(init.status.success(), "bd init in {dir} failed: {}", String::from_utf8_lossy(&init.stderr));
-    let made_item = run_in("bd", &["create", "Allow rm of the build folder?", "-p", "0", "--labels", "needs-you", "--metadata", r#"{"kind":"permission","space":"wheel","agent":"w9"}"#, "--silent"])?;
-    ensure!(made_item.status.success(), "bd create in {dir} failed: {}", String::from_utf8_lossy(&made_item.stderr));
-    let item = String::from_utf8_lossy(&made_item.stdout).trim().to_owned();
-    let (ok, out, err) = run_pumped(&["pane", "split", &pane, "--background"], &mut connection, &mut layouts, window, cx).await?;
-    ensure!(ok, "wheel pane split {pane} --background failed: {err}");
-    let queue_pane = out.lines().last().unwrap_or_default().trim().to_owned();
-    let (ok, _, err) = run_pumped(&["pane", "kind", &queue_pane, "plugin", "--plugin", "wheelhouse", "--plugin-pane", "queue"], &mut connection, &mut layouts, window, cx).await?;
-    ensure!(ok, "wheel pane kind {queue_pane} plugin wheelhouse/queue failed: {err}");
-    let badged = until!("the queue tray badged red with one item", |s: &Value| s["orchestrator"]["queue"]["count"] == 1 && s["orchestrator"]["queue"]["tone"] == "red");
-    ensure!(badged["orchestrator"]["queue"]["pane"] == queue_pane.as_str(), "the tray reads through {} not the Queue pane {queue_pane}", badged["orchestrator"]["queue"]["pane"]);
-    let tray = badged["title"]["row"].as_array().and_then(|r| r.iter().find(|c| c["id"] == "queue")).cloned().unwrap_or(Value::Null);
-    ensure!(tray["badge"] == "1" && tray["tint"] == "red", "the tray chip: {tray}");
-    click_chip(window, Hit::Queue, cx).await?;
-    let opened = until!("the queue card open", |s: &Value| s["orchestrator"]["queue"]["open"] == true);
-    ensure!(opened["orchestrator"]["queue"]["groups"][0]["items"] == json!([item]), "the card's Needs you group: {}", opened["orchestrator"]["queue"]["groups"]);
-    draw(window, Some(output.join("client-orchestrator-queue.png")), cx)?;
-    window.update(cx, |c, _, _| c.ask_about(&item))?;
-    until!("the queue card closed by the press", |s: &Value| s["orchestrator"]["queue"]["open"] == false);
-    let asked = format!("Let's talk about {item}: Allow rm of the build folder?");
-    let mut read = String::new();
-    for _ in 0..50 {
-        let (_, out, _) = run_pumped(&["agent", "read", &pane], &mut connection, &mut layouts, window, cx).await?;
-        read = out;
-        if read.contains(&asked) {
-            break;
-        }
-    }
-    ensure!(read.contains(&asked), "the press never reached the orchestrator's chat as {asked:?}: {read}");
-    // Earlier conversations (wheel-zxts.6.3): in a fresh conversation the orchestrator's pane draws
-    // the one it left above it, read from the store; its Resume goes back to it.
-    let agent = state!()["panes"][pane.as_str()]["agent"].as_str().unwrap_or_default().to_owned();
-    let (ok, out, err) = run_pumped(&["agent", "conversations", &pane], &mut connection, &mut layouts, window, cx).await?;
-    ensure!(ok, "wheel agent conversations {pane} failed: {err}");
-    let (ok, _, err) = run_pumped(&["agent", "new", &pane], &mut connection, &mut layouts, window, cx).await?;
-    ensure!(ok, "wheel agent new {pane} failed: {err}");
-    let earlier = until!("the left conversation drawn above the orchestrator's new one", |s: &Value| {
-        let e = &s["panes"][pane.as_str()]["earlier"];
-        e.as_array().is_some_and(|e| e.len() == 1) && e[0]["read"] == true && e[0]["resume"] == true && e[0]["rows"].as_u64().unwrap_or(0) >= 1
-    })["panes"][pane.as_str()]["earlier"].clone();
-    let left = earlier[0]["id"].as_str().unwrap_or_default().to_owned();
-    ensure!(out.contains(&left), "the earlier conversation {left} is not one `wheel agent conversations` listed: {out}");
-    let mut resume_at = None;
-    for _ in 0..50 {
-        pump(&mut connection, 100, &mut layouts, window, cx).await?;
-        window.update(cx, |c, _, _| c.reveal_top(&agent))?;
-        draw(window, None, cx)?;
-        resume_at = window.update(cx, |c, _, _| c.control_bounds(&agent, &format!("resume:{left}")))?;
-        if resume_at.is_some() {
-            break;
-        }
-    }
-    draw(window, Some(output.join("client-earlier-conversations.png")), cx)?;
-    let resume_at = resume_at.ok_or_else(|| anyhow::anyhow!("no Resume drawn for {left}: {earlier}"))?;
-    let p = [f64::from(resume_at.0 + resume_at.2 / 2.), f64::from(resume_at.1 + resume_at.3 / 2.)];
-    native.call(json!({"op":"post_mouse","kind":"down","point":p}));
-    native.call(json!({"op":"post_mouse","kind":"up","point":p}));
-    until!("Resume putting the orchestrator's pane back in the left conversation", |s: &Value| {
-        let e = &s["panes"][pane.as_str()]["earlier"];
-        e.as_array().is_some_and(|e| e.len() == 1 && e[0]["id"] != left.as_str())
-    });
-    let (ok, _, err) = run_pumped(&["pane", "close", &queue_pane], &mut connection, &mut layouts, window, cx).await?;
-    ensure!(ok, "wheel pane close {queue_pane} failed: {err}");
-    let tray_at = tray["frame"].clone();
-    until!("the tray unbadged in its slot once its Queue pane closes", |s: &Value| s["orchestrator"]["queue"]["pane"].is_null()
-        && s["title"]["row"].as_array().into_iter().flatten().any(|c| c["id"] == "queue" && c["badge"].is_null() && c["frame"] == tray_at));
-    // The topic line (wheel-zxts.6.2): no threads/current yet, so no line, and the title sits on the upper of the mode's two lines.
-    let row_chip = |s: &Value, id: &str| s["title"]["row"].as_array().and_then(|r| r.iter().find(|c| c["id"] == id)).cloned().unwrap_or(Value::Null);
-    let untopiced = until!("no topic line before threads/current exists", |s: &Value| s["orchestrator"]["topic"]["id"].is_null());
-    ensure!(row_chip(&untopiced, "topic").is_null(), "a topic line with no topic: {}", row_chip(&untopiced, "topic"));
-    let title_at = row_chip(&untopiced, "title")["frame"].clone();
-    std::fs::create_dir_all(std::path::Path::new(&dir).join("threads"))?;
-    std::fs::write(std::path::Path::new(&dir).join("threads/current"), "plugin-reload\n")?;
-    std::fs::write(std::path::Path::new(&dir).join("threads/plugin-reload.md"), "---\ntitle: wheel · plugin hot reload\n---\n\n## Decisions\n- Keep pane state in the backend feed.\n")?;
-    // Leaving the mode shows the Spaces mode space again; coming back shows the orchestrator's space and reads the topic.
-    pick_mode(window, "spaces", cx).await?;
-    until!("the Spaces mode space back, with the sidebar as the person left it", |s: &Value| s["title"]["mode"] == "spaces" && s["active"] == grid.as_str() && s["sidebar"]["shown"] == sidebar_open);
-    pick_mode(window, "orchestrator", cx).await?;
-    until!("the orchestrator's space shown again", |s: &Value| s["active"] == space.as_str() && s["cards"].as_array().is_some_and(|c| c.len() == 1));
-    let topiced = until!("the topic line under the title", |s: &Value| s["orchestrator"]["topic"]["id"] == "plugin-reload" && !row_chip(s, "topic").is_null());
-    ensure!(topiced["orchestrator"]["topic"]["title"] == "wheel · plugin hot reload", "the topic's title: {}", topiced["orchestrator"]["topic"]);
-    ensure!(row_chip(&topiced, "title")["frame"] == title_at, "the title moved when the topic line came: {} against {title_at}", row_chip(&topiced, "title")["frame"]);
-    click_chip(window, Hit::Topic, cx).await?;
-    let notes = until!("the topic notes open", |s: &Value| s["orchestrator"]["topic"]["open"] == true);
-    ensure!(notes["orchestrator"]["topic"]["notes"] == "## Decisions\n- Keep pane state in the backend feed.", "the notes: {}", notes["orchestrator"]["topic"]["notes"]);
-    draw(window, Some(output.join("client-orchestrator-topic.png")), cx)?;
-    window.update(cx, |c, _, _| c.close_topic())?;
-    until!("the topic notes closed", |s: &Value| s["orchestrator"]["topic"]["open"] == false);
-    draw(window, Some(output.join("client-orchestrator-topic-line.png")), cx)?;
-    // A space picked in the sidebar is a Spaces mode space: the mode ends.
-    window.update(cx, |c, _, _| c.select_space(&grid))?;
-    let back = until!("Spaces mode after a sidebar pick", |s: &Value| s["title"]["mode"] == "spaces" && s["active"] == grid.as_str());
-    ensure!(back["cards"].as_array().is_none_or(Vec::is_empty), "the orchestrator's space's card stayed over the Spaces mode space: {}", back["cards"]);
-    // The orchestrator's space is an ordinary space: a focus request naming its pane, from Spaces mode, shows it there.
-    let (ok, _, err) = run_pumped(&["pane", "focus", &pane], &mut connection, &mut layouts, window, cx).await?;
-    ensure!(ok, "wheel pane focus {pane} failed: {err}");
-    until!("Spaces mode on the focused orchestrator pane", |s: &Value| s["title"]["mode"] == "spaces" && s["active"] == space.as_str());
-    let focused = window.update(cx, |c, _, _| c.focus.current.clone())?;
-    ensure!(focused.as_deref() == Some(pane.as_str()), "wheel pane focus {pane} left the focus on {focused:?}");
-    window.update(cx, |c, _, _| c.select_space(&grid))?;
-    until!("the grid space again after the focus request", |s: &Value| s["title"]["mode"] == "spaces" && s["active"] == grid.as_str());
-    let (ok, _, err) = run_pumped(&["space", "close", &space], &mut connection, &mut layouts, window, cx).await?;
-    ensure!(ok, "wheel space close {space} failed: {err}");
-    let report = json!({"dir": dir, "space": space, "pane": pane, "grid": area, "pane_frame": pane_frame, "popped": popped_at, "placed": placed_at, "dragged": want, "listed": listed,
-        "sidebar": {"open": sidebar_open, "shown_in_mode": false, "button": sidebar_chip}, "queue": {"item": item, "tray": tray}});
-    Ok((Run { connection, layouts, window, native, markers, output }, debug, report))
-}
-
 async fn pane_grid(run: Run, first_session_id: String, mut debug: wheel_gpui::debug::Server, bearer: String, cx: &mut AsyncApp) -> Result<(Run, wheel_gpui::debug::Server, String, String, String, String, [f64; 4], [f64; 4], Vec<String>, Value, [f64; 4], Value)> {
     #[allow(unused_variables, unused_mut)]
     let Run { mut connection, mut layouts, window, native, markers, output } = run;

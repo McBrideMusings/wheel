@@ -3,14 +3,8 @@
 //! session's name, the host under it), a tab per space of the session (a tile per pane, then the
 //! space's name), and at the right end three glyph buttons: the eye, ⌘ and +. While the sidebar
 //! shows it holds nothing, as Rex's does: the sidebar lists the spaces and the grid rises to the window's top.
-//! Orchestrator mode keeps its own row: the sidebar button, the session and mode menus, the left
-//! `[[title.button]]` entries, the title with the topic line under it, then the right entries, the
-//! queue tray, Processes, ⌘K, the pin, New Space and the settings gear. Every control holds a fixed
-//! size and place, so a state change moves no neighbour. wheeld merges the machine's and the
-//! project's entries by id before they get here; an entry marked `hidden` removes the built-in of
-//! that id from the Orchestrator row.
+//! Every control holds a fixed size and place, so a state change moves no neighbour.
 use crate::layout::Rect;
-use wheel_proto::{TitleButtonInfo, TitleSide};
 
 /// The row's height, the same in every mode so the grid never moves when the mode changes.
 pub const HEIGHT: f32 = 40.0;
@@ -19,22 +13,12 @@ pub const HEIGHT: f32 = 40.0;
 pub const LIGHTS_W: f32 = 80.0;
 pub const LIGHTS_X: f32 = 14.0;
 pub const LIGHTS_Y: f32 = (HEIGHT - 14.0) / 2.0;
-/// The Orchestrator row's button slot (minWidth 28, minHeight 26).
+/// A button's slot (minWidth 28, minHeight 26).
 pub const BUTTON_W: f32 = 28.0;
 pub const BUTTON_H: f32 = 26.0;
 pub const BUTTON_Y: f32 = (HEIGHT - BUTTON_H) / 2.0;
-/// The Orchestrator row's left spacing, right spacing, trailing padding, and the spacer before
-/// the right group.
-pub const GAP: f32 = 6.0;
-pub const RIGHT_GAP: f32 = 2.0;
+/// The padding at the row's right end.
 pub const TRAILING: f32 = 10.0;
-pub const SPACER: f32 = 8.0;
-/// The window title's leading padding.
-pub const TITLE_LEAD: f32 = 4.0;
-/// Orchestrator mode's two lines, the title's then the topic line's, centred in the row.
-pub const TITLE_H: f32 = 17.0;
-pub const TOPIC_H: f32 = 15.0;
-pub const TITLE_Y: f32 = (HEIGHT - TITLE_H - TOPIC_H) / 2.0;
 /// The grid's and the sidebar's inset from the window's left edge.
 pub const MARGIN: f32 = 10.0;
 
@@ -86,10 +70,9 @@ pub fn session_name(taken: &[&str]) -> String {
 }
 
 /// The modes a window's body draws (`WindowMode`), with the title and icon the menu shows.
-pub const MODES: [(&str, &str, &str); 3] = [
+pub const MODES: [(&str, &str, &str); 2] = [
     ("spaces", "Spaces", "square.grid.2x2"),
     ("agents", "Agents", "rectangle.3.group"),
-    ("orchestrator", "Orchestrator", "bubble.left.and.text.bubble.right"),
 ];
 
 /// The lettermark a pane's tile shows: the agent's harness (CC, CX, π), else the pane's kind.
@@ -123,14 +106,10 @@ pub enum Hit {
     /// The window's title.
     Title,
     Processes,
-    /// Orchestrator mode's queue tray (ADR-0054).
-    Queue,
-    /// Orchestrator mode's topic line under the title; a press opens the topic's notes.
-    Topic,
     Palette,
     Pin,
     NewSpace,
-    /// The gear at the Orchestrator row's right end; a press opens Settings.
+    /// The settings gear; a press opens Settings.
     Settings,
 }
 
@@ -175,8 +154,6 @@ pub fn frame_id(hit: &Hit) -> Option<String> {
         Hit::Mode => "mode".into(),
         Hit::Plugin(id) => format!("plugin-{id}"),
         Hit::Processes => "processes".into(),
-        Hit::Queue => "queue".into(),
-        Hit::Topic => "topic".into(),
         Hit::Palette => "palette".into(),
         Hit::Pin => "pin".into(),
         Hit::NewSpace => "new-space".into(),
@@ -185,17 +162,8 @@ pub fn frame_id(hit: &Hit) -> Option<String> {
     })
 }
 
-/// The session button's width in the Orchestrator row while it carries a server's mark and the session's name.
+/// The session button's width while it carries a server's mark and the session's name.
 pub const SESSION_W: f32 = 132.;
-
-/// What the Orchestrator row's session button shows when the app knows more than one server:
-/// the server's symbol, its colour's name, and the shown session's name.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ServerMark {
-    pub icon: String,
-    pub tint: Option<String>,
-    pub session: String,
-}
 
 /// One space's tab: its id, its name, the lettermark of each pane that holds something, and
 /// whether the window shows it.
@@ -226,24 +194,6 @@ pub struct Shown {
 
 fn chip(hit: Hit, rect: Rect, label: &str, icon: &str) -> Chip {
     Chip { hit, rect, label: label.to_owned(), detail: String::new(), active: false, icon: icon.to_owned(), marks: vec![], badge: None, tint: None, dot: false, enabled: true, pressable: true }
-}
-
-fn slot(x: f32) -> Rect {
-    Rect { x, y: BUTTON_Y, w: BUTTON_W, h: BUTTON_H }
-}
-
-fn button(hit: Hit, x: f32, icon: &str, label: &str) -> Chip {
-    chip(hit, slot(x), label, icon)
-}
-
-fn plugin(info: &TitleButtonInfo, x: f32) -> Chip {
-    Chip {
-        badge: info.badge.clone(),
-        tint: info.tint.clone(),
-        enabled: info.enabled,
-        pressable: info.has_command,
-        ..chip(Hit::Plugin(info.id.clone()), slot(x), if info.tip.is_empty() { &info.id } else { &info.tip }, &info.icon)
-    }
 }
 
 /// The Spaces and Agents row for a window `width` points wide; empty while the sidebar shows.
@@ -292,106 +242,10 @@ fn tabs(list: &[Tab], x: f32, end: f32) -> Vec<Chip> {
     }).collect()
 }
 
-/// The Orchestrator row for a window `width` points wide. `plugins` are the space's merged
-/// entries; `space` says whether a space is shown and `space_name` is its name; `queue` is the
-/// queue tray's badge count and tone once its feed has a value (the tray holds its slot, unbadged,
-/// before that); `topic` is the orchestrator's current topic's title.
-#[allow(clippy::too_many_arguments)]
-pub fn orchestrator_row(width: f32, plugins: &[TitleButtonInfo], space: bool, space_name: &str, pinned: bool, queue: Option<(usize, &str)>, topic: Option<&str>, server: Option<&ServerMark>) -> Row {
-    let hidden = |id: &str| plugins.iter().any(|p| p.hidden && p.id == id);
-    let shown: Vec<&TitleButtonInfo> = plugins.iter().filter(|p| !p.hidden).collect();
-    let mut chips = vec![];
-    let mut x = LIGHTS_W + GAP;
-    let mut left = |mut chip: Chip, chips: &mut Vec<Chip>| {
-        chip.rect.x = x;
-        x += chip.rect.w + GAP;
-        chips.push(chip);
-    };
-    // Orchestrator mode has one agent and no spaces to list: the sidebar button holds its place, disabled.
-    if !hidden("sidebar") {
-        let mut sidebar = button(Hit::Sidebar, 0., "sidebar.left", "Show the sidebar");
-        sidebar.enabled = false;
-        left(sidebar, &mut chips);
-    }
-    // With more than one server the session button shows the server's mark and the session's
-    // name, at a fixed width so the name never moves the buttons after it.
-    left(match server {
-        Some(mark) => Chip { rect: Rect { w: SESSION_W, ..slot(0.) }, tint: mark.tint.clone(), ..button(Hit::SessionMenu, 0., &mark.icon, &mark.session) },
-        None => button(Hit::SessionMenu, 0., "rectangle.stack", "Session"),
-    }, &mut chips);
-    if !hidden("mode") {
-        let icon = MODES.iter().find(|m| m.0 == "orchestrator").map(|m| m.2).unwrap_or("square.grid.2x2");
-        left(button(Hit::Mode, 0., icon, "Mode: what this window shows"), &mut chips);
-    }
-    if space {
-        for info in shown.iter().filter(|p| p.side == TitleSide::Left) {
-            left(plugin(info, 0.), &mut chips);
-        }
-    }
-    let left_end = x - GAP;
-    // The right group, laid from the right edge in: the gear, New Space, the pin, ⌘K, Processes, the right entries, the queue tray.
-    let mut right_chips: Vec<Chip> = vec![];
-    let mut rx = width - TRAILING;
-    let mut right = |mut chip: Chip, right_chips: &mut Vec<Chip>| {
-        rx -= BUTTON_W;
-        chip.rect.x = rx;
-        right_chips.push(chip);
-        rx -= RIGHT_GAP;
-    };
-    if !hidden("settings") {
-        right(button(Hit::Settings, 0., "gearshape", "Settings"), &mut right_chips);
-    }
-    if !hidden("new-space") {
-        right(button(Hit::NewSpace, 0., "plus", "New space from a folder"), &mut right_chips);
-    }
-    if !hidden("pin") {
-        let mut chip = button(Hit::Pin, 0., if pinned { "pin.fill" } else { "pin" }, if pinned { "Unpin" } else { "Pin on top" });
-        chip.active = pinned;
-        right(chip, &mut right_chips);
-    }
-    if !hidden("palette") {
-        right(button(Hit::Palette, 0., "", "Command palette: spaces, panes, artifacts and actions"), &mut right_chips);
-    }
-    if space {
-        if !hidden("processes") {
-            right(button(Hit::Processes, 0., "list.bullet.rectangle", "Processes started from this space's panes"), &mut right_chips);
-        }
-        for info in shown.iter().filter(|p| p.side == TitleSide::Right).rev() {
-            right(plugin(info, 0.), &mut right_chips);
-        }
-        // The tray holds its slot whether or not the queue is read or anything waits; the badge shows only a count above zero.
-        let (count, tone) = queue.unwrap_or((0, "gray"));
-        let mut chip = button(Hit::Queue, 0., "tray.full", "Queue: what waits on you");
-        chip.badge = (count > 0).then(|| count.to_string());
-        chip.tint = Some(tone.to_owned());
-        right(chip, &mut right_chips);
-    }
-    let right_start = rx + RIGHT_GAP;
-    right_chips.reverse();
-    // Two lines in every state, so the title stays put when a topic is set or cleared.
-    let x0 = left_end + GAP + TITLE_LEAD;
-    let w = (right_start - SPACER - x0).max(0.);
-    let mut title = chip(Hit::Title, Rect { x: x0, y: TITLE_Y, w, h: TITLE_H }, space_name, "");
-    title.pressable = false;
-    chips.push(title);
-    if let Some(topic) = topic {
-        chips.push(chip(Hit::Topic, Rect { x: x0, y: TITLE_Y + TITLE_H, w, h: TOPIC_H }, topic, "doc.text"));
-    }
-    chips.extend(right_chips);
-    Row { chips }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wheel_proto::SettingOrigin;
 
-    fn entry(id: &str, side: TitleSide, has_command: bool) -> TitleButtonInfo {
-        TitleButtonInfo { id: id.into(), side, hidden: false, icon: "star".into(), tip: format!("{id} tip"), tint: None, badge: None, enabled: true, has_command, origin: SettingOrigin::Machine }
-    }
-    fn hidden(id: &str) -> TitleButtonInfo {
-        TitleButtonInfo { id: id.into(), side: TitleSide::Left, hidden: true, icon: String::new(), tip: String::new(), tint: None, badge: None, enabled: true, has_command: false, origin: SettingOrigin::Machine }
-    }
     fn ids(row: &Row) -> Vec<String> {
         row.chips.iter().map(|c| frame_id(&c.hit).unwrap_or_else(|| "title".into())).collect()
     }
@@ -471,35 +325,6 @@ mod tests {
         assert_eq!(rects(&plain), rects(&busy));
         let eye = busy.chips.iter().find(|c| c.hit == Hit::Eye).unwrap();
         assert!(eye.active && eye.dot);
-    }
-
-    #[test]
-    fn the_orchestrator_row_keeps_its_buttons_and_the_topic_line_under_the_title() {
-        let r = orchestrator_row(1200., &[], true, "Orchestrator", false, Some((3, "red")), Some("wheel · reload"), None);
-        assert_eq!(ids(&r), ["sidebar", "session", "mode", "title", "topic", "queue", "processes", "palette", "pin", "new-space", "settings"]);
-        assert!(!r.chips[0].enabled, "the sidebar button holds its place, disabled");
-        let tray = r.chips.iter().find(|c| c.hit == Hit::Queue).unwrap();
-        assert_eq!((tray.badge.as_deref(), tray.tint.as_deref()), (Some("3"), Some("red")));
-        let title = r.chips[3].rect;
-        assert_eq!((r.chips[4].rect.x, r.chips[4].rect.y), (title.x, title.y + title.h));
-        assert!(r.chips[4].rect.y + r.chips[4].rect.h <= HEIGHT);
-        let bare = orchestrator_row(1200., &[], true, "Orchestrator", false, None, None, None);
-        assert_eq!(bare.chips[3].rect, title, "the title stays put with no topic");
-        assert!(bare.chips.iter().find(|c| c.hit == Hit::Queue).unwrap().badge.is_none());
-        assert_eq!(bare.chips.last().unwrap().rect.x + BUTTON_W, 1190.);
-    }
-
-    #[test]
-    fn orchestrator_entries_take_their_side_and_hidden_ones_remove_built_ins() {
-        let plugins = vec![entry("vpn", TitleSide::Right, true), hidden("pin"), entry("deploy", TitleSide::Left, false)];
-        let r = orchestrator_row(1200., &plugins, true, "o", false, None, None, None);
-        assert_eq!(ids(&r), ["sidebar", "session", "mode", "plugin-deploy", "title", "queue", "plugin-vpn", "processes", "palette", "new-space", "settings"]);
-        let deploy = &r.chips[3];
-        assert!(!deploy.pressable && deploy.label == "deploy tip");
-        let mark = ServerMark { icon: "server.rack".into(), tint: Some("blue".into()), session: "a long session name".into() };
-        let marked = orchestrator_row(1200., &[], true, "o", false, None, None, Some(&mark));
-        assert_eq!(marked.chips[1].rect.w, SESSION_W);
-        assert_eq!(marked.chips[2].rect.x - r.chips[2].rect.x, SESSION_W - BUTTON_W);
     }
 
     #[test]

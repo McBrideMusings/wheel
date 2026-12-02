@@ -36,7 +36,6 @@ pub fn fixed() -> Vec<Action> {
         action("pin-on-top", "Pin on Top", None),
         action("mode-spaces", "Show Spaces", Some("opt+cmd+1")),
         action("mode-agents", "Show Agents", Some("opt+cmd+2")),
-        action("mode-orchestrator", "Show Orchestrator", Some("cmd+0")),
         action("split-right", "Split Right", Some("cmd+d")),
         action("split-down", "Split Down", Some("shift+cmd+d")),
         action("focus-previous", "Previous Pane", Some("cmd+bracket_left")),
@@ -80,7 +79,7 @@ pub fn title_button_actions(buttons: &[(String, String)]) -> Vec<Action> {
 /// One "Show" row per plugin mode the shown space offers (`[[mode]]`). Only the palette lists
 /// these, so no key is bound to one; the built-in modes keep their fixed rows.
 pub fn plugin_mode_actions(modes: &[(String, String, String)]) -> Vec<Action> {
-    modes.iter().filter(|(id, _, _)| !matches!(id.as_str(), "spaces" | "agents" | "orchestrator"))
+    modes.iter().filter(|(id, _, _)| !matches!(id.as_str(), "spaces" | "agents"))
         .map(|(id, title, _)| Action { id: format!("mode-{id}"), title: format!("Show {title}"), keys: None }).collect()
 }
 
@@ -104,7 +103,7 @@ pub fn shortcut_groups() -> Vec<(&'static str, Vec<String>)> {
         ("Panes", ["split-right", "split-down", "close-pane", "focus-previous", "focus-next", "focus-left", "focus-right", "focus-up", "focus-down",
             "resize-left", "resize-right", "resize-up", "resize-down", "equalize-splits", "zoom-pane"].map(String::from).to_vec()),
         ("Spaces", spaces),
-        ("Windows", ["new-session", "new-window", "close-window", "rename-window", "open-folder", "toggle-sidebar", "processes", "pin-on-top", "mode-spaces", "mode-agents", "mode-orchestrator", "settings", "command-palette", "shortcuts"].map(String::from).to_vec()),
+        ("Windows", ["new-session", "new-window", "close-window", "rename-window", "open-folder", "toggle-sidebar", "processes", "pin-on-top", "mode-spaces", "mode-agents", "settings", "command-palette", "shortcuts"].map(String::from).to_vec()),
         ("Agent", vec!["switch-view".into(), "voice-here".into()]),
     ]
 }

@@ -945,14 +945,6 @@ public struct SettingInfo: Sendable, Equatable, Identifiable, Decodable {
         projectFile = try c.decodeIfPresent(String.self, forKey: .projectFile)
     }
 
-    /// The orchestrator's folder (ADR-0054) when this is the `orchestrator.dir` setting: its
-    /// value, else `orchestrator` beside this machine's `wheel.toml`.
-    public var orchestratorDir: String {
-        let dir = value.trimmingCharacters(in: .whitespaces)
-        if !dir.isEmpty { return dir }
-        return (machineFile as NSString).deletingLastPathComponent + "/orchestrator"
-    }
-
     public init(key: String, value: String, origin: SettingOrigin, default: String, help: String,
                 machine: String? = nil, project: String? = nil, machineOnly: Bool = false,
                 problem: String? = nil, kind: SettingKind = .text, choices: [String] = [],

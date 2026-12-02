@@ -17,7 +17,7 @@ pub const SPACE_H: f32 = 24.0;
 /// The gap above a host group and under a space's rows.
 pub const GROUP_GAP: f32 = 10.0;
 pub const SPACE_GAP: f32 = 4.0;
-/// The bottom row holding settings, the orchestrator and add host.
+/// The bottom row holding settings and add host.
 pub const FOOTER_H: f32 = 44.0;
 /// A square control in the top row or the bottom row.
 pub const BUTTON: f32 = 28.0;
@@ -102,12 +102,12 @@ pub fn top(sidebar: Rect) -> Top {
     }
 }
 
-/// The bottom row's buttons: settings at the left, the orchestrator and add host at the right.
-pub fn footer(sidebar: Rect) -> [Rect; 3] {
+/// The bottom row's buttons: settings at the left, add host at the right.
+pub fn footer(sidebar: Rect) -> [Rect; 2] {
     let y = sidebar.y + sidebar.h - FOOTER_H + (FOOTER_H - BUTTON) / 2.0;
     let at = |x: f32| Rect { x, y, w: BUTTON, h: BUTTON };
     let right = sidebar.x + sidebar.w - PAD;
-    [at(sidebar.x + PAD), at(right - 2.0 * BUTTON - 4.0), at(right - BUTTON)]
+    [at(sidebar.x + PAD), at(right - BUTTON)]
 }
 
 /// Place `sections` in a sidebar at `sidebar`, top to bottom under the top row, the list scrolled up by `scroll`.
@@ -573,13 +573,13 @@ mod tests {
     }
 
     #[test]
-    fn the_top_row_holds_the_toggle_and_three_buttons_inside_48pt_and_the_footer_three() {
+    fn the_top_row_holds_the_toggle_and_three_buttons_inside_48pt_and_the_footer_two() {
         let t = top(bar());
         assert!(t.toggle.x >= crate::header::LIGHTS_W && t.toggle.x + t.toggle.w < t.eye.x);
         assert!(t.eye.x + t.eye.w < t.palette.x && t.palette.x + t.palette.w < t.new.x && t.new.x + t.new.w <= WIDTH);
         assert!(t.new.y + t.new.h <= TOP_H);
         let f = footer(bar());
-        assert!(f[0].x < f[1].x && f[1].x < f[2].x && f[2].y + f[2].h <= 600.);
+        assert!(f[0].x < f[1].x && f[1].y + f[1].h <= 600.);
     }
 
     #[test]

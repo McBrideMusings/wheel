@@ -504,7 +504,7 @@ impl Client {
                 None
             }
             // A press on one of the sidebar's own controls: `id` is toggle, eye, palette, new, settings,
-            // orchestrator or add-host; `pane=` presses that pane's session row instead.
+            // or add-host; `pane=` presses that pane's session row instead.
             "/sidebarpress" => {
                 if !self.sidebar_shown() {
                     return refuse(MISSING, "the sidebar is not showing");
@@ -520,9 +520,8 @@ impl Client {
                         Some("palette") => self.press_title(&header::Hit::Palette),
                         Some("new") => self.press_title(&header::Hit::NewSpace),
                         Some("settings") => self.press_title(&header::Hit::Settings),
-                        Some("orchestrator") => self.set_mode("orchestrator"),
                         Some("add-host") => self.begin_add_server(),
-                        _ => return refuse(BAD, "id is toggle, eye, palette, new, settings, orchestrator or add-host, or pane="),
+                        _ => return refuse(BAD, "id is toggle, eye, palette, new, settings or add-host, or pane="),
                     }
                 }
                 None
@@ -800,7 +799,7 @@ impl Client {
             "/mode" => {
                 let Some(mode) = q("mode") else { return refuse(BAD, "mode= is required") };
                 if !self.mode_offered(&mode) {
-                    return refuse(BAD, "mode is one the window offers: spaces, agents, orchestrator or a plugin mode of the shown space");
+                    return refuse(BAD, "mode is one the window offers: spaces, agents or a plugin mode of the shown space");
                 }
                 self.set_mode(&mode);
                 None
@@ -1054,8 +1053,7 @@ impl Client {
         out["toasts_all"] = json!(self.toasts_all);
         out["directory"] = json!(crate::directory::groups().iter().map(|g| json!({"server": g.key, "name": g.name, "color": g.color, "platform": g.platform, "up": g.up, "sessions": g.sessions.iter().map(|(id, name)| json!({"id": id, "name": name})).collect::<Vec<_>>()})).collect::<Vec<_>>());
         out["link_opacity"] = json!(self.link_opacity());
-        out["orchestrator"] = self.orchestrator_json();
-        out["modes"] = self.modes_json();
+                out["modes"] = self.modes_json();
         out["last_link"] = json!(self.links.last);
         out["link_cards"] = json!({"drawn": self.links.cards.get().0, "unplaced": self.links.cards.get().1});
         out["link_settings"] = json!(self.links.settings.iter().map(|(space, l)| json!({"space": space, "open_os": l.open_os, "modifier": format!("{:?}", l.modifier)})).collect::<Vec<_>>());

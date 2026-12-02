@@ -11,7 +11,6 @@ struct VoiceLayer: View {
     let chat: AgentChat
     let tray: AttachmentTray?
     let harness: String
-    let orchestrator: Bool
 
     private var session: VoiceSession { model.voice }
     private var voice: Voice { Voice.shared }

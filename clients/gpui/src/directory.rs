@@ -1,12 +1,11 @@
 //! The servers this app knows (ADR-0057): this Mac's wheeld first, then each enabled paired one,
 //! each read through a subscription of its own on the app's one connection to it: whether it is
-//! up, its host's name, colour and platform, its sessions, and the space on its orchestrator's
-//! folder. The session menu groups by it, New Session on a server asks that server, and Add
+//! up, its host's name, colour and platform and its sessions. The session menu groups by it, New Session on a server asks that server, and Add
 //! Server… pairs through it. A window asks it for work through `ask`, since a window's own
 //! handlers hold no `App`.
 
 use crate::daemon::{self, Endpoint, Event, Outbox};
-use crate::{header, layout, servers, view};
+use crate::{header, layout, servers};
 use anyhow::{Result, anyhow};
 use futures::{StreamExt as _, channel::mpsc};
 use gpui::{App, Task};
@@ -15,8 +14,6 @@ use wheel_proto::{ClientMsg, ServerMsg};
 
 /// How long a New Session asked on another server waits for its `created`.
 const NEW_SESSION_WAIT: Duration = Duration::from_secs(15);
-/// The `settings_ls` the directory sends on each link's Up: its replies carry the orchestrator's folder.
-const SETTINGS_REQ: u64 = 1;
 
 /// One server as the menus draw it.
 #[derive(Clone, Debug, PartialEq)]
@@ -54,8 +51,6 @@ struct Entry {
     group: Group,
     endpoint: Endpoint,
     out: Outbox,
-    /// The space on the orchestrator's folder and the session holding it, once both are read.
-    orchestrator_dir: Option<String>,
     spaces: Vec<layout::Space>,
     layout_sessions: Vec<layout::Session>,
     /// `session_new` requests in flight: req, the window that asked.
@@ -112,19 +107,6 @@ pub fn count() -> usize {
     ENTRIES.with(|e| e.borrow().len())
 }
 
-/// The server, other than `except`, with a space open on its orchestrator's folder, and the
-/// session holding that space: where Orchestrator mode finds the one orchestrator (ADR-0054).
-pub fn orchestrator_elsewhere(except: &str) -> Option<(String, String)> {
-    ENTRIES.with(|e| {
-        e.borrow().iter().filter(|e| e.group.key != except && e.group.up).find_map(|e| {
-            let dir = e.orchestrator_dir.as_deref()?;
-            let space = e.spaces.iter().find(|s| view::same_dir(&s.cwd, dir))?;
-            let session = e.layout_sessions.iter().find(|s| s.spaces.contains(&space.id))?;
-            Some((e.group.key.clone(), session.id.clone()))
-        })
-    })
-}
-
 /// Subscribe to `endpoint`'s wheeld and list it; a server already listed keeps its entry.
 fn add(cx: &mut App, endpoint: Endpoint, name: String) {
     let key = endpoint.server().to_owned();
@@ -141,7 +123,7 @@ fn add(cx: &mut App, endpoint: Endpoint, name: String) {
     });
     log(format!("server {key} ({name}): connecting to {}", endpoint.url()));
     let group = Group { key, name, color: None, platform: String::new(), up: false, sessions: vec![] };
-    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, orchestrator_dir: None, spaces: vec![], layout_sessions: vec![], pending: vec![], next_req: 100, _pump: pump }));
+    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], next_req: 100, _pump: pump }));
     crate::refresh_windows(cx);
 }
 
@@ -152,13 +134,12 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
     let changed = ENTRIES.with(|e| {
         let mut entries = e.borrow_mut();
         let Some(entry) = entries.iter_mut().find(|e| e.group.key == key) else { return false };
-        let before = (entry.group.clone(), orchestrator_of(entry));
+        let before = entry.group.clone();
         match event {
             Event::Up(endpoint) => {
                 log(format!("server {key}: up"));
                 entry.endpoint = *endpoint;
                 entry.group.up = true;
-                let _ = entry.out.send(daemon::frame(&ClientMsg::SettingsLs { req: Some(SETTINGS_REQ), space: None }));
             }
             Event::Down(reason) => {
                 if entry.group.up {
@@ -185,11 +166,6 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                     entry.spaces = layout.spaces;
                 }
                 match message.as_ref() {
-                    ServerMsg::Settings { space: None, settings, .. } => {
-                        if let Some(s) = settings.iter().find(|s| s.key == "orchestrator.dir") {
-                            entry.orchestrator_dir = Some(view::orchestrator_dir(s));
-                        }
-                    }
                     ServerMsg::Created { req, id, .. } => {
                         if let Some(i) = entry.pending.iter().position(|(r, _)| r == req) {
                             let (_, window) = entry.pending.remove(i);
@@ -208,7 +184,7 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                 }
             }
         }
-        before != (entry.group.clone(), orchestrator_of(entry))
+        before != entry.group
     });
     if let Some((window, session)) = made {
         switch(cx, &window, key, &session);
@@ -217,17 +193,8 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
         tell(cx, &window, format!("New Session on {} failed: {message}", name_of(key)));
     }
     if changed {
-        // A server's orchestrator space may have appeared: a window in Orchestrator mode with none moves to it.
-        for (_, handle) in crate::window_handles() {
-            let _ = handle.update(cx, |client, _, _| client.follow_orchestrator());
-        }
         crate::refresh_windows(cx);
     }
-}
-
-fn orchestrator_of(entry: &Entry) -> Option<String> {
-    let dir = entry.orchestrator_dir.as_deref()?;
-    entry.spaces.iter().find(|s| view::same_dir(&s.cwd, dir)).map(|s| s.id.clone())
 }
 
 fn name_of(key: &str) -> String {

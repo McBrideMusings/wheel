@@ -16,9 +16,8 @@ struct PillItem: Identifiable, Equatable {
     let label: String
     let needsYou: Bool
 
-    /// The glyph a pane of `kind` wears in the pill (HANDOFF.md §4.1); `chat` marks the orchestrator's chat.
-    static func glyph(_ kind: PaneKind, plugin: Bool, chat: Bool) -> Glyph {
-        if chat { return .symbol("point.3.filled.connected.trianglepath.dotted") }
+    /// The glyph a pane of `kind` wears in the pill (HANDOFF.md §4.1).
+    static func glyph(_ kind: PaneKind, plugin: Bool) -> Glyph {
         if plugin { return .symbol("point.3.connected.trianglepath.dotted") }
         switch kind {
         case let .agent(_, harness, _):

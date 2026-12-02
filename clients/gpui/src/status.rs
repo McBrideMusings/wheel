@@ -80,11 +80,7 @@ fn paint_arc(bounds: Bounds<Pixels>, angle: f32, window: &mut gpui::Window) {
 /// by 2 px, at most `AGENT_DOT_LIMIT` and then `+N`; the space's own status when no pane sent
 /// one. None when nothing draws a mark.
 pub fn space_dots(space: &Space, shown: &HashSet<&'static str>) -> Option<gpui::Div> {
-    if space.all().all(|l| l.status.is_none()) {
-        // A daemon that predates per-pane statuses sends the space's alone.
-        return space.status.as_ref().and_then(|s| dot(s, shown, gpui::ElementId::Name(format!("space-dot-{}", space.id).into()))).map(|mark| div().flex().items_center().flex_none().child(mark));
-    }
-    let (marks, more) = agent_statuses(space, shown, AGENT_DOT_LIMIT);
+    let (marks, more) = space_marks(space, shown, AGENT_DOT_LIMIT);
     if marks.is_empty() {
         return None;
     }

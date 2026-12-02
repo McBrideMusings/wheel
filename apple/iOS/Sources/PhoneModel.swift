@@ -55,114 +55,6 @@ final class PhoneModel {
     /// The session and space this phone shows. The daemon keeps no view (ADR-0022): switching here
     /// draws from the layout already held, moves no other client, and the phone reports it with `view`.
     private(set) var view = SessionView()
-    /// What the phone's body shows, a `WindowMode` id: the space's pages, or another mode in their
-    /// place. The phone holds it alone and saves it with the view, per paired Mac; wheeld never hears of it (ADR-0022).
-    private(set) var mode = WindowMode.spaces
-    /// The page Orchestrator mode shows: a pane of the orchestrator's space, nil for the chat. Saved with the view.
-    private(set) var orchestratorPage: String?
-
-    /// The modes the phone shows: Agents mode is the Mac's alone.
-    static let phoneModes = [WindowMode.spaces, WindowMode.orchestrator]
-
-    /// Show the other mode, as the mode toggle does.
-    func setMode(_ new: String) {
-        guard Self.phoneModes.contains(new) else {
-            Log.info("mode \(new): no such mode")
-            return
-        }
-        guard new != mode else { return }
-        Log.info("mode \(mode) -> \(new)")
-        mode = new
-        saveView()
-        reportView()
-        showTerm()
-        readTopic()
-    }
-
-    /// The orchestrator's folder (ADR-0054), from the machine's `orchestrator.dir` setting; nil until wheeld lists it.
-    private(set) var orchestratorDir: String?
-    /// The space open on the orchestrator's folder, the first when several are: Orchestrator mode shows it in place of
-    /// the shown space.
-    var orchestratorSpace: SpaceInfo? {
-        guard let dir = orchestratorDir.map(Self.folder) else { return nil }
-        return spaces.first { Self.folder($0.cwd) == dir }
-    }
-    /// The orchestrator space's first agent pane, whose chat is Orchestrator mode's first page; nil in another mode or
-    /// while that space holds no agent pane.
-    var orchestratorPane: String? {
-        guard mode == WindowMode.orchestrator else { return nil }
-        return orchestratorSpace?.allPanes.first { if case .agent = $0.kind { true } else { false } }?.id
-    }
-    /// The orchestrator space's Queue plugin pane (`wheelhouse`'s `queue`), whose script reads the queue; nil in another
-    /// mode or while that space holds none.
-    var orchestratorQueuePane: String? {
-        guard mode == WindowMode.orchestrator else { return nil }
-        return orchestratorSpace?.allPanes.first { $0.kind.plugin.map(Self.isQueue) ?? false }?.id
-    }
-    /// The queue Orchestrator mode's tray shows, nil until the Queue pane's feed arrives.
-    var orchestratorQueue: OrchestratorQueue? { orchestratorQueuePane.flatMap { queues[$0] } }
-    /// Each Queue pane's queue, as its script's `wheelhouse.queue` subscription last held it.
-    private(set) var queues: [String: OrchestratorQueue] = [:]
-    private static func isQueue(_ ids: (plugin: String, pane: String)) -> Bool { ids.plugin == "wheelhouse" && ids.pane == "queue" }
-
-    /// The agent in the orchestrator's chat pane; nil in another mode or with no such pane.
-    private var orchestratorAgent: String? {
-        guard let pane = orchestratorPane,
-              case let .agent(agent, _, _)? = orchestratorSpace?.allPanes.first(where: { $0.id == pane })?.kind else { return nil }
-        return agent
-    }
-
-    /// The orchestrator's current topic, read from its folder; nil with no `threads/current`, in another mode, or
-    /// before the first read.
-    private(set) var orchestratorTopic: OrchestratorTopic?
-    private enum TopicRead { case current, notes(String) }
-    private var topicReqs: [UInt64: TopicRead] = [:]
-
-    /// Reads `threads/current`, then that topic's notes: on entering Orchestrator mode, when the folder is listed,
-    /// and each time the orchestrator's turn ends, since `tools/note` and `tools/switch` run inside its turns.
-    private func readTopic() {
-        guard mode == WindowMode.orchestrator, let dir = orchestratorDir, case .connected = connection, let client else { return }
-        let req = client.req()
-        topicReqs[req] = .current
-        client.send(.filePeek(req: req, path: "threads/current", cwd: dir, line: nil, context: 1))
-    }
-
-    private func topicRead(_ read: TopicRead, _ peek: FilePeek) {
-        switch read {
-        case .current:
-            guard peek.found, let id = OrchestratorTopic.currentID(peek.lines), let dir = orchestratorDir,
-                  case .connected = connection, let client else {
-                if orchestratorTopic != nil { Log.info("topic: none current") }
-                orchestratorTopic = nil
-                return
-            }
-            let req = client.req()
-            topicReqs[req] = .notes(id)
-            client.send(.filePeek(req: req, path: "threads/\(id).md", cwd: dir, line: nil, context: 200))
-        case let .notes(id):
-            let topic = OrchestratorTopic(id: id, lines: peek.found ? peek.lines : [])
-            if topic != orchestratorTopic { Log.info("topic \(id): \(topic.title), \(peek.found ? "\(peek.lines.count) lines" : "no notes file")") }
-            orchestratorTopic = topic
-        }
-    }
-
-    /// Tapping a queue item: its message goes to the orchestrator's chat, as if typed there.
-    func ask(about item: OrchestratorQueue.Item) {
-        guard let agent = orchestratorAgent else { return }
-        guard case .connected = connection, let client else {
-            chats[agent]?.error = "Not connected to the Mac."
-            return
-        }
-        let req = client.req()
-        agentReqs[req] = agent
-        Log.info("queue: asked about \(item.id) (\(item.kind)) in \(agent)")
-        client.send(.agentSend(req: req, agent: agent, text: OrchestratorQueue.message(for: item)))
-    }
-    /// A folder with no trailing slash, so two spellings of one folder compare equal.
-    private static func folder(_ path: String) -> String {
-        path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
-    }
-
     /// The name a page of `space` goes by: a mirror's title, the name the pane was given, else its kind's.
     func pageName(_ pane: String, in space: SpaceInfo) -> String {
         let kind = space.allPanes.first { $0.id == pane }?.kind
@@ -237,8 +129,7 @@ final class PhoneModel {
     }
 
     /// The space this phone shows; nil while the shown session holds none.
-    /// The space this phone shows: Orchestrator mode's is the orchestrator's space; nil while none is open.
-    var active: String? { mode == WindowMode.orchestrator ? orchestratorSpace?.id : view.space }
+    var active: String? { view.space }
     private var reportedView: String?
     /// Set until the first layout of a launch arrives: that layout restores the view saved last time.
     private var restorePending = true
@@ -817,7 +708,6 @@ final class PhoneModel {
             Log.info("status \(space)/\(pane ?? "-"): pane=\(status.map(\.label) ?? "none") space=\(spaceStatus.map(\.label) ?? "none")")
         case let .agentStateChanged(agent, state):
             chats[agent]?.state = state
-            if agent == orchestratorAgent, state == .ready { readTopic() }
         case let .agentAttached(req, agent, state, events, config, context, now):
             if let req { agentReqs[req] = nil }
             guard let chat = chats[agent] else { return }
@@ -829,7 +719,6 @@ final class PhoneModel {
             chat.notice = nil
             chat.title = nil
             Log.info("agent \(agent) attached, \(events.count) events")
-            if agent == orchestratorAgent { readTopic() }
         case let .agentConfig(agent, options):
             chats[agent]?.setConfig(options)
         case let .agentContext(agent, context):
@@ -1040,8 +929,6 @@ final class PhoneModel {
             folderRoots = roots
             Log.info("new space: roots \(roots)")
             for root in roots { askDirList(root) }
-        case let .filePeek(req, peek):
-            if let read = topicReqs.removeValue(forKey: req) { topicRead(read, peek) }
         case let .dirList(req, path, dirs, error):
             guard let parent = dirReqs.removeValue(forKey: req) else { break }
             folderListings[CommandPalette.listingKey(parent)] = .init(dirs: dirs, error: error)
@@ -1213,7 +1100,6 @@ final class PhoneModel {
                 link.close()
                 pluginPanes[pane] = nil
                 pluginLogged[pane] = nil
-                queues[pane] = nil
                 Log.info("plugin pane \(pane) left the layout")
                 continue
             }
@@ -1229,22 +1115,11 @@ final class PhoneModel {
             link.plugin.onUpdate = { [weak self, weak link] in
                 guard let self, let link else { return }
                 self.logPlugin(link)
-                if Self.isQueue((want.plugin, want.pane)) { self.readQueue(link) }
             }
             pluginPanes[pane] = link
             Log.info("plugin pane \(pane): \(want.plugin)/\(want.pane) in \(want.space.id)")
             if connection == .connected { link.start() }
         }
-    }
-
-    /// Keeps the queue a Queue pane's script holds, logging each change of its badge.
-    private func readQueue(_ link: PluginPaneLink) {
-        let queue = OrchestratorQueue(link.plugin.value(of: "wheelhouse.queue"))
-        guard queues[link.pane] != queue else { return }
-        if queues[link.pane]?.count != queue?.count || queues[link.pane]?.tone != queue?.tone {
-            Log.info("queue \(link.pane): \(queue.map { "\($0.count) \($0.tone)" } ?? "none")")
-        }
-        queues[link.pane] = queue
     }
 
     /// One `phone.log` line per change of what a plugin pane shows: which script, how many reloads, the error, the state.
@@ -1325,7 +1200,6 @@ final class PhoneModel {
             tray.uploads = { [weak self] in self?.uploads() }
             trays[pane] = tray
         }
-        syncEarlier()
         guard let client else { return }
         let agents = Set(AgentPanes.agents(spaces).values)
         for name in chats.keys where !agents.contains(name) {
@@ -1361,38 +1235,6 @@ final class PhoneModel {
     /// The earlier conversations agent pane `pane` draws above its transcript.
     func earlier(for pane: String) -> EarlierConversations {
         earlier[pane]?.store ?? .none
-    }
-
-    /// Give each agent pane in the orchestrator's space the conversations it showed before its
-    /// current one (the last of `visited`); any other agent pane draws its current conversation
-    /// alone, and a server that cannot read a past conversation gets none drawn.
-    private func syncEarlier() {
-        let reads = serverOffer.has("agent_conversation_history")
-        var shown: [String: (agent: String, ids: [String])] = [:]
-        for space in spaces where space.id == orchestratorSpace?.id {
-            for pane in space.allPanes {
-                if case let .agent(agent, _, visited) = pane.kind {
-                    shown[pane.id] = (agent, reads ? Array(visited.dropLast()) : [])
-                }
-            }
-        }
-        for pane in earlier.keys where shown[pane]?.agent != earlier[pane]?.agent {
-            earlier[pane] = nil
-        }
-        for (pane, want) in shown {
-            let store: EarlierConversations
-            if let held = earlier[pane]?.store {
-                store = held
-            } else {
-                store = EarlierConversations()
-                store.load = { [weak self] id in self?.readEarlier(pane: pane, agent: want.agent, id: id) }
-                store.resume = { [weak self] id in self?.resumeEarlier(pane: pane, agent: want.agent, id: id) }
-                earlier[pane] = (want.agent, store)
-            }
-            let was = store.list.map(\.id)
-            store.show(want.ids)
-            if was != want.ids { Log.info("pane \(pane) earlier conversations: \(want.ids.joined(separator: ","))") }
-        }
     }
 
     private func readEarlier(pane: String, agent: String, id: String) {
@@ -1490,13 +1332,13 @@ final class PhoneModel {
     var voiceOffered: Bool { isConnected && VoiceSession.offered(by: serverOffer.ops) }
 
     /// The composer's round button with an empty field: voice mode over `pane`'s agent.
-    func openVoice(_ chat: AgentChat, pane: String, harness: String, orchestrator: Bool) {
+    func openVoice(_ chat: AgentChat, pane: String, harness: String) {
         if voice.transport == nil { voice.transport = voiceTransport }
         voicePane = pane
         let space = spaces.first { $0.allPanes.contains { $0.id == pane } }?.name
         voice.open(agent: chat.name,
-                   title: orchestrator ? "Orchestrator" : AgentInfo.title(of: chat.name),
-                   subtitle: orchestrator ? harness : [space, harness].compactMap { $0 }.joined(separator: " · "),
+                   title: AgentInfo.title(of: chat.name),
+                   subtitle: [space, harness].compactMap { $0 }.joined(separator: " · "),
                    heard: Voice.shared.said?.id ?? 0,
                    streamed: VoiceSession.streams(by: serverOffer.ops))
         Log.info("voice mode: opening for \(chat.name)")
@@ -1623,25 +1465,8 @@ final class PhoneModel {
     // MARK: Ops. Each one asks the daemon; the layout it broadcasts back is what changes the screen.
 
     /// Show `pane` of `space` on this phone. Nothing is sent but the `view` report.
-    /// Showing a pane shows Spaces, whichever mode was shown, but for a pane of the orchestrator's space in
-    /// Orchestrator mode, which shows there as the carousel's page while the Spaces mode view stays.
     func focus(space: String, pane: String) {
         Log.info("focus pane \(pane) in \(space)")
-        if mode == WindowMode.orchestrator, space == orchestratorSpace?.id {
-            let page = pane == orchestratorPane ? nil : pane
-            if page != orchestratorPage {
-                orchestratorPage = page
-                Log.info("orchestrator page \(page ?? "chat")")
-                saveView()
-            }
-            if let i = spaces.firstIndex(where: { $0.id == space }), spaces[i].allPanes.contains(where: { $0.id == pane }), spaces[i].focus != pane {
-                spaces[i].focus = pane
-            }
-            reportView()
-            showTerm()
-            return
-        }
-        setMode(WindowMode.spaces)
         guard let i = spaces.firstIndex(where: { $0.id == space && $0.allPanes.contains { $0.id == pane } }) else {
             pendingShow = (space, pane)
             return
@@ -1652,10 +1477,9 @@ final class PhoneModel {
         showTerm()
     }
 
-    /// Show `space` on this phone: no other client moves. Showing a space shows Spaces, whichever mode was shown.
+    /// Show `space` on this phone: no other client moves.
     func select(space: String) {
         Log.info("switch to space \(space)")
-        setMode(WindowMode.spaces)
         guard spaces.contains(where: { $0.id == space }) else {
             pendingShow = (space, nil)
             return
@@ -1677,16 +1501,10 @@ final class PhoneModel {
         showTerm()
     }
 
-    /// The view saved at the last launch for this Mac, restored once the first layout is here: the mode, Spaces mode's
-    /// session, space and pane, and Orchestrator mode's page. A saved page whose pane is gone falls back to the chat, and
-    /// a saved pane to the space's first page.
+    /// The view saved at the last launch for this Mac, restored once the first layout is here: the
+    /// session, space and pane. A saved pane that is gone falls back to the space's first page.
     private func restoreView() {
         let saved = pairing.flatMap { UserDefaults.standard.dictionary(forKey: Self.viewKey($0)) as? [String: String] } ?? [:]
-        mode = saved["mode"].flatMap { Self.phoneModes.contains($0) ? $0 : nil } ?? WindowMode.spaces
-        // Checked against every space: the orchestrator's folder may not be listed yet, and the carousel shows the chat
-        // for a page its space does not hold.
-        orchestratorPage = saved["orchestratorPage"].flatMap { page in spaces.contains { $0.allPanes.contains { $0.id == page } } ? page : nil }
-        Log.info("mode restored: \(mode), orchestrator page \(orchestratorPage ?? "chat")")
         let (restored, took) = SessionView.restored(session: saved["session"], space: saved["space"], in: sessions)
         view = restored
         if let pane = saved["pane"], let i = spaces.firstIndex(where: { $0.id == restored.space }), spaces[i].allPanes.contains(where: { $0.id == pane }) {
@@ -1695,17 +1513,14 @@ final class PhoneModel {
         Log.info("restored last view session=\(saved["session"] ?? "-") space=\(saved["space"] ?? "-") pane=\(saved["pane"] ?? "-"): took \(took), showing \(view.session ?? "none")/\(view.space ?? "none")/\(activeSpace?.focus ?? "none")")
     }
 
-    /// Save what the phone shows for this Mac: the mode, Spaces mode's session, space and pane, and Orchestrator mode's
-    /// page. Nothing is saved until the launch's first layout has restored the last save.
+    /// Save what the phone shows for this Mac: the session, space and pane. Nothing is saved until the launch's first layout has restored the last save.
     private func saveView() {
         guard let pairing, !restorePending else { return }
         let shown = spaces.first { $0.id == view.space }
         var saved: [String: String] = [:]
-        saved["mode"] = mode
         saved["session"] = view.session
         saved["space"] = shown?.id
         saved["pane"] = shown?.focus
-        saved["orchestratorPage"] = orchestratorPage
         UserDefaults.standard.set(saved, forKey: Self.viewKey(pairing))
     }
 
@@ -1848,13 +1663,6 @@ final class PhoneModel {
     /// the previous page showed.
     func show(pane: String?) {
         shownPane = pane
-        if mode == WindowMode.orchestrator, orchestratorPane != nil {
-            let page = pane == orchestratorPane ? nil : pane
-            if page != orchestratorPage {
-                orchestratorPage = page
-                saveView()
-            }
-        }
         showTerm()
     }
 
@@ -2145,10 +1953,7 @@ final class PhoneModel {
         resolver.locate = { [unowned self] agent in
             ChatLinks.place(ofAgent: agent, in: spaces).map { .init(space: $0.space, cwd: $0.cwd, pane: $0.pane) }
         }
-        // In Orchestrator mode only the panes the orchestrator placed are links: a pane in another space is plain text,
-        // so no tap leaves the mode or adds a page.
         resolver.paneChip = { [unowned self] id in
-            if mode == WindowMode.orchestrator, orchestratorSpace?.allPanes.contains(where: { $0.id == id }) != true { return nil }
             return ChatLinks.chip(for: id, in: spaces)
         }
         resolver.request = { [unowned self] make in
@@ -2268,12 +2073,6 @@ final class PhoneModel {
     /// broadcast for a space other than the one shown may still have changed this machine's value,
     /// so the screen asks again for its own.
     private func receivedSettings(_ list: [SettingInfo], for space: String?, req: UInt64?) {
-        if let setting = list.first(where: { $0.key == "orchestrator.dir" }), setting.orchestratorDir != orchestratorDir {
-            orchestratorDir = setting.orchestratorDir
-            Log.info("orchestrator folder \(setting.orchestratorDir)")
-            syncEarlier()
-            readTopic()
-        }
         if let dots = list.first(where: { $0.key == "status.dots" }) {
             let ranks = StatusRank.listed(dots.value)
             if ranks != statusDots { Log.info("status.dots = \(dots.value)") }

@@ -127,7 +127,7 @@ private struct PaneCard: View {
 
     /// The pane's lettermark as the pane pill draws it ("CX"), or its kind's name.
     private static func mark(_ kind: PaneKind, _ name: String) -> String {
-        if case let .letters(letters, _) = PillItem.glyph(kind, plugin: false, chat: false) { letters } else { name }
+        if case let .letters(letters, _) = PillItem.glyph(kind, plugin: false) { letters } else { name }
     }
 
     /// The last lines of the agent's latest reply in `transcript`, at most `replyLines` of them, as on the Mac.

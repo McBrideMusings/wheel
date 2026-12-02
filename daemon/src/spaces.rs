@@ -455,7 +455,7 @@ fn append_end(node: &mut Node, split_id: &str, leaf: Node) {
 }
 
 /// `dir` resolved through symlinks, unchanged when it cannot be: a client finds a space by comparing
-/// its folder with a path wheeld reports resolved (`orchestrator.dir`), so a space holds the real one.
+/// its folder with a path wheeld reports resolved, so a space holds the real one.
 pub(crate) fn real_dir(dir: &str) -> String {
     std::fs::canonicalize(dir).map_or_else(|_| dir.to_string(), |p| p.display().to_string())
 }

@@ -1,7 +1,6 @@
 //! The title row and the bottom row as drawn and driven: in Spaces and Agents mode the host/space
 //! pill with its switcher, the session tab pill with the focused pane's ⋯ menu, and the eye, the ⌘
-//! and the + (ADR-0060); in Orchestrator mode icon buttons in fixed slots with the `[[title.button]]`
-//! entries wheeld merged for the space and the session and mode menus under their buttons; along
+//! and the + (ADR-0060); along
 //! the bottom edge the connection badge and the usage strip (ADR-0034), whose gauge opens the
 //! Usage window over the grid.
 use super::*;
@@ -136,12 +135,6 @@ impl Client {
             None if matches!(self.link, Link::Incompatible { .. }) => "Wheel".into(),
             None => "waiting for wheeld".into(),
         };
-        if self.mode == "orchestrator" {
-            let plugins = self.space_id.as_ref().and_then(|s| self.title_buttons.get(s)).cloned().unwrap_or_default();
-            let queue = self.queue.queue();
-            let topic = self.shown_topic().map(|t| t.title.as_str());
-            return header::orchestrator_row(self.viewport.0, &plugins, self.space_id.is_some(), &name, self.pinned, queue.as_ref().map(|q| (q.count, q.tone.as_str())), topic, self.server_mark().as_ref());
-        }
         let group = crate::directory::groups().into_iter().find(|g| g.key == self.server());
         // This Mac's own wheeld reads "This Mac", as Rex names the local host.
         let (host, host_icon) = match group.as_ref() {
@@ -211,17 +204,6 @@ impl Client {
             _ => false,
         }
     }
-    /// The session button's server mark while the app knows more than one server: this window's
-    /// server's symbol and colour, and the session shown.
-    pub fn server_mark(&self) -> Option<header::ServerMark> {
-        let groups = crate::directory::groups();
-        if groups.len() <= 1 {
-            return None;
-        }
-        let group = groups.iter().find(|g| g.key == self.server());
-        let session = self.sessions.iter().find(|s| Some(&s.id) == self.session_id.as_ref()).map_or_else(|| "Session".to_owned(), |s| s.name.clone());
-        Some(header::ServerMark { icon: group.map_or("laptopcomputer", |g| g.icon()).to_owned(), tint: group.and_then(|g| g.color.clone()), session })
-    }
     /// A press on a chip of the row.
     pub fn press_title(&mut self, hit: &Hit) {
         self.press(format!("title {}", header::frame_id(hit).unwrap_or_else(|| "title".into())));
@@ -242,8 +224,6 @@ impl Client {
             Hit::Plugin(id) => self.press_plugin(&id.clone()),
             Hit::Title => {}
             Hit::Processes => self.toggle_processes(),
-            Hit::Queue => self.toggle_queue(),
-            Hit::Topic => self.toggle_topic(),
             Hit::Palette => self.open_command_palette(crate::command_palette::Mode::Root),
             Hit::Pin => self.set_pinned(!self.pinned),
             Hit::NewSpace => self.open_new_space_palette(),
@@ -269,7 +249,7 @@ impl Client {
         self.log(format!("title button {id} pressed in space {space}"));
         self.send(&ClientMsg::TitleButtonPress { req: None, space, id: id.to_owned() });
     }
-    /// What the window's body draws: `spaces` (the grid), `agents` or `orchestrator` (`WindowMode`).
+    /// What the window's body draws: `spaces` (the grid), or `agents` (`WindowMode`).
     pub fn set_mode(&mut self, mode: &str) {
         self.close_title_menu();
         if !self.mode_offered(mode) {
@@ -279,48 +259,8 @@ impl Client {
         if self.mode == mode {
             return;
         }
-        let was = std::mem::replace(&mut self.mode, mode.to_owned());
-        self.follow_orchestrator();
+        self.mode = mode.to_owned();
         self.log(format!("window {}: mode {mode}", &self.window_id[..self.window_id.len().min(12)]));
-        // Orchestrator mode shows the space open on the orchestrator's folder in the window's body
-        // like any space; the space Spaces mode showed comes back when the mode ends.
-        let orchestrator = self.orchestrator_space().map(str::to_owned);
-        let swapped = if mode == "orchestrator" && !self.little && let Some(o) = orchestrator {
-            self.spaces_mode_space = self.space_id.replace(o);
-            true
-        } else if was == "orchestrator" && orchestrator.is_some() && self.space_id == orchestrator {
-            let back = self.spaces_mode_space.take().filter(|s| self.session_spaces().iter().any(|x| &x.id == s));
-            self.space_id = back.or_else(|| self.session_spaces().first().map(|s| s.id.clone()));
-            true
-        } else {
-            false
-        };
-        if swapped {
-            self.overrides.clear();
-            self.menu = None;
-            self.ask_space_settings();
-            self.sync_view();
-        }
-        if mode == "orchestrator" {
-            self.read_topic();
-        } else {
-            self.close_topic();
-        }
-    }
-    /// In Orchestrator mode, show the space open on the orchestrator's folder: its folder setting
-    /// changed, or the layout did.
-    pub fn show_orchestrator_space(&mut self) {
-        if self.little || self.mode != "orchestrator" {
-            return;
-        }
-        let Some(space) = self.orchestrator_space().map(str::to_owned) else { return };
-        if self.space_id.as_deref() != Some(space.as_str()) {
-            self.spaces_mode_space = self.space_id.replace(space);
-            self.overrides.clear();
-            self.menu = None;
-            self.ask_space_settings();
-            self.sync_view();
-        }
     }
     /// The pin: the window floats over every other while it is on.
     pub fn set_pinned(&mut self, on: bool) {
@@ -436,7 +376,7 @@ impl Client {
         symbol(&self.symbols, name, size, color)
     }
 
-    /// The row: its pills and buttons, or the Orchestrator row's buttons and title.
+    /// The row: its pills and buttons.
     pub(super) fn title_element(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         self.warm_sidebar_symbols();
         let row = self.title_row();
@@ -500,13 +440,6 @@ impl Client {
                     el = el.rounded(px(6.)).cursor_pointer().hover(|s| s.bg(rgb(racks::TITLEBAR_BUTTON))).child(face)
                         .when(chip.dot, |d| d.child(div().absolute().top(px(2.)).right(px(2.)).w(px(8.)).h(px(8.)).rounded(px(4.)).bg(rgb(racks::NEEDS_YOU))));
                 }
-                Hit::Topic => {
-                    // The topic line (the phone's `TopicLine`): a document icon, the title cut at the end, a chevron.
-                    el = el.justify_start().gap_1().rounded_sm().cursor_pointer().hover(|s| s.bg(rgb(crate::racks::SURFACE_CARD))).text_xs().text_color(rgb(TOPIC_TINT))
-                        .children(self.symbol(&chip.icon, 10., TOPIC_TINT))
-                        .child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(chip.label.clone()))
-                        .child(div().flex_none().child("›"));
-                }
                 Hit::Title => {
                     // A double click names the window; a right press opens the title's menu.
                     el = el.justify_start().child(self.window_title_element(&chip.label))
@@ -535,7 +468,7 @@ impl Client {
                     let plugin = matches!(chip.hit, Hit::Plugin(_));
                     let colour = if !chip.enabled { crate::racks::TEXT_TERTIARY } else if plugin { tint(chip.tint.as_deref()).unwrap_or(TEXT) } else { DIM };
                     // The queue's badge is a pill in its urgency's colour with dark text (design §8.1); other badges stay red.
-                    let (badge_bg, badge_text) = if chip.hit == Hit::Queue { (tint(chip.tint.as_deref()).unwrap_or(crate::racks::TEXT_SECONDARY), crate::racks::BG_LIST) } else { (BADGE_RED, crate::racks::ON_ACCENT) };
+                    let (badge_bg, badge_text) = (BADGE_RED, crate::racks::ON_ACCENT);
                     el = el.rounded_md().hover(|s| s.bg(rgb(crate::racks::SURFACE_CARD)));
                     if chip.pressable {
                         el = el.cursor_pointer();
@@ -625,34 +558,16 @@ impl Client {
         Some(card)
     }
 
-    /// Orchestrator mode's body while no space is open on the orchestrator's folder: which folder
-    /// to open a space on. A plugin mode's while its page is not showing: opening, or why not.
+    /// A plugin mode's body while its page is not showing: opening, or why not.
     pub(super) fn mode_element(&self, _cx: &mut Context<Self>) -> gpui::Div {
         let r = self.grid_area();
         let (_, title, icon) = self.modes_offered().into_iter().find(|m| m.0 == self.mode).unwrap_or_else(|| (String::new(), self.mode.clone(), "square.grid.2x2".into()));
-        let line = match (self.mode_page_note(), &self.orchestrator_dir) {
-            (Some(note), _) => note,
-            (None, _) if self.in_plugin_mode() => String::new(),
-            (None, Some(dir)) => format!("{ORCHESTRATOR_NONE} {dir}"),
-            (None, None) => ORCHESTRATOR_READING.into(),
-        };
+        let line = self.mode_page_note().unwrap_or_default();
         div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).flex().flex_col().items_center().justify_center().gap(px(6.))
             .children(self.symbol(&icon, 28., crate::racks::TEXT_TERTIARY))
             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(title))
             .child(div().text_color(rgb(DIM)).child(line))
     }
-    /// Orchestrator mode as `/state` `orchestrator` carries it: the orchestrator's folder, the
-    /// space open on it, and whether the empty state draws.
-    pub fn orchestrator_json(&self) -> Value {
-        json!({
-            "dir": self.orchestrator_dir,
-            "space": self.orchestrator_space(),
-            "empty": self.mode == "orchestrator" && self.grid_off(),
-            "queue": self.queue_json(),
-            "topic": self.topic_json(),
-        })
-    }
-
     /// Whether the window shows the Server stopped notice in place of its grid: Stop Server ran
     /// from the menu and Start Server has not since (ContentView's `model.serverStoppedByMenu`).
     pub fn server_stopped_notice(&self) -> bool {
@@ -994,13 +909,6 @@ impl Client {
         self.header_chips().iter().filter_map(|c| header::frame_id(&c.hit).map(|id| (id, json!([c.rect.x, c.rect.y, c.rect.w, c.rect.h])))).collect()
     }
 }
-
-/// What Orchestrator mode says while no space is open on the orchestrator's folder, before the
-/// folder, and while wheeld has not yet said which folder it is.
-pub const ORCHESTRATOR_NONE: &str = "Open a space with an agent pane on";
-/// The topic line's colour: the accent links take in the chat.
-const TOPIC_TINT: u32 = crate::racks::ACCENT;
-pub const ORCHESTRATOR_READING: &str = "Reading the orchestrator folder…";
 
 /// The width of `text` at `size` in the window's font.
 pub(super) fn text_width(window: &Window, text: &str, size: f32) -> f32 {

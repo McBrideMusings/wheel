@@ -179,7 +179,7 @@ pub struct AppState {
     /// Sent each time a pane's agent joins `agents`, so an attach waiting on it streams at once.
     pub(crate) agent_added: watch::Sender<()>,
     pub(crate) agent_timing: Mutex<AgentTiming>,
-    /// The connection holding each named lease: `voice`, `orchestrator` (`crate::leases`).
+    /// The connection holding each named lease: `voice` (`crate::leases`).
     pub(crate) leases: crate::leases::Leases,
     /// The agent voice mode talks to, the connection that named it, which holds `voice`
     /// (`agent_voice`), and the voice agent speaking for it; cleared when that lease leaves the
@@ -4183,7 +4183,7 @@ mod tests {
     }
 
     /// A folder reached through a symlink is held and reported as its real path, so a client
-    /// comparing a space's folder with `orchestrator.dir` finds the space.
+    /// comparing a space's folder with a directory setting finds the space.
     #[test]
     fn a_space_folder_and_a_directory_setting_are_resolved_through_symlinks() {
         let base = crate::test_support::scratch();
@@ -4193,20 +4193,14 @@ mod tests {
         let link = base.join("link");
         std::os::unix::fs::symlink(&real, &link).unwrap();
         let machine = base.join("wheel.toml");
-        std::fs::write(&machine, format!("[orchestrator]\ndir = \"{}\"\n", link.display())).unwrap();
+        std::fs::write(&machine, format!("[agent.claude]\nhome = \"{}\"\n", link.display())).unwrap();
         let state = AppState::with_machine_file("/dev/null".into(), "t".into(), base.join("inst"), machine.clone(), "/bin/false".into());
         let space = state.space_create(link.display().to_string(), None, true, None, None).unwrap();
         assert_eq!(space.cwd, real.display().to_string());
         let (_, settings) = state.settings_ls(None).unwrap();
-        let dir = settings.iter().find(|s| s.key == "orchestrator.dir").unwrap();
+        let dir = settings.iter().find(|s| s.key == "agent.claude.home").unwrap();
         assert_eq!(dir.value, real.display().to_string());
         assert_eq!(dir.machine.as_deref(), Some(link.display().to_string().as_str()), "the file's own text stays as written");
-        // Unset, the default folder beside the machine file is reported resolved too.
-        std::fs::write(&machine, "").unwrap();
-        std::os::unix::fs::symlink(&real, base.join("orchestrator")).unwrap();
-        let (_, settings) = state.settings_ls(None).unwrap();
-        let dir = settings.iter().find(|s| s.key == "orchestrator.dir").unwrap();
-        assert_eq!(dir.value, real.display().to_string());
         // A folder listed through the link is marked as the space open on it.
         let (_, dirs, _) = state.dir_list(&base.display().to_string());
         let listed = dirs.iter().find(|d| d.name == "link").unwrap();

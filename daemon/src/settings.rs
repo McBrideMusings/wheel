@@ -29,9 +29,6 @@ pub struct Instance {
     pub throwaway: bool,
 }
 
-/// The orchestrator's folder (ADR-0054).
-const ORCHESTRATOR_DIR: &str = "orchestrator.dir";
-
 /// The file holding settings, in a project's directory and in the instance directory alike.
 pub(crate) const FILE: &str = "wheel.toml";
 
@@ -521,14 +518,13 @@ fn machine_only(id: &str) -> bool {
         || id.starts_with("push.")
         || id.starts_with("spaces.")
         || id.starts_with("sessions.")
-        || id.starts_with("orchestrator.")
 }
 
 /// Every setting wheel has. A key absent here does not exist: a `get` or a `set` naming one is
 /// refused, naming the keys that do exist. A key in a `wheel.toml` that is not one of these is a
 /// key wheel never reads, which `wheel config ls` cannot report because it reports settings, not
 /// file contents — so a typo in a hand-written file is silent, and finding it is reading the file.
-const KEYS: [Key; 84] = [
+const KEYS: [Key; 83] = [
     Key {
         id: HOMEPAGE,
         accepts: Accepts::Page,
@@ -594,12 +590,6 @@ const KEYS: [Key; 84] = [
         accepts: Accepts::Command,
         default: "pi",
         help: "The program an agent pane running pi starts, with any arguments of its own (a --model, say); found on PATH when it has no directory. Read from this machine's file only.",
-    },
-    Key {
-        id: ORCHESTRATOR_DIR,
-        accepts: Accepts::Directory,
-        default: "",
-        help: "The folder of the orchestrator: a client's Orchestrator mode shows the agent pane of the space open on it. Empty means the orchestrator folder beside this machine's wheel.toml, ~/.wheel/orchestrator. Read from this machine's file only.",
     },
     Key {
         id: "agent.claude.home",
@@ -1344,7 +1334,7 @@ impl AppState {
             .as_ref()
             .map(|(_, cwd)| Path::new(cwd).join(FILE).display().to_string());
         // Resolved through symlinks, as `wheel space new` resolves a space's folder, so a client finds the
-        // space open on a folder beside this file (`orchestrator.dir`'s default) by comparing paths.
+        // space open on a folder beside this file by comparing paths.
         let machine_shown = resolved_path(&machine_path).display().to_string();
         let settings = KEYS
             .iter()
@@ -1352,22 +1342,18 @@ impl AppState {
                 let project_sets = (!machine_only(k.id))
                     .then(|| project.sets.get(k.id))
                     .flatten();
-                // Roots have no fixed default: it follows the recent spaces. The orchestrator's
-                // folder defaults to the one beside the machine file.
+                // Roots have no fixed default: it follows the recent spaces.
                 let default = match k.id {
                     SPACES_ROOTS => self.default_roots(),
-                    ORCHESTRATOR_DIR => machine_path.with_file_name("orchestrator").display().to_string(),
                     _ => k.default.to_string(),
                 };
                 let (value, origin) = match (project_sets, machine.sets.get(k.id)) {
                     (Some(v), _) => (v.clone(), SettingOrigin::Project),
-                    // An empty orchestrator folder means the default one.
-                    (None, Some(v)) if k.id == ORCHESTRATOR_DIR && v.is_empty() => (default.clone(), SettingOrigin::Machine),
                     (None, Some(v)) => (v.clone(), SettingOrigin::Machine),
                     (None, None) => (default.clone(), SettingOrigin::Default),
                 };
                 // A path in effect is reported resolved, as a space's folder is held, so a client
-                // comparing the two (`orchestrator.dir`) matches through a symlink.
+                // comparing the two matches through a symlink.
                 // A folder not made yet is resolved through the part of it that exists, as the
                 // space later opened on it will be.
                 let value = match k.accepts {

@@ -47,8 +47,6 @@ mod plugin_embeds;
 mod modes;
 mod picker;
 mod procs;
-mod queue;
-mod topic;
 mod voice;
 mod running;
 mod settings;
@@ -434,13 +432,10 @@ pub struct Client {
     strip_cache: RefCell<Option<ZoneCached>>,
     /// The menu open under a title-row button.
     pub title_menu: Option<TitleMenu>,
-    /// The host and space switcher's filter, selection and stage while it is the open menu.
+    /// The session switcher's filter and selection while it is the open menu.
     pub switcher: switcher::State,
     /// What the body draws: one of `header::MODES`' ids (`WindowMode`).
     pub mode: String,
-    /// The space Spaces mode showed when Orchestrator mode put the Orchestrator space in its place;
-    /// leaving the mode shows it again.
-    spaces_mode_space: Option<String>,
     /// The Agents mode's surface: its camera, the drag on it and its menu.
     pub surface: agents::Surface,
     /// The title row's pin: the window floats over every other.
@@ -450,9 +445,6 @@ pub struct Client {
     usage_refreshing: bool,
     /// A `session_new` this window sent from its session menu, and the session to show once listed.
     session_show_req: Option<u64>,
-    /// The orchestrator's folder: the machine's `orchestrator.dir` setting, else `orchestrator`
-    /// beside the machine's `wheel.toml` (ADR-0054). None until wheeld lists its settings.
-    orchestrator_dir: Option<String>,
     session_to_show: Option<String>,
     /// SF Symbols the pane host drew, by name, size and colour; None for a name the system lacks.
     symbols: Symbols,
@@ -473,10 +465,6 @@ pub struct Client {
     pub toasts_all: bool,
     /// The process card and the lists behind it.
     pub procs: crate::procs::Procs,
-    /// Orchestrator mode's queue tray: its feed subscription, value and popover.
-    pub queue: crate::queue::Tray,
-    /// Orchestrator mode's topic line: the current topic, its reads, and the notes card.
-    pub topic: crate::topic::Line,
     /// Each agent's earlier conversations, drawn dimmed above its transcript (`view/earlier.rs`).
     pub earlier: HashMap<String, crate::earlier::Earlier>,
     /// The agent and conversation each `agent_conversation_history` sent reads.
@@ -646,9 +634,9 @@ impl Client {
             keymap: Keymap::default(), keybind: String::new(), runners: vec![], runners_space: None, command_palette: None, recent_dirs: vec![], palette_artifacts: vec![], palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, routed: vec![], actions_log: vec![], close_window_requested: false,
             settings_open: false, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), settings_status_poll: false, settings_edit: None, command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, running: Default::default(),
-            posted: vec![], toast_sources, title_buttons: HashMap::new(), modes: HashMap::new(), mode_page: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), mode: "spaces".into(), spaces_mode_space: None, surface, pinned: false, usage_open: false, usage_refreshing: false,
-            session_show_req: None, orchestrator_dir: None, session_to_show: None, symbols: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
-            quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], toasts_all: false, procs: crate::procs::Procs::default(), queue: crate::queue::Tray::default(), topic: crate::topic::Line::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
+            posted: vec![], toast_sources, title_buttons: HashMap::new(), modes: HashMap::new(), mode_page: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), mode: "spaces".into(), surface, pinned: false, usage_open: false, usage_refreshing: false,
+            session_show_req: None, session_to_show: None, symbols: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
+            quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
             sidebar_open: false, sidebar_scroll: 0., sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
             window_name: None, name_edit: None, pending_show: None, title_set: String::new(), little: false, pump: None,
@@ -708,7 +696,7 @@ impl Client {
                     true
                 }
                 None => {
-                    if self.on_conversations_message(message.as_ref()) || self.on_earlier_message(message.as_ref()) || self.on_pane_info_message(message.as_ref()) || self.on_sidebar_reply(message.as_ref()) || self.on_pane_reply(message.as_ref()) || self.on_surface_reply(message.as_ref()) || self.on_title_message(message.as_ref()) || self.on_settings_reply(message.as_ref()) || self.on_palette_reply(message.as_ref()) || self.on_toast_message(message.as_ref()) || self.on_procs_message(message.as_ref()) || self.on_plugin_message(message.as_ref()) || self.on_queue_message(message.as_ref()) || self.on_running_message(message.as_ref()) {
+                    if self.on_conversations_message(message.as_ref()) || self.on_earlier_message(message.as_ref()) || self.on_pane_info_message(message.as_ref()) || self.on_sidebar_reply(message.as_ref()) || self.on_pane_reply(message.as_ref()) || self.on_surface_reply(message.as_ref()) || self.on_title_message(message.as_ref()) || self.on_settings_reply(message.as_ref()) || self.on_palette_reply(message.as_ref()) || self.on_toast_message(message.as_ref()) || self.on_procs_message(message.as_ref()) || self.on_plugin_message(message.as_ref()) || self.on_running_message(message.as_ref()) {
                         return false;
                     }
                     match message.as_ref() {
@@ -729,10 +717,8 @@ impl Client {
                             self.on_file_image(*req, path, *found, mime.as_deref(), data.as_deref(), error.as_deref(), version.as_deref(), *unchanged);
                             return false;
                         }
-                        ServerMsg::FilePeek { req, path, found, lines, .. } => {
-                            if !self.on_topic_peek(*req, *found, lines) {
-                                self.on_file_probe(*req, path, *found);
-                            }
+                        ServerMsg::FilePeek { req, path, found, .. } => {
+                            self.on_file_probe(*req, path, *found);
                             return false;
                         }
                         ServerMsg::Plugins { req, plugins } => {
@@ -812,17 +798,6 @@ impl Client {
                             let mut home_changed = false;
                             for s in settings {
                                 match s.key.as_str() {
-                                    "orchestrator.dir" => {
-                                        let dir = orchestrator_dir(s);
-                                        if self.orchestrator_dir.as_ref() != Some(&dir) {
-                                            self.orchestrator_dir = Some(dir);
-                                            self.show_orchestrator_space();
-                                            self.follow_orchestrator();
-                                            self.sync_queue();
-                                            self.sync_earlier();
-                                            self.read_topic();
-                                        }
-                                    }
                                     // Machine-wide, whichever space the list was resolved for.
                                     "status.dots" => self.status_dots = status::listed(&s.value),
                                     "chat.footer.items" => {
@@ -876,13 +851,9 @@ impl Client {
                                 self.on_retract(agent, turn);
                             }
                             self.note_cards([&event.event]);
-                            self.topic_after(agent, &event.event);
                         }
-                        ServerMsg::AgentAttached { agent, events, .. } => {
+                        ServerMsg::AgentAttached { events, .. } => {
                             self.note_cards(events.iter().map(|e| &e.event));
-                            if self.orchestrator_agent().as_deref() == Some(agent.as_str()) {
-                                self.read_topic();
-                            }
                         }
                         _ => {}
                     }
@@ -935,8 +906,6 @@ impl Client {
                 }
                 self.endpoint = *endpoint;
                 self.link = Link::Up;
-                // A subscription lives on one connection: the next layout subscribes again.
-                self.queue.subscribed = None;
                 self.images.reconnected();
                 server::link(&self.endpoint, true);
                 // The notice follows the next `status`; closing it stays closed for the same key
@@ -1041,18 +1010,10 @@ impl Client {
         if self.pane_menu.as_ref().is_some_and(|(pane, _, _, level)| self.header_menu(pane, *level).is_empty()) {
             self.close_pane_menu();
         }
-        // Orchestrator mode shows the orchestrator's space as soon as one is open on its folder.
-        if !self.little && self.mode == "orchestrator" && let Some(orchestrator) = self.orchestrator_space().map(str::to_owned) {
-            if self.space_id.as_deref() != Some(orchestrator.as_str()) {
-                self.spaces_mode_space = self.space_id.replace(orchestrator);
-            }
-        } else if !self.little && !self.session_spaces().iter().any(|s| Some(&s.id) == self.space_id.as_ref()) {
+        if !self.little && !self.session_spaces().iter().any(|s| Some(&s.id) == self.space_id.as_ref()) {
             self.space_id = self.session_spaces().first().map(|s| s.id.clone());
         }
         self.ask_space_settings();
-        self.sync_queue();
-        self.sync_earlier();
-        self.follow_orchestrator();
         // Every empty pane has a picker, its field focused from the moment the pane is empty; a
         // pane that stops being empty drops its query.
         let kinds: HashMap<String, String> = self.spaces.iter().flat_map(|s| s.shown()).map(|l| (l.id.clone(), l.kind.clone())).collect();
@@ -1131,16 +1092,10 @@ impl Client {
     pub fn place_space(&self, space: &str) {
         crate::windows::with(|r| r.place(self.server(), space));
     }
-    /// The space open on the orchestrator's folder, the first when several are (ADR-0054).
-    pub fn orchestrator_space(&self) -> Option<&str> {
-        let dir = self.orchestrator_dir.as_deref()?;
-        self.spaces.iter().find(|s| same_dir(&s.cwd, dir)).map(|s| s.id.as_str())
-    }
     /// Whether the body draws something of its own in place of the shown space's grid: the Agents
-    /// surface, Orchestrator mode's empty state while no space is open on the orchestrator's folder,
-    /// or a plugin mode's page.
+    /// surface or a plugin mode's page.
     pub fn grid_off(&self) -> bool {
-        self.mode == "agents" || self.mode == "orchestrator" && self.orchestrator_space().is_none() || self.in_plugin_mode()
+        self.mode == "agents" || self.in_plugin_mode()
     }
     pub fn window_id(&self) -> &str {
         &self.window_id
@@ -1175,10 +1130,6 @@ impl Client {
         // A background space asked for (the menu bar, `space_focused`, the palette) becomes a tab.
         if !self.is_little() && self.all_session_spaces().iter().any(|s| s.id == space && s.background) {
             self.place_space(space);
-        }
-        // A space picked from the sidebar or the tabs is a Spaces mode space.
-        if self.mode == "orchestrator" && self.session_spaces().iter().any(|s| s.id == space) {
-            self.set_mode("spaces");
         }
         if !self.is_little() && self.space_id.as_deref() != Some(space) && self.session_spaces().iter().any(|s| s.id == space) {
             self.space_id = Some(space.to_owned());
@@ -2161,14 +2112,6 @@ impl Client {
             self.close_title_menu();
             return true;
         }
-        if self.queue.open && self.confirmation.is_none() && k.key == "escape" {
-            self.close_queue();
-            return true;
-        }
-        if self.topic.open && self.confirmation.is_none() && k.key == "escape" {
-            self.close_topic();
-            return true;
-        }
         // The process card takes every key while it is open and nothing is over it: its filter, and Esc to close.
         if self.procs.open.is_some() && self.confirmation.is_none() {
             self.procs_key(&k.key);
@@ -3098,7 +3041,7 @@ impl Render for Client {
         self.sync_mode();
         let space_held = self.space_id.as_deref().is_some_and(|s| self.quarantine.isolates_space(s));
         // A quarantined space opens none of its views and draws its card in place of its panes.
-        // The Agents surface and Orchestrator mode's empty state draw in place of the grid.
+        // The Agents surface draws in place of the grid.
         let grid_off = self.grid_off();
         // While the server is stopped from the menu, the window says so in place of the grid.
         let server_stopped = !self.is_little() && self.server_stopped_notice();
@@ -3273,12 +3216,6 @@ impl Render for Client {
         }
         if self.procs.open.is_some() {
             root = root.child(self.processes_overlay(w, h, cx));
-        }
-        if self.queue.open {
-            root = root.child(self.queue_overlay(w, h, cx));
-        }
-        if self.topic.open && let Some(card) = self.topic_overlay(w, h, cx) {
-            root = root.child(card);
         }
         // The popover closes when its pane is gone or holds another agent.
         if let Some(p) = &self.conversations.open && self.agent_in(&p.pane).as_ref() != Some(&p.agent) {
@@ -4109,22 +4046,8 @@ fn code_el(language: Option<&str>, code: &str, texts: &mut Texts, highlights: &H
         .child(div().p_2().font_family("Menlo").text_xs().child(body))
 }
 
-/// The orchestrator's folder `setting` (`orchestrator.dir`) names: its value, else `orchestrator`
-/// beside the machine's `wheel.toml` (ADR-0054).
-pub fn orchestrator_dir(setting: &wheel_proto::SettingInfo) -> String {
-    match setting.value.trim() {
-        "" => std::path::Path::new(&setting.machine_file).with_file_name("orchestrator").to_string_lossy().into_owned(),
-        dir => dir.to_owned(),
-    }
-}
-
-/// Whether two absolute folders are one, a trailing slash aside.
-pub fn same_dir(a: &str, b: &str) -> bool {
-    a.trim_end_matches('/') == b.trim_end_matches('/')
-}
-
 #[cfg(test)]
-mod orchestrator_dir_tests {
+mod tests {
     use super::*;
 
     #[test]
@@ -4138,17 +4061,5 @@ mod orchestrator_dir_tests {
         assert_eq!((narrow.config, narrow.figure, narrow.w), (false, false, RING + ROW_GAP));
         let none = composer_extras(400., &[], 30.);
         assert_eq!((none.config, none.figure, none.w), (false, true, RING + ROW_GAP + METER_GAP + 30.));
-    }
-
-    #[test]
-    fn the_orchestrator_folder_is_the_setting_else_beside_the_machine_file() {
-        let setting = |value: &str| wheel_proto::SettingInfo {
-            key: "orchestrator.dir".into(), value: value.into(), origin: Default::default(), default: String::new(), help: String::new(),
-            machine: None, project: None, machine_only: true, problem: None, kind: Default::default(), choices: vec![], min: None, max: None,
-            machine_file: "/Users/p/.wheel/wheel.toml".into(), project_file: None,
-        };
-        assert_eq!(orchestrator_dir(&setting("")), "/Users/p/.wheel/orchestrator");
-        assert_eq!(orchestrator_dir(&setting("/o/dir")), "/o/dir");
-        assert!(same_dir("/o/dir/", "/o/dir") && !same_dir("/o/dir2", "/o/dir"));
     }
 }

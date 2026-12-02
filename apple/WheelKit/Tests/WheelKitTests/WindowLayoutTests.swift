@@ -290,7 +290,7 @@ struct WindowLayoutTests {
         let old = #"{"windows":[{"id":"w","session":"n1","sidebar":true}],"littles":[]}"#
         let legacy = try JSONDecoder().decode(WindowLayout.self, from: Data(old.utf8))
         #expect(legacy.windows[0].mode == "spaces")
-        #expect(WindowMode.builtIn == ["spaces", "agents", "orchestrator"])
+        #expect(WindowMode.builtIn == ["spaces", "agents"])
     }
 
     /// A pin on a window or a little window is saved with the layout; a layout saved before pins existed reads as unpinned.

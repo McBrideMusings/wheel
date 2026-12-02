@@ -4608,7 +4608,7 @@ pub struct TitleButtonInfo {
 }
 
 /// One window mode after the machine's and the project's `[[mode]]` entries are merged by `id`.
-/// An entry with a built-in mode's id (`spaces`, `agents`, `orchestrator`) only hides it; any other
+/// An entry with a built-in mode's id (`spaces`, `agents`) only hides it; any other
 /// id adds a mode whose body shows artifact `artifact`, with the `label` and `icon` (an SF Symbol)
 /// the mode menu draws. A hidden entry stays in the list so a project can hide a machine's mode.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
