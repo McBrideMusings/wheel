@@ -468,7 +468,7 @@ impl MenuBar {
     }
 
     /// Settings… (`openSettings`): the focused window's Settings, brought front.
-    fn open_settings(&mut self, cx: &mut Context<Self>) {
+    pub fn open_settings(&mut self, cx: &mut Context<Self>) {
         self.in_window(None, (None, None), true, |c, _| {
             if !c.settings_open {
                 c.open_settings();
@@ -706,7 +706,7 @@ impl MenuBar {
 
     /// New Window (AppModel.newWindow): a main window on the focused window's session, or on
     /// `session`, brought front; the popover closes.
-    fn open_window(&mut self, session: Option<String>, cx: &mut Context<Self>) {
+    pub fn open_window(&mut self, session: Option<String>, cx: &mut Context<Self>) {
         let (endpoint, hidden) = (self.endpoint.clone(), self.hidden);
         cx.defer(move |cx| {
             if let Err(error) = crate::new_window(cx, endpoint, hidden, session, None, None) {

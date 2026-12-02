@@ -3520,7 +3520,7 @@ async fn attachments(run: Run, agent_pane: String, agent_name: String, cli_path:
     // action, dispatched as the delegate dispatches it, pastes.
     let menu_paste = native.call(json!({"op":"menu_key","key":"v"}));
     ensure!(menu_paste["item"] == "Paste", "Edit › Paste while the composer holds the keyboard: {menu_paste}");
-    window.update(cx, |_, w, cx| w.dispatch_action(Box::new(wheel_gpui::edit_menu::Paste), cx))?;
+    window.update(cx, |_, w, cx| w.dispatch_action(Box::new(wheel_gpui::main_menu::Paste), cx))?;
     tick(cx, 300).await;
     let image_path = attachments_now(cx)?.get(1).and_then(|c| c["path"].as_str()).unwrap_or_default().to_owned();
     ensure!(!image_path.is_empty(), "the Edit menu's Paste attached nothing: {:?}", attachments_now(cx)?);
@@ -7915,7 +7915,7 @@ async fn text_fields(run: Run, native_panes: Vec<(String, String)>, agent_pane: 
         window.update(cx, |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(menu_pasted.clone())))?;
         press(window, &["cmd-a", "backspace"].map(chord), cx)?;
         let any: gpui::AnyWindowHandle = window.into();
-        any.update(cx, |_, window, cx| window.dispatch_action(Box::new(wheel_gpui::edit_menu::Paste), cx))?;
+        any.update(cx, |_, window, cx| window.dispatch_action(Box::new(wheel_gpui::main_menu::Paste), cx))?;
         draw(window, None, cx)?;
         let after_menu = window.update(cx, |c, _, _| c.fields_json())?[0]["text"].as_str().unwrap_or_default().to_owned();
         if after_menu != menu_pasted {
@@ -8118,6 +8118,36 @@ async fn command_palette(run: Run, cli_path: String, terms: Vec<&String>, cx: &m
         }
     }
     ensure!(after_rebind.len() == after_run.len() + 1, "⌘E after the rebind split nothing: {after_run:?} -> {after_rebind:?}; actions {:?}", window.update(cx, |c, _, _| c.actions_log.clone())?);
+    // The menu bar: the Wheel menu's About, Settings… and Quit, File, Edit, View and Window, and
+    // View › Split Right labelled with the key the setting moved it to.
+    let mut menu = serde_json::Value::Null;
+    for _ in 0..50 {
+        draw(window, None, cx)?;
+        tick(cx, 50).await;
+        menu = wheel_gpui::appkit::main_menu();
+        if menu.to_string().contains("Split Right\\t⌘E") {
+            break;
+        }
+    }
+    let titles: Vec<&str> = menu.as_array().into_iter().flatten().filter_map(|m| m["title"].as_str()).collect();
+    ensure!(titles == ["Wheel", "File", "Edit", "View", "Window"], "the menu bar holds {titles:?}");
+    let items = |title: &str| menu.as_array().into_iter().flatten().find(|m| m["title"] == title).map(|m| m["items"].clone()).unwrap_or_default();
+    let app_items = items("Wheel").to_string();
+    ensure!(["About Wheel", "Settings…\\t⌘,", "Services", "Hide Wheel\\t⌘H", "Quit Wheel\\t⌘Q"].iter().all(|i| app_items.contains(i)), "the Wheel menu holds {app_items}");
+    ensure!(items("File").to_string().contains("New Session\\t⌘N"), "the File menu holds {}", items("File"));
+    ensure!(items("View").to_string().contains("Split Right\\t⌘E"), "after the rebind View holds {}", items("View"));
+    // View › Split Right, dispatched as GPUI's app delegate dispatches a menu pick, splits the focused pane.
+    window.update(cx, |_, w, cx| w.dispatch_action(Box::new(wheel_gpui::main_menu::SplitRight), cx))?;
+    let mut after_menu = after_rebind.clone();
+    for _ in 0..100 {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        after_menu = leaves(cx)?;
+        if after_menu.len() == after_rebind.len() + 1 {
+            break;
+        }
+    }
+    ensure!(after_menu.len() == after_rebind.len() + 1, "View › Split Right split nothing: {after_rebind:?} -> {after_menu:?}; actions {:?}", window.update(cx, |c, _, _| c.actions_log.clone())?);
+    let after_rebind = after_menu;
     let unset = config(&["unset", "keybind", "--machine"])?;
     ensure!(unset.status.success(), "config unset keybind failed: {}", String::from_utf8_lossy(&unset.stderr));
     for _ in 0..100 {

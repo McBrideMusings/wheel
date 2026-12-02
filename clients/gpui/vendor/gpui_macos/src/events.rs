@@ -30,6 +30,8 @@ pub fn key_to_native(key: &str) -> Cow<'_, str> {
     use cocoa::appkit::*;
     let code = match key {
         "space" => SPACE_KEY,
+        "enter" => ENTER_KEY,
+        "tab" => TAB_KEY,
         "backspace" => BACKSPACE_KEY,
         "escape" => ESCAPE_KEY,
         "up" => NSUpArrowFunctionKey,

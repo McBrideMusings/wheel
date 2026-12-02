@@ -198,7 +198,7 @@ fn the_edit_menus_paste_inserts_the_clipboard_text_at_the_caret(cx: &mut TestApp
     rig.typed("ad");
     rig.keys("left");
     rig.cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("bc".into())));
-    rig.cx.dispatch_action(crate::edit_menu::Paste);
+    rig.cx.dispatch_action(crate::main_menu::Paste);
     rig.cx.update(|window, cx| window.draw(cx).clear());
     assert_eq!(rig.draft(), "abcd");
 }
@@ -208,9 +208,9 @@ fn the_edit_menus_cut_and_copy_act_on_the_selection(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.typed("hello");
     rig.keys("cmd-a");
-    rig.cx.dispatch_action(crate::edit_menu::Copy);
+    rig.cx.dispatch_action(crate::main_menu::Copy);
     assert_eq!(rig.cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text())), Some("hello".to_owned()));
-    rig.cx.dispatch_action(crate::edit_menu::Cut);
+    rig.cx.dispatch_action(crate::main_menu::Cut);
     rig.cx.update(|window, cx| window.draw(cx).clear());
     assert_eq!(rig.draft(), "");
 }

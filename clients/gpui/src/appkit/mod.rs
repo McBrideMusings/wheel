@@ -56,3 +56,27 @@ pub fn png_in(image: &NSImage, size: NSSize, scale: f64) -> Option<Vec<u8>> {
     let data = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }?;
     Some(data.to_vec())
 }
+
+/// The menu bar as AppKit holds it, for the check: each menu's title and its items, an item as its
+/// title and key equivalent ("New Session\t⌘N"), a separator as "-".
+pub fn main_menu() -> serde_json::Value {
+    use objc2_app_kit::NSEventModifierFlags as F;
+    // The view tests read the state off the main thread, where there is no menu bar to read.
+    let Some(bar) = MainThreadMarker::new().and_then(|mtm| objc2_app_kit::NSApplication::sharedApplication(mtm).mainMenu()) else { return serde_json::Value::Null };
+    let menus = bar.itemArray().iter().filter_map(|top| top.submenu()).map(|menu| {
+        let items = menu.itemArray().iter().map(|item| {
+            if item.isSeparatorItem() {
+                return "-".to_owned();
+            }
+            let key = item.keyEquivalent().to_string();
+            if key.is_empty() {
+                return item.title().to_string();
+            }
+            let mask = item.keyEquivalentModifierMask();
+            let mods: String = [(F::Control, "⌃"), (F::Option, "⌥"), (F::Shift, "⇧"), (F::Command, "⌘")].iter().filter(|(f, _)| mask.contains(*f)).map(|(_, s)| *s).collect();
+            format!("{}\t{mods}{}", item.title(), key.to_uppercase())
+        }).collect::<Vec<_>>();
+        serde_json::json!({"title": menu.title().to_string(), "items": items})
+    }).collect::<Vec<_>>();
+    serde_json::Value::Array(menus)
+}

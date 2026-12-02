@@ -4,7 +4,7 @@ pub mod actions;
 pub mod appkit;
 pub mod browser;
 pub mod directory;
-pub mod edit_menu;
+pub mod main_menu;
 pub mod keymap;
 pub mod saved;
 pub mod speech;
@@ -172,7 +172,7 @@ pub fn create_window(
     // The app's one server control, made by the first window or the menu bar.
     view::server::ensure(cx, endpoint.service.clone(), hidden);
     view::ensure_pairing_copy(cx);
-    edit_menu::install(cx);
+    main_menu::install(cx);
     let native = native::Native::new();
     let n = native.clone();
     let window_id = format!("gpui-{}-{}", std::process::id(), WINDOWS.fetch_add(1, Ordering::Relaxed));

@@ -2061,11 +2061,11 @@ impl Client {
         self.focus.current = Some(pane.to_owned());
         self.sync_view();
     }
-    /// An Edit menu action (`edit_menu`), run as the ⌘ key it stands for. When `key` does not take
+    /// An Edit menu action (`main_menu`), run as the ⌘ key it stands for. When `key` does not take
     /// that key and a composer input holds the keyboard, the input's own Cut, Copy or Paste runs;
     /// otherwise the action goes on along the window as the key would.
     fn edit_command(&mut self, action: &dyn gpui::Action, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = crate::edit_menu::key(action) else { return };
+        let Some(key) = crate::main_menu::key(action) else { return };
         let keystroke = gpui::Keystroke { modifiers: gpui::Modifiers { platform: true, ..Default::default() }, key: key.to_owned(), key_char: None };
         if self.key(&KeyDownEvent { keystroke, is_held: false, prefer_character_input: false }, cx) {
             cx.notify();
@@ -3153,9 +3153,12 @@ impl Render for Client {
                 }
             }))
             .on_key_up(cx.listener(|this, _: &gpui::KeyUpEvent, _, _| this.key_down = None))
-            .on_action(cx.listener(|this, a: &crate::edit_menu::Cut, window, cx| this.edit_command(a, window, cx)))
-            .on_action(cx.listener(|this, a: &crate::edit_menu::Copy, window, cx| this.edit_command(a, window, cx)))
-            .on_action(cx.listener(|this, a: &crate::edit_menu::Paste, window, cx| this.edit_command(a, window, cx)))
+            .on_action(cx.listener(|this, a: &crate::main_menu::Cut, window, cx| this.edit_command(a, window, cx)))
+            .on_action(cx.listener(|this, a: &crate::main_menu::Copy, window, cx| this.edit_command(a, window, cx)))
+            .on_action(cx.listener(|this, a: &crate::main_menu::Paste, window, cx| this.edit_command(a, window, cx)))
+            .on_action(cx.listener(|_, _: &crate::main_menu::Minimize, window, _| window.minimize_window()))
+            .on_action(cx.listener(|_, _: &crate::main_menu::Zoom, window, _| window.zoom_window()))
+            .on_action(cx.listener(|_, _: &crate::main_menu::FullScreen, window, _| window.toggle_fullscreen()))
             .size_full().bg(rgb(crate::racks::WINDOW_BG)).text_color(rgb(crate::racks::TEXT_PRIMARY)).text_sm()
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| {
                 if this.press_away(f32::from(e.position.x), f32::from(e.position.y)) {
@@ -3164,6 +3167,19 @@ impl Render for Client {
             }))
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.window_mouse_move(e, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, e: &MouseUpEvent, _, cx| this.window_mouse_up(e, cx)));
+        // The menu bar's File, View and Window items: a window handles only those that can run
+        // now, so the menu greys out the rest, and its keys label them.
+        for id in crate::main_menu::CATALOG.iter().copied().filter(|id| self.action_enabled(id)) {
+            let Some(action) = crate::main_menu::action(id) else { continue };
+            root = root.on_boxed_action(&*action, cx.listener(move |this, _: &dyn gpui::Action, _, cx| {
+                this.run_action(id, cx);
+                cx.notify();
+            }));
+        }
+        if crate::main_menu::stale(&self.keymap) {
+            let keymap = self.keymap.clone();
+            cx.defer(move |cx| crate::main_menu::sync(&keymap, cx));
+        }
         self.controls.clear(scoped::SHELL);
         self.bodies.begin_frame();
         let little = self.is_little();
