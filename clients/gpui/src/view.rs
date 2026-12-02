@@ -54,6 +54,7 @@ mod running;
 mod settings;
 pub mod server;
 mod sidebar;
+mod switcher;
 mod title;
 mod toasts;
 mod tray;
@@ -433,6 +434,8 @@ pub struct Client {
     strip_cache: RefCell<Option<ZoneCached>>,
     /// The menu open under a title-row button.
     pub title_menu: Option<TitleMenu>,
+    /// The host and space switcher's filter, selection and stage while it is the open menu.
+    pub switcher: switcher::State,
     /// What the body draws: one of `header::MODES`' ids (`WindowMode`).
     pub mode: String,
     /// The space Spaces mode showed when Orchestrator mode put the Orchestrator space in its place;
@@ -487,6 +490,10 @@ pub struct Client {
     pub server_started: Option<u64>,
     /// The spaces sidebar is shown (SpacesSidebar.swift); the spaces row of chips stands in when it is not.
     pub sidebar_open: bool,
+    /// How far the sidebar's list is scrolled up, in points.
+    pub sidebar_scroll: f32,
+    /// The sidebar's symbols are in the cache.
+    sidebar_warm: bool,
     /// A space held by its row, and the press that may become one: (space, x, y).
     pub space_drag: Option<crate::sidebar::SpaceDrag>,
     /// The windows and the popover as this window's space drag measured them when it started.
@@ -547,7 +554,7 @@ pub struct Control {
 }
 
 /// Reply blocks by (agent, row id), with the text, link generation and streaming they were made with.
-type Parsed = RefCell<HashMap<(String, usize), (String, u64, bool, Rc<Vec<Block>>)>>;
+type Parsed = RefCell<HashMap<(String, usize), (String, (u64, u64), bool, Rc<Vec<Block>>)>>;
 /// Syntax colours by (language, code); none for a language `syntect` does not know.
 type Highlights = RefCell<HashMap<(String, String), Option<Rc<Vec<Run>>>>>;
 
@@ -639,11 +646,11 @@ impl Client {
             keymap: Keymap::default(), keybind: String::new(), runners: vec![], runners_space: None, command_palette: None, recent_dirs: vec![], palette_artifacts: vec![], palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, routed: vec![], actions_log: vec![], close_window_requested: false,
             settings_open: false, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), settings_status_poll: false, settings_edit: None, command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, running: Default::default(),
-            posted: vec![], toast_sources, title_buttons: HashMap::new(), modes: HashMap::new(), mode_page: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, mode: "spaces".into(), spaces_mode_space: None, surface, pinned: false, usage_open: false, usage_refreshing: false,
+            posted: vec![], toast_sources, title_buttons: HashMap::new(), modes: HashMap::new(), mode_page: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), mode: "spaces".into(), spaces_mode_space: None, surface, pinned: false, usage_open: false, usage_refreshing: false,
             session_show_req: None, orchestrator_dir: None, session_to_show: None, symbols: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], toasts_all: false, procs: crate::procs::Procs::default(), queue: crate::queue::Tray::default(), topic: crate::topic::Line::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
-            sidebar_open: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
+            sidebar_open: false, sidebar_scroll: 0., sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
             window_name: None, name_edit: None, pending_show: None, title_set: String::new(), little: false, pump: None,
         }
     }
@@ -1815,6 +1822,17 @@ impl Client {
             column.state.set_follow_mode(FollowMode::Tail);
         }
     }
+    /// Scroll `agent`'s column by `dy` points (positive is down), or `to` its top or bottom; false when it has no column yet.
+    pub fn scroll_column(&self, agent: &str, dy: Option<f64>, to: Option<&str>) -> bool {
+        let Some(column) = self.columns.get(agent) else { return false };
+        match (to, dy) {
+            (Some("bottom"), _) => self.follow_end(agent),
+            (Some("top"), _) => self.reveal_top(agent),
+            (_, Some(dy)) => column.state.scroll_by(px(dy as f32)),
+            _ => {}
+        }
+        true
+    }
     /// Where `agent`'s column is scrolled: the row at its top (the row count at the end), how far
     /// into that row, and whether it follows the stream.
     pub fn column_scroll(&self, agent: &str) -> Option<(usize, f32, bool)> {
@@ -1848,6 +1866,7 @@ impl Client {
             let earlier = self.earlier_shape(&agent);
             let e = earlier.0;
             let font = self.chat_font(&agent);
+            let generation = self.links.generation_in(&self.agent_place(&agent).map(|p| p.2).unwrap_or_default());
             let Some(t) = self.transcripts.get_mut(&agent) else { continue };
             let changed = t.take_changed();
             let replaced = t.take_replaced();
@@ -1856,7 +1875,7 @@ impl Client {
             let column = self.columns.entry(agent.clone()).or_insert_with(|| {
                 let state = ListState::new(0, ListAlignment::Bottom, px(OVERDRAW));
                 state.set_follow_mode(FollowMode::Tail);
-                Column { state, count: 0, queue: composer::QueueView::default(), reply_ends: vec![], links: 0, earlier: (0, 0), font }
+                Column { state, count: 0, queue: composer::QueueView::default(), reply_ends: vec![], links: (0, 0), earlier: (0, 0), font }
             });
             if column.earlier != earlier && !replaced {
                 column.state.splice(0..column.earlier.0, e);
@@ -1865,7 +1884,6 @@ impl Client {
             let mut from = changed.unwrap_or(usize::MAX);
             // A link that resolved changes what its row shows and how tall it is: every row is
             // measured again and its texts, which a copy reads, are made again.
-            let generation = self.links.generation();
             if column.links != generation {
                 column.links = generation;
                 from = 0;
@@ -2132,6 +2150,9 @@ impl Client {
         }
         if self.usage_open && k.key == "escape" && self.confirmation.is_none() {
             self.close_usage();
+            return true;
+        }
+        if self.switcher_open() && self.switcher_key(&k.key) {
             return true;
         }
         if self.title_menu.is_some() && k.key == "escape" {
@@ -2793,7 +2814,7 @@ impl Client {
         let r = p.rect;
         let native = self.native_panes.contains(&p.leaf.id);
         crate::crash_guard::mark_pane(&p.leaf.id);
-        let spinner = matches!(p.leaf.status, Some(PaneStatus::Working)).then(|| self.spinner(&p.leaf.id, cx));
+        let spinner = matches!(p.leaf.status, Some(PaneStatus::Working { .. })).then(|| self.spinner(&p.leaf.id, cx));
         let body = if self.quarantine.isolates_pane(&p.leaf.id) { self.quarantine_card(&p.leaf.id, &p.leaf.kind, cx) } else { match p.leaf.kind.as_str() {
             "browser" if native => {
                 let state = self.browsers.get(&p.leaf.id).cloned().unwrap_or_default();
@@ -2913,7 +2934,7 @@ impl Client {
                     let title = if failed { title.flex_none().max_w(px(r.w * 0.6)) } else { title.flex_initial() };
                     let named = p.leaf.name.as_ref().or(p.leaf.title.as_ref());
                     if let Some(rn) = self.rename.as_ref().filter(|rn| rn.pane.as_deref() == Some(p.leaf.id.as_str())) {
-                        let field = div().h(px(TITLE - 6.)).px(px(4.)).rounded_sm().bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(sidebar::ACCENT)).overflow_hidden().whitespace_nowrap().flex().items_center()
+                        let field = div().h(px(TITLE - 6.)).px(px(4.)).rounded_sm().bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::ACCENT)).overflow_hidden().whitespace_nowrap().flex().items_center()
                             .child(format!("{}▏", rn.draft));
                         let field = if rn.error.is_some() { field.border_color(rgb(crate::racks::STOPPED)) } else { field };
                         title.child(field).child(recorded(&p.leaf.id, "pane-title", &self.controls)).into_any_element()
@@ -2933,6 +2954,7 @@ impl Client {
                         ("browser", Some(state)) => format!("{} · {}", browser::title(state), p.leaf.id),
                         ("plugin", _) => format!("{} · {}", p.leaf.label, p.leaf.id),
                         ("agent", _) if self.mode == "agents" => format!("{} · {}", self.pane_label(&p.leaf), self.spaces.iter().find(|s| s.site_of(&p.leaf.id).is_some()).map(|s| s.name.as_str()).unwrap_or_default()),
+                        ("empty", _) => format!("{} · {}", crate::tray::NEW_PANE, p.leaf.id),
                         _ => format!("{} · {}", p.leaf.kind, p.leaf.id),
                     }).child(recorded(&p.leaf.id, "pane-title", &self.controls)).into_any_element()
                     }
@@ -3043,8 +3065,12 @@ impl Render for Client {
         self.publish();
         let title = self.window_title();
         if title != self.title_set {
-            window.set_window_title(&title);
             self.title_set = title;
+            // After this frame paints: AppKit retitling the window re-tiles its titlebar, 4 ms a space switch would wait on.
+            cx.spawn_in(window, async move |this, cx| {
+                this.update_in(cx, |this, window, _| window.set_window_title(&this.title_set)).ok();
+            })
+            .detach();
         }
         self.sync_routed();
         // An address edit ends when the keyboard left the GPUI view: a click on the page or on a
@@ -3180,10 +3206,10 @@ impl Render for Client {
         };
         // The part of the target a dragged pane would take: all of it to swap, a half to dock.
         if let Some(h) = self.grid_drop_highlight() {
-            root = root.child(div().absolute().left(px(h.x)).top(px(h.y)).w(px(h.w)).h(px(h.h)).rounded_md().bg(rgba(0x7fb89a24)).border_2().border_color(rgb(crate::racks::ACCENT)));
+            root = root.child(div().absolute().left(px(h.x)).top(px(h.y)).w(px(h.w)).h(px(h.h)).rounded_md().bg(rgba(crate::racks::DROP_TARGET_RGBA)).border_2().border_color(rgb(crate::racks::ACCENT)));
         }
         if let Some(b) = self.edge_bar() {
-            root = root.child(div().absolute().left(px(b.x)).top(px(b.y)).w(px(b.w)).h(px(b.h)).bg(rgba(0x7fb89a99)));
+            root = root.child(div().absolute().left(px(b.x)).top(px(b.y)).w(px(b.w)).h(px(b.h)).bg(rgba(crate::racks::DROP_BAR_RGBA)));
         }
         // The tray chip over the grid and its cards, and its list while open.
         if self.tray_open.is_some() && !self.tray_is_open() {
@@ -3334,8 +3360,8 @@ struct Column {
     queue: composer::QueueView,
     /// The replies drawn with their buttons on a line under them (`Transcript::turn_ends`).
     reply_ends: Vec<usize>,
-    /// The links generation the rows were measured at (`LinkState::generation`).
-    links: u64,
+    /// The links generation the rows were measured at (`LinkState::generation_in`).
+    links: (u64, u64),
     /// The earlier conversations' items as last laid out (`Client::earlier_shape`).
     earlier: (usize, u64),
     /// The `chat.font.size` the rows were measured at (`Client::chat_font`).
@@ -3495,10 +3521,10 @@ impl Client {
             Kind::Reply(x) => {
                 let blocks = {
                     let mut cache = self.parsed.borrow_mut();
-                    let generation = self.links.generation();
+                    let generation = self.links.generation_in(&texts.dir);
                     // The last row of a busy agent is still streaming.
                     let streaming = live && t.busy() && ix + 1 == t.rows.len();
-                    let entry = cache.entry((texts.agent.clone(), row.id)).or_insert_with(|| (String::new(), u64::MAX, false, Rc::new(vec![])));
+                    let entry = cache.entry((texts.agent.clone(), row.id)).or_insert_with(|| (String::new(), (u64::MAX, u64::MAX), false, Rc::new(vec![])));
                     if entry.0 != *x || entry.1 != generation || entry.2 != streaming {
                         *entry = (x.clone(), generation, streaming, Rc::new(self.linked_blocks(agent, &markdown::parse(x), streaming)));
                     }
@@ -3818,7 +3844,7 @@ fn paint_ring(bounds: Bounds<Pixels>, fraction: f32, tint: u32, window: &mut Win
     };
     let top = -PI / 2.;
     if let Some(track) = arc(top, top + 2. * PI) {
-        window.paint_path(track, rgba(0xffffff26));
+        window.paint_path(track, rgba(crate::racks::FILL_RGBA));
     }
     if fraction > 0. && let Some(used) = arc(top, top + 2. * PI * fraction.min(1.)) {
         window.paint_path(used, rgb(tint));

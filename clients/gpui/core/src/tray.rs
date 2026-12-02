@@ -130,10 +130,13 @@ pub fn list_rect(chip: Rect, edge: Dir, rows: usize, area: Rect) -> Rect {
     Rect { x: clamp(x, area.x, w, area.w), y: clamp(y, area.y, h, area.h), w, h }
 }
 
+/// What every list and title calls a pane whose type is not chosen yet.
+pub const NEW_PANE: &str = "New pane";
+
 /// The name a tray row shows for a pane: its agent or page, never a status.
 pub fn title(leaf: &Leaf) -> String {
     match leaf.kind.as_str() {
-        "empty" => "Empty pane".into(),
+        "empty" => NEW_PANE.into(),
         "terminal" => leaf.harness.as_deref().map_or_else(|| "Terminal".into(), crate::settings::agent_title),
         "web" | "plugin" => leaf.label.clone(),
         "browser" => {
@@ -299,7 +302,7 @@ mod tests {
         assert_eq!(title(&Leaf { label: "notes".into(), ..leaf("web") }), "notes");
         assert_eq!(title(&Leaf { url: Some("https://user@example.com:8080/a?b".into()), ..leaf("browser") }), "example.com");
         assert_eq!(title(&Leaf { url: Some("about:blank".into()), ..leaf("browser") }), "about:blank");
-        assert_eq!(title(&leaf("empty")), "Empty pane");
+        assert_eq!(title(&leaf("empty")), NEW_PANE);
         assert_eq!(title(&leaf("gizmo")), "Pane");
     }
 }

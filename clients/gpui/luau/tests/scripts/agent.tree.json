@@ -124,6 +124,7 @@
             }
           ],
           "component" : "Column",
+          "key" : "user0",
           "modifiers" : [
             {
               "padding" : [
@@ -196,6 +197,7 @@
             }
           ],
           "component" : "Column",
+          "key" : "thought2",
           "modifiers" : [
             {
               "padding" : [
@@ -312,6 +314,7 @@
             }
           ],
           "component" : "Column",
+          "key" : "tool_call3\/aaaaa_01Aa4aAaAAaa6aaaa9aAaAAA\/1",
           "modifiers" : [
             {
               "padding" : [
@@ -384,6 +387,7 @@
             }
           ],
           "component" : "Column",
+          "key" : "thought5",
           "modifiers" : [
             {
               "padding" : [
@@ -500,6 +504,7 @@
             }
           ],
           "component" : "Column",
+          "key" : "tool_call6\/aaaaa_01AAAaAA5Aa2AA8AAAA69AAa\/1",
           "modifiers" : [
             {
               "padding" : [
@@ -616,6 +621,7 @@
             }
           ],
           "component" : "Column",
+          "key" : "tool_call8\/aaaaa_01AaAaA4aaaAaA5a3AAAaaaa\/1",
           "modifiers" : [
             {
               "padding" : [
@@ -732,6 +738,7 @@
             }
           ],
           "component" : "Column",
+          "key" : "tool_call10\/aaaaa_013aaAAAAa3AaaaA26a2AAAa\/1",
           "modifiers" : [
             {
               "padding" : [

@@ -15,7 +15,7 @@ type Parsed = Rc<Result<Rc<Spec>, String>>;
 pub const HEIGHT: f32 = 200.;
 
 /// The series colours, in the order series first appear.
-const PALETTE: [u32; 6] = [0x7fb89a, 0x6aa6d6, 0xd9a55b, 0xc47fb8, 0xd07a6a, 0x9a8fd6];
+const PALETTE: [u32; 6] = crate::racks::CHART_SERIES;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mark {
@@ -183,7 +183,7 @@ impl Plot for ChartPlot {
         let bottom = f32::from(bounds.size.height) - 18.;
         let y_of = |v: f64| bottom - ((v - lo) / (hi - lo).max(f64::EPSILON)) as f32 * (bottom - top);
         let at = |x: f32, y: f32| gpui::point(o.x + px(x), o.y + px(y));
-        let dim: gpui::Hsla = rgb(0x8fa89b).into();
+        let dim: gpui::Hsla = rgb(crate::racks::TEXT_SECONDARY).into();
         let mut labels = Vec::new();
         let mut v = lo;
         while v <= hi + step / 2. {
@@ -192,7 +192,7 @@ impl Plot for ChartPlot {
             grid.move_to(at(left, y));
             grid.line_to(at(right, y));
             if let Ok(path) = grid.build() {
-                window.paint_path(path, rgb(if v == 0. { 0x3d5247 } else { 0x22302a }));
+                window.paint_path(path, rgb(if v == 0. { crate::racks::LINE_DIVIDER } else { crate::racks::SURFACE_CONTROL }));
             }
             labels.push(Text::new(fmt(v, step), gpui::point(px(left - 6.), px(y - 6.)), dim).align(gpui::TextAlign::Right));
             v += step;
@@ -299,14 +299,14 @@ pub(super) fn chart_el(code: &str, texts: &mut Texts, cx: &mut Context<Client>) 
             entry["height"] = json!(HEIGHT);
             let copied = code.to_owned();
             let id = format!("copy-chart-{}-{nth}", texts.row);
-            let mut legend = div().flex().flex_wrap().gap_3().px_2().pb_2().text_xs().text_color(rgb(0x8fa89b));
+            let mut legend = div().flex().flex_wrap().gap_3().px_2().pb_2().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY));
             for (si, s) in spec.series.iter().enumerate().filter(|(_, s)| !s.is_empty()) {
                 legend = legend.child(div().flex().items_center().gap_1().child(div().size(px(8.)).rounded_sm().bg(color(si, 1.))).child(s.clone()));
             }
-            Ok(div().rounded_sm().bg(rgb(CODE_BG)).border_1().border_color(rgb(0x2c3d34)).flex().flex_col().overflow_hidden()
-                .child(div().h(px(20.)).px_2().flex().items_center().justify_between().bg(rgb(CODE_HEADER)).text_xs().text_color(rgb(0x8fa89b))
+            Ok(div().rounded_sm().bg(rgb(CODE_BG)).border_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).flex().flex_col().overflow_hidden()
+                .child(div().h(px(20.)).px_2().flex().items_center().justify_between().bg(rgb(CODE_HEADER)).text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY))
                     .child("chart")
-                    .child(div().id(gpui::ElementId::Name(id.into())).px_1().rounded_sm().cursor_pointer().bg(rgb(0x22302a)).child("Copy")
+                    .child(div().id(gpui::ElementId::Name(id.into())).px_1().rounded_sm().cursor_pointer().bg(rgb(crate::racks::SURFACE_RAISED)).child("Copy")
                         .on_mouse_down(MouseButton::Left, cx.listener(move |_, _, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
                             cx.stop_propagation();

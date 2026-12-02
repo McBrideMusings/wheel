@@ -33,15 +33,15 @@ pub enum SettingsEdit {
     Search(Topic),
 }
 
-pub(super) const PANEL: u32 = 0x17201c;
-pub(super) const BOX: u32 = 0x1d2823;
-pub(super) const LINE: u32 = 0x2c3d34;
-pub(super) const TEXT: u32 = 0xd9e8e1;
-pub(super) const DIM: u32 = 0x8fa89b;
-pub(super) const ACCENT: u32 = 0x31483e;
-const ORANGE: u32 = 0xe0b070;
-const RED: u32 = 0xe07070;
-const GREEN: u32 = 0x6fcf97;
+pub(super) const PANEL: u32 = crate::racks::SURFACE_SHEET;
+pub(super) const BOX: u32 = crate::racks::SURFACE_CARD;
+pub(super) const LINE: u32 = crate::racks::LINE_HAIRLINE;
+pub(super) const TEXT: u32 = crate::racks::TEXT_PRIMARY;
+pub(super) const DIM: u32 = crate::racks::TEXT_SECONDARY;
+pub(super) const SELECTED: u32 = crate::racks::SURFACE_SELECTED;
+const ORANGE: u32 = crate::racks::NEEDS_YOU;
+const RED: u32 = crate::racks::STOPPED;
+const GREEN: u32 = crate::racks::DONE;
 
 pub(super) fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
@@ -777,7 +777,7 @@ impl Client {
         let mut tabs = div().flex().gap_1().px_3().py_2().border_b_1().border_color(rgb(LINE)).flex_wrap();
         for tab in Tab::ALL {
             let active = self.settings.tab == tab;
-            tabs = tabs.child(div().px_2().py(px(3.)).rounded_sm().cursor_pointer().bg(rgb(if active { ACCENT } else { BOX })).text_xs()
+            tabs = tabs.child(div().px_2().py(px(3.)).rounded_sm().cursor_pointer().bg(rgb(if active { SELECTED } else { BOX })).text_xs()
                 .on_mouse_down(MouseButton::Left, click(cx, move |this| {
                     this.settings_tab(tab);
                 }))
@@ -792,7 +792,7 @@ impl Client {
             Tab::Speech => self.speech_page(cx),
             Tab::Devices => self.devices_page(cx),
         };
-        let mut card = div().w(px(card_w)).h(px(card_h)).flex().flex_col().rounded_md().bg(rgb(PANEL)).border_1().border_color(rgb(0x3d5247)).text_color(rgb(TEXT)).text_sm().overflow_hidden()
+        let mut card = div().w(px(card_w)).h(px(card_h)).flex().flex_col().rounded_md().bg(rgb(PANEL)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).text_color(rgb(TEXT)).text_sm().overflow_hidden()
             .on_mouse_down(MouseButton::Left, click(cx, |this| {
                 // A press on the card outside a field ends the field's edit.
                 this.settings_edit = None;
@@ -803,7 +803,7 @@ impl Client {
         if let Some((name, files)) = self.settings.builtins.edited.clone() {
             card = card.child(self.edited_sheet(&name, &files, cx));
         }
-        div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(0x0000008c)).flex().justify_center().items_center()
+        div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA)).flex().justify_center().items_center()
             .on_mouse_down(MouseButton::Left, click(cx, |this| {
                 this.close_settings();
             }))
@@ -1214,7 +1214,7 @@ impl Client {
             })));
         let mut form = div().flex().flex_col().gap_3().child(head).child(body).child(footer);
         if show_toml {
-            form = form.child(div().p_2().rounded_sm().bg(rgb(0x0e1311)).border_1().border_color(rgb(LINE)).font_family("Menlo").text_xs().child(self.settings.topic_toml(topic)));
+            form = form.child(div().p_2().rounded_sm().bg(rgb(crate::racks::BG_PANE)).border_1().border_color(rgb(LINE)).font_family("Menlo").text_xs().child(self.settings.topic_toml(topic)));
         }
         self.content(layer, form, cx)
     }
@@ -1238,7 +1238,7 @@ impl Client {
                 for choice in &setting.choices {
                     let (c, f) = (choice.clone(), field.clone());
                     let active = *choice == value;
-                    row = row.child(div().px_2().py(px(2.)).rounded_sm().cursor_pointer().text_xs().bg(rgb(if active { ACCENT } else { BOX })).child(choice.clone())
+                    row = row.child(div().px_2().py(px(2.)).rounded_sm().cursor_pointer().text_xs().bg(rgb(if active { SELECTED } else { BOX })).child(choice.clone())
                         .on_mouse_down(MouseButton::Left, click(cx, move |this| {
                             this.write_control(&f, c.clone());
                         })));
@@ -1305,7 +1305,7 @@ impl Client {
             }
         };
         let f = field.clone();
-        let reset = div().px_1().cursor_pointer().text_color(rgb(if stored.is_some() { TEXT } else { 0x00000000 })).child("↶")
+        let reset = div().px_1().cursor_pointer().text_color(if stored.is_some() { gpui::Hsla::from(rgb(TEXT)) } else { gpui::transparent_black() }).child("↶")
             .on_mouse_down(MouseButton::Left, click(cx, move |this| {
                 if this.settings.stored(&f).is_some() {
                     this.clear_setting(&f);
@@ -1397,7 +1397,7 @@ impl Client {
         }
         if let Some(offered) = m.offered {
             let downloading = m.downloading.filter(|(x, _)| *x == offered);
-            let mut row = div().flex().items_start().gap_2().px_3().py_2().bg(rgb(0x1f2b26))
+            let mut row = div().flex().items_start().gap_2().px_3().py_2().bg(rgb(crate::racks::SURFACE_CARD))
                 .child(div().flex_1().min_w_0().text_xs().child(match downloading {
                     Some((_, f)) => format!("Downloading {} ({}), {}%", offered.name, offered.size(), (f * 100.).floor() as u32),
                     None => crate::speech_settings::offer(&offered, &root),
@@ -1429,7 +1429,7 @@ impl Client {
                 .child(div().text_xs().text_color(rgb(DIM)).child(role))
                 .child(div().text_xs().text_color(rgb(DIM)).overflow_hidden().whitespace_nowrap().child(format!("From {}", model.source)))
                 .child(div().text_xs().text_color(rgb(DIM)).child(model::tilde(&model.dir(&root).to_string_lossy())))
-                .child(div().text_xs().text_color(rgb(if on_disk { 0x7fb89a } else { DIM })).child(status));
+                .child(div().text_xs().text_color(rgb(if on_disk { crate::racks::ACCENT } else { DIM })).child(status));
             let folder = model.folder;
             let mut actions = div().flex_none().flex().gap_1();
             if downloading.is_some() {
@@ -1469,7 +1469,7 @@ impl Client {
         let mut list = div().flex().flex_col().gap_2();
         for file in files {
             list = list.child(div().font_weight(FontWeight::SEMIBOLD).child(file.path.clone()))
-                .child(div().p_2().rounded_sm().bg(rgb(0x0e1311)).font_family("Menlo").text_xs().child(file.diff.clone()));
+                .child(div().p_2().rounded_sm().bg(rgb(crate::racks::BG_PANE)).font_family("Menlo").text_xs().child(file.diff.clone()));
         }
         let (n1, n2) = (name.to_owned(), name.to_owned());
         div().flex().flex_col().gap_2().p_3().border_t_1().border_color(rgb(LINE)).max_h(px(300.))
@@ -1501,8 +1501,8 @@ impl Client {
             return col;
         }
         let tint = |id: &str| match id {
-            "wheel" => 0x8fa89b,
-            "all" => 0x6fa8dc,
+            "wheel" => crate::racks::TEXT_SECONDARY,
+            "all" => crate::racks::ACCENT,
             _ => GREEN,
         };
         let summary = |file: &wheel_proto::GuidanceFile| {
@@ -1542,7 +1542,7 @@ impl Client {
             docs = docs.child(row(name.clone(), name.clone(), summary(file), Some(file.path.clone()), Some(name.clone()), true, cx));
         }
         let mut preview = div().flex_1().flex().flex_col().gap_2()
-            .child(div().flex().items_center().gap_1().font_weight(FontWeight::SEMIBOLD).child("What").child(div().px_2().rounded_md().bg(rgba(0x6fcf972e)).child(g.preview_agent.clone())).child("is given"))
+            .child(div().flex().items_center().gap_1().font_weight(FontWeight::SEMIBOLD).child("What").child(div().px_2().rounded_md().bg(rgba((crate::racks::DONE << 8) | 0x2E)).child(g.preview_agent.clone())).child("is given"))
             .child(div().text_xs().text_color(rgb(DIM)).child("Read-only: Wheel’s guidance, then yours for every agent, then yours for this agent. Press an agent on the left to see its text. The pane’s artifacts and seat line are added when the pane starts."));
         for segment in g.segments() {
             let empty = segment.text.is_empty();
@@ -1562,7 +1562,7 @@ impl Client {
         for space in &self.spaces {
             let selected = self.settings.project.as_ref() == Some(&space.id);
             let id = space.id.clone();
-            list = list.child(div().flex().flex_col().p_2().rounded_sm().cursor_pointer().bg(rgb(if selected { ACCENT } else { BOX }))
+            list = list.child(div().flex().flex_col().p_2().rounded_sm().cursor_pointer().bg(rgb(if selected { SELECTED } else { BOX }))
                 .child(space.name.clone()).child(div().text_xs().text_color(rgb(DIM)).overflow_hidden().whitespace_nowrap().child(model::tilde(&space.cwd)))
                 .on_mouse_down(MouseButton::Left, click(cx, move |this| {
                     this.select_settings_project(&id);
@@ -1604,7 +1604,7 @@ impl Client {
         for address in &info.addresses {
             let active = d.address() == Some(address.as_str());
             let a = address.clone();
-            addresses = addresses.child(div().px_2().py(px(2.)).rounded_sm().cursor_pointer().text_xs().bg(rgb(if active { ACCENT } else { BOX })).child(address.clone())
+            addresses = addresses.child(div().px_2().py(px(2.)).rounded_sm().cursor_pointer().text_xs().bg(rgb(if active { SELECTED } else { BOX })).child(address.clone())
                 .on_mouse_down(MouseButton::Left, click(cx, move |this| {
                     this.settings.devices.picked = Some(a.clone());
                 })));
@@ -1632,11 +1632,11 @@ impl Client {
             Some(rows) => {
                 let n = rows.len().max(1);
                 let cell = (220. / n as f32).floor().max(1.);
-                let mut grid = div().flex().flex_col().p_2().bg(rgb(0xffffff)).rounded_sm();
+                let mut grid = div().flex().flex_col().p_2().bg(rgb(crate::racks::QR_LIGHT)).rounded_sm();
                 for r in rows {
                     let mut line = div().flex();
                     for ch in r.chars() {
-                        line = line.child(div().w(px(cell)).h(px(cell)).bg(rgb(if ch == '1' { 0x000000 } else { 0xffffff })));
+                        line = line.child(div().w(px(cell)).h(px(cell)).bg(rgb(if ch == '1' { crate::racks::QR_DARK } else { crate::racks::QR_LIGHT })));
                     }
                     grid = grid.child(line);
                 }
@@ -1707,11 +1707,11 @@ fn divider() -> gpui::Div {
 }
 
 pub(super) fn checkbox(on: bool) -> gpui::Div {
-    div().w(px(14.)).h(px(14.)).rounded_sm().border_1().border_color(rgb(0x5a7266)).bg(rgb(if on { 0x7fb89a } else { PANEL })).flex().items_center().justify_center().text_xs().text_color(rgb(0x0e1311)).child(if on { "✓" } else { "" })
+    div().w(px(14.)).h(px(14.)).rounded_sm().border_1().border_color(rgb(crate::racks::TEXT_TERTIARY)).bg(rgb(if on { crate::racks::ACCENT } else { PANEL })).flex().items_center().justify_center().text_xs().text_color(rgb(crate::racks::BG_PANE)).child(if on { "✓" } else { "" })
 }
 
 fn switch(on: bool) -> gpui::Div {
-    div().w(px(30.)).h(px(16.)).rounded_full().bg(rgb(if on { 0x7fb89a } else { 0x3d5247 })).flex().items_center().child(div().w(px(12.)).h(px(12.)).rounded_full().bg(rgb(0xf0f0f0)).ml(px(if on { 16. } else { 2. })))
+    div().w(px(30.)).h(px(16.)).rounded_full().bg(rgb(if on { crate::racks::ACCENT } else { crate::racks::LINE_DIVIDER })).flex().items_center().child(div().w(px(12.)).h(px(12.)).rounded_full().bg(rgb(crate::racks::TEXT_PRIMARY)).ml(px(if on { 16. } else { 2. })))
 }
 
 /// A press handler that runs `act`, stops the press reaching what lies beneath and redraws.
@@ -1738,21 +1738,21 @@ pub(super) fn button(label: &str, on: impl Fn(&MouseDownEvent, &mut Window, &mut
 }
 
 fn button_state(label: &str, disabled: bool, on: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static) -> gpui::Div {
-    div().px_2().py(px(2.)).rounded_sm().text_xs().bg(rgb(if disabled { BOX } else { ACCENT })).text_color(rgb(if disabled { DIM } else { TEXT })).cursor_pointer().child(label.to_owned()).on_mouse_down(MouseButton::Left, on)
+    div().px_2().py(px(2.)).rounded_sm().text_xs().bg(rgb(if disabled { BOX } else { SELECTED })).text_color(rgb(if disabled { DIM } else { TEXT })).cursor_pointer().child(label.to_owned()).on_mouse_down(MouseButton::Left, on)
 }
 
 /// A one-line field: its text, or its placeholder greyed and italic when it is empty; its input
 /// (`fields`) while it is edited, a red border when refused.
 fn text_field(text: &str, placeholder: &str, editing: Option<gpui::AnyElement>, refused: bool, saving: bool, on: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static) -> gpui::Div {
     let empty = text.is_empty();
-    let mut f = div().flex_1().min_w(px(0.)).px_2().py(px(3.)).rounded_sm().bg(rgb(0x0e1311)).border_1().border_color(rgb(if refused { RED } else if editing.is_some() { 0x7fb89a } else { LINE }))
+    let mut f = div().flex_1().min_w(px(0.)).px_2().py(px(3.)).rounded_sm().bg(rgb(crate::racks::BG_PANE)).border_1().border_color(rgb(if refused { RED } else if editing.is_some() { crate::racks::ACCENT } else { LINE }))
         .overflow_hidden().whitespace_nowrap().flex().items_center().cursor_text().on_mouse_down(MouseButton::Left, on);
     if saving {
         f = f.text_color(rgb(DIM));
     }
     match editing {
         Some(input) => f.child(div().flex_1().min_w(px(0.)).child(input)),
-        None if empty => f.child(div().text_color(rgb(0x5a7266)).italic().child(placeholder.to_owned())),
+        None if empty => f.child(div().text_color(rgb(crate::racks::TEXT_TERTIARY)).italic().child(placeholder.to_owned())),
         None => f.child(text.to_owned()),
     }
 }
@@ -1762,7 +1762,7 @@ fn segmented(items: &[(&str, bool)], disabled: bool, cx: &mut Context<Client>, p
     let mut row = div().flex().gap_1().flex_none();
     for (index, (label, active)) in items.iter().enumerate() {
         let pick = pick.clone();
-        row = row.child(div().px_2().py(px(2.)).rounded_sm().text_xs().cursor_pointer().bg(rgb(if *active { ACCENT } else { BOX })).text_color(rgb(if disabled { DIM } else { TEXT })).child(label.to_string())
+        row = row.child(div().px_2().py(px(2.)).rounded_sm().text_xs().cursor_pointer().bg(rgb(if *active { SELECTED } else { BOX })).text_color(rgb(if disabled { DIM } else { TEXT })).child(label.to_string())
             .on_mouse_down(MouseButton::Left, click(cx, move |this| {
                 if !disabled {
                     pick(this, index);

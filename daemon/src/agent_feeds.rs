@@ -29,9 +29,20 @@ fn field<'a>(args: &'a Value, field: &str, what: &str, takes: &str) -> Result<&'
         .ok_or_else(|| format!("wheel.{what} takes {takes}; {field} is missing"))
 }
 
-/// The transcript feed's value: every event the agent holds now, queued messages included.
+/// The transcript feed's value: every event the agent holds now, queued messages included, each
+/// with its `seq`.
 fn transcript_value(name: &str, attachment: &AgentAttachment) -> Value {
-    json!({"agent": name, "events": attachment.events})
+    let events: Vec<Value> = attachment.events.iter().enumerate().filter_map(|(i, e)| numbered(e, i as u64)).collect();
+    json!({"agent": name, "events": events})
+}
+
+/// Event `event` as the feed carries it: its JSON with `seq`, the number a pane keys its row by.
+/// A merge keeps the seq of the event it replaces and an append takes the last one's plus one, so
+/// the fold's removals (the cap, a retraction) leave every other event's seq as it was.
+fn numbered(event: &StampedEvent, seq: u64) -> Option<Value> {
+    let mut value = serde_json::to_value(event).ok()?;
+    value.as_object_mut()?.insert("seq".into(), seq.into());
+    Some(value)
 }
 
 /// Fold live event `event` into transcript `value` (`{agent, events}`) the way the agent folds
@@ -66,13 +77,14 @@ fn fold_transcript(value: &mut Value, event: &StampedEvent) -> Option<Value> {
     match fold_event(last.as_mut().map(|e| &mut e.event), &event.event) {
         Fold::Dropped => None,
         Fold::Merged(_) => {
-            let merged = serde_json::to_value(last?).ok()?;
             let i = events.len() - 1;
+            let merged = numbered(&last?, events[i]["seq"].as_u64()?)?;
             events[i] = merged.clone();
             Some(json!([{"op": "replace", "path": format!("/events/{i}"), "value": merged}]))
         }
         Fold::Append => {
-            let item = serde_json::to_value(event).ok()?;
+            let seq = events.last().and_then(|e| e["seq"].as_u64()).map_or(0, |s| s + 1);
+            let item = numbered(event, seq)?;
             events.push(item.clone());
             let mut ops = vec![json!({"op": "add", "path": "/events/-", "value": item})];
             if events.len() > TRANSCRIPT_CAP {
@@ -284,6 +296,34 @@ mod tests {
             AgentEvent::Retract { turn: 9 },
         ]);
         assert_eq!(value, reader);
-        assert_eq!(value["events"], json!([{"at": 1, "kind": "user", "turn": 2, "text": "b"}]));
+        assert_eq!(value["events"], json!([{"at": 1, "kind": "user", "turn": 2, "text": "b", "seq": 1}]));
+    }
+
+    fn seqs(value: &Value) -> Vec<u64> {
+        value["events"].as_array().unwrap().iter().map(|e| e["seq"].as_u64().unwrap()).collect()
+    }
+
+    #[test]
+    fn each_event_keeps_its_seq_through_merges_and_removals() {
+        let (value, reader) = fold_all(vec![
+            AgentEvent::User { turn: 1, text: "a".into() },
+            AgentEvent::TurnStart { turn: 1 },
+            AgentEvent::Text { text: "he".into() },
+            AgentEvent::Text { text: "llo".into() },
+            AgentEvent::User { turn: 2, text: "b".into() },
+            AgentEvent::Retract { turn: 1 },
+        ]);
+        assert_eq!(value, reader);
+        // the first event is 0, the merged reply keeps 2, and the retraction leaves 2 and 3 as they were
+        assert_eq!(seqs(&value), [2, 3]);
+        assert_eq!(value["events"][0]["text"], "hello");
+
+        let mut value = json!({"agent": "a", "events": []});
+        for i in 0..TRANSCRIPT_CAP + 2 {
+            fold_transcript(&mut value, &ev(AgentEvent::User { turn: i as u64, text: "x".into() }));
+        }
+        let kept = seqs(&value);
+        assert_eq!(kept.len(), TRANSCRIPT_CAP);
+        assert_eq!((kept[0], kept[TRANSCRIPT_CAP - 1]), (2, TRANSCRIPT_CAP as u64 + 1), "the cap drops the oldest and renumbers nothing");
     }
 }

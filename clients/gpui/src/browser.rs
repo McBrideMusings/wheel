@@ -112,7 +112,7 @@ pub fn chrome(pane: &str, state: &BrowserState, width: f32, editing: Option<gpui
     let button = |label: &'static str, name: &'static str, enabled: bool, press: Press, cx: &mut Context<Client>| {
         let pane = pane.to_owned();
         let mut b = div().relative().w(px(26.)).h(px(24.)).rounded_sm().flex().items_center().justify_center().flex_none()
-            .text_color(rgb(if enabled { 0xd9e8e1 } else { 0x4d5f57 })).child(label)
+            .text_color(rgb(if enabled { crate::racks::TEXT_PRIMARY } else { crate::racks::TEXT_TERTIARY })).child(label)
             .child(crate::view::recorded(&pane, &format!("browser:{name}"), controls));
         if enabled {
             b = b.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
@@ -134,18 +134,18 @@ pub fn chrome(pane: &str, state: &BrowserState, width: f32, editing: Option<gpui
         let pane = pane.to_owned();
         // The field takes what the buttons leave and clips a long address at its end, as the
         // Swift field truncates its tail; it never widens the row.
-        let mut field = div().relative().flex_1().min_w(px(0.)).ml(px(6.)).px(px(6.)).h(px(22.)).rounded_md().border_1().border_color(rgb(0x3d5247)).bg(rgb(0x0e1311))
+        let mut field = div().relative().flex_1().min_w(px(0.)).ml(px(6.)).px(px(6.)).h(px(22.)).rounded_md().border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).bg(rgb(crate::racks::BG_PANE))
             .flex().items_center().gap_1().overflow_hidden().whitespace_nowrap().text_xs().cursor_text()
             .child(crate::view::recorded(&pane, "browser:address", controls));
         let is_editing = editing.is_some();
         field = match editing {
-            Some(input) => field.border_color(rgb(0x7fb89a)).child(div().flex_1().min_w(px(0.)).text_color(rgb(0xd9e8e1)).child(input)),
+            Some(input) => field.border_color(rgb(crate::racks::ACCENT)).child(div().flex_1().min_w(px(0.)).text_color(rgb(crate::racks::TEXT_PRIMARY)).child(input)),
             None => match shown(&state.address) {
-                Shown::Blank => field.child(div().text_color(rgb(0x4d5f57)).child(PLACEHOLDER)),
-                Shown::Web { secure, host, rest } => field.children(secure.then(|| div().flex_none().text_color(rgb(0x8fa89b)).child("🔒")))
-                    .child(div().flex_none().text_color(rgb(0xd9e8e1)).child(host)).child(div().min_w(px(0.)).overflow_hidden().text_color(rgb(0x8fa89b)).child(rest)),
-                Shown::File { folder, name } => field.child(div().min_w(px(0.)).overflow_hidden().text_color(rgb(0x8fa89b)).child(format!("▭ {folder}"))).child(div().flex_none().text_color(rgb(0xd9e8e1)).child(name)),
-                Shown::Other(text) => field.child(div().min_w(px(0.)).overflow_hidden().text_color(rgb(0xd9e8e1)).child(text)),
+                Shown::Blank => field.child(div().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(PLACEHOLDER)),
+                Shown::Web { secure, host, rest } => field.children(secure.then(|| div().flex_none().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("🔒")))
+                    .child(div().flex_none().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(host)).child(div().min_w(px(0.)).overflow_hidden().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(rest)),
+                Shown::File { folder, name } => field.child(div().min_w(px(0.)).overflow_hidden().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(format!("▭ {folder}"))).child(div().flex_none().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(name)),
+                Shown::Other(text) => field.child(div().min_w(px(0.)).overflow_hidden().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(text)),
             },
         };
         if !is_editing {
@@ -160,7 +160,7 @@ pub fn chrome(pane: &str, state: &BrowserState, width: f32, editing: Option<gpui
     row = row.child(field);
     if state.loading {
         let w = (width - 16.) * state.progress.max(0.05) as f32;
-        row = row.child(div().absolute().left(px(8.)).bottom_0().h(px(2.)).w(px(w.max(0.))).bg(rgb(0x7fb89a)));
+        row = row.child(div().absolute().left(px(8.)).bottom_0().h(px(2.)).w(px(w.max(0.))).bg(rgb(crate::racks::ACCENT)));
     }
     row
 }
@@ -169,11 +169,11 @@ pub fn chrome(pane: &str, state: &BrowserState, width: f32, editing: Option<gpui
 /// (the Swift client's `BrowserFailure`).
 pub fn failure_card(pane: &str, failure: &crate::native::Failure, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Div {
     let pane = pane.to_owned();
-    div().size_full().min_h(px(0.)).overflow_hidden().flex().flex_col().items_center().justify_center().gap(px(6.)).p(px(12.)).bg(rgb(0x17201c)).text_color(rgb(0x8fa89b))
-        .child(div().flex_none().text_color(rgb(0xd9e8e1)).child("Can’t open this page"))
+    div().size_full().min_h(px(0.)).overflow_hidden().flex().flex_col().items_center().justify_center().gap(px(6.)).p(px(12.)).bg(rgb(crate::racks::SURFACE_SHEET)).text_color(rgb(crate::racks::TEXT_SECONDARY))
+        .child(div().flex_none().text_color(rgb(crate::racks::TEXT_PRIMARY)).child("Can’t open this page"))
         .child(div().flex_none().text_xs().text_center().child(failure.message.clone()))
         .child(div().flex_none().text_xs().overflow_hidden().whitespace_nowrap().w_full().text_center().text_ellipsis_middle().child(failure.address.clone()))
-        .child(div().relative().mt(px(8.)).px_2().py_1().rounded_sm().cursor_pointer().bg(rgb(0x31483e)).text_color(rgb(0xd9e8e1)).child("Try Again")
+        .child(div().relative().mt(px(8.)).px_2().py_1().rounded_sm().cursor_pointer().bg(rgb(crate::racks::SURFACE_SELECTED)).text_color(rgb(crate::racks::TEXT_PRIMARY)).child("Try Again")
             .child(crate::view::recorded(&pane, "browser:retry", controls))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                 this.browser_press(&pane, Press::Retry);

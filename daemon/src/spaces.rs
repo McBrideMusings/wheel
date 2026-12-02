@@ -3039,6 +3039,7 @@ impl AppState {
             .iter()
             .filter(|t| t.info().alive)
             .map(|t| {
+                t.end_ended_programs();
                 let claimed = self.claimed_agents(&t.id);
                 let reported = self.context_reports.lock().unwrap().get(&t.id).copied();
                 let reported_conversation = self.conversation_reports.lock().unwrap().get(&t.id).cloned();

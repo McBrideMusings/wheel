@@ -5,12 +5,18 @@ local M = {}
 
 local HEIGHT = 28
 
--- `status`: the wheel.agent.status value (or nil before it is read).
-function M.view(pane, status, stale)
-    local st = status and status.state or {}
-    local phase = st.phase or "…"
-    local queued = st.queued or 0
-    local right = (if queued > 0 then queued .. " queued" else "") .. (if stale then (if queued > 0 then "  " else "") .. "stale" else "")
+-- `status`: a computed of `{ value = the wheel.agent.status value (nil before it is read), stale }`. Each text and colour
+-- is its own computed, so a status change writes only the properties that differ.
+function M.view(pane, status)
+    local function st() return (status:get().value or {}).state or {} end
+    local phase = ui.computed(function() return st().phase or "…" end)
+    local stale = ui.computed(function() return status:get().stale end)
+    local right = ui.computed(function()
+        local queued = st().queued or 0
+        local is_stale = stale:get()
+        return (if queued > 0 then queued .. " queued" else "")
+            .. (if is_stale then (if queued > 0 then "  " else "") .. "stale" else "")
+    end)
     return ui.Row{
         spacing = 8,
         children = {
@@ -19,7 +25,7 @@ function M.view(pane, status, stale)
                 text = phase,
                 modifiers = {
                     { font = { size = 12, weight = "regular", design = "default" } },
-                    { foregroundStyle = if phase == "busy" then "orange" else "secondary" },
+                    { foregroundStyle = ui.computed(function() return if phase:get() == "busy" then "orange" else "secondary" end) },
                     { frame = { minWidth = 56, alignment = "leading" } },
                 },
             },
@@ -27,7 +33,7 @@ function M.view(pane, status, stale)
                 text = right,
                 modifiers = {
                     { font = { size = 12, weight = "regular", design = "default" } },
-                    { foregroundStyle = if stale then "red" else "secondary" },
+                    { foregroundStyle = ui.computed(function() return if stale:get() then "red" else "secondary" end) },
                     { frame = { minWidth = 96, alignment = "trailing" } },
                 },
             },

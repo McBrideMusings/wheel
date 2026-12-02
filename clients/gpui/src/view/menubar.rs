@@ -41,10 +41,10 @@ pub fn focused_client(_: &App) -> Option<ClientWindow> {
 }
 
 /// Orange behind a waiting count and green for the shown dot (SpaceRow).
-const ORANGE: u32 = 0xff9f0a;
-const GREEN: u32 = 0x30d158;
-const RED: u32 = 0xff453a;
-const ACCENT: u32 = 0x0a84ff;
+const ORANGE: u32 = crate::racks::NEEDS_YOU;
+const GREEN: u32 = crate::racks::DONE;
+const RED: u32 = crate::racks::STOPPED;
+const ACCENT: u32 = crate::racks::ACCENT;
 /// The details' indent: past the app icon and its gap (ServerDetails' `.padding(.leading, 46)`).
 const DETAILS_INDENT: f32 = 46.;
 
@@ -836,8 +836,8 @@ impl Popover {
 
     fn button(&self, label: &str, look: Look, name: &'static str, act: impl Fn(&mut Window, &mut App) + 'static) -> gpui::Div {
         let (bg, fg, border) = match look {
-            Look::Prominent => (ACCENT, 0xffffff, ACCENT),
-            Look::Red => (RED, 0xffffff, RED),
+            Look::Prominent => (ACCENT, crate::racks::ON_ACCENT, ACCENT),
+            Look::Red => (RED, crate::racks::ON_ACCENT, RED),
             Look::Destructive => (BOX, RED, LINE),
             Look::Plain => (BOX, TEXT, LINE),
         };
@@ -918,7 +918,7 @@ impl Popover {
         line = line.children(menu.spaces.iter().find(|s| s.id == space).and_then(|s| crate::status::space_dots(s, &menu.status_dots)));
         if row.waiting > 0 {
             line = line.child(div().min_w(px(16.)).h(px(16.)).px(px(4.)).rounded_full().bg(rgb(ORANGE)).flex().items_center().justify_center()
-                .text_size(px(10.)).font_weight(gpui::FontWeight::BOLD).text_color(rgb(0xffffff)).child(row.waiting.to_string()));
+                .text_size(px(10.)).font_weight(gpui::FontWeight::BOLD).text_color(rgb(crate::racks::ON_ACCENT)).child(row.waiting.to_string()));
         } else if row.shown {
             line = line.child(div().w(px(7.)).h(px(7.)).rounded_full().bg(rgb(GREEN)));
         }
@@ -1095,7 +1095,7 @@ impl Render for Popover {
         let held = self.menu.clone();
         // The popover closes through the window the row is in: GPUI holds that window while it
         // dispatches the press, so its handle cannot reach it then.
-        let new_window = menu.row("macwindow", "New Window", Some("⌘N")).on_mouse_up(MouseButton::Left, move |_, window, cx| {
+        let new_window = menu.row("macwindow", "New Window", Some("⇧⌘N")).on_mouse_up(MouseButton::Left, move |_, window, cx| {
             window.remove_window();
             held.update(cx, |m, cx| {
                 m.popover = None;

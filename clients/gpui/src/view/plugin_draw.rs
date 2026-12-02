@@ -157,6 +157,12 @@ pub(super) fn greedy(d: gpui::Div, env: Env) -> gpui::Div {
     if env.in_row { d.flex_1().min_w_0() } else { d.self_stretch().min_w_0() }
 }
 
+/// Takes the height left by its siblings in a column, or the row's height in a row: what a node
+/// that fills (`ViewTree::fills`) does in its stack, as a VStack holding a List does.
+pub(super) fn tall(d: gpui::Div, env: Env) -> gpui::Div {
+    if env.in_row { d.self_stretch().min_h_0() } else { d.flex_1().min_h_0() }
+}
+
 /// Whether node `n` takes the width it is offered, as its SwiftUI view does: a Column holding a
 /// child that does, a Card, a Canvas, an embed of a pane, a field, a horizontal Divider, a List, a bar, and a Row
 /// holding a justify spacer.
@@ -288,10 +294,13 @@ impl Draw<'_> {
         }
         // Inside the node's own wrapper, a column, a greedy piece stretches across; only the wrapper sits in the parent.
         let body = self.component(n, Env { in_row: false, ..inner }, Env { in_row: false, ..env }, cx);
-        let (modified, wide) = self.modify(n, body, env, cx);
+        let (modified, wide, fills) = self.modify(n, body, env, cx);
         // A borderless Button lights up under the pointer unless a `hoverEffect` modifier says otherwise.
         let lit = n.component == "Button" && n.string("variant") == Some("borderless") && !n.modifiers().any(|m| m.contains_key("hoverEffect")) && !inner.disabled;
-        let outer = |d: gpui::Div| if wide { greedy(d, env) } else { d };
+        let outer = |d: gpui::Div| {
+            let d = if wide { greedy(d, env) } else { d };
+            if fills { tall(d, env) } else { d }
+        };
         let wrapped = outer(div().relative().flex().flex_col().items_start()).child(modified).child(recorded(self.pane, &n.id, self.controls));
         // A disabled node and everything in it ignores the pointer, as SwiftUI's `disabled` does.
         let wrapped = if inner.disabled && !env.disabled { wrapped.child(div().id(el_id(self.pane, &n.id, "disabled")).absolute().inset_0().occlude()) } else { wrapped };
@@ -403,6 +412,8 @@ impl Draw<'_> {
         } else {
             // A Column hugs its widest child unless a child takes the width, as a VStack does.
             let s = if takes_width(self.tree, n) { greedy(s.flex_col(), outer) } else { s.flex_col() };
+            // ... and its content's height unless a child takes the height.
+            let s = if self.tree.takes_height(n) { tall(s, outer) } else { s };
             match align { Some("center") => s.items_center(), Some("end") => s.items_end(), _ => s.items_start() }
         };
         let spacer = || div().flex_1().min_w_0().min_h_0();
@@ -471,7 +482,7 @@ impl Draw<'_> {
             handle.scroll_to_top_of_item(ix);
         }
         let l = div().flex().gap(px(spacing));
-        let l = if horizontal { greedy(l.flex_row().items_center(), outer) } else { greedy(l.flex_col().items_start().size_full(), outer) };
+        let l = if horizontal { greedy(l.flex_row().items_center(), outer) } else { tall(greedy(l.flex_col().items_start(), outer), outer) };
         let l = l.id(el_id(self.pane, &n.id, "list")).track_scroll(&handle);
         let mut l = if horizontal { l.overflow_x_scroll() } else { l.overflow_y_scroll() };
         for k in self.kids(parts) {
@@ -485,12 +496,13 @@ impl Draw<'_> {
     /// `body` inside node `n`'s modifiers, in their order: the first is innermost. Also whether the
     /// result takes the width it is offered: each wrapper passes its content's greed on, and a
     /// frame sets its own.
-    fn modify(&self, n: &ViewNode, body: gpui::AnyElement, env: Env, cx: &mut Context<Client>) -> (gpui::AnyElement, bool) {
+    fn modify(&self, n: &ViewNode, body: gpui::AnyElement, env: Env, cx: &mut Context<Client>) -> (gpui::AnyElement, bool, bool) {
         let mut el = body;
         let mut wide = takes_width(self.tree, n);
+        let mut fills = self.tree.takes_height(n);
         for (i, m) in n.modifiers().enumerate() {
             let Some((name, arg)) = m.iter().next() else { continue };
-            let inner_wide = wide;
+            let (inner_wide, inner_fills) = (wide, fills);
             if name == "frame" && let Some(d) = arg.as_object() {
                 if d.contains_key("width") {
                     wide = false;
@@ -498,22 +510,30 @@ impl Draw<'_> {
                 if d.get("maxWidth").and_then(Json::as_str) == Some("infinity") {
                     wide = true;
                 }
+                // A height of its own stops the frame taking the height; maxHeight infinity takes it.
+                if d.contains_key("height") || d.get("maxHeight").is_some_and(Json::is_number) {
+                    fills = false;
+                }
+                if d.get("maxHeight").and_then(Json::as_str) == Some("infinity") {
+                    fills = true;
+                }
             }
-            el = match self.modifier(n, i, name, arg, el, env, inner_wide, cx) {
+            el = match self.modifier(n, i, name, arg, el, env, inner_wide, inner_fills, cx) {
                 Ok(e) => e,
-                Err(e) => div().relative().when(wide, |d| greedy(d, Env { in_row: false, ..env })).child(e).child(div().absolute().top_0().right_0().text_size(px(10.)).text_color(rgba(pane_color("red").unwrap())).child(format!("⚠︎ {name}"))).into_any_element(),
+                Err(e) => div().relative().when(wide, |d| greedy(d, Env { in_row: false, ..env })).when(fills, |d| tall(d, env)).child(e).child(div().absolute().top_0().right_0().text_size(px(10.)).text_color(rgba(pane_color("red").unwrap())).child(format!("⚠︎ {name}"))).into_any_element(),
             };
         }
-        (el, wide)
+        (el, wide, fills)
     }
 
     /// One modifier around `el`; Err gives `el` back when the name or its argument is unknown.
     #[allow(clippy::too_many_arguments)]
-    fn modifier(&self, n: &ViewNode, i: usize, name: &str, arg: &Json, el: gpui::AnyElement, env: Env, wide: bool, cx: &mut Context<Client>) -> Result<gpui::AnyElement, gpui::AnyElement> {
-        // A wrapper hugs its content, or takes the width when its content does.
+    fn modifier(&self, n: &ViewNode, i: usize, name: &str, arg: &Json, el: gpui::AnyElement, env: Env, wide: bool, fills: bool, cx: &mut Context<Client>) -> Result<gpui::AnyElement, gpui::AnyElement> {
+        // A wrapper hugs its content, or takes the width (the height) when its content does.
         let wrap = || {
             let d = div().flex().flex_col().items_start();
-            if wide { greedy(d, Env { in_row: false, ..env }) } else { d }
+            let d = if wide { greedy(d, Env { in_row: false, ..env }) } else { d };
+            if fills { tall(d, env) } else { d }
         };
         let color = |a: &Json| a.as_str().and_then(pane_color);
         Ok(match name {
@@ -536,7 +556,7 @@ impl Draw<'_> {
                 Some([t, r, b, l]) => wrap().pt(px(t)).pr(px(r)).pb(px(b)).pl(px(l)).child(el).into_any_element(),
                 None => return Err(el),
             },
-            "frame" => match arg.as_object() { Some(d) => frame(d, el, Env { in_row: false, ..env }, env.in_row, wide), None => return Err(el) },
+            "frame" => match arg.as_object() { Some(d) => frame(d, el, Env { in_row: false, ..env }, env.in_row, wide, fills), None => return Err(el) },
             "overlay" => match arg.get("stroke").and_then(color) {
                 Some(c) => {
                     let r = arg.get("cornerRadius").and_then(Json::as_f64).unwrap_or(0.) as f32;
@@ -599,7 +619,7 @@ fn font_of(arg: &Json) -> Option<(f32, f32)> {
 
 /// `frame`'s box around `el`: its sizes, and its content placed by `alignment` (leading when
 /// absent, as WheelUI's frame defaults, not SwiftUI's centre).
-fn frame(d: &Map<String, Json>, el: gpui::AnyElement, env: Env, in_row: bool, wide: bool) -> gpui::AnyElement {
+fn frame(d: &Map<String, Json>, el: gpui::AnyElement, env: Env, in_row: bool, wide: bool, fills: bool) -> gpui::AnyElement {
     let len = |k: &str| d.get(k).and_then(|v| if v.as_str() == Some("infinity") { Some(f32::INFINITY) } else { v.as_f64().map(|f| f as f32) });
     let mut b = div().flex().flex_col();
     b = match d.get("alignment").and_then(Json::as_str) {
@@ -622,6 +642,8 @@ fn frame(d: &Map<String, Json>, el: gpui::AnyElement, env: Env, in_row: bool, wi
     match len("maxHeight") {
         Some(h) if h.is_infinite() => b = if in_row { b.h_full() } else { b.flex_1().min_h_0() },
         Some(h) => b = b.max_h(px(h)),
+        // Content that takes the height passes it on when the frame sets none of its own.
+        None if fills && len("height").is_none() => b = tall(b, Env { in_row, ..env }),
         None => {}
     }
     b.child(el).into_any_element()

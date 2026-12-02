@@ -184,9 +184,9 @@ impl Client {
                     cx.stop_propagation();
                     cx.notify();
                 }))
-                .child(dot(if quiet { 0xff9f0a } else { 0x30d158 }, 6.))
+                .child(dot(if quiet { crate::racks::NEEDS_YOU } else { crate::racks::DONE }, 6.))
                 .child(div().flex_none().max_w(px(220.)).truncate().font_weight(FontWeight::SEMIBOLD).text_color(rgb(crate::racks::TEXT_PRIMARY)).child(task.name.clone()))
-                .child(div().flex_1().min_w_0().truncate().font_family("Menlo").text_color(rgb(if quiet { 0xff9f0a } else { MUTED })).child(running::row_text(task, now, open)))
+                .child(div().flex_1().min_w_0().truncate().font_family("Menlo").text_color(rgb(if quiet { crate::racks::NEEDS_YOU } else { MUTED })).child(running::row_text(task, now, open)))
                 .child(div().flex_none().w(px(52.)).flex().justify_end().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(running::clock(running::elapsed_secs(task, now))))
                 .child(div().id(gpui::ElementId::Name(format!("task-full-{pane}-{}", task.id).into())).relative().flex_none().cursor_pointer().text_color(rgb(MUTED))
                     .tooltip(tip("Show this task's whole output over the transcript"))
@@ -241,7 +241,7 @@ impl Client {
             this.close_full_task(&a);
         }), cx);
         let header = div().flex_none().h(px(36.)).px_3().flex().items_center().gap_2()
-            .child(dot(if quiet { 0xff9f0a } else { 0x30d158 }, 7.))
+            .child(dot(if quiet { crate::racks::NEEDS_YOU } else { crate::racks::DONE }, 7.))
             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(rgb(crate::racks::TEXT_PRIMARY)).child(task.name.clone()))
             .child(div().flex_none().w(px(60.)).flex().justify_end().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(running::clock(running::elapsed_secs(task, now))))
             .child(reveal).child(close);

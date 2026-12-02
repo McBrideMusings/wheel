@@ -5,7 +5,7 @@
 //! the bottom edge the connection badge and the usage strip (ADR-0034), whose gauge opens the
 //! Usage window over the grid.
 use super::*;
-use super::settings::{ACCENT, BOX, DIM, LINE, PANEL, TEXT, button, click};
+use super::settings::{SELECTED, BOX, DIM, LINE, PANEL, TEXT, button, click};
 use crate::racks;
 use crate::strip::{self, Item};
 use gpui::{Image, ImageFormat, ImageSource, TextRun, img, relative};
@@ -15,9 +15,9 @@ use wheel_proto::{TitleSide, UsageAccount, UsageAgent, UsageMeterLevel};
 
 /// The bottom row's height: 6 pt over the 22 pt row and 8 pt under it.
 pub const BOTTOM: f32 = 36.0;
-const CARD_BG: u32 = 0x17201c;
-const ORANGE: u32 = 0xff9f0a;
-const BADGE_RED: u32 = 0xff453a;
+const CARD_BG: u32 = crate::racks::SURFACE_SHEET;
+const ORANGE: u32 = crate::racks::NEEDS_YOU;
+const BADGE_RED: u32 = crate::racks::STOPPED;
 const MENU_W: f32 = 240.0;
 const MENU_ROW_H: f32 = 24.0;
 const USAGE_W: f32 = 540.0;
@@ -30,7 +30,7 @@ pub enum TitleMenu {
     Mode,
     /// The title's own menu: Rename Space… and Rename Window….
     Title,
-    /// The host/space pill's menu: the session's spaces, then the session menu's rows.
+    /// The host/space pill's menu, drawn and driven by `switcher.rs`.
     Switcher,
 }
 
@@ -82,18 +82,6 @@ pub fn session_rows(groups: &[crate::directory::Group], shown: &Shown) -> Vec<Me
     rows.push(row("rename-session".into(), "Rename Session…".into(), shown.session.is_some() && shown.up, false, false));
     rows.push(row("close-session".into(), "Close Session…".into(), shown.session.is_some(), false, false));
     rows.push(row("add-server".into(), "Add Server…".into(), true, false, true));
-    rows
-}
-
-/// The host/space pill's rows: the session's spaces (`space:<id>`, the shown one checked), then
-/// the session menu's rows under a separator.
-pub fn switcher_rows(spaces: &[(String, String)], shown: Option<&str>, session: Vec<MenuRow>) -> Vec<MenuRow> {
-    let mut rows: Vec<MenuRow> = spaces.iter().map(|(id, name)| MenuRow { id: format!("space:{id}"), title: name.clone(), enabled: true, checked: Some(id.as_str()) == shown, divided: false, heading: None }).collect();
-    let first = rows.len();
-    rows.extend(session);
-    if let Some(row) = rows.get_mut(first).filter(|_| first > 0) {
-        row.divided = true;
-    }
     rows
 }
 
@@ -154,10 +142,18 @@ impl Client {
             let topic = self.shown_topic().map(|t| t.title.as_str());
             return header::orchestrator_row(self.viewport.0, &plugins, self.space_id.is_some(), &name, self.pinned, queue.as_ref().map(|q| (q.count, q.tone.as_str())), topic, self.server_mark().as_ref());
         }
-        let host = crate::directory::groups().into_iter().find(|g| g.key == self.server()).map_or_else(|| self.server().to_owned(), |g| g.name);
-        let pane = self.focus.current.as_deref().and_then(|id| self.leaf(id)).map(|leaf| (header::tile_mark(&leaf.kind, leaf.harness.as_deref()).to_owned(), self.pane_label(&leaf)));
+        let group = crate::directory::groups().into_iter().find(|g| g.key == self.server());
+        // This Mac's own wheeld reads "This Mac", as Rex names the local host.
+        let (host, host_icon) = match group.as_ref() {
+            _ if self.server() == "local" => ("This Mac".to_owned(), "laptopcomputer".to_owned()),
+            Some(g) => (g.name.clone(), g.icon().to_owned()),
+            None => (self.server().to_owned(), "laptopcomputer".to_owned()),
+        };
+        // With no session listed (an older wheeld), the pill names the space as the row did before sessions.
+        let session = self.sessions.iter().find(|s| Some(&s.id) == self.session_id.as_ref()).map_or(name, |s| s.name.clone());
+        let tabs = self.session_spaces().iter().map(|s| header::Tab { id: s.id.clone(), name: s.name.clone(), marks: s.shown().filter(|l| l.kind != "empty").map(|l| header::tile_mark(&l.kind, l.harness.as_deref()).to_owned()).collect(), shown: Some(&s.id) == self.space_id.as_ref() }).collect();
         let needs_you = self.session_spaces().iter().flat_map(|s| s.shown()).any(|l| matches!(l.status, Some(PaneStatus::NeedsYou { .. })));
-        header::row(self.viewport.0, &header::Shown { space: name, host, pane, agents_mode: self.mode == "agents", agents_offered: self.mode_offered("agents"), needs_you })
+        header::row(self.viewport.0, &header::Shown { session, host, host_icon, tabs, agents_mode: self.mode == "agents", agents_offered: self.mode_offered("agents"), needs_you, sidebar: self.sidebar_shown() })
     }
     /// The row's chips: every button, tab and the title, with the rectangle a check presses.
     pub fn header_chips(&self) -> Vec<header::Chip> {
@@ -224,7 +220,7 @@ impl Client {
         }
         let group = groups.iter().find(|g| g.key == self.server());
         let session = self.sessions.iter().find(|s| Some(&s.id) == self.session_id.as_ref()).map_or_else(|| "Session".to_owned(), |s| s.name.clone());
-        Some(header::ServerMark { icon: group.map_or("desktopcomputer", |g| g.icon()).to_owned(), tint: group.and_then(|g| g.color.clone()), session })
+        Some(header::ServerMark { icon: group.map_or("laptopcomputer", |g| g.icon()).to_owned(), tint: group.and_then(|g| g.color.clone()), session })
     }
     /// A press on a chip of the row.
     pub fn press_title(&mut self, hit: &Hit) {
@@ -234,18 +230,10 @@ impl Client {
             self.close_title_menu();
         }
         match hit {
-            Hit::Host => self.toggle_title_menu(TitleMenu::Switcher),
-            Hit::SessionPill => {}
-            Hit::SessionActions => {
-                let at = self.header_chips().into_iter().find(|c| c.hit == Hit::SessionActions).map(|c| c.rect);
-                match (self.focus.current.clone(), at) {
-                    (Some(pane), Some(r)) => {
-                        // At the pane's own header level, so the menu offers what a narrow header dropped from its bar.
-                        let level = self.header_level(&pane);
-                        self.open_pane_menu(&pane, r.x, r.y + r.h + 4., level);
-                    }
-                    _ => self.log("title session-actions: no focused pane".into()),
-                }
+            Hit::Host => if self.switcher_open() { self.close_title_menu() } else { self.open_switcher() },
+            Hit::Tab(space) => {
+                self.metrics.borrow_mut().pressed(space);
+                self.select_space(&space.clone());
             }
             Hit::Eye => self.set_mode(if self.mode == "agents" { "spaces" } else { "agents" }),
             Hit::Sidebar => self.toggle_sidebar(),
@@ -366,10 +354,8 @@ impl Client {
     /// and Close Session… (SessionMenu.swift); or the modes with the current one checked.
     pub fn title_menu_rows(&self, menu: TitleMenu) -> Vec<MenuRow> {
         match menu {
-            TitleMenu::Switcher => {
-                let spaces: Vec<(String, String)> = self.session_spaces().iter().map(|s| (s.id.clone(), s.name.clone())).collect();
-                switcher_rows(&spaces, self.space_id.as_deref(), self.title_menu_rows(TitleMenu::Session))
-            }
+            // The switcher's rows are `switcher_rows`.
+            TitleMenu::Switcher => vec![],
             TitleMenu::Session => session_rows(&crate::directory::groups(), &Shown { server: self.server(), session: self.session_id.as_deref(), up: self.link == Link::Up, sessions: &self.sessions }),
             TitleMenu::Title => vec![
                 MenuRow { id: "rename-space".into(), title: "Rename Space…".into(), enabled: self.space_id.is_some(), checked: false, divided: false, heading: None },
@@ -381,6 +367,10 @@ impl Client {
     /// Run a row of the open menu, which closes.
     pub fn run_title_menu(&mut self, id: &str) {
         let Some(menu) = self.title_menu else { return };
+        if menu == TitleMenu::Switcher {
+            self.run_switcher(id);
+            return;
+        }
         let Some(row) = self.title_menu_rows(menu).into_iter().find(|r| r.id == id) else {
             self.log(format!("title menu: no row {id}"));
             return;
@@ -448,54 +438,70 @@ impl Client {
 
     /// The row: its pills and buttons, or the Orchestrator row's buttons and title.
     pub(super) fn title_element(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        self.warm_sidebar_symbols();
         let row = self.title_row();
         let (w, _) = self.viewport;
-        let mut bar = div().absolute().left_0().top_0().w(px(w)).h(px(header::HEIGHT)).bg(rgb(racks::WINDOW_BG));
+        // The row is the window's title bar: a press on its empty part drags the window, a double press zooms it.
+        let mut bar = div().absolute().left_0().top_0().w(px(w)).h(px(header::HEIGHT)).bg(rgb(racks::WINDOW_BG))
+            .on_mouse_down(MouseButton::Left, |e: &MouseDownEvent, window, _| if e.click_count >= 2 { window.titlebar_double_click() } else { window.start_window_move() });
+        // A hairline between two tabs neither of which is shown, as Rex separates its tabs.
+        let mut prev_tab: Option<bool> = None;
         for chip in row.chips {
+            if let Hit::Tab(_) = chip.hit {
+                if prev_tab == Some(false) && !chip.active {
+                    let x = chip.rect.x - header::TAB_GAP / 2. - 0.5;
+                    bar = bar.child(div().absolute().left(px(x)).top(px(chip.rect.y + 8.)).w(px(1.)).h(px(chip.rect.h - 16.)).bg(rgb(racks::PANE_BORDER)));
+                }
+                prev_tab = Some(chip.active);
+            }
             let (r, hit) = (chip.rect, chip.hit.clone());
             let mut el = div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).flex().items_center().justify_center().overflow_hidden().whitespace_nowrap();
             match &chip.hit {
                 Hit::Host => {
-                    // Globe, then the space's name over the host's (D-Main), each cut at the end.
-                    el = el.justify_start().gap(px(8.)).pl(px(10.)).pr(px(12.)).rounded(px(header::PILL_H / 2.)).bg(rgb(racks::TITLEBAR_HOST_PILL)).cursor_pointer()
-                        .children(self.symbol("globe", 13., racks::TEXT_CODE))
+                    // The host's mark, then the session's name over the host's (Rex's session picker), each cut at the end.
+                    // Spaces mode draws no window title, so Rename Window's field takes the session's line.
+                    let name = if self.renaming_window() {
+                        div().min_w(px(0.)).overflow_hidden().child(self.window_title_element(&chip.label))
+                    } else {
+                        div().overflow_hidden().text_ellipsis().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_PRIMARY)).child(chip.label.clone())
+                    };
+                    el = el.justify_start().gap(px(8.)).px(px(8.)).rounded(px(8.)).cursor_pointer().hover(|s| s.bg(rgb(racks::TITLEBAR_HOST_PILL)))
+                        .children(self.symbol(&chip.icon, 16., racks::TEXT_SECONDARY))
                         .child(div().flex().flex_col().min_w(px(0.)).overflow_hidden().line_height(px(13.))
-                            .child(div().overflow_hidden().text_ellipsis().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_PRIMARY)).child(chip.label.clone()))
+                            .child(name)
                             .child(div().overflow_hidden().text_ellipsis().text_size(px(10.5)).text_color(rgb(racks::TEXT_SECONDARY)).child(chip.detail.clone())));
                 }
-                Hit::SessionPill => {
-                    // The focused pane's tile and name; the ••• sits over the pill's right end as its own chip.
-                    let tile = (!chip.icon.is_empty()).then(|| div().w(px(22.)).h(px(22.)).flex_none().rounded(px(6.)).bg(rgb(racks::SURFACE_RAISED)).flex().items_center().justify_center()
-                        .text_size(px(8.)).font_weight(FontWeight::BOLD).text_color(rgb(racks::TEXT_PRIMARY)).child(chip.icon.clone()));
-                    el = el.justify_start().gap(px(8.)).pl(px(6.)).pr(px(6. + header::ACTIONS_W + 8.)).rounded(px(header::PILL_H / 2.)).bg(rgb(racks::TITLEBAR_SESSION_PILL))
-                        .children(tile);
-                    // Spaces mode draws no window title, so Rename Window's field takes the pill's name.
-                    el = if self.renaming_window() {
-                        el.child(div().flex_1().min_w(px(0.)).overflow_hidden().child(self.window_title_element(&chip.label)))
-                    } else {
-                        el.child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().text_size(px(13.)).text_color(rgb(if chip.label.is_empty() { racks::TEXT_TERTIARY } else { racks::TEXT_PRIMARY }))
-                            .child(if chip.label.is_empty() { "No pane".to_owned() } else { chip.label.clone() }))
-                    };
+                Hit::Tab(_) => {
+                    // A tile per pane (three at most, overlapping, then +n), then the space's name; the shown tab is filled and outlined.
+                    let tiles = chip.marks.iter().take(header::TILES_MAX).enumerate().map(|(i, mark)| {
+                        div().absolute().left(px(i as f32 * header::TILE_STEP)).top_0().w(px(header::TILE)).h(px(header::TILE)).rounded(px(5.))
+                            .bg(rgb(racks::SURFACE_RAISED)).border_1().border_color(rgb(racks::WINDOW_BG)).flex().items_center().justify_center()
+                            .text_size(px(7.5)).font_weight(FontWeight::BOLD).text_color(rgb(racks::TEXT_PRIMARY)).child(mark.clone())
+                    });
+                    let shown = chip.marks.len().min(header::TILES_MAX);
+                    let stack_w = if shown == 0 { 0. } else { header::TILE + (shown as f32 - 1.) * header::TILE_STEP };
+                    let more = chip.marks.len().saturating_sub(header::TILES_MAX);
+                    el = el.justify_start().gap(px(8.)).px(px(8.)).rounded(px(8.)).cursor_pointer().border_1()
+                        .border_color(rgb(if chip.active { racks::PANE_BORDER_FOCUSED } else { racks::WINDOW_BG }))
+                        .bg(rgb(if chip.active { racks::TITLEBAR_SESSION_PILL } else { racks::WINDOW_BG }))
+                        .when(!chip.active, |d| d.hover(|s| s.bg(rgb(racks::TITLEBAR_HOST_PILL))))
+                        .when(shown > 0, |d| d.child(div().relative().flex_none().w(px(stack_w)).h(px(header::TILE)).children(tiles)))
+                        .when(more > 0, |d| d.child(div().flex_none().text_size(px(10.)).text_color(rgb(racks::TEXT_TERTIARY)).child(format!("+{more}"))))
+                        .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().text_size(px(12.5)).text_color(rgb(if chip.active { racks::TEXT_PRIMARY } else { racks::TEXT_SECONDARY })).child(chip.label.clone()));
                 }
-                Hit::SessionActions => {
-                    el = el.rounded(px(header::ACTIONS_W / 2.)).text_size(px(11.)).text_color(rgb(if chip.enabled { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY })).child("•••");
-                    if chip.enabled {
-                        el = el.cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)));
-                    }
-                }
-                Hit::Eye | Hit::Palette | Hit::NewSpace if r.w == header::ROUND => {
-                    // A round 32 pt button; the eye fills with the accent in Agents mode and carries the needs-you dot.
-                    let fill = if chip.active { racks::ACCENT } else { racks::TITLEBAR_BUTTON };
+                Hit::Sidebar | Hit::Eye | Hit::Palette | Hit::NewSpace if r.w == header::GLYPH => {
+                    // A bare 28 pt glyph button, filled only under the pointer; the eye takes the accent in Agents mode and carries the needs-you dot.
+                    let colour = if chip.active { racks::ACCENT } else if chip.enabled { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY };
                     let face: gpui::AnyElement = match &chip.hit {
-                        Hit::Palette => div().text_size(px(15.)).line_height(px(15.)).text_color(rgb(racks::TEXT_PRIMARY)).child("⌘").into_any_element(),
-                        _ => self.symbol(&chip.icon, 13., racks::TEXT_PRIMARY).unwrap_or_else(|| div().child(chip.icon.clone()).into_any_element()),
+                        Hit::Palette => div().text_size(px(14.)).line_height(px(14.)).text_color(rgb(colour)).child("⌘").into_any_element(),
+                        _ => self.symbol(&chip.icon, 14., colour).unwrap_or_else(|| div().child(chip.icon.clone()).into_any_element()),
                     };
-                    el = el.rounded(px(header::ROUND / 2.)).bg(rgb(fill)).cursor_pointer().child(face)
+                    el = el.rounded(px(6.)).cursor_pointer().hover(|s| s.bg(rgb(racks::TITLEBAR_BUTTON))).child(face)
                         .when(chip.dot, |d| d.child(div().absolute().top(px(2.)).right(px(2.)).w(px(8.)).h(px(8.)).rounded(px(4.)).bg(rgb(racks::NEEDS_YOU))));
                 }
                 Hit::Topic => {
                     // The topic line (the phone's `TopicLine`): a document icon, the title cut at the end, a chevron.
-                    el = el.justify_start().gap_1().rounded_sm().cursor_pointer().hover(|s| s.bg(rgb(0x1f2b26))).text_xs().text_color(rgb(TOPIC_TINT))
+                    el = el.justify_start().gap_1().rounded_sm().cursor_pointer().hover(|s| s.bg(rgb(crate::racks::SURFACE_CARD))).text_xs().text_color(rgb(TOPIC_TINT))
                         .children(self.symbol(&chip.icon, 10., TOPIC_TINT))
                         .child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(chip.label.clone()))
                         .child(div().flex_none().child("›"));
@@ -520,16 +526,16 @@ impl Client {
                 Hit::SessionMenu if chip.rect.w > header::BUTTON_W => {
                     // The server's mark in its colour, then the session's name cut at the end.
                     let mark = tint(chip.tint.as_deref()).unwrap_or(DIM);
-                    el = el.justify_start().gap(px(5.)).px(px(6.)).rounded_md().cursor_pointer().hover(|s| s.bg(rgb(0x1f2b26))).text_xs().text_color(rgb(DIM))
+                    el = el.justify_start().gap(px(5.)).px(px(6.)).rounded_md().cursor_pointer().hover(|s| s.bg(rgb(crate::racks::SURFACE_CARD))).text_xs().text_color(rgb(DIM))
                         .child(div().flex_none().w(px(16.)).flex().justify_center().children(self.symbol(&chip.icon, 13., mark)))
                         .child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(chip.label.clone()));
                 }
                 _ => {
                     let plugin = matches!(chip.hit, Hit::Plugin(_));
-                    let colour = if !chip.enabled { 0x5a7266 } else if plugin { tint(chip.tint.as_deref()).unwrap_or(TEXT) } else { DIM };
+                    let colour = if !chip.enabled { crate::racks::TEXT_TERTIARY } else if plugin { tint(chip.tint.as_deref()).unwrap_or(TEXT) } else { DIM };
                     // The queue's badge is a pill in its urgency's colour with dark text (design §8.1); other badges stay red.
-                    let (badge_bg, badge_text) = if chip.hit == Hit::Queue { (tint(chip.tint.as_deref()).unwrap_or(0x8e8e93), 0x1c1c1e) } else { (BADGE_RED, 0xffffff) };
-                    el = el.rounded_md().hover(|s| s.bg(rgb(0x1f2b26)));
+                    let (badge_bg, badge_text) = if chip.hit == Hit::Queue { (tint(chip.tint.as_deref()).unwrap_or(crate::racks::TEXT_SECONDARY), crate::racks::BG_LIST) } else { (BADGE_RED, crate::racks::ON_ACCENT) };
+                    el = el.rounded_md().hover(|s| s.bg(rgb(crate::racks::SURFACE_CARD)));
                     if chip.pressable {
                         el = el.cursor_pointer();
                     }
@@ -565,7 +571,7 @@ impl Client {
     /// The open menu's card and its rows, each at its rectangle under the menu's button; what
     /// the element draws and a check presses.
     pub fn title_menu_placed(&self) -> Option<(Rect, Vec<(MenuRow, Rect)>)> {
-        let menu = self.title_menu?;
+        let menu = self.title_menu.filter(|m| *m != TitleMenu::Switcher)?;
         let anchor = self.header_chips().into_iter().find(|c| c.hit == match menu { TitleMenu::Session => Hit::SessionMenu, TitleMenu::Mode => Hit::Mode, TitleMenu::Title => Hit::Title, TitleMenu::Switcher => Hit::Host })?.rect;
         let width = MENU_W;
         // A menu under a button near the right edge opens leftward to stay inside the window.
@@ -584,6 +590,9 @@ impl Client {
     }
     /// The open menu under its button.
     fn title_menu_element(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        if self.switcher_open() {
+            return self.switcher_element(cx);
+        }
         let (card_rect, rows) = self.title_menu_placed()?;
         let mut card = div().absolute().left(px(card_rect.x)).top(px(card_rect.y)).w(px(card_rect.w)).h(px(card_rect.h)).rounded_md().bg(rgb(CARD_BG)).border_1().border_color(rgb(LINE))
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()));
@@ -600,11 +609,11 @@ impl Client {
                 continue;
             }
             let id = row.id.clone();
-            let mut el = div().absolute().left(px(r.x - card_rect.x)).top(px(r.y - card_rect.y)).w(px(r.w)).h(px(r.h)).px_2().rounded_sm().flex().items_center().gap_2().text_color(rgb(if row.enabled { TEXT } else { 0x5a7266 }))
+            let mut el = div().absolute().left(px(r.x - card_rect.x)).top(px(r.y - card_rect.y)).w(px(r.w)).h(px(r.h)).px_2().rounded_sm().flex().items_center().gap_2().text_color(rgb(if row.enabled { TEXT } else { crate::racks::TEXT_TERTIARY }))
                 .child(div().w(px(14.)).flex_none().text_xs().child(if row.checked { "✓" } else { "" }))
                 .child(div().flex_1().min_w(px(0.)).whitespace_nowrap().overflow_hidden().text_ellipsis().child(row.title.clone()));
             if row.enabled {
-                el = el.cursor_pointer().hover(|s| s.bg(rgb(ACCENT)));
+                el = el.cursor_pointer().hover(|s| s.bg(rgb(SELECTED)));
             }
             card = card.child(el.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                 this.run_title_menu(&id);
@@ -627,7 +636,7 @@ impl Client {
             (None, None) => ORCHESTRATOR_READING.into(),
         };
         div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).flex().flex_col().items_center().justify_center().gap(px(6.))
-            .children(self.symbol(&icon, 28., 0x5a7266))
+            .children(self.symbol(&icon, 28., crate::racks::TEXT_TERTIARY))
             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(title))
             .child(div().text_color(rgb(DIM)).child(line))
     }
@@ -658,7 +667,7 @@ impl Client {
     pub(super) fn server_stopped_element(&self) -> gpui::Div {
         let r = self.grid_area();
         div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).flex().flex_col().items_center().justify_center().gap(px(8.))
-            .rounded(px(10.)).border_1().border_color(rgb(0x3d5247)).bg(rgb(0x121915))
+            .rounded(px(10.)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).bg(rgb(crate::racks::BG_PANE))
             .children(self.symbol("powersleep", 28., DIM))
             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(SERVER_STOPPED_TITLE))
             .child(div().text_color(rgb(DIM)).child(SERVER_STOPPED_HINT))
@@ -864,7 +873,7 @@ impl Client {
         let card = div().w(px(USAGE_W.min(width - 40.))).h(px(USAGE_H.min(height - 40.))).rounded_lg().bg(rgb(PANEL)).border_1().border_color(rgb(LINE)).flex().flex_col().overflow_hidden().text_color(rgb(TEXT))
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(title).child(body);
-        div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(0x00000066)).flex().items_center().justify_center()
+        div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA)).flex().items_center().justify_center()
             .on_mouse_down(MouseButton::Left, click(cx, |this| this.close_usage()))
             .child(card)
     }
@@ -900,7 +909,7 @@ impl Client {
             for (name, level) in [("Off", None), ("Meter", Some(UsageMeterLevel::Meter)), ("Full", Some(UsageMeterLevel::Full))] {
                 let on = current == level;
                 let (a, w) = (agent.id.clone(), win.id.clone());
-                picker = picker.child(div().flex_1().py(px(2.)).text_center().cursor_pointer().bg(rgb(if on { ACCENT } else { PANEL })).text_color(rgb(if on { TEXT } else { DIM })).child(name)
+                picker = picker.child(div().flex_1().py(px(2.)).text_center().cursor_pointer().bg(rgb(if on { SELECTED } else { PANEL })).text_color(rgb(if on { TEXT } else { DIM })).child(name)
                     .on_mouse_down(MouseButton::Left, click(cx, move |this| this.set_meter(&a, &w, level))));
             }
             card = card.child(div().flex().items_center().gap_2()
@@ -971,9 +980,9 @@ impl Client {
             "buttons": self.title_buttons.iter().map(|(space, list)| (space.clone(), json!(list))).collect::<serde_json::Map<_, _>>(),
             "strips": self.strips.iter().map(|(space, text)| (space.clone(), json!(text))).collect::<serde_json::Map<_, _>>(),
             "strip_line": self.strip_line().map(|runs| runs.iter().map(|r| r.text.as_str()).collect::<String>()),
-            "row": row.chips.iter().map(|c| json!({"id": header::frame_id(&c.hit).unwrap_or_else(|| "title".into()), "label": c.label, "icon": c.icon, "badge": c.badge, "tint": c.tint, "enabled": c.enabled, "pressable": c.pressable, "active": c.active, "dot": c.dot, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]})).collect::<Vec<_>>(),
-            "menu": self.title_menu.map(|m| json!({"kind": match m { TitleMenu::Session => "session", TitleMenu::Mode => "mode", TitleMenu::Title => "title", TitleMenu::Switcher => "switcher" },
-                "rows": self.title_menu_placed().map(|(_, rows)| rows.iter().map(|(r, rect)| json!({"id": r.id, "title": r.title, "enabled": r.enabled, "checked": r.checked, "heading": r.heading.is_some(), "mark": r.heading.as_ref().map(|(icon, color)| json!({"icon": icon, "color": color})), "frame": [rect.x, rect.y, rect.w, rect.h]})).collect::<Vec<_>>()).unwrap_or_default()})),
+            "row": row.chips.iter().map(|c| json!({"id": header::frame_id(&c.hit).unwrap_or_else(|| "title".into()), "label": c.label, "icon": c.icon, "marks": c.marks, "badge": c.badge, "tint": c.tint, "enabled": c.enabled, "pressable": c.pressable, "active": c.active, "dot": c.dot, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]})).collect::<Vec<_>>(),
+            "menu": if self.switcher_open() { self.switcher_json() } else { json!(self.title_menu.map(|m| json!({"kind": match m { TitleMenu::Session => "session", TitleMenu::Mode => "mode", TitleMenu::Title => "title", TitleMenu::Switcher => "switcher" },
+                "rows": self.title_menu_placed().map(|(_, rows)| rows.iter().map(|(r, rect)| json!({"id": r.id, "title": r.title, "enabled": r.enabled, "checked": r.checked, "heading": r.heading.is_some(), "mark": r.heading.as_ref().map(|(icon, color)| json!({"icon": icon, "color": color})), "frame": [rect.x, rect.y, rect.w, rect.h]})).collect::<Vec<_>>()).unwrap_or_default()}))) },
             "mode": self.mode,
             "pinned": self.pinned,
             "connection_badge": self.connection_badge().1,
@@ -989,7 +998,7 @@ impl Client {
 /// folder, and while wheeld has not yet said which folder it is.
 pub const ORCHESTRATOR_NONE: &str = "Open a space with an agent pane on";
 /// The topic line's colour: the accent links take in the chat.
-const TOPIC_TINT: u32 = 0x7fb89a;
+const TOPIC_TINT: u32 = crate::racks::ACCENT;
 pub const ORCHESTRATOR_READING: &str = "Reading the orchestrator folder…";
 
 /// The width of `text` at `size` in the window's font.
@@ -1011,7 +1020,7 @@ fn usage_bar(pct: f64, stale: bool, pace: Option<f64>, width: f32) -> gpui::Div 
     let mut bar = div().relative().w(px(width)).h(px(strip::BAR_H)).flex_none().rounded_full().bg(rgb(strip::TRACK))
         .child(div().absolute().left_0().top_0().h(px(strip::BAR_H)).w(px(fill)).rounded_full().bg(rgb(strip::bar_fill(pct, stale))));
     if let Some(pace) = pace {
-        bar = bar.child(div().absolute().top(px(-2.)).left(px((width - 1.5) * pace.clamp(0., 1.) as f32)).w(px(1.5)).h(px(strip::BAR_H + 4.)).bg(rgb(0xd9e8e1)));
+        bar = bar.child(div().absolute().top(px(-2.)).left(px((width - 1.5) * pace.clamp(0., 1.) as f32)).w(px(1.5)).h(px(strip::BAR_H + 4.)).bg(rgb(crate::racks::TEXT_PRIMARY)));
     }
     bar
 }
@@ -1021,7 +1030,7 @@ fn usage_bar_flex(pct: f64, stale: bool, pace: Option<f64>) -> gpui::Div {
     let mut bar = div().relative().w_full().h(px(strip::BAR_H)).rounded_full().bg(rgb(strip::TRACK)).overflow_hidden()
         .child(div().h(px(strip::BAR_H)).w(relative(pct.clamp(0., 100.) as f32 / 100.)).min_w(px(strip::BAR_H)).rounded_full().bg(rgb(strip::bar_fill(pct, stale))));
     if let Some(pace) = pace {
-        bar = bar.child(div().absolute().top_0().left(relative(pace.clamp(0., 1.) as f32)).w(px(1.5)).h(px(strip::BAR_H)).bg(rgb(0xd9e8e1)));
+        bar = bar.child(div().absolute().top_0().left(relative(pace.clamp(0., 1.) as f32)).w(px(1.5)).h(px(strip::BAR_H)).bg(rgb(crate::racks::TEXT_PRIMARY)));
     }
     bar
 }

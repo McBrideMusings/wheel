@@ -142,7 +142,7 @@ pub(super) fn perm_card(perm: &PermInfo, tool: Option<&ToolLine>, position: usiz
         let (id, choice) = (perm.id.clone(), option.id.clone());
         let help = perms::help(option, perm, keys);
         let refusal = option.kind.starts_with("reject");
-        let (bg, fg) = if prominent { (Some(ACCENT), 0xFFFFFF) } else if refusal || tall { (Some(SURFACE_RAISED), TEXT_PRIMARY) } else { (None, TEXT_SECONDARY) };
+        let (bg, fg) = if prominent { (Some(ACCENT), crate::racks::ON_ACCENT) } else if refusal || tall { (Some(SURFACE_RAISED), TEXT_PRIMARY) } else { (None, TEXT_SECONDARY) };
         let mut b = div().id(gpui::ElementId::Name(format!("perm-{}-{}", perm.id, option.id).into())).relative().cursor_pointer().text_color(rgb(fg))
             .when_some(bg, |d, bg| d.bg(rgb(bg)))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
@@ -159,7 +159,7 @@ pub(super) fn perm_card(perm: &PermInfo, tool: Option<&ToolLine>, position: usiz
             return b;
         }
         let hint = perms::key_hint(option).filter(|_| keys);
-        let hint_color: gpui::Rgba = if prominent { rgba(0xFFFFFFB3) } else { rgb(TEXT_TERTIARY) };
+        let hint_color: gpui::Rgba = if prominent { rgba(crate::racks::ON_ACCENT_HINT_RGBA) } else { rgb(TEXT_TERTIARY) };
         b.h(px(BUTTON)).flex_none().px(px(if bg.is_some() { 18. } else { 14. })).rounded(px(BUTTON / 2.)).flex().items_center().gap(px(5.)).text_size(px(13.))
             .when(prominent, |d| d.font_weight(FontWeight::SEMIBOLD))
             .child(option.name.clone())

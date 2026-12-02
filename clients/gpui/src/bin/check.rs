@@ -246,7 +246,7 @@ async fn pick_mode(window: ClientWindow, mode: &str, cx: &mut AsyncApp) -> Resul
 /// button, then one on the session's row in the switcher.
 async fn switch_session(window: ClientWindow, session: &str, cx: &mut AsyncApp) -> Result<()> {
     click_chip(window, Hit::Host, cx).await?;
-    let (native, row) = window.update(cx, |c, _, _| (c.native(), c.title_menu_placed().and_then(|(_, rows)| rows.into_iter().find(|(r, _)| r.id == format!("session:{session}")).map(|(_, r)| r))))?;
+    let (native, row) = window.update(cx, |c, _, _| (c.native(), c.switcher_placed().and_then(|(rows, placed)| rows.into_iter().zip(placed.rows).find(|(r, _)| r.id == format!("session:{}:{session}", c.server())).map(|(_, r)| r))))?;
     let row = row.ok_or_else(|| anyhow::anyhow!("the switcher lists no {session}"))?;
     let at = [f64::from(row.x + row.w / 2.), f64::from(row.y + row.h / 2.)];
     native.call(json!({"op":"post_mouse","kind":"down","point":at}));
@@ -440,8 +440,8 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
         "queued_then_sent": queued_then_sent, "saw_sending_now": saw_sending, "cleared_queue": cleared_queue, "took_back": took_back, "control_return_ran": control_return_ran, "esc_stopped_with_draft": esc_stopped, "queue_actions": queue_ids});
     let perms_report = json!({"card_shown": card_shown, "answered_by_key": answered_by_key, "resolved_from_cli": resolved_from_cli,
         "racks_keys": racks_keys_report, "question_options": question_options, "buttons_inside_short_pane": buttons_inside_short_pane, "question_answer": question_answer, "questions_clicked": clicked.len(), "card": perm_card, "question_card": question_card, "agent_view": agent_view_report});
-    let (run, first_session_id, fixture_space, sidebar_report) = sidebar(run, click.clone(), cx).await?;
-    let (run, title_report) = title_and_bottom_rows(run, first_session_id.clone(), fixture_space.clone(), native_panes.clone(), cx).await?;
+    let (run, first_session_id, sidebar_report) = sidebar(run, click.clone(), cx).await?;
+    let (run, title_report) = title_and_bottom_rows(run, first_session_id.clone(), native_panes.clone(), cx).await?;
     let (run, mirrors_report) = mirrors(run, terms[0].clone(), agent_pane.clone(), cli_path.clone(), cx).await?;
     let (run, agents_report) = agents_surface(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), cx).await?;
     let (run, restore, first_session, first_space, both, distinct, hidden_native, second, second_session, native2, id1, id2, f1, f2, dragged, drag_dir, from2, over_window, window2_sees, after_window, desk, little_id, little_owner, little_frame, over_desk_floats, aim, chip_expect, chip_over_window) = second_window_and_space_drags(run, saved_file.clone(), native_panes.clone(), webs.clone(), cx).await?;
@@ -2277,14 +2277,14 @@ async fn statuses(run: Run, agent_pane: String, agent_name: String, agent_rect: 
     for _ in 0..300 {
         pump(&mut connection, 100, &mut layouts, window, cx).await?;
         let status = status_now(cx)?;
-        if status == Some(wheel_proto::PaneStatus::Working) && !saw_working {
+        if matches!(status, Some(wheel_proto::PaneStatus::Working { .. })) && !saw_working {
             saw_working = true;
             draw(window, None, cx)?;
             draw(window, Some(output.join("client-status-working.png")), cx)?;
             marks_while_working = window.update(cx, |c, _, _| c.space_marks())?;
         }
         let (state, rows) = rows(cx)?;
-        if saw_working && state == "ready" && rows.iter().all(|r| !r.open) && status != Some(wheel_proto::PaneStatus::Working) {
+        if saw_working && state == "ready" && rows.iter().all(|r| !r.open) && !matches!(status, Some(wheel_proto::PaneStatus::Working { .. })) {
             break;
         }
     }
@@ -2327,7 +2327,7 @@ async fn statuses(run: Run, agent_pane: String, agent_name: String, agent_rect: 
         pump(&mut connection, 100, &mut layouts, window, cx).await?;
         let status = status_now(cx)?;
         let (state, rows) = rows(cx)?;
-        if !matches!(status, Some(wheel_proto::PaneStatus::NeedsYou { .. } | wheel_proto::PaneStatus::Working)) && state == "ready" && rows.iter().all(|r| !r.open) {
+        if !matches!(status, Some(wheel_proto::PaneStatus::NeedsYou { .. } | wheel_proto::PaneStatus::Working { .. })) && state == "ready" && rows.iter().all(|r| !r.open) {
             after_answer = status;
             break;
         }
@@ -4212,7 +4212,7 @@ async fn message_menu_and_scroll(run: Run, agent_pane: String, agent_name: Strin
 
 /// The spaces sidebar: rows, the context menu, rename, reorder, a pane moved by its header,
 /// the hover preview, close and the toggle.
-async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, String, String, Value)> {
+async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, String, Value)> {
     #[allow(unused_variables, unused_mut)]
     let Run { mut connection, mut layouts, window, native, markers, output } = run;
     // The spaces sidebar (wheel-ynjo.5). Four more spaces join the first session, so the sidebar
@@ -4427,12 +4427,12 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
     native.call(json!({"op":"post_mouse","kind":"down","point":click}));
     native.call(json!({"op":"post_mouse","kind":"up","point":click}));
     tick(cx, 300).await;
-    Ok((Run { connection, layouts, window, native, markers, output }, first_session_id, fixture_space, sidebar_report))
+    Ok((Run { connection, layouts, window, native, markers, output }, first_session_id, sidebar_report))
 }
 
 /// The title row and the bottom row: commands, the mode menu, the session menu, tabs, the
 /// strip and the Usage window.
-async fn title_and_bottom_rows(run: Run, first_session_id: String, fixture_space: String, native_panes: Vec<(String, String)>, cx: &mut AsyncApp) -> Result<(Run, Value)> {
+async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes: Vec<(String, String)>, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
     let Run { mut connection, mut layouts, window, native, markers, output } = run;
     // The title row and the bottom row (wheel-ynjo.6; ADR-0037, ADR-0034). The fixture's machine
@@ -4447,25 +4447,26 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, fixture_space
     pump(&mut connection, 200, &mut layouts, window, cx).await?;
     let title = title_state(cx)?;
     draw(window, None, cx)?;
-    // Spaces mode: the host, the session pill and its actions, the eye, the palette, new space.
+    // Spaces mode: the session pill, a tab per space of the session, the eye, the palette, new space.
     let order = row_ids(&title);
-    ensure!(order == ["host", "session-pill", "session-actions", "eye", "palette", "new-space"], "the Spaces row's order: {order:?} ({title})");
-    ensure!(chip_of(&title, "session-pill")["pressable"] == false, "the session pill should not be pressable: {}", chip_of(&title, "session-pill"));
+    let tab_ids: Vec<String> = window.update(cx, |c, _, _| c.session_spaces().iter().map(|s| format!("tab-{}", s.id)).collect())?;
+    let mut want = vec!["sidebar".to_owned(), "host".to_owned()];
+    want.extend(tab_ids);
+    want.extend(["eye", "palette", "new-space"].map(str::to_owned));
+    ensure!(order == want, "the Spaces row's order: {order:?}, want {want:?} ({title})");
+    let shown_tab = window.update(cx, |c, _, _| c.space_id().map(|s| format!("tab-{s}")))?.unwrap_or_default();
+    ensure!(chip_of(&title, &shown_tab)["active"] == true, "the shown space's tab is not marked: {}", chip_of(&title, &shown_tab));
     let frames: Vec<[f64; 4]> = title["row"].as_array().unwrap().iter().map(|c| [c["frame"][0].as_f64().unwrap(), c["frame"][1].as_f64().unwrap(), c["frame"][2].as_f64().unwrap(), c["frame"][3].as_f64().unwrap()]).collect();
-    // The session pill holds its actions button at its right end (D-Main); every other chip sits
-    // wholly right of the one before.
-    let (pill, actions) = (frames[1], frames[2]);
-    ensure!(actions[0] >= pill[0] && actions[0] + actions[2] <= pill[0] + pill[2] + 0.5 && actions[1] >= pill[1] && actions[1] + actions[3] <= pill[1] + pill[3] + 0.5, "the session actions {actions:?} should sit inside the session pill {pill:?}");
-    let outer: Vec<[f64; 4]> = frames.iter().enumerate().filter(|(i, _)| *i != 2).map(|(_, f)| *f).collect();
-    ensure!(outer.windows(2).all(|w| w[0][0] + w[0][2] <= w[1][0] + 0.5), "the row's chips overlap or run out of order: {frames:?}");
-    // A real click on the host opens the switcher: the session's spaces with the shown one checked, then the session menu's rows.
+    ensure!(frames.windows(2).all(|w| w[0][0] + w[0][2] <= w[1][0] + 0.5), "the row's chips overlap or run out of order: {frames:?}");
+    // A real click on the session pill opens the switcher: Orchestrator first, a section per host with its sessions and the shown one checked, then the three actions.
     click_chip(window, Hit::Host, cx).await?;
     let switcher = title_state(cx)?["menu"].clone();
+    let shown_session_row = window.update(cx, |c, _, _| format!("session:{}:{}", c.server(), c.session_id().unwrap_or_default()))?;
     let switcher_ids: Vec<String> = switcher["rows"].as_array().into_iter().flatten().filter_map(|r| r["id"].as_str().map(str::to_owned)).collect();
     let session_count = window.update(cx, |c, _, _| c.state_json()["sessions"].as_array().map(Vec::len).unwrap_or(0))?;
-    let current_row = switcher["rows"].as_array().and_then(|r| r.iter().find(|r| r["id"] == format!("space:{fixture_space}")).cloned()).unwrap_or(Value::Null);
-    ensure!(switcher["kind"] == "switcher" && current_row["checked"] == true, "the switcher: {switcher}");
-    ensure!(switcher_ids.iter().any(|id| id == &format!("session:{first_session_id}")) && switcher_ids.ends_with(&["new-session".to_owned(), "rename-session".to_owned(), "close-session".to_owned(), "add-server".to_owned()]) && session_count > 0, "the switcher's session rows: {switcher}");
+    let current_row = switcher["rows"].as_array().and_then(|r| r.iter().find(|r| r["id"] == shown_session_row).cloned()).unwrap_or(Value::Null);
+    ensure!(switcher["kind"] == "switcher" && current_row["checked"] == true && !switcher_ids.iter().any(|id| id.starts_with("space:")), "the switcher: {switcher}");
+    ensure!(switcher_ids.first().map(String::as_str) == Some("orchestrator") && switcher_ids.ends_with(&["new-session".to_owned(), "new-session-on-host".to_owned(), "add-server".to_owned()]) && session_count > 0, "the switcher's rows: {switcher}");
     window.update(cx, |c, _, cx| c.key(&gpui::KeyDownEvent { keystroke: wheel_gpui::keymap::KeyChord::parse("escape").unwrap().keystroke(), is_held: false, prefer_character_input: false }, cx))?;
     ensure!(title_state(cx)?["menu"].is_null(), "Esc did not close the switcher");
     // The eye takes the window to Agents mode and back.
@@ -4906,7 +4907,7 @@ async fn second_window_and_space_drags(run: Run, saved_file: PathBuf, native_pan
     let (second_session, second_space) = (std::env::var("WHEEL_CLIENT_SECOND_SESSION")?, std::env::var("WHEEL_CLIENT_SECOND_SPACE")?);
     let id1 = window.update(cx, |c, _, _| c.window_id().to_owned())?;
     let chips_first = window.update(cx, |c, _, _| c.header_chips())?;
-    ensure!(chips_first.iter().any(|c| c.hit == Hit::Host) && chips_first.iter().any(|c| c.hit == Hit::SessionPill), "the title row lacks the host or the session pill: {chips_first:?}");
+    ensure!(chips_first.iter().any(|c| c.hit == Hit::Host) && chips_first.iter().any(|c| matches!(c.hit, Hit::Tab(_))), "the title row lacks the session pill or the tabs: {chips_first:?}");
     reported(&id1, "the first session", |w| w.1 == first_session && w.2 == first_space, cx).await?;
     switch_session(window, &second_session, cx).await?;
     let on_second = shown(window, cx)?;
@@ -5634,7 +5635,7 @@ async fn window_commands(run: Run, first_session: Option<String>, id1: String, c
     // Rename Window… from the palette's action: the title row shows the field, in the session pill in Spaces mode.
     window.update(cx, |c, _, cx| c.run_action("rename-window", cx))?;
     press(window, &["shift-d", "e", "s", "k"].map(chord), cx)?;
-    ensure!(window.update(cx, |c, _, _| c.renaming_window() && c.header_chips().iter().any(|chip| chip.hit == Hit::Title || chip.hit == Hit::SessionPill))?, "Rename Window shows no field in the title row");
+    ensure!(window.update(cx, |c, _, _| c.renaming_window() && c.header_chips().iter().any(|chip| chip.hit == Hit::Title || chip.hit == Hit::Host))?, "Rename Window shows no field in the title row");
     draw(window, Some(output.join("client-window-rename.png")), cx)?;
     let enter = wheel_gpui::keymap::KeyChord::parse("enter").unwrap().keystroke();
     window.update(cx, |c, _, cx| c.key(&gpui::KeyDownEvent { keystroke: enter.clone(), is_held: false, prefer_character_input: false }, cx))?;

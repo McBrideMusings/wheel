@@ -34,10 +34,10 @@ impl Client {
             let (pid, open) = (pane.to_owned(), item.clone());
             let mut b = div().id(gpui::ElementId::Name(format!("picker-button-{pane}-{}", item.id).into())).flex_1().min_w(px(0.)).h_full().rounded_md()
                 .flex().flex_col().items_center().justify_center().gap_1().overflow_hidden()
-                .bg(rgb(0x22302a)).border_1().border_color(rgb(if ready { 0x7fb89a } else { 0x2c3d34 })).text_color(rgb(0xd9e8e1))
-                .children(title::symbol(&self.symbols, item.kind.symbol(), 18., 0xd9e8e1))
+                .bg(rgb(crate::racks::SURFACE_CONTROL)).border_1().border_color(rgb(if ready { crate::racks::ACCENT } else { crate::racks::LINE_HAIRLINE })).text_color(rgb(crate::racks::TEXT_PRIMARY))
+                .children(title::symbol(&self.symbols, item.kind.symbol(), 18., crate::racks::TEXT_PRIMARY))
                 .children(named.then(|| div().text_sm().whitespace_nowrap().child(item.name.clone())))
-                .child(div().text_xs().text_color(rgb(0x8fa89b)).child(format!("⌘{}", n + 1)));
+                .child(div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(format!("⌘{}", n + 1)));
             if found {
                 b = b.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -52,10 +52,10 @@ impl Client {
         }
         buttons = buttons.child(recorded(pane, "picker-buttons", &self.controls));
 
-        let caret = || div().w(px(1.)).h(px(16.)).bg(rgb(0x7fb89a));
+        let caret = || div().w(px(1.)).h(px(16.)).bg(rgb(crate::racks::ACCENT));
         let mut text = div().flex_1().min_w(px(0.)).flex().items_center().overflow_hidden().whitespace_nowrap();
         if typing {
-            text = text.child(div().text_color(rgb(0xd9e8e1)).child(picker.query.clone()));
+            text = text.child(div().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(picker.query.clone()));
             if keyed {
                 text = text.child(caret());
             }
@@ -63,24 +63,24 @@ impl Client {
             if keyed {
                 text = text.child(caret()).child(div().w(px(6.)));
             }
-            text = text.child(div().text_color(rgb(0x6f8a7d)).text_ellipsis().overflow_hidden().child(pane_picker::placeholder(total)));
+            text = text.child(div().text_color(rgb(crate::racks::TEXT_TERTIARY)).text_ellipsis().overflow_hidden().child(pane_picker::placeholder(total)));
         }
         let field_pane = pane.to_owned();
         let field = div().id(gpui::ElementId::Name(format!("picker-field-{pane}").into())).relative().h(px(FIELD_H)).w(px(column)).px_3().flex().items_center().gap_2().rounded_md()
-            .bg(rgb(0x22302a)).border_1().border_color(rgb(if keyed { 0x7fb89a } else { 0x3d5247 })).cursor_text()
+            .bg(rgb(crate::racks::SURFACE_CONTROL)).border_1().border_color(rgb(if keyed { crate::racks::ACCENT } else { crate::racks::LINE_DIVIDER })).cursor_text()
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.picker_focus_field(&field_pane);
                 cx.notify();
             }))
             .child(text)
-            .child(div().flex_none().text_xs().text_color(rgb(0x8fa89b)).child(pane_picker::count(&picker.query, shown, total)))
+            .child(div().flex_none().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(pane_picker::count(&picker.query, shown, total)))
             .child(recorded(pane, "picker-field", &self.controls));
 
         let list: gpui::AnyElement = if typing && hits.is_empty() {
             div().flex_1().min_h(px(0.)).pt(px(40.)).flex().flex_col().items_center().gap_1()
-                .child(div().text_color(rgb(0xd9e8e1)).child(pane_picker::no_match(&picker.query)))
-                .child(div().text_xs().text_color(rgb(0x8fa89b)).child("esc clears")).into_any_element()
+                .child(div().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(pane_picker::no_match(&picker.query)))
+                .child(div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("esc clears")).into_any_element()
         } else {
             let mut list = div().id(gpui::ElementId::Name(format!("picker-list-{pane}").into())).flex_1().min_h(px(0.)).overflow_y_scroll().flex().flex_col().pb_1();
             if typing {
@@ -93,7 +93,7 @@ impl Client {
                     if items.is_empty() {
                         continue;
                     }
-                    list = list.child(div().px(px(10.)).pt(px(8.)).pb(px(3.)).flex().gap_2().text_xs().text_color(rgb(0x8fa89b))
+                    list = list.child(div().px(px(10.)).pt(px(8.)).pb(px(3.)).flex().gap_2().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY))
                         .child(heading).child(items.len().to_string()));
                     for item in items {
                         let hit = Hit { item, score: 0., name_match: vec![], title_match: vec![] };
@@ -103,8 +103,8 @@ impl Client {
                 if let Some(error) = self.picker_artifact_error(pane) {
                     let pid = pane.to_owned();
                     list = list.child(div().px(px(10.)).pt(px(8.)).flex().flex_col().gap_1().text_xs()
-                        .child(div().text_color(rgb(0xe08070)).child(format!("Couldn’t list artifacts: {error}")))
-                        .child(div().id(gpui::ElementId::Name(format!("picker-retry-{pane}").into())).w_auto().px_2().py_1().rounded_sm().bg(rgb(0x31483e)).text_color(rgb(0xd9e8e1)).cursor_pointer().child("Try Again")
+                        .child(div().text_color(rgb(crate::racks::STOPPED)).child(format!("Couldn’t list artifacts: {error}")))
+                        .child(div().id(gpui::ElementId::Name(format!("picker-retry-{pane}").into())).w_auto().px_2().py_1().rounded_sm().bg(rgb(crate::racks::SELECT_NAVY)).text_color(rgb(crate::racks::TEXT_PRIMARY)).cursor_pointer().child("Try Again")
                             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.picker_relist(&pid);
@@ -115,7 +115,7 @@ impl Client {
             list.into_any_element()
         };
 
-        let mut hints = div().flex_none().h(px(26.)).w(px(column)).flex().justify_center().items_center().gap_4().overflow_hidden().whitespace_nowrap().border_t_1().border_color(rgb(0x2c3d34)).text_xs().text_color(rgb(0x8fa89b));
+        let mut hints = div().flex_none().h(px(26.)).w(px(column)).flex().justify_center().items_center().gap_4().overflow_hidden().whitespace_nowrap().border_t_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY));
         for (symbol, word) in pane_picker::HINTS {
             hints = hints.child(div().flex().gap_1().child(symbol).child(word));
         }
@@ -131,27 +131,27 @@ impl Client {
     fn picker_row(&self, pane: &str, hit: &Hit, selected: bool, column: f32, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
         let item: &Item = &hit.item;
         let lit = |text: &str, offsets: &[usize]| {
-            let accent = HighlightStyle { color: Some(rgb(0x7fb89a).into()), ..Default::default() };
+            let accent = HighlightStyle { color: Some(rgb(crate::racks::ACCENT).into()), ..Default::default() };
             StyledText::new(text.to_owned()).with_highlights(pane_picker::byte_ranges(text, offsets).into_iter().map(|r| (r, accent)).collect::<Vec<_>>())
         };
         let mut words = div().flex_1().min_w(px(0.)).flex().flex_col().overflow_hidden()
-            .child(div().whitespace_nowrap().text_ellipsis().overflow_hidden().text_color(rgb(0xd9e8e1)).child(lit(&item.name, &hit.name_match)));
+            .child(div().whitespace_nowrap().text_ellipsis().overflow_hidden().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(lit(&item.name, &hit.name_match)));
         if item.has_title() {
-            words = words.child(div().text_xs().whitespace_nowrap().text_ellipsis().overflow_hidden().text_color(rgb(0x8fa89b)).child(lit(&item.title, &hit.title_match)));
+            words = words.child(div().text_xs().whitespace_nowrap().text_ellipsis().overflow_hidden().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(lit(&item.title, &hit.title_match)));
         }
         let (pid, open) = (pane.to_owned(), item.clone());
         div().id(gpui::ElementId::Name(format!("picker-row-{pane}-{}", item.id).into())).flex_none().px(px(10.)).py(px(5.)).flex().items_center().gap_2().rounded_md().cursor_pointer()
-            .border_1().border_color(rgb(if selected { 0x7fb89a } else { 0x17201c }))
+            .border_1().border_color(rgb(if selected { crate::racks::ACCENT } else { crate::racks::SURFACE_SHEET }))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.focus_pane(&pid);
                 this.picker_open(&pid, &open);
                 cx.notify();
             }))
-            .child(div().w(px(16.)).flex_none().flex().justify_center().children(title::symbol(&self.symbols, item.kind.symbol(), 13., 0x8fa89b)))
+            .child(div().w(px(16.)).flex_none().flex().justify_center().children(title::symbol(&self.symbols, item.kind.symbol(), 13., crate::racks::TEXT_SECONDARY)))
             .child(words)
             // A narrow column gives the name the kind word's room.
-            .children((column >= 240.).then(|| div().flex_none().text_xs().text_color(rgb(0x8fa89b)).child(item.kind.word())))
-            .child(div().flex_none().w(px(12.)).text_xs().text_color(rgb(0x8fa89b)).child(if selected { "↩" } else { "" }))
+            .children((column >= 240.).then(|| div().flex_none().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(item.kind.word())))
+            .child(div().flex_none().w(px(12.)).text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(if selected { "↩" } else { "" }))
     }
 }

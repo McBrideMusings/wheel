@@ -255,9 +255,9 @@ impl Client {
         let v = &self.speech.voice;
         let look = voice::orb(v.phase, v.muted, v.level);
         let button = |name: &'static str, symbol: &str, fallback: &'static str, lit: bool, cx: &mut Context<Self>| {
-            let icon = self.symbol(symbol, 14., if lit { 0x0e1311 } else { 0xd9e8e1 }).unwrap_or_else(|| div().text_sm().child(fallback).into_any_element());
+            let icon = self.symbol(symbol, 14., if lit { crate::racks::BG_PANE } else { crate::racks::TEXT_PRIMARY }).unwrap_or_else(|| div().text_sm().child(fallback).into_any_element());
             div().id(gpui::ElementId::Name(format!("voice-{name}-{agent}").into())).relative().flex_none().w(px(36.)).h(px(36.)).rounded_full()
-                .flex().items_center().justify_center().cursor_pointer().bg(rgb(if lit { 0xd9e8e1 } else { 0x22302a }))
+                .flex().items_center().justify_center().cursor_pointer().bg(rgb(if lit { crate::racks::TEXT_PRIMARY } else { crate::racks::SURFACE_CONTROL }))
                 .on_mouse_down(MouseButton::Left, cx.listener({
                     let a = agent.to_owned();
                     move |this, _, _, cx| {
@@ -281,10 +281,10 @@ impl Client {
                 }))
                 .child(recorded(agent, "voice-orb", &self.controls));
             let text = div().flex_1().min_w_0().flex().flex_col().overflow_hidden()
-                .child(div().text_xs().text_color(rgb(0x8fa89b)).child(look.word))
-                .children(caption.map(|c| div().text_sm().text_color(rgb(0xd9e8e1)).whitespace_nowrap().overflow_hidden().text_ellipsis().child(c)));
+                .child(div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(look.word))
+                .children(caption.map(|c| div().text_sm().text_color(rgb(crate::racks::TEXT_PRIMARY)).whitespace_nowrap().overflow_hidden().text_ellipsis().child(c)));
             return Some(div().absolute().left(px(8.)).right(px(8.)).bottom(px(composer_h + footer_height(self.transcripts.get(agent)) + 12.)).h(px(PILL)).px_2().rounded_full()
-                .bg(rgb(0x1a2420)).border_1().border_color(rgb(0x3d5247)).flex().items_center().gap_2()
+                .bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).flex().items_center().gap_2()
                 .child(orb).child(text)
                 .child(mute(cx))
                 .child(button("end", "xmark", "×", true, cx))
@@ -299,7 +299,7 @@ impl Client {
         let box_h = (height - LABEL - HEADER - BOTTOM - 48.).clamp(PILL_ORB, ORB * MAX_SCALE + RING_GROW);
         let room = ((box_h - RING_GROW) / MAX_SCALE).max(PILL_ORB);
         let size = room * if card.is_some() { 0.6 } else { 1. } * look.scale;
-        let ring = |grow: f32, alpha: u32| div().absolute().rounded_full().border_1().border_color(gpui::rgba((0x5b8def << 8) | alpha)).w(px(size + grow)).h(px(size + grow));
+        let ring = |grow: f32, alpha: u32| div().absolute().rounded_full().border_1().border_color(gpui::rgba((crate::racks::ACCENT << 8) | alpha)).w(px(size + grow)).h(px(size + grow));
         let listening = matches!(v.phase, Phase::Listening | Phase::Hearing) && !v.muted && box_h >= room * MAX_SCALE + RING_GROW;
         let orb = div().id(gpui::ElementId::Name(format!("voice-orb-{agent}").into())).relative().flex_none().w(px(box_h.max(room * 1.5))).h(px(box_h)).flex().items_center().justify_center().cursor_pointer()
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
@@ -314,15 +314,15 @@ impl Client {
         let context = if space.is_empty() { harness.to_owned() } else { format!("{space} · {harness}") };
         let header = div().flex_none().h(px(HEADER)).flex().items_center().px_3().pt_2()
             .child(div().flex_1().flex().flex_col()
-                .child(div().text_base().text_color(rgb(0xd9e8e1)).child(label.to_owned()))
-                .child(div().text_xs().text_color(rgb(0x7fa6e8)).child(context)))
+                .child(div().text_base().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(label.to_owned()))
+                .child(div().text_xs().text_color(rgb(crate::racks::ACCENT)).child(context)))
             .child(button("panes", "square.on.square", "▢", false, cx));
         let root = crate::speech_models::root();
         let models = [self.speech.manage.chosen, crate::speech_models::SILERO_VAD].iter().map(|m| m.described()).collect::<Vec<_>>().join(" and ");
         // The middle gives up room first, so the header and the bottom row stay in a short pane.
         let middle = div().flex_1().min_h_0().overflow_hidden().flex().flex_col().items_center().justify_center().gap_2()
-            .children(card.map(|title| div().id(gpui::ElementId::Name(format!("voice-card-{agent}").into())).relative().px_3().py_2().rounded_md().bg(rgb(0x22302a)).border_1().border_color(rgb(0x3d5247))
-                .cursor_pointer().text_sm().text_color(rgb(0xd9e8e1)).child(title)
+            .children(card.map(|title| div().id(gpui::ElementId::Name(format!("voice-card-{agent}").into())).relative().px_3().py_2().rounded_md().bg(rgb(crate::racks::SURFACE_CONTROL)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER))
+                .cursor_pointer().text_sm().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(title)
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                     cx.stop_propagation();
                     this.voice_action("card");
@@ -330,21 +330,21 @@ impl Client {
                 }))
                 .child(recorded(agent, "voice-card", &self.controls))))
             .child(orb)
-            .child(div().text_sm().text_color(rgb(0x8fa89b)).child(look.word))
-            .children(caption.map(|c| div().max_w(px(420.)).px_3().text_center().text_sm().text_color(rgb(0xd9e8e1)).child(c)))
-            .children(v.problem.clone().map(|p| div().max_w(px(420.)).px_3().text_center().text_xs().text_color(rgb(0xe07070)).child(p)))
+            .child(div().text_sm().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(look.word))
+            .children(caption.map(|c| div().max_w(px(420.)).px_3().text_center().text_sm().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(c)))
+            .children(v.problem.clone().map(|p| div().max_w(px(420.)).px_3().text_center().text_xs().text_color(rgb(crate::racks::STOPPED)).child(p)))
             .when(v.phase == Phase::Asking, |d| d.child(div().max_w(px(420.)).px_3().flex().flex_col().items_center().gap_2()
-                .child(div().text_xs().text_center().text_color(rgb(0xd9e8e1)).child(format!("Voice mode turns your speech into text on this Mac, and hears when you stop, with two models Wheel downloads once: {models}, into {}. Your voice never leaves the Mac; only the text you say is sent.", root.display())))
-                .child(div().id(gpui::ElementId::Name(format!("voice-download-{agent}").into())).relative().px_3().py_1().rounded_sm().cursor_pointer().bg(rgb(0x31483e)).text_sm().text_color(rgb(0xd9e8e1)).child("Download")
+                .child(div().text_xs().text_center().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(format!("Voice mode turns your speech into text on this Mac, and hears when you stop, with two models Wheel downloads once: {models}, into {}. Your voice never leaves the Mac; only the text you say is sent.", root.display())))
+                .child(div().id(gpui::ElementId::Name(format!("voice-download-{agent}").into())).relative().px_3().py_1().rounded_sm().cursor_pointer().bg(rgb(crate::racks::SURFACE_SELECTED)).text_sm().text_color(rgb(crate::racks::TEXT_PRIMARY)).child("Download")
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
                         this.voice_action("download");
                         cx.notify();
                     }))
                     .child(recorded(agent, "voice-download", &self.controls)))))
-            .when(v.phase == Phase::Downloading, |d| d.child(div().text_xs().text_color(rgb(0x8fa89b)).child(format!("Downloading the speech models, {}%", (v.progress * 100.).floor() as u32))));
-        let typing = div().id(gpui::ElementId::Name(format!("voice-type-{agent}").into())).relative().flex_1().h(px(36.)).rounded_full().bg(rgb(0x22302a)).px_3()
-            .flex().items_center().cursor_pointer().text_sm().text_color(rgb(0x8fa89b)).child("Type instead…")
+            .when(v.phase == Phase::Downloading, |d| d.child(div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(format!("Downloading the speech models, {}%", (v.progress * 100.).floor() as u32))));
+        let typing = div().id(gpui::ElementId::Name(format!("voice-type-{agent}").into())).relative().flex_1().h(px(36.)).rounded_full().bg(rgb(crate::racks::SURFACE_CONTROL)).px_3()
+            .flex().items_center().cursor_pointer().text_sm().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("Type instead…")
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
                 this.voice_action("type");
@@ -356,7 +356,7 @@ impl Client {
             .child(typing)
             .child(mute(cx))
             .child(button("end", "xmark", "×", true, cx));
-        Some(div().id(gpui::ElementId::Name(format!("voice-layer-{agent}").into())).absolute().top(px(LABEL)).left_0().right_0().bottom_0().bg(rgb(0x070a09))
+        Some(div().id(gpui::ElementId::Name(format!("voice-layer-{agent}").into())).absolute().top(px(LABEL)).left_0().right_0().bottom_0().bg(rgb(crate::racks::WINDOW_BG))
             .flex().flex_col()
             // The layer takes every press in the pane, so nothing under it moves.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

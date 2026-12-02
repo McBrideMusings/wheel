@@ -32,17 +32,17 @@ import WheelKit
 
     static let transcript = """
     {"agent":"claude-1","events":[
-      {"kind":"turn_start","turn":1},
-      {"kind":"user","turn":1,"text":"fix the bug"},
-      {"kind":"text","text":"On it."},
-      {"kind":"thought","text":"look at a.rs first"},
-      {"kind":"tool_call","id":"c1","title":"Edit a.rs","tool_kind":"edit","status":"pending","content":[]},
+      {"kind":"turn_start","turn":1,"seq":0},
+      {"kind":"user","turn":1,"text":"fix the bug","seq":1},
+      {"kind":"text","text":"On it.","seq":2},
+      {"kind":"thought","text":"look at a.rs first","seq":3},
+      {"kind":"tool_call","id":"c1","title":"Edit a.rs","tool_kind":"edit","status":"pending","content":[],"seq":4},
       {"kind":"tool_update","id":"c1","status":"completed","content":[
         {"type":"diff","path":"a.rs","old_text":"one\\ntwo\\nthree","new_text":"one\\n2\\nthree"},
-        {"type":"text","text":"ok"}]},
-      {"kind":"plan","entries":[{"content":"write test","status":"pending"},{"content":"fix","status":"completed"}]},
-      {"kind":"error","message":"boom"},
-      {"kind":"turn_end","turn":1,"stop_reason":"end_turn"}
+        {"type":"text","text":"ok"}],"seq":5},
+      {"kind":"plan","entries":[{"content":"write test","status":"pending"},{"content":"fix","status":"completed"}],"seq":6},
+      {"kind":"error","message":"boom","seq":7},
+      {"kind":"turn_end","turn":1,"stop_reason":"end_turn","seq":8}
     ]}
     """
 
@@ -65,7 +65,7 @@ import WheelKit
         let source = try String(contentsOf: Self.package.appendingPathComponent("main.luau"), encoding: .utf8)
         let runtime = try PaneRuntime(source: source, modules: Self.modules(), host: host)
         let data: JSONValue = .object(["pane": .string("p3"), "space": .string("s1")])
-        var tree = try runtime.view(data)
+        let tree = try runtime.view(data)
         #expect(tree.children.count == 4)
         let list = tree.children[1]
         #expect(list.component == "List")
@@ -88,12 +88,12 @@ import WheelKit
         #expect(actions.count == 1)
         #expect(actions[0].0 == "wheel.agent.send")
         #expect(actions[0].1 == .object(["agent": .string("p3"), "text": .string("hi")]))
-        tree = try runtime.view(data)
-        #expect(tree.children.count == 4)
+        let note = try #require(tree.children[3].handle)
+        #expect(try runtime.flush().ops.contains(.set(node: note, prop: "text", value: .string("Sending…"))))
         // the send's result clears the sending note; an error shows in the fixed line
         try runtime.send(.object(["action": .string("wheel.agent.send"), "error": .string("agent is gone")]))
-        tree = try runtime.view(data)
-        #expect(Self.texts(tree.children[3]) == ["agent is gone"])
+        #expect(try runtime.flush().ops.contains(.set(node: note, prop: "text", value: .string("agent is gone"))))
+        #expect(runtime.viewRuns == 1)
         // an empty draft sends nothing
         try runtime.send(.object(["type": .string("draft"), "value": .string("   ")]))
         try runtime.send(.object(["type": .string("send")]))
@@ -115,7 +115,7 @@ import WheelKit
         let long = (1...30).map { "line \($0)" }.joined(separator: "\\n")
         let events = try Self.json("""
         {"agent":"a","events":[
-          {"kind":"tool_call","id":"c","title":"t","tool_kind":"edit","status":"completed","content":[
+          {"kind":"tool_call","id":"c","seq":0,"title":"t","tool_kind":"edit","status":"completed","content":[
             {"type":"diff","path":"big.txt","old_text":"\(big)","new_text":"x"},
             {"type":"text","text":"\(long)"}]}]}
         """)
@@ -136,7 +136,7 @@ import WheelKit
         let new = (1...60).map { $0 % 2 == 0 ? "x\($0)" : String($0) }.joined(separator: "\n")
         let diff: [String: Any] = ["type": "diff", "path": "f", "old_text": old, "new_text": new]
         let cards: [[String: Any]] = (1...300).map {
-            ["kind": "tool_call", "id": "c\($0)", "title": "t\($0)", "tool_kind": "edit", "status": "completed",
+            ["kind": "tool_call", "id": "c\($0)", "seq": $0, "title": "t\($0)", "tool_kind": "edit", "status": "completed",
              "content": Array(repeating: diff, count: 12)]
         }
         let data = try JSONSerialization.data(withJSONObject: ["agent": "a", "events": cards])
@@ -150,5 +150,58 @@ import WheelKit
         #expect(list.children.count > 1 && list.children.count < 300)
         #expect(Self.texts(list.children.last!).contains("t300"))
         #expect(Self.texts(list).contains("… 4 more items"))
+    }
+
+    /// A transcript the test changes between flushes, read with key "t".
+    final class Live { var events: JSONValue; init(_ e: JSONValue) { events = e } }
+
+    static func live(_ live: Live) throws -> PaneRuntime {
+        let host = PaneRuntime.Host(feed: { name, _ in
+            name == "wheel.agent.transcript" ? PaneRuntime.FeedRead(value: live.events, key: "t") : PaneRuntime.FeedRead(value: .null)
+        })
+        let source = try String(contentsOf: package.appendingPathComponent("main.luau"), encoding: .utf8)
+        return try PaneRuntime(source: source, modules: modules(), host: host)
+    }
+
+    static func replacing(_ v: JSONValue, event i: Int, field: String, with value: JSONValue) -> JSONValue {
+        guard case var .object(o) = v, case var .array(events)? = o["events"], case var .object(e) = events[i] else { return v }
+        e[field] = value
+        events[i] = .object(e)
+        o["events"] = .array(events)
+        return .object(o)
+    }
+
+    @Test func aStreamedTokenWritesOneTextAndRunsNoView() throws {
+        let feed = Live(try Self.json(Self.transcript))
+        let runtime = try Self.live(feed)
+        let tree = try runtime.view(.object(["pane": .string("p3")]))
+        #expect(runtime.mounted)
+        let reply = try #require(tree.children[1].children[1].handle)
+        // the reply grows in place, as wheeld's fold replaces the last text event
+        feed.events = Self.replacing(feed.events, event: 2, field: "text", with: .string("On it. Reading a.rs"))
+        #expect(try runtime.flush(changed: "feed:t").ops == [.set(node: reply, prop: "text", value: .string("On it. Reading a.rs"))])
+        #expect(runtime.viewRuns == 1)
+    }
+
+    @Test func aToolUpdateSwapsOneCard() throws {
+        let feed = Live(try Self.json(Self.transcript))
+        let runtime = try Self.live(feed)
+        let tree = try runtime.view(.object(["pane": .string("p3")]))
+        let list = try #require(tree.children[1].handle)
+        let kept = tree.children[1].children.compactMap(\.handle)
+        // a later tool_update of c1, as wheeld appends it
+        guard case var .object(o) = feed.events, case var .array(events)? = o["events"] else { return }
+        events.append(try Self.json(#"{"kind":"tool_update","id":"c1","status":"failed","seq":9}"#))
+        o["events"] = .array(events)
+        feed.events = .object(o)
+        let ops = try runtime.flush(changed: "feed:t").ops
+        #expect(ops.count == 1)
+        guard case let .children(node, children)? = ops.first else { Issue.record("\(ops)"); return }
+        #expect(node == list)
+        // every row but the card is kept by handle; the card is sent whole
+        #expect(children.count == 6)
+        #expect(children.filter(\.keep).compactMap(\.handle) == kept.enumerated().filter { $0.offset != 3 }.map(\.element))
+        #expect(Self.texts(children[3]).contains("failed"))
+        #expect(runtime.viewRuns == 1)
     }
 }

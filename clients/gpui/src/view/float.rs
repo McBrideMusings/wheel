@@ -11,10 +11,10 @@ use objc2::rc::Retained;
 use objc2_app_kit::NSView;
 use std::{cell::RefCell, ffi::c_void};
 
-const CHIP_BG: u32 = 0x22302a;
-const CARD_BG: u32 = 0x17201c;
-const CARD_BORDER: u32 = 0x2c3d34;
-const PANE_BG: u32 = 0x22302a;
+const CHIP_BG: u32 = crate::racks::SURFACE_CONTROL;
+const CARD_BG: u32 = crate::racks::SURFACE_SHEET;
+const CARD_BORDER: u32 = crate::racks::LINE_HAIRLINE;
+const PANE_BG: u32 = crate::racks::SURFACE_CONTROL;
 /// The chip's widest; a longer name is cut.
 const CHIP_MAX_W: f32 = 240.0;
 const CHIP_H: f32 = 28.0;
@@ -45,7 +45,7 @@ impl Render for FloatView {
         match &self.content {
             Want::Chip { name, .. } => div().size_full().child(
                 div().max_w(px(CHIP_MAX_W)).h(px(CHIP_H)).px(px(10.)).flex().items_center().rounded_md().bg(rgb(CHIP_BG)).border_1().border_color(rgb(CARD_BORDER))
-                    .text_sm().text_color(rgb(0xd9e8e1)).whitespace_nowrap().overflow_hidden().child(name.clone()),
+                    .text_sm().text_color(rgb(crate::racks::TEXT_PRIMARY)).whitespace_nowrap().overflow_hidden().child(name.clone()),
             ),
             Want::Card { name, panes, .. } => {
                 let grid = card_grid();
@@ -54,7 +54,7 @@ impl Render for FloatView {
                     cells = cells.child(div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).rounded_sm().bg(rgb(PANE_BG)).border_1().border_color(rgb(CARD_BORDER)));
                 }
                 div().size_full().rounded(px(10.)).bg(rgb(CARD_BG)).border_1().border_color(rgb(CARD_BORDER)).flex().flex_col().overflow_hidden()
-                    .child(div().h(px(CARD_HEADER)).px(px(10.)).flex().items_center().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(rgb(0xd9e8e1)).whitespace_nowrap().overflow_hidden().child(name.clone()))
+                    .child(div().h(px(CARD_HEADER)).px(px(10.)).flex().items_center().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(rgb(crate::racks::TEXT_PRIMARY)).whitespace_nowrap().overflow_hidden().child(name.clone()))
                     .child(div().h(px(1.)).bg(rgb(CARD_BORDER)))
                     .child(div().p(px(CARD_INSET)).child(cells))
             }

@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# § 4 The Spaces and Agents title row (ADR-0060): the host/space pill, the session pill with its
-# `•••`, then the eye, ⌘ and + (round, 32 pt) at the right edge, and nothing else. Every control keeps
-# the same size and place at 1, 3 and 10 spaces and in Agents mode, and stays inside the window; the
-# row has no space tabs, and the window opens with the sidebar closed. Reads the real frames from
-# `GET /geometry` (`title_buttons`, `viewport`) and `.title.row` in /state, and presses each control
-# through `POST /title?id=`: ⌘ and + open the palette, the eye toggles Agents mode, the host pill
-# opens the space switcher, the `•••` opens the focused pane's menu (disabled with no focused pane).
+# § 4 The Spaces and Agents title row (ADR-0061): the session pill, a tab per space of the session,
+# then the eye, ⌘ and + (bare glyphs, 28 pt) at the right edge, and nothing else, in a 40 pt row
+# under a transparent title bar. The pill and the glyph buttons keep their size and place at 1, 3
+# and 10 spaces and in Agents mode; the tabs are 240 pt
+# while they fit and narrow to stay left of the eye; everything stays inside the window, and the
+# window opens with the sidebar closed. Reads the real frames from `GET /geometry` (`title_buttons`,
+# `viewport`) and `.title.row` in /state, and presses each control through `POST /title?id=`: ⌘ and
+# + open the palette, the eye toggles Agents mode, the session pill opens the space switcher, a tab
+# shows its space.
 # Processes, Pin on Top and the sidebar have no button here; they run from the palette and ⌃⌘S.
 # With WHEEL_SHOTS set it saves the window with 1, 3 and 10 spaces.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -18,24 +20,27 @@ launch_app
 wait_st '.window_info.windows.windows | length == 1 and (.window_info.windows.windows[0].spaces | length == 1)' 20
 
 geo() { app_get /geometry; }
-# frames: every title-row control's frame as one compact JSON object.
-frames() { geo | jq -c '.title_buttons'; }
-# inside: 1 when every control lies inside the viewport and the round buttons sit right of the pills.
+# frames: the session pill's and the round buttons' frames as one compact JSON object.
+frames() { geo | jq -c '.title_buttons | with_entries(select(.key | startswith("tab-") | not))'; }
+# tabs: each tab's frame, left to right.
+tabs() { geo | jq -c '[.title_buttons | to_entries[] | select(.key | startswith("tab-")) | .value] | sort_by(.[0])'; }
+# inside: 1 when every control lies inside the viewport and the last tab ends left of the eye.
 inside() {
   geo | jq -r '. as $x | $x.viewport as $v
     | ([$x.title_buttons[] | select(.[0] < 0 or .[1] < 0 or .[0] + .[2] > $v[0] or .[1] + .[3] > $v[1])] | length) as $out
-    | if $out == 0 and ($x.title_buttons["session-pill"] | .[0] + .[2]) <= $x.title_buttons.eye[0] then 1 else 0 end'
+    | ([$x.title_buttons | to_entries[] | select(.key | startswith("tab-")) | .value | .[0] + .[2]] | max // 0) as $end
+    | if $out == 0 and $end <= $x.title_buttons.eye[0] then 1 else 0 end'
 }
 shot() { [ -n "${WHEEL_SHOTS:-}" ] || return 0; mkdir -p "$WHEEL_SHOTS"; app_post "/window/snapshot?path=$WHEEL_SHOTS/title-row-$1.png" >/dev/null && echo "     shot $WHEEL_SHOTS/title-row-$1.png"; }
 press() { app_post "/title?id=$1" >/dev/null; }
 
 echo "     viewport: $(geo | jq -c .viewport)"
 eq "the window opens with the sidebar closed" "$(st '.sidebar.open')" "false"
-eq "the row holds the two pills and three round buttons, nothing else" "$(geo | jq -r '.title_buttons | keys | join(",")')" "eye,host,new-space,palette,session-actions,session-pill"
-eq "the row has no space tabs" "$(geo | jq -r 'has("tabs") or has("tab_strip")')" "false"
-eq "the eye, ⌘ and + are 32 pt squares" "$(geo | jq -r '[.title_buttons.eye, .title_buttons.palette, .title_buttons["new-space"] | select(.[2] == 32 and .[3] == 32)] | length')" "3"
-eq "the host pill is 150 x 34 and the session pill 240 x 34" "$(geo | jq -r '[.title_buttons.host[2:], .title_buttons["session-pill"][2:]] | map(map(floor)) | tostring')" "[[150,34],[240,34]]"
-eq "the buttons sit in order eye, ⌘, + with 10 pt between" "$(geo | jq -r '.title_buttons | [.palette[0] - .eye[0], .["new-space"][0] - .palette[0]] | tostring')" "[42,42]"
+eq "the row holds the sidebar button, the session pill, the space's tab and three glyph buttons, nothing else" "$(geo | jq -r '.title_buttons | keys | join(",")')" "eye,host,new-space,palette,sidebar,tab-${IDS[0]}"
+eq "the one tab is the shown space's, marked, with a tile per pane and no badge" "$(st -c '.title.row[] | select(.id == "tab-'"${IDS[0]}"'") | [.active, (.marks | type), .badge]')" '[true,"array",null]'
+eq "the eye, ⌘ and + are 28 pt squares" "$(geo | jq -r '[.title_buttons.eye, .title_buttons.palette, .title_buttons["new-space"] | select(.[2] == 28 and .[3] == 28)] | length')" "3"
+eq "the session pill is 150 x 30 and a tab 240 x 30" "$(geo | jq -r '[.title_buttons.host[2:], .title_buttons["tab-'"${IDS[0]}"'"][2:]] | map(map(floor)) | tostring')" "[[150,30],[240,30]]"
+eq "the buttons sit in order eye, ⌘, + with 6 pt between" "$(geo | jq -r '.title_buttons | [.palette[0] - .eye[0], .["new-space"][0] - .palette[0]] | tostring')" "[34,34]"
 eq "the controls sit inside the window, the pills left of the buttons" "$(inside)" "1"
 ONE="$(frames)"
 shot 1-space
@@ -44,6 +49,7 @@ for d in 2 3; do mkdir -p "$SCR/proj$d"; w space new "$SCR/proj$d" >/dev/null; d
 wait_st '.window_info.windows.windows[0].spaces | length == 3' 10
 sleep 0.4
 eq "three spaces move no control" "$(frames)" "$ONE"
+eq "three tabs, 240 pt each, 4 pt apart" "$(tabs | jq -c '[map(.[2] | floor), [range(1; length) as $i | (.[$i][0] - .[$i-1][0] - .[$i-1][2] | round)]]')" "[[240,240,240],[4,4]]"
 shot 3-spaces
 
 for d in 4 5 6 7 8 9 10; do mkdir -p "$SCR/proj$d"; w space new "$SCR/proj$d" >/dev/null; done
@@ -53,11 +59,13 @@ eq "ten spaces move no control" "$(frames)" "$ONE"
 eq "with ten spaces the controls sit inside the window" "$(inside)" "1"
 shot 10-spaces
 
-# A press on a space's row is a press on the sidebar; the title row itself has no tab for it.
-ACTIVE="$(st '.window_info.windows.windows[0].spaces[-1].id')"
-app_post "/focus?space=$ACTIVE" >/dev/null
+eq "with ten spaces the tabs narrowed to 100 pt and the row holds seven" "$(tabs | jq -c '[length, (map(.[2] | floor) | unique)]')" "[7,[100]]"
+# A press on a tab shows its space and marks its tab: the last tab the row holds.
+ACTIVE="$(geo | jq -r '.title_buttons | to_entries | map(select(.key | startswith("tab-"))) | max_by(.value[0]) | .key | ltrimstr("tab-")')"
+press "tab-$ACTIVE"
 wait_st ".active == \"$ACTIVE\"" 3
-eq "showing another space changes the host pill's label, not its frame" "$(st '.title.row[] | select(.id == "host") | .label')" "proj10"
+eq "a press on a tab shows its space" "$(st '.active')" "$ACTIVE"
+eq "...and marks that tab alone" "$(st -c '[.title.row[] | select(.active and (.id | startswith("tab-"))) | .id]')" "[\"tab-$ACTIVE\"]"
 eq "...and no control moved" "$(frames)" "$ONE"
 
 # Each control, pressed with ten spaces.
@@ -80,15 +88,8 @@ wait_st '.title.mode == "spaces"' 3
 eq "the eye again returns to Spaces mode" "$(st '.title.mode')" "spaces"
 press host
 wait_st '.title.menu.kind == "switcher"' 3
-eq "the host pill opens the space switcher" "$(st '.title.menu.kind')" "switcher"
+eq "the session pill opens the space switcher" "$(st '.title.menu.kind')" "switcher"
 app_post "/titlemenu?action=close" >/dev/null
-eq "the ••• is disabled while no pane has the focus" "$(st -c '.title.row[] | select(.id == "session-actions") | .enabled')" "false"
-PANE="$(st '.spaces[] | select(.id == "'"$ACTIVE"'") | .panes[0]')"
-app_post "/focus?pane=$PANE" >/dev/null
-wait_st '.title.row[] | select(.id == "session-actions") | .enabled' 3
-eq "it is enabled once a pane has the focus" "$(st -c '.title.row[] | select(.id == "session-actions") | .enabled')" "true"
-press session-actions
-check "the ••• opens that pane's menu" wait_st '.pane_menu != null' 3
 
 # The controls the row dropped run from the palette and the keyboard.
 app_post "/key?keys=escape" >/dev/null
@@ -102,11 +103,21 @@ app_post "/action?id=processes" >/dev/null
 wait_st ".processes_card.space == \"$ACTIVE\"" 5
 eq "Processes opens its card for the shown space" "$(st '.processes_card.space')" "$ACTIVE"
 app_post "/key?keys=escape" >/dev/null
+eq "the sidebar button sits left of the session pill, where the sidebar's toggle sits" "$(geo | jq -c '.title_buttons | [.sidebar, (.sidebar[0] + .sidebar[2] < .host[0])]')" "[[88.0,6.0,28.0,28.0],true]"
+press sidebar
+wait_st '.sidebar.open == true' 3
+sleep 0.5
+eq "the sidebar button opens the sidebar" "$(st '.sidebar.open')" "true"
+app_post "/sidebarpress?id=toggle" >/dev/null
+wait_st '.sidebar.open == false' 3
+eq "the sidebar's toggle, in the same place, closes it" "$(st '.sidebar.open')" "false"
 app_post "/key?keys=ctrl%2Bcmd%2Bs" >/dev/null
 wait_st '.sidebar.open == true' 3
 sleep 0.5
 eq "⌃⌘S opens the sidebar" "$(st '.sidebar.open')" "true"
-eq "with the sidebar open no control moved" "$(frames)" "$ONE"
+eq "with the sidebar open the eye, palette and new space left the row for the sidebar" "$(geo | jq -r '[.title_buttons | keys[] | select(startswith("tab-") | not)] | join(",")')" "host"
+eq "the sidebar's top row holds them, 28 pt each, inside 40 pt" "$(st '.sidebar | [.top.eye, .top.palette, .top.new] | map(.[2] == 28 and .[1] + .[3] <= 40) | all')" "true"
+eq "the pills start right of the 280 pt sidebar" "$(geo | jq -r '.title_buttons.host[0] > 280')" "true"
 shot sidebar-open
 
 finish

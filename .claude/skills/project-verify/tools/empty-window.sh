@@ -20,7 +20,7 @@ B="$(w window new)"
 check "a new window opened" test -n "$B"
 check "it lists in the app's windows" wait_st ".window_info.windows.windows | map(.id) | index(\"$B\") != null" 10
 app_post "/title?id=host&window=$B" >/dev/null
-app_post "/titlemenu?action=select&item=session:$NS&window=$B" >/dev/null
+app_post "/titlemenu?action=select&item=session:local:$NS&window=$B" >/dev/null
 check "the window shows the empty session" wait_st ".window_info.windows.windows[] | select(.id == \"$B\") | .session == \"$NS\"" 10
 eq "the empty window lists no spaces" "$(win_spaces "$B")" "[]"
 if [ -n "${WHEEL_SHOTS:-}" ]; then mkdir -p "$WHEEL_SHOTS"; app_post "/window/snapshot?window=$B&path=$WHEEL_SHOTS/empty-window.png" >/dev/null && echo "     shot $WHEEL_SHOTS/empty-window.png"; fi

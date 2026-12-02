@@ -355,10 +355,10 @@ fn pick(cx: &mut Context<Client>, agent: String, id: Option<String>) -> impl Fn(
 fn row_base(card: bool, enabled: bool, bright: bool) -> gpui::Div {
     let mut d = div().relative().w_full().flex().items_center().gap(px(6.)).px(px(8.)).py(px(if card { 7. } else { 4. })).rounded(px(6.));
     if card {
-        d = d.bg(rgba(0xffffff0a));
+        d = d.bg(rgba(crate::racks::REST_RGBA));
     }
     if enabled {
-        d = d.cursor_pointer().hover(|s| s.bg(rgba(0xffffff17)));
+        d = d.cursor_pointer().hover(|s| s.bg(rgba(crate::racks::HOVER_RGBA)));
     }
     if !bright {
         d = d.opacity(0.4);

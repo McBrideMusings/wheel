@@ -421,14 +421,14 @@ impl Client {
     /// The pane menu, anchored at the press that opened it.
     pub fn pane_menu_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let (pane, x, y, level) = self.pane_menu.clone()?;
-        let mut list = div().absolute().left(px(x)).top(px(y)).w(px(MENU_W)).py(px(4.)).rounded_md().bg(rgb(0x22302a)).border_1().border_color(rgb(0x3d5247)).flex().flex_col().text_xs()
+        let mut list = div().absolute().left(px(x)).top(px(y)).w(px(MENU_W)).py(px(4.)).rounded_md().bg(rgb(crate::racks::SURFACE_CONTROL)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).flex().flex_col().text_xs()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         for item in self.header_menu(&pane, level) {
-            let colour = if !item.enabled { 0x5a6e64 } else if item.id == "close" { 0xe07a6a } else { 0xd9e8e1 };
+            let colour = if !item.enabled { crate::racks::TEXT_TERTIARY } else if item.id == "close" { crate::racks::STOPPED } else { crate::racks::TEXT_PRIMARY };
             let mut row = div().h(px(MENU_ROW_H)).px(px(10.)).flex().items_center().whitespace_nowrap().overflow_hidden().text_color(rgb(colour)).child(item.title.clone());
             if item.enabled {
                 let (id, pane) = (item.id.clone(), pane.clone());
-                row = row.cursor_pointer().hover(|s| s.bg(rgb(0x31483e))).on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                row = row.cursor_pointer().hover(|s| s.bg(rgb(crate::racks::SURFACE_SELECTED))).on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.choose_header_menu(&id, &pane);
                     cx.notify();

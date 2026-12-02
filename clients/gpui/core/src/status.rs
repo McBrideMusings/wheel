@@ -18,7 +18,7 @@ pub fn rank(status: &PaneStatus) -> &'static str {
     match status {
         PaneStatus::NeedsYou { .. } => "needs_you",
         PaneStatus::Stopped { .. } => "stopped",
-        PaneStatus::Working => "working",
+        PaneStatus::Working { .. } => "working",
         PaneStatus::Done => "done",
         PaneStatus::Idle => "idle",
     }
@@ -30,14 +30,15 @@ fn order(status: &PaneStatus) -> usize {
 }
 
 /// The mark's tooltip and what a screen reader reads: "Needs you, 2 waiting", "Needs you: Bash:
-/// make test", "Stopped: agent ended", "Stopped", "Working", "Done", "Idle".
+/// make test", "Stopped: agent ended", "Stopped", "Working, 40%", "Working", "Done", "Idle".
 pub fn label(status: &PaneStatus) -> String {
     match status {
         PaneStatus::NeedsYou { reason: Some(reason), .. } => format!("Needs you: {reason}"),
         PaneStatus::NeedsYou { waiting, reason: None } => format!("Needs you, {waiting} waiting"),
         PaneStatus::Stopped { reason: Some(reason) } => format!("Stopped: {reason}"),
         PaneStatus::Stopped { reason: None } => "Stopped".into(),
-        PaneStatus::Working => "Working".into(),
+        PaneStatus::Working { progress: Some(progress) } => format!("Working, {progress}%"),
+        PaneStatus::Working { progress: None } => "Working".into(),
         PaneStatus::Done => "Done".into(),
         PaneStatus::Idle => "Idle".into(),
     }
@@ -49,7 +50,7 @@ pub fn caption(status: &PaneStatus) -> Option<String> {
         PaneStatus::NeedsYou { reason: Some(reason), .. } => Some(reason.clone()),
         PaneStatus::NeedsYou { waiting, reason: None } => Some(format!("{waiting} waiting")),
         PaneStatus::Stopped { .. } => Some("stopped".into()),
-        PaneStatus::Working | PaneStatus::Done | PaneStatus::Idle => None,
+        PaneStatus::Working { .. } | PaneStatus::Done | PaneStatus::Idle => None,
     }
 }
 
@@ -87,7 +88,7 @@ pub fn colour(status: &PaneStatus) -> u32 {
     match status {
         PaneStatus::NeedsYou { .. } => ORANGE,
         PaneStatus::Stopped { .. } => RED,
-        PaneStatus::Working | PaneStatus::Done => BLUE,
+        PaneStatus::Working { .. } | PaneStatus::Done => BLUE,
         PaneStatus::Idle => GREEN,
     }
 }
@@ -108,7 +109,8 @@ mod tests {
     fn labels_and_captions_read_as_the_swift_client_writes_them() {
         assert_eq!(label(&PaneStatus::NeedsYou { waiting: 2, reason: None }), "Needs you, 2 waiting");
         assert_eq!(label(&PaneStatus::NeedsYou { waiting: 1, reason: Some("Bash: make test".into()) }), "Needs you: Bash: make test");
-        assert_eq!(label(&PaneStatus::Working), "Working");
+        assert_eq!(label(&PaneStatus::Working { progress: None }), "Working");
+        assert_eq!(label(&PaneStatus::Working { progress: Some(40) }), "Working, 40%");
         assert_eq!(caption(&PaneStatus::Stopped { reason: Some("agent ended".into()) }).as_deref(), Some("stopped"));
         assert_eq!(label(&PaneStatus::Stopped { reason: Some("agent ended".into()) }), "Stopped: agent ended");
         assert_eq!(label(&PaneStatus::Stopped { reason: None }), "Stopped");
@@ -126,12 +128,12 @@ mod tests {
     #[test]
     fn a_space_orders_its_agents_by_urgency_then_layout_and_counts_the_rest() {
         let root = split(
-            split(leaf("a", Some(PaneStatus::Idle)), leaf("b", Some(PaneStatus::Working))),
-            split(leaf("c", Some(PaneStatus::NeedsYou { waiting: 1, reason: None })), split(leaf("d", Some(PaneStatus::Working)), leaf("e", Some(PaneStatus::Done)))),
+            split(leaf("a", Some(PaneStatus::Idle)), leaf("b", Some(PaneStatus::Working { progress: None }))),
+            split(leaf("c", Some(PaneStatus::NeedsYou { waiting: 1, reason: None })), split(leaf("d", Some(PaneStatus::Working { progress: None })), leaf("e", Some(PaneStatus::Done)))),
         );
         let space = Space { id: "s".into(), name: "s".into(), cwd: "/w".into(), root, status: None, popped: vec![], backgrounded: vec![], frames: Default::default(), background: false };
         let (marks, more) = agent_statuses(&space, &all_ranks(), AGENT_DOT_LIMIT);
-        assert_eq!(marks, vec![PaneStatus::NeedsYou { waiting: 1, reason: None }, PaneStatus::Working, PaneStatus::Working, PaneStatus::Done]);
+        assert_eq!(marks, vec![PaneStatus::NeedsYou { waiting: 1, reason: None }, PaneStatus::Working { progress: None }, PaneStatus::Working { progress: None }, PaneStatus::Done]);
         assert_eq!(more, 1);
         let (hidden, more) = agent_statuses(&space, &listed("needs_you"), AGENT_DOT_LIMIT);
         assert_eq!((hidden.len(), more), (1, 0));

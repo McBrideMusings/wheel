@@ -137,7 +137,7 @@ impl Client {
         // The card hangs under its button, as the Processes card does; a press on the dim closes it.
         let anchor = self.header_chips().into_iter().find(|c| c.hit == Hit::Queue).map(|c| c.rect)
             .unwrap_or(Rect { x: width - header::TRAILING - header::BUTTON_W, y: header::BUTTON_Y, w: header::BUTTON_W, h: header::BUTTON_H });
-        div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(0x00000055))
+        div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA))
             .on_mouse_down(MouseButton::Left, click(cx, |this| this.close_queue()))
             .child(div().absolute().top(px(anchor.y + anchor.h + 6.)).right(px(width - anchor.x - anchor.w)).child(card))
     }

@@ -115,10 +115,10 @@ impl Client {
         let Some(chip) = self.tray_chip_rect() else { return vec![] };
         let panes = self.tray_panes();
         let needs_you = self.tray_needs_you();
-        let icon = self.symbol("square.stack", 15., 0xd9e8e1).unwrap_or_else(|| div().child("▤").into_any_element());
+        let icon = self.symbol("square.stack", 15., crate::racks::TEXT_PRIMARY).unwrap_or_else(|| div().child("▤").into_any_element());
         let mut out = vec![];
         let mut el = div().id("tray-chip").absolute().left(px(chip.x)).top(px(chip.y)).w(px(chip.w)).h(px(chip.h)).occlude()
-            .rounded(px(9.)).bg(rgb(0x1b2621)).border_1().border_color(rgb(0x3d5247)).shadow_md()
+            .rounded(px(9.)).bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).shadow_md()
             .flex().items_center().justify_center().cursor_pointer().child(icon)
             .tooltip(tip(if needs_you { "Backgrounded panes, one needs you" } else { "Backgrounded panes" }))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| {
@@ -129,19 +129,19 @@ impl Client {
             // A release before the next frame draws the capture layer lands on the chip itself.
             .on_mouse_up(MouseButton::Left, cx.listener(|this, e: &MouseUpEvent, _, cx| this.window_mouse_up(e, cx)));
         if needs_you {
-            el = el.child(div().absolute().top(px(-3.)).right(px(-3.)).w(px(10.)).h(px(10.)).rounded_full().bg(rgb(0xff9f0a)));
+            el = el.child(div().absolute().top(px(-3.)).right(px(-3.)).w(px(10.)).h(px(10.)).rounded_full().bg(rgb(crate::racks::NEEDS_YOU)));
         }
         out.push(el.into_any_element());
         let Some(list) = self.tray_list_rect() else { return out };
         let mut card = div().id("tray-list").absolute().left(px(list.x)).top(px(list.y)).w(px(list.w)).h(px(list.h)).occlude()
-            .py(px(tray::PAD)).flex().flex_col().rounded_md().bg(rgb(0x17201c)).border_1().border_color(rgb(0x3d5247)).shadow_lg()
+            .py(px(tray::PAD)).flex().flex_col().rounded_md().bg(rgb(crate::racks::SURFACE_SHEET)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).shadow_lg()
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()));
         for leaf in &panes {
             let (row_pane, pop_pane) = (leaf.id.clone(), leaf.id.clone());
-            let kind = self.symbol(tray::icon(&leaf.kind), 12., 0x8fa89b).unwrap_or_else(|| div().into_any_element());
-            let pop = self.symbol("rectangle.on.rectangle", 11., 0xb7cbc1).unwrap_or_else(|| div().text_xs().child("⧉").into_any_element());
+            let kind = self.symbol(tray::icon(&leaf.kind), 12., crate::racks::TEXT_SECONDARY).unwrap_or_else(|| div().into_any_element());
+            let pop = self.symbol("rectangle.on.rectangle", 11., crate::racks::TEXT_SECONDARY).unwrap_or_else(|| div().text_xs().child("⧉").into_any_element());
             card = card.child(div().id(gpui::ElementId::Name(format!("tray-row-{}", leaf.id).into())).h(px(tray::ROW)).flex_none().pl_3().pr(px(tray::POP_INSET)).flex().items_center().gap_2()
-                .hover(|s| s.bg(rgb(0x22302a))).cursor_pointer()
+                .hover(|s| s.bg(rgb(crate::racks::SURFACE_RAISED))).cursor_pointer()
                 // A row and its button act on release, as a button does.
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.tray_choose(&row_pane, PaneSite::Grid);
@@ -150,7 +150,7 @@ impl Client {
                 .child(div().w(px(18.)).flex_none().flex().justify_center().child(kind))
                 .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(tray::title(leaf)))
                 .child(div().id(gpui::ElementId::Name(format!("tray-pop-{}", leaf.id).into())).w(px(tray::POP)).h(px(tray::POP)).flex_none().rounded_sm().flex().items_center().justify_center()
-                    .hover(|s| s.bg(rgb(0x31483e))).tooltip(tip("Pop out")).child(pop)
+                    .hover(|s| s.bg(rgb(crate::racks::SURFACE_SELECTED))).tooltip(tip("Pop out")).child(pop)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.tray_choose(&pop_pane, PaneSite::Popped);

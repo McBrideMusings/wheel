@@ -1,5 +1,5 @@
 //! Wheel's GPUI client: a window over wheeld, drawn in Rust.
-pub use wheel_gpui_core::{artifact_page, cards, chat_links, command_palette, composer, conversations, crash_guard, daemon, debug, dictation, earlier, focus, footer, grid_drop, header, layout, link_menu, markdown, menubar, motion, native, pairing, pane_header, pane_picker, perms, popped, procs, queue, racks, running, server, servers, settings, sidebar, speech_models, speech_settings, spoken, strip, toasts, topic, transcript, tray, voice, windows};
+pub use wheel_gpui_core::{artifact_page, cards, chat_links, command_palette, composer, conversations, crash_guard, daemon, debug, dictation, earlier, focus, footer, grid_drop, header, layout, link_menu, markdown, menubar, motion, native, pairing, pane_header, pane_picker, perms, popped, procs, queue, racks, running, server, servers, settings, sidebar, speech_models, speech_settings, spoken, strip, switcher, toasts, topic, transcript, tray, voice, windows};
 pub mod actions;
 pub mod appkit;
 pub mod browser;
@@ -215,6 +215,8 @@ pub fn create_window(
             window_min_size: min_size,
             focus: !hidden,
             show: !hidden,
+            // The title row draws under a transparent title bar with the lights inside it (ADR-0061).
+            titlebar: Some(gpui::TitlebarOptions { title: None, appears_transparent: true, traffic_light_position: Some(point(px(wheel_gpui_core::header::LIGHTS_X), px(wheel_gpui_core::header::LIGHTS_Y))) }),
             ..Default::default()
         },
         |_, cx| {

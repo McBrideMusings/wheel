@@ -24,15 +24,18 @@
     {
      "kind": "user",
      "text": "A aaa'a aaaaa aaa aaaa aaaaa aaaaaaa. Aaaaa aaaa A aaaa aa aa, aa aaaa aa'a aaaa aaaaaaa aa aaaaaaaaa. Aa aaaaa aa aaaaa aaaaa aa aaaa aaaaaaaa.",
-     "turn": 1
+     "turn": 1,
+     "seq": 0
     },
     {
      "kind": "turn_start",
-     "turn": 1
+     "turn": 1,
+     "seq": 1
     },
     {
      "kind": "thought",
-     "text": ""
+     "text": "",
+     "seq": 2
     },
     {
      "detail": "aaaaa aaaa aaaaaa \"$AAAAA_AAAA\" \"Aaaa aaaa aaaaaaa\" ; aaaaa aaaa aa; aaaaa aaaaaaaa aa --aaaa | aaaaaa3 -a \"aaaaaa aaaa,aaa; a=aaaa.aaaa(aaa.aaaaa); [aaaaa(a) aaa a aa (a aa aaaaaaaaaa(a,aaaa) aaaa a.aaa('aaaaaaaaa',[])) aa 'aaaa' aa aaaa.a",
@@ -40,7 +43,8 @@
      "kind": "tool_call",
      "status": "pending",
      "title": "Aaaa aaaa, aaaa aaaaa aaa aaaa aaaaaaaaa",
-     "tool_kind": "execute"
+     "tool_kind": "execute",
+     "seq": 3
     },
     {
      "content": [
@@ -51,11 +55,13 @@
      ],
      "id": "aaaaa_01Aa4aAaAAaa6aaaa9aAaAAA",
      "kind": "tool_update",
-     "status": "completed"
+     "status": "completed",
+     "seq": 4
     },
     {
      "kind": "thought",
-     "text": ""
+     "text": "",
+     "seq": 5
     },
     {
      "detail": "aaaaa aaaaaa --aaaa | aaaaaa3 -a \"\naaaaaa aaaa,aaa; a=aaaa.aaaa(aaa.aaaaa)\naaa aaaa(a):\n  aa aaaaaaaaaa(a,aaaa):\n    aa a.aaa('aaaa')=='aaaaaa' aa 'aaaaaa' aa a aaa aaaaaaaaaa(a.aaa('aaaaaa'),(aaa,aaaa)): aaaaa(aaaa.aaaaa(a)[:600])\n    aaa ",
@@ -63,18 +69,20 @@
      "kind": "tool_call",
      "status": "pending",
      "title": "Aaaa aaaaaa aaaaa aaa aaaaaa AAA aaaa",
-     "tool_kind": "execute"
+     "tool_kind": "execute",
+     "seq": 6
     },
     {
      "content": [
       {
-       "text": "AaaAaaaAaa:Aaaa aaaa aaaaa: [aa-aaaaaa-aaaaaaaaa-aaaaa] Aaaaaaa: aaaa aaaaaaa aaa a aaa aaaaaaa aaaaaaa aaa AAAAAAA \u2014 aaaaaa a aaaaa-aaaa aaaaaa (a.a. a --aaaa/-a aaaaa) aa aaaaaaaa aaaaaaa aaaa a aaaa aaaaaaa. Aaaa aaaaa-aaaa aaaa aa $(aaa",
+       "text": "AaaAaaaAaa:Aaaa aaaa aaaaa: [aa-aaaaaa-aaaaaaaaa-aaaaa] Aaaaaaa: aaaa aaaaaaa aaa a aaa aaaaaaa aaaaaaa aaa AAAAAAA — aaaaaa a aaaaa-aaaa aaaaaa (a.a. a --aaaa/-a aaaaa) aa aaaaaaaa aaaaaaa aaaa a aaaa aaaaaaa. Aaaa aaaaa-aaaa aaaa aa $(aaa",
        "type": "text"
       }
      ],
      "id": "aaaaa_01AAAaAA5Aa2AA8AAAA69AAa",
      "kind": "tool_update",
-     "status": "failed"
+     "status": "failed",
+     "seq": 7
     },
     {
      "detail": "aaaaa aaaaaa --aaaa > /aaaaaaa/aaa/aaaaaa/aa.aaaa; aaaa -a '\"[^\"]*aaaa-aaaa[^\"]*\"' /aaaaaaa/aaa/aaaaaa/aa.aaaa | aaaa | aaaa -a | aaaa; aaaaa aaaaaa --aaaa 2>&1 | aaaa -30; aa ~/.aaaaa/aaaaaaa 2>/aaa/aaaa",
@@ -82,7 +90,8 @@
      "kind": "tool_call",
      "status": "pending",
      "title": "Aaaa aaaa-aaaa aaaaaaaaaa aaa aaaaaa aaaa",
-     "tool_kind": "execute"
+     "tool_kind": "execute",
+     "seq": 8
     },
     {
      "content": [
@@ -93,7 +102,8 @@
      ],
      "id": "aaaaa_01AaAaA4aaaAaA5a3AAAaaaa",
      "kind": "tool_update",
-     "status": "completed"
+     "status": "completed",
+     "seq": 9
     },
     {
      "detail": "aa -aa ~/.aaaaa/aaaaaaa/aaaa-aaaa/; aaa ~/.aaaaa/aaaaaaa/aaaa-aaaa/aaaaa-aaaaaa.aaaa; aaaaa aaaaaa aaaa aaaa-aaaa 2>&1 | aaaa -40",
@@ -101,7 +111,8 @@
      "kind": "tool_call",
      "status": "pending",
      "title": "Aaaaaaa aaaa-aaaa aaaaaa aaa aaa aaaa",
-     "tool_kind": "execute"
+     "tool_kind": "execute",
+     "seq": 10
     },
     {
      "content": [
@@ -112,7 +123,8 @@
      ],
      "id": "aaaaa_013aaAAAAa3AaaaA26a2AAAa",
      "kind": "tool_update",
-     "status": "completed"
+     "status": "completed",
+     "seq": 11
     }
    ]
   }

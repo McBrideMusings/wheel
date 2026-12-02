@@ -20,7 +20,8 @@ pub const DIRS: [(&str, &str); 4] = [("left", "arrow_left"), ("right", "arrow_ri
 pub fn fixed() -> Vec<Action> {
     let mut list = vec![
         action("open-folder", "Open Folder…", Some("cmd+o")),
-        action("new-window", "New Window", Some("cmd+n")),
+        action("new-session", "New Session", Some("cmd+n")),
+        action("new-window", "New Window", Some("shift+cmd+n")),
         action("new-space", "New Space…", Some("cmd+t")),
         action("rename-window", "Rename Window…", None),
         action("close-pane", "Close Pane", Some("cmd+w")),
@@ -35,7 +36,7 @@ pub fn fixed() -> Vec<Action> {
         action("pin-on-top", "Pin on Top", None),
         action("mode-spaces", "Show Spaces", Some("opt+cmd+1")),
         action("mode-agents", "Show Agents", Some("opt+cmd+2")),
-        action("mode-orchestrator", "Show Orchestrator", Some("opt+cmd+3")),
+        action("mode-orchestrator", "Show Orchestrator", Some("cmd+0")),
         action("split-right", "Split Right", Some("cmd+d")),
         action("split-down", "Split Down", Some("shift+cmd+d")),
         action("focus-previous", "Previous Pane", Some("cmd+bracket_left")),
@@ -102,7 +103,7 @@ pub fn shortcut_groups() -> Vec<(&'static str, Vec<String>)> {
         ("Panes", ["split-right", "split-down", "close-pane", "focus-previous", "focus-next", "focus-left", "focus-right", "focus-up", "focus-down",
             "resize-left", "resize-right", "resize-up", "resize-down", "equalize-splits", "zoom-pane"].map(String::from).to_vec()),
         ("Spaces", spaces),
-        ("Windows", ["new-window", "close-window", "rename-window", "open-folder", "toggle-sidebar", "processes", "pin-on-top", "mode-spaces", "mode-agents", "mode-orchestrator", "settings", "command-palette", "shortcuts"].map(String::from).to_vec()),
+        ("Windows", ["new-session", "new-window", "close-window", "rename-window", "open-folder", "toggle-sidebar", "processes", "pin-on-top", "mode-spaces", "mode-agents", "mode-orchestrator", "settings", "command-palette", "shortcuts"].map(String::from).to_vec()),
         ("Agent", vec!["switch-view".into()]),
     ]
 }

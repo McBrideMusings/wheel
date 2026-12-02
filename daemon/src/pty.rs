@@ -22,6 +22,10 @@ pub const SCROLLBACK_LINES: usize = 10_000;
 /// `clean_title`; None when the program clears it.
 pub(crate) type OnTitle = Box<dyn Fn(Option<String>) + Send>;
 
+/// Called each time what the terminal's programs report (OSC 7501, OSC 9;4) comes to a different
+/// pane status: [`Term::program_status`] has the new one.
+pub(crate) type OnStatus = Box<dyn Fn() + Send + Sync>;
+
 /// Bytes of shell output that may wait for the screen thread. Past this the reader blocks, the
 /// PTY fills, and the shell stalls until the screen thread catches up.
 const SCREEN_BACKLOG_BYTES: usize = 1024 * 1024;
@@ -117,6 +121,9 @@ pub struct Term {
     /// The title the program last set, after `clean_title`: a pane that takes this terminal
     /// after the program set it reads it here.
     title: Mutex<Option<String>>,
+    /// What the terminal's programs reported about themselves, in band.
+    status: Mutex<crate::program_status::Records>,
+    on_status: OnStatus,
 }
 
 impl Term {
@@ -132,7 +139,7 @@ impl Term {
         launch: Launch,
         cols: u16,
         rows: u16,
-        on_title: OnTitle,
+        (on_title, on_status): (OnTitle, OnStatus),
     ) -> Result<Arc<Term>> {
         let mut cmd = match launch.program {
             Some(program) => {
@@ -149,7 +156,7 @@ impl Term {
         for (key, value) in &launch.env {
             cmd.env(key, value);
         }
-        Term::spawn_with(id, cwd, cmd, cols, rows, on_title)
+        Term::spawn_with(id, cwd, cmd, cols, rows, (on_title, on_status))
     }
 
     fn spawn_with(
@@ -158,7 +165,7 @@ impl Term {
         mut cmd: CommandBuilder,
         cols: u16,
         rows: u16,
-        on_title: OnTitle,
+        (on_title, on_status): (OnTitle, OnStatus),
     ) -> Result<Arc<Term>> {
         let pair = native_pty_system()
             .openpty(PtySize {
@@ -193,6 +200,8 @@ impl Term {
             started: std::time::Instant::now(),
             job_seen: AtomicBool::new(false),
             title: Mutex::new(None),
+            status: Mutex::new(Default::default()),
+            on_status,
         });
         // Kept on the terminal before `on_title` hears it; weak, since the screen thread outlives
         // no terminal.
@@ -240,6 +249,10 @@ impl Term {
             .name(format!("pty-r-{}", t.id))
             .spawn(move || {
                 let mut buf = [0u8; 16 * 1024];
+                // Read here rather than on the screen thread: this thread knows the foreground
+                // process the moment the output arrives, and sees the bytes in order.
+                let mut scanner = crate::program_status::Scanner::default();
+                let mut events = Vec::new();
                 loop {
                     match reader.read(&mut buf) {
                         Ok(0) | Err(_) => break,
@@ -251,12 +264,17 @@ impl Term {
                             if !t.job_seen() && t.foreground().is_some_and(|g| Some(g) != t.pid) {
                                 t.saw_job();
                             }
+                            scanner.feed(&buf[..n], &mut events);
+                            if !events.is_empty() {
+                                t.program_events(std::mem::take(&mut events));
+                            }
                         }
                     }
                 }
                 let code = child.wait().ok().map(|s| s.exit_code());
                 tracing::info!(term = %t.id, ?code, "pty exited");
                 t.exited.store(true, Ordering::SeqCst);
+                t.program_events(vec![crate::program_status::Event::Exited]);
                 let _ = t.screen.send(ScreenMsg::Exited(code));
             })?;
         Ok(term)
@@ -337,6 +355,108 @@ impl Term {
     /// reads it once its startup files have run, and stays open after the line's program exits.
     pub fn type_line(&self, line: &str) -> Result<()> {
         self.write(format!("{line}\n").into_bytes())
+    }
+
+    /// The pane status this terminal's programs reported for themselves, if any did.
+    pub(crate) fn program_status(&self) -> Option<wheel_proto::PaneStatus> {
+        self.status.lock().unwrap().status()
+    }
+
+    /// A client shows the pane: done and error records have been seen and go. Tells nobody; the
+    /// caller is recomputing statuses.
+    pub(crate) fn program_status_seen(&self) {
+        let gone = self.status.lock().unwrap().seen();
+        if gone > 0 {
+            tracing::info!(term = %self.id, records = gone, cause = "seen", "program status cleared");
+        }
+    }
+
+    /// Drop the records of programs that have ended: their process is gone, or the shell holds
+    /// the terminal again and the record was not the shell's own. Wheel's shells mark no prompt
+    /// (OSC 133 A), so this is how a program that exits without a last report stops showing
+    /// working. A record the shell itself made (a shell function's report) stays until a prompt
+    /// mark, a new report or the shell's exit, as does one made over ssh until ssh ends.
+    pub(crate) fn end_ended_programs(&self) {
+        let at_prompt = self.at_prompt();
+        let changed = {
+            let mut records = self.status.lock().unwrap();
+            let before = records.status();
+            let gone = records.end_programs(|owner| {
+                owner.is_some_and(|pid| !crate::program_status::alive(pid) || (at_prompt && Some(pid) != self.pid))
+            });
+            if gone > 0 {
+                tracing::info!(term = %self.id, records = gone, cause = "program ended", "program status cleared");
+            }
+            records.status() != before
+        };
+        if changed {
+            (self.on_status)();
+        }
+    }
+
+    /// Apply what the scanner found, in order, and tell `on_status` if the pane status changed.
+    fn program_events(&self, events: Vec<crate::program_status::Event>) {
+        use crate::program_status::{parse, Event, QUERY_REPLY};
+        let owner = self.foreground();
+        let changed = {
+            let mut records = self.status.lock().unwrap();
+            let before = records.status();
+            for event in events {
+                let (gone, cause) = match event {
+                    Event::Report(body) => match parse(&body) {
+                        Ok(report) => {
+                            tracing::info!(
+                                term = %self.id,
+                                id = %report.id,
+                                state = report.state_name(),
+                                kind = ?report.kind,
+                                progress = ?report.progress,
+                                app = ?report.app,
+                                msg_chars = ?report.msg.as_ref().map(|m| m.chars().count()),
+                                ?owner,
+                                "program status reported"
+                            );
+                            tracing::debug!(term = %self.id, msg = ?report.msg, title = ?report.title, "program status text");
+                            (records.apply(report, owner), "clear")
+                        }
+                        Err(why) => {
+                            tracing::info!(term = %self.id, %why, "program status report discarded");
+                            (0, "")
+                        }
+                    },
+                    Event::Query => {
+                        tracing::debug!(term = %self.id, "program status query answered");
+                        let _ = self.write(QUERY_REPLY.to_vec());
+                        (0, "")
+                    }
+                    Event::Progress(state, progress) => {
+                        let mapped = records.progress(state, progress, owner);
+                        tracing::debug!(term = %self.id, state, ?progress, mapped, "terminal progress reported");
+                        (0, "")
+                    }
+                    Event::PromptStart => (records.end_programs(|_| true), "prompt"),
+                    Event::Exited => (records.end_programs(|_| true), "exit"),
+                    Event::Reset => (records.reset(), "reset"),
+                };
+                if gone > 0 {
+                    tracing::info!(term = %self.id, records = gone, cause, "program status cleared");
+                }
+            }
+            let after = records.status();
+            if after != before {
+                // A progress bar changes the status every percent; only a change of kind is news.
+                let kind = |s: &Option<wheel_proto::PaneStatus>| s.as_ref().map(std::mem::discriminant);
+                if kind(&after) != kind(&before) {
+                    tracing::info!(term = %self.id, old = ?before, new = ?after, "program status changed");
+                } else {
+                    tracing::debug!(term = %self.id, old = ?before, new = ?after, "program status changed");
+                }
+            }
+            after != before
+        };
+        if changed {
+            (self.on_status)();
+        }
     }
 
     /// Whether the shell itself holds the terminal's foreground: it is at its prompt, or still

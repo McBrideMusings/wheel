@@ -25,6 +25,6 @@ pub fn take_shown() -> Option<String> {
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         SHOWN.with(|s| *s.borrow_mut() = Some(self.0.clone()));
-        div().px_2().py_1().rounded_sm().bg(rgb(0x0e1311)).border_1().border_color(rgb(0x2c3d34)).text_xs().text_color(rgb(0xd9e8e1)).child(self.0.clone())
+        div().px_2().py_1().rounded_sm().bg(rgb(crate::racks::BG_PANE)).border_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).text_xs().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(self.0.clone())
     }
 }

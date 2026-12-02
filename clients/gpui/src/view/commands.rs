@@ -47,7 +47,7 @@ pub struct PaletteReqs {
 /// What a pane is called in the palette.
 pub fn palette_name(leaf: &Leaf) -> String {
     match leaf.kind.as_str() {
-        "empty" => "Empty pane".into(),
+        "empty" => crate::tray::NEW_PANE.into(),
         "terminal" => "Terminal".into(),
         "agent" => capitalized(leaf.agent.as_deref().unwrap_or("agent")),
         _ => leaf.label.clone(),
@@ -110,7 +110,7 @@ impl Client {
         let spaces = || self.session_spaces().len();
         match id {
             "open-folder" | "new-window" | "command-palette" | "shortcuts" | "close-window" | "rename-window" => true,
-            "new-space" => up,
+            "new-space" | "new-session" => up,
             "close-pane" => if routing { self.space().is_some() } else { self.focused_leaf().is_some() },
             "close-space" => self.space().is_some(),
             "split-right" | "split-down" | "pane-terminal" | "pane-browser" | "pane-artifact" => has_pane(),
@@ -183,6 +183,9 @@ impl Client {
             return;
         }
         self.note_action(format!("{id}: run"));
+        if self.switcher_open() {
+            self.close_title_menu();
+        }
         let focused = self.focus.current.clone();
         match id {
             "open-folder" => {
@@ -190,6 +193,7 @@ impl Client {
                 self.choose_folder(cx);
             }
             "new-window" => self.new_window(cx),
+            "new-session" => self.new_session_named(None),
             "new-space" => self.open_new_space_palette(),
             "close-pane" => {
                 if let Some(pane) = focused {
@@ -802,36 +806,36 @@ pub(super) fn dir_named(name: &str) -> Option<Dir> {
 /// rows sits near its top (CommandPaletteView.swift).
 pub fn command_palette_overlay(palette: &CommandPalette, field: gpui::AnyElement, width: f32, height: f32, cx: &mut Context<Client>) -> gpui::Div {
     let card_w = 560f32.min(width - 32.);
-    let mut card = div().w(px(card_w)).max_h(px((height - 64.).max(100.))).flex().flex_col().rounded_md().bg(rgb(0x17201c)).border_1().border_color(rgb(0x3d5247))
-        .text_color(rgb(0xd9e8e1)).overflow_hidden()
+    let mut card = div().w(px(card_w)).max_h(px((height - 64.).max(100.))).flex().flex_col().rounded_md().bg(rgb(crate::racks::SURFACE_SHEET)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER))
+        .text_color(rgb(crate::racks::TEXT_PRIMARY)).overflow_hidden()
         .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
-        .child(div().h(px(40.)).px_3().flex().items_center().gap_2().border_b_1().border_color(rgb(0x2c3d34))
-            .child(div().text_color(rgb(0x6f8a7d)).child("⌕")).child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().child(field)));
+        .child(div().h(px(40.)).px_3().flex().items_center().gap_2().border_b_1().border_color(rgb(crate::racks::LINE_HAIRLINE))
+            .child(div().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("⌕")).child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().child(field)));
     if palette.rows.is_empty() {
-        card = card.child(div().min_h(px(60.)).flex().items_center().justify_center().text_color(rgb(0x8fa89b)).child(format!("Nothing matches “{}”", palette.query)));
+        card = card.child(div().min_h(px(60.)).flex().items_center().justify_center().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(format!("Nothing matches “{}”", palette.query)));
     } else {
         let mut list = div().id("command-palette-rows").overflow_y_scroll().max_h(px(320.)).flex().flex_col().p_1();
         for (index, row) in palette.rows.iter().enumerate() {
             let selected = index == palette.selected;
             let detail = row.item.detail();
             let mut r = div().h(px(28.)).px_2().rounded_md().cursor_pointer().flex().items_center().gap_2()
-                .bg(rgb(if selected { 0x31483e } else { 0x17201c }))
+                .bg(rgb(if selected { crate::racks::SELECT_NAVY } else { crate::racks::SURFACE_SHEET }))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                     this.command_palette_select(index);
                     this.command_palette_run(cx);
                     cx.stop_propagation();
                     cx.notify();
                 }))
-                .child(div().w(px(18.)).flex_none().text_color(rgb(0x6f8a7d)).child(icon(&row.item)))
+                .child(div().w(px(18.)).flex_none().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(icon(&row.item)))
                 .child(div().overflow_hidden().whitespace_nowrap().child(row.item.title()));
             if !detail.is_empty() {
-                r = r.child(div().flex_1()).child(div().text_xs().text_color(rgb(0x8fa89b)).overflow_hidden().whitespace_nowrap().child(detail));
+                r = r.child(div().flex_1()).child(div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).overflow_hidden().whitespace_nowrap().child(detail));
             }
             list = list.child(r);
         }
         card = card.child(list);
     }
-    div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(0x0000008c)).flex().justify_center().items_start().pt(px(48.))
+    div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA)).flex().justify_center().items_start().pt(px(48.))
         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
             this.close_command_palette();
             cx.stop_propagation();
@@ -858,11 +862,11 @@ fn icon(item: &Item) -> &'static str {
 /// key the keymap gives it now, in three columns: Panes, Spaces, then Windows over Agent.
 pub fn shortcut_sheet_overlay(groups: &[(&'static str, Vec<actions::ShortcutRow>)], width: f32, height: f32, cx: &mut Context<Client>) -> gpui::Div {
     let group_view = |group: &(&'static str, Vec<actions::ShortcutRow>)| {
-        let mut g = div().flex().flex_col().gap(px(2.)).child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(rgb(0x8fa89b)).child(group.0));
+        let mut g = div().flex().flex_col().gap(px(2.)).child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(rgb(crate::racks::TEXT_SECONDARY)).child(group.0));
         for row in &group.1 {
             g = g.child(div().flex().justify_between().gap_2().py(px(1.))
                 .child(div().overflow_hidden().whitespace_nowrap().child(row.title.clone()))
-                .child(div().font_family("Menlo").text_color(rgb(0x8fa89b)).child(row.keys.clone())));
+                .child(div().font_family("Menlo").text_color(rgb(crate::racks::TEXT_SECONDARY)).child(row.keys.clone())));
         }
         g
     };
@@ -876,12 +880,12 @@ pub fn shortcut_sheet_overlay(groups: &[(&'static str, Vec<actions::ShortcutRow>
         }
         columns = columns.child(col);
     }
-    let card = div().w(px(820f32.min(width - 32.))).max_h(px(520f32.min(height - 32.))).flex().flex_col().rounded_md().bg(rgb(0x17201c)).border_1().border_color(rgb(0x3d5247))
-        .text_color(rgb(0xd9e8e1)).overflow_hidden()
+    let card = div().w(px(820f32.min(width - 32.))).max_h(px(520f32.min(height - 32.))).flex().flex_col().rounded_md().bg(rgb(crate::racks::SURFACE_SHEET)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER))
+        .text_color(rgb(crate::racks::TEXT_PRIMARY)).overflow_hidden()
         .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
-        .child(div().p_3().font_weight(FontWeight::SEMIBOLD).border_b_1().border_color(rgb(0x2c3d34)).child("Keyboard Shortcuts"))
+        .child(div().p_3().font_weight(FontWeight::SEMIBOLD).border_b_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).child("Keyboard Shortcuts"))
         .child(div().id("shortcut-sheet").overflow_y_scroll().flex_1().min_h_0().child(columns));
-    div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(0x0000008c)).flex().justify_center().items_center()
+    div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA)).flex().justify_center().items_center()
         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
             this.close_shortcuts();
             cx.stop_propagation();
@@ -893,7 +897,7 @@ pub fn shortcut_sheet_overlay(groups: &[(&'static str, Vec<actions::ShortcutRow>
 /// A confirmation sheet: the question, what happens, and Cancel beside the step's button.
 pub fn confirmation_overlay(c: &Confirmation, width: f32, height: f32, cx: &mut Context<Client>) -> gpui::Div {
     let button = |label: String, yes: bool, cx: &mut Context<Client>| {
-        div().px_3().py_1().rounded_sm().cursor_pointer().bg(rgb(if yes { 0x31483e } else { 0x22302a }))
+        div().px_3().py_1().rounded_sm().cursor_pointer().bg(rgb(if yes { crate::racks::SELECT_NAVY } else { crate::racks::SURFACE_CONTROL }))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                 this.answer_confirmation(yes);
                 cx.stop_propagation();
@@ -901,12 +905,12 @@ pub fn confirmation_overlay(c: &Confirmation, width: f32, height: f32, cx: &mut 
             }))
             .child(label)
     };
-    let card = div().w(px(380f32.min(width - 32.))).flex().flex_col().gap_2().p_4().rounded_md().bg(rgb(0x17201c)).border_1().border_color(rgb(0x3d5247)).text_color(rgb(0xd9e8e1))
+    let card = div().w(px(380f32.min(width - 32.))).flex().flex_col().gap_2().p_4().rounded_md().bg(rgb(crate::racks::SURFACE_SHEET)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).text_color(rgb(crate::racks::TEXT_PRIMARY))
         .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
         .child(div().font_weight(FontWeight::SEMIBOLD).child(c.title.clone()))
-        .child(div().text_xs().text_color(rgb(0x8fa89b)).child(c.message.clone()))
+        .child(div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(c.message.clone()))
         .child(div().flex().justify_end().gap_2().mt_2().child(button("Cancel".into(), false, cx)).child(button(c.button.clone(), true, cx)));
-    div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(0x0000008c)).flex().justify_center().items_center()
+    div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA)).flex().justify_center().items_center()
         .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
         .child(card)
 }
