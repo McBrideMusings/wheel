@@ -277,9 +277,9 @@ pub struct PaneRuntime {
     /// A weak-keyed set of the command lists the `ui` prelude recorded; [`Self::to_json`] counts
     /// each one's values apart from the view's.
     canvases: Table,
-    /// The weak map from each `ui.state` and `ui.computed` to its record, which [`Self::to_json`]
-    /// reads a value from.
-    records: Table,
+    /// The key at which each `ui.state` and `ui.computed` holds its record, which
+    /// [`Self::to_json`] reads a value from.
+    record: Table,
     /// The `ui` prelude's own functions: `begin`, `finish`, `unmount`, `flush`, `tree` and `feed`.
     internals: Table,
     /// Whether the last `view` bound a state, computed or each: it ran once, and `flush` runs what
@@ -293,10 +293,10 @@ pub struct PaneRuntime {
 }
 
 /// What a conversion to JSON reads apart from the value: the command lists, counted on their own,
-/// and the records, whose state or computed converts as its value.
+/// and the key at which each state or computed holds its record, so it converts as its value.
 struct Marks<'a> {
     canvases: &'a Table,
-    records: &'a Table,
+    record: &'a Table,
 }
 
 impl PaneRuntime {
@@ -316,7 +316,7 @@ impl PaneRuntime {
             measure_cache: RefCell::new(HashMap::new()),
         });
         let lua = Lua::new();
-        let (require, sizes, canvases, records, internals) = prepare_globals(&lua, &shared).map_err(|e| Failure::Runtime(message(&e)))?;
+        let (require, sizes, canvases, record, internals) = prepare_globals(&lua, &shared).map_err(|e| Failure::Runtime(message(&e)))?;
         let mut runtime = Self {
             lua,
             shared,
@@ -326,7 +326,7 @@ impl PaneRuntime {
             require,
             sizes,
             canvases,
-            records,
+            record,
             internals,
             mounted: false,
             view_runs: 0,
@@ -597,7 +597,7 @@ impl PaneRuntime {
     /// other values are null.
     fn to_json(&self, value: &Value) -> Result<Json, TooLarge> {
         let mut visited = 0;
-        to_json(&Marks { canvases: &self.canvases, records: &self.records }, value, 0, &mut visited, MAX_NODES, false)
+        to_json(&Marks { canvases: &self.canvases, record: &self.record }, value, 0, &mut visited, MAX_NODES, false)
     }
 }
 
@@ -631,7 +631,7 @@ fn prepare_globals(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<(Table, Table
 
     let sizes = lua.create_table()?;
     let canvases = lua.create_table()?;
-    let records = lua.create_table()?;
+    let record = lua.create_table()?;
     let measure = {
         let shared = shared.clone();
         lua.create_function(move |lua, (text, font): (Value, Value)| {
@@ -681,10 +681,10 @@ fn prepare_globals(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<(Table, Table
     let wrapper = compile(lua, HOST_WRAPPER, "=host")?;
     let feed_host = {
         let shared = shared.clone();
-        let (canvases, records) = (canvases.clone(), records.clone());
+        let (canvases, record) = (canvases.clone(), record.clone());
         lua.create_function(move |lua, args: MultiValue| {
             let _lifted = Lifted::new(lua, &shared);
-            let (name, params) = match host_args(&Marks { canvases: &canvases, records: &records }, &args) {
+            let (name, params) = match host_args(&Marks { canvases: &canvases, record: &record }, &args) {
                 Ok(a) => a,
                 Err(m) => return Ok(MultiValue::from_vec(vec![Value::Boolean(false), Value::String(lua.create_string(m)?)])),
             };
@@ -694,14 +694,14 @@ fn prepare_globals(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<(Table, Table
         })?
     };
     let feed: Function = wrapper.call((feed_host, 3))?;
-    let (ui, internals): (Table, Table) = compile(lua, include_str!("ui.luau"), "=ui")?.call((measure, sizes.clone(), canvases.clone(), feed, records.clone()))?;
+    let (ui, internals): (Table, Table) = compile(lua, include_str!("ui.luau"), "=ui")?.call((measure, sizes.clone(), canvases.clone(), feed, record.clone()))?;
     globals.raw_set("ui", ui)?;
     let action_host = {
         let shared = shared.clone();
-        let (canvases, records) = (canvases.clone(), records.clone());
+        let (canvases, record) = (canvases.clone(), record.clone());
         lua.create_function(move |lua, args: MultiValue| {
             let _lifted = Lifted::new(lua, &shared);
-            match host_args(&Marks { canvases: &canvases, records: &records }, &args) {
+            match host_args(&Marks { canvases: &canvases, record: &record }, &args) {
                 Ok((name, params)) => {
                     (shared.host.action)(&name, &params);
                     Ok((true, Value::Nil))
@@ -716,7 +716,7 @@ fn prepare_globals(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<(Table, Table
     // mlua adds `loadstring` to Luau's libraries; WheelLuau's `luaL_openlibs` VM has none.
     globals.raw_set("loadstring", Value::Nil)?;
     lua.sandbox(true)?;
-    Ok((require, sizes, canvases, records, internals))
+    Ok((require, sizes, canvases, record, internals))
 }
 
 /// A host call's `(name, params)`: the name must be a string, and params, when given, convert.
@@ -848,7 +848,7 @@ fn to_json(marks: &Marks, value: &Value, depth: usize, visited: &mut usize, limi
                 return to_json(marks, value, depth, &mut own, MAX_CANVAS_VALUES, true);
             }
             // A `ui.state` or `ui.computed` is its value.
-            if let Ok(Value::Table(record)) = marks.records.raw_get::<Value>(t.clone()) {
+            if let Ok(Value::Table(record)) = t.raw_get::<Value>(marks.record.clone()) {
                 let inner: Value = record.raw_get("value").unwrap_or(Value::Nil);
                 return to_json(marks, &inner, depth + 1, visited, limit, in_canvas);
             }

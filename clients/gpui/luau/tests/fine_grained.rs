@@ -226,6 +226,24 @@ return { view = view }
 }
 
 #[test]
+fn a_canvas_built_inside_a_computed_draws_again_on_a_new_size() {
+    let mut rt = new(r#"
+local function view(state)
+    local built = ui.computed(function()
+        return ui.Canvas{ key = "c", height = 10, draw = function(ctx, w, h) ctx:rect(0, 0, w, h) end }
+    end)
+    return ui.Column{ ui.Text{ text = ui.computed(function() return tostring(built:get().commands[1][4]) end) } }
+end
+return { view = view }
+"#);
+    let tree = rt.view(&json!({})).unwrap();
+    assert_eq!(text(&tree.children[0]).as_deref(), Some("0"));
+    assert!(rt.set_canvas_size("c", 50.0, 10.0));
+    let tree = flushed(&mut rt, Some("size:c")).expect("a write");
+    assert_eq!(text(&tree.children[0]).as_deref(), Some("50"));
+}
+
+#[test]
 fn a_failing_computed_fails_and_retries_on_the_next_flush() {
     let mut rt = new(r#"
 local function view(state)
@@ -332,4 +350,31 @@ fn the_gallery_counter_and_keyed_list_change_in_the_pane() {
     assert_eq!(pane.error(), None);
     assert_eq!(fields(&pane), ["Field c", "Field b", "Field a"].repeat(2));
     assert_eq!(pane.perf.renders, 1);
+}
+
+// Computeds kept in a table their own functions read, and a node built inside the computed that holds it: both reach
+// their own key in a weak table, which Luau never clears (its weak tables are not ephemerons).
+const REMOUNTED: &str = r#"
+local function rows() local t = {} for i = 1, 3000 do t[i] = { id = i, text = string.rep("x", 40) .. i } end return t end
+local function init(p) return p or { n = ui.state(0) } end
+local function view(s)
+    local L = {}
+    L.rows = ui.computed(function() s.n:get() return rows() end)
+    L.count = ui.computed(function() return #L.rows:get() end)
+    return ui.Column{
+        ui.Text{ text = ui.computed(function() return tostring(L.count:get()) end) },
+        ui.Button{ label = "x", child = ui.computed(function() return ui.Table{ sections = { { rows = L.rows:get() } } } end) },
+    }
+end
+return { init = init, view = view }
+"#;
+
+#[test]
+fn a_view_mounted_again_frees_the_one_before() {
+    let mut rt = new(REMOUNTED);
+    for _ in 0..60 {
+        rt.view(&json!({})).unwrap();
+    }
+    // Each mount holds about 0.5 MB; one kept per mount would pass 25 MB.
+    assert!(rt.memory_used() < 20 << 20, "{} bytes after 60 mounts", rt.memory_used());
 }

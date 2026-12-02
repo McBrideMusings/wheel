@@ -3,8 +3,10 @@
 -- drawing, and a drag pans.
 --
 -- The data is `wheelhouse.beads`. The layout (a column per dependency depth, rows ordered to cut crossings) is laid out
--- here, once per change of the beads; `update` cannot read feeds, so `view` keeps the layout in LAYOUT for the pointer
--- events' hit tests. `state` holds only what the person did (pan, hover, the open bead) and what a check reads back.
+-- here, once per change of the beads, by a computed that keeps it in LAYOUT; `update` reads that computed for the
+-- pointer events' hit tests. `state` holds what the person did (pan, hover, the open bead) as ui.state values, and the
+-- layout's node and edge counts and positions as computeds a check reads back. The page is one section bound with
+-- `kit.bind`, so a pointer event runs `view` no more: only the drawing and the card build again.
 local kit = require("lib/ui")
 
 local NONE = {}
@@ -23,6 +25,9 @@ local TONES = { ready = "ok", ["in progress"] = "accent", blocked = "warn", defe
 -- `{ id, x, y, bead }`, `by_id` finds one, `edges` is a list of `{ from, to }` ids (blocker, blocked) and `pos` is
 -- `id -> { x, y }`, the copy `state` shows a check. Kept here and not in `state`, which a check reads as JSON.
 local LAYOUT = { sig = "", nodes = {}, by_id = {}, edges = {}, pos = {} }
+
+-- The computed that keeps LAYOUT in step with the feed, made once per mount in `view`.
+local LAID = nil
 
 local function kind_of(b)
     if b.status == "in_progress" then return "in progress" end
@@ -156,6 +161,7 @@ local function hit(x, y, ox, oy)
 end
 
 local function pointer(state, msg)
+    if LAID then LAID:get() end
     if msg.kind == "move" then
         state.hover = hit(msg.x, msg.y, state.ox, state.oy)
     elseif msg.kind == "down" then
@@ -195,6 +201,7 @@ local function clip(title)
 end
 
 local function draw_graph(state)
+    -- `state` is a plain copy: the Canvas draws once, outside any computation, when the section builds it.
     return function(ctx, w, h)
         local hover = state.hover
         ctx:translate(state.ox, state.oy)
@@ -282,30 +289,31 @@ local function card(id)
 end
 
 local function init(previous)
-    return previous or { ox = 0, oy = 0, hover = nil, open = nil, press = nil }
+    if previous and kit.is_value(previous.ox) then return previous end
+    -- `press` is the pointer's press in flight: only `update` reads it, so it is a plain field.
+    return { ox = ui.state(0), oy = ui.state(0), hover = ui.state(nil), open = ui.state(nil), press = nil }
 end
 
 local function update(state, msg)
+    local st = kit.reader(state)
     if msg.type == "pointer" then
-        pointer(state, msg)
+        -- The press is the plain field on `state`; the rest are its states.
+        local p = setmetatable({}, {
+            __index = function(_, k) if k == "press" then return state.press end return st[k] end,
+            __newindex = function(_, k, v) if k == "press" then state.press = v else st[k] = v end end,
+        })
+        pointer(p, msg)
     elseif msg.type == "close" then
-        state.open = nil
+        st.open = nil
     end
-    return state
 end
 
-local function view(state, data)
-    local snap, stale = data.feed("wheelhouse.beads", { dir = data.cwd })
-    if snap == nil then
-        return ui.Column{ modifiers = { { padding = 16 } }, ui.Text{ text = "Reading the beads…" } }
-    end
-    sync(snap.beads)
+-- The page for the beads in `snap`: the caption, the drawing and the open bead's card. `st` reads the pane's states.
+local function page(st, snap, stale)
     -- The open bead and the hover drop a bead the tracker no longer lists as open.
-    if state.open and not LAYOUT.by_id[state.open] then state.open = nil end
-    if state.hover and not LAYOUT.by_id[state.hover] then state.hover = nil end
-    state.nodes = #LAYOUT.nodes
-    state.edges = #LAYOUT.edges
-    state.layout = LAYOUT.pos
+    local hover = if st.hover and LAYOUT.by_id[st.hover] then st.hover else nil
+    local opened = if st.open and LAYOUT.by_id[st.open] then st.open else nil
+    local state = { ox = st.ox, oy = st.oy, hover = hover, open = opened }
 
     local caption = tostring(#LAYOUT.nodes) .. " open issues · " .. tostring(#LAYOUT.edges) .. " dependencies"
     local parts = {}
@@ -322,9 +330,34 @@ local function view(state, data)
         })
         table.insert(parts, kit.modify(kit.label("drag to pan · hover to highlight · click to open", { tone = "muted", size = 12 }), { padding = { 10, 2, 0, 2 } }))
     end
-    local open = state.open and card(state.open)
+    local open = opened and card(opened)
     if open then table.insert(parts, open) end
     return ui.Column{ spacing = 0, align = "stretch", table.unpack(parts) }
+end
+
+-- Runs once per mount: a pointer event or a new snapshot builds the section again, never the view.
+local function view(state, data)
+    local feed = ui.computed(function()
+        local snap, stale = data.feed("wheelhouse.beads", { dir = data.cwd })
+        return { snap = snap, stale = stale == true }
+    end)
+    LAID = ui.computed(function()
+        local snap = feed:get().snap
+        if snap then sync(snap.beads) end
+        -- What a check reads back: plain fields, written whenever the layout is.
+        state.nodes, state.edges, state.layout = #LAYOUT.nodes, #LAYOUT.edges, LAYOUT.pos
+        return LAYOUT
+    end)
+    local st = kit.reader(state)
+    local loaded = ui.computed(function() return feed:get().snap ~= nil end)
+    return ui.Column{ spacing = 0, align = "stretch", ui.each(ui.computed(function() return { loaded:get() } end), tostring, function(_, k)
+        if k == "false" then return ui.Column{ modifiers = { { padding = 16 } }, ui.Text{ text = "Reading the beads…" } } end
+        return kit.bind(function()
+            local f = feed:get()
+            LAID:get()
+            return page(st, f.snap, f.stale)
+        end)
+    end) }
 end
 
 return { init = init, update = update, view = function(s, d) return kit.page(view(s, d)) end }

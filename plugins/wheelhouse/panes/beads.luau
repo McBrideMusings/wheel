@@ -4,7 +4,9 @@
 --
 -- `wheelhouse.beads` (the backend's feed, see wheel-plugin.toml) holds the beads; `wheel.panes` says which panes are
 -- open; `wheelhouse.beads_graph` holds the scene Focus and Graph draw. The pane's own state (view, search and filters,
--- sort, selection, folds, the open bead, the focused bead and its history, the hops) lives in `state`.
+-- sort, selection, folds, the open bead, the focused bead and its history, the hops) lives in `state` as ui.state
+-- values, and the page is sections bound with `kit.bind`: a keystroke in the search runs `view` no more, only the
+-- sections and computeds that read the search (the field, the list bar and the rows) run again.
 local kit = require("lib/ui")
 local list = require("lib/list")
 local tm = require("lib/time")
@@ -34,6 +36,12 @@ local CANVAS_MAX = 1200
 -- width change reads nil until the backend answers; the view draws this meanwhile, so the Canvas stays mounted (it keeps
 -- its camera) and nothing moves. Kept here and not in `state`, which a check reads as JSON.
 local LAST = {}
+
+-- The bead the drawn view is centred on, as the graph feed last said; `update` reads it when Focus moves.
+local CENTER = nil
+
+-- The computeds the sections share, made once per mount in `view`; `update` reads the known beads and the taken ids.
+local LIVE = nil
 
 -- The status legend of the drawn views: glyph, word and tone, in the order the backend numbers its statuses.
 local LEGEND = {
@@ -595,7 +603,7 @@ local function is_drawn(view)
 end
 
 -- The feed's params for the drawn views: the search and filters narrow what the scene draws as they narrow the list.
-local function graph_params(st, data)
+local function graph_params(st, data, known)
     local l = st.list
     local f = {}
     for k, v in l.f do
@@ -608,15 +616,19 @@ local function graph_params(st, data)
     -- An empty table would travel as an array, so an unset filter set is left out.
     if next(f) ~= nil then lst.f = f end
     return {
-        dir = data.cwd, view = st.view, sel = st.sel or "", depth = math.floor(st.depth),
+        dir = data.cwd, view = st.view, sel = if st.sel and known[st.sel] then st.sel else "", depth = math.floor(st.depth),
         width = math.floor(st.width), more = st.more or "", list = lst,
     }
 end
 
 -- Focus's toolbar: Back (disabled when there is nowhere to go back to) and the hops. Graph keeps the row, invisible, so the
 -- caption and the drawing sit where Focus has them.
-local function toolbar(st, focus)
-    local back = kit.button("‹ Back", { type = "focus_back" }, { style = "link", disabled = #st.fhist == 0 })
+local function toolbar(st, focus, known)
+    local back_to = 0
+    for _, id in st.fhist do
+        if known[id] then back_to += 1 end
+    end
+    local back = kit.button("‹ Back", { type = "focus_back" }, { style = "link", disabled = back_to == 0 })
     kit.modify(back, { frame = { minWidth = 56 } })
     local depth = ui.ChoicePicker{
         variant = "mutuallyExclusive", displayStyle = "menu", on_change = { type = "set_depth" }, value = { tostring(st.depth) },
@@ -680,13 +692,11 @@ end
 
 -- The body of the drawn views, in the slot the list views give their table: the toolbar, the caption, the drawing (or the
 -- label that stands in for it, in a frame as tall as the drawing's) and the legend; and the sheet after the detail card.
--- Each part keeps its place whether the feed has answered or not.
-local function drawn(st, data)
+-- Each part keeps its place whether the feed has answered or not. `g` is the graph feed as `graph_of` reads it.
+local function drawn(st, g, known)
     local focus = st.view == "focus"
-    local fresh, stale = data.feed("wheelhouse.beads_graph", graph_params(st, data))
-    local value = fresh
-    if fresh ~= nil then LAST[st.view] = fresh else value = LAST[st.view] end
-    local caption, caption_tone, middle, cyc, more = "", "muted", nil, false, nil
+    local value, stale = g.value, g.stale
+    local caption, caption_tone, middle, cyc = "", "muted", nil, false
     local height = CANVAS_HEIGHT
     local function standing_in(text)
         local l = kit.label(text, { tone = "muted" })
@@ -696,14 +706,11 @@ local function drawn(st, data)
         return box
     end
     if value == nil then
-        st.center = nil
         middle = standing_in("Drawing the graph…")
     else
-        st.center = value.center
         caption = value.caption or ""
         if value.captionBad then caption_tone = "bad" end
         cyc = value.cyc == true
-        more = value.more
         local scene = value.scene
         if scene == nil or value.empty then
             middle = standing_in(value.empty or "")
@@ -731,11 +738,21 @@ local function drawn(st, data)
     end
     local body = ui.Column{
         spacing = 0, align = "stretch",
-        toolbar(st, focus),
+        toolbar(st, focus, known),
         kit.modify(kit.label(caption, { tone = caption_tone, size = 12 }), { padding = { 0, 2, 8, 2 } }),
         middle, legend(focus, cyc), ui.Column{ spacing = 0, table.unpack(hint) },
     }
-    return body, more_sheet(more)
+    return body
+end
+
+-- The graph feed for the drawn view, the last value drawn standing in while params read nil.
+local function graph_of(st, data, known)
+    if not is_drawn(st.view) then return { value = nil, stale = false } end
+    local fresh, stale = data.feed("wheelhouse.beads_graph", graph_params(st, data, known))
+    local value = fresh
+    if fresh ~= nil then LAST[st.view] = fresh else value = LAST[st.view] end
+    CENTER = value and value.center
+    return { value = value, stale = stale == true }
 end
 
 -- ───────────────────────────── the page ─────────────────────────────
@@ -745,63 +762,129 @@ local function problem_box(text, tone)
     return kit.box("v", { l }, { border = tone, radius = 8, padding = { 8, 12 }, margin = { 10, 0, 0, 0 } })
 end
 
-local function page(state, data, snap, stale, panes)
-    local st = state
-    local now = snap.now
-    if not now then
-        -- No clock in a pane script: ages count from the newest update when the feed carries no `now`.
-        now = 0
+-- The computeds the sections read: the feeds, the index of the snapshot, the counts and filter options, the rows the
+-- list views show, the ids the list actions take, the beads the tracker has, and the graph feed. Each runs again only
+-- when what it read changed, so a keystroke rebuilds the rows and never the index.
+local function live(st, data)
+    local L = {}
+    L.feed = ui.computed(function()
+        local snap, stale = data.feed("wheelhouse.beads", { dir = data.cwd })
+        return { snap = snap, stale = stale == true }
+    end)
+    L.panes = ui.computed(function() return data.feed("wheel.panes", {}) end)
+    L.known = ui.computed(function()
+        local ids = {}
+        local snap = L.feed:get().snap
+        for _, b in (snap and snap.beads) or NONE do ids[b.id] = true end
+        return ids
+    end)
+    L.ix = ui.computed(function()
+        local snap = L.feed:get().snap
+        if snap == nil then return nil end
+        local panes = L.panes:get()
+        local now = snap.now
+        if not now then
+            -- No clock in a pane script: ages count from the newest update when the feed carries no `now`.
+            now = 0
+            for _, b in snap.beads do
+                local e = tm.epoch(b.updated)
+                if e > now then now = e end
+            end
+        end
+        local ix = index(snap, panes, now)
+        if panes then
+            ix.live = {}
+            for _, p in panes do ix.live[p.id] = true end
+        end
+        ix.pressing = {}
+        for _, id in snap.pressing or NONE do ix.pressing[id] = true end
+        ix.all = {}
         for _, b in snap.beads do
-            local e = tm.epoch(b.updated)
-            if e > now then now = e end
+            if is_leaf(b) then table.insert(ix.all, b) end
         end
-    end
-    local ix = index(snap, panes, now)
-    if panes then
-        ix.live = {}
-        for _, p in panes do ix.live[p.id] = true end
-    end
-    ix.pressing = {}
-    for _, id in snap.pressing or NONE do ix.pressing[id] = true end
-
-    local all = {}
-    for _, b in snap.beads do
-        if is_leaf(b) then table.insert(all, b) end
-    end
-    local function n(f)
-        local c = 0
-        for _, b in all do
-            if f(b) then c += 1 end
+        return ix
+    end)
+    -- The status boxes' counts and the filters' options, from the snapshot alone.
+    L.facts = ui.computed(function()
+        local ix = L.ix:get()
+        if ix == nil then return nil end
+        local function n(f)
+            local c = 0
+            for _, b in ix.all do
+                if f(b) then c += 1 end
+            end
+            return c
         end
-        return c
-    end
+        local pri = {}
+        for p = 0, 4 do
+            table.insert(pri, { tostring(p), "P" .. p .. "  " .. n(function(b) return b.priority == p end) })
+        end
+        local kinds = {}
+        for _, k in KINDS do table.insert(kinds, { k, k }) end
+        return {
+            ready = n(function(b) return b.ready == true and b.status == "open" end),
+            active = n(function(b) return b.status == "in_progress" end),
+            blocked = n(function(b) return b.status == "open" and not b.ready and #(b.blocked_by or NONE) > 0 end),
+            closed = n(function(b) return b.status == "closed" end),
+            options = {
+                kinds,
+                list.counted(ix.all, function(b) return { b.kind } end),
+                list.counted(ix.all, function(b) return b.labels or NONE end),
+                pri,
+            },
+        }
+    end)
+    -- The rows a view shows. The list bar and what it acts on are the list views' own: in Focus and Graph the listed beads
+    -- are the ones the search and filters let through, as the List view shows them.
+    L.rows = ui.computed(function()
+        local ix = L.ix:get()
+        if ix == nil then return { rows = {}, cut = false } end
+        local view = if is_drawn(st.view) then { view = "list", list = st.list, collapsed = NONE } else st
+        local rows, cut = build(ix, view)
+        return { rows = rows, cut = cut }
+    end)
+    -- The ids the list actions take: the listed leaves in the order shown, narrowed to the selected rows among them.
+    L.took = ui.computed(function()
+        local listed = {}
+        for _, r in L.rows:get().rows do
+            if is_leaf(r.b) then table.insert(listed, r.b.id) end
+        end
+        return { ids = list.taken(listed, st.list), listed = #listed }
+    end)
+    L.graph = ui.computed(function() return graph_of(st, data, L.known:get()) end)
+    return L
+end
 
-    -- The top slot keeps its place whatever it holds, so nothing after it moves (a search field keeps its focus).
-    local probs = {}
-    for _, p in snap.problems or NONE do table.insert(probs, problem_box(p, "bad")) end
-    if snap.error then table.insert(probs, problem_box(snap.error, "bad")) end
-    local said = {}
-    if st.said then table.insert(said, problem_box(st.said, if st.said_bad then "bad" else "ok")) end
-    local hint = {}
-    if stale then
-        table.insert(hint, kit.label("Showing the last data: the beads backend is not answering.", { tone = "warn", size = 12 }))
-    end
-    local top = kit.box("v", {
-        list.boxes(st.list, {
-            { "Ready", "status", "ready", n(function(b) return b.ready == true and b.status == "open" end), true },
-            { "Active", "status", "in progress", n(function(b) return b.status == "in_progress" end), false },
-            { "Blocked", "status", "blocked", n(function(b) return b.status == "open" and not b.ready and #(b.blocked_by or NONE) > 0 end), false },
-            { "Closed", "status", "done", n(function(b) return b.status == "closed" end), false },
-        }),
-        ui.Column{ spacing = 0, table.unpack(probs) },
-        ui.Column{ spacing = 0, table.unpack(said) },
-        ui.Column{ spacing = 0, table.unpack(hint) },
-    }, { spacing = 0 })
-
-    local children = { top }
-    if not snap.has_repo then
-        table.insert(children, kit.label("This space has no .beads directory, so there is nothing to list.", { tone = "muted" }))
-    else
+-- The sections of the page, each bound on its own (kit.bind): it builds again only when a value it read changes.
+local function sections(st, L)
+    local top = kit.bind(function()
+        local f = L.feed:get()
+        local facts = L.facts:get()
+        local kids = {}
+        if facts then
+            table.insert(kids, list.boxes(st.list, {
+                { "Ready", "status", "ready", facts.ready, true },
+                { "Active", "status", "in progress", facts.active, false },
+                { "Blocked", "status", "blocked", facts.blocked, false },
+                { "Closed", "status", "done", facts.closed, false },
+            }))
+        end
+        -- The top slot keeps its place whatever it holds, so nothing after it moves (a search field keeps its focus).
+        local probs = {}
+        for _, p in (f.snap and f.snap.problems) or NONE do table.insert(probs, problem_box(p, "bad")) end
+        if f.snap and f.snap.error then table.insert(probs, problem_box(f.snap.error, "bad")) end
+        local said = {}
+        if st.said then table.insert(said, problem_box(st.said, if st.said_bad then "bad" else "ok")) end
+        local hint = {}
+        if f.stale then
+            table.insert(hint, kit.label("Showing the last data: the beads backend is not answering.", { tone = "warn", size = 12 }))
+        end
+        table.insert(kids, ui.Column{ spacing = 0, table.unpack(probs) })
+        table.insert(kids, ui.Column{ spacing = 0, table.unpack(said) })
+        table.insert(kids, ui.Column{ spacing = 0, table.unpack(hint) })
+        return kit.box("v", kids, { spacing = 0 })
+    end)
+    local find = kit.bind(function()
         local function picker(style, mods)
             local options = {}
             for _, v in VIEWS do table.insert(options, { label = v[2], value = v[1] }) end
@@ -815,67 +898,65 @@ local function page(state, data, snap, stale, panes)
             picker("chips", { { fixedSize = { horizontal = true } } }),
             picker("menu", { { frame = { maxWidth = "infinity", alignment = "leading" } } }),
         }
-        table.insert(children, list.find(st.list, { views }))
+        return list.find(st.list, { views })
+    end)
+    local bar = kit.bind(function()
+        local facts = L.facts:get()
+        local took = L.took:get()
+        local snap = L.feed:get().snap
+        local actions = list.actions((snap and snap.scripts) or NONE, took.ids, took.listed, "ids", "beads")
+        return list.bar(SPEC, st.list, (facts and facts.options) or NONE, actions, st)
+    end)
+    local body = kit.bind(function()
+        local ix = L.ix:get()
+        if ix == nil then return kit.box("v", {}, {}) end
+        if is_drawn(st.view) then return kit.box("v", { drawn(st, L.graph:get(), L.known:get()) }, {}) end
+        local r = L.rows:get()
+        return kit.box("v", { table_node(ix, st, r.rows, #ix.all, r.cut) }, {})
+    end)
+    -- A closed panel is a Modal that is not presented, so the open one is replaced rather than left behind.
+    local modal = kit.bind(function()
+        local ix = L.ix:get()
+        local m = ix and st.detail and detail(ix, st, st.detail)
+        return m or ui.Modal{ presented = false, dismissAction = { type = "close_detail" }, actions = {} }
+    end)
+    local sheet = kit.bind(function()
+        if not is_drawn(st.view) then return more_sheet(nil) end
+        local v = L.graph:get().value
+        return more_sheet(v and v.more)
+    end)
+    return top, find, bar, body, modal, sheet
+end
 
-        local pri = {}
-        for p = 0, 4 do
-            table.insert(pri, { tostring(p), "P" .. p .. "  " .. n(function(b) return b.priority == p end) })
-        end
-        local kinds = {}
-        for _, k in KINDS do table.insert(kinds, { k, k }) end
-        local options = {
-            kinds,
-            list.counted(all, function(b) return { b.kind } end),
-            list.counted(all, function(b) return b.labels or NONE end),
-            pri,
-        }
-
-        -- The list bar and what it acts on are the list views' own: in Focus and Graph the listed beads are the ones the search
-        -- and filters let through, as the List view shows them.
-        local drew = is_drawn(st.view)
-        local rows, cut = build(ix, if drew then { view = "list", list = st.list, collapsed = st.collapsed } else st)
-        -- The ids the list actions take: the listed leaves in the order shown, narrowed to the selected rows among them.
-        local listed = {}
-        for _, r in rows do
-            if is_leaf(r.b) then table.insert(listed, r.b.id) end
-        end
-        local took = list.taken(listed, st.list)
-        st.dir = data.cwd
-        st.ids = took
-        local actions = list.actions(snap.scripts or NONE, took, #listed, "ids", "beads")
-        table.insert(children, list.bar(SPEC, st.list, options, actions, st))
-        local sheet
-        if drew then
-            local body
-            body, sheet = drawn(st, data)
-            table.insert(children, body)
-        else
-            table.insert(children, kit.box("v", { table_node(ix, st, rows, #all, cut) }, {}))
-        end
-
-        -- A closed panel is a Modal that is not presented, so the open one is replaced rather than left behind.
-        local modal = st.detail and detail(ix, st, st.detail)
-        table.insert(children, modal or ui.Modal{ presented = false, dismissAction = { type = "close_detail" } })
-        if sheet then table.insert(children, sheet) end
+-- The page for what the feed holds now: "loading" before the first snapshot, "norepo" for a space with no .beads
+-- directory, "ready" otherwise.
+local function page(st, L, mode)
+    if mode == "loading" then
+        return ui.Column{ modifiers = { { padding = 16 } }, ui.Text{ text = "Reading the beads…" } }
     end
-    return ui.Column{ align = "stretch", kit.box("v", children, { align = "start", padding = { 18, 16, 48, 16 } }) }
+    local top, find, bar, body, modal, sheet = sections(st, L)
+    local children
+    if mode == "norepo" then
+        children = { top, kit.label("This space has no .beads directory, so there is nothing to list.", { tone = "muted" }) }
+    else
+        children = { top, find, bar, body, modal, sheet }
+    end
+    return kit.box("v", children, { align = "start", padding = { 18, 16, 48, 16 } })
 end
 
 -- ───────────────────────────── the module ─────────────────────────────
 
 local function init(previous)
-    local state = previous or {
-        view = "list", list = list.new("status", true), collapsed = {}, detail = nil, hist = {},
-        ran = nil, said = nil, said_bad = false,
+    if previous and kit.is_value(previous.view) then return previous end
+    return {
+        view = ui.state("list"), list = list.state("status", true), collapsed = ui.state({}), detail = ui.state(nil),
+        hist = ui.state({}), ran = ui.state(nil), said = ui.state(nil), said_bad = ui.state(false), provider = ui.state(nil),
+        -- Focus and Graph: the selected bead, the beads Focus was centred on before, the hops, the open "+ N more" list and
+        -- the canvas width the client last reported.
+        sel = ui.state(nil), fhist = ui.state({}), depth = ui.state(2), width = ui.state(900), more = ui.state(nil),
+        -- The beads whose presses have not answered yet, oldest first: only `update` reads it.
+        pressed = {},
     }
-    -- Focus and Graph: the selected bead, the beads Focus was centred on before, the hops, the open "+ N more" list and the
-    -- canvas width the client last reported.
-    state.fhist = state.fhist or {}
-    state.depth = state.depth or 2
-    state.width = state.width or 900
-    -- The beads whose presses have not answered yet, oldest first.
-    state.pressed = state.pressed or {}
-    return state
 end
 
 local function valid_view(v)
@@ -886,12 +967,31 @@ local function valid_view(v)
 end
 
 -- Drops the last press result unless it is for `id`, the bead about to be shown.
-local function forget(state, id)
-    if state.ran and state.ran.bead ~= id then state.ran = nil end
+local function forget(st, id)
+    if st.ran and st.ran.bead ~= id then st.ran = nil end
+end
+
+local function known(id)
+    return LIVE ~= nil and LIVE.known:get()[id] == true
+end
+
+-- The last entry of the focus history that the tracker still has, taken off it with every entry after it.
+local function pop_focus(st)
+    local h = table.clone(st.fhist)
+    while #h > 0 do
+        local prev = table.remove(h)
+        if known(prev) then
+            st.fhist = h
+            return prev
+        end
+    end
+    if #st.fhist > 0 then st.fhist = {} end
+    return nil
 end
 
 local function update(state, msg)
-    if kit.set_provider(state, msg) then return end
+    local st = kit.reader(state)
+    if kit.set_provider(st, msg) then return end
     if msg.action then
         -- What wheeld answered for an action this pane called.
         local failed = msg.error ~= nil
@@ -899,106 +999,117 @@ local function update(state, msg)
         if msg.action == "wheelhouse.press" then
             -- The answer names no bead: it is for the oldest press still waiting.
             local bead = table.remove(state.pressed, 1)
-            state.ran = { bead = bead, text = words, bad = failed }
+            st.ran = { bead = bead, text = words, bad = failed }
         elseif msg.action == "wheelhouse.run_list" then
-            state.said, state.said_bad = words, failed
+            st.said, st.said_bad = words, failed
         end
         return
     end
     -- What the last list button said shows once.
-    state.said, state.said_bad = nil, false
-    if list.handle(state.list, SPEC, msg) then return end
+    st.said, st.said_bad = nil, false
+    if list.apply(state.list, SPEC, msg) then return end
     local t = msg.type
     if t == "set_view" then
         local v = if type(msg.value) == "table" then msg.value[1] else msg.value
         if valid_view(v) then
-            state.view = v
-            state.collapsed = {}
-            state.more = nil
-            state.list.selected = {}
+            st.view = v
+            if next(st.collapsed) then st.collapsed = {} end
+            st.more = nil
+            if next(st.list.selected) then state.list.selected:set({}) end
         end
     elseif t == "toggle_path" then
-        if state.collapsed[msg.path] then state.collapsed[msg.path] = nil else state.collapsed[msg.path] = true end
+        local c = table.clone(st.collapsed)
+        if c[msg.path] then c[msg.path] = nil else c[msg.path] = true end
+        st.collapsed = c
     elseif t == "select_bead" then
         if msg.id == MORE_ID then return end
-        state.sel = msg.id
-        state.hist = {}
-        forget(state, msg.id)
-        state.detail = msg.id
+        st.sel = msg.id
+        if #st.hist > 0 then st.hist = {} end
+        forget(st, msg.id)
+        st.detail = msg.id
     elseif t == "open_bead" then
-        state.sel = msg.id
-        if state.detail then table.insert(state.hist, state.detail) end
-        state.detail = msg.id
-        forget(state, msg.id)
+        st.sel = msg.id
+        if st.detail then
+            local h = table.clone(st.hist)
+            table.insert(h, st.detail)
+            st.hist = h
+        end
+        st.detail = msg.id
+        forget(st, msg.id)
     elseif t == "back" then
-        local prev = table.remove(state.hist)
-        if prev then state.detail = prev end
+        local h = table.clone(st.hist)
+        local prev = table.remove(h)
+        if prev then
+            st.hist = h
+            st.detail = prev
+        end
     elseif t == "close_detail" then
-        state.detail = nil
-        state.hist = {}
+        st.detail = nil
+        if #st.hist > 0 then st.hist = {} end
     elseif t == "set_depth" then
         local v = if type(msg.value) == "table" then msg.value[1] else msg.value
         local d = tonumber(v)
         if d then
-            state.depth = math.clamp(math.floor(d), 1, 3)
-            state.more = nil
+            st.depth = math.clamp(math.floor(d), 1, 3)
+            st.more = nil
         end
     elseif t == "focus_on" then
-        if msg.id and msg.id ~= "" and (state.known == nil or state.known[msg.id]) then
-            if state.center and state.center ~= msg.id then table.insert(state.fhist, state.center) end
-            state.sel = msg.id
-            state.more = nil
+        if msg.id and msg.id ~= "" and (LIVE == nil or known(msg.id)) then
+            if CENTER and CENTER ~= msg.id then
+                local h = table.clone(st.fhist)
+                table.insert(h, CENTER)
+                st.fhist = h
+            end
+            st.sel = msg.id
+            st.more = nil
         end
     elseif t == "focus_back" then
-        local prev = table.remove(state.fhist)
+        local prev = pop_focus(st)
         if prev then
-            state.sel = prev
-            state.more = nil
+            st.sel = prev
+            st.more = nil
         end
     elseif t == "graph_select" then
-        if msg.id == nil or msg.id == "" or msg.id == state.sel then state.sel = nil else state.sel = msg.id end
+        if msg.id == nil or msg.id == "" or msg.id == st.sel then st.sel = nil else st.sel = msg.id end
     elseif t == "graph_more" then
-        if msg.key then state.more = if state.more == msg.key then nil else msg.key end
+        if msg.key then st.more = if st.more == msg.key then nil else msg.key end
     elseif t == "set_width" then
         local w = tonumber(msg.value)
-        if w then state.width = math.clamp(w, 300, 4000) end
+        if w then st.width = math.clamp(w, 300, 4000) end
     elseif t == "graph_escape" then
-        if state.more then
-            state.more = nil
-        elseif state.view == "focus" and #state.fhist > 0 then
-            state.sel = table.remove(state.fhist)
-        elseif state.view == "graph" then
-            state.sel = nil
+        if st.more then
+            st.more = nil
+        elseif st.view == "focus" then
+            local prev = pop_focus(st)
+            if prev then st.sel = prev end
+        elseif st.view == "graph" then
+            st.sel = nil
         end
     elseif t == "press" then
         if state.dir and msg.bead then
             table.insert(state.pressed, msg.bead)
-            wheel.action("wheelhouse.press", { provider = state.provider, dir = state.dir, bead = msg.bead })
+            wheel.action("wheelhouse.press", { provider = st.provider, dir = state.dir, bead = msg.bead })
         end
     elseif t == "list.run" then
-        if state.dir and msg.script then
-            wheel.action("wheelhouse.run_list", { provider = state.provider, dir = state.dir, script = msg.script, ids = state.ids or {} })
+        if state.dir and msg.script and LIVE then
+            wheel.action("wheelhouse.run_list", { provider = st.provider, dir = state.dir, script = msg.script, ids = LIVE.took:get().ids })
         end
     end
 end
 
+-- Runs once per mount: the page is bound, so a message or a feed's new value runs only what read the value it changed.
 local function view(state, data)
-    local snap, stale = data.feed("wheelhouse.beads", { dir = data.cwd })
-    if snap == nil then
-        return ui.Column{ modifiers = { { padding = 16 } }, ui.Text{ text = "Reading the beads…" } }
-    end
-    local panes = data.feed("wheel.panes", {})
-    -- The focus history and the selection drop beads the tracker no longer has.
-    local ids = {}
-    for _, b in snap.beads do ids[b.id] = true end
-    local kept = {}
-    for _, id in state.fhist do
-        if ids[id] then table.insert(kept, id) end
-    end
-    state.fhist = kept
-    state.known = ids
-    if state.sel and not ids[state.sel] then state.sel = nil end
-    return page(state, data, snap, stale, panes)
+    state.dir = data.cwd
+    local st = kit.reader(state)
+    local L = live(st, data)
+    LIVE = L
+    local mode = ui.computed(function()
+        local snap = L.feed:get().snap
+        if snap == nil then return "loading" end
+        if not snap.has_repo then return "norepo" end
+        return "ready"
+    end)
+    return ui.Column{ align = "stretch", ui.each(ui.computed(function() return { mode:get() } end), nil, function(_, m) return page(st, L, m) end) }
 end
 
 return { init = init, update = update, view = function(s, d) return kit.page(view(s, d)) end }

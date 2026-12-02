@@ -109,10 +109,10 @@ public final class PaneRuntime {
     /// A weak-keyed set of the command lists the `ui` prelude recorded; `json(at:)` counts each
     /// one's values apart from the view's.
     private var canvasesRef: Int32 = 0
-    /// The prelude's own functions (`mount`, `unmount`, `flush`, `feed`) and `records`, the weak map from each `ui.state`
-    /// and `ui.computed` to its record, which `json(at:)` reads a value from.
+    /// The prelude's own functions (`mount`, `unmount`, `flush`, `feed`) and `record`, the key at which each `ui.state`
+    /// and `ui.computed` holds its record, which `json(at:)` reads a value from.
     private var internalsRef: Int32 = 0
-    private var recordsRef: Int32 = 0
+    private var recordKeyRef: Int32 = 0
     /// Whether the last `view` bound a state, computed or each: it ran once, and `flush` writes what changes.
     public private(set) var mounted = false
     /// Times `view` ran.
@@ -340,8 +340,11 @@ public final class PaneRuntime {
     setmetatable(canvases, { __mode = 'k' })
     local buffer_len, type_of = buffer.len, typeof
     -- ── fine-grained views: ui.state, ui.computed, ui.each ──
-    -- A record is a state, a computed, an effect (a write to a mounted node) or a scope (an owner of other records).
-    local records = setmetatable({}, { __mode = "k" })
+    -- A record is a state, a computed, an effect (a write to a mounted node) or a scope (an owner of other records). Each
+    -- state and computed holds its record at the key RECORD, never in a weak side table: Luau's weak tables are not
+    -- ephemerons, so a record whose function reached its own object (a computed kept in a table its function reads)
+    -- would never be collected.
+    local RECORD = {}
     local meta = setmetatable({}, { __mode = "k" })
     local nodeOwner = setmetatable({}, { __mode = "k" })
     -- A Canvas node's draw: a mounted view draws it again when its size changes.
@@ -351,6 +354,8 @@ public final class PaneRuntime {
     local queue, sources = {}, {}
     local nextId, nextHandle = 0, 0
     local sawBinding = false
+    -- Whether this VM made a state or computed: only then can a node hold a binding.
+    local madeValue = false
     local NONE = {}
     local pendingSet, setOrder, pendingChildren = {}, {}, {}
     local root = nil
@@ -462,12 +467,12 @@ public final class PaneRuntime {
     local State = { __metatable = false }
     State.__index = State
     function State.get(self)
-        local r = records[self]
+        local r = rawget(self, RECORD)
         track(r)
         return r.value
     end
     function State.set(self, value)
-        local r = records[self]
+        local r = rawget(self, RECORD)
         if r == nil or r.kind ~= "state" then error("set is only for a ui.state", 2) end
         if rawequal(r.value, value) and type(value) ~= "table" then return end
         r.value = value
@@ -478,7 +483,7 @@ public final class PaneRuntime {
     local Computed = { __metatable = false }
     Computed.__index = Computed
     function Computed.get(self)
-        local r = records[self]
+        local r = rawget(self, RECORD)
         local ok, err = pcall(refresh, r)
         -- Tracked even when it failed, so its reader runs again once it succeeds.
         track(r)
@@ -490,14 +495,16 @@ public final class PaneRuntime {
         local obj = setmetatable({}, State)
         local r = record("state")
         r.value = initial
-        records[obj] = r
+        rawset(obj, RECORD, r)
+        madeValue = true
         return obj
     end
 
     local function computed(fn)
         if type(fn) ~= "function" then error("ui.computed takes a function", 2) end
         local obj = setmetatable({}, Computed)
-        records[obj] = record("computed", fn)
+        rawset(obj, RECORD, record("computed", fn))
+        madeValue = true
         return obj
     end
 
@@ -508,7 +515,7 @@ public final class PaneRuntime {
     -- Whether `v` is or holds a state or computed, outside any node it holds.
     local function bound(v, depth)
         if type(v) ~= "table" then return false end
-        if records[v] then return true end
+        if rawget(v, RECORD) then return true end
         if depth > 16 or isNode(v) or canvases[v] then return false end
         for _, x in v do
             if bound(x, depth + 1) then return true end
@@ -519,7 +526,7 @@ public final class PaneRuntime {
     -- `v` with every state and computed in it replaced by its value, read inside the running effect so a change re-runs it.
     local function resolve(v, depth)
         if type(v) ~= "table" then return v end
-        local r = records[v]
+        local r = rawget(v, RECORD)
         if r then
             local x = if r.kind == "state" then State.get(v) else Computed.get(v)
             if x == v or depth > 16 then return x end
@@ -539,6 +546,16 @@ public final class PaneRuntime {
 
     local snapshot, ensureEach
 
+    -- Forgets every node of the view that was mounted. These tables have weak keys, and Luau's weak tables are not
+    -- ephemerons: an entry whose value reaches its own key (a node owned by the computed whose value holds it) is never
+    -- cleared, so a view mounted again would keep the whole tree of the one before it.
+    local function forgetNodes()
+        table.clear(meta)
+        table.clear(nodeOwner)
+        table.clear(canvasDraw)
+        table.clear(eachMarks)
+    end
+
     local function snapValue(v, keep, depth)
         if type(v) ~= "table" or canvases[v] or depth > 200 then return v end
         if isNode(v) then return snapshot(v, keep) end
@@ -553,12 +570,14 @@ public final class PaneRuntime {
         return out or v
     end
 
-    local function queueSet(n, prop, value)
-        local props = pendingSet[n]
+    -- Keyed by the node's meta record, never the node: `meta` has weak keys and Luau's weak tables are not ephemerons, so
+    -- an effect in `meta[n]` that reached `n` would keep every node a mounted view ever drew alive.
+    local function queueSet(m, prop, value)
+        local props = pendingSet[m]
         if props == nil then
             props = {}
-            pendingSet[n] = props
-            table.insert(setOrder, n)
+            pendingSet[m] = props
+            table.insert(setOrder, m)
         end
         props[prop] = if value == nil then NONE else value
     end
@@ -574,7 +593,7 @@ public final class PaneRuntime {
         for k, v in n do
             if k ~= "children" and k ~= "component" and bound(v, 0) then
                 local e = record("effect", function() return resolve(v, 0) end)
-                e.changed = function(value) queueSet(n, k, value) end
+                e.changed = function(value) queueSet(m, k, value) end
                 m.props[k] = e
                 local ok, err = pcall(run, e)
                 if not ok then owner = prevO error(err, 0) end
@@ -582,17 +601,18 @@ public final class PaneRuntime {
         end
         local draw = canvasDraw[n]
         if draw and m.props.commands == nil then
-            -- The first run reads the size the commands were drawn at; a later one draws again.
-            local first = true
+            -- The first run reads the size the commands were drawn at; a later one draws again. It reads the node's
+            -- fields into locals, so the effect never reaches the node.
+            local first, key, drawn = true, n.canvasKey, n.commands
             local e = record("effect", function()
                 if first then
                     first = false
-                    track(sizeOf(n.canvasKey))
-                    return n.commands
+                    track(sizeOf(key))
+                    return drawn
                 end
                 return draw()
             end)
-            e.changed = function(value) queueSet(n, "commands", value) end
+            e.changed = function(value) queueSet(m, "commands", value) end
             e.always = true
             m.props.commands = e
             local ok, err = pcall(run, e)
@@ -741,12 +761,13 @@ public final class PaneRuntime {
         return out
     end
 
-    local internals = { records = records, feed = feed }
+    local internals = { record = RECORD, feed = feed }
 
     -- Runs `view` once. A view that binds a state, a computed or an each is mounted: it returns its tree with a handle on
     -- every node and keeps its effects; any other view is the whole-view model and returns its tree as it built it.
     function internals.mount(view, st, data)
         if root then dispose(root) end
+        forgetNodes()
         root = nil
         sawBinding = false
         queue, pendingSet, setOrder, pendingChildren = {}, {}, {}, {}
@@ -769,6 +790,7 @@ public final class PaneRuntime {
 
     function internals.unmount()
         if root then dispose(root) end
+        forgetNodes()
         root = nil
         queue, pendingSet, setOrder, pendingChildren = {}, {}, {}, {}
     end
@@ -797,10 +819,9 @@ public final class PaneRuntime {
         local ops = {}
         local order, sets, kids = setOrder, pendingSet, pendingChildren
         pendingSet, setOrder, pendingChildren = {}, {}, {}
-        for _, n in order do
-            local m = meta[n]
-            if m and m.drawn then
-                for prop, v in sets[n] do
+        for _, m in order do
+            if m.drawn then
+                for prop, v in sets[m] do
                     table.insert(ops, { op = "set", node = m.h, prop = prop, value = if v == NONE then nil else snapValue(v, true, 0) })
                 end
             end
@@ -827,7 +848,7 @@ public final class PaneRuntime {
         end
         if type(arg) ~= "table" then return n end
         -- Only a VM that made a state or computed can hold a binding, so a whole-view script pays nothing for the check.
-        local check = not sawBinding and next(records) ~= nil
+        local check = not sawBinding and madeValue
         for k, v in arg do
             if type(k) ~= "number" then
                 n[k] = v
@@ -968,6 +989,8 @@ public final class PaneRuntime {
         local n = node("Canvas", arg)
         n.draw, n.key, n.on_pointer = nil, nil, nil
         n.height, n.canvasKey, n.pointerAction = height, key, arg.on_pointer
+        -- A computed that builds a canvas builds it again at a new size: kit.bind mounts a copy, which has no draw of its own.
+        if current ~= nil then track(sizeOf(key)) end
         n.commands = untracked(draw)
         canvasDraw[n] = draw
         return n
@@ -1046,8 +1069,8 @@ public final class PaneRuntime {
         lua_remove(L, -2)
         wheel_luau_pushhost(L, HostKind.feed.rawValue)
         try call(args: 4, results: 2)
-        lua_rawgetfield(L, -1, "records")
-        recordsRef = popRef()
+        lua_rawgetfield(L, -1, "record")
+        recordKeyRef = popRef()
         internalsRef = popRef()
         lua_setfield(L, WHEEL_LUA_GLOBALSINDEX, "ui")
         lua_createtable(L, 0, 2)
@@ -1334,8 +1357,8 @@ public final class PaneRuntime {
                 return try json(at: index, depth: depth, visited: &own, limit: Self.maxCanvasValues, inCanvas: true)
             }
             // A `ui.state` or `ui.computed` is its value.
-            lua_rawgeti(L, WHEEL_LUA_REGISTRYINDEX, recordsRef)
             lua_pushvalue(L, index)
+            lua_rawgeti(L, WHEEL_LUA_REGISTRYINDEX, recordKeyRef)
             lua_rawget(L, -2)
             if lua_type(L, -1) == LUA_TTABLE.rawValue {
                 lua_rawgetfield(L, -1, "value")

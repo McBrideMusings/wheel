@@ -5,7 +5,7 @@
 #   press      five presses of a Button that changes the script's state
 #   idle       a second with no event, before the others: what the pane draws on its own
 # Each event prints the Luau `update` and `view` ms, the reconcile ms (the view into the tree GPUI draws), the nodes
-# written, the renders it ran, and, in the second after it, the frames GPUI drew the pane in and the nodes and Table
+# written, the whole `view` runs (renders) it took, and, in the second after it, the frames GPUI drew the pane in and the nodes and Table
 # cells those frames built (GPUI builds the whole page on every frame it draws the pane).
 #
 #   perf-plugin.sh [project dir, default /Users/pierce/Projects/wheel] [app, default clients/gpui/target/app/Wheel Dev.app]
@@ -79,16 +79,18 @@ event() {
   [ $# -gt 0 ] && dbg "$@" > /dev/null
   sleep 1
   read -r r1 f1 b1 u v c n c1 < <(perf)
-  local frames=$((f1 - f0)) built=$((b1 - b0))
-  printf '%-10s %-8s update %7.2f ms  view %7.2f ms  reconcile %7.2f ms  nodes %5d  renders %d  frames %d  built %5d  cells %5d\n' "$label" "$EVENT" "$u" "$v" "$c" "$n" $((r1 - r0)) "$frames" "$built" $((c1 - c0))
-  # The limits project-perf's "plugin keystroke" scenario sets; the whole-pane rewrite this replaced wrote 96 nodes.
-  if [ "$n" -gt "$MAX_NODES" ] || [ "$frames" -gt "$MAX_FRAMES" ] || [ "$built" -gt "$MAX_BUILT" ]; then
-    echo "FAIL $label $EVENT: $n nodes (limit $MAX_NODES), $frames frames (limit $MAX_FRAMES), $built built (limit $MAX_BUILT)"; FAILS=$((FAILS + 1))
+  local frames=$((f1 - f0)) built=$((b1 - b0)) renders=$((r1 - r0))
+  printf '%-10s %-8s update %7.2f ms  view %7.2f ms  reconcile %7.2f ms  nodes %5d  renders %d  frames %d  built %5d  cells %5d\n' "$label" "$EVENT" "$u" "$v" "$c" "$n" "$renders" "$frames" "$built" $((c1 - c0))
+  # The limits project-perf's "plugin keystroke" scenario sets. A bound pane runs only the computations an event made
+  # stale, so an event runs no whole `view`.
+  if [ "$n" -gt "$MAX_NODES" ] || [ "$frames" -gt "$MAX_FRAMES" ] || [ "$built" -gt "$MAX_BUILT" ] || [ "$renders" -gt "$MAX_RENDERS" ]; then
+    echo "FAIL $label $EVENT: $n nodes (limit $MAX_NODES), $frames frames (limit $MAX_FRAMES), $built built (limit $MAX_BUILT), $renders renders (limit $MAX_RENDERS)"; FAILS=$((FAILS + 1))
   fi
 }
 MAX_NODES=${PERF_MAX_NODES:-20}
 MAX_FRAMES=${PERF_MAX_FRAMES:-8}
 MAX_BUILT=${PERF_MAX_BUILT:-400}
+MAX_RENDERS=${PERF_MAX_RENDERS:-0}
 FAILS=0
 
 EVENT=idle
@@ -117,5 +119,5 @@ PY
 fi
 echo "button: $BUTTON"
 for i in 1 2 3 4 5; do event "#$i" --data-urlencode action=press --data-urlencode "component=$BUTTON"; done
-[ "$FAILS" -eq 0 ] && echo "ok   every event within $MAX_NODES nodes, $MAX_FRAMES frames and $MAX_BUILT built"
+[ "$FAILS" -eq 0 ] && echo "ok   every event within $MAX_NODES nodes, $MAX_FRAMES frames, $MAX_BUILT built and $MAX_RENDERS renders"
 exit $((FAILS > 0))

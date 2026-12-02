@@ -253,6 +253,102 @@ function M.column(key, label, width, tree, wide, sortable)
     return { key = key, label = label, width = width, tree = tree or nil, wide = wide or nil, sortable = sortable or nil }
 end
 
+-- ───────────────────────────── bound state ─────────────────────────────
+
+local function is_value(v)
+    return type(v) == "table" and getmetatable(v) ~= nil and type(v.get) == "function"
+end
+M.is_value = is_value
+
+-- A table that reads `states` (a table of ui.state and ui.computed values, and tables of them) as plain fields: `r.view`
+-- is `states.view:get()`, so code written for a plain state table reads the values, and a computation that runs it
+-- depends on exactly the fields it read. Assigning a field sets its state; assigning one that is not a state raises.
+function M.reader(states)
+    local nested = {}
+    return setmetatable({}, {
+        __index = function(_, k)
+            local v = states[k]
+            if is_value(v) then return v:get() end
+            if type(v) == "table" and getmetatable(v) == nil then
+                local _, first = next(v)
+                if is_value(first) then
+                    nested[k] = nested[k] or M.reader(v)
+                    return nested[k]
+                end
+            end
+            return v
+        end,
+        __newindex = function(_, k, x)
+            local v = states[k]
+            if not is_value(v) or v.set == nil then error("kit.reader: " .. tostring(k) .. " is not a ui.state", 2) end
+            v:set(x)
+        end,
+    })
+end
+
+-- A node's property names, sorted: part of a child's key, so a child that gains or loses a property is drawn anew.
+local function shape(n)
+    local ks = {}
+    for k in n do
+        if k ~= "children" and k ~= "key" then table.insert(ks, k) end
+    end
+    table.sort(ks)
+    return table.concat(ks, ",")
+end
+
+local mirror
+
+-- The children of the node `get` returns, drawn by ui.each and keyed as the view tree keys them (a `key`, else the
+-- component and its place among siblings of that component), so a child that stays keeps its node.
+local function children(get)
+    local list = ui.computed(function()
+        local out, seen = {}, {}
+        for _, c in get().children or {} do
+            local k
+            if c.key ~= nil then
+                k = "=" .. tostring(c.key) .. "|" .. shape(c)
+            else
+                seen[c.component] = (seen[c.component] or 0) + 1
+                k = c.component .. seen[c.component] .. "|" .. shape(c)
+            end
+            table.insert(out, { k = k, node = c })
+        end
+        return out
+    end)
+    return ui.each(list, "k", function(item) return mirror(function() return item:get().node end) end)
+end
+
+-- The node `get` returns as a mounted node: each property bound to the newest node's, each child kept by its key.
+mirror = function(get)
+    local first = get()
+    local props = {}
+    for k in first do
+        if k ~= "component" and k ~= "children" and k ~= "key" then
+            props[k] = ui.computed(function() return get()[k] end)
+        end
+    end
+    if first.key ~= nil then props.key = first.key end
+    table.insert(props, children(get))
+    return ui[first.component](props)
+end
+
+-- A section of a page, built by `fn` as a whole-view script builds it (plain nodes, no ui.state inside) and bound: `fn`
+-- runs again only when a value it read changes, and every node it built keeps its identity (a field keeps its focus, a
+-- popover stays open), so only the properties that changed are written. The node `fn` returns keeps its component and
+-- property names from build to build; its children may change freely.
+function M.bind(fn)
+    local built = ui.computed(fn)
+    local first = built:get()
+    local names = shape(first)
+    return mirror(function()
+        local n = built:get()
+        if n.component ~= first.component or shape(n) ~= names then
+            error("kit.bind: the section changed from a " .. first.component .. " {" .. names .. "} to a " .. tostring(n.component) .. " {" .. shape(n) .. "}", 0)
+        end
+        return n
+    end)
+end
+
 function M.provider(state)
     return ui.ChoicePicker{
         variant = "mutuallyExclusive", displayStyle = "menu", label = "Action provider", value = { state.provider or "default" },

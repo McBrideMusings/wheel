@@ -142,6 +142,32 @@ fn search_needs_every_word_in_the_id_title_kind_labels_description_or_owner() {
     assert_eq!(ids(&mut rt), Vec::<String>::new());
 }
 
+// The page is bound (ui.state): a keystroke in the search and a press on a status box run no `view`; the flush that
+// follows each writes the rows, the field's text, Clear and the boxes.
+#[test]
+fn a_search_keystroke_and_a_box_press_run_no_view() {
+    let mut rt = list();
+    view(&mut rt);
+    assert!(rt.mounted(), "the beads pane binds its state");
+    let runs = rt.view_runs();
+    send(&mut rt, "list.query", json!({"value": "daemon bug"}));
+    let tree = rt.flush(None).unwrap().expect("the search wrote the page");
+    assert_eq!(rows(&tree).into_iter().map(|r| r.id).collect::<Vec<_>>(), strs(&["wheel-10"]));
+    let field = all(&tree, "TextField").into_iter().next().expect("the search field");
+    assert_eq!(field.get("value"), Some(&json!("daemon bug")));
+    assert!(!buttons(&tree).into_iter().find(|b| b.text == "Clear").expect("Clear").disabled);
+    send(&mut rt, "list.query", json!({"value": ""}));
+    let tree = rt.flush(None).unwrap().expect("clearing the search wrote the page");
+    let ready = buttons(&tree).into_iter().find(|b| action_type(b).as_deref() == Some("list.filter")).expect("a status box");
+    rt.send(&ready.action).unwrap();
+    let tree = rt.flush(None).unwrap().expect("the box wrote the page");
+    assert_eq!(rows(&tree).into_iter().map(|r| r.id).collect::<Vec<_>>(), strs(&["wheel-1.1", "wheel-9", "wheel-10", "wheel-6"]));
+    assert_eq!(rt.view_runs(), runs, "a keystroke or a press ran the view");
+    // A message that changes nothing the page shows writes nothing.
+    send(&mut rt, "list.sort", json!({"key": "not-a-column", "asc": true}));
+    assert!(rt.flush(None).unwrap().is_none());
+}
+
 #[test]
 fn clear_resets_the_search_filters_and_selection() {
     let mut rt = list();

@@ -183,9 +183,10 @@ escapes, and prints MB/s for each.
 ## plugin keystroke
 
 `perf-plugin.sh` (needs `clients/gpui/tools/build.py dev` and `cargo build -p wheeld -p wheel-cli -p wheelhouse`) opens the
-wheelhouse Beads pane over this repo's beads (583 rows, 682 components) in the hidden GPUI app against its own wheeld,
+wheelhouse Beads pane over this repo's beads (469 rows, 570 components) in the hidden GPUI app against its own wheeld,
 waits one idle second, types "w" to "wheel" into the search field and clears it, then presses a status box five times.
-Per event it prints the Luau `update` and `view` ms, the reconcile ms, the view-tree nodes written, and, in the second
+Per event it prints the Luau `update` and `view` ms (for a bound pane, `view` is the flush of what the event made
+stale), the reconcile ms, the view-tree nodes written, the whole `view` runs (`perf.renders`), and, in the second
 after it, the frames GPUI drew the pane in and the nodes and Table cells those frames built (the plugin op's
 `perf.frames`, `perf.built` and `perf.cells`, counted per pane). GPUI builds the whole page on every frame it draws the
 pane, so frames times the page's built nodes is an event's drawing work; a pane that redraws on its own shows as frames
@@ -194,9 +195,11 @@ not.
 
 | Measure | Limit | Now | Broken |
 | --- | --- | --- | --- |
-| view-tree nodes written per keystroke or press | 20 | 0-11 | 96 (every component rewritten each render) |
-| frames drawn in the second after an event, idle included | 8 | idle 3, keystroke 5, press 4-5 | |
-| nodes built in the second after an event | 400 | idle 141, keystroke 235, press 188-235 | |
+| whole `view` runs per keystroke or press | 0 | 0 | 1 (a beads pane that builds its whole view per event) |
+| Luau ms per keystroke or press (printed, not a limit) | | 4-7 | 13-15 (the same) |
+| view-tree nodes written per keystroke or press | 20 | 0-9 | 96 (every component rewritten each render) |
+| frames drawn in the second after an event, idle included | 8 | idle 3, keystroke 5-6, press 4 | |
+| nodes built in the second after an event | 400 | idle 150, keystroke 250-300, press 200 | |
 
 ## Adding a measure
 

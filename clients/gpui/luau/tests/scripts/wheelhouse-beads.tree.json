@@ -62,6 +62,7 @@
                     "spacing" : 2
                   },
                   "component" : "Button",
+                  "key" : "Button1|action,child,component,modifiers,variant",
                   "modifiers" : [
                     {
                       "frame" : {
@@ -144,6 +145,7 @@
                     "spacing" : 2
                   },
                   "component" : "Button",
+                  "key" : "Button2|action,child,component,modifiers,variant",
                   "modifiers" : [
                     {
                       "frame" : {
@@ -226,6 +228,7 @@
                     "spacing" : 2
                   },
                   "component" : "Button",
+                  "key" : "Button3|action,child,component,modifiers,variant",
                   "modifiers" : [
                     {
                       "frame" : {
@@ -308,6 +311,7 @@
                     "spacing" : 2
                   },
                   "component" : "Button",
+                  "key" : "Button4|action,child,component,modifiers,variant",
                   "modifiers" : [
                     {
                       "frame" : {
@@ -340,18 +344,22 @@
                 }
               ],
               "component" : "Row",
+              "key" : "Row1|align,component,spacing",
               "spacing" : 8
             },
             {
               "component" : "Column",
+              "key" : "Column1|component,spacing",
               "spacing" : 0
             },
             {
               "component" : "Column",
+              "key" : "Column2|component,spacing",
               "spacing" : 0
             },
             {
               "component" : "Column",
+              "key" : "Column3|component,spacing",
               "spacing" : 0
             }
           ],
@@ -363,6 +371,7 @@
           "children" : [
             {
               "component" : "TextField",
+              "key" : "TextField1|component,label,modifiers,on_change,value,variant",
               "label" : "Search",
               "modifiers" : [
                 {
@@ -412,6 +421,7 @@
                 {
                   "component" : "ChoicePicker",
                   "displayStyle" : "chips",
+                  "key" : "ChoicePicker1|component,displayStyle,modifiers,on_change,options,value,variant",
                   "modifiers" : [
                     {
                       "fixedSize" : {
@@ -456,6 +466,7 @@
                 {
                   "component" : "ChoicePicker",
                   "displayStyle" : "menu",
+                  "key" : "ChoicePicker2|component,displayStyle,modifiers,on_change,options,value,variant",
                   "modifiers" : [
                     {
                       "frame" : {
@@ -501,6 +512,7 @@
               ],
               "component" : "ViewThatFits",
               "in" : "horizontal",
+              "key" : "ViewThatFits1|component,in,modifiers",
               "modifiers" : [
                 {
                   "layoutPriority" : 1
@@ -536,6 +548,7 @@
                   "children" : [
                     {
                       "component" : "Text",
+                      "key" : "Text1|component,modifiers,text",
                       "modifiers" : [
                         {
                           "font" : {
@@ -552,6 +565,7 @@
                       "children" : [
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox1|component,label,on_change,value",
                           "label" : "Is not",
                           "on_change" : {
                             "key" : "status",
@@ -560,10 +574,12 @@
                           "value" : false
                         },
                         {
-                          "component" : "Divider"
+                          "component" : "Divider",
+                          "key" : "Divider1|component"
                         },
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox2|component,label,on_change,value",
                           "label" : "in progress",
                           "on_change" : {
                             "item" : "in progress",
@@ -574,6 +590,7 @@
                         },
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox3|component,label,on_change,value",
                           "label" : "ready",
                           "on_change" : {
                             "item" : "ready",
@@ -584,6 +601,7 @@
                         },
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox4|component,label,on_change,value",
                           "label" : "blocked",
                           "on_change" : {
                             "item" : "blocked",
@@ -594,6 +612,7 @@
                         },
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox5|component,label,on_change,value",
                           "label" : "open",
                           "on_change" : {
                             "item" : "open",
@@ -604,6 +623,7 @@
                         },
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox6|component,label,on_change,value",
                           "label" : "deferred",
                           "on_change" : {
                             "item" : "deferred",
@@ -614,6 +634,7 @@
                         },
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox7|component,label,on_change,value",
                           "label" : "done",
                           "on_change" : {
                             "item" : "done",
@@ -624,15 +645,18 @@
                         }
                       ],
                       "component" : "Column",
+                      "key" : "Column1|align,component,spacing",
                       "spacing" : 6
                     }
                   ],
-                  "component" : "Popover"
+                  "component" : "Popover",
+                  "key" : "Popover1|component"
                 },
                 {
                   "children" : [
                     {
                       "component" : "Text",
+                      "key" : "Text1|component,modifiers,text",
                       "modifiers" : [
                         {
                           "font" : {
@@ -649,6 +673,7 @@
                       "children" : [
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox1|component,label,on_change,value",
                           "label" : "Is not",
                           "on_change" : {
                             "key" : "type",
@@ -657,10 +682,12 @@
                           "value" : false
                         },
                         {
-                          "component" : "Divider"
+                          "component" : "Divider",
+                          "key" : "Divider1|component"
                         },
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox2|component,label,on_change,value",
                           "label" : "bug  6",
                           "on_change" : {
                             "item" : "bug",
@@ -671,6 +698,7 @@
                         },
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox3|component,label,on_change,value",
                           "label" : "task  5",
                           "on_change" : {
                             "item" : "task",
@@ -681,15 +709,18 @@
                         }
                       ],
                       "component" : "Column",
+                      "key" : "Column1|align,component,spacing",
                       "spacing" : 6
                     }
                   ],
-                  "component" : "Popover"
+                  "component" : "Popover",
+                  "key" : "Popover2|component"
                 },
                 {
                   "children" : [
                     {
                       "component" : "Text",
+                      "key" : "Text1|component,modifiers,text",
                       "modifiers" : [
                         {
                           "font" : {
@@ -706,6 +737,7 @@
                       "children" : [
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox1|component,label,on_change,value",
                           "label" : "Is not",
                           "on_change" : {
                             "key" : "label",
@@ -714,10 +746,12 @@
                           "value" : false
                         },
                         {
-                          "component" : "Divider"
+                          "component" : "Divider",
+                          "key" : "Divider1|component"
                         },
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox2|component,label,on_change,value",
                           "label" : "client  8",
                           "on_change" : {
                             "item" : "client",
@@ -728,6 +762,7 @@
                         },
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox3|component,label,on_change,value",
                           "label" : "mac  7",
                           "on_change" : {
                             "item" : "mac",
@@ -738,6 +773,7 @@
                         },
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox4|component,label,on_change,value",
                           "label" : "daemon  3",
                           "on_change" : {
                             "item" : "daemon",
@@ -748,6 +784,7 @@
                         },
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox5|component,label,on_change,value",
                           "label" : "lead  3",
                           "on_change" : {
                             "item" : "lead",
@@ -758,6 +795,7 @@
                         },
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox6|component,label,on_change,value",
                           "label" : "terminal  3",
                           "on_change" : {
                             "item" : "terminal",
@@ -768,6 +806,7 @@
                         },
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox7|component,label,on_change,value",
                           "label" : "wheelkit  2",
                           "on_change" : {
                             "item" : "wheelkit",
@@ -778,6 +817,7 @@
                         },
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox8|component,label,on_change,value",
                           "label" : "cli  1",
                           "on_change" : {
                             "item" : "cli",
@@ -788,6 +828,7 @@
                         },
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox9|component,label,on_change,value",
                           "label" : "design  1",
                           "on_change" : {
                             "item" : "design",
@@ -798,6 +839,7 @@
                         },
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox10|component,label,on_change,value",
                           "label" : "ios  1",
                           "on_change" : {
                             "item" : "ios",
@@ -808,6 +850,7 @@
                         },
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox11|component,label,on_change,value",
                           "label" : "protocol  1",
                           "on_change" : {
                             "item" : "protocol",
@@ -818,6 +861,7 @@
                         },
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox12|component,label,on_change,value",
                           "label" : "spaces  1",
                           "on_change" : {
                             "item" : "spaces",
@@ -828,15 +872,18 @@
                         }
                       ],
                       "component" : "Column",
+                      "key" : "Column1|align,component,spacing",
                       "spacing" : 6
                     }
                   ],
-                  "component" : "Popover"
+                  "component" : "Popover",
+                  "key" : "Popover3|component"
                 },
                 {
                   "children" : [
                     {
                       "component" : "Text",
+                      "key" : "Text1|component,modifiers,text",
                       "modifiers" : [
                         {
                           "font" : {
@@ -853,6 +900,7 @@
                       "children" : [
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox1|component,label,on_change,value",
                           "label" : "Is not",
                           "on_change" : {
                             "key" : "pri",
@@ -861,10 +909,12 @@
                           "value" : false
                         },
                         {
-                          "component" : "Divider"
+                          "component" : "Divider",
+                          "key" : "Divider1|component"
                         },
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox2|component,label,on_change,value",
                           "label" : "P0  11",
                           "on_change" : {
                             "item" : "0",
@@ -875,6 +925,7 @@
                         },
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox3|component,label,on_change,value",
                           "label" : "P1  0",
                           "on_change" : {
                             "item" : "1",
@@ -885,6 +936,7 @@
                         },
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox4|component,label,on_change,value",
                           "label" : "P2  0",
                           "on_change" : {
                             "item" : "2",
@@ -895,6 +947,7 @@
                         },
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox5|component,label,on_change,value",
                           "label" : "P3  0",
                           "on_change" : {
                             "item" : "3",
@@ -905,6 +958,7 @@
                         },
                         {
                           "component" : "CheckBox",
+                          "key" : "CheckBox6|component,label,on_change,value",
                           "label" : "P4  0",
                           "on_change" : {
                             "item" : "4",
@@ -915,10 +969,12 @@
                         }
                       ],
                       "component" : "Column",
+                      "key" : "Column1|align,component,spacing",
                       "spacing" : 6
                     }
                   ],
-                  "component" : "Popover"
+                  "component" : "Popover",
+                  "key" : "Popover4|component"
                 },
                 {
                   "action" : {
@@ -929,6 +985,7 @@
                     "text" : "Clear"
                   },
                   "component" : "Button",
+                  "key" : "Button1|action,child,component,modifiers,variant",
                   "modifiers" : [
                     {
                       "padding" : [
@@ -947,6 +1004,7 @@
                 }
               ],
               "component" : "Row",
+              "key" : "Row1|align,component,spacing",
               "spacing" : 6
             },
             {
@@ -955,6 +1013,7 @@
                 {
                   "component" : "ChoicePicker",
                   "displayStyle" : "menu",
+                  "key" : "ChoicePicker1|component,displayStyle,label,modifiers,on_change,options,value,variant",
                   "label" : "Action provider",
                   "modifiers" : [
                     {
@@ -987,6 +1046,7 @@
                   "children" : [
                     {
                       "component" : "Text",
+                      "key" : "Text1|component,modifiers,text",
                       "modifiers" : [
                         {
                           "font" : {
@@ -1015,6 +1075,7 @@
                             "text" : "Copy IDs"
                           },
                           "component" : "Button",
+                          "key" : "Button1|action,child,component,modifiers,variant",
                           "modifiers" : [
                             {
                               "padding" : [
@@ -1044,6 +1105,7 @@
                             "text" : "Iterate  1"
                           },
                           "component" : "Button",
+                          "key" : "Button2|action,child,component,modifiers,variant",
                           "modifiers" : [
                             {
                               "padding" : [
@@ -1073,6 +1135,7 @@
                             "text" : "Swarm  1"
                           },
                           "component" : "Button",
+                          "key" : "Button3|action,child,component,modifiers,variant",
                           "modifiers" : [
                             {
                               "padding" : [
@@ -1094,13 +1157,16 @@
                         }
                       ],
                       "component" : "Column",
+                      "key" : "Column1|align,component,spacing",
                       "spacing" : 6
                     }
                   ],
-                  "component" : "Popover"
+                  "component" : "Popover",
+                  "key" : "Popover1|component"
                 }
               ],
               "component" : "Row",
+              "key" : "Row2|align,component,modifiers,spacing",
               "modifiers" : [
                 {
                   "fixedSize" : {
@@ -1188,6 +1254,7 @@
                 "type" : "toggle_path"
               },
               "indent" : 18,
+              "key" : "Table1|columns,component,empty,foldAction,indent,rowAction,sections,selectAction,selected,sort,sortAction",
               "rowAction" : {
                 "type" : "select_bead"
               },
@@ -1278,14 +1345,25 @@
           "spacing" : 8
         },
         {
+          "actions" : [
+
+          ],
           "component" : "Modal",
           "dismissAction" : {
             "type" : "close_detail"
           },
           "presented" : false
+        },
+        {
+          "component" : "Modal",
+          "dismissAction" : {
+            "type" : "graph_escape"
+          },
+          "presented" : false
         }
       ],
       "component" : "Column",
+      "key" : "ready",
       "modifiers" : [
         {
           "padding" : [

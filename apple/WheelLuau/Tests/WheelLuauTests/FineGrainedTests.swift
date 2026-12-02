@@ -207,6 +207,24 @@ import WheelKit
                                      value: .array([.array([.string("rect"), .number(0), .number(0), .number(50), .number(10)])]))])
     }
 
+    @Test func aCanvasBuiltInsideAComputedDrawsAgainOnANewSize() throws {
+        let source = """
+        local function view(state)
+            local built = ui.computed(function()
+                return ui.Canvas{ key = "c", height = 10, draw = function(ctx, w, h) ctx:rect(0, 0, w, h) end }
+            end)
+            return ui.Column{ ui.Text{ text = ui.computed(function() return tostring(built:get().commands[1][4]) end) } }
+        end
+        return { view = view }
+        """
+        let rt = try PaneRuntime(source: source)
+        let tree = try rt.view()
+        #expect(tree.children[0].props["text"] == .string("0"))
+        #expect(rt.setCanvasSize(key: "c", width: 50, height: 10))
+        let changes = try rt.flush(changed: "size:c")
+        #expect(changes.ops == [.set(node: tree.children[0].handle!, prop: "text", value: .string("50"))])
+    }
+
     @Test func aFailingComputedThrowsAndRetriesOnTheNextFlush() throws {
         let source = """
         local function view(state)
@@ -250,6 +268,30 @@ import WheelKit
         try rt.send(.object(["x": .string("three")]))
         if case let .set(_, _, value) = try rt.flush().ops.first { #expect(value == .string("three")) }
         else { Issue.record("no write after the retry") }
+    }
+
+    /// Computeds kept in a table their own functions read, and a node built inside the computed that holds it: both reach
+    /// their own key in a weak table, which Luau never clears (its weak tables are not ephemerons).
+    static let remounted = """
+    local function rows() local t = {} for i = 1, 3000 do t[i] = { id = i, text = string.rep("x", 40) .. i } end return t end
+    local function init(p) return p or { n = ui.state(0) } end
+    local function view(s)
+        local L = {}
+        L.rows = ui.computed(function() s.n:get() return rows() end)
+        L.count = ui.computed(function() return #L.rows:get() end)
+        return ui.Column{
+            ui.Text{ text = ui.computed(function() return tostring(L.count:get()) end) },
+            ui.Button{ label = "x", child = ui.computed(function() return ui.Table{ sections = { { rows = L.rows:get() } } } end) },
+        }
+    end
+    return { init = init, view = view }
+    """
+
+    @Test func aViewMountedAgainFreesTheOneBefore() throws {
+        let rt = try PaneRuntime(source: Self.remounted)
+        for _ in 0..<60 { _ = try rt.view() }
+        // Each mount holds about 0.5 MB; one kept per mount would pass 25 MB.
+        #expect(rt.memoryUsed < 20 << 20, "\(rt.memoryUsed) bytes after 60 mounts")
     }
 }
 

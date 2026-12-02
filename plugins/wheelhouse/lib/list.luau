@@ -114,6 +114,41 @@ function M.handle(l, spec, msg)
     return true
 end
 
+-- A list held as one ui.state per field (q, f, neg, sort, asc, selected), so a computation that reads the search runs
+-- again only when the search changes. `kit.reader` reads it as the plain list every other function here takes.
+function M.state(sort, asc)
+    local s = {}
+    for k, v in M.new(sort, asc) do s[k] = ui.state(v) end
+    return s
+end
+
+-- Whether two field values hold the same thing: strings, booleans, and tables of them up to three levels deep.
+local function same(a, b, depth)
+    if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+    if depth > 3 then return rawequal(a, b) end
+    for k, v in a do
+        if not same(v, b[k], depth + 1) then return false end
+    end
+    for k in b do
+        if a[k] == nil then return false end
+    end
+    return true
+end
+
+-- `M.handle` for a list held as states (`M.state`): false when `msg` is not a list message; otherwise each field the
+-- message changed is set, and a field it left as it was is not.
+function M.apply(s, spec, msg)
+    local was = {}
+    for k, v in s do was[k] = v:get() end
+    local l = table.clone(was)
+    l.f, l.neg = table.clone(was.f), table.clone(was.neg)
+    if not M.handle(l, spec, msg) then return false end
+    for k, v in s do
+        if not same(l[k], was[k], 0) then v:set(l[k]) end
+    end
+    return true
+end
+
 -- A function that says whether a row stays in the list: every filter holds it (a filter holds a row that has one of its
 -- values, or, excluding, none of them), a row with a filter's hidden value shows only while that filter is set, and every
 -- word of the search is in its text. The search text of a row is built only when there is a search.
