@@ -498,13 +498,13 @@ mod tests {
         let agent = |status: serde_json::Value| json!({"node":"pane","id":"p4","kind":"agent","agent":"w1","harness":"claude","status":status});
         let listing = |status: serde_json::Value| serde_json::from_value::<Vec<SpaceInfo>>(json!([{"id":"s1","name":"w","cwd":"/w","root":agent(status),"status":{"kind":"working"}}])).unwrap();
         let mut layout = Layout::new(&listing(json!({"kind":"working"})), &[]);
-        assert_eq!(leaves_of(&layout.spaces[0].root)[0].status, Some(PaneStatus::Working));
-        assert_eq!(layout.spaces[0].status, Some(PaneStatus::Working));
+        assert_eq!(leaves_of(&layout.spaces[0].root)[0].status, Some(PaneStatus::Working { progress: None }));
+        assert_eq!(layout.spaces[0].status, Some(PaneStatus::Working { progress: None }));
         // A broadcast carries none: the client keeps what it held.
         let mut broadcast = Layout::new(&serde_json::from_value::<Vec<SpaceInfo>>(json!([{"id":"s1","name":"w","cwd":"/w","root":{"node":"pane","id":"p4","kind":"agent","agent":"w1","harness":"claude"}}])).unwrap(), &[]);
         broadcast.keep_statuses(&layout.spaces);
-        assert_eq!(leaves_of(&broadcast.spaces[0].root)[0].status, Some(PaneStatus::Working));
-        assert_eq!(broadcast.spaces[0].status, Some(PaneStatus::Working));
+        assert_eq!(leaves_of(&broadcast.spaces[0].root)[0].status, Some(PaneStatus::Working { progress: None }));
+        assert_eq!(broadcast.spaces[0].status, Some(PaneStatus::Working { progress: None }));
         apply_status(&mut layout.spaces, "s1", Some("p4"), Some(PaneStatus::NeedsYou { waiting: 1, reason: Some("Bash: rm".into()) }), Some(PaneStatus::NeedsYou { waiting: 1, reason: Some("Bash: rm".into()) }));
         assert_eq!(leaves_of(&layout.spaces[0].root)[0].status, Some(PaneStatus::NeedsYou { waiting: 1, reason: Some("Bash: rm".into()) }));
         apply_status(&mut layout.spaces, "s1", None, None, None);

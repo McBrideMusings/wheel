@@ -8,12 +8,14 @@ public enum PaneStatus: Sendable, Equatable, Decodable {
     /// pane's.
     case needsYou(waiting: Int, reason: String? = nil)
     case stopped
-    case working
+    /// `progress` is how far along, 0 to 100, when a program in a terminal said (OSC 7501 or
+    /// OSC 9;4).
+    case working(progress: Int? = nil)
     /// A turn ended after any client last showed the pane.
     case done
     case idle
 
-    private enum K: String, CodingKey { case kind, waiting, reason }
+    private enum K: String, CodingKey { case kind, waiting, reason, progress }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -22,7 +24,7 @@ public enum PaneStatus: Sendable, Equatable, Decodable {
             self = .needsYou(waiting: try c.decodeIfPresent(Int.self, forKey: .waiting) ?? 1,
                              reason: try c.decodeIfPresent(String.self, forKey: .reason))
         case "stopped": self = .stopped
-        case "working": self = .working
+        case "working": self = .working(progress: try c.decodeIfPresent(Int.self, forKey: .progress))
         case "done": self = .done
         case "idle": self = .idle
         case let other:
@@ -42,12 +44,13 @@ public enum PaneStatus: Sendable, Equatable, Decodable {
     }
 
     /// What VoiceOver reads for the dot, and its tooltip: "Needs you, 2 waiting", "Needs you: Bash:
-    /// make test", "Stopped", "Working", "Done", "Idle".
+    /// make test", "Stopped", "Working, 40%", "Working", "Done", "Idle".
     public var label: String {
         switch self {
         case let .needsYou(_, reason?): "Needs you: \(reason)"
         case let .needsYou(waiting, nil): "Needs you, \(waiting) waiting"
         case .stopped: "Stopped"
+        case let .working(progress?): "Working, \(progress)%"
         case .working: "Working"
         case .done: "Done"
         case .idle: "Idle"

@@ -26,6 +26,7 @@ Wheel; `--live` only reads the running one. Each records with the app's `POST /m
 | layout | `bash .claude/skills/project-verify/tools/grid-motion.sh` | anything under `clients/gpui`; a change to spaces or terminals |
 | build | `bash .claude/skills/project-verify/tools/perf-build.sh` | a test that runs cargo, a change to `Cargo.toml`, `.cargo/config.toml` or a build script |
 | transcript links | `python3 clients/gpui/tools/check.py` (its `chat_links` step; `target/check/links-cost.json`) | `clients/gpui/src/chat_links.rs`, `clients/gpui/src/view/links.rs`, or how the GPUI transcript caches and measures rows |
+| terminal output | `cargo test -p wheeld --release --lib program_status::tests::scan_throughput -- --ignored --nocapture` | `daemon/src/program_status.rs`, or how `daemon/src/pty.rs`'s reader thread handles output |
 | plugin keystroke | `bash .claude/skills/project-verify/tools/perf-plugin.sh` | anything under `apple/WheelUI/Sources/WheelUI/Plugin` or `Components`, `apple/WheelLuau`, `clients/gpui/src/view/plugin*.rs`, or a wheelhouse pane script |
 
 ## chat
@@ -53,23 +54,32 @@ core, and under 120 `file_peek` lines a minute in `~/Library/Logs/wheel/wheeld.l
 
 Sixteen spaces, each an agent pane of 40 replies and a terminal, the last on screen: four sidebar toggles, then 2.5 s
 of window resize, then, with the sidebar open, 4 s idle and eight switches among the first four spaces (`POST
-/spacetap`, what a click on a sidebar row runs), every request with `quiet=1`. A hidden space stays mounted and must
-cost nothing when the grid changes size.
+/spacetap`, what a click on a sidebar row runs), then the same eight through the title row's tabs (`POST
+/title?id=tab-<space>`), every request with `quiet=1`. Before the switches the second space's transcript is scrolled to
+its top (`POST /pane/scroll`); `/state` `panes.<p>.scroll` must read the same after all sixteen. A hidden space stays
+mounted and must cost nothing when the grid changes size.
 
-| Measure | Limit | Now (4 spaces of 3 replies) |
+| Measure | Limit | Now (16 spaces of 40 replies) |
 | --- | --- | --- |
 | panes of a hidden space that draw their body, sidebar toggles or window resize | none | none |
 | terminal resizes, four sidebar toggles | 8 | 4 |
-| four sidebar toggles, duration | 5 s | 3.3 s |
-| eight switches: each switches the space | 8 | 8 |
-| press to the end of the frame that shows the space | 17 ms | 4-10 ms |
-| worst frame, eight switches (`BIG=<n>`: 100 ms) | 50 ms | 9.5 ms |
+| four sidebar toggles, duration | 5 s | 3.5 s |
+| eight switches, row taps and tab presses: each switches the space | 8 | 8 |
+| press to the end of the frame that shows the space, row taps and tab presses | 17 ms | 4-9 ms |
+| worst frame, eight switches each way (`BIG=<n>`: 100 ms) | 50 ms | 9 ms (`BIG=300`: 7 ms) |
+| a transcript scrolled to its top, after sixteen switches | same top, offset, not following | same |
+| a browser pane's native view after the switches: hidden spaces', the shown space's | hidden, shown | hidden, shown |
+
+A switch's frame is mostly text shaping. GPUI keeps a shaped line only into the next frame, so `vendor/gpui_macos`'s
+`layout_line` keeps lines across frames (two generations of 8192) and a space shown again shapes none of the lines it
+showed before. A file link's answer moves only its directory's transcripts (`LinkState::generation_in`), and the
+NSWindow title is set after the frame paints.
 
 The shown agent pane draws its body again on every frame its size changes, since GPUI caches a pane's body per size
 (`Bodies::draws` counts the cache misses): 8 bodies for the toggles' 8 frames, 302 for the resize's 302. A count of
 bodies therefore grows with the frames the motion takes, and the check names the panes instead: any pane outside the
 shown space in `.bodies` fails it. Idle 4 s with the sidebar open draws 0 frames; eight switches cost the main thread
-69 ms.
+64-70 ms.
 
 ## long chat
 
@@ -157,6 +167,18 @@ second message naming the same file and pane, then reads `/state` `links` before
 | generation moves, two layout broadcasts and one turn | 0 | 0 | 8 (a move on every layout and every repeated file answer) |
 | columns measured again from the first row, same | 0 | 0 | 8 |
 | replies whose links were made again, same | | 1 (the new reply) | 24 |
+
+## terminal output
+
+Every chunk a terminal's program writes goes through the reader thread's scan for OSC 7501, OSC 9;4, OSC 133 A
+and `ESC c` (`program_status::Scanner`) before the screen sees it, so the scan's speed caps how fast a terminal can
+print. The test feeds 64 MB in 16 KB chunks, once as plain lines with no escape and once dense with colour
+escapes, and prints MB/s for each.
+
+| Measure | Limit | Now | Broken |
+| --- | --- | --- | --- |
+| plain output, MB/s | over 2000 | 3554 | 920 (Ground read a byte at a time with a per-byte allocation, no ESC search) |
+| output dense with colour escapes, MB/s | over 300 | 1491 | |
 
 ## plugin keystroke
 

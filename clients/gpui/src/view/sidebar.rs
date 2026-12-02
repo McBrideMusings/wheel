@@ -250,6 +250,7 @@ impl Client {
             return;
         }
         self.press(format!("space row {space} at ({x:.0},{y:.0})"));
+        self.metrics.borrow_mut().pressed(space);
         self.close_space_menu();
         if self.rename.as_ref().is_some_and(|r| r.space != space || r.pane.is_some()) {
             self.cancel_rename();
@@ -1590,7 +1591,7 @@ impl Client {
         }
         let ring = |colour: u32| div().w(px(9.)).h(px(9.)).rounded_full().bg(rgb(colour));
         match st {
-            PaneStatus::Working => status::dot(st, &self.status_dots, gpui::ElementId::Name(format!("sidebar-dot-{pane}").into())),
+            PaneStatus::Working { .. } => status::dot(st, &self.status_dots, gpui::ElementId::Name(format!("sidebar-dot-{pane}").into())),
             PaneStatus::NeedsYou { .. } => Some(ring(racks::NEEDS_YOU).into_any_element()),
             PaneStatus::Done => Some(ring(racks::DONE).into_any_element()),
             PaneStatus::Stopped { .. } => Some(ring(racks::STOPPED).into_any_element()),

@@ -554,7 +554,7 @@ pub struct Control {
 }
 
 /// Reply blocks by (agent, row id), with the text, link generation and streaming they were made with.
-type Parsed = RefCell<HashMap<(String, usize), (String, u64, bool, Rc<Vec<Block>>)>>;
+type Parsed = RefCell<HashMap<(String, usize), (String, (u64, u64), bool, Rc<Vec<Block>>)>>;
 /// Syntax colours by (language, code); none for a language `syntect` does not know.
 type Highlights = RefCell<HashMap<(String, String), Option<Rc<Vec<Run>>>>>;
 
@@ -1822,6 +1822,17 @@ impl Client {
             column.state.set_follow_mode(FollowMode::Tail);
         }
     }
+    /// Scroll `agent`'s column by `dy` points (positive is down), or `to` its top or bottom; false when it has no column yet.
+    pub fn scroll_column(&self, agent: &str, dy: Option<f64>, to: Option<&str>) -> bool {
+        let Some(column) = self.columns.get(agent) else { return false };
+        match (to, dy) {
+            (Some("bottom"), _) => self.follow_end(agent),
+            (Some("top"), _) => self.reveal_top(agent),
+            (_, Some(dy)) => column.state.scroll_by(px(dy as f32)),
+            _ => {}
+        }
+        true
+    }
     /// Where `agent`'s column is scrolled: the row at its top (the row count at the end), how far
     /// into that row, and whether it follows the stream.
     pub fn column_scroll(&self, agent: &str) -> Option<(usize, f32, bool)> {
@@ -1855,6 +1866,7 @@ impl Client {
             let earlier = self.earlier_shape(&agent);
             let e = earlier.0;
             let font = self.chat_font(&agent);
+            let generation = self.links.generation_in(&self.agent_place(&agent).map(|p| p.2).unwrap_or_default());
             let Some(t) = self.transcripts.get_mut(&agent) else { continue };
             let changed = t.take_changed();
             let replaced = t.take_replaced();
@@ -1863,7 +1875,7 @@ impl Client {
             let column = self.columns.entry(agent.clone()).or_insert_with(|| {
                 let state = ListState::new(0, ListAlignment::Bottom, px(OVERDRAW));
                 state.set_follow_mode(FollowMode::Tail);
-                Column { state, count: 0, queue: composer::QueueView::default(), reply_ends: vec![], links: 0, earlier: (0, 0), font }
+                Column { state, count: 0, queue: composer::QueueView::default(), reply_ends: vec![], links: (0, 0), earlier: (0, 0), font }
             });
             if column.earlier != earlier && !replaced {
                 column.state.splice(0..column.earlier.0, e);
@@ -1872,7 +1884,6 @@ impl Client {
             let mut from = changed.unwrap_or(usize::MAX);
             // A link that resolved changes what its row shows and how tall it is: every row is
             // measured again and its texts, which a copy reads, are made again.
-            let generation = self.links.generation();
             if column.links != generation {
                 column.links = generation;
                 from = 0;
@@ -2803,7 +2814,7 @@ impl Client {
         let r = p.rect;
         let native = self.native_panes.contains(&p.leaf.id);
         crate::crash_guard::mark_pane(&p.leaf.id);
-        let spinner = matches!(p.leaf.status, Some(PaneStatus::Working)).then(|| self.spinner(&p.leaf.id, cx));
+        let spinner = matches!(p.leaf.status, Some(PaneStatus::Working { .. })).then(|| self.spinner(&p.leaf.id, cx));
         let body = if self.quarantine.isolates_pane(&p.leaf.id) { self.quarantine_card(&p.leaf.id, &p.leaf.kind, cx) } else { match p.leaf.kind.as_str() {
             "browser" if native => {
                 let state = self.browsers.get(&p.leaf.id).cloned().unwrap_or_default();
@@ -3054,8 +3065,12 @@ impl Render for Client {
         self.publish();
         let title = self.window_title();
         if title != self.title_set {
-            window.set_window_title(&title);
             self.title_set = title;
+            // After this frame paints: AppKit retitling the window re-tiles its titlebar, 4 ms a space switch would wait on.
+            cx.spawn_in(window, async move |this, cx| {
+                this.update_in(cx, |this, window, _| window.set_window_title(&this.title_set)).ok();
+            })
+            .detach();
         }
         self.sync_routed();
         // An address edit ends when the keyboard left the GPUI view: a click on the page or on a
@@ -3345,8 +3360,8 @@ struct Column {
     queue: composer::QueueView,
     /// The replies drawn with their buttons on a line under them (`Transcript::turn_ends`).
     reply_ends: Vec<usize>,
-    /// The links generation the rows were measured at (`LinkState::generation`).
-    links: u64,
+    /// The links generation the rows were measured at (`LinkState::generation_in`).
+    links: (u64, u64),
     /// The earlier conversations' items as last laid out (`Client::earlier_shape`).
     earlier: (usize, u64),
     /// The `chat.font.size` the rows were measured at (`Client::chat_font`).
@@ -3506,10 +3521,10 @@ impl Client {
             Kind::Reply(x) => {
                 let blocks = {
                     let mut cache = self.parsed.borrow_mut();
-                    let generation = self.links.generation();
+                    let generation = self.links.generation_in(&texts.dir);
                     // The last row of a busy agent is still streaming.
                     let streaming = live && t.busy() && ix + 1 == t.rows.len();
-                    let entry = cache.entry((texts.agent.clone(), row.id)).or_insert_with(|| (String::new(), u64::MAX, false, Rc::new(vec![])));
+                    let entry = cache.entry((texts.agent.clone(), row.id)).or_insert_with(|| (String::new(), (u64::MAX, u64::MAX), false, Rc::new(vec![])));
                     if entry.0 != *x || entry.1 != generation || entry.2 != streaming {
                         *entry = (x.clone(), generation, streaming, Rc::new(self.linked_blocks(agent, &markdown::parse(x), streaming)));
                     }

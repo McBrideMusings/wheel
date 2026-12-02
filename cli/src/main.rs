@@ -4181,7 +4181,8 @@ fn status_words(status: Option<&wheel_proto::PaneStatus>) -> String {
         }) => format!("needs_you  waiting {waiting}  {reason}"),
         Some(PaneStatus::Stopped { reason: None }) => "stopped".into(),
         Some(PaneStatus::Stopped { reason: Some(reason) }) => format!("stopped  {reason}"),
-        Some(PaneStatus::Working) => "working".into(),
+        Some(PaneStatus::Working { progress: None }) => "working".into(),
+        Some(PaneStatus::Working { progress: Some(progress) }) => format!("working  {progress}%"),
         Some(PaneStatus::Done) => "done".into(),
         Some(PaneStatus::Idle) => "idle".into(),
     }

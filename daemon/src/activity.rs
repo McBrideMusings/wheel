@@ -98,7 +98,7 @@ pub fn contents(
             for tree in space.trees() {
                 for (pane, name, title, kind) in leaves(tree) {
                     let state = match status(pane) {
-                        Some(PaneStatus::Working) => "working",
+                        Some(PaneStatus::Working { .. }) => "working",
                         Some(PaneStatus::NeedsYou { .. }) => "needs_you",
                         _ => continue,
                     };
@@ -393,7 +393,7 @@ mod tests {
         let spaces = layout();
         let idle = contents(&spaces, &|_| Some(PaneStatus::Idle), &[]);
         assert!(idle.is_empty());
-        let busy = contents(&spaces, &|p| (p == "p2").then_some(PaneStatus::Working), &[]);
+        let busy = contents(&spaces, &|p| (p == "p2").then_some(PaneStatus::Working { progress: None }), &[]);
         assert_eq!(busy.keys().collect::<Vec<_>>(), vec!["n1"]);
         let work = &busy["n1"];
         assert_eq!(work.name, "Work");
@@ -409,7 +409,7 @@ mod tests {
         let spaces = layout();
         let status = |p: &str| match p {
             "p1" => Some(PaneStatus::NeedsYou { waiting: 1, reason: None }),
-            "p3" => Some(PaneStatus::Working),
+            "p3" => Some(PaneStatus::Working { progress: None }),
             _ => None,
         };
         let all = contents(&spaces, &status, &[perm("wp1", &["allow_once", "reject_once"])]);
@@ -425,7 +425,7 @@ mod tests {
     #[test]
     fn a_start_names_the_attributes_and_an_end_dismisses_at_once() {
         let spaces = layout();
-        let all = contents(&spaces, &|p| (p == "p3").then_some(PaneStatus::Working), &[]);
+        let all = contents(&spaces, &|p| (p == "p3").then_some(PaneStatus::Working { progress: None }), &[]);
         let start: serde_json::Value = serde_json::from_str(&payload(&Send::Start(&all["n2"]), "h1", "n2", 99)).unwrap();
         assert_eq!(start["aps"]["event"], "start");
         assert_eq!(start["aps"]["attributes-type"], ATTRIBUTES_TYPE);

@@ -773,10 +773,28 @@ impl AppState {
                 }
             }
         });
+        // Called from the terminal's reader thread, which must go back to reading: it marks a
+        // refresh due and one task runs it, so a burst of reports (a progress bar) is one refresh.
+        let on_status: crate::pty::OnStatus = Box::new({
+            let (me, runtime) = (self.me.clone(), tokio::runtime::Handle::current());
+            let due = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            move || {
+                if due.swap(true, Ordering::SeqCst) {
+                    return;
+                }
+                let (me, due) = (me.clone(), due.clone());
+                runtime.spawn(async move {
+                    due.store(false, Ordering::SeqCst);
+                    if let Some(state) = me.upgrade() {
+                        state.refresh_statuses();
+                    }
+                });
+            }
+        });
         let spawned = {
             let (id, cwd) = (id.clone(), cwd.clone());
             tokio::task::spawn_blocking(move || {
-                Term::spawn(id, cwd, launch, cols.max(1), rows.max(1), on_title)
+                Term::spawn(id, cwd, launch, cols.max(1), rows.max(1), (on_title, on_status))
             })
             .await
         };
