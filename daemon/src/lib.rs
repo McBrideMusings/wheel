@@ -38,6 +38,7 @@ mod page_open;
 mod page_run;
 mod pane_info;
 mod pi;
+mod private_file;
 mod procs;
 mod program_status;
 mod proxy;

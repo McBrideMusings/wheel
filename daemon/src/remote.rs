@@ -12,7 +12,6 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -124,16 +123,7 @@ fn civil_date(days: i64) -> (i32, u8, u8) {
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
-    let part = path.with_extension("pem.part");
-    let _ = std::fs::remove_file(&part);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&part)?;
-    std::io::Write::write_all(&mut file, bytes)?;
-    std::fs::rename(&part, path)?;
-    Ok(())
+    Ok(crate::private_file::write_through(&path.with_extension("pem.part"), path, bytes)?)
 }
 
 pub(crate) fn hostname() -> Option<String> {

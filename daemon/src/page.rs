@@ -75,11 +75,9 @@ impl Page {
     }
 
     fn save(&self, file: &str, value: &impl serde::Serialize) {
-        let tmp = self.dir.join(format!("{file}.tmp"));
         let result = serde_json::to_vec(value)
             .map_err(|e| e.to_string())
-            .and_then(|bytes| std::fs::write(&tmp, bytes).map_err(|e| e.to_string()))
-            .and_then(|()| std::fs::rename(&tmp, self.dir.join(file)).map_err(|e| e.to_string()));
+            .and_then(|bytes| crate::private_file::write(&self.dir.join(file), &bytes).map_err(|e| e.to_string()));
         if let Err(e) = result {
             tracing::warn!(pane = %self.pane, file, error = %e, "could not save the page's value; it holds until the daemon stops");
         }

@@ -121,17 +121,7 @@ impl Devices {
     fn save(&self, inner: &Inner) -> bool {
         let part = self.path.with_extension("json.part");
         let text = serde_json::to_string_pretty(&inner.devices).expect("devices serialize");
-        let written = (|| {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            let _ = std::fs::remove_file(&part);
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&part)?;
-            std::io::Write::write_all(&mut file, text.as_bytes())?;
-            std::fs::rename(&part, &self.path)
-        })();
+        let written = crate::private_file::write_through(&part, &self.path, text.as_bytes());
         if let Err(e) = &written {
             tracing::error!(path = %self.path.display(), error = %e, "cannot save the paired devices");
         }

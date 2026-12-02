@@ -3459,7 +3459,8 @@ fn collect_terminals_in(node: &Node, out: &mut Vec<String>) {
     }
 }
 
-/// Write the layout through a temporary file, so a crash mid-write leaves the old one.
+/// Write the layout owner-only through a staging file, so a crash mid-write leaves the old one:
+/// it holds each pane's command, env and agent conversation ids.
 fn save(
     path: &Path,
     layout: &Spaces,
@@ -3471,7 +3472,6 @@ fn save(
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("json.tmp");
     let saved = Saved {
         layout: layout.clone(),
         next_id,
@@ -3479,8 +3479,7 @@ fn save(
         mid_turn,
         extra,
     };
-    std::fs::write(&tmp, serde_json::to_vec_pretty(&saved)?)?;
-    std::fs::rename(tmp, path)
+    crate::private_file::write(path, &serde_json::to_vec_pretty(&saved)?)
 }
 
 #[cfg(test)]

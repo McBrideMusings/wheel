@@ -212,8 +212,10 @@ fn now_ms() -> u64 {
 }
 
 /// Write `bytes` as one file in the Maildir `maildir`, made when missing: into `tmp/`, then
-/// renamed into `new/`, so a reader never sees a partial file. Returns its path in `new/`. The
-/// name leads with the write time and a counter, so names sort in the order they were written.
+/// renamed into `new/`, so a reader never sees a partial file. Only the owner can read it, since
+/// an event carries the agent's text and a permission request's command. Returns its path in
+/// `new/`. The name leads with the write time and a counter, so names sort in the order they were
+/// written.
 fn maildir_write(maildir: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
     for sub in ["tmp", "new", "cur"] {
         std::fs::create_dir_all(maildir.join(sub))?;
@@ -221,8 +223,7 @@ fn maildir_write(maildir: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
     let name = format!("{:013}.{:010}.{}.json", now_ms(), SEQ.fetch_add(1, Ordering::Relaxed), std::process::id());
     let tmp = maildir.join("tmp").join(&name);
     let new = maildir.join("new").join(&name);
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, &new)?;
+    crate::private_file::write_through(&tmp, &new, bytes)?;
     Ok(new)
 }
 
