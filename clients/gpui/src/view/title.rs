@@ -440,7 +440,8 @@ impl Client {
     pub(super) fn title_element(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         self.warm_sidebar_symbols();
         let row = self.title_row();
-        let (w, _) = self.viewport;
+        // While the sidebar shows, the grid rises into the row's place, and only the sidebar's top row is title bar.
+        let w = if self.sidebar_shown() { self.sidebar_rect().w } else { self.viewport.0 };
         // The row is the window's title bar: a press on its empty part drags the window, a double press zooms it.
         let mut bar = div().absolute().left_0().top_0().w(px(w)).h(px(header::HEIGHT)).bg(rgb(racks::WINDOW_BG))
             .on_mouse_down(MouseButton::Left, |e: &MouseDownEvent, window, _| if e.click_count >= 2 { window.titlebar_double_click() } else { window.start_window_move() });

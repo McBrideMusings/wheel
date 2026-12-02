@@ -1,7 +1,8 @@
 //! The window's title row (ADR-0061), drawn under a transparent title bar as Rex draws its header.
 //! In Spaces and Agents mode it holds the traffic lights, the sidebar button, the session pill (the host's mark, the
 //! session's name, the host under it), a tab per space of the session (a tile per pane, then the
-//! space's name), and at the right end three glyph buttons: the eye, ⌘ and +.
+//! space's name), and at the right end three glyph buttons: the eye, ⌘ and +. While the sidebar
+//! shows it holds nothing, as Rex's does: the sidebar lists the spaces and the grid rises to the window's top.
 //! Orchestrator mode keeps its own row: the sidebar button, the session and mode menus, the left
 //! `[[title.button]]` entries, the title with the topic line under it, then the right entries, the
 //! queue tray, Processes, ⌘K, the pin, New Space and the settings gear. Every control holds a fixed
@@ -219,7 +220,7 @@ pub struct Shown {
     /// stays in its place disabled.
     pub agents_offered: bool,
     pub needs_you: bool,
-    /// The sidebar shows: the pills start right of it, and the eye, ⌘ and + are in the sidebar's top row.
+    /// The sidebar shows: it lists the spaces and holds the eye, ⌘ and +, so the row holds nothing.
     pub sidebar: bool,
 }
 
@@ -245,26 +246,24 @@ fn plugin(info: &TitleButtonInfo, x: f32) -> Chip {
     }
 }
 
-/// The Spaces and Agents row for a window `width` points wide.
+/// The Spaces and Agents row for a window `width` points wide; empty while the sidebar shows.
 pub fn row(width: f32, shown: &Shown) -> Row {
+    if shown.sidebar {
+        return Row { chips: vec![] };
+    }
     // The sidebar button sits where the sidebar's own toggle does, so it never moves as the sidebar opens.
     let toggle = Rect { x: LIGHTS_W + 8., y: GLYPH_Y, w: GLYPH, h: GLYPH };
-    let host_x = if shown.sidebar { crate::racks::desktop::SIDEBAR_WIDTH + PILL_GAP } else { toggle.x + GLYPH + GLYPH_GAP };
+    let host_x = toggle.x + GLYPH + GLYPH_GAP;
     let mut host = chip(Hit::Host, Rect { x: host_x, y: PILL_Y, w: HOST_W, h: PILL_H }, &shown.session, &shown.host_icon);
     host.detail = shown.host.clone();
     let glyph = |i: f32| Rect { x: width - GLYPH_TRAILING - GLYPH - i * (GLYPH + GLYPH_GAP), y: GLYPH_Y, w: GLYPH, h: GLYPH };
-    let tabs_x = host_x + HOST_W + PILL_GAP;
-    let tabs_end = if shown.sidebar { width - GLYPH_TRAILING } else { glyph(2.).x - PILL_GAP };
-    let mut chips = if shown.sidebar { vec![] } else { vec![chip(Hit::Sidebar, toggle, "Show the sidebar", "sidebar.left")] };
-    chips.push(host);
-    chips.extend(tabs(&shown.tabs, tabs_x, tabs_end));
-    if !shown.sidebar {
-        let mut eye = chip(Hit::Eye, glyph(2.), if shown.agents_mode { "Back to the spaces" } else { "Agents" }, "eye");
-        eye.active = shown.agents_mode;
-        eye.dot = shown.needs_you;
-        eye.enabled = shown.agents_offered || shown.agents_mode;
-        chips.extend([eye, chip(Hit::Palette, glyph(1.), "Command palette", "command"), chip(Hit::NewSpace, glyph(0.), "New space", "plus")]);
-    }
+    let mut chips = vec![chip(Hit::Sidebar, toggle, "Show the sidebar", "sidebar.left"), host];
+    chips.extend(tabs(&shown.tabs, host_x + HOST_W + PILL_GAP, glyph(2.).x - PILL_GAP));
+    let mut eye = chip(Hit::Eye, glyph(2.), if shown.agents_mode { "Back to the spaces" } else { "Agents" }, "eye");
+    eye.active = shown.agents_mode;
+    eye.dot = shown.needs_you;
+    eye.enabled = shown.agents_offered || shown.agents_mode;
+    chips.extend([eye, chip(Hit::Palette, glyph(1.), "Command palette", "command"), chip(Hit::NewSpace, glyph(0.), "New space", "plus")]);
     Row { chips }
 }
 
@@ -512,10 +511,8 @@ mod tests {
     }
 
     #[test]
-    fn with_the_sidebar_the_eye_palette_and_new_leave_the_row_and_the_pills_start_right_of_it() {
-        let row = row(1200., &Shown { sidebar: true, ..shown(vec![tab("a", 1, true)], false, false) });
-        assert!(row.chips.iter().all(|c| !matches!(c.hit, Hit::Sidebar | Hit::Eye | Hit::Palette | Hit::NewSpace)), "the sidebar's top row holds them");
-        let host = row.chips.iter().find(|c| c.hit == Hit::Host).unwrap();
-        assert!(host.rect.x > crate::racks::desktop::SIDEBAR_WIDTH);
+    fn with_the_sidebar_the_row_holds_nothing() {
+        let row = row(1200., &Shown { sidebar: true, ..shown(vec![tab("a", 1, true), tab("b", 2, false)], false, false) });
+        assert!(row.chips.is_empty(), "the sidebar lists the spaces and holds the buttons: {:?}", row.chips);
     }
 }

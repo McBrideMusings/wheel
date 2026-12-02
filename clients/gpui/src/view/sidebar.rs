@@ -203,15 +203,17 @@ impl Client {
     fn any_needs_you(&self) -> bool {
         self.session_spaces().iter().flat_map(|s| s.shown()).any(|l| matches!(l.status, Some(PaneStatus::NeedsYou { .. })))
     }
-    /// The area the grid is placed in: right of the sidebar while it is open.
+    /// The area the grid is placed in: under the title row, or right of the sidebar and up to the
+    /// window's top while the sidebar is open, since the row then holds nothing (Rex's layout).
     pub fn grid_area(&self) -> Rect {
         if self.is_little() {
             return self.little_grid_area();
         }
         // The panes sit a pane gap in from the window's edges (D-Main).
         let inset = crate::racks::desktop::PANE_GAP;
-        let left = if self.sidebar_shown() { sidebar::WIDTH + sidebar::GAP } else { inset };
-        Rect { x: left, y: HEADER, w: (self.viewport.0 - left - inset).max(0.), h: (self.viewport.1 - HEADER - BOTTOM).max(0.) }
+        // With the sidebar, each pane's title line centres on the row the traffic lights sit in, as Rex's do.
+        let (left, top) = if self.sidebar_shown() { (sidebar::WIDTH + sidebar::GAP, (HEADER - TITLE) / 2.) } else { (inset, HEADER) };
+        Rect { x: left, y: top, w: (self.viewport.0 - left - inset).max(0.), h: (self.viewport.1 - top - BOTTOM).max(0.) }
     }
     /// Whether the sidebar draws: the person's choice, except in Orchestrator mode, which has one agent and no spaces to list.
     pub fn sidebar_shown(&self) -> bool {

@@ -104,9 +104,10 @@ impl Client {
         }
         // Under the pane's header, at its right edge, as the Swift popover hangs from the header.
         let (leaves, _) = self.scene();
-        let r = leaves.iter().find(|l| l.leaf.id == info.pane).map(|l| l.rect).unwrap_or(Rect { x: width - WIDTH - 8., y: HEADER, w: WIDTH, h: 0. });
+        let grid_top = self.grid_area().y;
+        let r = leaves.iter().find(|l| l.leaf.id == info.pane).map(|l| l.rect).unwrap_or(Rect { x: width - WIDTH - 8., y: grid_top, w: WIDTH, h: 0. });
         let left = (r.x + r.w - WIDTH - 8.).clamp(4., (width - WIDTH - 4.).max(4.));
-        let top = (r.y + TITLE + 4.).min((height - 200.).max(HEADER));
+        let top = (r.y + TITLE + 4.).min((height - 200.).max(grid_top));
         div().absolute().left_0().top_0().w(px(width)).h(px(height))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 this.close_pane_info();

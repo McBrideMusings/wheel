@@ -83,7 +83,7 @@ impl Client {
     fn short_id(&self) -> &str {
         &self.window_id[..self.window_id.len().min(12)]
     }
-    /// Rename Window…: the title row shows a field holding the name.
+    /// Rename Window…: the title row's session pill shows a field holding the name, or a card does while the sidebar shows.
     pub fn begin_window_rename(&mut self) {
         self.close_title_menu();
         self.rename = None;
@@ -236,9 +236,11 @@ impl Client {
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(card)
     }
-    /// The Rename Session card: the field, Cancel and Rename (SessionMenu.askName).
+    /// The Rename Session card: the field, Cancel and Rename (SessionMenu.askName). Rename Window
+    /// takes it too while the sidebar shows, since the title row then has no session pill to hold the field.
     pub(super) fn session_name_overlay(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        let edit = self.name_edit.as_ref().filter(|e| matches!(e.target, NameTarget::Session(_)))?;
+        let edit = self.name_edit.as_ref().filter(|e| matches!(e.target, NameTarget::Session(_)) || (e.target == NameTarget::Window && self.sidebar_shown()))?;
+        let heading = if edit.target == NameTarget::Window { "Rename window" } else { "Rename session" };
         let button = |label: &'static str, yes: bool, cx: &mut Context<Self>| {
             div().px_3().py_1().rounded_sm().cursor_pointer().bg(rgb(if yes { crate::racks::SURFACE_SELECTED } else { crate::racks::SURFACE_CONTROL })).child(label)
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
@@ -249,7 +251,7 @@ impl Client {
         };
         let card = div().w(px(320f32.min(width - 32.))).flex().flex_col().gap_2().p_4().rounded_md().bg(rgb(crate::racks::SURFACE_SHEET)).border_1().border_color(rgb(LINE)).text_color(rgb(TEXT))
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Rename session"))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(heading))
             .child(div().h(px(24.)).px(px(6.)).rounded_sm().bg(rgb(crate::racks::BG_PANE)).border_1().border_color(rgb(crate::racks::ACCENT)).overflow_hidden().whitespace_nowrap().flex().items_center().child(self.field_element(&super::fields::FieldId::WindowName, &edit.draft)))
             .child(div().flex().justify_end().gap_2().mt_2().child(button("Cancel", false, cx)).child(button("Rename", true, cx)));
         Some(Self::scrim(width, height, card, cx))
