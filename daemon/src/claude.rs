@@ -1407,6 +1407,8 @@ struct Calls {
     plans: HashSet<String>,
     /// Calls whose line shows their input — an edit's diff — which a successful result keeps.
     shown: HashSet<String>,
+    /// Bash calls, whose results carry an exit status.
+    commands: HashSet<String>,
 }
 
 /// One block of an assistant message as an event: text, a thought, a tool call, or a plan.
@@ -1451,6 +1453,9 @@ fn assistant_block(block: &Value, calls: &mut Calls) -> Option<AgentEvent> {
             if !content.is_empty() {
                 calls.shown.insert(id.clone());
             }
+            if tool == "Bash" {
+                calls.commands.insert(id.clone());
+            }
             tracing::debug!(id, tool, items = content.len(), "tool call");
             Some(AgentEvent::ToolCall {
                 id,
@@ -1492,9 +1497,15 @@ fn tool_results(content: &Value, calls: &Calls) -> Vec<AgentEvent> {
             } else {
                 "completed"
             };
-            tracing::debug!(id, status, bytes = text.len(), "tool update");
+            let exit_code = calls
+                .commands
+                .contains(&id)
+                .then(|| command_exit(status, &text))
+                .flatten();
+            tracing::debug!(id, status, bytes = text.len(), ?exit_code, "tool update");
             let keeps_input = calls.shown.contains(&id) && status == "completed";
             Some(AgentEvent::ToolUpdate {
+                exit_code,
                 content: (!text.is_empty() && !keeps_input)
                     .then(|| vec![ToolContent::Text { text }]),
                 id,
@@ -1503,6 +1514,15 @@ fn tool_results(content: &Value, calls: &Calls) -> Vec<AgentEvent> {
             })
         })
         .collect()
+}
+
+/// A finished Bash call's exit status: 0 when it completed, else the `N` of the `Exit code N` line
+/// Claude Code starts a failed command's result with (its only report of the status).
+fn command_exit(status: &str, text: &str) -> Option<i32> {
+    if status == "completed" {
+        return Some(0);
+    }
+    text.lines().next()?.strip_prefix("Exit code ")?.trim().parse().ok()
 }
 
 /// The configuration directory whose `projects/` holds the conversations: the pane's own, else
@@ -1868,6 +1888,25 @@ pub(crate) fn iso8601(at: std::time::SystemTime) -> String {
 mod tests {
     use super::{is_task_notification, output_file_named, prompt_text, reply_excerpt, task_end, words, Background, Rest, Streamed};
     use serde_json::json;
+
+    #[test]
+    fn a_bash_result_carries_its_exit_code() {
+        use super::{assistant_block, tool_results, Calls};
+        use wheel_proto::AgentEvent;
+        let mut calls = Calls::default();
+        let call = |id: &str, name: &str, input: serde_json::Value| json!({"type": "tool_use", "id": id, "name": name, "input": input});
+        assistant_block(&call("a", "Bash", json!({"command": "ls"})), &mut calls);
+        assistant_block(&call("b", "Bash", json!({"command": "false"})), &mut calls);
+        assistant_block(&call("c", "Read", json!({"file_path": "/x"})), &mut calls);
+        let results = tool_results(&json!([
+            {"type": "tool_result", "tool_use_id": "a", "content": "a\nb"},
+            {"type": "tool_result", "tool_use_id": "b", "is_error": true, "content": "Exit code 2\nnope"},
+            {"type": "tool_result", "tool_use_id": "c", "content": "text"},
+        ]), &calls);
+        let codes: Vec<Option<i32>> = results.iter().map(|e| match e { AgentEvent::ToolUpdate { exit_code, .. } => *exit_code, _ => panic!() }).collect();
+        assert_eq!(codes, [Some(0), Some(2), None]);
+        assert_eq!(super::command_exit("failed", "Permission denied"), None);
+    }
 
     #[test]
     fn a_task_message_before_the_set_lists_its_task_is_applied_when_it_does() {

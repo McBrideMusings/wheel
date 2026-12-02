@@ -902,6 +902,7 @@ impl Driver {
                         title: None,
                         status: Some("in_progress".into()),
                         content: Some(vec![ToolContent::Text { text }]),
+                        exit_code: None,
                     });
                 }
             }
@@ -1147,6 +1148,7 @@ fn tool_result(id: &str, result: &Value, failed: bool, shown: bool) -> Option<Ag
         title: None,
         status: Some(status.into()),
         content,
+        exit_code: None,
     })
 }
 

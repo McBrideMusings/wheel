@@ -36,6 +36,10 @@ public struct TranscriptRow: Identifiable, Equatable, Sendable {
     public var toolCall: String? = nil {
         didSet { revision &+= 1 }
     }
+    /// A finished command's exit status on a `.tool` row, when the harness reported one.
+    public var exitCode: Int? = nil {
+        didSet { revision &+= 1 }
+    }
     /// When the daemon recorded the row's first event; nil for replayed history.
     public var started: Date? = nil {
         didSet { revision &+= 1 }
@@ -73,7 +77,7 @@ public struct TranscriptRow: Identifiable, Equatable, Sendable {
     }
 
     public static func == (a: TranscriptRow, b: TranscriptRow) -> Bool {
-        a.id == b.id && a.kind == b.kind && a.turn == b.turn && a.toolCall == b.toolCall && a.started == b.started && a.ended == b.ended && a.open == b.open
+        a.id == b.id && a.kind == b.kind && a.turn == b.turn && a.toolCall == b.toolCall && a.exitCode == b.exitCode && a.started == b.started && a.ended == b.ended && a.open == b.open
             && a.turnDone == b.turnDone && a.turnEnded == b.turnEnded && a.turnStopped == b.turnStopped
     }
 
@@ -235,9 +239,10 @@ public struct Transcript: Sendable, Equatable {
             let index = append(.tool(title: title, kind: kind, status: status, content: content, detail: detail), toolCall: id, at: at)
             toolRows[id] = index
             if finalStatuses.contains(status) { rows[index].ended = at } else { rows[index].open = true }
-        case let .toolUpdate(id, title, status, content):
+        case let .toolUpdate(id, title, status, content, exitCode):
             guard let index = toolRows[id], case let .tool(oldTitle, kind, oldStatus, oldContent, detail) = rows[index].kind else { return }
             rows[index].kind = .tool(title: title ?? oldTitle, kind: kind, status: status ?? oldStatus, content: content ?? oldContent, detail: detail)
+            if let exitCode { rows[index].exitCode = exitCode }
             if let status, finalStatuses.contains(status), rows[index].open { close(index, at: at) }
         case let .plan(entries):
             if let index = planRow {

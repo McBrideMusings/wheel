@@ -21,6 +21,21 @@ struct TranscriptTests {
         ])
     }
 
+    /// A tool update's exit code lands on the call's row and counts as a change to it.
+    @Test func anExitCodeLandsOnItsToolRow() {
+        var t = Transcript()
+        t.apply(.turnStart(turn: 1))
+        t.apply(.toolCall(id: "c1", title: "ls /nowhere", kind: "execute", status: "pending", content: []))
+        let before = t.rows[0].revision
+        #expect(t.rows[0].exitCode == nil)
+        t.apply(.toolUpdate(id: "c1", title: nil, status: "failed", content: nil, exitCode: 2))
+        #expect(t.rows[0].exitCode == 2)
+        #expect(t.rows[0].revision != before)
+        // A later update with no code keeps the one it has.
+        t.apply(.toolUpdate(id: "c1", title: "ls", status: nil, content: nil))
+        #expect(t.rows[0].exitCode == 2)
+    }
+
     /// A card is a row of its own where it arrived, and it ends a thought that was open, as a reply does.
     @Test func aCardIsARowWhereItArrived() {
         var t = Transcript()

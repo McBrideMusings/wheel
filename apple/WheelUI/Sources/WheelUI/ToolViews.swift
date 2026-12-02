@@ -53,6 +53,7 @@ private enum ToolPhase {
 /// composer holds the request.
 struct ToolLine: View {
     @Environment(\.chatAppearance) private var look
+    @Environment(\.openToolCall) private var openToolCall
     let chat: AgentChat
     let row: TranscriptRow
     let title: String
@@ -77,7 +78,7 @@ struct ToolLine: View {
         let phase = ToolPhase(status: status, open: row.open, waiting: waiting)
         let info = ToolRowInfo(title: title, kind: kind, status: status, content: content, detail: detail)
         VStack(alignment: .leading, spacing: 6) {
-            Button { chat.toggle(row.id) } label: {
+            Button { if let openToolCall { openToolCall(row.id) } else { chat.toggle(row.id) } } label: {
                 HStack(spacing: ToolRowMetrics.gap) {
                     phase.icon(symbol: info.symbol).font(look.meta)
                     Text(info.label)
@@ -109,7 +110,8 @@ struct ToolLine: View {
                 .frame(minHeight: ToolRowMetrics.height)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.chat("disclosure", expanded ? "Hide what this call sent" : "Show what this call sent"))
+            .buttonStyle(.chat("disclosure", openToolCall != nil ? "Show this call" : expanded ? "Hide what this call sent" : "Show what this call sent"))
+            .accessibilityIdentifier(row.toolCall.map { "tool call \($0)" } ?? "tool call")
             .help(detail ?? title)
             if expanded {
                 ToolDetail(title: detail ?? title, content: content)
@@ -119,6 +121,12 @@ struct ToolLine: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .animation(.easeOut(duration: 0.2), value: expanded)
     }
+}
+
+public extension EnvironmentValues {
+    /// What a tap on one tool call's line does with the row's id, where the host shows a call in a
+    /// sheet of its own; nil opens the call inline under its line.
+    @Entry var openToolCall: (@MainActor (Int) -> Void)? = nil
 }
 
 /// The disclosure mark at the end of a tool, group or reasoning line, at the line's metadata size.

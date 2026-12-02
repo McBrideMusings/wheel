@@ -1338,8 +1338,9 @@ fn tool_call(item: &Value) -> Option<AgentEvent> {
 /// The update that finishes a tool call's item. A file change keeps the diff its call showed.
 fn tool_update(item: &Value) -> Option<AgentEvent> {
     let id = item["id"].as_str()?.to_string();
+    let exit_code = item["exitCode"].as_i64().map(|c| c as i32);
     let status = match item["status"].as_str() {
-        Some("completed") => "completed",
+        Some("completed") if exit_code.is_none_or(|c| c == 0) => "completed",
         Some("inProgress") => return None,
         _ => "failed",
     };
@@ -1353,6 +1354,7 @@ fn tool_update(item: &Value) -> Option<AgentEvent> {
         title: None,
         status: Some(status.into()),
         content: (!text.is_empty()).then(|| vec![ToolContent::Text { text: text.into() }]),
+        exit_code,
     })
 }
 
@@ -1443,6 +1445,15 @@ mod tests {
         let call = |changes: Vec<Value>| tool_call(&json!({"type": "fileChange", "id": "f", "status": "inProgress", "changes": changes}));
         assert!(matches!(call(vec![change("delete")]), Some(AgentEvent::ToolCall { title, tool_kind, .. }) if title == "Delete src/old.rs" && tool_kind == "delete"));
         assert!(matches!(call(vec![change("delete"), change("update")]), Some(AgentEvent::ToolCall { tool_kind, .. }) if tool_kind == "edit"));
+    }
+
+    #[test]
+    fn a_finished_command_carries_its_exit_code() {
+        let done = |status: &str, code: Value| tool_update(&json!({"type": "commandExecution", "id": "c", "status": status, "exitCode": code, "aggregatedOutput": "x"}));
+        assert!(matches!(done("completed", json!(0)), Some(AgentEvent::ToolUpdate { exit_code: Some(0), .. })));
+        assert!(matches!(done("failed", json!(2)), Some(AgentEvent::ToolUpdate { exit_code: Some(2), .. })));
+        assert!(matches!(done("completed", json!(1)), Some(AgentEvent::ToolUpdate { exit_code: Some(1), status: Some(s), .. }) if s == "failed"));
+        assert!(matches!(done("failed", Value::Null), Some(AgentEvent::ToolUpdate { exit_code: None, .. })));
     }
 
     #[test]

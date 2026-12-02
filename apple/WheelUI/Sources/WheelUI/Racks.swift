@@ -13,7 +13,7 @@ public enum Racks {
         case bgList = "bg.list", bgPane = "bg.pane", bgOverview = "bg.overview"
         case surfaceCard = "surface.card", surfaceControl = "surface.control", surfaceBar = "surface.bar"
         case surfaceRaised = "surface.raised", surfaceSelected = "surface.selected"
-        case surfaceSheet = "surface.sheet", surfaceCode = "surface.code"
+        case surfaceSheet = "surface.sheet", surfaceCode = "surface.code", surfaceOutput = "surface.output"
         case lineHairline = "line.hairline", lineDivider = "line.divider", lineSeparator = "line.separator"
         case textPrimary = "text.primary", textSecondary = "text.secondary"
         case textTertiary = "text.tertiary", textCode = "text.code", textOnAccent = "text.onAccent"
@@ -36,6 +36,7 @@ public enum Racks {
             case .surfaceSelected: 0x2E3138
             case .surfaceSheet: 0x14171D
             case .surfaceCode: 0x151820
+            case .surfaceOutput: 0x0B0D12
             case .lineHairline: 0x23262C
             case .lineDivider: 0x2E3137
             case .lineSeparator: 0x181B21
@@ -73,7 +74,7 @@ public enum Racks {
     /// whether it is SF Mono, and the text style it scales with.
     public enum TypeRole: String, CaseIterable, Sendable {
         case hostName, headerTitle, headerSubtitle, chatBody, rowTitle, sectionHeader, toolRow
-        case caption, monoInline, terminal, toolOutput, sheetTitle
+        case caption, monoInline, terminal, toolOutput, sheetTitle, sheetDescription
 
         public var size: CGFloat {
             switch self {
@@ -87,7 +88,7 @@ public enum Racks {
             case .monoInline: 13
             case .terminal: 12.5
             case .toolOutput: 12
-            case .sheetTitle: 18
+            case .sheetTitle, .sheetDescription: 18
             }
         }
 
@@ -106,14 +107,20 @@ public enum Racks {
         }
 
         /// Line height at Large, where the handoff names one.
-        public var lineHeight: CGFloat? { self == .chatBody ? 26 : nil }
+        public var lineHeight: CGFloat? {
+        switch self {
+        case .chatBody: 26
+        case .sheetDescription: 25
+        default: nil
+        }
+    }
 
         public var textStyle: Font.TextStyle {
             switch self {
             case .hostName, .sheetTitle: .title3
             case .headerTitle, .sectionHeader: .subheadline
             case .headerSubtitle, .caption: .caption
-            case .chatBody, .rowTitle: .body
+            case .chatBody, .rowTitle, .sheetDescription: .body
             case .toolRow: .callout
             case .monoInline, .terminal, .toolOutput: .footnote
             }
@@ -245,6 +252,21 @@ public enum Racks {
         public static let stopLine: CGFloat = 2
         public static let stopSquare: CGFloat = 10
         public static let stopSquareRadius: CGFloat = 2
+        /// R11's tool sheet (docs/racks-redesign/ios-mockups/R-Tool.dc.html): the status badge, the
+        /// command and output blocks, their copy buttons and the Rerun capsule.
+        public static let badgeRadius: CGFloat = 10
+        public static let badgeVertical: CGFloat = 3
+        public static let badgeSide: CGFloat = 9
+        public static let badgeFill: Double = 0.2
+        public static let descriptionLine: CGFloat = 25
+        public static let blockRadius: CGFloat = 20
+        public static let blockVertical: CGFloat = 14
+        public static let blockSide: CGFloat = 16
+        public static let copy: CGFloat = 40
+        public static let labelTop: CGFloat = 6
+        public static let action: CGFloat = 46
+        /// The most output the sheet draws; copy takes all of it.
+        public static let outputShown = 20_000
     }
 
     /// Corner radii from HANDOFF.md §3; capsules and round buttons use height / 2.

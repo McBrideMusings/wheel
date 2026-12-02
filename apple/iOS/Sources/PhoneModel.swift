@@ -2162,6 +2162,18 @@ final class PhoneModel {
         return resolver
     }()
 
+    /// Run `command` in a new terminal pane beside `agent`'s pane; false when wheeld lacks
+    /// `pane_run` or the agent's pane is not known.
+    @discardableResult
+    func runCommand(_ command: String, beside agent: String) -> Bool {
+        guard serverOffer.has("pane_run"), let place = links.locate(agent) else {
+            Log.info("run command beside \(agent): no pane or no pane_run")
+            return false
+        }
+        menuOp(showing: .pane) { .paneRun(req: $0, pane: place.pane, command: command, focus: false) }
+        return true
+    }
+
     private func performChatLink(_ action: ChatLinkResolver.Action, agent: String) {
         Log.info("chat link from \(agent): \(action)")
         func beside(url: String? = nil, artifact: String? = nil) {
@@ -2177,8 +2189,7 @@ final class PhoneModel {
         case let .openInSystemBrowser(url):
             if let url = URL(string: url) { UIApplication.shared.open(url) }
         case let .runCommand(command):
-            guard let place = links.locate(agent) else { return }
-            menuOp(showing: .pane) { .paneRun(req: $0, pane: place.pane, command: command, focus: false) }
+            runCommand(command, beside: agent)
         case let .copyText(text):
             UIPasteboard.general.string = text
         }

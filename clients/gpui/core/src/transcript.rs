@@ -410,7 +410,7 @@ impl Transcript {
                 self.rows[at].open = !is_final(status);
                 self.tool_rows.insert(id.clone(), at);
             }
-            AgentEvent::ToolUpdate { id, title: new_title, status: new_status, content: new_content } => {
+            AgentEvent::ToolUpdate { id, title: new_title, status: new_status, content: new_content, .. } => {
                 let Some(&at) = self.tool_rows.get(id) else { return };
                 let Row { kind: Kind::Tool { title, status, content, .. }, open, .. } = &mut self.rows[at] else { return };
                 if let Some(t) = new_title {

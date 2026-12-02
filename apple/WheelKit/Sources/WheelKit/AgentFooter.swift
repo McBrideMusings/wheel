@@ -46,9 +46,10 @@ public struct AgentFooter: Decodable, Equatable, Sendable {
         home = try c.decodeIfPresent(String.self, forKey: .home)
     }
 
-    /// The directory with the person's home folder written `~`, as the status line shows it.
+    /// The directory with the agent's home folder written `~`, as the status line shows it. The
+    /// home is the one wheeld reports: the phone's own is another folder.
     public var shownDirectory: String {
-        let mine = NSHomeDirectory()
+        let mine = home ?? NSHomeDirectory()
         return directory == mine || directory.hasPrefix(mine + "/") ? "~" + directory.dropFirst(mine.count) : directory
     }
 

@@ -1261,6 +1261,7 @@ async fn a_tool_call_carries_its_diff_and_its_result_keeps_it() {
             title: None,
             status: Some("completed".into()),
             content: None,
+            exit_code: None,
         },
     ];
     assert_eq!(tools, expected);

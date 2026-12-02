@@ -3507,6 +3507,9 @@ pub enum AgentEvent {
         /// When present, replaces the call's whole content (an empty list clears it).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         content: Option<Vec<ToolContent>>,
+        /// A finished command's exit status, when the harness reports one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exit_code: Option<i32>,
     },
     Plan {
         entries: Vec<PlanItem>,
@@ -5583,6 +5586,7 @@ mod tests {
                 old_text: None,
                 new_text: "x".into(),
             }]),
+            exit_code: None,
         };
         let json = serde_json::to_string(&update).unwrap();
         assert_eq!(
@@ -5641,7 +5645,7 @@ mod tests {
                 content: vec![],
                 detail: None,
             },
-            AgentEvent::ToolUpdate { id: "c".into(), title: None, status: None, content: None },
+            AgentEvent::ToolUpdate { id: "c".into(), title: None, status: None, content: None, exit_code: Some(2) },
             AgentEvent::Plan { entries: vec![] },
             AgentEvent::Mode { mode: "plan".into() },
             AgentEvent::TurnEnd { turn: 1, stop_reason: "end_turn".into() },

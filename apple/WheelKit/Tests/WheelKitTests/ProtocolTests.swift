@@ -197,6 +197,10 @@ struct ProtocolTests {
             Issue.record("wrong case"); return
         }
         #expect(bare.event == .toolUpdate(id: "c1", title: nil, status: "failed", content: nil))
+        guard case let .agent(_, exited) = try ServerMsg.decode(#"{"ev":"agent","agent":"w1","event":{"kind":"tool_update","id":"c1","status":"failed","exit_code":2}}"#) else {
+            Issue.record("wrong case"); return
+        }
+        #expect(exited.event == .toolUpdate(id: "c1", title: nil, status: "failed", content: nil, exitCode: 2))
         guard case let .agent(_, plain) = try ServerMsg.decode(
             #"{"ev":"agent","agent":"w1","event":{"kind":"tool_call","id":"c1","title":"ls","tool_kind":"execute","status":"pending"}}"#
         ) else { Issue.record("wrong case"); return }

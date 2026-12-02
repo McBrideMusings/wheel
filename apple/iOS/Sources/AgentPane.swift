@@ -18,6 +18,8 @@ struct AgentPane: View {
     var switcher: (() -> Void)?
     @State private var keyboardUp = false
     @State private var tasksOpen = false
+    /// The transcript row of the tool call whose sheet is open.
+    @State private var toolRow: ToolRowID?
     @AppStorage(ComposerButtons.dictation) private var showsDictation = true
     @AppStorage(ComposerButtons.voice) private var showsVoice = true
 
@@ -42,6 +44,7 @@ struct AgentPane: View {
             .environment(\.chatLinks, model.links)
             .environment(\.chatCards, ChatCard.cards(model))
             .environment(\.chatAgentRows, ChatCard.agentRows(model))
+            .environment(\.openToolCall) { toolRow = ToolRowID(id: $0) }
             // While the keyboard is up, a tap or a drag on the conversation hides it (design §8.1). A layer over the
             // transcript takes them: the list's own scroll and its rows never see a touch in the empty space under a short
             // conversation. The pager is an ancestor, so its sideways swipe still changes page through the layer.
@@ -111,6 +114,9 @@ struct AgentPane: View {
         .environment(\.colorScheme, .dark)
         .sheet(isPresented: $tasksOpen) {
             TasksSheet(model: model, chat: chat) { tasksOpen = false }
+        }
+        .sheet(item: $toolRow) { row in
+            ToolSheet(model: model, chat: chat, rowID: row.id) { toolRow = nil }
         }
         // Voice mode covers the pane it was opened in; a pane swiped away from, or a button, leaves the pill.
         .overlay {
@@ -332,4 +338,9 @@ private struct Notice: View {
         .padding(8)
         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
+}
+
+/// A transcript row's id as a sheet's item.
+struct ToolRowID: Identifiable {
+    let id: Int
 }

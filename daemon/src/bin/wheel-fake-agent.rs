@@ -753,6 +753,21 @@ async fn answer(turn: &mut Turn, args: &Args, text: &str) {
             turn.out.send(json!({"type": "system", "subtype": "task_notification", "task_id": id, "status": "completed", "summary": "Agent finished", "output_file": "", "session_id": turn.session}));
         }
     }
+    if text.contains("tool sheet") {
+        // Three Bash calls as Claude Code sends them: a described one that succeeds with several
+        // lines, one that fails with its exit code leading the error, and one still running.
+        turn.tool("sheet-ok", "Bash", json!({"command": "printf 'alpha\\nbeta\\ngamma\\n'", "description": "Print three words"}));
+        turn.tool_done("sheet-ok", "alpha\nbeta\ngamma");
+        turn.tool("sheet-fail", "Bash", json!({"command": "ls /nowhere"}));
+        turn.tool_result("sheet-fail", "Exit code 2\nls: /nowhere: No such file or directory", true);
+        turn.tool("sheet-live", "Bash", json!({"command": "sleep 1800", "description": "Wait half an hour"}));
+        if !turn.pause(1_800_000).await {
+            return out_of_time(turn);
+        }
+        turn.tool_done("sheet-live", "");
+        turn.say("tool sheet done");
+        return;
+    }
     if text.contains("reflect") && !turn.think(&["pondering ", "the question"], 0).await {
         return out_of_time(turn);
     }

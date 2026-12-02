@@ -695,7 +695,7 @@ public enum AgentEvent: Sendable, Equatable {
     case thoughtRevised(streamed: String, text: String)
     case toolCall(id: String, title: String, kind: String, status: String, content: [ToolContent], detail: String? = nil)
     /// `content`, when present, replaces the call's whole content.
-    case toolUpdate(id: String, title: String?, status: String?, content: [ToolContent]?)
+    case toolUpdate(id: String, title: String?, status: String?, content: [ToolContent]?, exitCode: Int? = nil)
     case plan([PlanEntry])
     /// The agent changed its own mode (`mode` is the new mode's id) and offers no `mode` option to show it in.
     case mode(String)
@@ -749,7 +749,7 @@ extension CardRef: Decodable {
 }
 
 extension AgentEvent: Decodable {
-    private enum K: String, CodingKey { case kind, turn, text, mode, id, title, tool_kind, status, content, entries, stop_reason, message, detail, streamed, card }
+    private enum K: String, CodingKey { case kind, turn, text, mode, id, title, tool_kind, status, content, entries, stop_reason, message, detail, streamed, card, exit_code }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         switch try c.decode(String.self, forKey: .kind) {
@@ -768,7 +768,8 @@ extension AgentEvent: Decodable {
         case "tool_update":
             self = .toolUpdate(id: try c.decode(String.self, forKey: .id), title: try c.decodeIfPresent(String.self, forKey: .title),
                                status: try c.decodeIfPresent(String.self, forKey: .status),
-                               content: try c.decodeIfPresent([ToolContent].self, forKey: .content))
+                               content: try c.decodeIfPresent([ToolContent].self, forKey: .content),
+                               exitCode: try c.decodeIfPresent(Int.self, forKey: .exit_code))
         case "plan": self = .plan(try c.decode([PlanEntry].self, forKey: .entries))
         case "mode": self = .mode(try c.decode(String.self, forKey: .mode))
         case "turn_end": self = .turnEnd(turn: try c.decode(UInt64.self, forKey: .turn), stopReason: try c.decode(String.self, forKey: .stop_reason))
