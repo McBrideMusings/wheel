@@ -3037,10 +3037,10 @@ fn card_backdrop(card: &Card) -> gpui::Div {
     let f = card.frame;
     div().absolute().left(px(f.x - 1.)).top(px(f.y - 1.)).w(px(f.w + 2.)).h(px(f.h + 2.)).rounded_md().bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::MENU_BORDER)).shadow_lg().occlude()
 }
-/// A divider between two panes, which a press drags.
+/// The gap between two panes, which a press drags. It paints nothing, so the gap shows the window's ground, as Rex's does.
 fn divider_element(d: &Divider, cx: &mut Context<Client>) -> gpui::Div {
     let (split, horizontal, parent, r) = (d.split.clone(), d.horizontal, d.parent, d.rect);
-    let bar = div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).bg(rgb(crate::racks::MENU_BORDER))
+    let bar = div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h))
         .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
             this.drag = Some((split.clone(), horizontal, parent));
             cx.notify();
@@ -3156,7 +3156,7 @@ impl Render for Client {
             .on_action(cx.listener(|this, a: &crate::edit_menu::Cut, window, cx| this.edit_command(a, window, cx)))
             .on_action(cx.listener(|this, a: &crate::edit_menu::Copy, window, cx| this.edit_command(a, window, cx)))
             .on_action(cx.listener(|this, a: &crate::edit_menu::Paste, window, cx| this.edit_command(a, window, cx)))
-            .size_full().bg(rgb(crate::racks::SURFACE_CARD)).text_color(rgb(crate::racks::TEXT_PRIMARY)).text_sm()
+            .size_full().bg(rgb(crate::racks::WINDOW_BG)).text_color(rgb(crate::racks::TEXT_PRIMARY)).text_sm()
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| {
                 if this.press_away(f32::from(e.position.x), f32::from(e.position.y)) {
                     cx.notify();
