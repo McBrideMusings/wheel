@@ -5,8 +5,9 @@
 -- The data is `wheelhouse.beads`. The layout (a column per dependency depth, rows ordered to cut crossings) is laid out
 -- here, once per change of the beads, by a computed that keeps it in LAYOUT; `update` reads that computed for the
 -- pointer events' hit tests. `state` holds what the person did (pan, hover, the open bead) as ui.state values, and the
--- layout's node and edge counts and positions as computeds a check reads back. The page is one section bound with
--- `kit.bind`, so a pointer event runs `view` no more: only the drawing and the card build again.
+-- layout's node and edge counts and positions as plain fields, written with the layout, that a check reads back. The
+-- page is one section bound with `kit.bind`, so a pointer event runs `view` no more: only the drawing and the card
+-- build again.
 local kit = require("lib/ui")
 
 local NONE = {}
