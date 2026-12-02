@@ -12503,6 +12503,338 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
+                                    "text" : "in a Column with a frame height: the List takes the height the Column's other children leave and scrolls, so the footer stays at the bottom"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "text" : "header"
+                                      },
+                                      {
+                                        "children" : [
+                                          {
+                                            "component" : "Text",
+                                            "text" : "row 1"
+                                          },
+                                          {
+                                            "component" : "Text",
+                                            "text" : "row 2"
+                                          },
+                                          {
+                                            "component" : "Text",
+                                            "text" : "row 3"
+                                          },
+                                          {
+                                            "component" : "Text",
+                                            "text" : "row 4"
+                                          },
+                                          {
+                                            "component" : "Text",
+                                            "text" : "row 5"
+                                          },
+                                          {
+                                            "component" : "Text",
+                                            "text" : "row 6"
+                                          },
+                                          {
+                                            "component" : "Text",
+                                            "text" : "row 7"
+                                          },
+                                          {
+                                            "component" : "Text",
+                                            "text" : "row 8"
+                                          }
+                                        ],
+                                        "component" : "List",
+                                        "modifiers" : [
+                                          {
+                                            "frame" : {
+                                              "maxWidth" : "infinity"
+                                            }
+                                          }
+                                        ],
+                                        "spacing" : 4
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "font" : {
+                                              "size" : 12
+                                            }
+                                          },
+                                          {
+                                            "foregroundStyle" : "secondary"
+                                          }
+                                        ],
+                                        "text" : "footer"
+                                      }
+                                    ],
+                                    "component" : "Column",
+                                    "modifiers" : [
+                                      {
+                                        "frame" : {
+                                          "height" : 120
+                                        }
+                                      }
+                                    ],
+                                    "spacing" : 4
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "in a Column with a frame height: the List takes the height the Column's other children leave and scrolls, so the footer stays at the bottom"
+                              },
+                              {
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "text" : "header"
+                                  },
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 1"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 2"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 3"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 4"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 5"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 6"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 7"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 8"
+                                      }
+                                    ],
+                                    "component" : "List",
+                                    "modifiers" : [
+                                      {
+                                        "frame" : {
+                                          "maxWidth" : "infinity"
+                                        }
+                                      }
+                                    ],
+                                    "spacing" : 4
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "footer"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "height" : 120
+                                    }
+                                  }
+                                ],
+                                "spacing" : 4
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
                                     "text" : "pinnedViews sectionHeaders, scrollTo: each Section's header stays at the top while its rows scroll; scrollTo names the child scrolled to the top when it changes, by its key or its place (here the second section)"
                                   }
                                 ],

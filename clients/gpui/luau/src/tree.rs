@@ -367,11 +367,10 @@ impl ViewTree {
         self.touched.insert(node.id.clone());
     }
 
-    /// The view fills the pane, with no scroll view around it, when it holds a node whose
-    /// `frame` asks for `maxHeight = "infinity"` or a Table or vertical List with no `frame`
-    /// (that component scrolls itself). A node whose `frame` fixes a height (`height` or a
-    /// numeric `maxHeight`) bounds what it holds, so nothing inside it makes the pane fill.
-    fn fills(&self, n: &ViewNode) -> bool {
+    /// Whether node `n` takes the height it is offered, as its SwiftUI view does: a List or Table
+    /// with no frame, a `frame` whose maxHeight is infinity, or a node holding one. A fixed height
+    /// or a numeric maxHeight stops it.
+    pub fn fills(&self, n: &ViewNode) -> bool {
         let frames: Vec<&Map<String, Json>> = n.modifiers().filter_map(|m| m.get("frame").and_then(Json::as_object)).collect();
         if frames.iter().any(|f| f.contains_key("height") || f.get("maxHeight").is_some_and(Json::is_number)) {
             return false;
@@ -386,6 +385,33 @@ impl ViewTree {
             return true;
         }
         n.parts().iter().filter_map(|id| self.nodes.get(*id)).any(|c| self.fills(c))
+    }
+
+    /// Whether node `n`'s content takes the height its stack offers, its own frames aside, as
+    /// SwiftUI lays it out: a vertical List, a Table, a VideoStream with no height, or a node
+    /// holding a child that stretches. Unlike [`Self::fills`], any frame on a List leaves it
+    /// taking the height unless the frame gives one.
+    pub fn takes_height(&self, n: &ViewNode) -> bool {
+        let scrolls = n.component == "Table"
+            || (n.component == "List" && n.string("direction") != Some("horizontal"))
+            || (n.component == "VideoStream" && !n.props.contains_key("height"));
+        scrolls || n.parts().iter().filter_map(|id| self.nodes.get(*id)).any(|c| self.stretches(c))
+    }
+
+    /// Whether node `n`, with its frames, takes the height its stack offers: its content's
+    /// [`Self::takes_height`], then each frame in order, innermost first; a height or a numeric
+    /// maxHeight stops it and a maxHeight of infinity starts it.
+    pub fn stretches(&self, n: &ViewNode) -> bool {
+        let mut on = self.takes_height(n);
+        for f in n.modifiers().filter_map(|m| m.get("frame").and_then(Json::as_object)) {
+            if f.contains_key("height") || f.get("maxHeight").is_some_and(Json::is_number) {
+                on = false;
+            }
+            if f.get("maxHeight").and_then(Json::as_str) == Some("infinity") {
+                on = true;
+            }
+        }
+        on
     }
 
     /// The script restarted: its next render's values all count as new, so each replaces what
@@ -581,6 +607,23 @@ fn write_canonical(v: &Json, out: &mut String) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_frame_height_stops_a_node_stretching_but_not_its_content_taking_that_height() {
+        let list = |frame: Json| json!({"component": "List", "modifiers": [{"frame": frame}], "children": [{"component": "Text", "text": "a"}]});
+        let mut tree = ViewTree::default();
+        tree.reconcile(&PaneNode::from_json(json!({"component": "Column", "modifiers": [{"frame": {"height": 120}}], "children": [
+            {"component": "Text", "text": "header"}, list(json!({"maxWidth": "infinity"})), {"component": "Text", "text": "footer"}]})).unwrap());
+        let column = tree.root().unwrap();
+        let inner = tree.node("root/List0").unwrap();
+        assert!(!tree.fills(inner) && tree.stretches(inner), "a List framed only across does not fill the pane but takes its stack's height");
+        assert!(!tree.fills(column) && tree.takes_height(column) && !tree.stretches(column), "the Column's content takes the 120 its frame gives");
+        tree.reconcile(&PaneNode::from_json(json!({"component": "Column", "modifiers": [{"frame": {"height": 120}}], "children": [
+            {"component": "List", "children": [{"component": "Text", "text": "a"}]}]})).unwrap());
+        let column = tree.root().unwrap();
+        assert!(!tree.fills(column) && tree.takes_height(column), "its own height stops the Column filling the pane, not its content taking that height");
+        assert!(!tree.fills_pane());
+    }
 
     #[test]
     fn canonical_sorts_keys_and_drops_whole_fractions() {

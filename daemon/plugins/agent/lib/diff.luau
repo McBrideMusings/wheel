@@ -97,8 +97,9 @@ function M.rows(ops)
     return rows
 end
 
--- The rows of the diffs drawn lately, by old and new text: `view` runs on every feed patch, a streamed token included,
--- and the longest-common-subsequence table is the cost. Forgotten whole past CACHE_MAX texts.
+-- The rows of the diffs drawn lately, by old and new text: the transcript draws a new card once to count its values and
+-- once to show it, and a card redrawn for an update keeps its earlier diffs, while the longest-common-subsequence table
+-- is the cost. Forgotten whole past CACHE_MAX texts.
 local CACHE_MAX = 64
 local cache, cached_count = {}, 0
 local function cached(old_text, new_text, a, b)
