@@ -292,6 +292,7 @@ impl AppState {
             agent: Some(Box::new(agent)),
             env: picked,
             command: None,
+            program: None,
             extra: Extra::default(),
         };
         // The agent is gone, so the pane becomes the terminal before anything else can fail: a

@@ -6,6 +6,7 @@
 use super::*;
 use super::settings::{SELECTED, BOX, DIM, LINE, PANEL, TEXT, button, click};
 use crate::racks;
+use crate::tab_icons;
 use crate::strip::{self, Item};
 use gpui::{Image, ImageFormat, ImageSource, TextRun, img, relative};
 use serde_json::{Value, json};
@@ -121,6 +122,26 @@ pub fn symbol(cache: &Symbols, name: &str, size: f32, color: u32) -> Option<gpui
     drawn.as_ref().map(|(image, w, h)| img(ImageSource::Image(image.clone())).w(px(*w)).h(px(*h)).flex_none().into_any_element())
 }
 
+/// Program marks drawn as images, by glyph id and size in tenths of a point.
+pub type Tiles = RefCell<HashMap<(&'static str, u32), Option<Arc<gpui::RenderImage>>>>;
+
+/// The share of a tile's side its program's mark takes, as Rex insets its glyphs.
+const MARK_SHARE: f32 = 0.62;
+/// Pixels per point a mark is drawn at: a Mac display draws at most 2.
+const BACKING: f32 = 2.;
+
+/// A program's mark as SVG `size` points square: its shapes in a 24-unit box, each in its own
+/// colour or the tile's foreground.
+fn mark_svg(glyph: &tab_icons::Glyph, shapes: &[tab_icons::Shape], size: f32) -> String {
+    let mut svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="{size}" height="{size}">"#);
+    for s in shapes {
+        let rule = if s.even_odd { r#" fill-rule="evenodd""# } else { "" };
+        svg.push_str(&format!(r##"<path fill="#{:06X}"{rule} d="{}"/>"##, s.color.unwrap_or(glyph.fg), s.d));
+    }
+    svg.push_str("</svg>");
+    svg
+}
+
 /// The Server stopped notice's words (ServerStoppedNotice).
 pub const SERVER_STOPPED_TITLE: &str = "Wheel Server is stopped";
 pub const SERVER_STOPPED_HINT: &str = "Start it from the Wheel item in the menu bar.";
@@ -144,7 +165,7 @@ impl Client {
         };
         // With no session listed (an older wheeld), the pill names the space as the row did before sessions.
         let session = self.sessions.iter().find(|s| Some(&s.id) == self.session_id.as_ref()).map_or(name, |s| s.name.clone());
-        let tabs = self.session_spaces().iter().map(|s| header::Tab { id: s.id.clone(), name: s.name.clone(), marks: s.shown().filter(|l| l.kind != "empty").map(|l| header::tile_mark(&l.kind, l.harness.as_deref()).to_owned()).collect(), shown: Some(&s.id) == self.space_id.as_ref() }).collect();
+        let tabs = self.session_spaces().iter().map(|s| header::Tab { id: s.id.clone(), name: s.name.clone(), marks: s.shown().filter(|l| l.kind != "empty").map(header::tile).collect(), shown: Some(&s.id) == self.space_id.as_ref() }).collect();
         let needs_you = self.session_spaces().iter().flat_map(|s| s.shown()).any(|l| matches!(l.status, Some(PaneStatus::NeedsYou { .. })));
         header::row(self.viewport.0, &header::Shown { session, host, host_icon, tabs, agents_mode: self.mode == "agents", agents_offered: self.mode_offered("agents"), needs_you, sidebar: self.sidebar_shown() })
     }
@@ -376,6 +397,33 @@ impl Client {
         symbol(&self.symbols, name, size, color)
     }
 
+    /// A pane's tile, `size` points square with `radius` corners: its program's mark on the
+    /// program's colour, or its kind's lettermark `letters` points tall on a raised surface. The
+    /// title row's tabs, the pane header and the sidebar's pane rows all draw it.
+    pub(super) fn pane_tile(&self, tile: header::Tile, size: f32, radius: f32, letters: f32, cx: &App) -> gpui::Div {
+        let base = div().w(px(size)).h(px(size)).flex_none().rounded(px(radius)).flex().items_center().justify_center();
+        let glyph = match tile {
+            header::Tile::Letters(mark) => {
+                return base.bg(rgb(racks::SURFACE_RAISED)).text_size(px(letters)).font_weight(FontWeight::BOLD).text_color(rgb(racks::TEXT_PRIMARY)).child(mark);
+            }
+            header::Tile::Glyph(g) => g,
+        };
+        let side = size * MARK_SHARE;
+        let mark = match glyph.art {
+            tab_icons::Art::Symbol(name) => self.symbol(name, side * 0.85, glyph.fg),
+            tab_icons::Art::Paths(shapes) => {
+                let mut cache = self.tiles.borrow_mut();
+                let drawn = cache.entry((glyph.id, (side * 10.) as u32)).or_insert_with(|| {
+                    cx.svg_renderer().render_single_frame(mark_svg(glyph, shapes, side).as_bytes(), BACKING)
+                        .inspect_err(|e| eprintln!("wheel-gpui: tile mark {} not drawn: {e}", glyph.id))
+                        .ok()
+                });
+                drawn.as_ref().map(|image| img(ImageSource::Render(image.clone())).w(px(side)).h(px(side)).flex_none().into_any_element())
+            }
+        };
+        base.bg(rgb(glyph.bg)).children(mark)
+    }
+
     /// The row: its pills and buttons.
     pub(super) fn title_element(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         self.warm_sidebar_symbols();
@@ -414,11 +462,10 @@ impl Client {
                 }
                 Hit::Tab(_) => {
                     // A tile per pane (three at most, overlapping, then +n), then the space's name; the shown tab is filled and outlined.
-                    let tiles = chip.marks.iter().take(header::TILES_MAX).enumerate().map(|(i, mark)| {
-                        div().absolute().left(px(i as f32 * header::TILE_STEP)).top_0().w(px(header::TILE)).h(px(header::TILE)).rounded(px(5.))
-                            .bg(rgb(racks::SURFACE_RAISED)).border_1().border_color(rgb(racks::WINDOW_BG)).flex().items_center().justify_center()
-                            .text_size(px(7.5)).font_weight(FontWeight::BOLD).text_color(rgb(racks::TEXT_PRIMARY)).child(mark.clone())
-                    });
+                    let tiles = chip.marks.iter().take(header::TILES_MAX).enumerate().map(|(i, tile)| {
+                        self.pane_tile(*tile, header::TILE, 5., 7.5, cx).absolute().left(px(i as f32 * header::TILE_STEP)).top_0()
+                            .border_1().border_color(rgb(racks::WINDOW_BG))
+                    }).collect::<Vec<_>>();
                     let shown = chip.marks.len().min(header::TILES_MAX);
                     let stack_w = if shown == 0 { 0. } else { header::TILE + (shown as f32 - 1.) * header::TILE_STEP };
                     let more = chip.marks.len().saturating_sub(header::TILES_MAX);
@@ -896,7 +943,7 @@ impl Client {
             "buttons": self.title_buttons.iter().map(|(space, list)| (space.clone(), json!(list))).collect::<serde_json::Map<_, _>>(),
             "strips": self.strips.iter().map(|(space, text)| (space.clone(), json!(text))).collect::<serde_json::Map<_, _>>(),
             "strip_line": self.strip_line().map(|runs| runs.iter().map(|r| r.text.as_str()).collect::<String>()),
-            "row": row.chips.iter().map(|c| json!({"id": header::frame_id(&c.hit).unwrap_or_else(|| "title".into()), "label": c.label, "icon": c.icon, "marks": c.marks, "badge": c.badge, "tint": c.tint, "enabled": c.enabled, "pressable": c.pressable, "active": c.active, "dot": c.dot, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]})).collect::<Vec<_>>(),
+            "row": row.chips.iter().map(|c| json!({"id": header::frame_id(&c.hit).unwrap_or_else(|| "title".into()), "label": c.label, "icon": c.icon, "marks": c.marks.iter().map(|t| t.name()).collect::<Vec<_>>(), "badge": c.badge, "tint": c.tint, "enabled": c.enabled, "pressable": c.pressable, "active": c.active, "dot": c.dot, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]})).collect::<Vec<_>>(),
             "menu": if self.switcher_open() { self.switcher_json() } else { json!(self.title_menu.map(|m| json!({"kind": match m { TitleMenu::Session => "session", TitleMenu::Mode => "mode", TitleMenu::Title => "title", TitleMenu::Switcher => "switcher" },
                 "rows": self.title_menu_placed().map(|(_, rows)| rows.iter().map(|(r, rect)| json!({"id": r.id, "title": r.title, "enabled": r.enabled, "checked": r.checked, "heading": r.heading.is_some(), "mark": r.heading.as_ref().map(|(icon, color)| json!({"icon": icon, "color": color})), "frame": [rect.x, rect.y, rect.w, rect.h]})).collect::<Vec<_>>()).unwrap_or_default()}))) },
             "mode": self.mode,

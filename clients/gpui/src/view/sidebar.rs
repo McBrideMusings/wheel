@@ -1530,8 +1530,7 @@ impl Client {
         let group = gpui::SharedString::from(format!("pane-row-{pane}"));
         let tile = racks::desktop::SIDEBAR_TILE;
         let mark = div().relative().w(px(tile)).h(px(tile)).flex_none()
-            .child(div().w(px(tile)).h(px(tile)).rounded(px(6.)).bg(rgb(racks::SURFACE_RAISED)).flex().items_center().justify_center()
-                .text_size(px(8.)).font_weight(FontWeight::BOLD).text_color(rgb(racks::TEXT_CODE)).child(header::tile_mark(&leaf.kind, leaf.harness.as_deref())))
+            .child(self.pane_tile(header::tile(&leaf), tile, 6., 8., cx))
             .children(leaf.status.as_ref().and_then(|st| self.sidebar_dot(st, pane)).map(|dot| div().absolute().top(px(-4.)).right(px(-4.)).child(dot)));
         let (press_space, press_pane, press_label, menu_pane, dots_pane) = (space.to_owned(), pane.to_owned(), label.clone(), pane.to_owned(), pane.to_owned());
         let origin = (rect.x, rect.y);

@@ -210,7 +210,7 @@ mod tests {
     use super::*;
 
     fn leaf(kind: &str) -> Leaf {
-        Leaf { id: "p".into(), kind: kind.into(), label: String::new(), term: None, url: None, scope: None, agent: None, harness: None, name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false }
+        Leaf { id: "p".into(), kind: kind.into(), label: String::new(), term: None, url: None, scope: None, agent: None, harness: None, name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, program: None }
     }
 
     const WINDOW: (f32, f32) = (1016., 676.);

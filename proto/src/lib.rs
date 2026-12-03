@@ -4849,13 +4849,15 @@ pub enum PaneKind {
     /// `env` is the environment values picked for the shell (`pane_reload`'s `set`), set again
     /// after the person's startup files at every start. `command` is the line `pane_run` or a
     /// runner typed into the shell, kept while it runs so a restart types it again; the daemon
-    /// drops it once the shell is back at its prompt.
+    /// drops it once the shell is back at its prompt. `program` is what holds the terminal's
+    /// foreground, sampled with `cwd`; a client draws the pane's tile from it.
     Terminal {
         term: String,
         cwd: Option<String>,
         agent: Option<Box<TermAgent>>,
         env: std::collections::BTreeMap<String, String>,
         command: Option<String>,
+        program: Option<Box<TermProgram>>,
         extra: Extra,
     },
     /// The artifact `artifact` names, served at `/artifacts/<pane>/` and reloaded when a file in
@@ -4986,6 +4988,40 @@ pub struct TermAgent {
     pub context: Option<ContextUse>,
 }
 
+/// The program holding a terminal's foreground, as names only: a client picks the pane's tile
+/// from them. No argument text crosses the wire, so a secret on a command line stays in wheeld.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TermProgram {
+    /// The executable's file name.
+    pub name: String,
+    /// The executable's path, its last four components at most (`Delta.app/Contents/MacOS/delta`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub path: String,
+    /// The first argument's file name, without a login shell's leading `-`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub argv0: String,
+    /// The script a shell or an interpreter runs ([`runs_scripts`]): its first later argument
+    /// that names an existing file, its last four path components at most. Any other program
+    /// sends none, so the file a program opens stays in wheeld.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<String>,
+}
+
+/// Shells: at a prompt one is the terminal itself, and one running a file runs a script.
+pub const SHELLS: &[&str] = &[
+    "sh", "bash", "zsh", "fish", "dash", "ash", "ksh", "mksh", "csh", "tcsh", "nu", "nushell", "xonsh", "elvish", "yash", "pwsh", "powershell", "cmd",
+];
+/// Programs known by the script they run rather than by their own name; a version suffix
+/// (`python3.12`) counts.
+pub const INTERPRETERS: &[&str] = &["python", "node", "bun", "deno", "ruby", "php", "perl"];
+
+/// Whether `name` (an executable's file name) is a shell or an interpreter, whose script names
+/// what it runs.
+pub fn runs_scripts(name: &str) -> bool {
+    let name = name.trim_end_matches(".exe");
+    SHELLS.contains(&name) || INTERPRETERS.iter().any(|i| name.strip_prefix(i).is_some_and(|v| v.is_empty() || v.starts_with(|c: char| c.is_ascii_digit())))
+}
+
 /// The fields of a known kind this build does not read (written by a newer one), kept so saving
 /// the layout writes them back. Replacing the pane's kind drops them with the old content.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -5021,6 +5057,8 @@ enum KnownPaneKind {
         env: std::collections::BTreeMap<String, String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         command: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        program: Option<Box<TermProgram>>,
     },
     Web {
         scope: ArtifactScope,
@@ -5078,6 +5116,7 @@ impl Serialize for PaneKind {
                 agent,
                 env,
                 command,
+                program,
                 extra,
             } => (
                 KnownPaneKind::Terminal {
@@ -5086,6 +5125,7 @@ impl Serialize for PaneKind {
                     agent: agent.clone(),
                     env: env.clone(),
                     command: command.clone(),
+                    program: program.clone(),
                 },
                 extra,
             ),
@@ -5198,12 +5238,13 @@ impl<'de> Deserialize<'de> for PaneKind {
         );
         Ok(match known {
             KnownPaneKind::Empty => PaneKind::Empty { extra },
-            KnownPaneKind::Terminal { term, cwd, agent, env, command } => PaneKind::Terminal {
+            KnownPaneKind::Terminal { term, cwd, agent, env, command, program } => PaneKind::Terminal {
                 term,
                 cwd,
                 agent,
                 env,
                 command,
+                program,
                 extra,
             },
             // The same for a name no reference can hold, which only a hand-edited layout has.

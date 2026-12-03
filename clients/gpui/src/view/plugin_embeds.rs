@@ -855,7 +855,7 @@ mod tests {
     use super::*;
 
     fn leaf(id: &str, term: Option<&str>, agent: Option<&str>) -> Leaf {
-        Leaf { id: id.into(), kind: String::new(), label: String::new(), term: term.map(Into::into), url: None, scope: None, agent: agent.map(Into::into), harness: None, status: None, name: None, title: None, mirror: None, visited: vec![], quiet: false }
+        Leaf { id: id.into(), kind: String::new(), label: String::new(), term: term.map(Into::into), url: None, scope: None, agent: agent.map(Into::into), harness: None, status: None, name: None, title: None, mirror: None, visited: vec![], quiet: false, program: None }
     }
 
     #[test]

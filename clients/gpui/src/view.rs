@@ -448,6 +448,8 @@ pub struct Client {
     session_to_show: Option<String>,
     /// SF Symbols the pane host drew, by name, size and colour; None for a name the system lacks.
     symbols: Symbols,
+    /// Program marks the pane tiles drew, by glyph and size.
+    tiles: title::Tiles,
     /// The layout ops this window sent and wheeld has not answered; a refusal of one is the layout-error notice.
     layout_reqs: HashSet<u64>,
     /// The permission requests waiting, from `status` and `perm_requested`.
@@ -635,7 +637,7 @@ impl Client {
             shortcuts_open: false, confirmation: None, routed: vec![], actions_log: vec![], close_window_requested: false,
             settings_open: false, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), settings_status_poll: false, settings_edit: None, command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, running: Default::default(),
             posted: vec![], toast_sources, title_buttons: HashMap::new(), modes: HashMap::new(), mode_page: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), mode: "spaces".into(), surface, pinned: false, usage_open: false, usage_refreshing: false,
-            session_show_req: None, session_to_show: None, symbols: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
+            session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
             sidebar_open: false, sidebar_scroll: 0., sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
@@ -2883,9 +2885,7 @@ impl Client {
                         cx.notify();
                     }
                 }))
-                .child(div().w(px(crate::racks::desktop::PANE_TILE)).h(px(crate::racks::desktop::PANE_TILE)).flex_none().rounded(px(4.)).bg(rgb(crate::racks::SURFACE_RAISED))
-                    .flex().items_center().justify_center().text_size(px(6.)).font_weight(FontWeight::BOLD).text_color(rgb(crate::racks::TEXT_PRIMARY))
-                    .child(header::tile_mark(&p.leaf.kind, p.leaf.harness.as_deref())))
+                .child(self.pane_tile(header::tile(&p.leaf), crate::racks::desktop::PANE_TILE, 4., 6., cx))
                 .child({
                     // With an error beside it the title keeps its own width and the error gives way first.
                     let failed = self.plugin_error(&p.leaf).is_some();

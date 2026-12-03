@@ -40,6 +40,8 @@ pub mod spoken;
 pub mod status;
 pub mod strip;
 pub mod switcher;
+pub mod tab_icons;
+mod tab_glyphs;
 pub mod toasts;
 pub mod terminal;
 pub mod transcript;

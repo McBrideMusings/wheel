@@ -4,7 +4,8 @@
 //! space's name), and at the right end three glyph buttons: the eye, ⌘ and +. While the sidebar
 //! shows it holds nothing, as Rex's does: the sidebar lists the spaces and the grid rises to the window's top.
 //! Every control holds a fixed size and place, so a state change moves no neighbour.
-use crate::layout::Rect;
+use crate::layout::{Leaf, Rect};
+use crate::tab_icons::{self, Glyph};
 
 /// The row's height, the same in every mode so the grid never moves when the mode changes.
 pub const HEIGHT: f32 = 40.0;
@@ -75,17 +76,42 @@ pub const MODES: [(&str, &str, &str); 2] = [
     ("agents", "Agents", "rectangle.3.group"),
 ];
 
-/// The lettermark a pane's tile shows: the agent's harness (CC, CX, π), else the pane's kind.
-pub fn tile_mark(kind: &str, harness: Option<&str>) -> &'static str {
-    match (kind, harness) {
-        (_, Some("claude")) => "CC",
-        (_, Some("codex")) => "CX",
-        (_, Some("pi")) => "π",
-        ("agent", _) => "AI",
-        ("terminal", _) => ">_",
-        ("browser", _) => "◎",
-        ("web", _) => "≡",
-        ("plugin", _) => "◇",
+/// What a pane's tile draws: its program's mark on the program's colour (Rex's tab glyphs), else
+/// a lettermark for its kind.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tile {
+    Glyph(&'static Glyph),
+    Letters(&'static str),
+}
+
+impl Tile {
+    /// The catalogue id of the glyph, or the lettermark.
+    pub fn name(self) -> &'static str {
+        match self {
+            Tile::Glyph(g) => g.id,
+            Tile::Letters(l) => l,
+        }
+    }
+}
+
+/// A pane's tile: the agent's harness, else the program holding a terminal's foreground, else
+/// the pane's kind.
+pub fn tile(leaf: &Leaf) -> Tile {
+    leaf.harness
+        .as_deref()
+        .and_then(tab_icons::for_harness)
+        .or_else(|| leaf.program.as_ref().filter(|_| leaf.kind == "terminal").and_then(tab_icons::for_program))
+        .map_or_else(|| Tile::Letters(tile_mark(&leaf.kind)), Tile::Glyph)
+}
+
+/// The lettermark of a pane whose program has no glyph, by the pane's kind.
+pub fn tile_mark(kind: &str) -> &'static str {
+    match kind {
+        "agent" => "AI",
+        "terminal" => ">_",
+        "browser" => "◎",
+        "web" => "≡",
+        "plugin" => "◇",
         _ => "·",
     }
 }
@@ -126,8 +152,8 @@ pub struct Chip {
     pub active: bool,
     /// The SF Symbol a button or the session pill draws; empty for ⌘K, the title and a tab.
     pub icon: String,
-    /// A tab's pane tiles: each pane's lettermark, in the space's order.
-    pub marks: Vec<String>,
+    /// A tab's pane tiles, in the space's order.
+    pub marks: Vec<Tile>,
     pub badge: Option<String>,
     pub tint: Option<String>,
     /// The eye's orange dot: some agent needs the person.
@@ -165,13 +191,13 @@ pub fn frame_id(hit: &Hit) -> Option<String> {
 /// The session button's width while it carries a server's mark and the session's name.
 pub const SESSION_W: f32 = 132.;
 
-/// One space's tab: its id, its name, the lettermark of each pane that holds something, and
-/// whether the window shows it.
+/// One space's tab: its id, its name, the tile of each pane that holds something, and whether
+/// the window shows it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tab {
     pub id: String,
     pub name: String,
-    pub marks: Vec<String>,
+    pub marks: Vec<Tile>,
     pub shown: bool,
 }
 
@@ -250,7 +276,7 @@ mod tests {
         row.chips.iter().map(|c| frame_id(&c.hit).unwrap_or_else(|| "title".into())).collect()
     }
     fn tab(id: &str, panes: usize, shown: bool) -> Tab {
-        Tab { id: id.into(), name: format!("space {id}"), marks: vec!["CC".into(); panes], shown }
+        Tab { id: id.into(), name: format!("space {id}"), marks: vec![Tile::Letters(">_"); panes], shown }
     }
     fn shown(tabs: Vec<Tab>, agents_mode: bool, needs_you: bool) -> Shown {
         Shown { session: "rex-style-header".into(), host: "Studio".into(), host_icon: "laptopcomputer".into(), tabs, agents_mode, agents_offered: true, needs_you, sidebar: false }
@@ -328,11 +354,19 @@ mod tests {
     }
 
     #[test]
-    fn a_tile_names_the_harness_before_the_kind() {
-        assert_eq!(tile_mark("agent", Some("claude")), "CC");
-        assert_eq!(tile_mark("terminal", Some("codex")), "CX");
-        assert_eq!(tile_mark("agent", Some("pi")), "π");
-        assert_eq!(tile_mark("terminal", None), ">_");
+    fn a_tile_names_the_harness_then_the_program_then_the_kind() {
+        let leaf = |kind: &str, harness: Option<&str>, program: Option<&str>| Leaf {
+            id: "p".into(), kind: kind.into(), label: String::new(), term: None, url: None, scope: None, agent: None,
+            harness: harness.map(Into::into), name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false,
+            program: program.map(|name| wheel_proto::TermProgram { name: name.into(), path: String::new(), argv0: name.into(), script: None }),
+        };
+        assert_eq!(tile(&leaf("agent", Some("claude"), None)).name(), "claude");
+        assert_eq!(tile(&leaf("terminal", Some("codex"), Some("node"))).name(), "codex", "the harness wins over the program running it");
+        assert_eq!(tile(&leaf("terminal", None, Some("nvim"))).name(), "neovim");
+        assert_eq!(tile(&leaf("terminal", None, Some("zsh"))).name(), ">_", "a shell at its prompt keeps the lettermark");
+        assert_eq!(tile(&leaf("terminal", None, Some("frobnicate"))).name(), ">_");
+        assert_eq!(tile(&leaf("web", None, Some("nvim"))).name(), "≡", "only a terminal's program counts");
+        assert_eq!(tile(&leaf("agent", Some("gemini-cli"), None)).name(), "AI");
     }
 
     #[test]

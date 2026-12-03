@@ -1,0 +1,14 @@
+[package]
+name = "tab-icons"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Turns tab-icons/catalog.toml and its fetched SVGs into the client's program tiles (core/src/tab_glyphs.rs)."
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+toml = "0.8"
+# The version GPUI's resvg already brings into this workspace.
+usvg = "0.46"

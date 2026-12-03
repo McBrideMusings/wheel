@@ -1863,6 +1863,7 @@ impl AppState {
                     agent: None,
                     env: Default::default(),
                     command: None,
+                    program: None,
                     extra: Extra::default(),
                 }
             }
@@ -3035,7 +3036,7 @@ impl AppState {
             }
             (terms, saved)
         };
-        let samples: HashMap<String, (crate::resume::Sample, bool, bool)> = terms
+        let samples: HashMap<String, (crate::resume::Sample, bool, bool, Option<wheel_proto::TermProgram>)> = terms
             .iter()
             .filter(|t| t.info().alive)
             .map(|t| {
@@ -3057,7 +3058,8 @@ impl AppState {
                 // Once a program has run here, an agent that is not running has quit; before that
                 // it may still be starting, from a resume command typed into a new shell.
                 let settled = t.job_seen() || t.age() > RESUME_GRACE;
-                (t.id.clone(), (sample, settled, t.at_prompt()))
+                let program = t.foreground().and_then(crate::program::program_of);
+                (t.id.clone(), (sample, settled, t.at_prompt(), program))
             })
             .collect();
         let mut changed = false;
@@ -3066,14 +3068,20 @@ impl AppState {
         for space in &mut spaces.spaces {
             each_space_kind_mut(space, &mut |kind| {
                 let PaneKind::Terminal {
-                    term, cwd, agent, command, ..
+                    term, cwd, agent, command, program, ..
                 } = kind
                 else {
                     return;
                 };
-                let Some((sample, settled, at_prompt)) = samples.get(term.as_str()) else {
+                let Some((sample, settled, at_prompt, found)) = samples.get(term.as_str()) else {
                     return;
                 };
+                // Live like a title: sent to clients for the pane's tile, never a reason to save.
+                if program.as_deref() != found.as_ref() {
+                    tracing::info!(%term, program = found.as_ref().map_or("-", |p| p.name.as_str()), "terminal program");
+                    *program = found.clone().map(Box::new);
+                    context_changed = true;
+                }
                 // The pane's command ended once the shell has its prompt back, read the way an
                 // agent's end is: after a program has held the terminal, or after the grace a new
                 // shell gets to read the line. A command that ended is not typed again on restore.

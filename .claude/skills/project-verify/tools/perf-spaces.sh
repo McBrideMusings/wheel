@@ -87,6 +87,8 @@ app_post "/sidebar?open=true&quiet=1" >/dev/null; sleep 1
 app_post "/metrics?action=start" >/dev/null; sleep 4; IDLE="$(app_post "/metrics?action=stop")"
 FIRSTVISIT="$(switches 0 1 2 3)"
 SWITCH="$(switches 0 1 2 3 0 1 2 3)"
+# The title row holds no tabs while the sidebar shows, so the tab presses run with it closed.
+app_post "/sidebar?open=false&quiet=1" >/dev/null; sleep 1
 TABS="$(tabs 0 1 2 3 0 1 2 3)"
 app_post "/focus?space=${FIRST[1]}&quiet=1" >/dev/null; sleep 1
 AFTER="$(scrolled)"

@@ -7462,6 +7462,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tab-icons"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "sha2",
+ "toml 0.8.23",
+ "usvg",
+]
+
+[[package]]
 name = "taffy"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
