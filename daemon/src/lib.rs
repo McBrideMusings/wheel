@@ -45,6 +45,7 @@ mod program_status;
 mod proxy;
 mod activity;
 mod push;
+pub mod handoff;
 pub mod pty;
 mod refresh;
 mod reload;

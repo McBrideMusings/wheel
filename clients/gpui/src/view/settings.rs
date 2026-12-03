@@ -1029,7 +1029,9 @@ impl Client {
                 }
                 let restartable = super::server::with(|s| s.control.available()).unwrap_or(false);
                 if host.folders.iter().any(|f| !f.allowed && !f.waiting) && self.grant_waits_for_restart() && restartable {
-                    col = col.child(div().text_color(rgb(DIM)).child("Folder access was changed after the server started, and a running server keeps the access it started with. Restart the server to apply it. That ends every terminal and agent."))
+                    // A wheeld without the op is restarted by launchd, which ends its terminals.
+                    let ends = if self.server_has("server_reexec") { "Terminals keep running; agents restart." } else { "That ends every terminal and agent." };
+                    col = col.child(div().text_color(rgb(DIM)).child(format!("Folder access was changed after the server started, and a running server keeps the access it started with. Restart the server to apply it. {ends}")))
                         .child(div().flex().child(button("Restart Server", click(cx, |this| this.restart_server()))));
                 } else if host.folders.iter().any(|f| !f.allowed && !f.waiting) {
                     col = col.child(div().text_color(rgb(DIM)).child("Terminals and agents in Wheel get “Operation not permitted” there, because macOS charges their access to the server. Switch Wheel Server on under Privacy & Security › Files & Folders, then restart the server so it picks the grant up:"))

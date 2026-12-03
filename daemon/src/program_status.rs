@@ -153,7 +153,7 @@ fn finish(body: &[u8], over: bool, out: &mut Vec<Event>) {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum State {
     Idle,
     Working,
@@ -227,6 +227,21 @@ fn text(encoded: &str, encoded_max: usize, max: usize, key: &str) -> Result<Stri
     Ok(text)
 }
 
+/// A blocked record's kind. An alias, so serde does not read the `&str` as borrowed from the
+/// input.
+type Kind = Option<&'static str>;
+
+/// The blocked kinds the protocol names.
+fn kind_named(name: &str) -> Option<&'static str> {
+    ["permission", "question", "auth"].into_iter().find(|k| *k == name)
+}
+
+/// A carried record's kind, as one of [`kind_named`]'s; any other name is dropped.
+fn blocked_kind<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Kind, D::Error> {
+    let name: Option<String> = serde::Deserialize::deserialize(d)?;
+    Ok(name.as_deref().and_then(kind_named))
+}
+
 /// Read an OSC 7501 body. An error discards the whole report.
 pub(crate) fn parse(body: &str) -> Result<Report, String> {
     let mut pairs: BTreeMap<&str, &str> = BTreeMap::new();
@@ -280,10 +295,8 @@ pub(crate) fn parse(body: &str) -> Result<Report, String> {
         .get("title")
         .map(|t| text(t, TITLE_ENCODED_MAX, TITLE_MAX, "title"))
         .transpose()?;
-    let kind = match (state, pairs.get("kind").copied()) {
-        (Some(State::Blocked), Some("permission")) => Some("permission"),
-        (Some(State::Blocked), Some("question")) => Some("question"),
-        (Some(State::Blocked), Some("auth")) => Some("auth"),
+    let kind = match state {
+        Some(State::Blocked) => pairs.get("kind").copied().and_then(kind_named),
         _ => None,
     };
     let progress = pairs
@@ -302,10 +315,11 @@ pub(crate) fn parse(body: &str) -> Result<Report, String> {
     })
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Record {
     pub state: State,
-    pub kind: Option<&'static str>,
+    #[serde(deserialize_with = "blocked_kind")]
+    pub kind: Kind,
     pub progress: Option<u8>,
     pub app: Option<String>,
     pub title: Option<String>,
@@ -332,7 +346,8 @@ impl Record {
 }
 
 /// One terminal's records, by id (empty for the root record).
-#[derive(Debug, Default)]
+/// Carried across a re-exec (`handoff`), so a program's last report still shows.
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Records {
     records: BTreeMap<String, Record>,
     written: u64,

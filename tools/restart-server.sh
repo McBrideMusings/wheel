@@ -1,9 +1,10 @@
 #!/bin/bash
 # Restart the installed app's wheeld on the version that app carries. The installed app's
 # Resources/wheel-server.sh (the script the app runs itself) copies that version to Application
-# Support, makes it Current and restarts the launch agent. This ends every terminal and agent, the
-# pane that ran this one included, so the restart runs detached and writes what happened to
-# ~/Library/Logs/wheel/restart-server.log. The release restart then restarts the Linux host's wheeld
+# Support, makes it Current and has wheeld re-execute itself in place (ADR-0062): the pid stays,
+# terminals keep running, agents restart. A wheeld too old for that is restarted by launchd, which
+# ends every terminal and agent, the pane that ran this one included, so the restart runs detached
+# and writes what happened to ~/Library/Logs/wheel/restart-server.log. The release restart then restarts the Linux host's wheeld
 # (tools/linux-server.sh restart, ADR-0058), whose unreachable host never fails this one.
 #   restart-server.sh release   com.piercemakes.wheel.daemon (Wheel.app)
 #   restart-server.sh dev       com.piercemakes.wheel.dev.daemon (Wheel Dev.app)
@@ -25,7 +26,7 @@ if [ "${1:-}" != --detached ]; then
   [ -x "$APP/Contents/Resources/wheel-server.sh" ] || { echo "$APP has no wheel-server.sh; deploy the app first" >&2; exit 1; }
   mkdir -p "$LOG_DIR"
   nohup bash "$0" --detached "$LABEL" "$APP" "$LINUX" >>"$LOG" 2>&1 </dev/null &
-  echo "restarting $LABEL (pid $(pid_of)); every terminal and agent ends. Log: $LOG"
+  echo "restarting $LABEL (pid $(pid_of)); a wheeld that re-executes in place keeps its terminals; agents restart. Log: $LOG"
   exit 0
 fi
 
@@ -33,9 +34,16 @@ fi
 sleep 1
 before="$(pid_of)"
 say "restarting $SERVICE (pid ${before:-none})"
-"$APP/Contents/Resources/wheel-server.sh" restart
+said="$("$APP/Contents/Resources/wheel-server.sh" restart)" || { say "$said"; exit 1; }
+say "$said"
 status=1
+if [[ "$said" == *"re-executed in place"* ]]; then
+  after="$(pid_of)"
+  say "re-executed $SERVICE in place: pid ${before:-none} -> ${after:-none}, running $(lsof -a -p "$after" -d txt -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
+  [ "$after" = "$before" ] && status=0
+fi
 for _ in $(seq 50); do
+  [ "$status" = 0 ] && break
   after="$(pid_of)"
   if [ -n "$after" ] && [ "$after" != "$before" ]; then
     say "restarted $SERVICE: pid ${before:-none} -> $after, running $(lsof -a -p "$after" -d txt -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"

@@ -110,6 +110,8 @@ fn main() -> anyhow::Result<()> {
     if std::env::args().nth(1).as_deref() == Some(wheeld::WARDEN_ARG) {
         wheeld::warden();
     }
+    // Before any thread starts: the variable is only for this process.
+    let handoff = wheeld::handoff::take_env();
     let args = Args::parse();
     if args.source_hash {
         println!("{}", env!("WHEELD_SOURCE_HASH"));
@@ -141,7 +143,7 @@ fn main() -> anyhow::Result<()> {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?
-        .block_on(run(args))
+        .block_on(run(args, handoff))
 }
 
 /// Raises the soft open-file limit to the hard limit, since launchd and systemd start wheeld at
@@ -226,7 +228,7 @@ async fn pair(
     Ok(())
 }
 
-async fn run(mut args: Args) -> anyhow::Result<()> {
+async fn run(mut args: Args, handoff: Option<PathBuf>) -> anyhow::Result<()> {
     let log_dir = match args.log_dir.take() {
         Some(dir) => dir,
         None => wheel_proto::log_dir(&args.instance)?,
@@ -258,11 +260,22 @@ async fn run(mut args: Args) -> anyhow::Result<()> {
         Err(e) => tracing::warn!(error = %e, "open-file limit left as it was"),
     }
     // Logged here, while `_guard` still flushes to wheeld.log: launchd discards stderr.
-    let started = start(args, instance, support, log_path).await;
-    if let Err(e) = &started {
-        tracing::error!(error = format!("{e:#}"), "wheeld stopped on an error");
+    let started = start(args, instance, support, log_path, handoff).await;
+    match started {
+        Err(e) => {
+            tracing::error!(error = format!("{e:#}"), "wheeld stopped on an error");
+            Err(e)
+        }
+        Ok(None) => Ok(()),
+        Ok(Some(exec)) => {
+            // Every line so far reaches wheeld.log before the process is replaced.
+            drop(_guard);
+            let e = exec.run();
+            // stderr only: the log's writer is gone. launchd restarts wheeld, which reopens
+            // every shell as after a crash.
+            anyhow::bail!("re-exec failed: {e}")
+        }
     }
-    started
 }
 
 /// Everything after the log is open: the listener, the layout, and serving until a signal.
@@ -271,12 +284,14 @@ async fn start(
     instance: wheeld::Instance,
     support: PathBuf,
     log_path: PathBuf,
-) -> anyhow::Result<()> {
+    handoff: Option<PathBuf>,
+) -> anyhow::Result<Option<wheeld::handoff::Exec>> {
     let token_path = args.token_file.unwrap_or_else(|| support.join("token"));
     let token = load_token(&token_path)?;
     // Caught rather than fatal, so main returns and `_guard` flushes the log's last lines.
     let mut sigterm = signal(SignalKind::terminate())?;
     let mut sigint = signal(SignalKind::interrupt())?;
+    let mut sigusr1 = signal(SignalKind::user_defined1())?;
     let listener = tokio::net::TcpListener::bind(&args.listen).await?;
     let listener_addr = listener.local_addr()?;
     tracing::info!(listen = %args.listen, instance = %args.instance, log = %log_path.display(), token_file = %token_path.display(), "wheeld listening");
@@ -353,6 +368,10 @@ async fn start(
             wheeld::remote::failed(&state, &listen, format!("{e:#}"));
         }
     }
+    match &handoff {
+        Some(path) => state.set_handoff(path),
+        None => wheeld::handoff::remove_stale(&wheeld::handoff::path(&support)),
+    }
     state.restore_spaces(state_file).await?;
     // The state this keeps is for the flush below: a browser pane's page is saved a moment after
     // it changes, so a daemon that stops in that moment has to write it before it goes — whichever
@@ -362,13 +381,19 @@ async fn start(
         Served(anyhow::Result<()>),
         /// A signal arrived, named for the log.
         Signal(&'static str),
+        /// SIGUSR1: a restart that keeps the terminals (`handoff`).
+        Reexec,
     }
     let stopping = state.clone();
     let stopped = tokio::select! {
         served = wheeld::serve(listener, state) => Stopped::Served(served),
         _ = sigterm.recv() => Stopped::Signal("SIGTERM"),
         _ = sigint.recv() => Stopped::Signal("SIGINT"),
+        _ = sigusr1.recv() => Stopped::Reexec,
     };
+    if matches!(stopped, Stopped::Reexec) {
+        tracing::info!("re-exec requested (SIGUSR1); terminals keep running");
+    }
     stopping.stop_streams();
     stopping.stop_backends().await;
     stopping.save_layout_now();
@@ -376,10 +401,14 @@ async fn start(
     // `stopping` and not just a dropped socket.
     stopping.announce_stopping().await;
     match stopped {
-        Stopped::Served(served) => served,
+        Stopped::Served(served) => served.map(|()| None),
         Stopped::Signal(signal) => {
             tracing::info!(signal = %signal, "wheeld stopping");
-            Ok(())
+            Ok(None)
+        }
+        Stopped::Reexec => {
+            let exec = tokio::task::spawn_blocking(move || wheeld::handoff::prepare(&stopping, &support)).await??;
+            Ok(Some(exec))
         }
     }
 }
