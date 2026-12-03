@@ -457,15 +457,16 @@ final class PhoneModel {
         syncAttachments()
     }
 
-    /// Tries `json` (a pairing code's text). Returns why it is not one; otherwise connects and, on
-    /// the daemon's first answer, keeps it.
+    /// Tries `json` (a pairing code's text), at `address` when the person typed one. Returns why it
+    /// is not a code; otherwise connects and, on the daemon's first answer, keeps it.
     @discardableResult
-    func pair(json: String) -> String? {
-        let parsed: Pairing
+    func pair(json: String, at address: URL? = nil) -> String? {
+        var parsed: Pairing
         do { parsed = try Pairing.parse(json) } catch {
             Log.info("pairing refused: \(error.localizedDescription)")
             return error.localizedDescription
         }
+        if let address { parsed = parsed.dialing(address) }
         close()
         certificateMismatch = false
         credentialRefused = false
@@ -621,7 +622,7 @@ final class PhoneModel {
             guard let self, generation == mine else { return }
             if trying != nil {
                 Log.info("the Mac refused the pairing code")
-                pairProblem = "The Mac refused the pairing code. Make a new one in Settings › Devices."
+                pairProblem = "The pairing code was refused. Make a new one."
             } else {
                 Log.info("the Mac refused this phone's credential; asking to pair again")
                 credentialRefused = true
