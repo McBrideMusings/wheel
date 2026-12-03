@@ -176,6 +176,7 @@ local function content_class()
         { "Icon", "Image(systemName:)", {
             { "SF Symbol names", icons({ "play.fill", "stop.fill", "xmark", "checkmark.circle.fill", "xmark.circle.fill", "gearshape" }) },
             { "material names", icons({ "check", "close", "add", "delete", "edit", "home" }) },
+            { "laptopcomputer draws as Wheel's outline on the Mac, beside server.rack", icons({ "laptopcomputer", "server.rack" }) },
         } },
         { "Image, Video, AudioPlayer", "Image, VideoPlayer", {
             { "each needs a URL; not shown", secondary("Image takes url and fit (contain, cover); VideoPlayer takes url. Each is as large as the frame it is given: a frame modifier sizes it and clipShape rounds it, the client sets neither.") },

@@ -15,6 +15,9 @@ fn screen_scale() -> f64 {
 /// bytes and its size in points, or None for a name the system lacks. The Swift app draws the same
 /// symbols through SwiftUI's Image(systemName:).
 pub fn symbol(name: &str, size: f64, rgba: [f64; 4]) -> Option<(Vec<u8>, f64, f64)> {
+    if let Some(mark) = MARKS.iter().find(|m| m.name == name) {
+        return mark.draw(size, rgba);
+    }
     let color = NSColor::colorWithSRGBRed_green_blue_alpha(rgba[0], rgba[1], rgba[2], rgba[3]);
     // SAFETY: NSFontWeightRegular is a constant AppKit defines.
     let configuration = NSImageSymbolConfiguration::configurationWithPointSize_weight(size, unsafe { NSFontWeightRegular })
@@ -23,6 +26,45 @@ pub fn symbol(name: &str, size: f64, rgba: [f64; 4]) -> Option<(Vec<u8>, f64, f6
     let points = image.size();
     let png = super::png(&image, screen_scale())?;
     Some((png, points.width, points.height))
+}
+
+/// An outline Wheel draws in place of the SF Symbol of the same name, whose fill layer a
+/// one-colour palette paints solid: SVG strokes in a `w` by `h` box that `size` points spans the
+/// height of, as the symbol's own frame does.
+struct Mark {
+    name: &'static str,
+    w: f64,
+    h: f64,
+    strokes: &'static [&'static str],
+}
+
+const MARKS: &[Mark] = &[Mark {
+    name: "laptopcomputer",
+    w: 23.,
+    h: 14.,
+    strokes: &["M3.2 11.8V3.6a1.6 1.6 0 0 1 1.6-1.6h13.4a1.6 1.6 0 0 1 1.6 1.6v8.2", "M0.7 11.8h21.6"],
+}];
+
+impl Mark {
+    fn svg(&self, size: f64, rgba: [f64; 4]) -> String {
+        let width = size * self.w / self.h;
+        let [r, g, b, a] = rgba.map(|c| (c.clamp(0., 1.) * 255.).round() as u8);
+        let paths: String = self.strokes.iter().map(|d| format!(r#"<path d="{d}"/>"#)).collect();
+        format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {} {}" width="{width}" height="{size}"><g fill="none" stroke="#{r:02x}{g:02x}{b:02x}" stroke-opacity="{}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">{paths}</g></svg>"##,
+            self.w,
+            self.h,
+            f64::from(a) / 255.,
+        )
+    }
+
+    fn draw(&self, size: f64, rgba: [f64; 4]) -> Option<(Vec<u8>, f64, f64)> {
+        let svg = self.svg(size, rgba);
+        let image = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(svg.as_bytes()))?;
+        let points = image.size();
+        let png = super::png(&image, screen_scale())?;
+        Some((png, points.width, points.height))
+    }
 }
 
 /// The app's icon as a PNG, `size` points square at the screen's scale (Settings' server header).
@@ -81,6 +123,16 @@ pub fn copy_qr_image(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_laptop_is_drawn_as_an_outline_in_the_symbols_frame() {
+        let (png, w, h) = super::symbol("laptopcomputer", 14., [1., 0., 0., 1.]).expect("the laptop mark draws");
+        assert_eq!((w, h), (23., 14.), "the SF Symbol's 14pt frame");
+        let image = image::load_from_memory(&png).expect("a PNG").to_rgba8();
+        let centre = image.get_pixel(image.width() / 2, image.height() / 2);
+        assert_eq!(centre[3], 0, "the screen is hollow");
+        assert!(image.pixels().any(|p| p[0] > 200 && p[3] > 200), "the outline is drawn in the colour asked for");
+    }
+
     #[test]
     fn a_qr_code_reads_from_its_top_row() {
         let rows = super::qr_rows(r#"{"url":"wss://127.0.0.1:7430/ws"}"#);
