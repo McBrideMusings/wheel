@@ -3,7 +3,8 @@
 # (the GPUI client, in the system's appearance), and print one PNG path per shot. No argument shoots every surface.
 #
 # Surfaces and states (DESIGN.md names each):
-#   window : no-spaces, empty-pane, grid (a terminal beside an agent), sidebar-open
+#   window : no-spaces, empty-pane, grid (a terminal beside an agent), sidebar-open,
+#            add-host (the Add Remote Host panel), add-host-error (it after Return with no code)
 #   chat   : empty, finished, working, request
 #
 # Runs its own daemon and the GPUI app from `python3 clients/gpui/tools/build.py` (project-verify's mac-lib.sh),
@@ -15,7 +16,7 @@ source "$VERIFY_TOOLS/lib.sh"
 SHOTS="${WHEEL_SHOTS:-/private/tmp/claude/wheel/shots}"
 mkdir -p "$SHOTS"
 
-ALL="window:no-spaces window:empty-pane window:grid window:sidebar-open chat:empty chat:finished chat:working chat:request"
+ALL="window:no-spaces window:empty-pane window:grid window:sidebar-open window:add-host window:add-host-error chat:empty chat:finished chat:working chat:request"
 want=()
 if [ $# -eq 0 ]; then want=($ALL); else
   for a in "$@"; do
@@ -44,7 +45,7 @@ setup() {
   case "$state" in
     window:no-spaces) ;;
     window:empty-pane) FOCUS="$(w space new "$d")" ;;
-    window:grid|window:sidebar-open)
+    window:grid|window:sidebar-open|window:add-host|window:add-host-error)
       s="$(w space new "$d")"; p="$(pane_of "$s")"
       w pane split "$p" right >/dev/null
       p2="$(w space ls | jq -r --arg s "$s" --arg p "$p" '[.spaces[] | select(.id==$s) | .root | .. | objects | select(.node=="pane") | .id | select(. != $p)] | first')"
@@ -67,10 +68,15 @@ for state in "${want[@]}"; do
     window:sidebar-open) app_post "/sidebar?open=true" >/dev/null ;;
     *) app_post "/sidebar?open=false" >/dev/null ;;
   esac
+  case "$state" in
+    window:add-host) app_post "/rename?kind=server&action=begin" >/dev/null ;;
+    window:add-host-error) app_post "/rename?kind=server&action=commit&name=" >/dev/null ;;
+  esac
   sleep 2
   out="$SHOTS/${state%%:*}-${state#*:}.png"
   app_post "/window/snapshot?path=$out" >/dev/null
   if [ -s "$out" ]; then echo "$out"; else echo "shots.sh: no snapshot for $state" >&2; FAIL=$((FAIL + 1)); fi
+  app_post "/rename?kind=server&action=cancel" >/dev/null 2>&1 || true
   for s in $(w space ls | jq -r '.spaces[].id'); do w space close "$s" >/dev/null 2>&1 || true; done
 done
 exit $(( FAIL > 0 ))

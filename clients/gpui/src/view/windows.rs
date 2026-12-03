@@ -330,30 +330,37 @@ impl Client {
         self.log(text.clone());
         self.post(crate::toasts::Toast::posted("directory".into(), crate::toasts::Level::Error, text, None));
     }
-    /// The Add Server card: the field, its error, Cancel and Pair.
+    /// The Add Remote Host panel: a search-style field over one centred line that says
+    /// what to paste, then Pairing… or the error in its place. Enter pairs; a click outside cancels.
     pub(super) fn add_server_overlay(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        use crate::racks;
         let edit = self.name_edit.as_ref()?;
         let NameTarget::Server { busy, error } = &edit.target else { return None };
         let busy = *busy;
-        // Fixed-width buttons and a reserved error line: Pairing… and an error never move Cancel or Pair.
-        let button = |label: &'static str, yes: bool, cx: &mut Context<Self>| {
-            let el = div().w(px(84.)).py_1().flex().justify_center().rounded_sm().bg(rgb(if yes { crate::racks::SURFACE_SELECTED } else { crate::racks::SURFACE_CONTROL })).child(label);
-            if yes && busy {
-                return el.text_color(rgb(DIM));
-            }
-            el.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                if yes { this.commit_name_edit() } else { this.cancel_name_edit() }
+        let (line, colour) = match (busy, error) {
+            (true, _) => ("Pairing…".to_owned(), racks::TEXT_SECONDARY),
+            (false, Some(e)) => (e.clone(), racks::STOPPED),
+            (false, None) => ("Paste the code `wheel remote pair` prints".to_owned(), racks::TEXT_SECONDARY),
+        };
+        let field = div().h(px(28.)).rounded(px(8.)).bg(rgb(racks::SURFACE_RAISED)).px(px(8.)).flex().items_center().gap(px(6.)).text_size(px(13.)).text_color(rgb(racks::TEXT_PRIMARY))
+            .children(self.symbol("magnifyingglass", 12., racks::TEXT_SECONDARY))
+            .child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().child(self.field_element(&super::fields::FieldId::WindowName, &edit.draft)));
+        // A fixed-height line: Pairing… or an error replaces the hint without resizing the panel.
+        let hint = div().h(px(44.)).px(px(8.)).flex().items_center().justify_center().text_size(px(13.)).text_color(rgb(colour))
+            .child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(line));
+        let panel = div().absolute().top(px(HEADER + 34.)).left(px(((width - 328.) / 2.).max(16.))).w(px(328f32.min(width - 32.))).p(px(4.))
+            .rounded(px(racks::desktop::MENU_RADIUS)).bg(rgba(racks::MENU_BG_RGBA)).border_1().border_color(rgb(racks::MENU_BORDER)).shadow_lg()
+            .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .child(field)
+            .child(hint);
+        Some(div().absolute().left_0().top_0().w(px(width)).h(px(height))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                if !busy {
+                    this.cancel_name_edit();
+                }
                 cx.stop_propagation();
                 cx.notify();
             }))
-        };
-        let card = div().w(px(360f32.min(width - 32.))).flex().flex_col().gap_2().p_4().rounded_md().bg(rgb(crate::racks::SURFACE_SHEET)).border_1().border_color(rgb(LINE)).text_color(rgb(TEXT))
-            .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Add Server"))
-            .child(div().text_xs().text_color(rgb(DIM)).child("Paste the code `wheel remote pair` prints"))
-            .child(div().h(px(24.)).px(px(6.)).rounded_sm().bg(rgb(crate::racks::BG_PANE)).border_1().border_color(rgb(crate::racks::ACCENT)).overflow_hidden().whitespace_nowrap().flex().items_center().child(self.field_element(&super::fields::FieldId::WindowName, &edit.draft)))
-            .child(div().h(px(16.)).text_xs().text_color(rgb(crate::racks::STOPPED)).overflow_hidden().text_ellipsis().whitespace_nowrap().children(error.clone()))
-            .child(div().flex().justify_end().gap_2().child(button("Cancel", false, cx)).child(button(if busy { "Pairing…" } else { "Pair" }, true, cx)));
-        Some(Self::scrim(width, height, card, cx))
+            .child(panel))
     }
 }
