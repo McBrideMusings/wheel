@@ -2,13 +2,15 @@
 # also matches, and where its mark came from. `tab-icons` turns this and the fetched SVGs into
 # clients/gpui/core/src/tab_glyphs.rs. Sources: Simple Icons (CC0) where it has the brand, else
 # the vendor's own SVG (or its mark cut out of the vendor's lockup), else a trace of the vendor's
-# own PNG, both kept in local/, else an SF Symbol.
+# own PNG, both kept in local/, else an SF Symbol. `own` is a mark drawn for Wheel, in local/.
 simple_icons = "16.39.0"
 
 [[glyph]]
 id = "terminal"
 name = "Shell"
-symbol = "apple.terminal"
+kind = "own"
+bg = "#1F8A5B"
+fg = "#FFFFFF"
 
 [[glyph]]
 id = "inspector"
@@ -772,7 +774,8 @@ sha256 = "de7911c3d206a3d2fe3d5b4e76e84b185c581d7a259406f64db247b5b824f02e"
 [[glyph]]
 id = "browser"
 name = "Browser"
-symbol = "safari"
+symbol = "globe"
+bg = "#2F74E0"
 
 [[glyph]]
 id = "droid"

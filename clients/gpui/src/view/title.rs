@@ -410,7 +410,7 @@ impl Client {
         };
         let side = size * MARK_SHARE;
         let mark = match glyph.art {
-            tab_icons::Art::Symbol(name) => self.symbol(name, side * 0.85, glyph.fg),
+            tab_icons::Art::Symbol(name) => self.symbol(name, side, glyph.fg),
             tab_icons::Art::Paths(shapes) => {
                 let mut cache = self.tiles.borrow_mut();
                 let drawn = cache.entry((glyph.id, (side * 10.) as u32)).or_insert_with(|| {

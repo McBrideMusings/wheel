@@ -25,7 +25,7 @@ impl Client {
         let shown = if typing { hits.len() } else { total };
 
         let quick = self.picker_buttons();
-        // A button too narrow for its name shows the symbol and its key alone.
+        // A button too narrow for its name shows the tile and its key alone.
         let named = (column - 8. * (quick.len() as f32 - 1.)) / quick.len() as f32 >= 56.;
         let mut buttons = div().flex().gap(px(8.)).h(px(BUTTONS_H)).w(px(column)).relative();
         for (n, (item, found)) in quick.into_iter().enumerate() {
@@ -35,7 +35,7 @@ impl Client {
             let mut b = div().id(gpui::ElementId::Name(format!("picker-button-{pane}-{}", item.id).into())).flex_1().min_w(px(0.)).h_full().rounded_md()
                 .flex().flex_col().items_center().justify_center().gap_1().overflow_hidden()
                 .bg(rgb(crate::racks::SURFACE_CONTROL)).border_1().border_color(rgb(if ready { crate::racks::ACCENT } else { crate::racks::LINE_HAIRLINE })).text_color(rgb(crate::racks::TEXT_PRIMARY))
-                .children(title::symbol(&self.symbols, item.kind.symbol(), 18., crate::racks::TEXT_PRIMARY))
+                .child(self.pane_tile(item.tile(), 20., 5., 8., cx))
                 .children(named.then(|| div().text_sm().whitespace_nowrap().child(item.name.clone())))
                 .child(div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(format!("⌘{}", n + 1)));
             if found {
@@ -126,7 +126,7 @@ impl Client {
             .child(hints)
     }
 
-    /// One list row: the kind's symbol, the name with its matched letters in the accent colour,
+    /// One list row: the item's pane tile, the name with its matched letters in the accent colour,
     /// the title under it when it differs, the kind word at the right and ↩ on the selected row.
     fn picker_row(&self, pane: &str, hit: &Hit, selected: bool, column: f32, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
         let item: &Item = &hit.item;
@@ -148,7 +148,7 @@ impl Client {
                 this.picker_open(&pid, &open);
                 cx.notify();
             }))
-            .child(div().w(px(16.)).flex_none().flex().justify_center().children(title::symbol(&self.symbols, item.kind.symbol(), 13., crate::racks::TEXT_SECONDARY)))
+            .child(self.pane_tile(item.tile(), 16., 4., 6., cx))
             .child(words)
             // A narrow column gives the name the kind word's room.
             .children((column >= 240.).then(|| div().flex_none().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(item.kind.word())))
