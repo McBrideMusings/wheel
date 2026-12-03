@@ -12,6 +12,20 @@ impl Client {
         let pane = self.zoomed.get(&space.id)?;
         (self.focus.current.as_ref() == Some(pane) && space.root.holds(pane)).then_some(pane.as_str())
     }
+    /// A layout arrived: zoom the pane a restored window had zoomed, if the space shown still has it.
+    pub(super) fn retry_pending_zoom(&mut self) {
+        if self.space().is_none() {
+            return;
+        }
+        let Some(pane) = self.pending_zoom.take() else { return };
+        let Some(space) = self.space().filter(|s| s.root.holds(&pane)).map(|s| s.id.clone()) else {
+            self.log(format!("pane {pane}: the restored zoom is dropped, the space shown has no such pane"));
+            return;
+        };
+        self.focus_pane(&pane);
+        self.zoomed.insert(space, pane.clone());
+        self.log(format!("pane {pane}: zoom restored"));
+    }
     /// The shown space's zoomed pane.
     pub(super) fn zoomed_here(&self) -> Option<&str> {
         self.space().and_then(|s| self.zoomed_pane(s))

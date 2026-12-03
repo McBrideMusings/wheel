@@ -63,7 +63,7 @@ impl Client {
         if !self.little {
             return None;
         }
-        Some(Little { id: self.window_id.clone(), server: self.endpoint.server().to_owned(), space: self.space_id.clone().unwrap_or_default(), owner: self.little_owner(), pinned: self.pinned })
+        Some(Little { id: self.window_id.clone(), server: self.endpoint.server().to_owned(), space: self.space_id.clone().unwrap_or_default(), owner: self.little_owner(), pinned: self.pinned, zoomed: self.saved_zoom() })
     }
     /// The grid of a little window: under the strip, inset from the edges.
     pub(super) fn little_grid_area(&self) -> Rect {
