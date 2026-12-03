@@ -16,6 +16,12 @@
 #     with two a heading per server, the session button's mark and Settings naming the server;
 #     pressing B's session moves the window to B (B lists it, A drops it, windows.json names B);
 #     New Session on this Mac from that window makes the session on A and moves the window back.
+#   - (ADR-0062, through this Mac's sshd when it needs no prompt) a host whose address is
+#     ssh://127.0.0.1 shows B's space through ssh's forward, which ends when the app is killed.
+#   - the Add Remote Host panel refuses a bare name and an ssh:// address with no login, asks an
+#     https:// address for its code and pairs at the typed name under the code's pin, refuses an
+#     address already saved, keeps a cancelled attempt's result out of a later panel,
+#     adds an ssh:// login's address to B, and refuses an address already saved.
 # The server list goes to a scratch file (WHEEL_GPUI_SERVERS_FILE); the credential goes to the
 # login Keychain under "Wheel App Server" and B's id, and the cleanup deletes it. Prints PASS or
 # FAIL per check; kills what it starts by pid.
@@ -266,6 +272,62 @@ if ssh -o BatchMode=yes -o ConnectTimeout=5 127.0.0.1 true > /dev/null 2>&1; the
   [ -z "$(tunnel)" ] && pass "the tunnel's ssh ends when the app is killed" || fail "the tunnel outlived the app: $(tunnel)"
 else
   echo "SKIP ssh:// route: ssh to 127.0.0.1 needs a prompt"
+fi
+
+# The Add Remote Host panel (ADR-0062) takes an address: each form it refuses says why; an
+# https:// address asks for B's pairing code and is dialled at the name typed, under the code's
+# pin; one already saved is refused; a cancelled attempt never reaches a later panel; an ssh:// login
+# (when ssh to 127.0.0.1 needs no prompt) adds B through its far end, and typing it again is
+# refused as already saved.
+nc -z 127.0.0.1 "$BL" > /dev/null 2>&1 || start "$T/b" "$BL" "$BR"
+printf '[]' > "$T/servers.json"
+rm -f "$T/windows.json"
+export WHEEL_SSH_REMOTE_WHEEL="'$WHEEL' --url ws://127.0.0.1:$BL/ws --token-file '$T/b/support/token'"
+launch_app "$T/app-panel.out" --space "$SA"
+unset WHEEL_SSH_REMOTE_WHEEL
+WP=$(debug GET /state | field "d['window']")
+enc() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
+# panel <name>: commit <name> in the panel; prints its state afterwards (None once it closed).
+panel() { debug POST "/rename?window=$WP&kind=server&action=commit&name=$(enc "$1")" > /dev/null; debug GET "/state?window=$WP" | field "d['window_info']['name_edit']"; }
+edit_field() { debug GET "/state?window=$WP" | field "(d['window_info']['name_edit'] or {}).get('$1')"; }
+debug POST "/rename?window=$WP&kind=server&action=begin" > /dev/null
+panel "box" > /dev/null
+[ "$(edit_field error)" = "Type an ssh:// login or https:// address" ] && pass "the panel refuses a bare name" || fail "bare name: $(edit_field error)"
+panel "ssh://127.0.0.1" > /dev/null
+[ "$(edit_field error)" = "Add the login: ssh://you@127.0.0.1" ] && pass "the panel asks for the login an ssh:// address lacks" || fail "ssh with no login: $(edit_field error)"
+panel "https://localhost:$BR" > /dev/null
+[ "$(edit_field code_for)" = "https://localhost:$BR" ] && [ "$(edit_field draft)" = "" ] && pass "an https:// address asks for a code" || fail "https step: $(debug GET "/state?window=$WP" | field "d['window_info']['name_edit']")"
+panel "" > /dev/null
+[ "$(edit_field error)" = "Paste the pairing code first" ] && pass "an empty code is refused" || fail "empty code: $(edit_field error)"
+panel "$(on "$T/b" "$BL" remote pair --address 127.0.0.1)" > /dev/null
+for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$WP" | field "d['window_info']['name_edit']")" = None ] && break; sleep 0.2; done
+[ "$(debug GET "/state?window=$WP" | field "d['window_info']['name_edit']")" = None ] && [ "$(field "[a['url'] for s in d if s['id'] == '$B_ID' for a in s['addresses']]" < "$T/servers.json")" = "['wss://localhost:$BR/ws']" ] && pass "a code naming 127.0.0.1 pairs B at the typed name localhost" || fail "https pairing: $(edit_field error) $(cat "$T/servers.json")"
+debug POST "/rename?window=$WP&kind=server&action=begin" > /dev/null
+panel "https://LOCALHOST" > /dev/null
+echo "$(edit_field error)" | grep -q "already has this address" && pass "an https:// address already saved is refused" || fail "https already saved: $(edit_field error) $(edit_field code_for)"
+debug POST "/rename?window=$WP&kind=server&action=cancel" > /dev/null
+# An attempt the panel stopped waiting for (Escape during Connecting…) never writes into a
+# panel opened after it.
+debug POST "/rename?window=$WP&kind=server&action=begin" > /dev/null
+panel "ssh://me@192.0.2.1" > /dev/null
+debug POST "/rename?window=$WP&kind=server&action=cancel" > /dev/null
+debug POST "/rename?window=$WP&kind=server&action=begin" > /dev/null
+moved_on() { debug GET "/state?window=$WP" | grep -q "ended after the panel moved on"; }
+for _ in $(seq 1 100); do moved_on && break; sleep 0.2; done
+moved_on && [ "$(edit_field error)" = None ] && [ "$(edit_field busy)" = False ] && pass "a cancelled attempt's result leaves the reopened panel alone" || fail "stale attempt: error $(edit_field error), busy $(edit_field busy)"
+debug POST "/rename?window=$WP&kind=server&action=cancel" > /dev/null
+if ssh -o BatchMode=yes -o ConnectTimeout=5 127.0.0.1 true > /dev/null 2>&1; then
+  LOGIN="ssh://$(id -un)@127.0.0.1"
+  debug POST "/rename?window=$WP&kind=server&action=begin" > /dev/null
+  [ "$(panel "$LOGIN" | grep -c "'busy': True")" = 1 ] && pass "an ssh:// login reads Connecting… while ssh runs" || fail "ssh login was not busy: $(edit_field error)"
+  for _ in $(seq 1 75); do [ "$(debug GET "/state?window=$WP" | field "d['window_info']['name_edit']")" = None ] && break; sleep 0.2; done
+  [ "$(debug GET "/state?window=$WP" | field "d['window_info']['name_edit']")" = None ] && [ "$(field "[a['url'] for s in d if s['id'] == '$B_ID' for a in s['addresses']]" < "$T/servers.json" | grep -c "$LOGIN")" = 1 ] && pass "an ssh:// login adds its address to B" || fail "ssh add: $(edit_field error) $(cat "$T/servers.json")"
+  debug POST "/rename?window=$WP&kind=server&action=begin" > /dev/null
+  panel "$LOGIN" > /dev/null
+  echo "$(edit_field error)" | grep -q "already has this address" && pass "an address already saved is refused" || fail "already saved: $(edit_field error)"
+  debug POST "/rename?window=$WP&kind=server&action=cancel" > /dev/null
+else
+  echo "SKIP the panel's ssh:// login: ssh to 127.0.0.1 needs a prompt"
 fi
 
 [ "$FAILS" -eq 0 ] && echo "ALL PASS" || { echo "$FAILS FAILED"; exit 1; }

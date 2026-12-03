@@ -587,7 +587,7 @@ fn debug_window_size(window: view::ClientWindow, request: &debug::Request, cx: &
 /// wheeld as `name` (default "Wheel app") on a background thread, since pairing waits on the network.
 async fn debug_pair(request: &debug::Request, cx: &mut gpui::AsyncApp) -> (String, serde_json::Value) {
     let (code, name) = (request.body.clone(), request.query.get("name").cloned().unwrap_or_else(|| "Wheel app".to_owned()));
-    let paired = cx.update(|cx| directory::pair(cx, code, name)).await;
+    let paired = cx.update(|cx| directory::pair(cx, code, name, None)).await;
     match paired {
         Ok(server) => ("200 OK".to_owned(), serde_json::json!({"id": server.id, "label": server.label, "addresses": server.addresses, "device": server.device()})),
         Err(e) => ("400 Bad Request".to_owned(), debug::error(&format!("{e:#}"))),

@@ -72,8 +72,11 @@ pub enum Ask {
     NewSession { window: String, server: String },
     /// Move `session` of `server` one place up or down among its sessions.
     Reorder { server: String, session: String, up: bool },
-    /// Pair with the server `wheel remote pair`'s `code` names; `window` hears how it went.
-    Pair { window: String, code: String },
+    /// Pair with the server `wheel remote pair`'s `code` names, dialling `address`, when given, in
+    /// place of the code's own; `window` hears how it went.
+    Pair { window: String, attempt: u64, code: String, address: Option<String> },
+    /// Add the host at the far end of the ssh:// address `url`; `window` hears how it went.
+    AddSsh { window: String, attempt: u64, url: String },
 }
 
 struct Entry {
@@ -257,22 +260,31 @@ fn run(cx: &mut App, ask: Ask) {
         }
         Ask::NewSession { window, server } => new_session(cx, window, server),
         Ask::Reorder { server, session, up } => reorder(server, session, up),
-        Ask::Pair { window, code } => {
-            let task = pair(cx, code, device_name());
-            cx.spawn(async move |cx| {
-                let result = task.await.map(|s| s.label).map_err(|e| format!("{e:#}"));
-                cx.update(|cx| {
-                    if let Some(handle) = crate::window_handle(&window) {
-                        let _ = handle.update(cx, |client, _, cx| {
-                            client.paired(result);
-                            cx.notify();
-                        });
-                    }
-                });
-            })
-            .detach();
+        Ask::Pair { window, attempt, code, address } => {
+            let task = pair(cx, code, device_name(), address);
+            added(cx, window, attempt, task);
+        }
+        Ask::AddSsh { window, attempt, url } => {
+            let task = add_ssh(cx, url);
+            added(cx, window, attempt, task);
         }
     }
+}
+
+/// Tell `window` how its add `attempt` went once `task` ends.
+fn added(cx: &mut App, window: String, attempt: u64, task: Task<Result<servers::Server>>) {
+    cx.spawn(async move |cx| {
+        let result = task.await.map(|s| s.label).map_err(|e| format!("{e:#}"));
+        cx.update(|cx| {
+            if let Some(handle) = crate::window_handle(&window) {
+                let _ = handle.update(cx, |client, _, cx| {
+                    client.paired(attempt, result);
+                    cx.notify();
+                });
+            }
+        });
+    })
+    .detach();
 }
 
 /// Show `session` of `server` in `window`: the window's own server selects it, another server's
@@ -350,12 +362,24 @@ fn new_session(cx: &mut App, window: String, server: String) {
 
 /// Pair with the server `code` names as `device` and list it. A server listed already keeps its
 /// connection. The code is never logged.
-pub fn pair(cx: &mut App, code: String, device: String) -> Task<Result<servers::Server>> {
-    let job = cx.background_executor().spawn(async move { servers::pair(&servers::default_file(), &code, &device) });
+pub fn pair(cx: &mut App, code: String, device: String, address: Option<String>) -> Task<Result<servers::Server>> {
+    let job = cx.background_executor().spawn(async move { servers::pair(&servers::default_file(), &code, &device, address.as_deref()) });
+    listed(cx, job, "paired with")
+}
+
+/// Add the host at the far end of the ssh:// address `url` and list it.
+pub fn add_ssh(cx: &mut App, url: String) -> Task<Result<servers::Server>> {
+    let job = cx.background_executor().spawn(async move { servers::add_ssh(&servers::default_file(), &url) });
+    listed(cx, job, "added")
+}
+
+/// Once `job` has saved a host, list it beside the others; a host listed already keeps its
+/// connection.
+fn listed(cx: &mut App, job: Task<Result<servers::Server>>, verb: &'static str) -> Task<Result<servers::Server>> {
     cx.spawn(async move |cx| {
-        let server = job.await.inspect_err(|e| log(format!("pairing failed: {e:#}")))?;
-        log(format!("paired with server {} ({})", server.id, server.label));
-        let endpoint = servers::endpoint(&server, None).map_err(|e| anyhow!("paired with {}, but its address is unusable: {e:#}", server.label))?;
+        let server = job.await.inspect_err(|e| log(format!("adding a host failed: {e:#}")))?;
+        log(format!("{verb} server {} ({})", server.id, server.label));
+        let endpoint = servers::endpoint(&server, None).map_err(|e| anyhow!("{verb} {}, but its address is unusable: {e:#}", server.label))?;
         let name = server.label.clone();
         cx.update(|cx| add(cx, endpoint, name));
         Ok(server)
