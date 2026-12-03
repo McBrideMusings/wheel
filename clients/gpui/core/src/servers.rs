@@ -1,11 +1,11 @@
-//! The remote wheelds this app is paired with (ADR-0057): the list in the app's preferences,
-//! each credential in the Keychain under this app's own service, so no other program's item is
+//! The remote wheelds this app has added (ADR-0057), each a label and the addresses that reach it
+//! (ADR-0062, `wheel_proto::hosts`): the list in the app's preferences, each credential in the Keychain under this app's own service, so no other program's item is
 //! read and no cross-binary Keychain prompt appears; under any HOME but the account's own (a check's
 //! scratch HOME) credentials go in a file instead (`store_for`). The local wheeld is built in and
 //! never listed.
 use crate::daemon::{Endpoint, socket};
 use anyhow::{Context as _, Result, bail};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::path::PathBuf;
 use tungstenite::Message;
 use wheel_proto::{ClientMsg, ServerMsg};
@@ -110,24 +110,15 @@ fn credential_delete(store: &Store, id: &str) {
     }
 }
 
-/// One paired remote wheeld.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct Server {
-    /// `status.host.id`: what windows, the list and the Keychain key it by.
-    pub id: String,
-    /// `status.host.name` when it paired.
-    pub name: String,
-    /// `wss://host:port/ws`
-    pub url: String,
-    /// SHA-256 of the certificate pinned when it paired, lowercase hex.
-    pub fingerprint: String,
-    /// The device id the server lists this app as, for `wheel remote revoke` there.
-    pub device: String,
-    #[serde(default = "yes")]
-    pub enabled: bool,
-}
-fn yes() -> bool {
-    true
+pub use wheel_proto::hosts::{Address, Host as Server, Route};
+
+/// Record that `url` answered for server `id`; nothing is written when it already is the one.
+pub fn answered(file: &std::path::Path, id: &str, url: &str) -> Result<()> {
+    let mut list = read(file)?;
+    match list.iter_mut().find(|s| s.id == id).is_some_and(|server| server.remember(url)) {
+        true => save(file, &list),
+        false => Ok(()),
+    }
 }
 
 /// The code `wheel remote pair` prints.
@@ -165,10 +156,14 @@ pub fn save(file: &std::path::Path, list: &[Server]) -> Result<()> {
     std::fs::rename(&tmp, file).with_context(|| format!("writing {}", file.display()))
 }
 
-/// The endpoint for `server`, with its credential read from the Keychain.
-pub fn endpoint(server: &Server) -> Result<Endpoint> {
+/// The endpoint for `server` at the address to dial after `current` (`Server::next_after`), with
+/// its credential read from the Keychain.
+pub fn endpoint(server: &Server, current: Option<&str>) -> Result<Endpoint> {
+    let Some(address) = server.next_after(current) else {
+        bail!("{} has no address this app can dial yet: {}", server.label, server.addresses.iter().map(|a| a.url.as_str()).collect::<Vec<_>>().join(", "))
+    };
     let credential = credential_get(&store(), &server.id)?;
-    Ok(Endpoint::remote(&server.url, &server.id, &credential, &server.fingerprint))
+    Ok(Endpoint::remote(&address.url, &server.id, &credential, &address.fingerprint))
 }
 
 /// How long pairing waits for each answer.
@@ -241,13 +236,22 @@ pub fn pair(file: &std::path::Path, code: &str, device_name: &str) -> Result<Ser
     let _ = ws.close(None);
     let store = store();
     credential_set(&store, &id, &credential).map_err(|e| orphan(format!("{e:#}")))?;
-    let server = Server { id: id.clone(), name: host.name.clone(), url: code.url, fingerprint, device: device.clone(), enabled: true };
+    let address = Address { route: Route::Https, url: code.url.clone(), fingerprint, device: device.clone() };
     let mut list = load(file);
     let before = list.clone();
-    match list.iter_mut().find(|s| s.id == id) {
-        Some(held) => *held = server.clone(),
-        None => list.push(server.clone()),
-    }
+    // Paired again: the label and the other addresses stay, this address is replaced or added.
+    let server = match list.iter_mut().find(|s| s.id == id) {
+        Some(held) => {
+            held.pair_again(address);
+            held.enabled = true;
+            held.clone()
+        }
+        None => {
+            let server = Server { id: id.clone(), label: host.name.clone(), addresses: vec![address], answered: Some(code.url), enabled: true };
+            list.push(server.clone());
+            server
+        }
+    };
     if let Err(why) = save(file, &list) {
         if !before.iter().any(|s| s.id == id) {
             credential_delete(&store, &id);
@@ -285,10 +289,19 @@ mod tests {
     #[test]
     fn the_list_round_trips() {
         let file = std::env::temp_dir().join(format!("wheel-gpui-servers-{}.json", std::process::id()));
-        let list = vec![Server { id: "a-1".into(), name: "dev".into(), url: "wss://h:1/ws".into(), fingerprint: "ab".into(), device: "d1".into(), enabled: true }];
+        let list = vec![server(&["wss://h:1/ws", "ssh://me@box"], None)];
         save(&file, &list).unwrap();
         assert_eq!(load(&file), list);
+        answered(&file, "a-1", "ssh://me@box").unwrap();
+        assert_eq!(load(&file)[0].answered.as_deref(), Some("ssh://me@box"));
+        answered(&file, "a-1", "wss://elsewhere/ws").unwrap();
+        assert_eq!(load(&file)[0].answered.as_deref(), Some("ssh://me@box"), "an address not listed is never recorded");
         let _ = std::fs::remove_file(file);
+    }
+
+    fn server(urls: &[&str], answered: Option<&str>) -> Server {
+        let addresses = urls.iter().map(|u| Address { route: Route::of(u).unwrap(), url: (*u).into(), fingerprint: String::new(), device: String::new() }).collect();
+        Server { id: "a-1".into(), label: "dev".into(), addresses, answered: answered.map(Into::into), enabled: true }
     }
 
     #[test]

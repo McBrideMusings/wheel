@@ -2227,26 +2227,58 @@ fn server_named<'a>(list: &'a [servers::Server], selector: &str) -> Result<&'a s
     })
 }
 
-/// A connection to a paired server, refused when its address now leads to another wheeld.
-async fn open_server(list: &std::path::Path, server: &servers::Server) -> Result<Conn, Fail> {
+/// A connection to a saved server through the first of its addresses that answers, from the one
+/// that answered last (ADR-0062), and that address. An address that now leads to another wheeld
+/// counts as one that did not answer.
+async fn open_server(
+    list: &std::path::Path,
+    server: &servers::Server,
+) -> Result<(Conn, String), Fail> {
     let credential = servers::credential_get(list, &server.id).map_err(Fail::Connect)?;
-    let mut conn = Conn::open_remote(
-        &server.url,
-        &server.fingerprint,
-        &format!("token={credential}"),
-    )
-    .await?;
-    let found = server_id(&mut conn).await?;
-    if found != server.id {
-        return Err(Fail::Connect(format!(
-            "{} now leads to another wheeld: {} paired with {}, this one is {}; pair again with `wheel server add`",
-            server.url,
-            server.label,
-            server.id,
-            if found.is_empty() { "a wheeld that reports no id" } else { &found }
-        )));
+    let mut failed = Vec::new();
+    for address in server.order().into_iter().filter(|a| a.route.dialable()) {
+        let mut conn = match Conn::open_remote(
+            &address.url,
+            &address.fingerprint,
+            &format!("token={credential}"),
+        )
+        .await
+        {
+            Ok(conn) => conn,
+            Err(fail) => {
+                failed.push(format!("{}: {fail}", address.url));
+                continue;
+            }
+        };
+        let found = server_id(&mut conn).await?;
+        if found != server.id {
+            failed.push(format!(
+                "{} now leads to another wheeld: {} paired with {}, this one is {}; pair again with `wheel server add`",
+                address.url,
+                server.label,
+                server.id,
+                if found.is_empty() { "a wheeld that reports no id" } else { &found }
+            ));
+            continue;
+        }
+        if let Err(why) = servers::answered(list, &server.id, &address.url) {
+            eprintln!("wheel: keeping which address answered for {}: {why}", server.label);
+        }
+        return Ok((conn, address.url.clone()));
     }
-    Ok(conn)
+    Err(Fail::Connect(match failed.is_empty() {
+        true => format!(
+            "{} has no address this wheel can dial yet: {}",
+            server.label,
+            addresses_of(server)
+        ),
+        false => failed.join("; "),
+    }))
+}
+
+/// A server's addresses, comma-separated.
+fn addresses_of(server: &servers::Server) -> String {
+    server.addresses.iter().map(|a| a.url.as_str()).collect::<Vec<_>>().join(", ")
 }
 
 /// The `host.id` the wheeld on `conn` reports; empty from one older than ids.
@@ -2284,11 +2316,11 @@ async fn server_command(
                 println!("{}", serde_json::to_string_pretty(&value).map_err(other)?);
                 return Ok(());
             }
-            println!("{:<16} {:<36} {:<8} URL", "LABEL", "ID", "ENABLED");
+            println!("{:<16} {:<36} {:<8} ADDRESSES", "LABEL", "ID", "ENABLED");
             println!("{:<16} {:<36} {:<8} this machine", servers::LOCAL, "-", "yes");
             for s in &list {
                 let on = if s.enabled { "yes" } else { "no" };
-                println!("{:<16} {:<36} {:<8} {}", s.label, s.id, on, s.url);
+                println!("{:<16} {:<36} {:<8} {}", s.label, s.id, on, addresses_of(s));
             }
             Ok(())
         }
@@ -2311,10 +2343,9 @@ async fn server_command(
             list.retain(|s| s.id != gone.id);
             servers::save(&path, &list).map_err(Fail::Other)?;
             println!("removed {} ({})", gone.label, gone.id);
-            if !gone.device.is_empty() {
+            if let Some(device) = gone.device() {
                 println!(
-                    "it still lists this device as {}: run `wheel remote revoke {}` on it to end the credential",
-                    gone.device, gone.device
+                    "it still lists this device as {device}: run `wheel remote revoke {device}` on it to end the credential"
                 );
             }
             Ok(())
@@ -2446,18 +2477,28 @@ async fn server_add(
     };
     servers::check_label(list, &label, &id).map_err(orphan)?;
     servers::credential_set(path, &id, &credential).map_err(orphan)?;
-    let entry = servers::Server {
-        label: label.clone(),
-        id: id.clone(),
-        url: code.url,
+    let address = servers::Address {
+        route: servers::Route::Https,
+        url: code.url.clone(),
         fingerprint,
         device: device.clone(),
-        enabled: true,
     };
     let before = list.clone();
     match listed {
-        Some(at) => list[at] = entry,
-        None => list.push(entry),
+        // Paired again: its other addresses stay, and this one is replaced or added.
+        Some(at) => {
+            let held = &mut list[at];
+            held.label = label.clone();
+            held.pair_again(address);
+            held.enabled = true;
+        }
+        None => list.push(servers::Server {
+            label: label.clone(),
+            id: id.clone(),
+            addresses: vec![address],
+            answered: Some(code.url),
+            enabled: true,
+        }),
     }
     if let Err(why) = servers::save(path, list) {
         // The credential would sit in the Keychain with no entry naming it; a re-pair kept its old one.
@@ -2477,6 +2518,7 @@ async fn server_add(
 struct ServerState {
     label: String,
     id: String,
+    /// The address that answered; every address when none did.
     url: String,
     enabled: bool,
     /// `ok`, `disabled`, or why it did not answer as the wheeld it paired with.
@@ -2510,7 +2552,13 @@ async fn server_status(
         if !server.enabled {
             return None;
         }
-        Some(async { host_of(&mut open_server(path, server).await?).await }.await)
+        Some(
+            async {
+                let (mut conn, address) = open_server(path, server).await?;
+                Ok::<_, Fail>((host_of(&mut conn).await?, address))
+            }
+            .await,
+        )
     });
     let ((local_url, local), remote) =
         tokio::join!(local, futures_util::future::join_all(remote));
@@ -2531,12 +2579,17 @@ async fn server_status(
         name,
         platform,
     });
-    for (server, host) in list.iter().zip(&remote) {
-        let (state, name, platform) = state_of(host);
+    for (server, reached) in list.iter().zip(remote) {
+        let (host, url) = match reached {
+            Some(Ok((host, address))) => (Some(Ok(host)), address),
+            Some(Err(fail)) => (Some(Err(fail)), addresses_of(server)),
+            None => (None, addresses_of(server)),
+        };
+        let (state, name, platform) = state_of(&host);
         rows.push(ServerState {
             label: server.label.clone(),
             id: server.id.clone(),
-            url: server.url.clone(),
+            url,
             enabled: server.enabled,
             state,
             name,
@@ -7003,7 +7056,7 @@ async fn run() -> ExitCode {
                         server.label, server.label
                     )));
                 }
-                open_server(&path, server).await?
+                open_server(&path, server).await?.0
             }
         };
         // `status` is how a person finds out what the server is; the reports are hooks that

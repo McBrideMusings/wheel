@@ -1,5 +1,5 @@
-//! The servers this `wheel` is paired with (ADR-0057): the list in `~/.wheel/servers.toml`, each
-//! server's credential in the macOS Keychain (a `0600` file beside the list elsewhere). The local
+//! The servers this `wheel` has added (ADR-0057), each a label and the addresses that reach it
+//! (ADR-0062, `wheel_proto::hosts`): the list in `~/.wheel/servers.toml`, each server's credential in the macOS Keychain (a `0600` file beside the list elsewhere). The local
 //! wheeld is built in and never listed.
 
 use std::path::{Path, PathBuf};
@@ -9,27 +9,7 @@ use serde::{Deserialize, Serialize};
 /// The label that always names the local wheeld.
 pub const LOCAL: &str = "local";
 
-/// One paired server.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Server {
-    /// What `--server` and the other commands call it; unique in the list.
-    pub label: String,
-    /// The `host.id` the server reported when it paired; a server reporting another is refused.
-    pub id: String,
-    /// The remote listener, `wss://<address>:<port>/ws`.
-    pub url: String,
-    /// SHA-256 of the certificate it presented when it paired, lowercase hex.
-    pub fingerprint: String,
-    /// The device id the server gave this `wheel`, which `wheel remote revoke` takes on it.
-    #[serde(default)]
-    pub device: String,
-    #[serde(default = "yes")]
-    pub enabled: bool,
-}
-
-fn yes() -> bool {
-    true
-}
+pub use wheel_proto::hosts::{Address, Host as Server, Route};
 
 #[derive(Default, Serialize, Deserialize)]
 struct ListFile {
@@ -69,6 +49,16 @@ pub fn save(path: &Path, servers: &[Server]) -> Result<(), String> {
     let tmp = path.with_extension("toml.tmp");
     std::fs::write(&tmp, text).map_err(|e| format!("write {}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, path).map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+/// Record that `url` answered for server `id`; nothing is written when it already is the one, or
+/// when the list no longer holds that address.
+pub fn answered(path: &Path, id: &str, url: &str) -> Result<(), String> {
+    let mut list = load(path)?;
+    match list.iter_mut().find(|s| s.id == id).is_some_and(|server| server.remember(url)) {
+        true => save(path, &list),
+        false => Ok(()),
+    }
 }
 
 /// The server `selector` names: a label first, else an id, so a renamed label never hides one.
@@ -235,9 +225,21 @@ mod tests {
         Server {
             label: label.into(),
             id: id.into(),
-            url: "wss://100.64.0.1:7421/ws".into(),
-            fingerprint: "ab".repeat(32),
-            device: "d1".into(),
+            addresses: vec![
+                Address {
+                    route: Route::Https,
+                    url: "wss://100.64.0.1:7421/ws".into(),
+                    fingerprint: "ab".repeat(32),
+                    device: "d1".into(),
+                },
+                Address {
+                    route: Route::Ssh,
+                    url: "ssh://me@box".into(),
+                    fingerprint: String::new(),
+                    device: String::new(),
+                },
+            ],
+            answered: Some("wss://100.64.0.1:7421/ws".into()),
             enabled: true,
         }
     }
@@ -283,9 +285,16 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("wheel-servers-{}", std::process::id()));
         let path = dir.join("servers.toml");
         assert_eq!(load(&path).unwrap(), vec![]);
-        let list = vec![server("dev", "id-1"), Server { enabled: false, ..server("box", "id-2") }];
+        let list = vec![
+            server("dev", "id-1"),
+            Server { enabled: false, answered: None, ..server("box", "id-2") },
+        ];
         save(&path, &list).unwrap();
         assert_eq!(load(&path).unwrap(), list);
+        answered(&path, "id-2", "ssh://me@box").unwrap();
+        assert_eq!(load(&path).unwrap()[1].answered.as_deref(), Some("ssh://me@box"));
+        answered(&path, "id-2", "wss://elsewhere/ws").unwrap();
+        assert_eq!(load(&path).unwrap()[1].answered.as_deref(), Some("ssh://me@box"));
         let _ = std::fs::remove_dir_all(dir);
     }
 

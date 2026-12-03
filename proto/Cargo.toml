@@ -19,3 +19,5 @@ qrcode = { version = "0.14", default-features = false, optional = true }
 tls = ["dep:rustls", "dep:sha2", "dep:libc"]
 # The pairing code `wheel remote pair` and `wheeld pair` print, and its QR (`pairing`).
 pairing = ["dep:qrcode"]
+# A saved remote host and its addresses (`hosts`), which the Mac app and the CLI keep.
+hosts = []

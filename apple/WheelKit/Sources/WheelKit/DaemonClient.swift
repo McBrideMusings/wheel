@@ -89,8 +89,8 @@ public final class DaemonClient {
     private var logShipQueued = false
     /// How long a written line waits for others before the batch goes out.
     private let logBatchDelay: Duration
-    /// Refused handshakes in a row since the last connection.
-    private var refusals = 0
+    /// Refused handshakes in a row since the last connection; 0 after any other outcome.
+    public private(set) var refusals = 0
     /// Set when wheeld refused a batch; nothing more is sent until the next connection, so a wheeld
     /// that refuses every batch costs one batch per connection, not a loop.
     private var logRefused = false

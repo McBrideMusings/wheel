@@ -75,9 +75,9 @@ pub fn start(cx: &mut App, local: Endpoint) {
     ASKS.with(|a| *a.borrow_mut() = Some(asks));
     add(cx, local, "This Mac".into());
     for server in servers::load(&servers::default_file()).into_iter().filter(|s| s.enabled) {
-        match servers::endpoint(&server) {
-            Ok(endpoint) => add(cx, endpoint, server.name.clone()),
-            Err(e) => log(format!("server {} ({}): no endpoint: {e:#}", server.id, server.name)),
+        match servers::endpoint(&server, None) {
+            Ok(endpoint) => add(cx, endpoint, server.label.clone()),
+            Err(e) => log(format!("server {} ({}): no endpoint: {e:#}", server.id, server.label)),
         }
     }
     cx.spawn(async move |cx| {
@@ -208,7 +208,7 @@ fn run(cx: &mut App, ask: Ask) {
         Ask::Pair { window, code } => {
             let task = pair(cx, code, device_name());
             cx.spawn(async move |cx| {
-                let result = task.await.map(|s| s.name).map_err(|e| format!("{e:#}"));
+                let result = task.await.map(|s| s.label).map_err(|e| format!("{e:#}"));
                 cx.update(|cx| {
                     if let Some(handle) = crate::window_handle(&window) {
                         let _ = handle.update(cx, |client, _, cx| {
@@ -288,9 +288,9 @@ pub fn pair(cx: &mut App, code: String, device: String) -> Task<Result<servers::
     let job = cx.background_executor().spawn(async move { servers::pair(&servers::default_file(), &code, &device) });
     cx.spawn(async move |cx| {
         let server = job.await.inspect_err(|e| log(format!("pairing failed: {e:#}")))?;
-        log(format!("paired with server {} ({})", server.id, server.name));
-        let endpoint = servers::endpoint(&server).map_err(|e| anyhow!("paired with {}, but its address is unusable: {e:#}", server.name))?;
-        let name = server.name.clone();
+        log(format!("paired with server {} ({})", server.id, server.label));
+        let endpoint = servers::endpoint(&server, None).map_err(|e| anyhow!("paired with {}, but its address is unusable: {e:#}", server.label))?;
+        let name = server.label.clone();
         cx.update(|cx| add(cx, endpoint, name));
         Ok(server)
     })

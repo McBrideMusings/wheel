@@ -2,7 +2,8 @@
 # Check `wheel server` and the global `--server` (wheel-2aln.6, ADR-0057) against two throwaway
 # wheelds, each with its remote listener on 127.0.0.1: `server add` pairs with A's code and records
 # its id; `--server` reaches A's spaces and not B's; a renamed label still resolves by id; disable
-# refuses; an address that now leads to B is refused naming both ids; `remove` forgets it. The list
+# refuses; a dead address ahead of a live one is passed over and the live one remembered (ADR-0062);
+# an address that now leads to B is refused naming both ids; `remove` forgets it. The list
 # goes to a scratch file (WHEEL_SERVERS_FILE); the credential goes to the login Keychain under
 # "Wheel Server" and the scratch server's id, and `remove` takes it out. Prints PASS or FAIL per
 # check. Uses no GUI; kills what it starts by pid.
@@ -74,6 +75,35 @@ w server rename box local > /dev/null 2>&1 && fail "the label local is refused" 
 
 STATUS=$(w server status --url "ws://127.0.0.1:$AL/ws" --token-file "$T/a/support/token" 2>&1)
 echo "$STATUS" | grep -q "^box .*ok:" && pass "server status reports box ok" || fail "server status: $STATUS"
+
+# A server is a label and ordered addresses (ADR-0062). With an ssh address (no route built yet)
+# and a dead one ahead of A's, the dead one marked as the last to answer, a command skips the ssh
+# one, fails on the dead one, reaches A on the third, and remembers it.
+DEAD=$(port)
+python3 - "$T/servers.toml" "wss://127.0.0.1:$DEAD/ws" <<'PY'
+import json, sys, tomllib
+path, dead = sys.argv[1], sys.argv[2]
+with open(path, "rb") as f:
+    data = tomllib.load(f)
+server = data["server"][0]
+real = server["addresses"][0]
+server["addresses"] = [{"route": "ssh", "url": "ssh://me@127.0.0.1"}, {"route": "https", "url": dead, "fingerprint": real["fingerprint"]}, real]
+server["answered"] = dead
+value = lambda v: str(v).lower() if isinstance(v, bool) else json.dumps(v)
+lines = []
+for s in data["server"]:
+    lines += ["[[server]]"] + [f"{k} = {value(v)}" for k, v in s.items() if k != "addresses"]
+    for a in s["addresses"]:
+        lines += ["", "[[server.addresses]]"] + [f"{k} = {value(v)}" for k, v in a.items()]
+    lines.append("")
+open(path, "w").write("\n".join(lines))
+PY
+REAL_URL="wss://127.0.0.1:$AR/ws"
+w server list | grep -q "ssh://me@127.0.0.1, wss://127.0.0.1:$DEAD/ws, $REAL_URL" && pass "server list shows the addresses in order" || fail "server list: $(w server list 2>&1)"
+w --server box space ls 2>&1 | grep -q only-on-a && pass "a dead address ahead of a live one is passed over" || fail "ordered addresses: $(w --server box space ls 2>&1)"
+grep -q "^answered = \"$REAL_URL\"" "$T/servers.toml" && pass "the address that answered is remembered" || fail "answered: $(cat "$T/servers.toml")"
+STATUS=$(w server status --url "ws://127.0.0.1:$AL/ws" --token-file "$T/a/support/token" --json 2>&1)
+echo "$STATUS" | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin) if x['label']=='box'][0]; sys.exit(r['url'] != '$REAL_URL' or r['state'] != 'ok')" && pass "server status names the address that answered" || fail "status url: $STATUS"
 
 w server disable box > /dev/null
 w --server box space ls > /dev/null 2>&1 && fail "a disabled server is refused" || pass "a disabled server is refused"

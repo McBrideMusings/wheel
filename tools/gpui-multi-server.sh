@@ -4,6 +4,8 @@
 # its remote listener on 127.0.0.1. The hidden app (never shown, never focused) is driven through
 # its debug server: it pairs with B's code (POST /servers/pair), opens a window on B
 # (POST /servers/window) and a second window on A. Then:
+#   - with a dead address ahead of B's (ADR-0062), B's window passes over it and the app
+#     remembers B's address as the one that answered;
 #   - A's `wheel client ls` lists one client holding both A windows, B's lists one holding B's;
 #   - closing one A window drops only its view from A's list and leaves B's alone;
 #   - killing B leaves only B's window Down, drawn at link_opacity 0.5, and A's windows connected.
@@ -100,6 +102,24 @@ PAIRED=$(debug POST "/servers/pair?name=gpui-check" "$(on "$T/b" "$BL" remote pa
 grep -q "\"$B_ID\"" "$T/servers.json" && ! grep -qi credential "$T/servers.json" && pass "servers.json lists B and holds no credential" || fail "servers.json: $(cat "$T/servers.json" 2>&1)"
 security find-generic-password -s "Wheel App Server" -a "$B_ID" > /dev/null 2>&1 && pass "B's credential is in the Keychain" || fail "B's credential is in the Keychain"
 
+# A server is a label and ordered addresses (ADR-0062). Relaunched with an ssh address (no route
+# built yet) and a dead one ahead of B's, the dead one marked as the last to answer, B's window
+# passes over both, reaches B, and the app remembers B's address. No saved window comes back, so
+# W1 is again the launch's one window.
+B_URL="wss://127.0.0.1:$BR/ws"
+python3 - "$T/servers.json" "wss://127.0.0.1:$(port)/ws" <<'PY'
+import json, sys
+path, dead = sys.argv[1], sys.argv[2]
+servers = json.load(open(path))
+real = servers[0]["addresses"][0]
+servers[0]["addresses"] = [{"route": "ssh", "url": "ssh://me@127.0.0.1"}, {"route": "https", "url": dead, "fingerprint": real["fingerprint"]}, real]
+servers[0]["answered"] = dead
+json.dump(servers, open(path, "w"), indent=2)
+PY
+kill "$APP_PID" 2>/dev/null; wait "$APP_PID" 2>/dev/null
+rm -f "$T/windows.json"
+launch_app "$T/app-addresses.out" --space "$SA"
+W1=$(debug GET /state | field "d['window']")
 W2=$(debug POST "/servers/window?server=$B_ID" | field "d.get('window')")
 debug POST "/action?id=new-window" > /dev/null
 W3=
@@ -114,6 +134,7 @@ for _ in $(seq 1 50); do
 done
 STATE2=$(debug GET "/state?window=$W2")
 [ "$(echo "$STATE2" | field "d['window_server']")" = "$B_ID" ] && [ "$(echo "$STATE2" | field "d['active']")" = "$SB" ] && pass "window $W2 shows B's space $SB" || fail "window $W2: server $(echo "$STATE2" | field "d['window_server']"), active $(echo "$STATE2" | field "d['active']")"
+[ "$(field "d[0].get('answered')" < "$T/servers.json")" = "$B_URL" ] && pass "the window passed over the dead address and the app remembers B's" || fail "servers.json after the dead address: $(cat "$T/servers.json")"
 echo "$STATE2" | field "[s['name'] for s in d['spaces']]" | grep -q only-on-a && fail "B's window lists none of A's spaces" || pass "B's window lists none of A's spaces"
 [ -n "$W3" ] && [ "$(debug GET "/state?window=$W3" | field "d['window_server']")" = local ] && pass "window $W3 opens on A" || fail "a second window on A: '$W3'"
 sleep 1

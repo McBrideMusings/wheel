@@ -36,17 +36,48 @@ import Testing
         #expect(tree.readingOrder.map(\.id) == ["tl", "tr", "bl", "br"])
     }
 
-    /// The phone's list of paired wheelds: a second server is added, pairing one again replaces it
-    /// by its id even at a new address, and one with no id yet is matched by address.
+    /// The phone's list of hosts: a second server is added, pairing one again at a new address adds
+    /// that address to it by its id, and a code with no id yet is matched by address.
     @Test func keepsOneEntryPerServer() {
         let fp = String(repeating: "a", count: 64)
         let mac = Pairing(url: URL(string: "wss://10.0.0.1:7433/ws")!, token: "c1", certSha256: fp, server: "mac")
         let dev = Pairing(url: URL(string: "wss://10.0.0.2:7433/ws")!, token: "c2", certSha256: fp, server: "dev")
-        let list = [mac].keeping(dev)
+        let list = [SavedHost(mac)].keeping(dev)
         #expect(list.map(\.server) == ["mac", "dev"])
         let moved = Pairing(url: URL(string: "wss://100.64.0.9:7433/ws")!, token: "c3", certSha256: fp, server: "mac")
-        #expect(list.keeping(moved) == [moved, dev])
+        let again = list.keeping(moved)
+        #expect(again.map(\.server) == ["mac", "dev"])
+        #expect(again[0].addresses.map(\.url) == [mac.url, moved.url])
+        #expect(again[0].answered == moved.url)
+        #expect(again[0].addresses.map(\.token) == ["c3", "c3"])
         let unnamed = Pairing(url: dev.url, token: "c4", certSha256: fp)
-        #expect(list.keeping(unnamed) == [mac, unnamed])
+        let renewed = list.keeping(unnamed)
+        #expect(renewed.map(\.server) == ["mac", "dev"])
+        #expect(renewed[1].addresses.map(\.token) == ["c4"])
+    }
+
+    @Test func anAddressNamesItsRoute() {
+        let route = { HostRoute.of(URL(string: $0)!) }
+        #expect(route("ssh://me@box:2222") == .ssh)
+        #expect(route("https://wheel-mac.tail1234.ts.net") == .tailnet)
+        #expect(route("wss://Wheel-Mac.Tail1234.TS.NET:443/ws") == .tailnet)
+        #expect(route("wss://10.0.0.2:7430/ws") == .https)
+        #expect(route("https://ts.net.example.com") == .https)
+        #expect(route("ftp://box") == nil)
+    }
+
+    /// Dialling starts at the address that answered last, then walks the rest in order, wrapping,
+    /// past routes this app cannot dial.
+    @Test func dialsFromTheAddressThatAnswered() {
+        let address = { (url: String) in HostAddress(route: HostRoute.of(URL(string: url)!)!, url: URL(string: url)!, token: "t", certSha256: "ab") }
+        var host = SavedHost(server: "mac", label: "mac", addresses: ["ssh://me@a", "wss://b/ws", "https://n.t.ts.net", "wss://c/ws"].map(address))
+        #expect(host.next(after: nil)?.url.absoluteString == "wss://b/ws")
+        host.answered = URL(string: "wss://c/ws")
+        #expect(host.order.map(\.url.absoluteString) == ["wss://c/ws", "ssh://me@a", "wss://b/ws", "https://n.t.ts.net"])
+        #expect(host.next(after: nil)?.url.absoluteString == "wss://c/ws")
+        #expect(host.next(after: URL(string: "wss://c/ws"))?.url.absoluteString == "wss://b/ws")
+        #expect(host.next(after: URL(string: "wss://b/ws"))?.url.absoluteString == "wss://c/ws")
+        #expect(host.next(after: URL(string: "wss://b/ws"))?.pairing(server: "mac")?.token == "t")
+        #expect(SavedHost(server: nil, label: "a", addresses: [address("ssh://me@a")]).next(after: nil) == nil)
     }
 }

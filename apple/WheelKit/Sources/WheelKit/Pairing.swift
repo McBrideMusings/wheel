@@ -120,23 +120,3 @@ extension Node {
             .map { ($0.id, $0.kind) }
     }
 }
-
-extension Array where Element == Pairing {
-    /// The list with `pairing` kept: it takes the place of the entry for the same wheeld (the same
-    /// server id, else the same address), so pairing a server again never lists it twice; a new
-    /// wheeld goes last.
-    public func keeping(_ pairing: Pairing) -> [Pairing] {
-        var list = self
-        let same: (Pairing) -> Bool = { held in
-            if let id = pairing.server, let heldId = held.server { return id == heldId }
-            return held.url == pairing.url
-        }
-        if let i = list.firstIndex(where: same) {
-            list[i] = pairing
-            list.removeAll { $0 != pairing && same($0) }
-        } else {
-            list.append(pairing)
-        }
-        return list
-    }
-}

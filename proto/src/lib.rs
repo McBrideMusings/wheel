@@ -9,6 +9,8 @@
 //! Terminal bytes travel base64-encoded.
 
 mod finder;
+#[cfg(feature = "hosts")]
+pub mod hosts;
 mod ops;
 #[cfg(feature = "tls")]
 pub mod net;

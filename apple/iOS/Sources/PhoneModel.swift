@@ -35,7 +35,12 @@ final class PhoneModel {
         Log.info("task stop \(chat.name)/\(task): asked")
         client.send(.taskStop(req: req, agent: chat.name, task: task))
     }
+    /// The host this model reaches, as the Keychain keeps it: a label and its addresses (ADR-0062).
+    private(set) var saved: SavedHost?
+    /// The address being dialled or connected, as what the connection pins and presents.
     private(set) var pairing: Pairing?
+    /// The address being dialled has answered since it was picked; one that never did makes way for the next.
+    @ObservationIgnored private var addressAnswered = false
     private(set) var connection: DaemonClient.Connection = .connecting
     /// Set when the Mac presented a certificate other than the one the pairing pins.
     private(set) var certificateMismatch = false
@@ -113,17 +118,17 @@ final class PhoneModel {
         showTerm()
     }
 
-    private static func pinsKey(_ pairing: Pairing) -> String { "pins \(pairing.url.absoluteString)" }
+    private static func pinsKey(_ host: SavedHost) -> String { "pins \(host.key)" }
 
     private func savePins() {
-        guard let pairing else { return }
-        UserDefaults.standard.set(pins.bySpace, forKey: Self.pinsKey(pairing))
+        guard let saved else { return }
+        UserDefaults.standard.set(pins.bySpace, forKey: Self.pinsKey(saved))
     }
 
     /// The pins saved at the last launch for this Mac.
     private func restorePins() {
-        let saved = pairing.flatMap { UserDefaults.standard.dictionary(forKey: Self.pinsKey($0)) as? [String: [String]] } ?? [:]
-        pins = Pins(saved)
+        let kept = saved.flatMap { UserDefaults.standard.dictionary(forKey: Self.pinsKey($0)) as? [String: [String]] } ?? [:]
+        pins = Pins(kept)
         sheets = [:]
         Log.info("pins restored: \(pins.bySpace.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.joined(separator: ","))" }.joined(separator: " "))")
     }
@@ -310,7 +315,7 @@ final class PhoneModel {
         get { access(keyPath: \.closedLacks); return UserDefaults.standard.string(forKey: serverBehindKey) }
         set { withMutation(keyPath: \.closedLacks) { UserDefaults.standard.set(newValue, forKey: serverBehindKey) } }
     }
-    private var serverBehindKey: String { "serverBehind.\(pairing?.url.absoluteString ?? "")" }
+    private var serverBehindKey: String { "serverBehind.\(saved?.key ?? "")" }
 
 
     /// The upload client for the connected Mac, with this device's current credential.
@@ -395,18 +400,24 @@ final class PhoneModel {
         islandAnswers = [:]
     }
 
-    /// Connect with a pairing the Keychain kept.
-    func resume(_ saved: Pairing) {
+    /// Connect to a host the Keychain kept, at the address that answered last.
+    func resume(_ kept: SavedHost) {
         #if DEBUG
         watchToolbarPresses()
         #endif
         guard client == nil else { return }
-        pairing = saved
+        saved = kept
         // A server that is down at launch still shows the name and mark it last reported.
-        if let last = UserDefaults.standard.dictionary(forKey: Self.hostKey(saved)) as? [String: String] {
+        if let last = UserDefaults.standard.dictionary(forKey: Self.hostKey(kept)) as? [String: String] {
             host = HostAccess(exe: "", id: last["id"], name: last["name"], color: last["color"], platform: last["platform"], folders: [])
         }
-        open(saved)
+        guard let first = kept.next(after: nil)?.pairing(server: kept.server) else {
+            Log.info("server \(kept.label): no address this phone can dial yet")
+            connection = .unreachable("No address this iPhone can reach yet.")
+            return
+        }
+        pairing = first
+        open(first)
     }
 
     /// Called once a pairing code this model tried is kept: the server list takes the model in.
@@ -419,13 +430,13 @@ final class PhoneModel {
     /// a pairing from before server ids connects.
     var serverId: String? {
         if let id = host?.id, !id.isEmpty { return id }
-        return pairing?.server
+        return saved?.server ?? pairing?.server
     }
 
     /// The server's name for people: its `server.name`, else the host its pairing reaches.
     var serverName: String {
         if let name = host?.name, !name.isEmpty { return name }
-        return (pairing ?? trying)?.url.host() ?? "Server"
+        return saved?.label ?? trying?.url.host() ?? "Server"
     }
 
     /// Whether the phone shows this server now. A server not shown streams no terminal and holds
@@ -466,10 +477,11 @@ final class PhoneModel {
 
     func unpair() {
         close()
-        if let pairing {
-            PairingStore.remove(pairing)
-            UserDefaults.standard.removeObject(forKey: Self.hostKey(pairing))
+        if let saved {
+            PairingStore.remove(saved)
+            UserDefaults.standard.removeObject(forKey: Self.hostKey(saved))
         }
+        saved = nil
         pairing = nil
         host = nil
         trying = nil
@@ -527,6 +539,7 @@ final class PhoneModel {
 
     private func open(_ p: Pairing) {
         generation += 1
+        addressAnswered = false
         let mine = generation
         consoleReqs = [:]
         pageDaemon.url = p.url
@@ -535,8 +548,9 @@ final class PhoneModel {
         // A pairing code's token is good once: the daemon spends it and answers with this device's
         // own credential (`.paired`), which every later connection presents.
         let endpoint = DaemonEndpoint(url: p.url, token: DaemonEndpoint.token(p.token), pairingAs: trying == nil ? nil : UIDevice.current.name)
+        // Each dial pins the address being dialled, which moves on when one never answers.
         let client = DaemonClient(endpoint: endpoint) { [weak self] url in
-            PinnedWebSocket(url: url, pairing: p) {
+            PinnedWebSocket(url: url, pairing: self?.pairing ?? p) {
                 Task { @MainActor in
                     if let self, self.generation == mine { self.pinFailed() }
                 }
@@ -570,10 +584,17 @@ final class PhoneModel {
                 settingChangeReqs = [:]
                 for tray in trays.values { tray.connected() }
             }
+            // A refused credential is the host's answer at every address it shares, so it never moves on.
+            if case .unreachable = state, trying == nil, !addressAnswered, self.client?.refusals == 0 { nextAddress() }
+            // A connection that dropped gets one more try at its address before the next one.
+            if wasConnected, state != .connected { addressAnswered = false }
+            if case .connected = state, trying == nil { markAnswered() }
             if case .connected = state, let trying {
                 self.trying = nil
-                let status = PairingStore.keep(trying)
-                if status == errSecSuccess {
+                addressAnswered = true
+                let (status, kept) = PairingStore.keep(trying)
+                if status == errSecSuccess, let kept {
+                    saved = kept
                     pairing = trying
                     Log.info("paired with \(trying.url.absoluteString) (server \(trying.server ?? "unnamed"))")
                     onPaired?(self)
@@ -612,22 +633,47 @@ final class PhoneModel {
         client.start()
     }
 
-    /// Keep who the wheeld says it is, and record its id with a pairing kept before it said one.
+    /// Keep who the wheeld says it is, and record its id with a host kept before it said one.
     private func named(_ host: HostAccess) {
+        if let id = host.id, !id.isEmpty, var held = saved, held.server != id {
+            held.server = id
+            if PairingStore.keep(held) == errSecSuccess {
+                saved = held
+                pairing?.server = id
+                Log.info("host \(held.label) is server \(id)")
+            }
+        }
         if self.host != host {
             self.host = host
-            if let pairing {
+            if let saved {
                 let last = ["id": host.id, "name": host.name, "color": host.color, "platform": host.platform].compactMapValues { $0 }
-                UserDefaults.standard.set(last, forKey: Self.hostKey(pairing))
+                UserDefaults.standard.set(last, forKey: Self.hostKey(saved))
             }
             Log.info("server \(host.name ?? "unnamed") id \(host.id ?? "none") colour \(host.color ?? "none") platform \(host.platform ?? "none")")
         }
-        guard let id = host.id, !id.isEmpty, var held = pairing, held.server != id else { return }
-        held.server = id
+    }
+
+    /// The address being dialled answered: it is the one the host tries first from now on.
+    private func markAnswered() {
+        addressAnswered = true
+        guard var held = saved, let url = pairing?.url, held.answered != url else { return }
+        held.answered = url
         if PairingStore.keep(held) == errSecSuccess {
-            pairing = held
-            Log.info("pairing \(held.url.absoluteString) is server \(id)")
+            saved = held
+            Log.info("host \(held.label) answered at \(url.absoluteString)")
         }
+    }
+
+    /// The address being dialled never answered: the client's next retry dials the host's next one.
+    private func nextAddress() {
+        guard let saved, let current = pairing, let next = saved.next(after: current.url), next.url != current.url,
+              let dial = next.pairing(server: saved.server) else { return }
+        Log.info("host \(saved.label): \(current.url.absoluteString) did not answer; trying \(next.url.absoluteString)")
+        pairing = dial
+        pageDaemon.url = dial.url
+        pageDaemon.token = dial.token
+        pageDaemon.pairing = dial
+        client?.endpoint = DaemonEndpoint(url: dial.url, token: DaemonEndpoint.token(dial.token))
     }
 
     private func pinFailed() {
@@ -1498,31 +1544,31 @@ final class PhoneModel {
     /// The view saved at the last launch for this Mac, restored once the first layout is here: the
     /// session, space and pane. A saved pane that is gone falls back to the space's first page.
     private func restoreView() {
-        let saved = pairing.flatMap { UserDefaults.standard.dictionary(forKey: Self.viewKey($0)) as? [String: String] } ?? [:]
-        let (restored, took) = SessionView.restored(session: saved["session"], space: saved["space"], in: sessions)
+        let kept = saved.flatMap { UserDefaults.standard.dictionary(forKey: Self.viewKey($0)) as? [String: String] } ?? [:]
+        let (restored, took) = SessionView.restored(session: kept["session"], space: kept["space"], in: sessions)
         view = restored
-        if let pane = saved["pane"], let i = spaces.firstIndex(where: { $0.id == restored.space }), spaces[i].allPanes.contains(where: { $0.id == pane }) {
+        if let pane = kept["pane"], let i = spaces.firstIndex(where: { $0.id == restored.space }), spaces[i].allPanes.contains(where: { $0.id == pane }) {
             spaces[i].focus = pane
         }
-        Log.info("restored last view session=\(saved["session"] ?? "-") space=\(saved["space"] ?? "-") pane=\(saved["pane"] ?? "-"): took \(took), showing \(view.session ?? "none")/\(view.space ?? "none")/\(activeSpace?.focus ?? "none")")
+        Log.info("restored last view session=\(kept["session"] ?? "-") space=\(kept["space"] ?? "-") pane=\(kept["pane"] ?? "-"): took \(took), showing \(view.session ?? "none")/\(view.space ?? "none")/\(activeSpace?.focus ?? "none")")
     }
 
     /// Save what the phone shows for this Mac: the session, space and pane. Nothing is saved until the launch's first layout has restored the last save.
     private func saveView() {
-        guard let pairing, !restorePending else { return }
+        guard let saved, !restorePending else { return }
         let shown = spaces.first { $0.id == view.space }
-        var saved: [String: String] = [:]
-        saved["session"] = view.session
-        saved["space"] = shown?.id
-        saved["pane"] = shown?.focus
-        UserDefaults.standard.set(saved, forKey: Self.viewKey(pairing))
+        var shownView: [String: String] = [:]
+        shownView["session"] = view.session
+        shownView["space"] = shown?.id
+        shownView["pane"] = shown?.focus
+        UserDefaults.standard.set(shownView, forKey: Self.viewKey(saved))
     }
 
     /// The name and mark each paired wheeld last reported.
-    private static func hostKey(_ pairing: Pairing) -> String { "serverHost \(pairing.url.absoluteString)" }
+    private static func hostKey(_ host: SavedHost) -> String { "serverHost \(host.key)" }
 
     /// Each Mac's ids are its own, so the view is saved per paired daemon.
-    private static func viewKey(_ pairing: Pairing) -> String { "lastView \(pairing.url.absoluteString)" }
+    private static func viewKey(_ host: SavedHost) -> String { "lastView \(host.key)" }
 
     /// Tell the daemon what this phone shows (`client_ls` lists it); only a change is sent.
     private func reportView() {

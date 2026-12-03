@@ -576,7 +576,7 @@ async fn debug_pair(request: &debug::Request, cx: &mut gpui::AsyncApp) -> (Strin
     let (code, name) = (request.body.clone(), request.query.get("name").cloned().unwrap_or_else(|| "Wheel app".to_owned()));
     let paired = cx.update(|cx| directory::pair(cx, code, name)).await;
     match paired {
-        Ok(server) => ("200 OK".to_owned(), serde_json::json!({"id": server.id, "name": server.name, "url": server.url, "device": server.device})),
+        Ok(server) => ("200 OK".to_owned(), serde_json::json!({"id": server.id, "label": server.label, "addresses": server.addresses, "device": server.device()})),
         Err(e) => ("400 Bad Request".to_owned(), debug::error(&format!("{e:#}"))),
     }
 }
@@ -586,7 +586,7 @@ async fn debug_pair(request: &debug::Request, cx: &mut gpui::AsyncApp) -> (Strin
 fn debug_server_window(cx: &mut App, window: view::ClientWindow, request: &debug::Request) -> (String, serde_json::Value) {
     let Some(id) = request.query.get("server") else { return ("400 Bad Request".to_owned(), debug::error("server=<id> is required")) };
     let Some(server) = servers::load(&servers::default_file()).into_iter().find(|s| &s.id == id) else { return ("404 Not Found".to_owned(), debug::error("no paired server with that id")) };
-    let endpoint = match servers::endpoint(&server) {
+    let endpoint = match servers::endpoint(&server, None) {
         Ok(e) => e,
         Err(e) => return ("500 Internal Server Error".to_owned(), debug::error(&format!("{e:#}"))),
     };
@@ -909,7 +909,7 @@ pub fn open_saved(cx: &mut App, endpoint: daemon::Endpoint, space: Option<String
                 eprintln!("wheel-gpui: a saved window on {id} stays closed: that wheeld is turned off");
                 Reach::Hold
             }
-            Some(s) => match servers::endpoint(s) {
+            Some(s) => match servers::endpoint(s, None) {
                 Ok(endpoint) => Reach::Open(Box::new(endpoint)),
                 Err(e) => {
                     eprintln!("wheel-gpui: a saved window on {id} stays closed: {e:#}");

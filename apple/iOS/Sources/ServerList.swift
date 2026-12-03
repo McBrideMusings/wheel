@@ -37,18 +37,31 @@ final class ServerList {
         if let marks = env["WHEEL_LOG_MARKS"] { Log.file.writeMarks(marks) }
         // A UI test starts from no paired server: the simulator's Keychain outlives an uninstall.
         if env["WHEEL_FORGET_SERVERS"] != nil {
-            for pairing in PairingStore.all() { PairingStore.remove(pairing) }
+            for host in PairingStore.all() { PairingStore.remove(host) }
             Log.info("servers: forgot every pairing (WHEEL_FORGET_SERVERS)")
         }
         #endif
-        for pairing in PairingStore.all() where !servers.contains(where: { $0.pairing?.url == pairing.url }) {
+        #if DEBUG
+        // A check's dead address: every kept host lists it first, as the one that answered last, so
+        // the launch must pass over it to the next (ADR-0062).
+        if let dead = env["WHEEL_DEAD_ADDRESS"].flatMap({ URL(string: $0) }) {
+            for var host in PairingStore.all() where !host.addresses.contains(where: { $0.url == dead }) {
+                guard let live = host.addresses.first(where: { $0.route == .https }) else { continue }
+                host.addresses.insert(HostAddress(route: .https, url: dead, token: live.token, certSha256: live.certSha256), at: 0)
+                host.answered = dead
+                PairingStore.keep(host)
+            }
+            Log.info("servers: \(dead.absoluteString) listed first on every host (WHEEL_DEAD_ADDRESS)")
+        }
+        #endif
+        for host in PairingStore.all() where !servers.contains(where: { $0.saved?.isSame(as: host) == true }) {
             let model = make()
             servers.append(model)
-            model.resume(pairing)
+            model.resume(host)
         }
         let saved = UserDefaults.standard.string(forKey: Self.shownKey)
-        show(servers.first { $0.pairing?.url.absoluteString == saved } ?? servers.first)
-        Log.info("servers: \(servers.count) paired, showing \(shown?.pairing?.url.absoluteString ?? "none")")
+        show(servers.first { $0.saved?.key == saved } ?? servers.first)
+        Log.info("servers: \(servers.count) paired, showing \(shown?.saved?.label ?? "none")")
         #if DEBUG
         // `WHEEL_PAIR_JSON` is pasted pairing codes: one code's JSON, or a JSON array of them, each
         // added as Add Server… adds it.
@@ -172,7 +185,7 @@ final class ServerList {
         model?.setOnScreen(true)
         guard shown !== model else { return }
         shown = model
-        UserDefaults.standard.set(model?.pairing?.url.absoluteString, forKey: Self.shownKey)
+        UserDefaults.standard.set(model?.saved?.key, forKey: Self.shownKey)
         if let model { Log.info("showing server \(model.serverName)") }
     }
 
@@ -192,9 +205,8 @@ final class ServerList {
         if adding === model { adding = make() }
         trials.removeAll { $0 === model }
         let same: (PhoneModel) -> Bool = { other in
-            guard other !== model, let mine = model.pairing, let theirs = other.pairing else { return false }
-            if let id = mine.server, let held = theirs.server { return id == held }
-            return mine.url == theirs.url
+            guard other !== model, let mine = model.saved, let theirs = other.saved else { return false }
+            return mine.isSame(as: theirs)
         }
         if let i = servers.firstIndex(where: same) {
             // Paired again: the new model takes the old one's place, as its Keychain entry does.

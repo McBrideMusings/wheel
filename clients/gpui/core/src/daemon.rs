@@ -68,13 +68,14 @@ impl Endpoint {
     /// The same endpoint with its credential read again, so a reconnect never reuses old text:
     /// wheeld writes a new token when it starts without one, and a remote paired again (after
     /// `wheel remote revoke`, or with a new certificate) has a new credential and fingerprint in
-    /// the server list and the Keychain.
-    pub fn reread(&self) -> Result<Self> {
+    /// the server list and the Keychain. A remote whose last attempt never came up (`advance`)
+    /// moves on to its next address (ADR-0062).
+    pub fn reread(&self, advance: bool) -> Result<Self> {
         if let Some(remote) = &self.remote {
             let list = crate::servers::load(&crate::servers::default_file());
             let server = list.iter().find(|s| s.id == remote.id).ok_or_else(|| anyhow::anyhow!("server {} is no longer paired", remote.id))?;
             anyhow::ensure!(server.enabled, "server {} is turned off", remote.id);
-            return crate::servers::endpoint(server);
+            return crate::servers::endpoint(server, advance.then_some(self.url.as_str()));
         }
         let mut endpoint = Self::new(&self.url, &self.token_file)?;
         endpoint.service = self.service.clone();
@@ -375,10 +376,13 @@ fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::u
     // A remote wheeld that is unpaired or turned off is not dialled again with its old credential.
     let mut paused = false;
     loop {
+        // A remote whose attempt never came up tries its next address on the next round.
+        let mut advance = false;
         match if paused { None } else { Some(session(&endpoint, outgoing, woken, &mut hub)) } {
             None => {}
             Some(Ended::ClientGone) => return,
             Some(Ended::Lost { was_up, reason }) => {
+                advance = !was_up;
                 hub.up = None;
                 if was_up {
                     failures = 0;
@@ -412,7 +416,7 @@ fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::u
             }
         }
         paused = false;
-        match endpoint.reread() {
+        match endpoint.reread(advance) {
             Ok(fresh) => endpoint = fresh,
             Err(error) => {
                 paused = endpoint.remote.is_some();
@@ -520,6 +524,11 @@ fn session(endpoint: &Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os:
                         let first = offer.is_none();
                         offer = Some(fresh);
                         if first {
+                            if let Some(remote) = &endpoint.remote
+                                && let Err(error) = crate::servers::answered(&crate::servers::default_file(), &remote.id, &endpoint.url)
+                            {
+                                eprintln!("wheel: keeping which address answered for {}: {error:#}", remote.id);
+                            }
                             hub.up = Some(endpoint.clone());
                             hub.outage = None;
                             hub.announced = None;

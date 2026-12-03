@@ -2,8 +2,8 @@ import Foundation
 import Security
 import WheelKit
 
-/// Every wheeld this phone is paired with, in the order they were paired, kept in the Keychain as
-/// one JSON list of the pairings their codes carried with each device credential (ADR-0057).
+/// Every wheeld this phone reaches, in the order they were added, kept in the Keychain as one JSON
+/// list of hosts, each a label and its addresses with this device's credential (ADR-0057, ADR-0062).
 enum PairingStore {
     private static func query(_ account: String) -> [String: Any] { [
         kSecClass as String: kSecClassGenericPassword,
@@ -11,28 +11,29 @@ enum PairingStore {
         kSecAttrAccount as String: account,
     ] }
 
-    private static let listAccount = "pairings"
-    /// Where a build that held one pairing kept it; `all()` moves it into the list once.
-    private static let singleAccount = "pairing"
+    private static let listAccount = "hosts"
 
-    static func all() -> [Pairing] {
-        if let list: [Pairing] = read(listAccount) { return list }
-        guard let single: Pairing = read(singleAccount) else { return [] }
-        let list = [single]
-        if write(list) == errSecSuccess { SecItemDelete(query(singleAccount) as CFDictionary) }
-        return list
+    static func all() -> [SavedHost] {
+        read(listAccount) ?? []
     }
 
-    /// Keep `pairing`, in place of the entry for the same wheeld when there is one.
-    @discardableResult
-    static func keep(_ pairing: Pairing) -> OSStatus {
-        write(all().keeping(pairing))
+    /// Keep `pairing`'s address on the host it reaches, or as a new host; returns the host kept.
+    static func keep(_ pairing: Pairing) -> (OSStatus, SavedHost?) {
+        let list = all().keeping(pairing)
+        let kept = list.first { $0.isSame(as: SavedHost(pairing)) }
+        return (write(list), kept)
     }
 
-    /// Forget the wheeld `pairing` reaches.
+    /// Keep `host` in place of the entry for the same wheeld.
     @discardableResult
-    static func remove(_ pairing: Pairing) -> OSStatus {
-        write(all().filter { $0.url != pairing.url })
+    static func keep(_ host: SavedHost) -> OSStatus {
+        write(all().keeping(host))
+    }
+
+    /// Forget `host`.
+    @discardableResult
+    static func remove(_ host: SavedHost) -> OSStatus {
+        write(all().filter { !$0.isSame(as: host) })
     }
 
     private static func read<T: Decodable>(_ account: String) -> T? {
@@ -44,7 +45,7 @@ enum PairingStore {
         return try? JSONDecoder().decode(T.self, from: data)
     }
 
-    private static func write(_ list: [Pairing]) -> OSStatus {
+    private static func write(_ list: [SavedHost]) -> OSStatus {
         guard let data = try? JSONEncoder().encode(list) else { return errSecParam }
         SecItemDelete(query(listAccount) as CFDictionary)
         var q = query(listAccount)

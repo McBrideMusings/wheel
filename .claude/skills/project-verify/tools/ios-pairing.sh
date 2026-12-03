@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # § iOS app shell: the phone pairs with a one-time token, keeps its own credential, reconnects
-# after a relaunch with no code, and is refused once the Mac revokes it. Installs the built
+# after a relaunch with no code, passes over a dead address ahead of the live one (ADR-0062), and
+# is refused once the Mac revokes it. Installs the built
 # WheelPhone into a pool simulator, pairs it with this script's own daemon and reads the app's
 # phone.log and the daemon's log.
 #
@@ -44,7 +45,8 @@ phone_lines() { wc -l <"$PLOG" 2>/dev/null || echo 0; }
 
 # 1. pair with the one-time token
 code="$(w remote pair --address "$HOST")"
-SIMCTL_CHILD_WHEEL_PAIR_JSON="$code" xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
+# A pool simulator's Keychain outlives an uninstall: the first launch forgets hosts other checks kept.
+SIMCTL_CHILD_WHEEL_FORGET_SERVERS=1 SIMCTL_CHILD_WHEEL_PAIR_JSON="$code" xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
 check "the phone pairs" wait_plog "paired with wss://$HOST:$RPORT/ws" 40
 check "the phone holds the credential the daemon issued" wait_plog "device d1 paired; holding its credential"
 check "the daemon lists the device connected" poll 10 sh -c "'$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' remote devices | grep -q '^d1 .*connected'"
@@ -58,6 +60,22 @@ check "a relaunch with no code reconnects" poll 30 sh -c "tail -n +$((M + 1)) '$
 check "the relaunch did not spend a pairing code" sh -c "! tail -n +$((M + 1)) '$PLOG' | grep -q 'pairing from WHEEL_PAIR_JSON'"
 check "the relaunch shows the layout" sh -c "tail -n +$((M + 1)) '$PLOG' | grep -q 'layout: 1 spaces'"
 check "the daemon did not issue a second pairing" sh -c "[ \"\$(grep -c 'paired a device' '$(LOG)')\" = 1 ]"
+
+# 2b. a host is a label and ordered addresses (ADR-0062): with a dead address listed first and
+# marked as the one that answered last (WHEEL_DEAD_ADDRESS, Debug only), a relaunch passes over it
+# and remembers the live one, and the next relaunch dials the live one first.
+DEAD="wss://127.0.0.1:$(pick_port)/ws"
+stop_app
+M="$(phone_lines)"
+SIMCTL_CHILD_WHEEL_DEAD_ADDRESS="$DEAD" xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
+check "the dead address is dialled first and passed over" poll 30 sh -c "tail -n +$((M + 1)) '$PLOG' | grep -q '$DEAD did not answer; trying wss://$HOST:$RPORT/ws'"
+check "the next address connects" poll 30 sh -c "tail -n +$((M + 1)) '$PLOG' | grep -q 'connected to wss://$HOST:$RPORT/ws'"
+check "the live address is remembered" poll 10 sh -c "tail -n +$((M + 1)) '$PLOG' | grep -q 'answered at wss://$HOST:$RPORT/ws'"
+stop_app
+M="$(phone_lines)"
+xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
+check "a relaunch dials the remembered address" poll 30 sh -c "tail -n +$((M + 1)) '$PLOG' | grep -q 'connected to wss://$HOST:$RPORT/ws'"
+check "the relaunch never dials the dead address" sh -c "! tail -n +$((M + 1)) '$PLOG' | grep -q 'did not answer; trying wss://$HOST:$RPORT/ws'"
 
 # 3. revoke
 w remote revoke d1 >/dev/null
