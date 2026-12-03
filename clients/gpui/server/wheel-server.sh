@@ -9,8 +9,10 @@
 #   wheel-server.sh start     copy this app's version if it is not there yet, and load the agent if
 #                             launchd has no job for it. A job that is running is left alone
 #                             (ADR-0020: a client deploy never restarts the server).
-#   wheel-server.sh restart   make this app's version Current and run it: the owner's step, it ends
-#                             every terminal and agent.
+#   wheel-server.sh restart   make this app's version Current and run it: the owner's step. A running
+#                             wheeld that has the server_reexec op re-executes itself in place
+#                             (ADR-0063): terminals keep running, agents restart. Otherwise launchd
+#                             restarts the job, which ends every terminal and agent.
 #   wheel-server.sh stop      unload the agent and keep it from loading at login.
 #   wheel-server.sh rollbackable   print the version `rollback` would run and exit 0 when the agent
 #                             is loaded and an older version than Current is kept; else say why.
@@ -112,6 +114,25 @@ bootstrap() {
   launchctl bootstrap "$DOMAIN" "$PLIST"
 }
 
+wheel_cli() {
+  "$APP/Contents/Helpers/wheel" --url "ws://$LISTEN/ws" \
+    --token-file "$HOME/Library/Application Support/$INSTANCE/token" "$@"
+}
+
+# Ask the running wheeld to re-execute itself, then wait for it to answer as this version. Returns 1
+# when it took no request (one built before server_reexec), so the caller restarts the job instead.
+reexec() {
+  wheel_cli restart >/dev/null 2>&1 || return 1
+  local source
+  for _ in $(seq 300); do
+    sleep 0.1
+    source="$(wheel_cli status 2>/dev/null | plutil -extract host.source raw -o - - 2>/dev/null || true)"
+    [ "$source" = "$HASH" ] && return 0
+  done
+  echo "$LABEL took the re-exec but has not answered as $HASH within 30 s (last: ${source:-no answer})" >&2
+  exit 1
+}
+
 case "${1:-}" in
   start)
     install_version
@@ -142,7 +163,9 @@ case "${1:-}" in
         for _ in $(seq 50); do loaded || break; sleep 0.1; done
       fi
     fi
-    if loaded; then
+    if loaded && reexec; then
+      say "$LABEL re-executed in place, running $HASH; terminals kept running"
+    elif loaded; then
       launchctl kickstart -k "$DOMAIN/$LABEL"
       say "$LABEL restarted, running $HASH"
     else

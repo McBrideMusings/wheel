@@ -1,11 +1,14 @@
 //! One terminal: a shell on a PTY, the screen it draws, and a broadcast of what comes next.
 
 use std::io::{Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::thread::JoinHandleExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc as std_mpsc;
 use std::sync::{Arc, Condvar, Mutex};
 
 use anyhow::{Context, Result};
+use base64::Engine;
 use ghostty_vt::fmt::{Format, Formatter, FormatterOptions};
 use ghostty_vt::screen::Screen;
 use ghostty_vt::terminal::{Mode, Options, Terminal};
@@ -102,6 +105,71 @@ enum ScreenMsg {
     Exited(Option<u32>),
     /// With whole lines or as a terminal draws it (see [`replay`]).
     Attach(oneshot::Sender<Attachment>, bool),
+    /// The screen encoded whole (`ghostty_vt::snapshot`), and the exit status if the shell ended.
+    Freeze(std_mpsc::Sender<FrozenScreen>),
+}
+
+/// The screen encoded whole, and the exit status if the shell ended.
+type FrozenScreen = (ghostty_vt::error::Result<Vec<u8>>, Option<Option<u32>>);
+
+/// What the reader thread runs once the PTY closes: wait for the shell and say how it ended.
+type Wait = Box<dyn FnOnce() -> Option<u32> + Send>;
+
+/// How [`Term::freeze`] stops the reader thread: the flag it reads between reads, whether it has
+/// stopped, and its handle, kept unjoined so its thread id stays valid to signal.
+#[derive(Default)]
+struct ReaderStop {
+    stop: Arc<AtomicBool>,
+    /// The PTY closed: the reader read its last byte and is waiting for the shell to exit.
+    eof: Arc<AtomicBool>,
+    done: Arc<(Mutex<bool>, Condvar)>,
+    thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+/// Everything [`Term::start`] starts a terminal's threads from.
+struct Start {
+    id: String,
+    pid: Option<u32>,
+    cwd: String,
+    master: Box<dyn MasterPty + Send>,
+    killer: Box<dyn ChildKiller + Send + Sync>,
+    /// None when the shell has already ended.
+    wait: Option<Wait>,
+    cols: u16,
+    rows: u16,
+    /// The screen an earlier wheeld drew, encoded; None for a new, empty one.
+    screen: Option<Vec<u8>>,
+    kept: Kept,
+}
+
+/// What a terminal an earlier wheeld ran carries over besides its screen.
+#[derive(Default)]
+struct Kept {
+    title: Option<String>,
+    exited: Option<Option<u32>>,
+    job_seen: bool,
+    records: crate::program_status::Records,
+    started: Option<std::time::Instant>,
+}
+
+/// One terminal as [`Term::freeze`] leaves it for the next wheeld, in the handoff file.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Frozen {
+    pub id: String,
+    /// The PTY master, open across the exec.
+    pub fd: RawFd,
+    pub pid: Option<u32>,
+    pub cwd: String,
+    pub cols: u16,
+    pub rows: u16,
+    pub title: Option<String>,
+    /// Some once the shell has ended, with its exit status.
+    pub exited: Option<Option<u32>>,
+    pub job_seen: bool,
+    pub age_ms: u64,
+    pub records: crate::program_status::Records,
+    /// `ghostty_vt::snapshot::encode` of the screen, base64.
+    pub screen: String,
 }
 
 pub struct Term {
@@ -124,6 +192,7 @@ pub struct Term {
     /// What the terminal's programs reported about themselves, in band.
     status: Mutex<crate::program_status::Records>,
     on_status: OnStatus,
+    reader: ReaderStop,
 }
 
 impl Term {
@@ -165,7 +234,7 @@ impl Term {
         mut cmd: CommandBuilder,
         cols: u16,
         rows: u16,
-        (on_title, on_status): (OnTitle, OnStatus),
+        callbacks: (OnTitle, OnStatus),
     ) -> Result<Arc<Term>> {
         let pair = native_pty_system()
             .openpty(PtySize {
@@ -183,8 +252,83 @@ impl Term {
             .context("spawn terminal process")?;
         drop(pair.slave);
         let pid = child.process_id();
-        let mut reader = pair.master.try_clone_reader().context("clone pty reader")?;
-        let mut writer = pair.master.take_writer().context("take pty writer")?;
+        let killer = child.clone_killer();
+        let wait: Wait = Box::new(move || child.wait().ok().map(|s| s.exit_code()));
+        Term::start(
+            Start {
+                id,
+                pid,
+                cwd,
+                master: pair.master,
+                killer,
+                wait: Some(wait),
+                cols,
+                rows,
+                screen: None,
+                kept: Kept::default(),
+            },
+            callbacks,
+        )
+    }
+
+    /// Take over a terminal an earlier wheeld froze ([`Term::freeze`]) before it re-executed
+    /// this one: its PTY master is still open as `frozen.fd`, and its shell, still this process's
+    /// child, goes on writing to it. A screen that does not decode starts blank rather than ending
+    /// the shell and the job it runs. Blocking: call from a blocking context.
+    pub(crate) fn adopt(frozen: Frozen, callbacks: (OnTitle, OnStatus)) -> Result<Arc<Term>> {
+        anyhow::ensure!(
+            unsafe { libc::isatty(frozen.fd) } == 1,
+            "fd {} is not a terminal",
+            frozen.fd
+        );
+        // SAFETY: the handoff names fds the exec kept open for this process, each once.
+        let fd = unsafe { OwnedFd::from_raw_fd(frozen.fd) };
+        cloexec(fd.as_raw_fd(), true).context("mark the adopted PTY close-on-exec")?;
+        let screen = match base64::engine::general_purpose::STANDARD.decode(&frozen.screen) {
+            Ok(bytes) => Some(bytes),
+            Err(e) => {
+                tracing::warn!(term = %frozen.id, error = %e, "the carried screen is not base64; the terminal starts blank");
+                None
+            }
+        };
+        let pid = frozen.pid;
+        let wait: Option<Wait> = match (frozen.exited, pid) {
+            (Some(_), _) | (None, None) => None,
+            (None, Some(pid)) => Some(Box::new(move || wait_pid(pid))),
+        };
+        let (cols, rows) = (frozen.cols.max(1), frozen.rows.max(1));
+        let started = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_millis(frozen.age_ms))
+            .unwrap_or_else(std::time::Instant::now);
+        Term::start(
+            Start {
+                id: frozen.id,
+                pid,
+                cwd: frozen.cwd,
+                master: Box::new(AdoptedMaster { fd }),
+                killer: Box::new(PidKiller(pid)),
+                wait,
+                cols,
+                rows,
+                screen,
+                kept: Kept {
+                    title: frozen.title,
+                    exited: frozen.exited,
+                    job_seen: frozen.job_seen,
+                    records: frozen.records,
+                    started: Some(started),
+                },
+            },
+            callbacks,
+        )
+    }
+
+    /// The threads every terminal runs: one writes input to the PTY, one owns the screen, and,
+    /// while the shell runs, one reads its output.
+    fn start(start: Start, (on_title, on_status): (OnTitle, OnStatus)) -> Result<Arc<Term>> {
+        let Start { id, pid, cwd, master, killer, wait, cols, rows, screen: carried, kept } = start;
+        let mut reader = master.try_clone_reader().context("clone pty reader")?;
+        let mut writer = master.take_writer().context("take pty writer")?;
         let (input, input_rx) = std_mpsc::channel::<Vec<u8>>();
         let (screen, screen_rx) = std_mpsc::channel::<ScreenMsg>();
         let backlog = Backlog::new();
@@ -192,16 +336,17 @@ impl Term {
             id,
             pid,
             cwd,
-            master: Mutex::new(pair.master),
-            killer: Mutex::new(child.clone_killer()),
+            master: Mutex::new(master),
+            killer: Mutex::new(killer),
             input,
             screen,
-            exited: AtomicBool::new(false),
-            started: std::time::Instant::now(),
-            job_seen: AtomicBool::new(false),
-            title: Mutex::new(None),
-            status: Mutex::new(Default::default()),
+            exited: AtomicBool::new(kept.exited.is_some()),
+            started: kept.started.unwrap_or_else(std::time::Instant::now),
+            job_seen: AtomicBool::new(kept.job_seen),
+            title: Mutex::new(kept.title.clone()),
+            status: Mutex::new(kept.records),
             on_status,
+            reader: ReaderStop::default(),
         });
         // Kept on the terminal before `on_title` hears it; weak, since the screen thread outlives
         // no terminal.
@@ -236,16 +381,29 @@ impl Term {
         let sid = term.id.clone();
         let (made, made_rx) = std_mpsc::channel();
         let screen_backlog = backlog.clone();
+        let title = kept.title;
         std::thread::Builder::new()
             .name(format!("pty-s-{sid}"))
-            .spawn(move || run_screen(sid, cols, rows, screen_rx, screen_backlog, made, on_title))?;
+            .spawn(move || {
+                run_screen(sid, (cols, rows, carried, title), screen_rx, screen_backlog, made, on_title)
+            })?;
         made_rx
             .recv()
             .context("screen thread stopped")?
             .context("create screen")?;
 
+        let Some(wait) = wait else {
+            // A shell that ended before this wheeld took the terminal over: its exit is all that
+            // is left to say.
+            let _ = term.screen.send(ScreenMsg::Exited(kept.exited.flatten()));
+            *term.reader.done.0.lock().unwrap() = true;
+            return Ok(term);
+        };
         let t = term.clone();
-        std::thread::Builder::new()
+        let stop = term.reader.stop.clone();
+        let eof = term.reader.eof.clone();
+        let done = term.reader.done.clone();
+        let handle = std::thread::Builder::new()
             .name(format!("pty-r-{}", t.id))
             .spawn(move || {
                 let mut buf = [0u8; 16 * 1024];
@@ -253,9 +411,19 @@ impl Term {
                 // process the moment the output arrives, and sees the bytes in order.
                 let mut scanner = crate::program_status::Scanner::default();
                 let mut events = Vec::new();
+                let mut frozen = false;
                 loop {
+                    if stop.load(Ordering::SeqCst) {
+                        frozen = true;
+                        break;
+                    }
                     match reader.read(&mut buf) {
-                        Ok(0) | Err(_) => break,
+                        // `freeze` interrupts the read; the loop's top reads why.
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Ok(0) | Err(_) => {
+                            eof.store(true, Ordering::SeqCst);
+                            break;
+                        }
                         Ok(n) => {
                             backlog.reserve(n);
                             let _ = t.screen.send(ScreenMsg::Output(buf[..n].to_vec()));
@@ -271,13 +439,90 @@ impl Term {
                         }
                     }
                 }
-                let code = child.wait().ok().map(|s| s.exit_code());
-                tracing::info!(term = %t.id, ?code, "pty exited");
-                t.exited.store(true, Ordering::SeqCst);
-                t.program_events(vec![crate::program_status::Event::Exited]);
-                let _ = t.screen.send(ScreenMsg::Exited(code));
+                // A frozen terminal's shell goes on under the next wheeld, which waits for it.
+                if !frozen {
+                    let code = wait();
+                    tracing::info!(term = %t.id, ?code, "pty exited");
+                    t.exited.store(true, Ordering::SeqCst);
+                    t.program_events(vec![crate::program_status::Event::Exited]);
+                    let _ = t.screen.send(ScreenMsg::Exited(code));
+                }
+                let (lock, cvar) = &*done;
+                *lock.lock().unwrap() = true;
+                cvar.notify_all();
             })?;
+        *term.reader.thread.lock().unwrap() = Some(handle);
         Ok(term)
+    }
+
+    /// Stop this terminal for a re-exec and say everything the next wheeld needs to carry it on:
+    /// the reader stops between two reads, so every byte it took from the PTY is on the screen
+    /// and the rest waits in the kernel, and the screen is encoded. After this the terminal reads
+    /// nothing more in this process. Input queued for the shell and not yet written is lost.
+    /// Blocking.
+    pub(crate) fn freeze(&self) -> Result<Frozen> {
+        self.stop_reader()?;
+        let (reply, rx) = std_mpsc::channel();
+        self.screen
+            .send(ScreenMsg::Freeze(reply))
+            .map_err(|_| anyhow::anyhow!("terminal {}'s screen thread is gone", self.id))?;
+        let (screen, exited) = rx
+            .recv()
+            .map_err(|_| anyhow::anyhow!("terminal {}'s screen thread is gone", self.id))?;
+        let screen = screen.map_err(|e| anyhow::anyhow!("encode the screen: {e:?}"))?;
+        let master = self.master.lock().unwrap();
+        let fd = master
+            .as_raw_fd()
+            .ok_or_else(|| anyhow::anyhow!("terminal {} has no PTY fd", self.id))?;
+        let size = master.get_size().ok();
+        Ok(Frozen {
+            id: self.id.clone(),
+            fd,
+            pid: self.pid,
+            cwd: self.cwd.clone(),
+            cols: size.map_or(0, |s| s.cols),
+            rows: size.map_or(0, |s| s.rows),
+            title: self.title(),
+            exited,
+            job_seen: self.job_seen(),
+            age_ms: u64::try_from(self.age().as_millis()).unwrap_or(u64::MAX),
+            records: std::mem::take(&mut *self.status.lock().unwrap()),
+            screen: base64::engine::general_purpose::STANDARD.encode(&screen),
+        })
+    }
+
+    /// Stop the reader thread between two reads: it is woken out of a blocking read with a
+    /// signal, repeated until it says it stopped, since one sent before it enters the read is
+    /// lost. poll(2) is no way to wait here: on macOS it "does not support devices". A reader
+    /// that already read the PTY's end and waits for a shell that has not exited yet is left to
+    /// wait: it reads nothing more, and the next wheeld waits for that shell in turn.
+    fn stop_reader(&self) -> Result<()> {
+        install_wake_handler();
+        self.reader.stop.store(true, Ordering::SeqCst);
+        let mut thread = self.reader.thread.lock().unwrap();
+        let (lock, cvar) = &*self.reader.done;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let mut done = lock.lock().unwrap();
+        while !*done {
+            if self.reader.eof.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            anyhow::ensure!(
+                std::time::Instant::now() < deadline,
+                "terminal {}'s reader did not stop within 2 s",
+                self.id
+            );
+            if let Some(thread) = thread.as_ref() {
+                // The handle is not joined yet, so the thread id is still that thread's.
+                unsafe { libc::pthread_kill(thread.as_pthread_t(), WAKE_SIGNAL) };
+            }
+            done = cvar.wait_timeout(done, std::time::Duration::from_millis(20)).unwrap().0;
+        }
+        drop(done);
+        if let Some(thread) = thread.take() {
+            let _ = thread.join();
+        }
+        Ok(())
     }
 
     /// The screen as it is now, then everything after. None if the screen thread is gone.
@@ -530,16 +775,27 @@ impl Term {
 
 /// Feed the shell's output through the daemon's copy of the screen and on to every client, until
 /// the terminal and its reader are both gone. `made` reports whether the screen could be created.
+/// `start` is the size, the screen an earlier wheeld drew, encoded (None for a new one), and the
+/// title it last had. A carried screen that does not decode is replaced by a blank one.
 fn run_screen(
     id: String,
-    cols: u16,
-    rows: u16,
+    (cols, rows, carried, mut title): (u16, u16, Option<Vec<u8>>, Option<String>),
     rx: std_mpsc::Receiver<ScreenMsg>,
     backlog: Arc<Backlog>,
     made: std_mpsc::Sender<Result<()>>,
     on_title: OnTitle,
 ) {
-    let mut screen = match new_screen(cols, rows) {
+    let decoded = carried.map(|bytes| decode_screen(&bytes)).and_then(|decoded| {
+        decoded
+            .inspect(|_| tracing::info!(term = %id, "carried screen decoded"))
+            .inspect_err(|e| tracing::warn!(term = %id, error = %e, "the carried screen does not decode; the terminal starts blank"))
+            .ok()
+    });
+    let made_screen = match decoded {
+        Some(screen) => Ok(screen),
+        None => new_screen(cols, rows),
+    };
+    let mut screen = match made_screen {
         Ok(screen) => screen,
         Err(e) => {
             let _ = made.send(Err(anyhow::anyhow!("{e:?}")));
@@ -550,7 +806,6 @@ fn run_screen(
     let _close = CloseBacklog(backlog.clone());
     let (tx, _) = broadcast::channel(1024);
     let mut exited = None;
-    let mut title = None;
     for msg in rx {
         match msg {
             ScreenMsg::Output(bytes) => {
@@ -587,6 +842,10 @@ fn run_screen(
                     exited,
                     rx: tx.subscribe(),
                 });
+            }
+            ScreenMsg::Freeze(reply) => {
+                let encoded = ghostty_vt::snapshot::encode(&screen).map(|b| b.to_vec());
+                let _ = reply.send((encoded, exited));
             }
         }
     }
@@ -750,6 +1009,150 @@ fn both_screens(id: &str, screen: &Terminal, whole_lines: bool) -> ghostty_vt::e
 /// The longest unfinished sequence the daemon's screen keeps for an attach.
 const CONTINUATION_CAP: usize = 1 << 20;
 
+/// A screen [`Term::freeze`] encoded, with the history and continuation limits a new screen
+/// gets, which the snapshot does not carry.
+fn decode_screen(bytes: &[u8]) -> Result<Terminal> {
+    let mut decoder = ghostty_vt::snapshot::Decoder::from_slice(bytes);
+    // So an attach still carries a sequence the shell left unfinished when the screen froze.
+    decoder
+        .set_retain_continuation(true)
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    let mut screen = decoder
+        .decode()
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    screen
+        .set_scrollback_max_lines(Some(SCROLLBACK_LINES))
+        .and_then(|s| s.set_continuation_max_bytes(CONTINUATION_CAP))
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    Ok(screen)
+}
+
+/// The signal [`Term::freeze`] wakes a reader thread out of its read with.
+const WAKE_SIGNAL: libc::c_int = libc::SIGUSR2;
+
+/// A handler that does nothing, installed without `SA_RESTART`, so the signal ends a blocking
+/// read with EINTR instead of ending the process.
+fn install_wake_handler() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    extern "C" fn wake(_: libc::c_int) {}
+    ONCE.call_once(|| unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = wake as *const () as usize;
+        libc::sigemptyset(&mut action.sa_mask);
+        action.sa_flags = 0;
+        libc::sigaction(WAKE_SIGNAL, &action, std::ptr::null_mut());
+    });
+}
+
+/// Set or clear close-on-exec on `fd`.
+pub(crate) fn cloexec(fd: RawFd, on: bool) -> std::io::Result<()> {
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+    if flags < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let flags = if on { flags | libc::FD_CLOEXEC } else { flags & !libc::FD_CLOEXEC };
+    if unsafe { libc::fcntl(fd, libc::F_SETFD, flags) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Wait for child `pid` and say how it ended, as `portable_pty` does for a shell it started: the
+/// exit code, or 1 for a signal.
+pub(crate) fn wait_pid(pid: u32) -> Option<u32> {
+    use std::os::unix::process::ExitStatusExt;
+    let mut status = 0;
+    loop {
+        let rc = unsafe { libc::waitpid(pid as libc::pid_t, &mut status, 0) };
+        if rc == pid as libc::pid_t {
+            let status = std::process::ExitStatus::from_raw(status);
+            return Some(status.code().map_or(1, |c| c as u32));
+        }
+        if rc < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+            continue;
+        }
+        return None;
+    }
+}
+
+/// The PTY master of a terminal an earlier wheeld started, taken over across its exec.
+struct AdoptedMaster {
+    fd: OwnedFd,
+}
+
+impl AdoptedMaster {
+    fn dup(&self) -> Result<std::fs::File, anyhow::Error> {
+        Ok(std::fs::File::from(self.fd.try_clone()?))
+    }
+}
+
+impl MasterPty for AdoptedMaster {
+    fn resize(&self, size: PtySize) -> Result<(), anyhow::Error> {
+        let size = libc::winsize {
+            ws_row: size.rows,
+            ws_col: size.cols,
+            ws_xpixel: size.pixel_width,
+            ws_ypixel: size.pixel_height,
+        };
+        if unsafe { libc::ioctl(self.fd.as_raw_fd(), libc::TIOCSWINSZ, &size as *const _) } != 0 {
+            anyhow::bail!("resize the PTY: {}", std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    fn get_size(&self) -> Result<PtySize, anyhow::Error> {
+        let mut size: libc::winsize = unsafe { std::mem::zeroed() };
+        if unsafe { libc::ioctl(self.fd.as_raw_fd(), libc::TIOCGWINSZ, &mut size as *mut _) } != 0 {
+            anyhow::bail!("read the PTY's size: {}", std::io::Error::last_os_error());
+        }
+        Ok(PtySize {
+            rows: size.ws_row,
+            cols: size.ws_col,
+            pixel_width: size.ws_xpixel,
+            pixel_height: size.ws_ypixel,
+        })
+    }
+
+    fn try_clone_reader(&self) -> Result<Box<dyn Read + Send>, anyhow::Error> {
+        Ok(Box::new(self.dup()?))
+    }
+
+    fn take_writer(&self) -> Result<Box<dyn Write + Send>, anyhow::Error> {
+        Ok(Box::new(self.dup()?))
+    }
+
+    fn process_group_leader(&self) -> Option<libc::pid_t> {
+        let leader = unsafe { libc::tcgetpgrp(self.fd.as_raw_fd()) };
+        (leader > 0).then_some(leader)
+    }
+
+    fn as_raw_fd(&self) -> Option<RawFd> {
+        Some(self.fd.as_raw_fd())
+    }
+
+    fn tty_name(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+}
+
+/// Hangs up an adopted shell, as `portable_pty`'s killer does a shell it started.
+#[derive(Debug, Clone, Copy)]
+struct PidKiller(Option<u32>);
+
+impl ChildKiller for PidKiller {
+    fn kill(&mut self) -> std::io::Result<()> {
+        let Some(pid) = self.0 else { return Ok(()) };
+        if unsafe { libc::kill(pid as libc::pid_t, libc::SIGHUP) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+        Box::new(*self)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -866,6 +1269,85 @@ mod tests {
         assert_eq!(plain(&client), plain(&daemon));
         let cursor = |t: &Terminal| (t.cursor_x().unwrap(), t.cursor_y().unwrap());
         assert_eq!(cursor(&client), cursor(&daemon));
+    }
+
+    fn callbacks() -> (OnTitle, OnStatus) {
+        (Box::new(|_| {}), Box::new(|| {}))
+    }
+
+    /// A terminal frozen while its shell prints, then adopted from the same PTY, has every line
+    /// the shell printed, in order, and its shell still answers: the freeze loses no byte. The
+    /// test stands in for the exec: the old terminal is leaked, as an exec leaves it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_frozen_terminal_carries_on_when_adopted() {
+        let mut cmd = CommandBuilder::new("/bin/sh");
+        cmd.env("PS1", "$ ");
+        let term = tokio::task::spawn_blocking(|| {
+            Term::spawn_with("t1".into(), "/".into(), cmd, 80, 24, callbacks())
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        let pid = term.pid;
+        term.type_line("i=0; while [ $i -lt 3000 ]; do echo line-$i; i=$((i+1)); done; echo end-$((40+2))")
+            .unwrap();
+        // Frozen mid-output: the loop is still printing.
+        let (_, end) = term.read_text(Some("line-200"), std::time::Duration::from_secs(10)).await;
+        assert_eq!(end, ReadEnd::Matched);
+        let frozen = {
+            let term = term.clone();
+            tokio::task::spawn_blocking(move || term.freeze()).await.unwrap().unwrap()
+        };
+        assert_eq!(frozen.pid, pid);
+        assert_eq!(frozen.exited, None);
+        std::mem::forget(term);
+        let adopted = tokio::task::spawn_blocking(move || Term::adopt(frozen, callbacks()))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(adopted.pid, pid);
+        let (read, end) = adopted.read_text(Some("end-42"), std::time::Duration::from_secs(20)).await;
+        assert_eq!(end, ReadEnd::Matched, "{}", String::from_utf8_lossy(&read));
+        let text = String::from_utf8_lossy(&adopted.attach(true).await.unwrap().replay).into_owned();
+        let numbers: Vec<u32> = text
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("line-")?.parse().ok())
+            .collect();
+        assert_eq!(numbers, (0..3000).collect::<Vec<_>>(), "every line once, in order");
+        adopted.type_line("echo again-$((6*7))").unwrap();
+        let (_, end) = adopted.read_text(Some("again-42"), std::time::Duration::from_secs(10)).await;
+        assert_eq!(end, ReadEnd::Matched);
+        adopted.kill();
+    }
+
+    /// A terminal whose shell exited before the freeze comes back exited, with its status and
+    /// its screen.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_exited_terminal_is_carried_as_exited() {
+        let mut cmd = CommandBuilder::new("/bin/sh");
+        cmd.args(["-c", "echo bye-$((40+2)); exit 7"]);
+        let term = tokio::task::spawn_blocking(|| {
+            Term::spawn_with("t2".into(), "/".into(), cmd, 80, 24, callbacks())
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        let (_, end) = term.read_text(None, std::time::Duration::from_secs(10)).await;
+        assert_eq!(end, ReadEnd::Exited(Some(7)));
+        let frozen = {
+            let term = term.clone();
+            tokio::task::spawn_blocking(move || term.freeze()).await.unwrap().unwrap()
+        };
+        assert_eq!(frozen.exited, Some(Some(7)));
+        std::mem::forget(term);
+        let adopted = tokio::task::spawn_blocking(move || Term::adopt(frozen, callbacks()))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!adopted.info().alive);
+        let (read, end) = adopted.read_text(None, std::time::Duration::from_secs(5)).await;
+        assert_eq!(end, ReadEnd::Exited(Some(7)));
+        assert!(String::from_utf8_lossy(&read).contains("bye-42"));
     }
 
     /// `term read --until` finds text that crosses a soft wrap: the whole-lines replay writes the

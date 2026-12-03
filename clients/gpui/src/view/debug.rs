@@ -350,6 +350,25 @@ impl Client {
                         let Some(id) = q("id") else { return refuse(BAD, "id= is required") };
                         self.select_settings_project(&id);
                     }
+                    // Draws Folder access as when macOS granted the server a folder after it
+                    // started and the running server still cannot open it, a state this Mac's
+                    // TCC never holds. It lasts until the next status reply or grant look.
+                    Some("folders") if q("state").as_deref() == Some("granted-after-start") => {
+                        let Some(started) = self.server_started else { return refuse(MISSING, "the server has not said when it started") };
+                        let Some(host) = self.settings.host.as_mut() else { return refuse(MISSING, "Settings has no host yet") };
+                        for folder in &mut host.folders {
+                            folder.allowed = false;
+                            folder.waiting = false;
+                        }
+                        self.grant_since_start = Some(started);
+                    }
+                    Some("scroll") => match (q("to").as_deref(), q("y").map(|y| y.parse::<f32>())) {
+                        (Some("bottom"), None) => self.settings_scroll.scroll_to_bottom(),
+                        (Some("top"), None) => self.settings_scroll.set_offset(gpui::Point::default()),
+                        // GPUI's offset is negative as the page moves up.
+                        (None, Some(Ok(y))) if y >= 0. => self.settings_scroll.set_offset(gpui::point(px(0.), px(-y))),
+                        _ => return refuse(BAD, "give to=top|bottom or y=<points from the top>"),
+                    },
                     Some("speech") => {
                         use crate::speech::Cmd;
                         let model = q("model").and_then(|f| crate::speech_models::named(&f)).map(|m| m.folder);

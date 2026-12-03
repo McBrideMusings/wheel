@@ -176,11 +176,17 @@ impl AppState {
         }
         let mut child = shell.spawn().map_err(|e| format!("run {command:?}: {e}"))?;
         let pid = child.id();
+        if let Some(pid) = pid {
+            crate::handoff::outlives_restart(pid);
+        }
         tracing::info!(%pane, %space, name = artifact.name(), %command, %cwd, ?pid, vars = ?req.env.keys().collect::<Vec<_>>(), log = %log.display(), "page run started");
         let name = artifact.name().to_string();
         let ended = tokio::spawn(async move {
             let status = child.wait().await;
             tracing::info!(name, ?pid, ?status, "page run ended");
+            if let Some(pid) = pid {
+                crate::handoff::ended(pid);
+            }
             status
         });
         match tokio::time::timeout(QUICK, ended).await {

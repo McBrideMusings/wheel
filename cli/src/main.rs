@@ -74,6 +74,10 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Restart wheeld in place: it re-executes the program it was started as (after a deploy, the
+    /// new version) and every terminal keeps running, with its shell, job and screen; agents
+    /// restart and clients reconnect. Exits 0 once wheeld has taken the request.
+    Restart,
     /// Show a toast on every attached Mac client, and print its id. Exits 0 when the daemon sent it;
     /// the daemon keeps nothing, so a client attached later does not see it, and the phone shows none.
     Notify {
@@ -7075,6 +7079,7 @@ async fn run() -> ExitCode {
         match command {
             Command::Install { .. } | Command::Server(_) => unreachable!("handled before connecting"),
             Command::Status { .. } => status(&mut conn).await,
+            Command::Restart => simple(&mut conn, |req| ClientMsg::ServerReexec { req: Some(req) }).await,
             Command::Usage => usage(&mut conn).await,
             Command::Strip(StripCommand::Usage { text }) => strip_usage(&mut conn, text).await,
             Command::Notify {

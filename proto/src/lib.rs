@@ -573,6 +573,13 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
     },
+    /// Restart wheeld by re-executing the program launchd started it as, in place (ADR-0063):
+    /// every terminal keeps its shell, job and screen; agents and connections start again.
+    /// Replies `ok` before it stops. Local clients only.
+    ServerReexec {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+    },
     /// Ask only what the daemon offers (ADR-0050): its protocol, compatibility level and ops, as
     /// `status` carries them, without the state `status` gathers. A client checks it can talk to
     /// the daemon with this.
@@ -4515,6 +4522,13 @@ pub struct HostAccess {
     /// `<os>_<arch>` in Go's words, such as `darwin_arm64` or `linux_amd64`.
     #[serde(default)]
     pub platform: String,
+    /// The process id. A restart that re-executes wheeld in place keeps it.
+    #[serde(default)]
+    pub pid: u32,
+    /// The terminals this wheeld took over from the one that re-executed into it, still running;
+    /// 0 for a wheeld that started fresh.
+    #[serde(default)]
+    pub terms_carried: u32,
     /// One row per folder, in a fixed order.
     pub folders: Vec<FolderAccess>,
 }

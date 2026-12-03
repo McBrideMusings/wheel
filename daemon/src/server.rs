@@ -60,8 +60,8 @@ const OUTBOX: usize = 256;
 /// frames, so a large scrollback never becomes one WebSocket frame.
 const REPLAY_CHUNK: usize = 64 * 1024;
 
-/// Who ends a terminal.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Who ends a terminal. A re-exec's handoff carries it.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Owner {
     /// A pane shows it; it ends when the pane closes or changes kind, so the pane can still
     /// replay a shell that exited.
@@ -166,6 +166,11 @@ pub struct AppState {
     /// How many statuses were built, for the log and the tests.
     pub(crate) status_builds: AtomicU64,
     pub(crate) terms: Mutex<HashMap<String, Held>>,
+    /// The terminals the wheeld that re-executed into this one left running, by id, until the
+    /// layout's restore takes them over (`handoff`).
+    pub(crate) carried: Mutex<HashMap<String, crate::handoff::Carried>>,
+    /// How many of them this wheeld took over.
+    pub(crate) terms_carried: std::sync::atomic::AtomicU32,
     /// Daemon-wide events (permission requests, every agent's state, layout) every connection
     /// forwards.
     pub(crate) global: broadcast::Sender<ServerMsg>,
@@ -428,6 +433,8 @@ impl AppState {
             procs_watchers: Mutex::new((Vec::new(), false)),
             procs_scans: AtomicU64::new(0),
             terms: Mutex::new(HashMap::new()),
+            carried: Mutex::new(HashMap::new()),
+            terms_carried: std::sync::atomic::AtomicU32::new(0),
             perms: Arc::new(Perms::new(global.clone())),
             global,
             status_events,
@@ -765,8 +772,115 @@ impl AppState {
             self.pane_brief(pane, space_cwd);
         }
         let launch = self.term_launch(shell, seat.map(|(pane, _)| pane), picked);
+        let callbacks = self.term_callbacks(&id);
+        let spawned = {
+            let (id, cwd) = (id.clone(), cwd.clone());
+            tokio::task::spawn_blocking(move || {
+                Term::spawn(id, cwd, launch, cols.max(1), rows.max(1), callbacks)
+            })
+            .await
+        };
+        match spawned {
+            Ok(Ok(term)) => {
+                tracing::info!(term = %id, pid = ?term.pid, %cwd, cols, rows, ?owner, "pty spawned");
+                let held = Held {
+                    term: term.clone(),
+                    owner,
+                };
+                self.terms.lock().unwrap().insert(id, held);
+                Ok(term)
+            }
+            Ok(Err(e)) => {
+                tracing::error!(error = %e, %cwd, "pty spawn failed");
+                Err(format!("spawn failed: {e}"))
+            }
+            Err(e) => Err(format!("spawn task failed: {e}")),
+        }
+    }
+
+    /// Hand the terminals the last wheeld left running to this one; the layout's restore takes
+    /// them over ([`Self::adopt_term`]).
+    pub fn set_handoff(&self, path: &std::path::Path) {
+        let carried = crate::handoff::read(path);
+        *self.carried.lock().unwrap() = carried.into_iter().map(|c| (c.term.id.clone(), c)).collect();
+    }
+
+    /// Take over carried terminal `id`, which keeps its id, shell and screen, and keep it as
+    /// `owner` says. None when the handoff did not carry it.
+    pub(crate) async fn adopt_term(&self, id: &str) -> Option<(Arc<Term>, Option<String>)> {
+        let carried = self.carried.lock().unwrap().remove(id)?;
+        let owner = carried.owner;
+        let (fd, pid) = (carried.term.fd, carried.term.pid);
+        let title = carried.term.title.clone();
+        let callbacks = self.term_callbacks(id);
+        let adopted = tokio::task::spawn_blocking(move || Term::adopt(carried.term, callbacks)).await;
+        match adopted {
+            Ok(Ok(term)) => {
+                tracing::info!(term = %id, pid = ?term.pid, ?owner, alive = term.info().alive, "terminal adopted");
+                self.terms_carried.fetch_add(1, Ordering::SeqCst);
+                self.terms.lock().unwrap().insert(id.to_string(), Held { term: term.clone(), owner });
+                Some((term, title))
+            }
+            Ok(Err(e)) => {
+                tracing::error!(term = %id, error = %e, "could not take the terminal over; its shell is hung up");
+                crate::handoff::hang_up(fd, pid);
+                None
+            }
+            Err(e) => {
+                tracing::error!(term = %id, error = %e, "the take-over task failed");
+                None
+            }
+        }
+    }
+
+    /// Take over every carried terminal a client opened (`term_open`), and hang up the carried
+    /// pane terminals no pane took. Run once the layout's restore has taken its panes'.
+    pub(crate) async fn finish_handoff(&self) {
+        let clients: Vec<String> = self
+            .carried
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|c| c.owner == Owner::Client)
+            .map(|c| c.term.id.clone())
+            .collect();
+        for id in clients {
+            self.adopt_term(&id).await;
+        }
+        for (id, left) in self.carried.lock().unwrap().drain() {
+            tracing::warn!(term = %id, pid = ?left.term.pid, "no pane holds the carried terminal; its shell is hung up");
+            crate::handoff::hang_up(left.term.fd, left.term.pid);
+        }
+    }
+
+    /// Freeze every terminal for a re-exec ([`Term::freeze`]). A terminal that cannot be frozen
+    /// is left out: its PTY closes at the exec and its shell is hung up, as a restart did before.
+    /// Blocking.
+    pub(crate) fn freeze_terms(&self) -> Vec<crate::handoff::Carried> {
+        let held: Vec<(Arc<Term>, Owner)> = self
+            .terms
+            .lock()
+            .unwrap()
+            .values()
+            .map(|h| (h.term.clone(), h.owner))
+            .collect();
+        let mut carried = Vec::new();
+        for (term, owner) in held {
+            match term.freeze() {
+                Ok(frozen) => {
+                    tracing::info!(term = %frozen.id, pid = ?frozen.pid, fd = frozen.fd, screen_bytes = frozen.screen.len(), exited = ?frozen.exited, ?owner, "terminal frozen");
+                    carried.push(crate::handoff::Carried { owner, term: frozen });
+                }
+                Err(e) => tracing::error!(term = %term.id, error = %e, "could not freeze the terminal; it ends with this wheeld"),
+            }
+        }
+        carried
+    }
+
+    /// What a terminal tells the daemon: its title, and that its programs' status changed.
+    fn term_callbacks(&self, id: &str) -> (crate::pty::OnTitle, crate::pty::OnStatus) {
         let on_title: crate::pty::OnTitle = Box::new({
-            let (me, term) = (self.me.clone(), id.clone());
+            let (me, term) = (self.me.clone(), id.to_string());
             move |title| {
                 if let Some(state) = me.upgrade() {
                     state.retitle(title, |_, kind| matches!(kind, wheel_proto::PaneKind::Terminal { term: t, .. } if *t == term));
@@ -791,29 +905,7 @@ impl AppState {
                 });
             }
         });
-        let spawned = {
-            let (id, cwd) = (id.clone(), cwd.clone());
-            tokio::task::spawn_blocking(move || {
-                Term::spawn(id, cwd, launch, cols.max(1), rows.max(1), (on_title, on_status))
-            })
-            .await
-        };
-        match spawned {
-            Ok(Ok(term)) => {
-                tracing::info!(term = %id, pid = ?term.pid, %cwd, cols, rows, ?owner, "pty spawned");
-                let held = Held {
-                    term: term.clone(),
-                    owner,
-                };
-                self.terms.lock().unwrap().insert(id, held);
-                Ok(term)
-            }
-            Ok(Err(e)) => {
-                tracing::error!(error = %e, %cwd, "pty spawn failed");
-                Err(format!("spawn failed: {e}"))
-            }
-            Err(e) => Err(format!("spawn task failed: {e}")),
-        }
+        (on_title, on_status)
     }
 
     /// Replace how long agents take to restart and how long `start_pane` waits for one. Tests
@@ -1190,6 +1282,8 @@ impl AppState {
             .filter(|c| !c.is_empty())
             .unwrap_or_else(|| crate::identity::default_color(&self.server_id).to_string());
         host.platform = crate::identity::platform();
+        host.pid = std::process::id();
+        host.terms_carried = self.terms_carried.load(Ordering::SeqCst);
     }
 
     /// The log store's push URL from this machine's file, for this instance; empty when none is set.
@@ -1552,6 +1646,16 @@ async fn handle(
     caller: &Caller,
 ) -> Option<ServerMsg> {
     let reply = match msg {
+        ClientMsg::ServerReexec { req } if *caller != Caller::Local => {
+            tracing::warn!(%peer, ?caller, "refused: a restart is asked from this machine");
+            Some(failed(req, "wheeld is restarted from the machine it runs on".to_string()))
+        }
+        ClientMsg::ServerReexec { req } => {
+            tracing::info!(%peer, "re-exec asked");
+            // The same path as `kill -USR1`: main stops serving, freezes the terminals and execs.
+            unsafe { libc::kill(libc::getpid(), libc::SIGUSR1) };
+            req.map(|req| ServerMsg::Ok { req })
+        }
         ClientMsg::PairingIssue { .. }
         | ClientMsg::PairingCancel { .. }
         | ClientMsg::DeviceList { .. }

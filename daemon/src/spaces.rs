@@ -2816,13 +2816,24 @@ impl AppState {
             Err(e) => return Err(anyhow::anyhow!("read {}: {e}", path.display())),
         };
         self.next_id.fetch_max(next_id, Ordering::SeqCst);
-        // A title is the running program's; the programs started now set their own.
+        // A title is the running program's; the programs started now set their own, and a
+        // terminal the last wheeld left running keeps the one its program set.
+        let carried_titles: HashMap<String, Option<String>> = self
+            .carried
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(id, c)| (id.clone(), c.term.title.clone()))
+            .collect();
         for space in &mut loaded.spaces {
             space.cwd = real_dir(&space.cwd);
             for tree in space.trees_mut() {
                 each_leaf_mut(tree, &mut |leaf| {
-                    if let Node::Pane { title, .. } = leaf {
-                        *title = None;
+                    if let Node::Pane { title, kind, .. } = leaf {
+                        *title = match kind {
+                            PaneKind::Terminal { term, .. } => carried_titles.get(term).cloned().flatten(),
+                            _ => None,
+                        };
                     }
                 });
             }
@@ -2883,6 +2894,20 @@ impl AppState {
             let mut ids = Vec::new();
             collect_terminal_panes(space, &mut ids);
             for pane in ids {
+                // A terminal the last wheeld left running is taken over as it is: same id, shell,
+                // screen and job; the pane keeps everything it saved.
+                let carried = match space_find(space, &pane) {
+                    Some(PaneKind::Terminal { term, .. }) if self.carried.lock().unwrap().contains_key(term) => Some(term.clone()),
+                    _ => None,
+                };
+                if let Some(term) = carried {
+                    if let Some((adopted, _)) = self.adopt_term(&term).await {
+                        respawned += 1;
+                        self.turn_ended.lock().unwrap().remove(&pane);
+                        outcomes.insert(pane, format!("kept running as {term} (pid {:?}) across the re-exec", adopted.pid));
+                        continue;
+                    }
+                }
                 let (before, picked) = match space_find(space, &pane) {
                     Some(PaneKind::Terminal { cwd, agent, env, command, .. }) => (
                         Before {
@@ -2980,8 +3005,9 @@ impl AppState {
                 tracing::info!(space = %space.id, %pane, kind = pane_kind_name(kind), %outcome, "pane restored");
             }
         }
+        self.finish_handoff().await;
         self.sweep_pane_data(&named_web.iter().map(String::as_str).collect());
-        tracing::info!(path = %path.display(), spaces = loaded.spaces.len(), respawned, agents, "spaces restored");
+        tracing::info!(path = %path.display(), spaces = loaded.spaces.len(), respawned, agents, carried = self.terms_carried.load(Ordering::SeqCst), "spaces restored");
         *self.state_file.lock().unwrap() = Some(path);
         {
             let mut spaces = self.spaces.lock().unwrap();
