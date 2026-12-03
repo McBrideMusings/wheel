@@ -16,7 +16,7 @@ pub enum Route {
 }
 
 impl Route {
-    /// Whether the Mac app and the CLI dial this route; the ssh and tailnet routes are not built yet.
+    /// Whether the Mac app dials this route; its ssh and tailnet routes are not built yet.
     pub fn dialable(self) -> bool {
         self == Route::Https
     }
@@ -36,6 +36,61 @@ impl Route {
             "https" | "wss" => Some(Route::Https),
             _ => None,
         }
+    }
+}
+
+/// What `wheel remote local` prints on the far end of an ssh:// address: how a client whose ssh
+/// forwards to that machine reaches its wheeld's local listener.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct SshReport {
+    /// The port wheeld's local listener takes on the remote's loopback.
+    pub port: u16,
+    /// wheeld's client token there; ssh's own authentication already admitted the caller.
+    pub token: String,
+    /// `status.host.id`.
+    pub server: String,
+    /// `status.host.name`.
+    pub name: String,
+}
+
+/// Where an `ssh://[user@]host[:port]` address leads: the destination ssh takes and its port.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SshTarget {
+    /// `user@host`, or `host`.
+    pub destination: String,
+    pub port: Option<u16>,
+}
+
+impl SshTarget {
+    pub fn parse(url: &str) -> Option<SshTarget> {
+        let rest = url.strip_prefix("ssh://")?;
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let (user, hostport) = match authority.rsplit_once('@') {
+            Some((user, hostport)) => (Some(user), hostport),
+            None => (None, authority),
+        };
+        let (host, port) = match hostport.strip_prefix('[') {
+            Some(v6) => {
+                let (host, after) = v6.split_once(']')?;
+                (host, after.strip_prefix(':'))
+            }
+            None => match hostport.rsplit_once(':') {
+                Some((host, port)) => (host, Some(port)),
+                None => (hostport, None),
+            },
+        };
+        if host.is_empty() || host.starts_with('-') || user.is_some_and(|u| u.is_empty() || u.starts_with('-')) {
+            return None;
+        }
+        let port = match port {
+            Some(p) => Some(p.parse().ok()?),
+            None => None,
+        };
+        let destination = match user {
+            Some(user) => format!("{user}@{host}"),
+            None => host.to_owned(),
+        };
+        Some(SshTarget { destination, port })
     }
 }
 
@@ -105,6 +160,15 @@ impl Host {
         }
     }
 
+    /// Keep `address` unless the host lists its url already; true when it was added.
+    pub fn add_address(&mut self, address: Address) -> bool {
+        if self.addresses.iter().any(|a| a.url == address.url) {
+            return false;
+        }
+        self.addresses.push(address);
+        true
+    }
+
     /// Record that `url` answered; false when it already was the one or is not listed.
     pub fn remember(&mut self, url: &str) -> bool {
         if self.answered.as_deref() == Some(url) || !self.addresses.iter().any(|a| a.url == url) {
@@ -158,6 +222,20 @@ mod tests {
         assert_eq!(h.next_after(Some("wss://b/ws")).unwrap().url, "wss://c/ws");
         assert_eq!(h.next_after(Some("wss://gone/ws")).unwrap().url, "wss://c/ws");
         assert!(host(&["ssh://me@a"], None).next_after(None).is_none());
+    }
+
+    #[test]
+    fn an_ssh_address_names_its_destination_and_port() {
+        let t = |u| SshTarget::parse(u);
+        assert_eq!(t("ssh://me@box:2222"), Some(SshTarget { destination: "me@box".into(), port: Some(2222) }));
+        assert_eq!(t("ssh://box"), Some(SshTarget { destination: "box".into(), port: None }));
+        assert_eq!(t("ssh://me@[fd7a::1]:22/"), Some(SshTarget { destination: "me@fd7a::1".into(), port: Some(22) }));
+        // Nothing that ssh would read as an option.
+        assert_eq!(t("ssh://-oProxyCommand=x"), None);
+        assert_eq!(t("ssh://-l@box"), None);
+        assert_eq!(t("ssh://me@box:port"), None);
+        assert_eq!(t("ssh://"), None);
+        assert_eq!(t("https://box"), None);
     }
 
     #[test]
