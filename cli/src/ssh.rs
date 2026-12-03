@@ -6,25 +6,15 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use wheel_proto::hosts::{SshReport, SshTarget};
+use wheel_proto::hosts::{last_line, SshReport, SshTarget, FORWARD_WAIT};
 use wheel_proto::{ClientMsg, ServerMsg};
 
 use crate::{handshake, read_token, Conn, Fail, LINK_WAIT};
 
-/// The remote `wheel`: on PATH, then `~/.local/bin`. `WHEEL_SSH_REMOTE_WHEEL` replaces it (a
-/// check points it at a build and a throwaway wheeld).
-fn remote_wheel() -> String {
-    std::env::var("WHEEL_SSH_REMOTE_WHEEL").unwrap_or_else(|_| r#"PATH="$PATH:$HOME/.local/bin" wheel"#.into())
-}
-
-/// ssh's options for every call: never prompt (this route reads no answer from a person), and
-/// give up on a host that does not answer.
+/// ssh with the options every call for `target` takes.
 fn ssh(target: &SshTarget) -> tokio::process::Command {
     let mut command = tokio::process::Command::new("ssh");
-    command.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]);
-    if let Some(port) = target.port {
-        command.args(["-p", &port.to_string()]);
-    }
+    command.args(target.options());
     command.stdin(std::process::Stdio::null());
     command
 }
@@ -59,37 +49,16 @@ impl Drop for SocketDir {
     }
 }
 
-/// How long the forward has to come up once ssh has answered the report.
-const FORWARD_WAIT: Duration = Duration::from_secs(10);
-
 /// Ask the far end of `url` for its wheeld's local listener.
 pub async fn report(url: &str) -> Result<(SshTarget, SshReport), Fail> {
     let target = SshTarget::parse(url).ok_or_else(|| Fail::Other(format!("{url} is not an ssh://[user@]host[:port] address")))?;
     let out = ssh(&target)
         .arg(&target.destination)
-        .arg(format!("{} remote local", remote_wheel()))
+        .arg(wheel_proto::hosts::remote_local_command())
         .output()
         .await
         .map_err(|e| Fail::Connect(format!("run ssh: {e}")))?;
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let last = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
-    match out.status.code() {
-        Some(0) => {}
-        Some(127) => {
-            return Err(Fail::Connect(format!(
-                "{} has no `wheel` on PATH or in ~/.local/bin; install Wheel's command line there",
-                target.destination
-            )))
-        }
-        Some(255) => return Err(Fail::Connect(format!("ssh {}: {last}", target.destination))),
-        _ => return Err(Fail::Connect(format!("`wheel remote local` on {}: {last}", target.destination))),
-    }
-    let report = serde_json::from_slice(&out.stdout).map_err(|e| {
-        Fail::Connect(format!(
-            "`wheel remote local` on {} printed no report ({e}); update Wheel there",
-            target.destination
-        ))
-    })?;
+    let report = wheel_proto::hosts::read_report(&target.destination, out.status.code(), &out.stdout, &out.stderr).map_err(Fail::Connect)?;
     Ok((target, report))
 }
 
@@ -116,8 +85,7 @@ pub async fn open(url: &str) -> Result<(Conn, SshReport), Fail> {
                 if let Some(mut err) = child.stderr.take() {
                     let _ = tokio::io::AsyncReadExt::read_to_string(&mut err, &mut text).await;
                 }
-                let last = text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_string();
-                return Err(Fail::Connect(format!("ssh {} forwarding to wheeld ended ({status}): {last}", target.destination)));
+                return Err(Fail::Connect(format!("ssh {} forwarding to wheeld ended ({status}): {}", target.destination, last_line(text.as_bytes()))));
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }

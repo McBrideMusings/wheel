@@ -227,4 +227,29 @@ debug POST "/action?id=new-window" > /dev/null
 sleep 2
 grep -q "a saved window on $B_ID is dropped" "$T/app-unpaired.out" && [ "$(saved_on_b)" = 0 ] && pass "with B unpaired, windows.json drops B's records" || fail "unpaired launch: $(grep 'saved window' "$T/app-unpaired.out"), B records $(saved_on_b)"
 
+# The ssh:// route (ADR-0062), through this Mac's own sshd and the person's keys: a host whose one
+# address is ssh://127.0.0.1, whose far end (WHEEL_SSH_REMOTE_WHEEL: this build, B's local listener)
+# reports B. A window on it shows B's space through the tunnel, and the tunnel's ssh ends when the
+# app does. Skipped when ssh to 127.0.0.1 needs a prompt.
+if ssh -o BatchMode=yes -o ConnectTimeout=5 127.0.0.1 true > /dev/null 2>&1; then
+  kill "$APP_PID" 2>/dev/null; wait "$APP_PID" 2>/dev/null
+  start "$T/b" "$BL" "$BR"
+  printf '[{"id": "%s", "label": "viassh", "addresses": [{"route": "ssh", "url": "ssh://127.0.0.1"}], "enabled": true}]' "$B_ID" > "$T/servers.json"
+  rm -f "$T/windows.json"
+  tunnel() { pgrep -f "ssh .*127.0.0.1:[0-9]+:127.0.0.1:$BL 127.0.0.1"; }
+  export WHEEL_SSH_REMOTE_WHEEL="'$WHEEL' --url ws://127.0.0.1:$BL/ws --token-file '$T/b/support/token'"
+  launch_app "$T/app-ssh.out" --space "$SA"
+  unset WHEEL_SSH_REMOTE_WHEEL
+  WS=$(debug POST "/servers/window?server=$B_ID" | field "d.get('window')")
+  for _ in $(seq 1 75); do [ "$(debug GET "/state?window=$WS" | field "d['connection']")" = connected ] && break; sleep 0.2; done
+  SS=$(debug GET "/state?window=$WS")
+  [ "$(echo "$SS" | field "d['connection']")" = connected ] && [ "$(echo "$SS" | field "d['window_server']")" = "$B_ID" ] && [ "$(echo "$SS" | field "d['active']")" = "$SB" ] && pass "a window on the ssh:// host shows B's space $SB through the tunnel" || fail "ssh window $WS: $(echo "$SS" | field "d.get('connection'), d.get('window_server'), d.get('active')") $(tail -3 "$T/app-ssh.out")"
+  [ -n "$(tunnel)" ] && pass "the tunnel's ssh forwards to B's port" || fail "no tunnel ssh: $(pgrep -lf 'ssh .*-L')"
+  kill -9 "$APP_PID" 2>/dev/null; wait "$APP_PID" 2>/dev/null
+  for _ in $(seq 1 25); do [ -z "$(tunnel)" ] && break; sleep 0.2; done
+  [ -z "$(tunnel)" ] && pass "the tunnel's ssh ends when the app is killed" || fail "the tunnel outlived the app: $(tunnel)"
+else
+  echo "SKIP ssh:// route: ssh to 127.0.0.1 needs a prompt"
+fi
+
 [ "$FAILS" -eq 0 ] && echo "ALL PASS" || { echo "$FAILS FAILED"; exit 1; }

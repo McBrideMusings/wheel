@@ -16,9 +16,9 @@ pub enum Route {
 }
 
 impl Route {
-    /// Whether the Mac app dials this route; its ssh and tailnet routes are not built yet.
+    /// Whether the Mac app dials this route; its tailnet route is not built yet.
     pub fn dialable(self) -> bool {
-        self == Route::Https
+        matches!(self, Route::Https | Route::Ssh)
     }
 
     /// The route `url` takes, or None for a scheme no route reads.
@@ -61,7 +61,47 @@ pub struct SshTarget {
     pub port: Option<u16>,
 }
 
+/// The `wheel` an ssh:// address runs on its far end: on PATH, then `~/.local/bin`, or
+/// `WHEEL_SSH_REMOTE_WHEEL` (a check points it at a build and a throwaway wheeld); with
+/// `remote local` it is the command ssh runs there.
+pub fn remote_local_command() -> String {
+    let wheel = std::env::var("WHEEL_SSH_REMOTE_WHEEL").unwrap_or_else(|_| r#"PATH="$PATH:$HOME/.local/bin" wheel"#.into());
+    format!("{wheel} remote local")
+}
+
+/// How long ssh's forward has to come up once the far end has answered the report.
+pub const FORWARD_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The last non-empty line of what ssh wrote to stderr, for an error.
+pub fn last_line(text: &[u8]) -> String {
+    String::from_utf8_lossy(text).lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_owned()
+}
+
+/// Read what `ssh <destination> "<remote_local_command()>"` ended with: its exit code, stdout
+/// and stderr. Every client reads the report this way, so they say the same thing for a host.
+pub fn read_report(destination: &str, code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> Result<SshReport, String> {
+    match code {
+        Some(0) => {}
+        Some(127) => return Err(format!("{destination} has no `wheel` on PATH or in ~/.local/bin; install Wheel's command line there")),
+        Some(255) => return Err(format!("ssh {destination}: {}", last_line(stderr))),
+        _ => return Err(format!("`wheel remote local` on {destination}: {}", last_line(stderr))),
+    }
+    serde_json::from_slice(stdout).map_err(|e| format!("`wheel remote local` on {destination} printed no report ({e}); update Wheel there"))
+}
+
 impl SshTarget {
+    /// The options every ssh call for this target takes, before the destination: never prompt
+    /// (the route reads no answer from a person), give up on a host that does not answer, end a
+    /// session whose host went quiet (slept, left the network) within about a minute, as a remote
+    /// link's TCP keepalive does, and the port when the address names one.
+    pub fn options(&self) -> Vec<String> {
+        let mut options = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"].map(String::from).to_vec();
+        if let Some(port) = self.port {
+            options.extend(["-p".to_owned(), port.to_string()]);
+        }
+        options
+    }
+
     pub fn parse(url: &str) -> Option<SshTarget> {
         let rest = url.strip_prefix("ssh://")?;
         let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
@@ -218,10 +258,11 @@ mod tests {
     fn dialling_walks_that_order_wrapping_past_routes_this_build_cannot_dial() {
         let h = host(&["ssh://me@a", "wss://b/ws", "https://n.t.ts.net", "wss://c/ws"], Some("wss://c/ws"));
         assert_eq!(h.next_after(None).unwrap().url, "wss://c/ws");
-        assert_eq!(h.next_after(Some("wss://c/ws")).unwrap().url, "wss://b/ws");
+        assert_eq!(h.next_after(Some("wss://c/ws")).unwrap().url, "ssh://me@a");
+        assert_eq!(h.next_after(Some("ssh://me@a")).unwrap().url, "wss://b/ws");
         assert_eq!(h.next_after(Some("wss://b/ws")).unwrap().url, "wss://c/ws");
         assert_eq!(h.next_after(Some("wss://gone/ws")).unwrap().url, "wss://c/ws");
-        assert!(host(&["ssh://me@a"], None).next_after(None).is_none());
+        assert!(host(&["https://n.t.ts.net"], None).next_after(None).is_none());
     }
 
     #[test]
@@ -250,5 +291,15 @@ mod tests {
         assert!(h.remember("wss://a/ws"));
         assert!(!h.remember("wss://a/ws"));
         assert!(!h.remember("wss://gone/ws"));
+    }
+
+    #[test]
+    fn read_report_names_each_failure() {
+        let ok = br#"{"port":7420,"token":"t","server":"id","name":"box"}"#;
+        assert_eq!(read_report("me@h", Some(0), ok, b"").unwrap().port, 7420);
+        assert!(read_report("me@h", Some(127), b"", b"").unwrap_err().contains("has no `wheel`"));
+        assert_eq!(read_report("me@h", Some(255), b"", b"warn\nPermission denied\n\n").unwrap_err(), "ssh me@h: Permission denied");
+        assert!(read_report("me@h", Some(0), b"old wheel", b"").unwrap_err().contains("update Wheel there"));
+        assert!(read_report("me@h", None, b"", b"killed").unwrap_err().ends_with("killed"));
     }
 }
