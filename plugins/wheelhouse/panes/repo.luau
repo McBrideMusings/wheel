@@ -2,7 +2,9 @@
 -- stashes and commits, deleting a dead branch, and Clean up, which deletes every finished one nothing keeps.
 --
 -- `wheelhouse.repo` (the backend's feed, see wheel-plugin.toml) holds the branches, stashes and commits. The pane's own
--- state (tab, search and filters, sort, selection, the last result) lives in `state`.
+-- state (tab, search and filters, sort, selection, the last result) lives in `state` as ui.state values; the directory and
+-- the listed branch names, which only `update` reads, are plain fields the page writes. The page is one section bound
+-- with `kit.bind`, so a message builds it again and never runs `view`.
 local kit = require("lib/ui")
 local list = require("lib/list")
 local tm = require("lib/time")
@@ -303,7 +305,7 @@ local function counted(branches, key, values)
     return out
 end
 
-local function page(st, data, snap)
+local function page(st, state, data, snap)
     local now = snap.now or 0
     local branches = snap.branches or NONE
     prepare(snap)
@@ -338,8 +340,8 @@ local function page(st, data, snap)
         local ids = {}
         for i, b in shown do ids[i] = b.branch end
         local took = list.taken(ids, st.list)
-        st.dir = data.cwd
-        st.ids = took
+        state.dir = data.cwd
+        state.ids = took
         local options = {
             counted(branches, "state", { { "dead", "safe to delete" }, { "blocked", "blocked" }, { "live", "live" } }),
             counted(branches, "has", {
@@ -371,11 +373,15 @@ end
 -- ───────────────────────────── the module ─────────────────────────────
 
 local function init(previous)
-    local state = previous or { tab = "branches", list = list.new("delete", true), sel = nil, said = nil, said_bad = false }
-    return state
+    if previous and kit.is_value(previous.tab) then return previous end
+    return {
+        tab = ui.state("branches"), list = list.state("delete", true), sel = ui.state(nil), said = ui.state(nil),
+        said_bad = ui.state(false), provider = ui.state(nil),
+    }
 end
 
-local function update(state, msg)
+local function update(raw, msg)
+    local state = kit.reader(raw)
     if kit.set_provider(state, msg) then return end
     if msg.action then
         local failed = msg.error ~= nil
@@ -387,7 +393,7 @@ local function update(state, msg)
     end
     -- The last result shows once.
     state.said, state.said_bad = nil, false
-    if list.handle(state.list, SPEC, msg) then return end
+    if list.apply(raw.list, SPEC, msg) then return end
     local t = msg.type
     if t == "set_tab" then
         local v = if type(msg.value) == "table" then msg.value[1] else msg.value
@@ -406,17 +412,16 @@ local function update(state, msg)
         if state.dir then wheel.action("wheelhouse.branch_cleanup", { dir = state.dir }) end
     elseif t == "list.run" then
         if state.dir and msg.script then
-            wheel.action("wheelhouse.run_list", { provider = state.provider, dir = state.dir, script = msg.script, ids = state.ids or {}, view = "repo" })
+            wheel.action("wheelhouse.run_list", { provider = state.provider, dir = state.dir, script = msg.script, ids = raw.ids or {}, view = "repo" })
         end
     end
 end
 
+-- Runs once per mount: a message or a new snapshot builds the page again, never the view.
 local function view(state, data)
-    local snap = data.feed("wheelhouse.repo", { dir = data.cwd })
-    if snap == nil then
-        return ui.Column{ modifiers = { { padding = 16 } }, ui.Text{ text = "Reading the repository…" } }
-    end
-    return page(state, data, snap)
+    local st = kit.reader(state)
+    local feed = kit.feed(function() return data.feed("wheelhouse.repo", { dir = data.cwd }) end)
+    return kit.fed_page(feed, "Reading the repository…", function(snap) return page(st, state, data, snap) end)
 end
 
 return { init = init, update = update, view = function(s, d) return kit.page(view(s, d)) end }

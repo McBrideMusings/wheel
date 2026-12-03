@@ -1,7 +1,9 @@
 -- The Implement and Swarm panes: the agent panes of the project the space opened, as passes by item and stage
 -- (Implement) or as workers by state (Swarm), and starting an agent. The data is
--- the `wheelhouse.work` feed (and for Swarm the `wheelhouse.swarm` feed, drawn by lib/swarm.luau above the agents); `wheelhouse.agent_start` starts an agent from the brief typed so far. `update` cannot
--- read feeds, so `view` stores the directory in `state`.
+-- the `wheelhouse.work` feed (and for Swarm the `wheelhouse.swarm` feed, drawn by lib/swarm.luau above the agents);
+-- `wheelhouse.agent_start` starts an agent from the brief typed so far. The brief, the last result and the provider are
+-- ui.state values; `update` cannot read feeds, so `view` stores the directory in `state` as a plain field. The page is
+-- sections bound with `kit.bind`, so a keystroke in the brief builds the starter row alone and never runs `view`.
 local kit = require("lib/ui")
 local swarm_run = require("lib/swarm")
 
@@ -181,50 +183,66 @@ end
 function M.pane(mode)
     local title = if mode == "implement" then "Implement" else "Swarm"
 
-    local function view(state, data)
-        local snap = data.feed("wheelhouse.work", { dir = data.cwd })
-        state.dir = data.cwd
-        if snap == nil then
-            return ui.Column{ modifiers = { { padding = 16 } }, ui.Text{ text = "Reading agents…" } }
-        end
-        local loaded = snap.loaded == true
-        local agents = snap.agents or NONE
-        local head = kit.box("h", { kit.label(title .. " · " .. (snap.name or ""), { size = 20, weight = "bold" }) }, { padding = { 0, 0, 12, 0 } })
+    -- `node` in a plain column, so a bound section keeps one shape whatever it holds.
+    local function slot(node)
+        return kit.box("v", { node }, { spacing = 0 })
+    end
 
-        local notice
-        if state.said then notice = notice_slot(state.said, state.said_bad) else notice = notice_slot(snap.error, true) end
-
-        local brief = state.brief or ""
+    local function starter(st)
+        local brief = st.brief or ""
         local field = ui.TextField{
             label = "Brief for a new agent", value = brief, variant = "shortText", on_change = { type = "set_brief" },
             modifiers = kit.field({ { frame = { minWidth = 120, maxWidth = "infinity" } } }),
         }
         local start = kit.button("Start agent", { type = "start_agent" }, { disabled = string.match(brief, "^%s*$") ~= nil })
-        local starter = kit.box("h", { field, kit.provider(state), start }, { spacing = 8, widths = { "flex", false, false }, padding = { 12, 0, 0, 0 } })
+        return kit.box("h", { field, kit.provider(st), start }, { spacing = 8, widths = { "flex", false, false }, padding = { 12, 0, 0, 0 } })
+    end
 
-        local body
-        if loaded then
-            body = agents_table(mode, agents)
-        else
-            body = kit.label("Loading agents…", { symbol = "spinner", tone = "muted" })
-        end
-        local kids = { head }
-        if mode == "swarm" then
-            table.insert(kids, swarm_run.section(data.feed("wheelhouse.swarm", { dir = data.cwd })))
-            table.insert(kids, kit.box("h", { kit.label("Agent panes", { size = 15, weight = "semibold" }) }, { padding = { 18, 0, 6, 0 } }))
-        end
-        table.insert(kids, kpis(mode, if loaded then agents else NONE))
-        table.insert(kids, notice)
-        table.insert(kids, starter)
-        table.insert(kids, kit.box("v", { body }, { padding = { 12, 0, 0, 0 } }))
-        return ui.Column{ align = "stretch", kit.box("v", kids, { align = "start", spacing = 0, padding = { 18, 16, 48, 16 } }) }
+    -- Runs once per mount: a message or a feed's new value builds the sections that read what changed, never the view.
+    local function view(state, data)
+        state.dir = data.cwd
+        local st = kit.reader(state)
+        local feed = kit.feed(function() return data.feed("wheelhouse.work", { dir = data.cwd }) end)
+        return kit.fed(feed, "Reading agents…", function()
+            local kids = {
+                kit.bind(function()
+                    local snap = feed:get().snap
+                    return kit.box("h", { kit.label(title .. " · " .. (snap.name or ""), { size = 20, weight = "bold" }) }, { padding = { 0, 0, 12, 0 } })
+                end),
+            }
+            if mode == "swarm" then
+                table.insert(kids, kit.bind(function() return slot(swarm_run.section(data.feed("wheelhouse.swarm", { dir = data.cwd }))) end))
+                table.insert(kids, kit.box("h", { kit.label("Agent panes", { size = 15, weight = "semibold" }) }, { padding = { 18, 0, 6, 0 } }))
+            end
+            table.insert(kids, kit.bind(function()
+                local snap = feed:get().snap
+                local loaded = snap.loaded == true
+                local notice
+                if st.said then notice = notice_slot(st.said, st.said_bad) else notice = notice_slot(snap.error, true) end
+                return kit.box("v", { kpis(mode, if loaded then snap.agents or NONE else NONE), notice }, { spacing = 0 })
+            end))
+            table.insert(kids, kit.bind(function() return starter(st) end))
+            table.insert(kids, kit.bind(function()
+                local snap = feed:get().snap
+                local body
+                if snap.loaded == true then
+                    body = agents_table(mode, snap.agents or NONE)
+                else
+                    body = kit.label("Loading agents…", { symbol = "spinner", tone = "muted" })
+                end
+                return kit.box("v", { body }, { padding = { 12, 0, 0, 0 } })
+            end))
+            return ui.Column{ align = "stretch", kit.box("v", kids, { align = "start", spacing = 0, padding = { 18, 16, 48, 16 } }) }
+        end)
     end
 
     local function init(previous)
-        return previous or { brief = "", said = nil, said_bad = false, dir = nil }
+        if previous and kit.is_value(previous.brief) then return previous end
+        return { brief = ui.state(""), said = ui.state(nil), said_bad = ui.state(false), provider = ui.state(nil), dir = nil }
     end
 
-    local function update(state, msg)
+    local function update(raw, msg)
+        local state = kit.reader(raw)
         if kit.set_provider(state, msg) then return end
         if msg.action then
             if msg.action == "wheelhouse.agent_start" then

@@ -338,10 +338,7 @@ end
 
 -- Runs once per mount: a pointer event or a new snapshot builds the section again, never the view.
 local function view(state, data)
-    local feed = ui.computed(function()
-        local snap, stale = data.feed("wheelhouse.beads", { dir = data.cwd })
-        return { snap = snap, stale = stale == true }
-    end)
+    local feed = kit.feed(function() return data.feed("wheelhouse.beads", { dir = data.cwd }) end)
     LAID = ui.computed(function()
         local snap = feed:get().snap
         if snap then sync(snap.beads) end
@@ -350,15 +347,13 @@ local function view(state, data)
         return LAYOUT
     end)
     local st = kit.reader(state)
-    local loaded = ui.computed(function() return feed:get().snap ~= nil end)
-    return ui.Column{ spacing = 0, align = "stretch", ui.each(ui.computed(function() return { loaded:get() } end), tostring, function(_, k)
-        if k == "false" then return ui.Column{ modifiers = { { padding = 16 } }, ui.Text{ text = "Reading the beads…" } } end
+    return kit.fed(feed, "Reading the beads…", function()
         return kit.bind(function()
             local f = feed:get()
             LAID:get()
             return page(st, f.snap, f.stale)
         end)
-    end) }
+    end)
 end
 
 return { init = init, update = update, view = function(s, d) return kit.page(view(s, d)) end }

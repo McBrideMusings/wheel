@@ -536,7 +536,7 @@ import WheelKit
         """)
     }
 
-    /// The node `id` names ("root.2.0.0.1": a child index per dot).
+    /// The node `id` names ("root.0.0.2.0.0.1": a child index per dot).
     static func node(_ tree: PaneNode, _ id: String) throws -> PaneNode {
         var n = tree
         for part in id.split(separator: ".").dropFirst() {
@@ -550,25 +550,25 @@ import WheelKit
         let runtime = try Self.pane("diff", feed: "diff", value: Self.diffValue(files: 3))
         var tree = try runtime.view(Self.data)
         // Nothing selected draws the first file; the wide stream and the narrow lines are the Lists the constants name.
-        let stream = try Self.node(tree, "root.2.0.0.1")
+        let stream = try Self.node(tree, "root.0.0.2.0.0.1")
         #expect(stream.component == "List")
         #expect(stream.children.count == 3 && stream.children.allSatisfy { $0.component == "Section" })
         #expect(stream.props["scrollTo"] == .number(1))
-        let lines = try Self.node(tree, "root.2.1.2")
+        let lines = try Self.node(tree, "root.0.0.2.1.2")
         #expect(lines.component == "List")
         #expect(lines.props["scrollTo"] == .number(1))
         // The stream's side is the file table the split holds before it.
-        #expect(try Self.all(Self.node(tree, "root.2.0.0.0"), "Table").count == 1)
+        #expect(try Self.all(Self.node(tree, "root.0.0.2.0.0.0"), "Table").count == 1)
         // Selecting the third file scrolls the stream to its section, and that section is its header and lines.
         try runtime.send(Self.msg("select_file", ["id": .string("src/f2.rs")]))
         tree = try runtime.view(Self.data)
-        let moved = try Self.node(tree, "root.2.0.0.1")
+        let moved = try Self.node(tree, "root.0.0.2.0.0.1")
         #expect(moved.props["scrollTo"] == .number(3))
-        let section = try Self.node(tree, "root.2.0.0.1.2")
+        let section = try Self.node(tree, "root.0.0.2.0.0.1.2")
         #expect(section.component == "Section")
         #expect(Self.texts(Self.jsonOf(section)).contains("src/f2.rs"))
         // The narrow list draws the open file's lines: its first one is what scrollTo names.
-        let narrow = try Self.node(tree, "root.2.1.2")
+        let narrow = try Self.node(tree, "root.0.0.2.1.2")
         #expect(narrow.props["scrollTo"] == .number(1))
         #expect(Self.texts(Self.jsonOf(narrow)).first?.hasPrefix("@@ ") == true)
     }
@@ -576,12 +576,12 @@ import WheelKit
     @Test func theDiffPaneNamesAFileBeyondTheDrawnLimitAndSaysHowManyAreLeftOut() throws {
         let runtime = try Self.pane("diff", feed: "diff", value: Self.diffValue(files: 205))
         var tree = try runtime.view(Self.data)
-        #expect(try Self.node(tree, "root.2.0.0.1").children.count == 200)
+        #expect(try Self.node(tree, "root.0.0.2.0.0.1").children.count == 200)
         #expect(Self.texts(Self.jsonOf(tree)).contains("5 more files; `wheelhouse diff` lists them all."))
         // A selected file beyond the first 200 is drawn after them and the scroll lands on it.
         try runtime.send(Self.msg("select_file", ["id": .string("src/f204.rs")]))
         tree = try runtime.view(Self.data)
-        let stream = try Self.node(tree, "root.2.0.0.1")
+        let stream = try Self.node(tree, "root.0.0.2.0.0.1")
         #expect(stream.children.count == 201)
         #expect(stream.props["scrollTo"] == .number(201))
     }

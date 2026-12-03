@@ -349,6 +349,47 @@ function M.bind(fn)
     end)
 end
 
+-- The node `build(value)` returns for the newest value of `source` (a state or computed), built anew as a plain subtree
+-- whenever that value changes. For a page too large for `M.bind`, which holds a computation per property of every node it
+-- mirrors: the page costs what a plain tree costs, keeps no node's identity, and still runs no `view`.
+function M.remount(source, build)
+    local n = 0
+    local list = ui.computed(function()
+        n += 1
+        return { { k = n, v = source:get() } }
+    end)
+    return ui.Column{ align = "stretch", ui.each(list, "k", function(item) return build(item:get().v) end) }
+end
+
+-- A feed's value and whether it is stale, as one computed: `read` returns what `data.feed` returns.
+function M.feed(read)
+    return ui.computed(function()
+        local snap, stale = read()
+        return { snap = snap, stale = stale == true }
+    end)
+end
+
+-- A page that waits for `feed` (an `M.feed`): `loading`'s text until its first value, then the node `build()` returns,
+-- built once (its bound sections build again on their own).
+function M.fed(feed, loading, build)
+    local loaded = ui.computed(function() return { feed:get().snap ~= nil } end)
+    return ui.Column{ align = "stretch", ui.each(loaded, tostring, function(_, k)
+        if k == "false" then return ui.Column{ modifiers = { { padding = 16 } }, ui.Text{ text = loading } } end
+        return build()
+    end) }
+end
+
+-- `M.fed` with the page `page(snap, stale)` bound as one section (`M.bind`): a message or a new value builds the page
+-- again and never runs `view`.
+function M.fed_page(feed, loading, page)
+    return M.fed(feed, loading, function()
+        return M.bind(function()
+            local f = feed:get()
+            return page(f.snap, f.stale)
+        end)
+    end)
+end
+
 function M.provider(state)
     return ui.ChoicePicker{
         variant = "mutuallyExclusive", displayStyle = "menu", label = "Action provider", value = { state.provider or "default" },

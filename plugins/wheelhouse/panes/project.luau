@@ -1,7 +1,9 @@
 -- The Project pane: the project's status against its vision (six counts and the epics) and editing the vision.
 -- The data is the `wheelhouse.project` feed; `wheelhouse.vision_save`
--- writes docs/CONTEXT.md. The pane's own state (editing, the draft text, the last result) lives in `state`; `update`
--- cannot read feeds, so `view` stores the directory and the vision there.
+-- writes docs/CONTEXT.md. The pane's own state (editing, the draft text, the last result) lives in `state` as ui.state
+-- values; `update` cannot read feeds, so the page writes the directory and the vision there as plain fields. The page is
+-- two sections bound with `kit.bind`: the head (name, vision row, notice), which a keystroke builds again, and the
+-- counts and epics, which it does not; no message runs `view`.
 local kit = require("lib/ui")
 
 local NONE = {}
@@ -83,21 +85,18 @@ local function vision_row(st, snap)
     return kit.modify(row, { frame = { height = VISION_HEIGHT } })
 end
 
-local function view(state, data)
-    local snap = data.feed("wheelhouse.project", { dir = data.cwd })
-    if snap == nil then
-        return ui.Column{ modifiers = { { padding = 16 } }, ui.Text{ text = "Reading the project…" } }
-    end
-    state.dir, state.vision = data.cwd, snap.vision
-
+local function head_of(st, snap)
     local head = kit.box("h", { kit.label(snap.name or "", { size = 20, weight = "bold" }) }, { padding = { 0, 0, 8, 0 } })
     local notice
-    if state.said then
-        notice = notice_slot(state.said, if state.said_bad then "bad" else "ok")
+    if st.said then
+        notice = notice_slot(st.said, if st.said_bad then "bad" else "ok")
     else
         notice = notice_slot(snap.error, "bad")
     end
+    return kit.box("v", { head, vision_row(st, snap), notice }, { align = "start", spacing = 0 })
+end
 
+local function body_of(snap)
     local body = {}
     if not snap.has_tracker then
         table.insert(body, kit.label("This project keeps no tracker (no .beads directory).", { tone = "muted" }))
@@ -112,19 +111,32 @@ local function view(state, data)
         table.insert(body, kit.box("v", { epics_table(snap.epics or NONE) }, { padding = { 18, 0, 0, 0 } }))
     end
 
-    return ui.Column{ align = "stretch", kit.box("v", {
-        head,
-        vision_row(state, snap),
-        notice,
-        kit.box("v", body, { spacing = 8 }),
-    }, { align = "start", spacing = 0, padding = { 18, 16, 48, 16 } }) }
+    return kit.box("v", body, { spacing = 8 })
+end
+
+-- Runs once per mount: a message or a new snapshot builds the section that read what changed, never the view.
+local function view(state, data)
+    state.dir = data.cwd
+    local st = kit.reader(state)
+    local feed = kit.feed(function()
+        local snap, stale = data.feed("wheelhouse.project", { dir = data.cwd })
+        if snap then state.vision = snap.vision end
+        return snap, stale
+    end)
+    return kit.fed(feed, "Reading the project…", function()
+        local head = kit.bind(function() return head_of(st, feed:get().snap) end)
+        local body = kit.bind(function() return body_of(feed:get().snap) end)
+        return ui.Column{ align = "stretch", kit.box("v", { head, body }, { align = "start", spacing = 0, padding = { 18, 16, 48, 16 } }) }
+    end)
 end
 
 local function init(previous)
-    return previous or { editing = false, draft = "", said = nil, said_bad = false, dir = nil, vision = nil }
+    if previous and kit.is_value(previous.editing) then return previous end
+    return { editing = ui.state(false), draft = ui.state(""), said = ui.state(nil), said_bad = ui.state(false), dir = nil, vision = nil }
 end
 
-local function update(state, msg)
+local function update(raw, msg)
+    local state = kit.reader(raw)
     if msg.action then
         if msg.action == "wheelhouse.vision_save" then
             if msg.error ~= nil then

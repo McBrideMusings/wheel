@@ -3,8 +3,10 @@
 --
 -- `wheelhouse.issues` holds the list and the project's list scripts; `wheelhouse.issue_create` and
 -- `wheelhouse.issue_close` write to GitHub and `wheelhouse.run_list` runs a list script. The pane's own state (search and
--- filters, sort, selection, the open issue, the new-issue draft, the last result) lives in `state`. `update` cannot
--- read feeds, so `view` stores the directory, the pane id and the listed numbers there.
+-- filters, sort, selection, the open issue, the new-issue draft, the last result) lives in `state` as ui.state values.
+-- `update` cannot read feeds, so the page writes the directory, the pane id and the listed numbers there as plain fields.
+-- The page is bound in two sections (`kit.bind`): the new-issue row, which a keystroke builds again, and the rest, which
+-- it does not; no message runs `view`.
 local kit = require("lib/ui")
 local list = require("lib/list")
 local tm = require("lib/time")
@@ -182,11 +184,26 @@ local function status_slot(text, tone)
     return slot
 end
 
-local function page(st, data, snap)
+-- The new-issue field and its Create button: the one section a keystroke in the field builds again.
+local function new_row(st, failed)
+    local draft = st.draft or ""
+    local field = ui.TextField{
+        label = "New issue title", value = draft, variant = "shortText", on_change = { type = "set_draft" },
+        modifiers = kit.field({ { frame = { minWidth = 120, maxWidth = "infinity" } } }),
+    }
+    local create = kit.button("Create", { type = "create_issue" }, {
+        disabled = failed or string.match(draft, "^%s*$") ~= nil, help = "Open this issue on GitHub",
+        label_modifiers = { { frame = { minWidth = 56 } } },
+    })
+    return kit.box("h", { field, create }, { spacing = 8, widths = { "flex", false }, padding = { 0, 0, 12, 0 } })
+end
+
+-- The page as two sections, the one above the new-issue row and the one below it; `state` takes the plain fields only
+-- `update` reads.
+local function page(st, state, snap)
     local now = snap.now or 0
     local issues = snap.issues or NONE
     snap.issues = issues
-    st.dir, st.pane = data.cwd, data.pane
 
     local function n(state)
         local c = 0
@@ -202,11 +219,14 @@ local function page(st, data, snap)
         return n(state)
     end
 
+    -- A selected issue the list no longer has draws no modal; `update` drops the selection on the next message.
     local open
+    local listed = {}
     for _, i in issues do
+        listed[i.number] = true
         if i.number == st.sel then open = i end
     end
-    if st.sel and not open then st.sel = nil end
+    state.listed = listed
 
     -- One slot: the last result, else the read error or the first wheel.toml problem.
     local failed = snap.error ~= nil
@@ -221,22 +241,11 @@ local function page(st, data, snap)
     end
     local status = status_slot(status_text, status_tone)
 
-    local draft = st.draft or ""
-    local field = ui.TextField{
-        label = "New issue title", value = draft, variant = "shortText", on_change = { type = "set_draft" },
-        modifiers = kit.field({ { frame = { minWidth = 120, maxWidth = "infinity" } } }),
-    }
-    local create = kit.button("Create", { type = "create_issue" }, {
-        disabled = failed or string.match(draft, "^%s*$") ~= nil, help = "Open this issue on GitHub",
-        label_modifiers = { { frame = { minWidth = 56 } } },
-    })
-    local new = kit.box("h", { field, create }, { spacing = 8, widths = { "flex", false }, padding = { 0, 0, 12, 0 } })
-
     local shown = list.sorted(st.list, SPEC, issues, compare, tie)
     local ids = {}
     for i, it in shown do ids[i] = tostring(it.number) end
     local took = list.taken(ids, st.list)
-    st.ids = took
+    state.ids = took
 
     local labelled = list.counted(issues, function(i) return i.labels or NONE end)
     local assignees = list.counted(issues, function(i)
@@ -258,12 +267,13 @@ local function page(st, data, snap)
         }))
     end
 
-    local children = {
+    local top = kit.box("v", {
         list.boxes(st.list, {
             { "Open", "state", "open", count("open"), true }, { "Closed", "state", "closed", count("closed"), false },
         }),
         status,
-        new,
+    }, { spacing = 0 })
+    local rest = {
         list.find(st.list, {}),
         list.bar(SPEC, st.list, options, actions, st),
         kit.box("v", { issues_table(st, snap, shown, now) }, {}),
@@ -271,16 +281,24 @@ local function page(st, data, snap)
         -- A closed panel is a Modal that is not presented, so the open one is replaced rather than left behind.
         if open then modal(st, open) else ui.Modal{ presented = false, dismissAction = { type = "close_detail" } },
     }
-    return ui.Column{ align = "stretch", kit.box("v", children, { align = "start", padding = { 18, 16, 48, 16 }, spacing = 0 }) }
+    return { top = top, rest = kit.box("v", rest, { spacing = 0 }) }
 end
 
 -- ───────────────────────────── the module ─────────────────────────────
 
 local function init(previous)
-    return previous or { list = list.new("updated", false), sel = nil, draft = "", said = nil, said_bad = false }
+    if previous and kit.is_value(previous.sel) then return previous end
+    return {
+        list = list.state("updated", false), sel = ui.state(nil), draft = ui.state(""), said = ui.state(nil),
+        said_bad = ui.state(false), provider = ui.state(nil),
+        -- The titles and numbers in flight: only `update` reads them.
+        creating = nil, closing = nil,
+    }
 end
 
-local function update(state, msg)
+local function update(raw, msg)
+    local state = kit.reader(raw)
+    if state.sel and raw.listed and not raw.listed[state.sel] then state.sel = nil end
     if kit.set_provider(state, msg) then return end
     if msg.action then
         local failed = msg.error ~= nil
@@ -288,13 +306,13 @@ local function update(state, msg)
         if msg.action == "wheelhouse.issue_create" then
             state.said, state.said_bad = text, failed
             -- Clear the draft only when it is still the title that was sent; one typed since stays.
-            if not failed and string.match(state.draft or "", "^%s*(.-)%s*$") == state.creating then state.draft = "" end
-            state.creating = nil
+            if not failed and string.match(state.draft or "", "^%s*(.-)%s*$") == raw.creating then state.draft = "" end
+            raw.creating = nil
         elseif msg.action == "wheelhouse.issue_close" then
             state.said, state.said_bad = text, failed
             -- Dismiss the modal only when it still shows the issue that was closed.
-            if not failed and state.sel == state.closing then state.sel = nil end
-            state.closing = nil
+            if not failed and state.sel == raw.closing then state.sel = nil end
+            raw.closing = nil
         elseif msg.action == "wheelhouse.issue_button" or msg.action == "wheelhouse.run_list" then
             state.said, state.said_bad = text, failed
         end
@@ -309,7 +327,7 @@ local function update(state, msg)
     end
     -- The last result shows until the next message.
     state.said, state.said_bad = nil, false
-    if list.handle(state.list, SPEC, msg) then return end
+    if list.apply(raw.list, SPEC, msg) then return end
     local dir = state.dir
     if t == "select_issue" then
         local n = tonumber(msg.id)
@@ -322,28 +340,37 @@ local function update(state, msg)
         wheel.action("wheelhouse.issue_button", { dir = dir, number = state.sel, name = msg.name, provider = state.provider })
     elseif t == "create_issue" then
         local title = string.match(state.draft or "", "^%s*(.-)%s*$")
-        state.creating = title
+        raw.creating = title
         wheel.action("wheelhouse.issue_create", { dir = dir, title = title })
     elseif t == "close_issue" and state.sel then
-        state.closing = state.sel
+        raw.closing = state.sel
         wheel.action("wheelhouse.issue_close", { dir = dir, number = math.floor(state.sel) })
     elseif t == "list.run" then
         if msg.script then
             wheel.action("wheelhouse.run_list", { provider = state.provider,
-                dir = dir, script = msg.script, ids = state.ids or {}, view = "issues", pane = state.pane or "",
+                dir = dir, script = msg.script, ids = raw.ids or {}, view = "issues", pane = raw.pane or "",
             })
         end
     end
 end
 
+-- Runs once per mount: a message or a new list builds the sections that read what changed, never the view.
 local function view(state, data)
-    local fresh = data.feed("wheelhouse.issues", { dir = data.cwd })
-    local snap = fresh
-    if fresh ~= nil then LAST[data.cwd] = fresh else snap = LAST[data.cwd] end
-    if snap == nil then
-        return ui.Column{ modifiers = { { padding = 16 } }, ui.Text{ text = "Reading issues…" } }
-    end
-    return page(state, data, snap)
+    state.dir, state.pane = data.cwd, data.pane
+    local st = kit.reader(state)
+    local feed = kit.feed(function()
+        local fresh = data.feed("wheelhouse.issues", { dir = data.cwd })
+        if fresh ~= nil then LAST[data.cwd] = fresh end
+        return LAST[data.cwd]
+    end)
+    local failed = ui.computed(function() return (feed:get().snap or NONE).error ~= nil end)
+    local parts = ui.computed(function() return page(st, state, feed:get().snap) end)
+    return kit.fed(feed, "Reading issues…", function()
+        local top = kit.bind(function() return parts:get().top end)
+        local new = kit.bind(function() return new_row(st, failed:get()) end)
+        local rest = kit.bind(function() return parts:get().rest end)
+        return ui.Column{ align = "stretch", kit.box("v", { top, new, rest }, { align = "start", padding = { 18, 16, 48, 16 }, spacing = 0 }) }
+    end)
 end
 
 return { init = init, update = update, view = function(s, d) return kit.page(view(s, d)) end }

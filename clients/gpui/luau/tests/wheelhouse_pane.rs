@@ -472,25 +472,25 @@ fn the_diff_pane_scrolls_to_the_lists_its_constants_name_in_both_layouts() {
     let mut rt = wh_pane("diff", "diff", diff_value(3), Json::Null, rec());
     let mut tree = view(&mut rt);
     // Nothing selected draws the first file; the wide stream and the narrow lines are the Lists the constants name.
-    let stream = node(&tree, "root.2.0.0.1");
+    let stream = node(&tree, "root.0.0.2.0.0.1");
     assert_eq!(stream.component, "List");
     assert!(stream.children.len() == 3 && stream.children.iter().all(|c| c.component == "Section"));
     same(&prop(&stream, "scrollTo"), json!(1));
-    let lines = node(&tree, "root.2.1.2");
+    let lines = node(&tree, "root.0.0.2.1.2");
     assert_eq!(lines.component, "List");
     same(&prop(&lines, "scrollTo"), json!(1));
     // The stream's side is the file table the split holds before it.
-    assert_eq!(all(&node(&tree, "root.2.0.0.0"), "Table").len(), 1);
+    assert_eq!(all(&node(&tree, "root.0.0.2.0.0.0"), "Table").len(), 1);
     // Selecting the third file scrolls the stream to its section, and that section is its header and lines.
     send(&mut rt, "select_file", json!({"id": "src/f2.rs"}));
     tree = view(&mut rt);
-    let moved = node(&tree, "root.2.0.0.1");
+    let moved = node(&tree, "root.0.0.2.0.0.1");
     same(&prop(&moved, "scrollTo"), json!(3));
-    let section = node(&tree, "root.2.0.0.1.2");
+    let section = node(&tree, "root.0.0.2.0.0.1.2");
     assert_eq!(section.component, "Section");
     assert!(texts_json(&jsonof(&section)).contains(&"src/f2.rs".to_string()));
     // The narrow list draws the open file's lines: its first one is what scrollTo names.
-    let narrow = node(&tree, "root.2.1.2");
+    let narrow = node(&tree, "root.0.0.2.1.2");
     same(&prop(&narrow, "scrollTo"), json!(1));
     assert!(texts_json(&jsonof(&narrow)).first().is_some_and(|t| t.starts_with("@@ ")));
 }
@@ -499,12 +499,12 @@ fn the_diff_pane_scrolls_to_the_lists_its_constants_name_in_both_layouts() {
 fn the_diff_pane_names_a_file_beyond_the_drawn_limit_and_says_how_many_are_left_out() {
     let mut rt = wh_pane("diff", "diff", diff_value(205), Json::Null, rec());
     let mut tree = view(&mut rt);
-    assert_eq!(node(&tree, "root.2.0.0.1").children.len(), 200);
+    assert_eq!(node(&tree, "root.0.0.2.0.0.1").children.len(), 200);
     assert!(texts_json(&jsonof(&tree)).contains(&"5 more files; `wheelhouse diff` lists them all.".to_string()));
     // A selected file beyond the first 200 is drawn after them and the scroll lands on it.
     send(&mut rt, "select_file", json!({"id": "src/f204.rs"}));
     tree = view(&mut rt);
-    let stream = node(&tree, "root.2.0.0.1");
+    let stream = node(&tree, "root.0.0.2.0.0.1");
     assert_eq!(stream.children.len(), 201);
     same(&prop(&stream, "scrollTo"), json!(201));
 }
@@ -539,4 +539,70 @@ fn the_swarm_counts_put_each_worker_in_one_cell_and_add_up_to_launched() {
     let counts: Vec<usize> = ["In flight", "Stuck", "Landed", "Parked", "Failed", "Other"].iter().map(|l| cell(l)).collect();
     assert_eq!(counts, vec![1, 1, 1, 1, 1, 4]);
     assert_eq!(cell("Launched"), counts.iter().sum::<usize>());
+}
+
+// Every wheelhouse pane binds its state (ui.state): it mounts, and a keystroke in its field or a press writes the page
+// with no `view` run. A pane still on the whole-view form fails `mounted`.
+#[test]
+fn every_wheelhouse_pane_mounts_and_a_message_runs_no_view() {
+    let cases: Vec<(&str, &str, Json, &str, Json)> = vec![
+        ("issues", "issues", json!({"issues": [], "now": 0}), "set_draft", json!({"value": "a new title"})),
+        ("implement", "work", json!({"loaded": true, "name": "wheel", "agents": []}), "set_brief", json!({"value": "a brief"})),
+        ("swarm", "work", json!({"loaded": true, "name": "wheel", "agents": []}), "set_brief", json!({"value": "a brief"})),
+        ("project", "project", json!({"name": "wheel", "has_tracker": false}), "edit_vision", json!({})),
+        ("repo", "repo", json!({"branches": []}), "set_tab", json!({"value": "history"})),
+        ("prs", "prs", json!({"repo": "o/r", "prs": []}), "list.query", json!({"value": "fix"})),
+        ("diff", "diff", diff_value(2), "select_file", json!({"id": "src/f1.rs"})),
+        ("queue", "queue", json!({"has_queue": false}), "", json!({})),
+    ];
+    for (name, feed, value, kind, fields) in cases {
+        let mut rt = wh_pane(name, feed, value, Json::Null, rec());
+        view(&mut rt);
+        assert!(rt.mounted(), "{name}: the pane binds its state");
+        if kind.is_empty() {
+            continue;
+        }
+        let runs = rt.view_runs();
+        send(&mut rt, kind, fields);
+        assert!(rt.flush(None).unwrap().is_some(), "{name}: {kind} wrote the page");
+        assert_eq!(rt.view_runs(), runs, "{name}: {kind} ran the view");
+    }
+}
+
+// The diff pane's step buttons follow the open file: next opens the second file and enables previous, with no view run.
+#[test]
+fn the_diff_panes_next_button_opens_the_next_file_and_enables_previous() {
+    let mut rt = wh_pane("diff", "diff", diff_value(3), Json::Null, rec());
+    let tree = view(&mut rt);
+    let steps = |t: &PaneNode| buttons(t).into_iter().filter(|b| b.text.is_empty()).map(|b| b.disabled).collect::<Vec<_>>();
+    assert_eq!(steps(&tree), vec![true, false], "first file: previous off, next on");
+    let next = buttons(&tree).into_iter().filter(|b| b.text.is_empty()).nth(1).unwrap();
+    let runs = rt.view_runs();
+    rt.send(&next.action).unwrap();
+    let tree = rt.flush(None).unwrap().expect("the press wrote the page");
+    assert_eq!(steps(&tree), vec![false, false], "second file: both steps on");
+    assert_eq!(rt.view_runs(), runs);
+}
+
+/// A diff of `files` files, each one hunk of `lines` changed lines.
+fn big_diff(files: usize, lines: usize) -> Json {
+    let fs: Vec<Json> = (0..files)
+        .map(|i| {
+            let ls: Vec<Json> = (0..lines).map(|j| json!({"kind": "+", "new": j + 1, "text": format!("let value_{j} = compute_something_long({j}, \"a string literal\");")})).collect();
+            json!({"path": format!("src/f{i}.rs"), "status": "M", "add": lines, "del": 0, "hunks": [{"header": format!("-0,0 +1,{lines} @@"), "lines": ls}]})
+        })
+        .collect();
+    json!({"error": null, "scopes": [{"key": "uncommitted", "label": "Uncommitted", "base": "main", "files": fs}]})
+}
+
+// A large diff (24 files of 400 lines each) stays under the script's memory limit when the person steps through files.
+#[test]
+fn stepping_through_a_large_diff_stays_under_the_memory_limit() {
+    let mut rt = wh_pane("diff", "diff", big_diff(24, 400), Json::Null, rec());
+    let tree = view(&mut rt);
+    for i in 1..6 {
+        rt.send(&json!({"type": "select_file", "id": format!("src/f{i}.rs")})).unwrap();
+        rt.flush(None).unwrap_or_else(|e| panic!("step {i}: {e:?}"));
+    }
+    drop(tree);
 }

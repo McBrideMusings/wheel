@@ -767,10 +767,7 @@ end
 -- when what it read changed, so a keystroke rebuilds the rows and never the index.
 local function live(st, data)
     local L = {}
-    L.feed = ui.computed(function()
-        local snap, stale = data.feed("wheelhouse.beads", { dir = data.cwd })
-        return { snap = snap, stale = stale == true }
-    end)
+    L.feed = kit.feed(function() return data.feed("wheelhouse.beads", { dir = data.cwd }) end)
     L.panes = ui.computed(function() return data.feed("wheel.panes", {}) end)
     L.known = ui.computed(function()
         local ids = {}

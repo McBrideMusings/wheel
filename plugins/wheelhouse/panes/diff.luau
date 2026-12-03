@@ -1,7 +1,9 @@
 -- The Diff pane: the project's diff by scope, one file's hunks at a time.
 --
 -- `wheelhouse.diff` (the backend's feed, see wheel-plugin.toml) holds the scopes and each scope's files with their hunks.
--- The pane is read-only; its own state (`scope`, `sel`) lives in `state`.
+-- The pane is read-only; its own state (`scope`, `sel`) lives in `state` as ui.state values. The page draws every line of
+-- the drawn files as its own node, too many for `kit.bind` to mirror under the memory limit, so it is remounted whole
+-- (`kit.remount`) when the scope, the open file or the diff changes, and never runs `view`.
 local kit = require("lib/ui")
 
 local NONE = {}
@@ -356,11 +358,13 @@ end
 -- ───────────────────────────── the module ─────────────────────────────
 
 local function init(previous)
-    return previous or { scope = "", sel = nil }
+    if previous and kit.is_value(previous.scope) then return previous end
+    return { scope = ui.state(""), sel = ui.state(nil) }
 end
 
 local function update(state, msg)
     if msg.action then return end
+    state = kit.reader(state)
     local t = msg.type
     if t == "set_scope" then
         local v = msg.value
@@ -374,12 +378,15 @@ local function update(state, msg)
     end
 end
 
+-- Runs once per mount: a message or a new diff builds the page again, never the view.
 local function view(state, data)
-    local snap = data.feed("wheelhouse.diff", { dir = data.cwd })
-    if snap == nil then
-        return ui.Column{ modifiers = { { padding = 16 } }, ui.Text{ text = "Reading the diff…" } }
-    end
-    return page(state, snap)
+    local feed = kit.feed(function() return data.feed("wheelhouse.diff", { dir = data.cwd }) end)
+    local shown = ui.computed(function()
+        return { snap = feed:get().snap, scope = state.scope:get(), sel = state.sel:get() }
+    end)
+    return kit.fed(feed, "Reading the diff…", function()
+        return kit.remount(shown, function(v) return page({ scope = v.scope, sel = v.sel }, v.snap) end)
+    end)
 end
 
 return { init = init, update = update, view = function(s, d) return kit.page(view(s, d)) end }

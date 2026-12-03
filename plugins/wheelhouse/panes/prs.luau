@@ -3,7 +3,9 @@
 --
 -- `wheelhouse.prs` holds the list (and the project's buttons and list scripts); `wheelhouse.pr_detail` holds the open
 -- PR in full. The pane's own state (search and filters, sort, selection, the open PR, the merge choices, the last
--- result) lives in `state`. `update` cannot read feeds, so `view` stores the directory and the listed ids in `state`.
+-- result) lives in `state` as ui.state values. `update` cannot read feeds, so the page stores the directory, the listed
+-- ids and numbers and the buttons' PRs in `state` as plain fields. The page is one section bound with `kit.bind`, so a
+-- message or a new list builds it again and never runs `view`.
 local kit = require("lib/ui")
 local list = require("lib/list")
 local tm = require("lib/time")
@@ -496,7 +498,7 @@ local function counted(prs, key, values)
     return out
 end
 
-local function page(st, data, snap)
+local function page(st, state, data, snap)
     local now = snap.now or 0
     local prs = snap.prs or NONE
     snap.prs = prs
@@ -509,29 +511,30 @@ local function page(st, data, snap)
     end
 
     -- A selected PR that left the list (merged or closed, here or elsewhere) closes the modal; what the last action said
-    -- moves to the page's box, since the modal's footer is gone with it.
+    -- shows in the page's box, since the modal's footer is gone with it. `update` drops the selection on the next message.
     local open
+    local listed = {}
     for _, p in prs do
+        listed[p.number] = true
         if p.number == st.sel then open = p end
     end
-    if st.sel and not open and snap.repo then
-        if st.ran then st.said, st.said_bad = st.ran.text, st.ran.bad end
-        st.sel, st.ran, st.confirm = nil, nil, nil
-    end
+    state.listed, state.repo = listed, snap.repo ~= nil
+    local said, said_bad = st.said, st.said_bad
+    if st.sel and not open and snap.repo and st.ran then said, said_bad = st.ran.text, st.ran.bad end
 
     local cards = {}
     for _, b in BUCKETS do table.insert(cards, { b[2], "inbox", b[1], n(b[1]), b[1] == "needs-me" }) end
-    local probs, said = {}, {}
+    local probs, saying = {}, {}
     if snap.error then table.insert(probs, problem_box(snap.error, "bad")) end
-    if st.said then table.insert(said, problem_box(st.said, if st.said_bad then "bad" else "ok")) end
+    if said then table.insert(saying, problem_box(said, if said_bad then "bad" else "ok")) end
     local top = kit.box("v", {
         list.boxes(st.list, cards),
         ui.Column{ spacing = 0, table.unpack(probs) },
-        ui.Column{ spacing = 0, table.unpack(said) },
+        ui.Column{ spacing = 0, table.unpack(saying) },
     }, { spacing = 0 })
 
     local children = { top }
-    st.dir = data.cwd
+    state.dir = data.cwd
     if snap.repo then
         local clock = ""
         if (snap.fetched or 0) > 0 then
@@ -546,7 +549,7 @@ local function page(st, data, snap)
         local ids = {}
         for i, p in shown do ids[i] = tostring(p.number) end
         local took = list.taken(ids, st.list)
-        st.ids = took
+        state.ids = took
 
         local review = {}
         for _, o in counted(prs, "review", (function()
@@ -578,10 +581,10 @@ local function page(st, data, snap)
             table.insert(more, { label = label, n = #numbers, action = { type = "list_button", name = b.name },
                 help = label .. " on each of the " .. #numbers .. " PRs it applies to: runs wheel.toml [prs.buttons." .. b.name .. "] once per PR" })
         end
-        st.applies = applies
+        state.applies = applies
         local labels = {}
         for _, b in snap.buttons or NONE do labels[b.name] = b.label or b.name end
-        st.labels = labels
+        state.labels = labels
         local actions = list.actions(snap.scripts or NONE, took, #shown, "PR numbers", "PRs", nil, more)
         table.insert(children, list.bar(SPEC, st.list, options, actions, st))
         table.insert(children, kit.box("v", { prs_table(st, snap, shown, now) }, {}))
@@ -607,9 +610,13 @@ end
 -- ───────────────────────────── the module ─────────────────────────────
 
 local function init(previous)
-    return previous or {
-        list = list.new("updated", false), sel = nil, said = nil, said_bad = false,
-        method = "squash", agent = "default", open = "pane", confirm = nil, ran = nil,
+    if previous and kit.is_value(previous.sel) then return previous end
+    return {
+        list = list.state("updated", false), sel = ui.state(nil), said = ui.state(nil), said_bad = ui.state(false),
+        method = ui.state("squash"), agent = ui.state("default"), open = ui.state("pane"), confirm = ui.state(nil),
+        ran = ui.state(nil), provider = ui.state(nil),
+        -- The buttons run in flight: only `update` reads it.
+        batch = nil,
     }
 end
 
@@ -632,14 +639,21 @@ end
 
 -- Run PR button `name` once per PR in `numbers`, counting the answers in `state.batch` so `update` reports them
 -- together. The label is the button's, as the view last listed it.
-local function run_batch(state, dir, name, numbers)
-    state.batch = { label = (state.labels or NONE)[name] or name, numbers = numbers, left = #numbers, failed = 0 }
+local function run_batch(raw, state, dir, name, numbers)
+    raw.batch = { label = (state.labels or NONE)[name] or name, numbers = numbers, left = #numbers, failed = 0 }
     for _, n in numbers do
         wheel.action("wheelhouse.pr_button", { provider = state.provider, dir = dir, number = n, name = name })
     end
 end
 
-local function update(state, msg)
+local function update(raw, msg)
+    local state = kit.reader(raw)
+    -- A selection whose PR left the list is dropped, and what its last action said moves to the page's box (the page
+    -- already shows it there).
+    if state.sel and raw.repo and not (raw.listed or NONE)[state.sel] then
+        if state.ran then state.said, state.said_bad = state.ran.text, state.ran.bad end
+        state.sel, state.ran, state.confirm = nil, nil, nil
+    end
     if kit.set_provider(state, msg) then return end
     if msg.action then
         local failed = msg.error ~= nil
@@ -648,10 +662,10 @@ local function update(state, msg)
             state.said, state.said_bad = text, failed
         elseif msg.action == "wheelhouse.pr_refresh" then
             if failed then state.said, state.said_bad = text, true end
-        elseif msg.action == "wheelhouse.pr_button" and state.batch then
+        elseif msg.action == "wheelhouse.pr_button" and raw.batch then
             -- A button run from the row menu or the Actions list reports in the page's box once every PR it ran on has
             -- answered: one PR's result named by its number, or how many of several failed and the first error.
-            local b = state.batch
+            local b = raw.batch
             b.left -= 1
             if failed then
                 b.failed += 1
@@ -659,7 +673,7 @@ local function update(state, msg)
             end
             b.last = text
             if b.left <= 0 then
-                state.batch = nil
+                raw.batch = nil
                 if #b.numbers == 1 then
                     state.said = "#" .. b.numbers[1] .. ": " .. text
                 elseif b.failed == 0 then
@@ -678,7 +692,7 @@ local function update(state, msg)
     state.said, state.said_bad = nil, false
     local t = msg.type
     if t ~= "ask_merge" and t ~= "ask_close" then state.confirm = nil end
-    if list.handle(state.list, SPEC, msg) then return end
+    if list.apply(raw.list, SPEC, msg) then return end
     local dir, number = state.dir, state.sel and math.floor(state.sel)
     if t == "select_pr" then
         local n = tonumber(msg.id)
@@ -711,12 +725,12 @@ local function update(state, msg)
         end
     elseif t == "row_button" then
         if msg.name and tonumber(msg.number) then
-            run_batch(state, dir, msg.name, { math.floor(tonumber(msg.number)) })
+            run_batch(raw, state, dir, msg.name, { math.floor(tonumber(msg.number)) })
         end
     elseif t == "list_button" then
         local numbers = {}
         for _, n in (state.applies or NONE)[msg.name] or NONE do table.insert(numbers, math.floor(n)) end
-        if #numbers > 0 then run_batch(state, dir, msg.name, numbers) end
+        if #numbers > 0 then run_batch(raw, state, dir, msg.name, numbers) end
     elseif number then
         state.ran = nil
         if t == "pr_merge" then
@@ -735,12 +749,11 @@ local function update(state, msg)
     end
 end
 
+-- Runs once per mount: a message, a new list or the open PR's detail builds the page again, never the view.
 local function view(state, data)
-    local snap = data.feed("wheelhouse.prs", { dir = data.cwd })
-    if snap == nil then
-        return ui.Column{ modifiers = { { padding = 16 } }, ui.Text{ text = "Reading pull requests…" } }
-    end
-    return page(state, data, snap)
+    local st = kit.reader(state)
+    local feed = kit.feed(function() return data.feed("wheelhouse.prs", { dir = data.cwd }) end)
+    return kit.fed_page(feed, "Reading pull requests…", function(snap) return page(st, state, data, snap) end)
 end
 
 return { init = init, update = update, view = function(s, d) return kit.page(view(s, d)) end }

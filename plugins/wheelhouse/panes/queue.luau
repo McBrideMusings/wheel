@@ -1,6 +1,7 @@
 -- The Queue pane: what waits on the person in a folder's queue (the orchestrator's, ADR-0054), as the
 -- `wheelhouse.queue` feed groups it: Needs you, Ready for review, Finished. Each row reads its kind, where it came
--- from, its age and its title. The pane only shows the queue; the person answers in the orchestrator's chat.
+-- from, its age and its title. The pane only shows the queue; the person answers in the orchestrator's chat. The page is
+-- one section bound with `kit.bind`, so a new queue builds it again and never runs `view`.
 local kit = require("lib/ui")
 local time = require("lib/time")
 
@@ -33,16 +34,11 @@ local function init(previous)
     return previous or {}
 end
 
-local function update(state, _msg)
-    return state
-end
+local function update(_state, _msg) end
 
-local function view(_state, data)
-    local q = data.feed("wheelhouse.queue", { dir = data.cwd })
+local function page(q)
     local body
-    if q == nil then
-        body = { kit.label("Reading the queue…", { tone = "muted" }) }
-    elseif q.error then
+    if q.error then
         body = { kit.label(q.error, { tone = "bad" }) }
     elseif not q.has_queue then
         body = { kit.label("This folder keeps no queue (no .beads directory).", { tone = "muted" }) }
@@ -50,7 +46,13 @@ local function view(_state, data)
         body = {}
         for _, g in q.groups or NONE do table.insert(body, group(g, q.now)) end
     end
-    return ui.Column{ align = "stretch", kit.box("v", body, { align = "stretch", spacing = 0, padding = { 12, 16, 32, 16 } }) }
+    return kit.box("v", body, { align = "stretch", spacing = 0, padding = { 12, 16, 32, 16 } })
+end
+
+-- Runs once per mount.
+local function view(_state, data)
+    local feed = kit.feed(function() return data.feed("wheelhouse.queue", { dir = data.cwd }) end)
+    return kit.fed_page(feed, "Reading the queue…", page)
 end
 
 return { init = init, update = update, view = function(s, d) return kit.page(view(s, d)) end }
