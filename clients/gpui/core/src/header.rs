@@ -77,7 +77,7 @@ pub const MODES: [(&str, &str, &str); 2] = [
 ];
 
 /// What a pane's tile draws: its program's mark on the program's colour (Rex's tab glyphs), else
-/// a lettermark for its kind.
+/// the browser's or terminal's tile or a lettermark for its kind.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tile {
     Glyph(&'static Glyph),
