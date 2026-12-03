@@ -47,6 +47,8 @@ final class PhoneModel {
     /// Set when the Mac refused the saved credential (the device was revoked there); the phone
     /// asks to pair again instead of retrying.
     private(set) var credentialRefused = false
+    /// This saved host refused the phone; stays set while a new code is tried, until one is kept.
+    private(set) var refusedHost = false
     private(set) var spaces: [SpaceInfo] = [] {
         didSet {
             links.layoutChanged(spaces)
@@ -484,6 +486,7 @@ final class PhoneModel {
         }
         saved = nil
         pairing = nil
+        refusedHost = false
         host = nil
         trying = nil
         spaces = []
@@ -551,7 +554,8 @@ final class PhoneModel {
         let endpoint = DaemonEndpoint(url: p.url, token: DaemonEndpoint.token(p.token), pairingAs: trying == nil ? nil : UIDevice.current.name)
         // Each dial pins the address being dialled, which moves on when one never answers.
         let client = DaemonClient(endpoint: endpoint) { [weak self] url in
-            PinnedWebSocket(url: url, pairing: self?.pairing ?? p) {
+            // A code being tried pins its own certificate, not the one the host was saved with.
+            PinnedWebSocket(url: url, pairing: self?.trying ?? self?.pairing ?? p) {
                 Task { @MainActor in
                     if let self, self.generation == mine { self.pinFailed() }
                 }
@@ -597,6 +601,7 @@ final class PhoneModel {
                 if status == errSecSuccess, let kept {
                     saved = kept
                     pairing = trying
+                    refusedHost = false
                     Log.info("paired with \(trying.url.absoluteString) (server \(trying.server ?? "unnamed"))")
                     onPaired?(self)
                 } else {
@@ -626,6 +631,7 @@ final class PhoneModel {
             } else {
                 Log.info("the Mac refused this phone's credential; asking to pair again")
                 credentialRefused = true
+                refusedHost = saved != nil
             }
             trying = nil
             close()
@@ -680,6 +686,7 @@ final class PhoneModel {
     private func pinFailed() {
         Log.info("certificate does not match the pinned fingerprint")
         certificateMismatch = true
+        refusedHost = saved != nil
         close()
         trying = nil
     }

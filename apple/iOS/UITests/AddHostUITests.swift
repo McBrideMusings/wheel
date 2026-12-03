@@ -53,5 +53,26 @@ final class AddHostUITests: XCTestCase {
         field.typeText("\(address)\n")
         XCTAssert(hint.label.hasSuffix("already has this address"), hint.label)
         try shot("6-saved")
+        app.buttons["Cancel"].tap()
+
+        // The script gives its wheeld a new certificate: the saved host now refuses the phone.
+        let sync = try XCTUnwrap(env["WHEEL_SYNC_DIR"], "WHEEL_SYNC_DIR")
+        FileManager.default.createFile(atPath: "\(sync)/step-paired", contents: nil)
+        let forget = app.buttons["forget server"]
+        XCTAssert(forget.waitForExistence(timeout: 90), "a changed certificate shows the host's own screen")
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in FileManager.default.fileExists(atPath: "\(sync)/ack-paired") }, object: nil)], timeout: 60)
+        let fresh = try String(contentsOfFile: "\(sync)/code", encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        field.tap()
+        field.typeText("\(address)\n")
+        field.typeText("\(fresh.replacingOccurrences(of: "\"token\":\"", with: "\"token\":\"x"))\n")
+        let refused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'refused'"), object: hint)
+        XCTAssertEqual(XCTWaiter().wait(for: [refused], timeout: 30), .completed, hint.label)
+        XCTAssert(forget.exists, "a refused code leaves the screen up")
+        try shot("7-refused")
+        app.buttons["Back"].tap()
+        field.typeText("\n")
+        field.typeText("\(fresh)\n")
+        XCTAssert(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'host menu '")).firstMatch.waitForExistence(timeout: 30), "the new certificate's code pairs again")
+        try shot("8-repaired")
     }
 }

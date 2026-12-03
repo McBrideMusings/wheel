@@ -16,4 +16,11 @@ w space new "$SCR/notes" >/dev/null
 ios_ui_start AddHostUITests/testAddAHostByAddress \
   WHEEL_ADDRESS="https://127.0.0.1:$RPORT" WHEEL_CODE="$(w remote pair --address 127.0.0.1)"
 check "the daemon paired the phone" poll 400 grep -q "paired a device" "$(LOG)"
+if step paired; then
+  stop_daemon
+  find "$INST" -maxdepth 2 -name '*.pem' -delete
+  start_daemon "${DARGS[@]}"
+  w remote pair --address 127.0.0.1 >"$SYNC/code"
+  ack paired
+fi
 ios_ui_finish addhost

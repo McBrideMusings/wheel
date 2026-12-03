@@ -23,34 +23,36 @@ struct AddHostView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: Racks.Space.gap) {
-                field
-                Text(line.text).racksFont(.caption)
-                    .foregroundStyle(line.isError ? Racks.Tone.stopped.color : Racks.Tone.textSecondary.color)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(3)
-                    .frame(maxWidth: .infinity, minHeight: 56)
-                    .accessibilityIdentifier("host hint")
-                // Always laid out, so nothing under it moves between the steps.
-                Button("Scan the Code", systemImage: "qrcode.viewfinder") { scanning = true }
-                    .buttonStyle(.bordered)
-                    .accessibilityIdentifier("scan code")
-                    .opacity(codeFor == nil ? 0 : 1)
-                    .disabled(codeFor == nil)
-                    .accessibilityHidden(codeFor == nil)
-                if !adding {
-                    ForEach(servers.servers.filter { $0 !== model }) { other in
-                        Button { servers.show(other) } label: { ServerMark(model: other) }
+            ScrollView {
+                VStack(spacing: Racks.Space.gap) {
+                    field
+                    Text(line.text).racksFont(.caption)
+                        .foregroundStyle(line.isError ? Racks.Tone.stopped.color : Racks.Tone.textSecondary.color)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                        .frame(maxWidth: .infinity, minHeight: 56)
+                        .accessibilityIdentifier("host hint")
+                    // Always laid out, so nothing under it moves between the steps.
+                    Button("Scan the Code", systemImage: "qrcode.viewfinder") { scanning = true }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("scan code")
+                        .opacity(codeFor == nil ? 0 : 1)
+                        .disabled(codeFor == nil)
+                        .accessibilityHidden(codeFor == nil)
+                    if !adding {
+                        ForEach(servers.servers.filter { $0 !== model }) { other in
+                            Button { servers.show(other) } label: { ServerMark(model: other) }
+                                .frame(minHeight: Racks.Space.hitTarget)
+                                .accessibilityIdentifier("show server \(other.serverName)")
+                        }
+                        Button("Forget \(model.serverName)", role: .destructive) { servers.remove(model) }
                             .frame(minHeight: Racks.Space.hitTarget)
-                            .accessibilityIdentifier("show server \(other.serverName)")
+                            .accessibilityIdentifier("forget server")
                     }
-                    Button("Forget \(model.serverName)", role: .destructive) { servers.remove(model) }
-                        .frame(minHeight: Racks.Space.hitTarget)
-                        .accessibilityIdentifier("forget server")
                 }
-                Spacer()
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, Racks.Space.listSide)
             }
-            .padding(.horizontal, Racks.Space.listSide)
             .background(Racks.Tone.bgList.color.ignoresSafeArea())
             .navigationTitle("Add Remote Host")
             .navigationBarTitleDisplayMode(.inline)

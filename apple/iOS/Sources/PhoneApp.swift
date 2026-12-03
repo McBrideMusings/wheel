@@ -14,7 +14,7 @@ struct PhoneApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if let model = servers.shown, model.certificateMismatch || model.credentialRefused {
+                if let model = servers.shown, model.refusedHost {
                     // A host that refuses this phone is paired again in place.
                     // Its own identity per host: a typed address never carries over to another's screen.
                     AddHostView(model: model, servers: servers)
