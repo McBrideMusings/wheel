@@ -90,6 +90,10 @@ pub struct MenuBar {
     next_req: u64,
     /// The `session_close` the popover's alert sent and wheeld has not answered: its id and session.
     closing: Option<(u64, String)>,
+    /// The `pane_running` a card's Close sent and wheeld has not answered: its id and session.
+    asking_close: Option<(u64, String)>,
+    /// Whether the last `status` listed `pane_running`.
+    asks_running: bool,
     /// The `pairing_issue` the popover's Copy pairing code sent and wheeld has not answered.
     copying: Option<u64>,
 }
@@ -109,7 +113,7 @@ pub fn start(cx: &mut App, endpoint: Endpoint, hidden: bool) -> Entity<MenuBar> 
         status, endpoint, hidden, send, up: false, link: LinkKind::Connecting, down_reason: None, incompatible: false,
         running_source: None, lacks: 0, started: None, remote: None, paired: vec![], status_menu: Value::Null, app_icon: RefCell::default(),
         sessions: vec![], spaces: vec![], perms: vec![], told: None, popover: None, symbols: RefCell::default(), log: vec![],
-        status_dots: crate::status::all_ranks(), space_menu: None, dialogs, context_menu: vec![], next_req: 100, closing: None, copying: None,
+        status_dots: crate::status::all_ranks(), space_menu: None, dialogs, context_menu: vec![], next_req: 100, closing: None, asking_close: None, asks_running: false, copying: None,
     });
     MENU_BAR.with(|m| *m.borrow_mut() = Some(menu.clone()));
     menu.update(cx, |m, cx| m.refresh(cx));
@@ -232,7 +236,9 @@ impl MenuBar {
     fn on_server_message(&mut self, message: &ServerMsg) -> bool {
         match message {
             ServerMsg::Status { uptime_secs, host, .. } => {
-                self.lacks = message.offer().map_or(0, |offer| offer.lacks().len());
+                let offer = message.offer();
+                self.asks_running = offer.as_ref().is_some_and(|offer| offer.has("pane_running"));
+                self.lacks = offer.map_or(0, |offer| offer.lacks().len());
                 self.started = Some(super::settings::now_ms().saturating_sub(uptime_secs * 1000));
                 self.running_source = Some(host.source.clone());
                 true
@@ -247,6 +253,24 @@ impl MenuBar {
             }
             ServerMsg::Stopping => {
                 server::stopping();
+                false
+            }
+            ServerMsg::PanesRunning { req, running } if self.asking_close.as_ref().is_some_and(|(r, _)| r == req) => {
+                let (_, session) = self.asking_close.take().unwrap_or_default();
+                self.log(format!("popover: session {session} runs {}", running.len()));
+                if running.is_empty() {
+                    self.send_close(&session);
+                } else {
+                    let lines: Vec<String> = running.iter().map(super::closing::running_line).collect();
+                    self.alert_close(&session, lines.join("\n"));
+                }
+                false
+            }
+            // A wheeld that cannot say what runs: ask, naming what the session holds.
+            ServerMsg::Error { req: Some(req), .. } if self.asking_close.as_ref().is_some_and(|(r, _)| r == req) => {
+                let (_, session) = self.asking_close.take().unwrap_or_default();
+                let held = menubar::close_warning(&self.sessions, &self.spaces, &session);
+                self.alert_close(&session, held);
                 false
             }
             // wheeld's answer to the popover's close, told apart by its request id.
@@ -412,10 +436,7 @@ impl MenuBar {
             && button == 0
             && self.sessions.iter().any(|s| s.id == session)
         {
-            self.next_req += 1;
-            self.closing = Some((self.next_req, session.to_owned()));
-            let _ = self.send.send(crate::daemon::frame(&ClientMsg::SessionClose { req: Some(self.next_req), session: session.to_owned() }));
-            self.log(format!("session {session}: close sent"));
+            self.send_close(session);
         }
         cx.notify();
     }
@@ -562,13 +583,30 @@ impl MenuBar {
         self.in_window(holder, (session, Some(space)), front, move |c, cx| c.run_space_menu(&item, &run, cx), cx);
     }
 
-    /// A card's Close button (askCloseSession in an alert): closing ends every terminal and agent
-    /// in its spaces, so the pane host asks first; its first button closes the session.
+    /// A card's Close button: closes at once when nothing in the session is running, else asks.
     fn ask_close_session(&mut self, session: &str) {
-        let Some(name) = self.sessions.iter().find(|s| s.id == session).map(|s| s.name.clone()) else { return };
-        let informative = menubar::close_warning(&self.sessions, &self.spaces, session);
+        let Some(held) = self.sessions.iter().find(|s| s.id == session) else { return };
+        let panes = crate::layout::panes_in(&self.spaces, &held.spaces);
+        if !self.asks_running {
+            let held = menubar::close_warning(&self.sessions, &self.spaces, session);
+            return self.alert_close(session, held);
+        }
+        self.next_req += 1;
+        self.asking_close = Some((self.next_req, session.to_owned()));
         self.log(format!("popover: close session {session} asked"));
+        let _ = self.send.send(crate::daemon::frame(&ClientMsg::PaneRunning { req: Some(self.next_req), panes }));
+    }
+
+    fn alert_close(&mut self, session: &str, informative: String) {
+        let Some(name) = self.sessions.iter().find(|s| s.id == session).map(|s| s.name.clone()) else { return };
         self.ask(crate::appkit::Alert { id: format!("close-session:{session}"), message: format!("Close the “{name}” session?"), informative, buttons: vec!["Close Session".into(), "Cancel".into()] });
+    }
+
+    fn send_close(&mut self, session: &str) {
+        self.next_req += 1;
+        self.closing = Some((self.next_req, session.to_owned()));
+        let _ = self.send.send(crate::daemon::frame(&ClientMsg::SessionClose { req: Some(self.next_req), session: session.to_owned() }));
+        self.log(format!("session {session}: close sent"));
     }
 
     /// Pick `item` from the open context menu, as its action does (the check's stand-in).

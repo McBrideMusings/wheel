@@ -3594,7 +3594,7 @@ async fn conversations(run: Run, agent_pane: String, agent_name: String, cli_pat
     } else {
         let level = agent_header["header_level"].as_u64().unwrap_or(0) as u8;
         ensure!(agent_header["more_menu"].as_array().is_some_and(|m| m.iter().any(|i| i == "conversations")), "the agent pane's header at level {level} offers Conversations nowhere: {agent_header}");
-        window.update(cx, |c, _, _| c.open_pane_menu(&agent_pane, 400., 100., level))?;
+        window.update(cx, |c, _, _| c.open_pane_menu(&agent_pane, 400., 100.))?;
         ensure!(window.update(cx, |c, _, _| c.choose_header_menu("conversations", &agent_pane))?, "the ⋯ menu did not run Conversations…");
         "menu"
     };
@@ -4305,8 +4305,8 @@ async fn message_menu_and_scroll(run: Run, agent_pane: String, agent_name: Strin
 async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, String, Value)> {
     #[allow(unused_variables, unused_mut)]
     let Run { mut connection, mut layouts, window, native, markers, output } = run;
-    // The spaces sidebar (wheel-ynjo.5). Four more spaces join the first session, so the sidebar
-    // lists five rows; then each thing the Swift sidebar does is driven here with real events or
+    // The spaces sidebar (wheel-ynjo.5). Four more spaces join the first session, so its divider
+    // heads five tab rows; then each thing the Swift sidebar does is driven here with real events or
     // the client's own entry points, and the layout wheeld broadcasts shows the result.
     let sidebar_state = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.sidebar_json());
     // The window opened with no sidebar (D1); this step shows it below.
@@ -4319,7 +4319,8 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
     window.update(cx, |c, _, _| c.set_sidebar(true))?;
     draw(window, None, cx)?;
     let opening = sidebar_state(cx)?;
-    ensure!(opening["open"] == true && opening["rows"].as_array().map(Vec::len) == Some(1), "the sidebar should open with the fixture's one row: {opening}");
+    let rows_in = |state: &Value| -> Vec<Value> { state["rows"].as_array().into_iter().flatten().filter(|r| r["session"] == first_session_id.as_str()).cloned().collect() };
+    ensure!(opening["open"] == true && rows_in(&opening).len() == 1 && opening["sessions"].as_array().is_some_and(|s| s.len() > 1), "the sidebar should open with a divider per session and the fixture's one row under the first: {opening}");
     let grid_left = window.update(cx, |c, _, _| c.grid_area().x)?;
     ensure!(grid_left > wheel_gpui::sidebar::WIDTH, "the grid does not sit right of the sidebar: x {grid_left}");
     let mut made: Vec<String> = vec![];
@@ -4334,10 +4335,11 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
     pump(&mut connection, 800, &mut layouts, window, cx).await?;
     draw(window, None, cx)?;
     let five = sidebar_state(cx)?;
-    let row_names: Vec<String> = five["rows"].as_array().unwrap_or(&vec![]).iter().map(|r| r["name"].as_str().unwrap_or_default().to_owned()).collect();
+    let row_names: Vec<String> = rows_in(&five).iter().map(|r| r["name"].as_str().unwrap_or_default().to_owned()).collect();
     ensure!(row_names.len() == 5 && row_names[1..] == ["sb2", "sb3", "sb4", "sb5"], "five rows in session order expected: {row_names:?}");
-    ensure!(five["rows"][0]["active"] == true && !five["rows"][0]["dots"].as_array().map(Vec::is_empty).unwrap_or(true), "the fixture row should be active with the agent's mark: {}", five["rows"][0]);
-    let rows_y: Vec<f64> = five["rows"].as_array().unwrap().iter().map(|r| r["frame"][1].as_f64().unwrap()).collect();
+    let first_row = rows_in(&five)[0].clone();
+    ensure!(first_row["active"] == true && first_row["panes"] == 6 && first_row["stack"] == 2, "the fixture row should be active, its six panes stacked two tiles deep: {first_row}");
+    let rows_y: Vec<f64> = rows_in(&five).iter().map(|r| r["frame"][1].as_f64().unwrap()).collect();
     ensure!(rows_y.windows(2).all(|w| w[1] > w[0]), "rows out of order: {rows_y:?}");
     let row_frame = |state: &Value, id: &str| -> Option<[f64; 4]> {
         state["rows"].as_array()?.iter().find(|r| r["id"] == id).map(|r| [r["frame"][0].as_f64().unwrap(), r["frame"][1].as_f64().unwrap(), r["frame"][2].as_f64().unwrap(), r["frame"][3].as_f64().unwrap()])
@@ -4426,9 +4428,9 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
     draw(window, None, cx)?;
     let holder = window.update(cx, |c, _, _| c.sidebar_json()["rows"].as_array().unwrap().iter().map(|r| (r["id"].as_str().unwrap().to_owned(), r["panes"].as_u64().unwrap())).collect::<Vec<_>>())?;
     let pane_space = window.update(cx, |c, _, _| c.state_json()["panes"][sb3_pane.as_str()]["space"].clone())?;
-    // sb4's only pane was empty, so wheeld drops it: the moved pane is now sb4's one pane, and sb3 got a new empty one.
-    let sb3_panes = window.update(cx, |c, _, _| c.state_json()["spaces"].as_array().unwrap().iter().find(|s| s["id"] == sb3).map(|s| s["panes"].clone()).unwrap_or_default())?;
-    ensure!(pane_space == sb4 && holder.iter().any(|(id, n)| id == &sb4 && *n == 1) && sb3_panes.as_array().is_some_and(|p| p.len() == 1 && p[0] != sb3_pane), "the pane did not move to sb4: pane in {pane_space}, rows {holder:?}, sb3 holds {sb3_panes}");
+    // sb4's only pane was empty, so wheeld drops it: the moved pane is now sb4's one pane, and sb3, left with none, closes.
+    let sb3_listed = session_order(cx)?.iter().any(|(id, _)| id == &sb3);
+    ensure!(pane_space == sb4 && holder.iter().any(|(id, n)| id == &sb4 && *n == 1) && !sb3_listed, "the pane did not move to sb4: pane in {pane_space}, rows {holder:?}, sb3 listed {sb3_listed}");
     // The hover preview: a pointer held over the fixture's row opens, after its delay, the card
     // with that space's six panes, the agent pane's last line among them; moving off closes it.
     let fixture_at = centre(row_frame(&sidebar_state(cx)?, &fixture_space).unwrap());
@@ -4452,15 +4454,24 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
     tick(cx, 250).await;
     draw(window, None, cx)?;
     ensure!(sidebar_state(cx)?["preview"].is_null(), "the preview stayed open after the pointer left the row");
-    // The row's close button closes the space: at once, since nothing runs in sb5 (a space with a
-    // shell or an agent asks first; Close Other Spaces below asks).
-    let close_at = {
+    // The hovered row's ••• opens its space menu, whose Close closes the space: at once, since
+    // nothing runs in sb5 (a space with a shell or an agent asks first; Close Other Spaces below asks).
+    let more_at = {
         let s = sidebar_state(cx)?;
         let r = s["rows"].as_array().unwrap().iter().find(|r| r["id"] == sb5).cloned().unwrap();
-        [r["close"][0].as_f64().unwrap() + r["close"][2].as_f64().unwrap() / 2., r["close"][1].as_f64().unwrap() + r["close"][3].as_f64().unwrap() / 2.]
+        [r["more"][0].as_f64().unwrap() + r["more"][2].as_f64().unwrap() / 2., r["more"][1].as_f64().unwrap() + r["more"][3].as_f64().unwrap() / 2.]
     };
-    native.call(json!({"op":"post_mouse","kind":"down","point":close_at}));
-    native.call(json!({"op":"post_mouse","kind":"up","point":close_at}));
+    // The button shows only under the pointer.
+    native.call(json!({"op":"post_mouse","kind":"move","point":more_at}));
+    tick(cx, 100).await;
+    draw(window, None, cx)?;
+    native.call(json!({"op":"post_mouse","kind":"down","point":more_at}));
+    native.call(json!({"op":"post_mouse","kind":"up","point":more_at}));
+    tick(cx, 100).await;
+    draw(window, None, cx)?;
+    let more_menu = sidebar_state(cx)?["menu"].clone();
+    ensure!(more_menu["space"] == sb5 && more_menu["items"].as_array().is_some_and(|i| i.iter().any(|i| i["id"] == "close")), "sb5's ••• did not open its menu: {more_menu}");
+    window.update(cx, |c, _, cx| c.run_space_menu("close", &sb5, cx))?;
     // The row goes when wheeld's layout without sb5 arrives.
     let mut sb5_gone = false;
     for _ in 0..100 {
@@ -4470,7 +4481,7 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
             break;
         }
     }
-    ensure!(window.update(cx, |c, _, _| c.confirmation.is_none())? && sb5_gone, "sb5 is still listed 10 s after its close button");
+    ensure!(window.update(cx, |c, _, _| c.confirmation.is_none())? && sb5_gone, "sb5 is still listed 10 s after Close from its ••• menu");
     // Move to <the other session> takes a row out of this window's list.
     let second_session_id = std::env::var("WHEEL_CLIENT_SECOND_SESSION")?;
     window.update(cx, |c, _, cx| c.run_space_menu(&format!("session:{second_session_id}"), &sb4, cx))?;
@@ -4490,12 +4501,11 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
     let hidden_bar = sidebar_state(cx)?;
     ensure!(hidden_bar["open"] == false && window.update(cx, |c, _, _| c.grid_area().x)? == wheel_gpui::racks::desktop::PANE_GAP, "hiding the sidebar should leave a full-width grid, one pane gap in from the edge: {hidden_bar}");
     window.update(cx, |c, _, _| c.toggle_sidebar())?;
-    // Close Other Spaces in Window… from the fixture row's menu closes the two made here.
+    // Close Other Spaces in Window… from the fixture row's menu closes the one left of those made
+    // here, at once: nothing runs in it.
     window.update(cx, |c, _, cx| c.run_space_menu("close-others", &fixture_space, cx))?;
-    let asked = window.update(cx, |c, _, _| c.confirmation.as_ref().map(|c| (c.title.clone(), c.button.clone())))?;
-    ensure!(asked.as_ref().map(|a| a.1.as_str()) == Some("Close Other Spaces") && asked.as_ref().is_some_and(|a| a.0.contains("2 other spaces")), "Close Other Spaces did not ask as expected: {asked:?}");
-    window.update(cx, |c, _, _| c.answer_confirmation(true))?;
-    // The rows go when wheeld's layout without the two spaces arrives.
+    ensure!(window.update(cx, |c, _, _| c.confirmation.is_none())?, "Close Other Spaces asked about a space that runs nothing");
+    // The row goes when wheeld's layout without that space arrives.
     let mut left_over: Vec<String> = Vec::new();
     for _ in 0..100 {
         pump(&mut connection, 100, &mut layouts, window, cx).await?;
@@ -4513,7 +4523,7 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
     ensure!(shown(window, cx)?.1.as_deref() == Some(fixture_space.as_str()), "the fixture space is not shown again");
     let sidebar_report = json!({"rows_with_five": row_names, "menu": menu_ids, "renamed": "renamed", "refusal": refused["renaming"]["error"],
         "drag_hint": dragging["drag"]["hint"], "order_after_drag": order_after_drag, "pane_drag_hint": pane_dragging["pane_drag"]["hint"], "pane_moved_to": pane_space,
-        "preview_panes": preview["panes"].as_array().map(Vec::len), "preview_agent_last": agent_last, "closed_by_button": sb5, "moved_to_other_session": sb4, "left_over": left_over});
+        "preview_panes": preview["panes"].as_array().map(Vec::len), "preview_agent_last": agent_last, "closed_by_menu": sb5, "moved_to_other_session": sb4, "left_over": left_over});
     native.call(json!({"op":"post_mouse","kind":"down","point":click}));
     native.call(json!({"op":"post_mouse","kind":"up","point":click}));
     tick(cx, 300).await;
@@ -5045,8 +5055,8 @@ async fn second_window_and_space_drags(run: Run, saved_file: PathBuf, native_pan
     let rows1 = window.update(cx, |c, _, _| c.sidebar_json())?;
     let from = centre(row_frame(&rows1, &dragged).ok_or_else(|| anyhow::anyhow!("window 1's sidebar has no row for {dragged}: {}", rows1["rows"]))?);
     let rows2 = second.update(cx, |c, _, _| c.sidebar_json())?;
-    let top2 = rows2["rows"][0]["frame"].as_array().map(|a| a.iter().map(|v| v.as_f64().unwrap_or(0.) as f32).collect::<Vec<_>>()).unwrap_or_default();
-    ensure!(top2.len() == 4, "window 2's sidebar has no rows: {}", rows2["rows"]);
+    let top2 = rows2["rows"].as_array().and_then(|r| r.iter().find(|r| r["session"] == second_session.as_str())).and_then(|r| r["frame"].as_array()).map(|a| a.iter().map(|v| v.as_f64().unwrap_or(0.) as f32).collect::<Vec<_>>()).unwrap_or_default();
+    ensure!(top2.len() == 4, "window 2's sidebar has no row under {second_session}'s divider: {}", rows2["rows"]);
     // Window 2's first row's top edge, on screen, then in window 1's own coordinates.
     let aim = (f2[0] + top2[0] + 20., f2[1] + top2[1] + 2.);
     let local1 = [f64::from(aim.0 - f1[0]), f64::from(aim.1 - f1[1])];
@@ -5061,7 +5071,7 @@ async fn second_window_and_space_drags(run: Run, saved_file: PathBuf, native_pan
     let over_window = window.update(cx, |c, _, _| c.sidebar_json()["drag"].clone())?;
     let window2_sees = second.update(cx, |c, _, _| c.sidebar_json())?["hovered"].clone();
     let window1_chip = window.update(cx, |c, _, _| c.sidebar_json()["hovered"]["chip"].clone())?;
-    ensure!(over_window["target"] == json!(format!("sidebar of {id2} at 0")) && over_window["hint"].as_str().is_some_and(|h| h.starts_with("Place “dragged” here in “"))
+    ensure!(over_window["target"] == json!(format!("sidebar of {id2} at 0 of session {second_session}")) && over_window["hint"].as_str().is_some_and(|h| h.starts_with("Place “dragged” here in “"))
         && over_window["measured"]["windows"].as_array().map(Vec::len) == Some(2),
         "the drag from window 1 did not aim at window 2's sidebar: {over_window}; window 1 at {f1:?}, window 2 at {f2:?}, aimed at {aim:?}");
     ensure!(window2_sees["insertion"] == 0 && window2_sees["chip"].is_array() && window1_chip.is_null(), "window 2 does not draw the bar and the chip: it sees {window2_sees}, window 1's chip {window1_chip}");
@@ -8090,7 +8100,8 @@ async fn command_palette(run: Run, cli_path: String, terms: Vec<&String>, cx: &m
         }
     }
     ensure!(window.update(cx, |c, _, _| c.keymap.symbol("split-right"))? == "⌘D", "unsetting keybind did not bring ⌘D back");
-    // ⌘W closes the focused empty pane with no question; on a shell it asks, and Esc declines.
+    // ⌘W closes the focused empty pane with no question; on a shell running a program it asks,
+    // and Esc declines.
     let focused_now = window.update(cx, |c, _, _| c.focus.current.clone())?;
     post(&native, 'w', true);
     let mut after_close = after_rebind.clone();
@@ -8111,6 +8122,8 @@ async fn command_palette(run: Run, cli_path: String, terms: Vec<&String>, cx: &m
     tick(cx, 200).await;
     draw(window, None, cx)?;
     until_state(&mut connection, &mut layouts, window, "the terminal taking the keyboard again", |s| s["panes"][terms[0].as_str()]["terminal"]["focused"] == true, cx).await?;
+    route(window, "/term/type", &[("pane", terms[0].as_str()), ("text", "sleep 600\r")], "", cx).await?;
+    pump(&mut connection, 1000, &mut layouts, window, cx).await?;
     post(&native, 'w', true);
     for _ in 0..50 {
         pump(&mut connection, 100, &mut layouts, window, cx).await?;
@@ -8122,12 +8135,15 @@ async fn command_palette(run: Run, cli_path: String, terms: Vec<&String>, cx: &m
     let debug = (window.update(cx, |c, _, _| (c.actions_log.clone(), c.focus.current.clone(), c.keymap.symbol("close-pane")))?, client_state(window, cx)?);
     let asked = window.update(cx, |c, _, _| c.confirmation.clone())?.ok_or_else(|| anyhow::anyhow!("⌘W on a terminal asked nothing: actions {:?}, focus {:?}, close-pane key {:?}, terminal focused {:?}",
         debug.0.0, debug.0.1, debug.0.2, debug.1["panes"][terms[0].as_str()]["terminal"]["focused"]))?;
-    ensure!(asked.title == "Kill this pane's shell?" && asked.button == "Close Pane", "the question reads {asked:?}");
+    ensure!(asked.title == "Did you mean to close this pane?" && asked.button == "Close Pane" && asked.rows.iter().any(|(_, line)| line.contains("sleep")), "the question reads {asked:?}");
     draw(window, Some(output.join("client-confirm-close.png")), cx)?;
     native.call(json!({"op":"post_key","text":"\u{1b}","code":53}));
     tick(cx, 200).await;
     pump(&mut connection, 300, &mut layouts, window, cx).await?;
     ensure!(window.update(cx, |c, _, _| c.confirmation.is_none())? && leaves(cx)?.len() == after_close.len(), "Esc did not decline the close");
+    // The later sections want the shell back at its prompt.
+    route(window, "/term/type", &[("pane", terms[0].as_str()), ("text", "\u{3}")], "", cx).await?;
+    pump(&mut connection, 300, &mut layouts, window, cx).await?;
     let commands_report = json!({"root_rows": root_rows, "split_query": query, "split_pane": split_pane, "runner_pane": runner_pane, "runner_viewport": runner_viewport,
         "sheet_groups": sheet.iter().map(|g| json!({"name": g.0, "rows": g.1.len()})).collect::<Vec<_>>(), "rebound_key": moved_key,
         "panes": {"before": panes_before.len(), "after_split": after_split.len(), "after_run": after_run.len(), "after_rebind": after_rebind.len(), "after_close": after_close.len()},
@@ -9409,7 +9425,7 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     let wide = state!();
     let header_kind = wide["panes"][grid_a.as_str()]["kind"].as_str().unwrap_or_default().to_owned();
     let wide_order = strings(&wide["panes"][grid_a.as_str()]["header_order"]);
-    ensure!(wide["panes"][grid_a.as_str()]["header_level"] == 0 && wide_order == ["split-right", "split-down", "duplicate", "zoom", "close"], "a wide {header_kind} header: level {} order {wide_order:?}", wide["panes"][grid_a.as_str()]["header_level"]);
+    ensure!(wide["panes"][grid_a.as_str()]["header_level"] == 0 && wide_order == ["screenshot", "split-right", "split-down", "duplicate", "zoom", "close"], "a wide {header_kind} header: level {} order {wide_order:?}", wide["panes"][grid_a.as_str()]["header_level"]);
     let (code, _) = call!("POST", format!("/paneheader?kind={header_kind}&control=zoom&placement=menu"));
     ensure!(code == 200, "paneheader zoom menu got {code}");
     let (code, _) = call!("POST", format!("/paneheader?kind={header_kind}&control=pop&placement=off"));
@@ -9439,7 +9455,7 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     };
     let mut narrowed = vec![];
     let mut last_width = frame(&wide, &grid_a)[2];
-    // About 287, 172 and 96 pt of the grid's 957: all five controls, then Zoom and Close, then
+    // About 287, 172 and 96 pt of the grid's 957: all six controls, then Zoom and Close, then
     // only Close.
     for (share, level) in [(0.3, 0), (0.18, 3), (0.1, 4)] {
         for s in &splits {
@@ -9451,6 +9467,8 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
         for id in &wide_order {
             let dropped = !order.contains(id);
             let offered = more.contains(id);
+            // A right-click offers it too (`menu`; Split and Close are listed there on their own).
+            ensure!(id != "screenshot" || !dropped || strings(&narrow["panes"][grid_a.as_str()]["menu"]).contains(id), "{id} dropped and not in the right-click menu: {}", narrow["panes"][grid_a.as_str()]["menu"]);
             ensure!(!dropped || offered, "{id} dropped from a {} pt header (level {}) and not in its ⋯ menu {more:?}", frame(&narrow, &grid_a)[2], narrow["panes"][grid_a.as_str()]["header_level"]);
         }
         ensure!(order.ends_with(&["close".to_owned()]), "a narrow header kept {order:?}");
@@ -9459,8 +9477,7 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     }
     // The pane menu (no ⋯ button in the bar) opens at the header's level.
     let narrow_now = state!();
-    let level_now = narrow_now["panes"][grid_a.as_str()]["header_level"].as_u64().unwrap_or(0) as u8;
-    window.update(cx, |c, _, _| c.open_pane_menu(&grid_a, 420., 120., level_now))?;
+    window.update(cx, |c, _, _| c.open_pane_menu(&grid_a, 420., 120.))?;
     let dots_open = until!("the pane menu opened", |s: &Value| s["pane_menu"]["pane"] == grid_a.as_str());
     ensure!(dots_open["pane_menu"]["level"] == narrow_now["panes"][grid_a.as_str()]["header_level"], "the ⋯ menu opened at level {} for a header at {}", dots_open["pane_menu"]["level"], narrow_now["panes"][grid_a.as_str()]["header_level"]);
     draw(window, Some(output.join("client-header-narrow-menu.png")), cx)?;
@@ -9517,8 +9534,8 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     ensure!(code == 200 && state!()["pane_info"].is_null(), "Esc left the Pane info popover open");
     header_report["info"] = json!({"fields": cli_fields.len(), "copied": copied.1, "menu_item": info_item["title"]});
     // Copy pane image (wheel-ynjo.8.4.3): the header's camera by a real press puts a PNG of the
-    // pane on the clipboard and posts "Copied <pane> as an image", which goes 3 s later; set to the
-    // ⋯ menu it is Copy Pane Image there and copies the same way.
+    // pane on the clipboard and posts "Copied <pane> as an image", which goes 3 s later; it is in
+    // the bar by default, and set to the ⋯ menu it is Copy Pane Image there and copies the same way.
     let png_on_clipboard = |cx: &mut AsyncApp| -> Result<Option<(u32, u32)>> {
         let image = window.update(cx, |_, _, cx| cx.read_from_clipboard().and_then(|item| item.entries().iter().find_map(|e| match e { gpui::ClipboardEntry::Image(i) => Some(i.clone()), _ => None })))?;
         Ok(image.filter(|i| i.format == gpui::ImageFormat::Png && i.bytes.starts_with(&[0x89, b'P', b'N', b'G'])).and_then(|i| image::load_from_memory(&i.bytes).ok().map(|d| (d.width(), d.height()))))
@@ -9526,8 +9543,6 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     window.update(cx, |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("nothing copied yet".into())))?;
     let notice = format!("Copied {grid_a} as an image");
     let has_notice = |s: &Value| s["toasts"].as_array().is_some_and(|t| t.iter().any(|x| x["id"] == "pane-image" && x["text"] == notice.as_str() && x["level"] == "notice"));
-    let (code, _) = call!("POST", format!("/paneheader?kind={header_kind}&control=screenshot&placement=bar"));
-    ensure!(code == 200, "paneheader screenshot bar got {code}");
     let camera = until!("the header drawing Copy pane image in the bar", |s: &Value| s["panes"][grid_a.as_str()]["header_buttons"]["screenshot"]["frame"].is_array())["panes"][grid_a.as_str()]["header_buttons"]["screenshot"]["frame"].clone();
     ensure!(camera.is_array(), "the header draws no Copy pane image button: {}", state!()["panes"][grid_a.as_str()]["header_order"]);
     let at = [camera[0].as_f64().unwrap_or(0.) + 9., camera[1].as_f64().unwrap_or(0.) + 9.];
@@ -9541,9 +9556,9 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     let notice_ms = posted.elapsed().as_millis();
     ensure!((1500..=5500).contains(&notice_ms), "the copied notice stayed {notice_ms} ms after it was seen, wanted about 3000");
     window.update(cx, |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("nothing copied yet".into())))?;
-    let (code, _) = call!("POST", format!("/paneheader?kind={header_kind}&reset=1"));
-    ensure!(code == 200, "paneheader reset got {code}");
-    let shot_in_menu = until!("the reset header leaving Copy pane image to the ⋯ menu", |s: &Value| strings(&s["panes"][grid_a.as_str()]["header_order"]) == wide_order);
+    let (code, _) = call!("POST", format!("/paneheader?kind={header_kind}&control=screenshot&placement=menu"));
+    ensure!(code == 200, "paneheader screenshot menu got {code}");
+    let shot_in_menu = until!("Copy pane image moved to the ⋯ menu", |s: &Value| !strings(&s["panes"][grid_a.as_str()]["header_order"]).contains(&"screenshot".to_owned()));
     let shot_item = shot_in_menu["panes"][grid_a.as_str()]["menu"].as_array().and_then(|m| m.iter().find(|i| i["id"] == "screenshot")).cloned().unwrap_or(Value::Null);
     ensure!(shot_item["title"] == "Copy Pane Image" && !strings(&shot_in_menu["panes"][grid_a.as_str()]["header_order"]).contains(&"screenshot".to_owned()), "Copy pane image set to the ⋯ menu: item {shot_item}, bar {:?}", shot_in_menu["panes"][grid_a.as_str()]["header_order"]);
     let (code, _) = call!("POST", format!("/panemenu?action=run&pane={grid_a}&item=screenshot"));
@@ -9551,6 +9566,9 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     until!("the menu item posting the copied notice", |s: &Value| has_notice(s));
     ensure!(png_on_clipboard(cx)?.is_some(), "the clipboard holds no PNG after the menu's Copy Pane Image");
     until!("the copied notice gone", |s: &Value| !has_notice(s));
+    let (code, _) = call!("POST", format!("/paneheader?kind={header_kind}&reset=1"));
+    ensure!(code == 200, "paneheader reset got {code}");
+    until!("the reset header drawing Copy pane image again", |s: &Value| strings(&s["panes"][grid_a.as_str()]["header_order"]) == wide_order);
     header_report["screenshot"] = json!({"png": [pane_png.0, pane_png.1], "notice_ms": notice_ms, "menu_item": shot_item["title"]});
     // The chat / terminal switch (wheel-ynjo.8.4.5). A shell with no agent has no other view: its
     // header and menu carry no switch and the command is disabled.
@@ -9585,7 +9603,7 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
         "button"
     } else {
         ensure!(strings(&switch_state["panes"][grid_b.as_str()]["more_menu"]).contains(&"switch-view".to_owned()), "the agent pane's header offers the switch nowhere: {}", switch_state["panes"][grid_b.as_str()]);
-        let (code, _) = call!("POST", format!("/panemenu?action=open&pane={grid_b}&x=420&y=120&level=header"));
+        let (code, _) = call!("POST", format!("/panemenu?action=open&pane={grid_b}&x=420&y=120"));
         ensure!(code == 200, "panemenu open got {code}");
         let (code, _) = call!("POST", format!("/panemenu?action=run&pane={grid_b}&item=switch-view"));
         ensure!(code == 200, "the ⋯ menu's Show in Terminal got {code}");
@@ -9602,7 +9620,7 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     ensure!(!strings(&in_menu["panes"][grid_b.as_str()]["header_order"]).contains(&"switch-view".to_owned()) && strings(&in_menu["panes"][grid_b.as_str()]["more_menu"]).contains(&"switch-view".to_owned()),
         "the switch set to the ⋯ menu: bar {:?}, menu {:?}", in_menu["panes"][grid_b.as_str()]["header_order"], in_menu["panes"][grid_b.as_str()]["more_menu"]);
     until_stand_in_ready(&grid_b, &mut connection, &mut layouts, window, cx).await?;
-    let (code, _) = call!("POST", format!("/panemenu?action=open&pane={grid_b}&x=420&y=120&level=header"));
+    let (code, _) = call!("POST", format!("/panemenu?action=open&pane={grid_b}&x=420&y=120"));
     ensure!(code == 200, "panemenu open got {code}");
     let (code, _) = call!("POST", format!("/panemenu?action=run&pane={grid_b}&item=switch-view"));
     ensure!(code == 200, "the ⋯ menu's Show as Chat got {code}");
@@ -9667,7 +9685,7 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     let menu_titles = |s: &Value| -> Vec<String> { s["panes"][browser_pane.as_str()]["menu"].as_array().into_iter().flatten().filter(|i| i["id"].as_str().is_some_and(|id| id.starts_with("browser:"))).filter_map(|i| i["title"].as_str().map(str::to_owned)).collect() };
     let presses_before = state!()["presses"].clone();
     if browser_from == "menu" {
-        let (code, _) = call!("POST", format!("/panemenu?action=open&pane={browser_pane}&x=420&y=120&level=header"));
+        let (code, _) = call!("POST", format!("/panemenu?action=open&pane={browser_pane}&x=420&y=120"));
         ensure!(code == 200, "panemenu open got {code}");
     }
     let (code, _) = call!("POST", format!("/panemenu?action=run&pane={browser_pane}&item=browser:reload"));

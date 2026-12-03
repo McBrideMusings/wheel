@@ -11,8 +11,8 @@ use crate::spaces::{find_leaf_mut, last_pane, panes, place, take_leaf, Placement
 impl AppState {
     /// Put `pane` in the grid, in a popped tree of its own, or in the tray, keeping its id, its
     /// process and its scrollback. To the grid it goes where `panes.placement` puts a split with
-    /// no side, taking a lone empty pane's place if that is all the grid holds. A tree or grid
-    /// that loses its last pane is replaced as `pane_close` replaces it.
+    /// no side, taking a lone empty pane's place if that is all the grid holds. A popped tree that
+    /// loses its last pane is gone; a grid that does gets one new empty pane.
     pub fn pane_set_site(&self, pane: &str, site: PaneSite) -> Result<(), String> {
         let (space_id, anchor) = {
             let spaces = self.spaces.lock().unwrap();

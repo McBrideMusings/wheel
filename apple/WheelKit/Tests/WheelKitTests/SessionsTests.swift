@@ -18,6 +18,7 @@ struct SessionsTests {
 
     @Test func encodesSessionOps() throws {
         #expect(try ClientMsg.sessionNew(req: 1, name: "games").json() == #"{"name":"games","op":"session_new","req":1}"#)
+        #expect(try ClientMsg.sessionNew(req: 1, name: "games", dir: "~").json() == #"{"dir":"~","name":"games","op":"session_new","req":1}"#)
         #expect(try ClientMsg.sessionMove(req: 4, space: "s1", session: "n2").json() == #"{"op":"session_move","req":4,"session":"n2","space":"s1"}"#)
         #expect(try ClientMsg.spaceCreate(req: 5, cwd: "/tmp", focus: false, session: "n2").json() == #"{"cwd":"\/tmp","op":"space_create","req":5,"session":"n2"}"#)
         #expect(try ClientMsg.view(req: nil, window: "phone", space: nil, pane: nil, session: "n2").json() == #"{"op":"view","session":"n2","window":"phone"}"#)

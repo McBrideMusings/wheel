@@ -15,6 +15,10 @@ pub struct Confirmation {
     pub message: String,
     pub button: String,
     pub run: Pending,
+    /// The panes running something, with the line each reads.
+    pub rows: Vec<(String, String)>,
+    /// Where the popover points; none draws a centred sheet.
+    pub anchor: Option<(f32, f32)>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pending {
@@ -381,14 +385,19 @@ impl Client {
             self.select_space(&space);
         }
     }
-    /// Show `space`, switching to the session holding it when another does.
+    /// Show `space`, switching to the session holding it when another does. The session and the
+    /// space change together, so no other space of that session is ever reported as shown.
     pub(super) fn show_space_anywhere(&mut self, space: &str) {
-        if !self.session_spaces().iter().any(|s| s.id == space)
-            && let Some(session) = crate::windows::session_holding(&self.sessions, space).map(|s| s.id.clone())
-        {
-            self.select_session(&session);
+        match crate::windows::session_holding(&self.sessions, space).map(|s| s.id.clone()) {
+            Some(home) if self.session_id.as_deref() != Some(home.as_str()) => {
+                // A background space asked for becomes a tab, as `select_space` makes it one.
+                if !self.is_little() && self.spaces.iter().any(|s| s.id == space && s.background) {
+                    self.place_space(space);
+                }
+                self.select_session_at(&home, Some(space));
+            }
+            _ => self.select_space(space),
         }
-        self.select_space(space);
     }
 
     // Shortcut sheet
@@ -414,7 +423,7 @@ impl Client {
     // Asking first
 
     pub(super) fn confirm(&mut self, title: &str, message: String, button: String, run: Pending) {
-        self.confirmation = Some(Confirmation { title: title.to_owned(), message, button, run });
+        self.confirmation = Some(Confirmation { title: title.to_owned(), message, button, run, rows: vec![], anchor: None });
         self.sync_overlay();
     }
     /// The sheet's answer: run the step on a yes, drop it either way.
@@ -428,68 +437,49 @@ impl Client {
     pub fn leaf(&self, pane: &str) -> Option<Leaf> {
         self.spaces.iter().flat_map(|s| s.shown()).find(|l| l.id == pane).cloned()
     }
-    /// The question a pane that runs a shell or an agent asks before it stops running it.
-    fn ending_question(kind: &str) -> Option<(&'static str, &'static str)> {
+    /// The question replacing what a shell or an agent pane runs asks.
+    fn ending_question(kind: &str) -> Option<&'static str> {
         match kind {
-            "terminal" => Some(("Kill this pane's shell?", "Whatever is running in it stops.")),
-            "agent" => Some(("End this pane's agent?", "Its conversation and anything it is doing stop.")),
+            "terminal" => Some("Kill this pane's shell?"),
+            "agent" => Some("End this pane's agent?"),
             _ => None,
         }
     }
-    /// ⌘W: close `pane`, asking first when it runs a shell or an agent.
+    /// ⌘W: close `pane`, asking first when it is running something.
     pub fn ask_close_pane(&mut self, pane: &str) {
-        let Some(leaf) = self.leaf(pane) else { return };
-        match Self::ending_question(&leaf.kind) {
-            Some((title, message)) => self.confirm(title, message.into(), "Close Pane".into(), Pending::ClosePane(pane.to_owned())),
-            None => {
-                let pane = pane.to_owned();
-                self.send_layout(|req| ClientMsg::PaneClose { req: Some(req), pane });
-            }
+        if self.leaf(pane).is_none() {
+            return;
         }
+        self.ask_ending(vec![pane.to_owned()], "Did you mean to close this pane?", "Close Pane", Pending::ClosePane(pane.to_owned()));
     }
-    /// ⌥⌘W: close `space`, asking first when it runs a shell or an agent.
+    /// ⌥⌘W and a tab's ×: close `space`, asking first when a pane of it is running something.
     pub fn ask_close_space(&mut self, id: &str) {
         let Some(space) = self.spaces.iter().find(|s| s.id == id) else { return };
-        let leaves: Vec<&Leaf> = space.all().collect();
-        let shells = leaves.iter().filter(|l| l.kind == "terminal").count();
-        let agents = leaves.iter().filter(|l| l.kind == "agent").count();
-        if shells + agents == 0 {
-            let id = id.to_owned();
-            return self.send_layout(|req| ClientMsg::SpaceClose { req: Some(req), id, if_empty: false });
-        }
-        let mut parts = vec![];
-        if shells > 0 {
-            parts.push(if shells == 1 { "its terminal's shell is killed".to_owned() } else { format!("its {shells} terminals' shells are killed") });
-        }
-        if agents > 0 {
-            parts.push(if agents == 1 { "its agent ends".to_owned() } else { format!("its {agents} agents end") });
-        }
-        let text = capitalized(&parts.join(" and ")) + ".";
-        let title = format!("Close “{}”?", space.name);
-        self.confirm(&title, text, "Close Space".into(), Pending::CloseSpace(id.to_owned()));
+        let panes = space.all().map(|l| l.id.clone()).collect();
+        self.ask_ending(panes, "Did you mean to close this tab?", "Close Tab", Pending::CloseSpace(id.to_owned()));
     }
     /// Show a terminal or a browser in `pane`, asking first when that ends what it runs.
     pub fn ask_set_kind(&mut self, pane: &str, new: NewPaneKind) {
         let Some(leaf) = self.leaf(pane) else { return };
-        let Some((title, message)) = Self::ending_question(&leaf.kind) else { return self.set_kind(pane, new) };
-        let (shows, button) = match new {
-            NewPaneKind::Terminal => ("shows a terminal", "Show Terminal"),
-            NewPaneKind::Browser => ("shows a browser", "Show Browser"),
-            NewPaneKind::Empty => ("is empty", "Empty Pane"),
-            NewPaneKind::Web => ("shows an artifact", "Show Artifact"),
-            NewPaneKind::Plugin => ("shows a plugin pane", "Show Plugin Pane"),
+        let Some(title) = Self::ending_question(&leaf.kind) else { return self.set_kind(pane, new) };
+        let button = match new {
+            NewPaneKind::Terminal => "Show Terminal",
+            NewPaneKind::Browser => "Show Browser",
+            NewPaneKind::Empty => "Empty Pane",
+            NewPaneKind::Web => "Show Artifact",
+            NewPaneKind::Plugin => "Show Plugin Pane",
         };
-        self.confirm(title, format!("{message} The pane then {shows}."), button.into(), Pending::SetKind(pane.to_owned(), new));
+        self.ask_ending(vec![pane.to_owned()], title, button, Pending::SetKind(pane.to_owned(), new));
     }
     /// Start agent `agent` in `pane`, asking first when that ends what it runs.
     pub fn ask_start_agent(&mut self, pane: &str, agent: &str) {
         let Some(leaf) = self.leaf(pane) else { return };
         let run = Pending::StartAgent(pane.to_owned(), agent.to_owned());
-        let Some((title, message)) = Self::ending_question(&leaf.kind) else {
+        let Some(title) = Self::ending_question(&leaf.kind) else {
             return self.run_pending(run);
         };
         let name = capitalized(agent);
-        self.confirm(title, format!("{message} The pane then runs {name}."), format!("Start {name}"), run);
+        self.ask_ending(vec![pane.to_owned()], title, &format!("Start {name}"), run);
     }
     /// Settings › Artifacts › Remove asks first: the folder goes, and with it any edit made there.
     pub fn ask_remove_builtin(&mut self, name: &str, edited: &[String]) {
@@ -500,7 +490,7 @@ impl Client {
         };
         self.confirm(&format!("Remove “{name}”?"), message, "Remove".into(), Pending::RemoveBuiltin(name.to_owned()));
     }
-    fn run_pending(&mut self, run: Pending) {
+    pub(super) fn run_pending(&mut self, run: Pending) {
         match run {
             Pending::ClosePane(pane) => self.send_layout(|req| ClientMsg::PaneClose { req: Some(req), pane }),
             Pending::CloseSpace(id) => self.send_layout(|req| ClientMsg::SpaceClose { req: Some(req), id, if_empty: false }),
@@ -901,10 +891,31 @@ pub fn shortcut_sheet_overlay(groups: &[(&'static str, Vec<actions::ShortcutRow>
         .child(card)
 }
 
-/// A confirmation sheet: the question, what happens, and Cancel beside the step's button.
-pub fn confirmation_overlay(c: &Confirmation, width: f32, height: f32, cx: &mut Context<Client>) -> gpui::Div {
+/// The popover's point, its tip `at` points from the popover's left edge.
+fn caret(at: f32) -> impl IntoElement {
+    gpui::canvas(|_, _, _| (), |bounds, _, window, _| {
+        let o = bounds.origin;
+        let mut path = gpui::PathBuilder::fill();
+        path.move_to(gpui::point(o.x, o.y + px(7.)));
+        path.line_to(gpui::point(o.x + px(7.), o.y));
+        path.line_to(gpui::point(o.x + px(14.), o.y + px(7.)));
+        path.close();
+        if let Ok(path) = path.build() {
+            window.paint_path(path, rgb(crate::racks::SURFACE_SHEET));
+        }
+    })
+    .w(px(14.))
+    .h(px(7.))
+    .ml(px(at - 7.))
+}
+
+/// A confirmation, as a popover at its anchor or a centred sheet: the question, what happens or
+/// what runs, and Cancel beside the step's button.
+pub fn confirmation_overlay(c: &Confirmation, marks: Vec<Option<gpui::Div>>, width: f32, height: f32, cx: &mut Context<Client>) -> gpui::Div {
+    use crate::racks;
     let button = |label: String, yes: bool, cx: &mut Context<Client>| {
-        div().px_3().py_1().rounded_sm().cursor_pointer().bg(rgb(if yes { crate::racks::SELECT_NAVY } else { crate::racks::SURFACE_CONTROL }))
+        div().flex_1().h(px(28.)).flex().items_center().justify_center().rounded_full().cursor_pointer().font_weight(FontWeight::MEDIUM).bg(rgb(racks::SURFACE_CONTROL))
+            .text_color(rgb(if yes { racks::STOPPED } else { racks::TEXT_PRIMARY }))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                 this.answer_confirmation(yes);
                 cx.stop_propagation();
@@ -912,12 +923,51 @@ pub fn confirmation_overlay(c: &Confirmation, width: f32, height: f32, cx: &mut 
             }))
             .child(label)
     };
-    let card = div().w(px(380f32.min(width - 32.))).flex().flex_col().gap_2().p_4().rounded_md().bg(rgb(crate::racks::SURFACE_SHEET)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).text_color(rgb(crate::racks::TEXT_PRIMARY))
+    let w = 300f32.min(width - 32.);
+    let mut card = div().w(px(w)).flex().flex_col().gap(px(8.)).p(px(14.)).rounded(px(14.)).bg(rgb(racks::SURFACE_SHEET)).border_1().border_color(rgb(racks::LINE_DIVIDER)).shadow_lg().text_size(px(13.)).text_color(rgb(racks::TEXT_PRIMARY))
         .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(c.title.clone()))
-        .child(div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(c.message.clone()))
-        .child(div().flex().justify_end().gap_2().mt_2().child(button("Cancel".into(), false, cx)).child(button(c.button.clone(), true, cx)));
-    div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA)).flex().justify_center().items_center()
-        .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
-        .child(card)
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(c.title.clone()));
+    if !c.message.is_empty() {
+        card = card.child(div().text_xs().text_color(rgb(racks::TEXT_SECONDARY)).child(c.message.clone()));
+    }
+    // The rows scroll, so many running panes never push the buttons out of the window.
+    let mut list = div().id("close-rows").flex().flex_col().gap(px(8.)).max_h(px((height - 160.).max(48.))).overflow_y_scroll();
+    for ((pane, line), mark) in c.rows.iter().zip(marks.into_iter().chain(std::iter::repeat_with(|| None))) {
+        let pane = pane.clone();
+        list = list.child(div().flex_none().h(px(20.)).flex().items_center().gap(px(6.)).cursor_pointer().text_color(rgb(racks::TEXT_SECONDARY))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                this.show_running(&pane);
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .children(mark)
+            .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(line.clone()))
+            .child(div().flex_none().size(px(14.)).rounded_full().flex().items_center().justify_center().bg(rgb(racks::TEXT_SECONDARY)).text_size(px(10.)).font_weight(FontWeight::BOLD).text_color(rgb(racks::SURFACE_SHEET)).child("→")));
+    }
+    if !c.rows.is_empty() {
+        card = card.child(list);
+    }
+    card = card.child(div().flex().gap(px(8.)).mt(px(4.)).child(button("Cancel".into(), false, cx)).child(button(c.button.clone(), true, cx)));
+    let backdrop = div().absolute().left_0().top_0().w(px(width)).h(px(height));
+    match c.anchor {
+        // A popover under what was pressed, kept inside the window; a press outside cancels.
+        Some((x, y)) => {
+            let rows = c.rows.len() as f32;
+            let high = 104. + rows * 28.;
+            backdrop.on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                this.answer_confirmation(false);
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .child({
+                let left = (x - w / 2.).clamp(8., (width - w - 8.).max(8.));
+                div().absolute().left(px(left)).top(px((y - 4.).min((height - high).max(8.)))).flex().flex_col()
+                    .child(caret((x - left).clamp(20., w - 20.)))
+                    .child(card)
+            })
+        }
+        None => backdrop.bg(rgba(racks::SCRIM_RGBA)).flex().justify_center().items_center()
+            .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .child(card),
+    }
 }

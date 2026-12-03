@@ -10,7 +10,7 @@ use anyhow::{Result, anyhow};
 use futures::{StreamExt as _, channel::mpsc};
 use gpui::{App, Task};
 use std::{cell::RefCell, time::Duration};
-use wheel_proto::{ClientMsg, ServerMsg};
+use wheel_proto::{ClientMsg, PaneStatus, ServerMsg};
 
 /// How long a New Session asked on another server waits for its `created`.
 const NEW_SESSION_WAIT: Duration = Duration::from_secs(15);
@@ -28,9 +28,34 @@ pub struct Group {
     pub up: bool,
     /// (id, name) of each session, in wheeld's order.
     pub sessions: Vec<(String, String)>,
+    /// (session id, its tabs in order).
+    pub tabs: Vec<(String, Vec<Tab>)>,
+}
+
+/// One space as the sidebar draws its tab.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tab {
+    pub id: String,
+    pub name: String,
+    /// A tile per pane it shows, in order.
+    pub tiles: Vec<header::Tile>,
+    pub status: Option<PaneStatus>,
+    /// Made in the background: no tab until a window places it.
+    pub background: bool,
+}
+
+impl Tab {
+    pub fn of(space: &layout::Space) -> Self {
+        Self { id: space.id.clone(), name: space.name.clone(), tiles: space.shown().map(header::tile).collect(), status: space.status.clone(), background: space.background }
+    }
 }
 
 impl Group {
+    /// The server is down: its tabs stay listed, and no status it last reported still holds.
+    fn lose_link(&mut self) {
+        self.up = false;
+        self.tabs.iter_mut().flat_map(|(_, tabs)| tabs).for_each(|t| t.status = None);
+    }
     /// The SF Symbol that marks the server: a Mac or a rack.
     pub fn icon(&self) -> &'static str {
         if self.platform.starts_with("linux") { "server.rack" } else { "laptopcomputer" }
@@ -41,8 +66,12 @@ impl Group {
 pub enum Ask {
     /// Show `session` of `server` in `window`, switching the window's connection when it is another server's.
     Switch { window: String, server: String, session: String },
+    /// `Switch`, landing on `space` of that session.
+    Show { window: String, server: String, session: String, space: String },
     /// Make a session on `server` and show it in `window`.
     NewSession { window: String, server: String },
+    /// Move `session` of `server` one place up or down among its sessions.
+    Reorder { server: String, session: String, up: bool },
     /// Pair with the server `wheel remote pair`'s `code` names; `window` hears how it went.
     Pair { window: String, code: String },
 }
@@ -122,7 +151,7 @@ fn add(cx: &mut App, endpoint: Endpoint, name: String) {
         }
     });
     log(format!("server {key} ({name}): connecting to {}", endpoint.url()));
-    let group = Group { key, name, color: None, platform: String::new(), up: false, sessions: vec![] };
+    let group = Group { key, name, color: None, platform: String::new(), up: false, sessions: vec![], tabs: vec![] };
     ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], next_req: 100, _pump: pump }));
     crate::refresh_windows(cx);
 }
@@ -145,11 +174,11 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                 if entry.group.up {
                     log(format!("server {key}: down: {reason}"));
                 }
-                entry.group.up = false;
+                entry.group.lose_link();
             }
             Event::Incompatible { server, client } => {
                 log(format!("server {key}: at compatibility level {server}, this app at {client}"));
-                entry.group.up = false;
+                entry.group.lose_link();
             }
             Event::Refused { op } => log(format!("server {key}: refused `{op}`")),
             Event::Message(message) => {
@@ -160,10 +189,18 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                     entry.group.color = Some(host.color.clone()).filter(|c| !c.is_empty());
                     entry.group.platform = host.platform.clone();
                 }
-                if let Some(layout) = layout::parse_layout(&message) {
+                if let Some(mut layout) = layout::parse_layout(&message) {
+                    if matches!(message.as_ref(), ServerMsg::Spaces { .. }) {
+                        layout.keep_statuses(&entry.spaces);
+                    }
                     entry.group.sessions = layout.sessions.iter().map(|s| (s.id.clone(), s.name.clone())).collect();
                     entry.layout_sessions = layout.sessions;
                     entry.spaces = layout.spaces;
+                    entry.group.tabs = tabs(&entry.layout_sessions, &entry.spaces);
+                }
+                if let ServerMsg::StatusChanged { space, pane, status, space_status } = message.as_ref() {
+                    layout::apply_status(&mut entry.spaces, space, pane.as_deref(), status.clone(), space_status.clone());
+                    entry.group.tabs = tabs(&entry.layout_sessions, &entry.spaces);
                 }
                 match message.as_ref() {
                     ServerMsg::Created { req, id, .. } => {
@@ -197,6 +234,11 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
     }
 }
 
+/// Each session's tabs, in its order.
+fn tabs(sessions: &[layout::Session], spaces: &[layout::Space]) -> Vec<(String, Vec<Tab>)> {
+    sessions.iter().map(|s| (s.id.clone(), s.spaces.iter().filter_map(|id| spaces.iter().find(|sp| &sp.id == id)).map(Tab::of).collect())).collect()
+}
+
 fn name_of(key: &str) -> String {
     ENTRIES.with(|e| e.borrow().iter().find(|e| e.group.key == key).map_or_else(|| key.to_owned(), |e| e.group.name.clone()))
 }
@@ -204,7 +246,17 @@ fn name_of(key: &str) -> String {
 fn run(cx: &mut App, ask: Ask) {
     match ask {
         Ask::Switch { window, server, session } => switch(cx, &window, &server, &session),
+        Ask::Show { window, server, session, space } => {
+            switch(cx, &window, &server, &session);
+            if let Some(handle) = crate::window_handle(&window) {
+                let _ = handle.update(cx, |client, _, cx| {
+                    client.show_when_listed(space);
+                    cx.notify();
+                });
+            }
+        }
         Ask::NewSession { window, server } => new_session(cx, window, server),
+        Ask::Reorder { server, session, up } => reorder(server, session, up),
         Ask::Pair { window, code } => {
             let task = pair(cx, code, device_name());
             cx.spawn(async move |cx| {
@@ -245,6 +297,20 @@ fn switch(cx: &mut App, window: &str, server: &str, session: &str) {
     crate::switch_server(cx, handle, endpoint, session.to_owned());
 }
 
+/// Send `server` the move of one of its sessions.
+fn reorder(server: String, session: String, up: bool) {
+    let sent = ENTRIES.with(|e| {
+        let mut entries = e.borrow_mut();
+        let entry = entries.iter_mut().find(|e| e.group.key == server && e.group.up)?;
+        let i = entry.group.sessions.iter().position(|(id, _)| *id == session)?;
+        let index = if up { i.saturating_sub(1) } else { i + 1 };
+        let req = entry.next_req;
+        entry.next_req += 1;
+        entry.out.send(daemon::frame(&ClientMsg::SessionReorder { req: Some(req), session: session.clone(), index })).ok()
+    });
+    log(format!("server {server}: session {session} move {}: {}", if up { "up" } else { "down" }, if sent.is_some() { "sent" } else { "not sent" }));
+}
+
 /// New Session on `server` for `window`: the name is the first free one on that server.
 fn new_session(cx: &mut App, window: String, server: String) {
     let sent = ENTRIES.with(|e| {
@@ -257,7 +323,7 @@ fn new_session(cx: &mut App, window: String, server: String) {
         let name = header::session_name(&taken);
         let req = entry.next_req;
         entry.next_req += 1;
-        entry.out.send(daemon::frame(&ClientMsg::SessionNew { req: Some(req), name: name.clone() })).ok()?;
+        entry.out.send(daemon::frame(&ClientMsg::SessionNew { req: Some(req), name: name.clone(), dir: Some("~".into()) })).ok()?;
         entry.pending.push((req, window.clone()));
         Some((req, name))
     });

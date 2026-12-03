@@ -8,6 +8,7 @@ mod card_rows;
 mod body;
 pub(crate) mod scoped;
 pub use card_rows::PAGE_H as CARD_PAGE_H;
+mod closing;
 mod commands;
 mod composer;
 #[cfg(test)]
@@ -381,6 +382,10 @@ pub struct Client {
     pub shortcuts_open: bool,
     /// A destructive step waiting on a yes.
     pub confirmation: Option<Confirmation>,
+    /// A close waiting on wheeld's answer about what it would stop.
+    pub(super) asking: Option<closing::Asking>,
+    /// A session menu item to run once the window reaches that session's host: host, session, item.
+    pub(super) after_switch: Option<(String, String, String)>,
     /// The chords the pane host hands the GPUI view the keyboard for, as last sent.
     routed: Vec<String>,
     /// The last actions run or refused, in order, for a failing check to read.
@@ -636,7 +641,7 @@ impl Client {
             status_dots: status::all_ranks(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, footer_shown: RefCell::default(), zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), spinners: HashMap::new(), spinners_seen: HashSet::new(), spin_clock: None, motion_clock: None, metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: HashMap::new(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_menu: Default::default(), plugin_panels: Default::default(), agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), runners: vec![], runners_space: None, command_palette: None, recent_dirs: vec![], palette_artifacts: vec![], palette_reqs: commands::PaletteReqs::default(),
-            shortcuts_open: false, confirmation: None, routed: vec![], actions_log: vec![], close_window_requested: false,
+            shortcuts_open: false, confirmation: None, asking: None, after_switch: None, routed: vec![], actions_log: vec![], close_window_requested: false,
             settings_open: false, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), settings_status_poll: false, settings_edit: None, settings_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, running: Default::default(),
             posted: vec![], toast_sources, title_buttons: HashMap::new(), modes: HashMap::new(), mode_page: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), mode: "spaces".into(), surface, pinned: false, usage_open: false, usage_refreshing: false,
             session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
@@ -693,6 +698,7 @@ impl Client {
                     self.ask_title_buttons(fresh && !carried);
                     self.ask_plugins(true);
                     self.show_made_session();
+                    self.run_after_switch();
                     if fresh {
                         // The strip needs a reading: ask for one unless the last is recent (askUsage(dueOnly: true)).
                         self.refresh_usage(true);
@@ -700,7 +706,7 @@ impl Client {
                     true
                 }
                 None => {
-                    if self.on_conversations_message(message.as_ref()) || self.on_earlier_message(message.as_ref()) || self.on_pane_info_message(message.as_ref()) || self.on_sidebar_reply(message.as_ref()) || self.on_pane_reply(message.as_ref()) || self.on_surface_reply(message.as_ref()) || self.on_title_message(message.as_ref()) || self.on_settings_reply(message.as_ref()) || self.on_palette_reply(message.as_ref()) || self.on_toast_message(message.as_ref()) || self.on_procs_message(message.as_ref()) || self.on_plugin_message(message.as_ref()) || self.on_running_message(message.as_ref()) {
+                    if self.on_conversations_message(message.as_ref()) || self.on_earlier_message(message.as_ref()) || self.on_pane_info_message(message.as_ref()) || self.on_sidebar_reply(message.as_ref()) || self.on_pane_reply(message.as_ref()) || self.on_surface_reply(message.as_ref()) || self.on_close_reply(message.as_ref()) || self.on_title_message(message.as_ref()) || self.on_settings_reply(message.as_ref()) || self.on_palette_reply(message.as_ref()) || self.on_toast_message(message.as_ref()) || self.on_procs_message(message.as_ref()) || self.on_plugin_message(message.as_ref()) || self.on_running_message(message.as_ref()) {
                         return false;
                     }
                     match message.as_ref() {
@@ -939,6 +945,8 @@ impl Client {
                 self.plugin_link_down(&reason);
                 self.embeds_link_down();
                 self.link = Link::Down(reason);
+                // A host that could not be reached takes the menu item waiting on it with it.
+                self.after_switch = None;
                 server::link(&self.endpoint, false);
                 self.drop_earlier();
                 false
@@ -972,32 +980,17 @@ impl Client {
             }
         }
     }
-    /// A background space has no window to keep an empty pane in, so it goes with its last pane
-    /// (ADR-0014); wheeld refuses the close when something started in it since this layout. Sent
-    /// with no request: nobody asked for it, so a refusal is no layout error to show.
-    fn close_emptied(&mut self, old: &[Space]) {
-        let server = self.server().to_owned();
-        let closes = crate::windows::with(|r| {
-            let found = crate::windows::emptied(r, &server, &self.sessions, old, &self.spaces);
-            r.claim_emptied(&server, &self.spaces, found)
-        });
-        for id in closes {
-            self.log(format!("background space {id} lost its last pane; closing it"));
-            self.send(&ClientMsg::SpaceClose { req: None, id, if_empty: true });
-        }
-    }
     /// The daemon's layout replaces ours, dragged ratios included.
     pub fn apply(&mut self, mut layout: Layout, keep_statuses: bool) {
         if keep_statuses {
             layout.keep_statuses(&self.spaces);
         }
         let old_root = self.space().map(|s| s.root.clone());
-        let old_spaces = std::mem::replace(&mut self.spaces, layout.spaces);
+        self.spaces = layout.spaces;
         crate::windows::with(|r| r.keep_placed(self.server(), &self.spaces));
         self.awaiting_layout = false;
         self.sync_card_agents();
         self.sessions = layout.sessions;
-        self.close_emptied(&old_spaces);
         let dragged = std::mem::take(&mut self.overrides);
         self.animate_layout(old_root, &dragged);
         if self.follow_little_space() {
@@ -1118,12 +1111,16 @@ impl Client {
     }
     /// Show `session`: the space it was last showing is not remembered, so its first space.
     pub fn select_session(&mut self, session: &str) {
+        self.select_session_at(session, None);
+    }
+    fn select_session_at(&mut self, session: &str, space: Option<&str>) {
         // A little window shows its one space.
         if self.is_little() || self.session_id.as_deref() == Some(session) || !self.sessions.iter().any(|s| s.id == session) {
             return;
         }
         self.session_id = Some(session.to_owned());
-        self.space_id = self.session_spaces().first().map(|s| s.id.clone());
+        let spaces = self.session_spaces();
+        self.space_id = space.filter(|id| spaces.iter().any(|s| s.id == *id)).map(str::to_owned).or_else(|| spaces.first().map(|s| s.id.clone()));
         self.overrides.clear();
         self.menu = None;
         self.ask_space_settings();
@@ -2858,7 +2855,7 @@ impl Client {
                         if e.modifiers.control {
                             cx.stop_propagation();
                             this.focus_pane(&id);
-                            this.open_pane_menu(&id, x, y, 0);
+                            this.open_pane_menu(&id, x, y);
                             cx.notify();
                             return;
                         }
@@ -2883,7 +2880,7 @@ impl Client {
                     move |this, e: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
                         this.focus_pane(&id);
-                        this.open_pane_menu(&id, f32::from(e.position.x), f32::from(e.position.y), 0);
+                        this.open_pane_menu(&id, f32::from(e.position.x), f32::from(e.position.y));
                         cx.notify();
                     }
                 }))
@@ -3202,7 +3199,7 @@ impl Render for Client {
         if !little && self.sidebar_shown() && self.session_id.is_some() && !matches!(self.link, Link::Incompatible { .. }) {
             root = root.child(self.sidebar_element(cx));
         }
-        root = root.children(self.preview_card()).children(self.space_menu_overlay(cx)).children(self.pane_menu_overlay(cx)).children(self.message_menu_overlay(cx)).children(self.link_menu_overlay(cx)).children(self.title_overlays(cx)).children(self.space_drop_outline()).children(self.drag_chip()).children(self.space_drag_capture(cx));
+        root = root.children(self.preview_card()).children(self.pane_menu_overlay(cx)).children(self.message_menu_overlay(cx)).children(self.link_menu_overlay(cx)).children(self.title_overlays(cx)).children(self.space_menu_overlay(cx)).children(self.space_drop_outline()).children(self.drag_chip()).children(self.space_drag_capture(cx));
         // While a card, a divider or a pane is dragged, a layer over the whole window takes the
         // pointer: a card's backdrop occludes the root, whose listeners hear only a pointer over nothing else.
         if self.card_drag.is_some() || self.drag.is_some() || self.pane_drag.is_some() || self.tray_drag.is_some() || self.surface_holds_pointer() {
@@ -3257,7 +3254,8 @@ impl Render for Client {
             root = root.child(self.settings_overlay(w, h, cx));
         }
         if let Some(c) = &self.confirmation {
-            root = root.child(commands::confirmation_overlay(c, w, h, cx));
+            let marks = c.rows.iter().map(|(pane, _)| self.leaf(pane).map(|l| self.pane_tile(crate::header::tile(&l), 14., 4., 8., cx))).collect();
+            root = root.child(commands::confirmation_overlay(c, marks, w, h, cx));
         }
         if let Some(card) = self.session_name_overlay(w, h, cx) {
             root = root.child(card);
@@ -3539,8 +3537,8 @@ impl Client {
                 // HANDOFF.md §4.4: grey glyph, grey text and ›, no background, dots or colour coding.
                 let mut line = div().h(px(TOOL_ROW)).flex().gap(px(10.)).items_center().text_size(px(14.)).text_color(rgb(crate::racks::TEXT_SECONDARY))
                     .child(div().w(px(18.)).flex_none().flex().justify_center().font_family("Menlo").text_size(px(12.)).child(info.glyph))
-                    // One line, clipped at the pane's edge, as ToolViews.swift limits it; the figures after it keep their room.
-                    .child(div().min_w_0().overflow_hidden().whitespace_nowrap().child(texts.inline("tool", &self.linked_text(agent, &info.label), crate::racks::TEXT_SECONDARY)));
+                    // One line, cut with … at the pane's edge, as ToolViews.swift limits it; the figures after it keep their room.
+                    .child(div().min_w_0().truncate().child(texts.inline("tool", &self.linked_text(agent, &info.label), crate::racks::TEXT_SECONDARY)));
                 if let (Some(a), Some(r)) = (info.added, info.removed) {
                     line = line.child(div().flex_none().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(format!("+{a} −{r}")));
                 }

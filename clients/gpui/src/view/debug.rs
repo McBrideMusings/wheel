@@ -522,25 +522,28 @@ impl Client {
                 self.scroll_sidebar(to - self.sidebar_scroll);
                 None
             }
-            // A press on one of the sidebar's own controls: `id` is toggle, eye, palette, new, settings,
-            // or add-host; `pane=` presses that pane's session row instead.
+            // A press on one of the sidebar's own controls: `id` is toggle, eye, palette, new,
+            // new-session, settings or add-host; `host=&space=` presses another host's tab instead.
             "/sidebarpress" => {
                 if !self.sidebar_shown() {
                     return refuse(MISSING, "the sidebar is not showing");
                 }
-                if let Some(pane) = q("pane") {
-                    let Some(space) = self.spaces.iter().find(|s| s.shown().any(|l| l.id == pane)).map(|s| s.id.clone()) else { return refuse(MISSING, "no such pane") };
-                    self.select_space(&space);
-                    self.focus_pane(&pane);
+                if let Some(space) = q("space") {
+                    // Another host's tab: this window moves there.
+                    let Some(host) = q("host") else { return refuse(BAD, "host= is required with space=; /spacetap presses this host's tabs") };
+                    let groups = crate::directory::groups();
+                    let Some(session) = groups.iter().find(|g| g.key == host).and_then(|g| g.tabs.iter().find(|(_, tabs)| tabs.iter().any(|t| t.id == space)).map(|(s, _)| s.clone())) else { return refuse(MISSING, "no such tab on that host") };
+                    self.show_away(&host, &session, &space);
                 } else {
                     match q("id").as_deref() {
                         Some("toggle") => self.press_title(&header::Hit::Sidebar),
                         Some("eye") => self.press_title(&header::Hit::Eye),
                         Some("palette") => self.press_title(&header::Hit::Palette),
                         Some("new") => self.press_title(&header::Hit::NewSpace),
+                        Some("new-session") => self.sidebar_new_session(),
                         Some("settings") => self.press_title(&header::Hit::Settings),
                         Some("add-host") => self.begin_add_server(),
-                        _ => return refuse(BAD, "id is toggle, eye, palette, new, settings or add-host, or pane="),
+                        _ => return refuse(BAD, "id is toggle, eye, palette, new, new-session, settings or add-host, or space= with host="),
                     }
                 }
                 None
@@ -554,8 +557,8 @@ impl Client {
                 None
             }
             // A space drag without a pointer: `action` is start (`space`), hover (`target`: sidebar:<index>
-            // or window for this window, sidebar:<window>:<index>, window:<window>, card:<session>:<index>
-            // or desktop), drop or cancel.
+            // or window for this window, session:<session>:<index>, sidebar:<window>:<index>,
+            // window:<window>, card:<session>:<index> or desktop), drop or cancel.
             "/spacedrag" => {
                 match q("action").as_deref() {
                     Some("start") => {
@@ -658,17 +661,14 @@ impl Client {
                 }
                 None
             }
-            // A pane header's menu and buttons: `action` open (`pane`, optional `x`, `y`, and
-            // `level=header` for the ⋯ menu), close, or run (`pane`, `item`: a menu item's id or a
-            // header button's).
+            // A pane header's menu and buttons: `action` open (`pane`, optional `x`, `y`), close, or
+            // run (`pane`, `item`: a menu item's id or a header button's).
             "/panemenu" => {
                 match q("action").as_deref() {
                     Some("open") => {
                         let Some(pane) = q("pane").filter(|p| !self.header_menu(p, 0).is_empty()) else { return refuse(MISSING, "pane= names no pane in the grid") };
                         let num = |k: &str| q(k).and_then(|v| v.parse::<f32>().ok()).unwrap_or(40.);
-                        // `level=header` opens the ⋯ menu of the header as it is drawn; otherwise the right-click one.
-                        let level = if q("level").as_deref() == Some("header") { self.header_level(&pane) } else { 0 };
-                        self.open_pane_menu(&pane, num("x"), num("y"), level);
+                        self.open_pane_menu(&pane, num("x"), num("y"));
                     }
                     Some("close") => self.close_pane_menu(),
                     Some("run") => {
@@ -740,9 +740,11 @@ impl Client {
                 None
             }
             // A space's menu: `space` opens it (with `item`, runs that item as the menu would).
+            // `space` is also `tab:<space>`, `tabmove:<space>` or `session:<host>:<id>`, the
+            // right-click menus; `x` and `y` place the menu.
             "/spacemenu" => {
                 let Some(space) = q("space") else { return refuse(BAD, "space= is required") };
-                if !self.spaces.iter().any(|s| s.id == space) {
+                if self.space_menu_items(&space).is_empty() {
                     return refuse(MISSING, "no such space");
                 }
                 match q("item") {
@@ -753,8 +755,9 @@ impl Client {
                         self.run_space_menu(&item, &space, cx);
                     }
                     None => {
-                        let at = self.space_hit_rect(&space).map(|r| (r.x + 20., r.y + r.h)).unwrap_or_default();
-                        self.open_space_menu(&space, at.0, at.1);
+                        let under = self.space_hit_rect(space.strip_prefix("tab:").unwrap_or(&space)).map(|r| (r.x + 20., r.y + r.h)).unwrap_or_default();
+                        let given = |key| q(key).and_then(|v| v.parse::<f32>().ok());
+                        self.open_space_menu(&space, given("x").unwrap_or(under.0), given("y").unwrap_or(under.1));
                     }
                 }
                 None
@@ -967,7 +970,7 @@ impl Client {
                 let mut entry = json!({
                     "space": space.id, "kind": leaf.kind, "label": leaf.label, "term": leaf.term, "url": leaf.url, "agent": leaf.agent,
                     "harness": leaf.harness, "program": leaf.program, "tile": header::tile(leaf).name(), "earlier": leaf.agent.as_deref().map(|a| self.earlier_json(a)), "status": leaf.status, "visible": placed.is_some(), "site": space.site_of(&leaf.id).map(|s| s.name()),
-                    "menu": self.header_menu(&leaf.id, 0).iter().map(|i| json!({"id": i.id, "title": i.title, "enabled": i.enabled})).collect::<Vec<_>>(),
+                    "menu": self.header_menu(&leaf.id, self.header_level(&leaf.id)).iter().map(|i| json!({"id": i.id, "title": i.title, "enabled": i.enabled})).collect::<Vec<_>>(),
                     "header_buttons": self.header_button_frames(&leaf.id),
                     "header_order": self.header_buttons_at(&leaf.id, level).iter().map(|b| b.id).collect::<Vec<_>>(),
                     "header_level": level,
@@ -1052,7 +1055,7 @@ impl Client {
             "toast_frames": self.toast_frames.borrow().iter().map(|r| json!([r.x, r.y, r.w, r.h])).collect::<Vec<_>>(),
             "palette": self.command_palette.as_ref().map(|p| json!({"open": true, "mode": match p.mode { crate::command_palette::Mode::Root => "root", crate::command_palette::Mode::NewSpace => "new_space" }, "query": p.query, "rows": p.rows.iter().map(|r| r.id()).collect::<Vec<_>>(), "selected": p.selected})).unwrap_or(json!({"open": false})),
             "settings": self.settings_json(),
-            "confirmation": self.confirmation.as_ref().map(|c| json!({"title": c.title, "message": c.message, "button": c.button})),
+            "confirmation": self.confirmation.as_ref().map(|c| json!({"title": c.title, "message": c.message, "button": c.button, "rows": c.rows.iter().map(|(pane, line)| json!({"pane": pane, "line": line})).collect::<Vec<_>>(), "anchor": c.anchor.map(|(x, y)| json!([x, y]))})),
             "shortcuts": {"open": self.shortcuts_open, "groups": if self.shortcuts_open { self.shortcut_sheet().iter().map(|(name, rows)| json!({"name": name,
                 "rows": rows.iter().map(|r| json!({"id": r.id, "title": r.title, "keys": r.keys})).collect::<Vec<_>>()})).collect::<Vec<_>>() } else { vec![] }},
             "sidebar": self.sidebar_json(),
@@ -1151,9 +1154,10 @@ fn debug_space_target(text: &str, me: &str) -> Option<crate::sidebar::SpaceDropT
     Some(match parts[..] {
         ["window"] => T::Window(me.to_owned()),
         ["desktop"] => T::Desktop,
-        ["sidebar", index] => T::Sidebar { window: me.to_owned(), index: index.parse().ok()? },
+        ["sidebar", index] => T::Sidebar { window: me.to_owned(), session: None, index: index.parse().ok()? },
+        ["session", session, index] => T::Sidebar { window: me.to_owned(), session: Some(session.to_owned()), index: index.parse().ok()? },
         ["window", window] => T::Window(window.to_owned()),
-        ["sidebar", window, index] => T::Sidebar { window: window.to_owned(), index: index.parse().ok()? },
+        ["sidebar", window, index] => T::Sidebar { window: window.to_owned(), session: None, index: index.parse().ok()? },
         ["card", session, index] => T::Card { session: session.to_owned(), index: index.parse().ok()? },
         _ => return None,
     })

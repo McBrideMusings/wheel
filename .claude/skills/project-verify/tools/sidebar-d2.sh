@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# § 4 The optional sidebar (D2): 280 pt, closed at launch. Shown, it holds the toggle, the eye, ⌘ and +
-# in its top row (the title row draws none of them), a host group with a label per space and a 34 pt
-# row per pane (a 20 pt tile and a status dot), and settings and add host at the
-# bottom. Space A holds two agent panes (one waiting on a permission, one working), B an agent whose
-# turn ended (done), D a terminal. Shots go to $WHEEL_SHOTS (default $SCR/shots): sidebar-hidden,
-# sidebar-shown, sidebar-selected-row, sidebar-row-needs-you.
+# The optional sidebar: 280 pt, closed at launch. Shown, it holds the toggle, the eye, ⌘ and + in
+# its top row (the title row draws none of them), a host heading, a divider per session, one 30 pt
+# row per tab (a space, never a pane) whose 20 pt tile stacks one more tile per further pane, New
+# Session, and settings and add host at the bottom. The first session holds A (two agent panes, one
+# waiting on a permission, one working), B (an agent whose turn ended) and ten more spaces; the
+# session "side" holds D (a terminal). Shots go to $WHEEL_SHOTS (default $SCR/shots): sidebar-hidden,
+# sidebar-shown, sidebar-other-session, sidebar-scroll-bottom.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"
 trap 'app_cleanup; cleanup' EXIT
@@ -22,6 +23,8 @@ PA1="$(pane_of "$A")"
 w pane split "$PA1" right >/dev/null
 PA2="$(w space ls | jq -r --arg s "$A" --arg p "$PA1" '[.spaces[] | select(.id==$s) | .root | .. | objects | select(.node=="pane") | .id | select(. != $p)] | first')"
 PB="$(pane_of "$B")"; PD="$(pane_of "$D")"
+SIDE="$(w session new side)"
+w session move "$D" "$SIDE" >/dev/null
 w pane start "$PA1" agent >/dev/null
 w pane start "$PA2" agent >/dev/null
 w pane start "$PB" agent --message "hello" >/dev/null
@@ -29,9 +32,8 @@ w pane start "$PD" terminal >/dev/null
 bg() { "$@" >/dev/null 2>&1 & }
 bg w agent send "$PA1" "permission please"
 bg w agent send "$PA2" "work slowly 600"
-# Ten more spaces make 13 spaces and 31 panes (an agent first, then terminals), more rows than the
-# window is tall, so the list has to scroll.
-for n in $(seq 1 10); do
+# Twenty more spaces make more tab rows than the window is tall, so the list has to scroll.
+for n in $(seq 1 20); do
   mkdir -p "$SCR/m$n"
   M="$(w space new "$SCR/m$n")"
   MP="$(pane_of "$M")"
@@ -64,24 +66,22 @@ eq "it is 280 pt wide" "$(st '.sidebar.frame[2] | floor')" "280"
 eq "case 1: the title row drew the eye, palette and new space out" "$(geo | jq -r '[.title_buttons | keys[] | select(startswith("tab-") | not)] | join(",")')" "host"
 eq "case 1: the sidebar's top row holds them, each inside the 40 pt top row" "$(st '.sidebar.top | [.eye, .palette, .new] | map(.[1] + .[3] <= 40 and .[0] + .[2] <= 280) | all')" "true"
 eq "one host group" "$(st '.sidebar.hosts | length')" "1"
-eq "a label per space" "$(st '.sidebar.rows | length')" "13"
-eq "case 2: every session row is 34 pt tall" "$(st -c '[.sidebar.rows[].pane_rows[].frame[3]] | unique')" "[34.0]"
-eq "case 2: every tile is 20 pt" "$(st -c '[.sidebar.rows[].pane_rows[].tile] | unique')" "[20.0]"
-eq "a session row per pane" "$(st '[.sidebar.rows[].pane_rows[]] | length')" "$(st '[.spaces[].panes[]] | length')"
-eq "the waiting pane draws a needs-you dot" "$(st --arg p "$PA1" '[.sidebar.rows[].pane_rows[] | select(.pane==$p)] | .[0] | [.status, .dot] | join(" ")')" "needs_you true"
-eq "the working pane draws a working mark" "$(st --arg p "$PA2" '[.sidebar.rows[].pane_rows[] | select(.pane==$p)] | .[0] | [.status, .dot] | join(" ")')" "working true"
-eq "the terminal row draws no dot" "$(st --arg p "$PD" '[.sidebar.rows[].pane_rows[] | select(.pane==$p)] | .[0].dot')" "false"
+eq "a divider per session" "$(st '.sidebar.sessions | length')" "2"
+eq "one row per tab, never one per pane" "$(st '.sidebar.rows | length')" "$(st '.spaces | length')"
+eq "every tab row is 30 pt tall" "$(st -c '[.sidebar.rows[].frame[3]] | unique')" "[30.0]"
+eq "A's two panes stack one tile behind the first" "$(st --arg s "$A" '.sidebar.rows[] | select(.id==$s) | .stack')" "1"
+eq "B's one pane stacks none" "$(st --arg s "$B" '.sidebar.rows[] | select(.id==$s) | .stack')" "0"
+eq "three panes stack two" "$(st '[.sidebar.rows[] | select(.panes == 3) | .stack] | unique | join(",")')" "2"
+eq "D sits under the side session's divider" "$(st --arg s "$D" --arg n "$SIDE" '.sidebar | (.sessions[] | select(.session==$n) | .frame[1]) as $y | (.rows[] | select(.id==$s) | [.session == $n, .frame[1] > $y] | all)')" "true"
+eq "A's tab takes its most urgent pane's dot" "$(st --arg s "$A" '.sidebar.rows[] | select(.id==$s) | [.status, .dot] | join(" ")')" "needs_you true"
 shot shown
 
-app_post "/sidebarpress?pane=$PA2" >/dev/null
-check "a press on a session row focuses its pane" wait_st "[.sidebar.rows[].pane_rows[] | select(.selected)] | map(.pane) == [\"$PA2\"]" 5
+app_post "/spacetap?space=$D" >/dev/null
+check "a press on a tab of another session shows that session and the tab" wait_st ".active == \"$D\" and ([.sidebar.rows[] | select(.active) | .id] == [\"$D\"])" 5
 sleep 1
-shot selected-row
-
-app_post "/sidebarpress?pane=$PA1" >/dev/null
-check "the waiting pane's row is selected" wait_st "[.sidebar.rows[].pane_rows[] | select(.selected)] | map(.pane) == [\"$PA1\"]" 5
-sleep 1
-shot row-needs-you
+shot other-session
+app_post "/spacetap?space=$A" >/dev/null
+check "and back" wait_st ".active == \"$A\"" 5
 
 # The list scrolls between the top row and the bottom row; both stay put.
 app_post "/sidebar/scroll?y=0" >/dev/null
@@ -93,29 +93,36 @@ app_post "/sidebar/scroll?y=end" >/dev/null
 check "the list scrolled to its end" wait_st '.sidebar | .scroll > 0 and ((.scroll + .list[3] - .content) | fabs) < 1' 5
 sleep 0.5
 shot scroll-bottom
-LAST="$(st -c '.sidebar.rows[-1].pane_rows[-1].frame')"
-eq "the last session row ends at the bottom of the list" "$(jq -n --argjson f "$LAST" --argjson l "$(st -c '.sidebar.list')" '($f[1] + $f[3] + 6 - ($l[1] + $l[3])) | fabs < 1')" "true"
-eq "the first label scrolled out above the list" "$(st '.sidebar | (.rows[0].frame[1] + .rows[0].frame[3]) <= .list[1]')" "true"
+LAST="$(st -c '.sidebar.new_session')"
+eq "New Session ends at the bottom of the list" "$(jq -n --argjson f "$LAST" --argjson l "$(st -c '.sidebar.list')" '($f[1] + $f[3] + 2 - ($l[1] + $l[3])) | fabs < 1')" "true"
+eq "the first tab scrolled out above the list" "$(st '.sidebar | (.rows[0].frame[1] + .rows[0].frame[3]) <= .list[1]')" "true"
 eq "the top row did not move" "$(st -c '.sidebar.top')" "$TOP_ROW"
 eq "the window itself did not scroll" "$(geo | jq -c '.viewport')" "[1400.0,900.0]"
 app_post "/sidebar/scroll?y=0" >/dev/null
 
-# A pane dragged over a space's session rows lands in that space; over the top row or the bottom
-# row, scrolled or not, it lands in none.
+# A pane dragged over a tab row lands in that space; over the top row or the bottom row, scrolled
+# or not, it lands in none.
 away() { app_post "/panedrag?action=hover&target=at:$1,$2" >/dev/null; st '.sidebar.pane_drag.away'; }
-app_post "/panedrag?action=start&pane=$PD" >/dev/null
-AY="$(st --arg s "$A" '.sidebar.rows[] | select(.id==$s) | .frame[1]')"
-eq "a pane over a space's first session row lands in that space" "$(away 20 "$(jq -n "$AY + 40")")" "the end of space $A"
+app_post "/panedrag?action=start&pane=$PA1" >/dev/null
+BY="$(st --arg s "$B" '.sidebar.rows[] | select(.id==$s) | .frame[1]')"
+eq "a pane over a tab row lands in that space" "$(away 20 "$(jq -n "$BY + 10")")" "the end of space $B"
 eq "a pane over the top row lands in no space" "$(away 20 20)" "null"
 eq "a pane over the bottom row lands in no space" "$(away 20 840)" "null"
 app_post "/sidebar/scroll?y=end" >/dev/null
 sleep 0.3
 LASTID="$(st '.sidebar.rows[-1].id')"
-LY="$(st '.sidebar.rows[-1].pane_rows[0].frame[1]')"
-eq "scrolled: a pane over the last space's first session row lands in it" "$(away 20 "$(jq -n "$LY + 10")")" "the end of space $LASTID"
-eq "scrolled: the top row over the scrolled-out first label takes no pane" "$(away 20 30)" "null"
+LY="$(st '.sidebar.rows[-1].frame[1]')"
+eq "scrolled: a pane over the last tab lands in it" "$(away 20 "$(jq -n "$LY + 10")")" "the end of space $LASTID"
+eq "scrolled: the top row over the scrolled-out first tab takes no pane" "$(away 20 30)" "null"
 app_post "/panedrag?action=cancel" >/dev/null
 app_post "/sidebar/scroll?y=0" >/dev/null
+
+# A tab dragged among another session's tabs moves into that session.
+app_post "/spacedrag?action=start&space=$B" >/dev/null
+app_post "/spacedrag?action=hover&target=session:$SIDE:0" >/dev/null
+eq "the drag names the session and index" "$(st '.sidebar.drag | [.insertion_session, .insertion] | join(" ")')" "$SIDE 0"
+app_post "/spacedrag?action=drop" >/dev/null
+check "the tab is first in the side session" wait_st "[.sidebar.rows[] | select(.session == \"$SIDE\") | .id] == [\"$B\", \"$D\"]" 10
 
 app_post "/sidebarpress?id=eye" >/dev/null
 check "the sidebar's eye shows Agents mode" wait_st '.title.mode == "agents"' 5

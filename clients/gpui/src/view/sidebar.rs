@@ -1,11 +1,10 @@
-//! The spaces sidebar as drawn and driven (SpacesSidebar.swift, SpaceMenu.swift, SpaceDrag.swift,
-//! SpacePreview.swift): a row per space of the session shown with its pane stack, its agents'
-//! marks, its name and its waiting count, a close button; a press shows the space and a press
-//! that moves drags it; a right press opens its menu; a pane's header dragged onto a row moves
-//! the pane there; a pointer held over a row opens a preview of its grid.
+//! The sidebar as drawn and driven: a group per host, a divider per session and a row per tab
+//! (a space) with its panes' tiles stacked and its name; a press shows the tab and a press that
+//! moves drags it; a right press or the row's ••• opens its menu; a pane's header dragged onto a
+//! row moves the pane there; a pointer held over a row opens a preview of its grid.
 use super::*;
 use super::settings::now_ms;
-use crate::sidebar::{self, DropLayer, DropPopover, DropWindow, MenuItem, PaneAway, PaneDrag, PaneTarget, Rename, Row, SpaceDrag, SpaceDropTarget};
+use crate::sidebar::{self, DropCard, DropLayer, DropPopover, DropWindow, MenuItem, PaneAway, PaneDrag, PaneTarget, Rename, Row, SpaceDrag, SpaceDropTarget};
 use std::path::Path;
 
 /// What a space drag is over, as every window draws it: the window it is over draws the bar and
@@ -146,23 +145,28 @@ impl Client {
     pub fn sidebar_rect(&self) -> Rect {
         Rect { x: 0., y: 0., w: sidebar::WIDTH, h: (self.viewport.1 - BOTTOM).max(0.) }
     }
-    /// What the sidebar lists: this window's host with the session's spaces and their panes, and
-    /// every other connected host with its sessions, in the order the app knows the hosts.
+    /// What the sidebar lists: every connected host, in the order the app knows them, each with its
+    /// sessions and their tabs. This window's host is read from the window's own layout.
     fn sidebar_sections(&self) -> Vec<sidebar::Section> {
         let here = self.server().to_owned();
-        let mine = sidebar::Section {
-            host: here.clone(),
-            spaces: self.session_spaces().iter().map(|s| (s.id.clone(), s.shown().map(|l| l.id.clone()).collect())).collect(),
-            sessions: vec![],
-        };
         let groups = crate::directory::groups();
-        if !groups.iter().any(|g| g.key == here) {
-            return std::iter::once(mine).chain(groups.iter().map(|g| sidebar::Section { host: g.key.clone(), spaces: vec![], sessions: g.sessions.iter().map(|(id, _)| id.clone()).collect() })).collect();
-        }
-        let mut mine = Some(mine);
-        groups.iter().map(|g| if g.key == here { mine.take().unwrap_or_else(|| unreachable!("one group per host")) } else {
-            sidebar::Section { host: g.key.clone(), spaces: vec![], sessions: g.sessions.iter().map(|(id, _)| id.clone()).collect() }
-        }).collect()
+        crate::windows::with(|r| {
+            let mine = sidebar::Section {
+                host: here.clone(),
+                here: true,
+                sessions: self.sessions.iter().map(|s| (s.id.clone(), s.spaces.iter().filter(|id| self.spaces.iter().any(|sp| &sp.id == *id && !r.unplaced(&here, sp))).cloned().collect())).collect(),
+            };
+            let other = |g: &crate::directory::Group| sidebar::Section {
+                host: g.key.clone(),
+                here: false,
+                sessions: g.tabs.iter().map(|(session, tabs)| (session.clone(), tabs.iter().filter(|t| !t.background || r.is_placed(&g.key, &t.id)).map(|t| t.id.clone()).collect())).collect(),
+            };
+            let listed = groups.iter().any(|g| g.key == here);
+            let mut mine = Some(mine);
+            let mut sections: Vec<_> = if listed { vec![] } else { mine.take().into_iter().collect() };
+            sections.extend(groups.iter().map(|g| if g.key == here { mine.take().unwrap_or_else(|| unreachable!("one group per host")) } else { other(g) }));
+            sections
+        })
     }
     fn sidebar_layout(&self) -> sidebar::Layout {
         let sections = self.sidebar_sections();
@@ -178,7 +182,7 @@ impl Client {
         }
         self.sidebar_warm = true;
         for (name, size, colour) in [("sidebar.left", 14., crate::racks::TEXT_SECONDARY), ("laptopcomputer", 14., crate::racks::TEXT_SECONDARY), ("laptopcomputer", 14., crate::racks::TEXT_TERTIARY),
-            ("server.rack", 14., crate::racks::TEXT_SECONDARY), ("server.rack", 14., crate::racks::TEXT_TERTIARY), ("rectangle.stack", 11., crate::racks::TEXT_SECONDARY),
+            ("server.rack", 14., crate::racks::TEXT_SECONDARY), ("server.rack", 14., crate::racks::TEXT_TERTIARY), ("plus.rectangle.on.rectangle", 14., crate::racks::TEXT_SECONDARY),
             ("gearshape", 14., crate::racks::TEXT_SECONDARY), ("globe", 14., crate::racks::TEXT_SECONDARY),
             ("eye", 13., crate::racks::TEXT_TERTIARY)] {
             drop(self.symbol(name, size, colour));
@@ -190,7 +194,7 @@ impl Client {
         let content = sidebar::layout(&self.sidebar_sections(), r, 0.).content;
         self.sidebar_scroll = (self.sidebar_scroll + dy).clamp(0., sidebar::max_scroll(content, r));
     }
-    /// The space rows of the session shown, as drawn.
+    /// The tab rows of this window's host, as drawn.
     pub fn sidebar_rows(&self) -> Vec<Row> {
         self.sidebar_layout().rows
     }
@@ -252,7 +256,7 @@ impl Client {
         if self.rename.as_ref().is_some_and(|r| r.space != space || r.pane.is_some()) {
             self.cancel_rename();
         }
-        self.select_space(space);
+        self.show_space_anywhere(space);
         self.space_press = Some((space.to_owned(), x, y));
     }
     /// A press on a pane's header, which may become a pane drag.
@@ -364,19 +368,21 @@ impl Client {
     pub(super) fn drop_window(&self, origin: (f32, f32)) -> DropWindow {
         let at = |r: Rect| Rect { x: r.x + origin.0, y: r.y + origin.1, w: r.w, h: r.h };
         if self.is_little() {
-            return DropWindow { id: self.window_id.clone(), frame: Rect { x: origin.0, y: origin.1, w: f32::MAX, h: f32::MAX }, sidebar: None, rows: vec![], blocks: vec![], list: Rect { x: 0., y: 0., w: 0., h: 0. }, little: true, spaces: vec![], shown: self.space_id.clone(), layers: vec![] };
+            return DropWindow { id: self.window_id.clone(), frame: Rect { x: origin.0, y: origin.1, w: f32::MAX, h: f32::MAX }, sidebar: None, rows: vec![], lists: vec![], elsewhere: vec![], list: Rect { x: 0., y: 0., w: 0., h: 0. }, little: true, spaces: vec![], shown: self.space_id.clone(), layers: vec![] };
         }
+        let placed = self.sidebar_shown().then(|| self.sidebar_layout());
         let layers = self.layers().into_iter().map(|l| DropLayer { card: l.card.map(|c| at(c.frame)), panes: l.leaves.iter().map(|p| (p.leaf.id.clone(), at(p.rect))).collect() }).collect();
         DropWindow {
             little: false,
-            spaces: self.session_ids(),
+            spaces: placed.as_ref().map_or_else(|| self.session_ids(), |p| p.rows.iter().map(|r| r.id.clone()).collect()),
             shown: self.space_id.clone().filter(|_| !self.space_away()),
             layers,
             id: self.window_id.clone(),
             frame: Rect { x: origin.0, y: origin.1, w: f32::MAX, h: f32::MAX },
             sidebar: self.sidebar_shown().then(|| at(self.sidebar_rect())),
-            rows: if self.sidebar_shown() { self.sidebar_rows().into_iter().map(|r| at(r.rect)).collect() } else { vec![] },
-            blocks: if self.sidebar_shown() { self.sidebar_rows().iter().map(|r| at(r.block())).collect() } else { vec![] },
+            rows: placed.as_ref().map_or_else(Vec::new, |p| p.rows.iter().map(|r| at(r.rect)).collect()),
+            lists: placed.as_ref().map_or_else(Vec::new, |p| p.lists.iter().map(|l| DropCard { frame: at(l.frame), rows: l.rows.iter().map(|r| at(*r)).collect(), ..l.clone() }).collect()),
+            elsewhere: placed.as_ref().map_or_else(Vec::new, |p| p.elsewhere.iter().map(|r| at(*r)).collect()),
             list: at(sidebar::list_rect(self.sidebar_rect())),
         }
     }
@@ -473,8 +479,8 @@ impl Client {
         self.log(format!("space drag {}: dropped on {}", drag.space, describe_target(&target)));
         let space = drag.space;
         match target {
-            SpaceDropTarget::Sidebar { window, index } => self.place_dragged(&space, &window, Some(index), cx),
-            SpaceDropTarget::Window(window) => self.place_dragged(&space, &window, None, cx),
+            SpaceDropTarget::Sidebar { window, session, index } => self.place_dragged(&space, &window, session, Some(index), cx),
+            SpaceDropTarget::Window(window) => self.place_dragged(&space, &window, None, None, cx),
             SpaceDropTarget::Card { session, index } => {
                 let held = self.sessions.iter().find(|s| s.id == session).map(|s| s.spaces.clone()).unwrap_or_default();
                 if let Some(index) = sidebar::drop_move(Some(index), &held, &space) {
@@ -482,11 +488,13 @@ impl Client {
                 }
             }
             SpaceDropTarget::Desktop => self.drop_on_desktop(&space, drag.screen, cx),
+            SpaceDropTarget::Nothing => {}
         }
     }
-    /// A drop on `window`'s sidebar at `index`, or on its body (the end): the space moves into the
-    /// session that window shows, and shows there once wheeld's layout holds it (AppModel.place(_:in:at:)).
-    fn place_dragged(&mut self, space: &str, window: &str, index: Option<usize>, cx: &mut App) {
+    /// A drop on `window`'s sidebar at `index` of session `into`, or on its body (the end of the
+    /// session it shows): the space moves there, and the window shows it once wheeld's layout
+    /// holds it (AppModel.place(_:in:at:)).
+    fn place_dragged(&mut self, space: &str, window: &str, into: Option<String>, index: Option<usize>, cx: &mut App) {
         let other = if window == self.window_id {
             None
         } else {
@@ -497,10 +505,10 @@ impl Client {
             };
             Some(handle)
         };
-        let session = match other {
+        let session = into.or_else(|| match other {
             Some(handle) => handle.read(cx).ok().and_then(|c| c.session_id.clone()),
             None => self.session_id.clone(),
-        };
+        });
         let Some(session) = session else {
             self.log(format!("space drag {space}: window {window} shows no session"));
             return;
@@ -508,16 +516,19 @@ impl Client {
         let held = self.sessions.iter().find(|s| s.id == session).map(|s| s.spaces.clone()).unwrap_or_default();
         if let Some(index) = sidebar::drop_move(index, &held, space) {
             let space = space.to_owned();
-            self.send_layout(|req| ClientMsg::SessionMove { req: Some(req), space, session, index });
+            self.send_layout(|req| ClientMsg::SessionMove { req: Some(req), space, session: session.clone(), index });
         }
         if let Some(handle) = other {
             let space = space.to_owned();
             let _ = handle.update(cx, |c, _, cx| {
-                c.pending_show = Some((space, settings::now_ms()));
-                c.show_placed();
+                c.select_session(&session);
+                c.show_when_listed(space);
                 cx.notify();
             });
             crate::bring_front(cx, handle);
+        } else if self.session_id.as_deref() != Some(session.as_str()) {
+            self.select_session(&session);
+            self.show_when_listed(space.to_owned());
         }
     }
     /// A drop on no window: the space opens in a little window centred on the drop, or moves its
@@ -558,12 +569,16 @@ impl Client {
         }
         self.publish_space_hover();
     }
-    /// The insertion bar's place in this window's sidebar while a drag in any window aims at it:
-    /// none beside the dragged row itself.
-    pub fn space_drag_insertion(&self) -> Option<usize> {
+    /// The insertion bar's place in this window's sidebar while a drag in any window aims at it, as
+    /// (session, index): none beside the dragged row itself.
+    pub fn space_drag_insertion(&self) -> Option<(String, usize)> {
         let hover = space_hover()?;
         match hover.target? {
-            SpaceDropTarget::Sidebar { window, index } if window == self.window_id => sidebar::bar_index(index, &self.session_ids(), &hover.space),
+            SpaceDropTarget::Sidebar { window, session, index } if window == self.window_id => {
+                let session = session.or_else(|| self.session_id.clone())?;
+                let held = self.sidebar_layout().lists.into_iter().find(|l| l.session == session)?.spaces;
+                sidebar::bar_index(index, &held, &hover.space).map(|i| (session, i))
+            }
             _ => None,
         }
     }
@@ -725,10 +740,10 @@ impl Client {
     /// `window` shows `space`.
     fn show_in(&mut self, window: &str, space: &str, cx: &mut App) {
         if window == self.window_id {
-            self.select_space(space);
+            self.show_space_anywhere(space);
         } else if let Some(handle) = crate::window_handle(window) {
             let _ = handle.update(cx, |c, _, cx| {
-                c.select_space(space);
+                c.show_space_anywhere(space);
                 cx.notify();
             });
         }
@@ -784,10 +799,10 @@ impl Client {
     }
     /// This window shows `was` again unless the pane landed in the space it shows; whether it did.
     fn put_back(&mut self, was: &str, landed: Option<&str>) -> bool {
-        if !self.session_spaces().iter().any(|s| s.id == was) || self.space_id.as_deref() == landed {
+        if !self.spaces.iter().any(|s| s.id == was) || self.space_id.as_deref() == landed {
             return false;
         }
-        self.select_space(was);
+        self.show_space_anywhere(was);
         true
     }
     /// What a pane drag leaves for a turn with the app at hand: a cancel puts the windows back,
@@ -827,7 +842,7 @@ impl Client {
         if pending.window == self.window_id {
             self.select_space(space);
         } else {
-            self.place_dragged(space, &pending.window, None, cx);
+            self.place_dragged(space, &pending.window, None, None, cx);
         }
         if let Some(at) = pending.little
             && let Some(id) = self.open_little(space, cx)
@@ -939,12 +954,15 @@ impl Client {
     // MARK: The menu
 
     pub fn space_menu_items(&self, space: &str) -> Vec<MenuItem> {
+        if let Some((kind, target)) = space.split_once(':') {
+            return self.keyed_menu_items(kind, target);
+        }
         let home = crate::windows::session_holding(&self.sessions, space);
         let sessions: Vec<(String, String)> = self.sessions.iter().map(|s| (s.id.clone(), s.name.clone())).collect();
         sidebar::menu(space, home.map(|s| s.id.as_str()), &sessions, home.map(|s| s.spaces.as_slice()).unwrap_or(&[]), self.little_showing(space).is_some())
     }
     pub fn open_space_menu(&mut self, space: &str, x: f32, y: f32) {
-        if !self.spaces.iter().any(|s| s.id == space) {
+        if self.space_menu_items(space).is_empty() {
             return;
         }
         self.close_preview();
@@ -970,8 +988,19 @@ impl Client {
     }
     /// Run a space menu item, as the menu and the debug route do (AppModel.runSpaceMenu).
     pub fn run_space_menu(&mut self, id: &str, space: &str, cx: &mut App) {
+        let at = self.space_menu.as_ref().map_or((0., 0.), |(_, x, y)| (*x, *y));
+        if let Some((kind, target)) = space.split_once(':') {
+            if !self.keyed_menu_items(kind, target).iter().any(|i| i.id == id && i.enabled) {
+                self.log(format!("menu {space}: {id} not available"));
+                return;
+            }
+            self.log(format!("menu {space}: {id}"));
+            self.close_space_menu();
+            return self.run_keyed_menu(id, kind, target, at, cx);
+        }
         self.close_space_menu();
         let Some(info) = self.spaces.iter().find(|s| s.id == space).cloned() else { return };
+        // A tab menu's Move and Close are the sidebar menu's.
         if !self.space_menu_items(space).iter().any(|i| i.id == id && i.enabled) {
             self.log(format!("space menu {space}: {id} not available"));
             return;
@@ -986,7 +1015,7 @@ impl Client {
                 let req = self.req();
                 self.layout_reqs.insert(req);
                 self.space_for_new_session = Some((req, space_id));
-                self.send(&ClientMsg::SessionNew { req: Some(req), name });
+                self.send(&ClientMsg::SessionNew { req: Some(req), name, dir: None });
             }
             "left" | "right" => {
                 let Some(home) = home else { return };
@@ -1020,14 +1049,15 @@ impl Client {
     }
     /// Close every space the window holds but `space`, after asking (askCloseOtherSpaces).
     fn ask_close_other_spaces(&mut self, space: &str) {
-        let others: Vec<String> = self.session_ids().into_iter().filter(|id| id != space).collect();
+        let held = crate::windows::session_holding(&self.sessions, space).map(|s| s.spaces.clone()).unwrap_or_default();
+        let others: Vec<String> = held.into_iter().filter(|id| id != space).collect();
         if others.is_empty() {
             return;
         }
-        let names: Vec<String> = others.iter().filter_map(|id| self.space_name(id)).map(|n| format!("“{n}”")).collect();
+        let panes = crate::layout::panes_in(&self.spaces, &others);
         let count = if others.len() == 1 { "1 other space".to_owned() } else { format!("{} other spaces", others.len()) };
         let button = if others.len() == 1 { "Close Other Space" } else { "Close Other Spaces" };
-        self.confirm(&format!("Close {count} in this window?"), format!("Every terminal and agent in {} stops.", names.join(", ")), button.into(), Pending::CloseSpaces(others));
+        self.ask_ending(panes, &format!("Did you mean to close {count} in this window?"), button, Pending::CloseSpaces(others));
     }
 
     // MARK: Renaming
@@ -1155,8 +1185,8 @@ impl Client {
     /// Advance the preview's timers; called each render and from the redraw timer.
     pub fn tick_preview(&mut self, cx: &mut Context<Self>) {
         let now = now_ms();
-        // A previewed space that closed or left the session takes its card and its hole with it.
-        if self.preview.as_ref().is_some_and(|p| !self.session_ids().contains(p)) {
+        // A previewed space whose tab left the sidebar takes its card and its hole with it.
+        if self.preview.as_ref().is_some_and(|p| !self.sidebar_rows().iter().any(|r| &r.id == p)) {
             self.close_preview();
         }
         if let Some((space, since)) = self.hover.clone() {
@@ -1250,7 +1280,7 @@ impl Client {
     }
     /// The pane host's hole for the menu or the preview, which sit over the grid's native views.
     pub(super) fn sync_sidebar_overlay(&mut self) {
-        if self.command_palette.is_some() || self.shortcuts_open || self.settings_open || self.confirmation.is_some() || self.pairing.open || self.procs.open.is_some() {
+        if self.command_palette.is_some() || self.shortcuts_open || self.settings_open || self.confirmation.is_some() || self.pairing.open || self.procs.open.is_some() || self.title_menu.is_some() {
             return;
         }
         // GPUI draws over the native views only inside one rect: the open menu, else the lit drop
@@ -1278,14 +1308,12 @@ impl Client {
         use serde_json::json;
         let rows: Vec<_> = self.sidebar_rows().into_iter().map(|r| {
             let space = self.spaces.iter().find(|s| s.id == r.id);
-            json!({"id": r.id, "name": space.map(|s| s.name.clone()), "active": self.space_id.as_deref() == Some(r.id.as_str()),
-                "frame": [r.rect.x, r.rect.y, r.rect.w, r.rect.h], "close": [r.close.x, r.close.y, r.close.w, r.close.h],
-                "pane_rows": r.panes.iter().map(|(pane, rect)| {
-                    let leaf = self.leaf(pane);
-                    let status = leaf.as_ref().and_then(|l| l.status.as_ref()).filter(|st| self.status_dots.contains(status::rank(st)));
-                    json!({"pane": pane, "frame": [rect.x, rect.y, rect.w, rect.h], "tile": crate::racks::desktop::SIDEBAR_TILE, "label": leaf.as_ref().map(|l| self.pane_label(l)),
-                        "selected": active_pane(self, &r.id, pane), "status": status.map(status::rank), "dot": status.is_some_and(|st| !matches!(st, PaneStatus::Idle))})
-                }).collect::<Vec<_>>(),
+            let tab = space.map(crate::directory::Tab::of);
+            let status = tab.as_ref().and_then(|t| t.status.as_ref()).filter(|st| self.status_dots.contains(status::rank(st)));
+            json!({"id": r.id, "session": r.session, "name": space.map(|s| s.name.clone()), "active": self.space_id.as_deref() == Some(r.id.as_str()),
+                "frame": [r.rect.x, r.rect.y, r.rect.w, r.rect.h], "more": [r.more.x, r.more.y, r.more.w, r.more.h],
+                "tile": crate::racks::desktop::SIDEBAR_TILE, "stack": tab.as_ref().map_or(0, |t| sidebar::stack(t.tiles.len(), crate::racks::desktop::SIDEBAR_TILE).len()),
+                "status": status.map(status::rank), "dot": status.is_some_and(|st| !matches!(st, PaneStatus::Idle)),
                 "panes": space.map(|s| leaves_of(&s.root).len()).unwrap_or(0), "pane_over": self.pane_is_over(&r.id)})
         }).collect();
         let r = self.sidebar_rect();
@@ -1298,11 +1326,13 @@ impl Client {
             "footer": sidebar::footer(r).iter().zip(["settings", "add-host"]).map(|(f, name)| json!({"id": name, "frame": rect(*f)})).collect::<Vec<_>>(),
             "scroll": self.sidebar_scroll, "content": placed.content, "list": [r.x, sidebar::TOP_H, r.w, sidebar::list_height(r)],
             "hosts": placed.hosts.iter().map(|(key, f)| json!({"host": key, "frame": rect(*f)})).collect::<Vec<_>>(),
-            "host_sessions": placed.sessions.iter().map(|(host, session, f)| json!({"host": host, "session": session, "frame": rect(*f)})).collect::<Vec<_>>(),
-            "drag": self.space_drag.as_ref().map(|d| json!({"space": d.space, "target": d.target.as_ref().map(describe_target), "insertion": self.space_drag_insertion(), "hint": self.space_drag_hint(),
+            "sessions": placed.labels.iter().map(|l| json!({"host": l.host, "session": l.session, "name": self.sidebar_session_name(&l.host, &l.session), "frame": rect(l.rect)})).collect::<Vec<_>>(),
+            "away": placed.away.iter().map(|t| json!({"host": t.host, "session": t.session, "id": t.id, "name": away_tab(&crate::directory::groups(), &t.host, &t.id).map(|a| a.name.clone()), "frame": rect(t.rect)})).collect::<Vec<_>>(),
+            "new_session": rect(placed.new_session),
+            "drag": self.space_drag.as_ref().map(|d| json!({"space": d.space, "target": d.target.as_ref().map(describe_target), "insertion": self.space_drag_insertion().map(|(_, i)| i), "insertion_session": self.space_drag_insertion().map(|(s, _)| s), "hint": self.space_drag_hint(),
                 "screen": d.screen.map(|(x, y)| [x, y]), "measured": self.space_drag_world.as_ref().map(|w| json!({"origin": [w.origin.0, w.origin.1], "windows": w.windows.iter().filter(|d| !d.little).map(|d| d.id.clone()).collect::<Vec<_>>(), "popover": w.popover.as_ref().map(|p| p.cards.len())}))})),
             // A drag from any window, as this window draws it.
-            "hovered": space_hover().map(|h| json!({"space": h.space, "source": h.source, "target": h.target.as_ref().map(describe_target), "insertion": self.space_drag_insertion(), "outlined": self.space_drag_outlined(), "floating": h.floating,
+            "hovered": space_hover().map(|h| json!({"space": h.space, "source": h.source, "target": h.target.as_ref().map(describe_target), "insertion": self.space_drag_insertion().map(|(_, i)| i), "outlined": self.space_drag_outlined(), "floating": h.floating,
                 "chip": h.chip.filter(|(w, _)| *w == self.window_id).map(|(_, (x, y))| [x, y])})),
             "pane_drag": self.pane_drag.as_ref().map(|d| json!({"pane": d.pane, "label": d.label, "away": d.away.as_ref().map(describe_away), "drop": d.drop.as_ref().map(|g| json!({"target": g.target, "zone": g.zone.label()})), "hint": self.pane_drag_hint(), "new_space": self.pane_is_over_new_space(),
                 "screen": d.screen.map(|(x, y)| [x, y]), "measured": self.pane_out.world.as_ref().map(|w| w.windows.iter().filter(|d| !d.little).map(|d| d.id.clone()).collect::<Vec<_>>()),
@@ -1318,8 +1348,8 @@ impl Client {
 
     // MARK: Drawing
 
-    /// The sidebar (D2): the top row, a group per host holding its spaces' labels and session rows,
-    /// the bottom row, the insertion bar of a space drag, the outline of a pane drag.
+    /// The sidebar: the top row, a group per host holding a divider per session and a row per tab,
+    /// New Session, the bottom row, the insertion bar of a space drag, the outline of a pane drag.
     pub fn sidebar_element(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         use crate::racks;
         let r = self.sidebar_rect();
@@ -1381,31 +1411,47 @@ impl Client {
         for (key, rect) in placed.hosts.iter().filter(|(_, rect)| sidebar::in_list(*rect, r)) {
             let group = groups.iter().find(|g| &g.key == key);
             let up = group.is_none_or(|g| g.up);
-            let colour = if up { racks::TEXT_PRIMARY } else { racks::TEXT_TERTIARY };
-            let name = group.map_or_else(|| key.clone(), |g| g.name.clone());
-            inner = inner.child(div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).px(px(8.)).flex().items_center().gap(px(8.))
-                .children(self.symbol(group.map_or("laptopcomputer", |g| g.icon()), 14., if up { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY }))
-                .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(rgb(colour)).child(name)));
+            let colour = if up { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY };
+            let name = if key == "local" { "This Mac".to_owned() } else { group.map_or_else(|| key.clone(), |g| g.name.clone()) };
+            inner = inner.child(div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).px(px(10.)).flex().items_center().gap(px(8.))
+                .child(div().w(px(racks::desktop::SIDEBAR_TILE)).flex_none().flex().justify_center().children(self.symbol(group.map_or("laptopcomputer", |g| g.icon()), 14., colour)))
+                .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(colour)).child(name)));
         }
 
-        // Each space: a label, then a row per pane.
-        for row in &placed.rows {
-            let label_in = sidebar::in_list(row.rect, r);
+        // A session's divider: its name. A right press offers the session's menu.
+        for label in placed.labels.iter().filter(|l| sidebar::in_list(l.rect, r)) {
+            let rect = label.rect;
+            let key = format!("session:{}:{}", label.host, label.session);
+            inner = inner.child(div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).px(px(10.)).flex().items_center()
+                .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.open_space_menu(&key, f32::from(e.position.x), f32::from(e.position.y));
+                    cx.notify();
+                }))
+                .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_TERTIARY))
+                    .child(self.sidebar_session_name(&label.host, &label.session))));
+        }
+
+        // A row per tab: this window's host's, then every other host's.
+        for row in placed.rows.iter().filter(|row| sidebar::in_list(row.rect, r)) {
             let Some(space) = self.spaces.iter().find(|s| s.id == row.id) else { continue };
-            let panes_in: Vec<&(String, Rect)> = row.panes.iter().filter(|(_, p)| sidebar::in_list(*p, r)).collect();
-            if !label_in && panes_in.is_empty() {
-                continue;
-            }
+            let tab = crate::directory::Tab::of(space);
             let active = self.space_id.as_deref() == Some(row.id.as_str());
-            let (id, rr, close) = (row.id.clone(), row.rect, row.close);
-            // A space in a little window dims, and its close button is the back icon (BackFromLittleButton).
+            let (id, rr, more) = (row.id.clone(), row.rect, row.more);
+            // A space in a little window dims, and its ••• is the back icon (BackFromLittleButton).
             let away = self.little_showing(&id).is_some();
             let dimmed = dragged.as_deref() == Some(id.as_str());
             let renaming = self.rename.as_ref().filter(|rn| rn.space == id && rn.pane.is_none()).cloned();
-            let (press_id, menu_id, close_id) = (id.clone(), id.clone(), id.clone());
-            let group = gpui::SharedString::from(format!("space-label-{id}"));
-            let mut el = div().group(group.clone()).absolute().left(px(rr.x - r.x)).top(px(rr.y - r.y)).w(px(rr.w)).h(px(rr.h)).px(px(8.)).rounded_md().flex().items_center().gap(px(4.))
-                .cursor_pointer()
+            let (press_id, menu_id, more_id) = (id.clone(), id.clone(), id.clone());
+            let group = gpui::SharedString::from(format!("sidebar-tab-{id}"));
+            let name: gpui::AnyElement = match renaming {
+                Some(rn) => div().flex_1().min_w(px(0.)).flex().flex_col().child(
+                    div().h(px(20.)).px(px(4.)).rounded_sm().bg(rgb(racks::BG_PANE)).border_1().border_color(rgb(ACCENT)).overflow_hidden().whitespace_nowrap().text_xs().flex().items_center()
+                        .child(self.field_element(&super::fields::FieldId::SpaceName, &rn.draft))).into_any_element(),
+                None => sidebar_name(&tab.name, if active { racks::TEXT_PRIMARY } else { racks::TEXT_CODE }),
+            };
+            let el = self.sidebar_tab(&tab, rr, r, active, cx)
+                .group(group.clone())
                 .when(dimmed, |d| d.opacity(0.4))
                 .when(away && !dimmed, |d| d.opacity(super::little::AWAY_OPACITY))
                 .when(self.pane_is_over(&id), |d| d.border_2().border_color(rgb(ACCENT)))
@@ -1428,66 +1474,60 @@ impl Client {
                     cx.stop_propagation();
                     this.open_space_menu(&menu_id, f32::from(e.position.x), f32::from(e.position.y));
                     cx.notify();
-                }));
-            match renaming {
-                Some(rn) => {
-                    el = el.child(div().flex_1().min_w(px(0.)).flex().flex_col().child(
-                        div().h(px(20.)).px(px(4.)).rounded_sm().bg(rgb(racks::BG_PANE)).border_1().border_color(rgb(ACCENT)).overflow_hidden().whitespace_nowrap().text_xs().flex().items_center()
-                            .child(self.field_element(&super::fields::FieldId::SpaceName, &rn.draft))));
-                }
-                None => {
-                    el = el.child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(11.5))
-                        .text_color(rgb(if active { racks::TEXT_CODE } else { racks::TEXT_SECONDARY })).child(space.name.clone()));
-                }
-            }
-            el = el.child(div().w(px(close.w)).h(px(close.h)).flex_none().rounded_sm().flex().items_center().justify_center().text_xs().text_color(rgb(racks::TEXT_SECONDARY)).cursor_pointer()
-                .when(!away, |d| d.invisible().group_hover(group.clone(), |s| s.visible()))
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    if away {
-                        this.press(format!("back space {close_id}"));
-                        this.bring_back(&close_id, cx);
-                    } else {
-                        this.press(format!("close space {close_id}"));
-                        this.ask_close_space(&close_id);
-                    }
-                    cx.notify();
                 }))
-                .child(if away { "↩" } else { "×" }));
+                .child(name)
+                .child(div().w(px(more.w)).h(px(more.h)).flex_none().rounded_full().flex().items_center().justify_center().text_size(px(11.)).text_color(rgb(racks::TEXT_SECONDARY)).cursor_pointer()
+                    .hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
+                    .when(!away, |d| d.invisible().group_hover(group, |s| s.visible()))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        if away {
+                            this.press(format!("back space {more_id}"));
+                            this.bring_back(&more_id, cx);
+                        } else {
+                            this.open_space_menu(&more_id, f32::from(e.position.x), f32::from(e.position.y));
+                        }
+                        cx.notify();
+                    }))
+                    .child(if away { "↩" } else { "•••" }));
             inner = inner.child(el);
             if let Some(err) = self.rename.as_ref().filter(|rn| rn.space == id && rn.pane.is_none()).and_then(|rn| rn.error.clone()) {
                 inner = inner.child(div().absolute().left(px(rr.x - r.x + 6.)).top(px(rr.y - r.y + rr.h)).w(px(rr.w - 12.)).text_xs().text_color(rgb(RED)).child(err));
             }
-            for (pane, rect) in panes_in {
-                if let Some(el) = self.sidebar_pane_row(&row.id, pane, *rect, r, cx) {
-                    inner = inner.child(el);
-                }
-            }
         }
 
-        // Another host's sessions: a press shows the session in this window, as the session menu does.
-        for (host, session, rect) in placed.sessions.iter().filter(|(_, _, rect)| sidebar::in_list(*rect, r)) {
-            let group = groups.iter().find(|g| &g.key == host);
-            let up = group.is_none_or(|g| g.up);
-            let name = group.and_then(|g| g.sessions.iter().find(|(id, _)| id == session)).map_or_else(|| session.clone(), |(_, name)| name.clone());
-            let (host, session) = (host.clone(), session.clone());
-            let mut el = div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).px(px(8.)).rounded(px(10.)).flex().items_center().gap(px(10.))
-                .hover(|s| s.bg(rgb(racks::TITLEBAR_HOST_PILL)))
-                .child(div().w(px(racks::desktop::SIDEBAR_TILE)).h(px(racks::desktop::SIDEBAR_TILE)).flex_none().rounded(px(6.)).bg(rgb(racks::SURFACE_RAISED)).flex().items_center().justify_center()
-                    .children(self.symbol("rectangle.stack", 11., racks::TEXT_SECONDARY)))
-                .child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).text_color(rgb(if up { racks::TEXT_CODE } else { racks::TEXT_TERTIARY })).child(name));
+        // Another host's tabs: a press moves this window to that host and shows the tab.
+        for row in placed.away.iter().filter(|row| sidebar::in_list(row.rect, r)) {
+            let Some(tab) = away_tab(&groups, &row.host, &row.id) else { continue };
+            let up = groups.iter().find(|g| g.key == row.host).is_none_or(|g| g.up);
+            let mut el = self.sidebar_tab(tab, row.rect, r, false, cx).child(sidebar_name(&tab.name, if up { racks::TEXT_CODE } else { racks::TEXT_TERTIARY }));
             if up {
-                el = el.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                let row = row.clone();
+                el = el.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.press(format!("session {host}:{session}"));
-                    crate::directory::ask(crate::directory::Ask::Switch { window: this.window_id.clone(), server: host.clone(), session: session.clone() });
+                    this.show_away(&row.host, &row.session, &row.id);
                     cx.notify();
                 }));
+            } else {
+                el = el.cursor_default();
             }
             inner = inner.child(el);
         }
 
-        if let Some(bar_rect) = insertion.and_then(|i| sidebar::bar_rect(&placed.rows, i)) {
+        if sidebar::in_list(placed.new_session, r) {
+            let rect = placed.new_session;
+            inner = inner.child(div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).px(px(10.)).rounded_full().flex().items_center().gap(px(8.))
+                .cursor_pointer().hover(|s| s.bg(rgb(racks::TITLEBAR_HOST_PILL)))
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.sidebar_new_session();
+                    cx.notify();
+                }))
+                .child(div().w(px(racks::desktop::SIDEBAR_TILE)).flex_none().flex().justify_center().children(self.symbol("plus.rectangle.on.rectangle", 14., racks::TEXT_SECONDARY)))
+                .child(div().text_size(px(13.)).text_color(rgb(racks::TEXT_SECONDARY)).child("New Session")));
+        }
+
+        if let Some(bar_rect) = insertion.and_then(|(session, i)| sidebar::bar_rect(placed.lists.iter().find(|l| l.session == session)?, i)) {
             inner = inner.child(div().absolute().left(px(bar_rect.x - r.x)).top(px(bar_rect.y - r.y)).w(px(bar_rect.w)).h(px(bar_rect.h)).rounded_full().bg(rgb(ACCENT)));
         }
         bar = bar.child(div().absolute().left_0().top(px(sidebar::TOP_H)).w(px(r.w)).h(px(list_h)).overflow_hidden()
@@ -1519,66 +1559,61 @@ impl Client {
         bar
     }
 
-    /// One pane of a space as a session row: its 20 pt tile with the status dot, its name, and on
-    /// the selected row the ••• that opens the pane's menu. A press shows the space and focuses
-    /// the pane, and a press that moves drags it, as a pane header does.
-    fn sidebar_pane_row(&self, space: &str, pane: &str, rect: Rect, bar: Rect, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    fn sidebar_session_name(&self, host: &str, session: &str) -> String {
+        let name = if host == self.server() {
+            self.sessions.iter().find(|s| s.id == session).map(|s| s.name.clone())
+        } else {
+            crate::directory::groups().iter().find(|g| g.key == host).and_then(|g| g.sessions.iter().find(|(id, _)| id == session).map(|(_, name)| name.clone()))
+        };
+        name.unwrap_or_else(|| session.to_owned())
+    }
+    /// A press on another host's tab.
+    pub fn show_away(&mut self, host: &str, session: &str, space: &str) {
+        self.press(format!("tab {host}:{space}"));
+        crate::directory::ask(crate::directory::Ask::Show { window: self.window_id.clone(), server: host.to_owned(), session: session.to_owned(), space: space.to_owned() });
+    }
+    /// The sidebar's New Session: a session on the window's host.
+    pub fn sidebar_new_session(&mut self) {
+        self.press("sidebar new-session".into());
+        self.new_session_named(None);
+    }
+    /// A tab row's pill with its mark: the first pane's tile, the tiles of two more peeking above
+    /// it, and the status dot of the tab's most urgent pane. The caller adds the name.
+    fn sidebar_tab(&self, tab: &crate::directory::Tab, rect: Rect, bar: Rect, active: bool, cx: &App) -> gpui::Div {
         use crate::racks;
-        let leaf = self.leaf(pane)?;
-        let label = self.pane_label(&leaf);
-        let selected = active_pane(self, space, pane);
-        let group = gpui::SharedString::from(format!("pane-row-{pane}"));
         let tile = racks::desktop::SIDEBAR_TILE;
+        let front = tab.tiles.first().copied().unwrap_or_else(|| header::Tile::Glyph(crate::tab_icons::own("terminal")));
+        let behind = sidebar::stack(tab.tiles.len(), tile);
+        let layers = behind.len();
         let mark = div().relative().w(px(tile)).h(px(tile)).flex_none()
-            .child(self.pane_tile(header::tile(&leaf), tile, 6., 8., cx))
-            .children(leaf.status.as_ref().and_then(|st| self.sidebar_dot(st, pane)).map(|dot| div().absolute().top(px(-4.)).right(px(-4.)).child(dot)));
-        let (press_space, press_pane, press_label, menu_pane, dots_pane) = (space.to_owned(), pane.to_owned(), label.clone(), pane.to_owned(), pane.to_owned());
-        let origin = (rect.x, rect.y);
-        let el = div().group(group.clone()).absolute().left(px(rect.x - bar.x)).top(px(rect.y - bar.y)).w(px(rect.w)).h(px(rect.h)).px(px(8.)).rounded(px(10.)).flex().items_center().gap(px(10.))
+            .children(behind.into_iter().enumerate().map(|(i, at)| {
+                let pane = layers - i;
+                let colour = match tab.tiles.get(pane) {
+                    Some(header::Tile::Glyph(g)) => g.bg,
+                    _ => racks::SURFACE_RAISED,
+                };
+                div().absolute().left(px(at.x)).top(px(at.y)).w(px(at.w)).h(px(at.h)).rounded(px(5.)).bg(rgb(colour)).opacity(if pane == 1 { 0.65 } else { 0.4 })
+            }))
+            .child(div().absolute().left_0().top_0().child(self.pane_tile(front, tile, 6., 8., cx)))
+            .children(tab.status.as_ref().and_then(|st| self.sidebar_dot(st, &tab.id)).map(|dot| div().absolute().top(px(-4.)).right(px(-4.)).child(dot)));
+        div().absolute().left(px(rect.x - bar.x)).top(px(rect.y - bar.y)).w(px(rect.w)).h(px(rect.h)).pl(px(9.)).pr(px(3.)).rounded_full().flex().items_center().gap(px(8.))
             .cursor_pointer()
-            .bg(rgb(if selected { racks::TITLEBAR_SESSION_PILL } else { racks::WINDOW_BG }))
-            .when(!selected, |d| d.hover(|s| s.bg(rgb(racks::TITLEBAR_HOST_PILL))))
-            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                let (x, y) = (f32::from(e.position.x), f32::from(e.position.y));
-                this.press(format!("pane row {press_pane}"));
-                this.close_space_menu();
-                this.select_space(&press_space);
-                this.focus_pane(&press_pane);
-                this.pane_press_down(&press_pane, &press_label, x, y, (x - origin.0, y - origin.1));
-                cx.notify();
-            }))
-            .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                this.focus_pane(&menu_pane);
-                this.open_pane_menu(&menu_pane, f32::from(e.position.x), f32::from(e.position.y), 0);
-                cx.notify();
-            }))
+            .border_1().border_color(rgb(if active { racks::PANE_BORDER_FOCUSED } else { racks::WINDOW_BG }))
+            .bg(rgb(if active { racks::TITLEBAR_SESSION_PILL } else { racks::WINDOW_BG }))
+            .when(!active, |d| d.hover(|s| s.bg(rgb(racks::TITLEBAR_HOST_PILL))))
             .child(mark)
-            .child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.))
-                .text_color(rgb(if selected { racks::TEXT_PRIMARY } else { racks::TEXT_CODE })).child(label))
-            .child(div().w(px(24.)).h(px(24.)).flex_none().rounded_full().flex().items_center().justify_center().text_size(px(11.)).text_color(rgb(racks::TEXT_SECONDARY))
-                .when(!selected, |d| d.invisible().group_hover(group, |s| s.visible()))
-                .cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    this.focus_pane(&dots_pane);
-                    this.open_pane_menu(&dots_pane, f32::from(e.position.x), f32::from(e.position.y), 0);
-                    cx.notify();
-                }))
-                .child("•••"));
-        Some(el)
     }
 
-    /// A pane's status mark in a session row: needs-you orange, working the turning arc, done
+    /// A status mark on a tab's tile: needs-you orange, working the turning arc, done
     /// green, stopped red; idle draws none. A rank the person hid draws none.
-    fn sidebar_dot(&self, st: &PaneStatus, pane: &str) -> Option<gpui::AnyElement> {
+    fn sidebar_dot(&self, st: &PaneStatus, space: &str) -> Option<gpui::AnyElement> {
         use crate::racks;
         if !self.status_dots.contains(status::rank(st)) {
             return None;
         }
         let ring = |colour: u32| div().w(px(9.)).h(px(9.)).rounded_full().bg(rgb(colour));
         match st {
-            PaneStatus::Working { .. } => status::dot(st, &self.status_dots, gpui::ElementId::Name(format!("sidebar-dot-{pane}").into())),
+            PaneStatus::Working { .. } => status::dot(st, &self.status_dots, gpui::ElementId::Name(format!("sidebar-dot-{space}").into())),
             PaneStatus::NeedsYou { .. } => Some(ring(racks::NEEDS_YOU).into_any_element()),
             PaneStatus::Done => Some(ring(racks::DONE).into_any_element()),
             PaneStatus::Stopped { .. } => Some(ring(racks::STOPPED).into_any_element()),
@@ -1685,10 +1720,12 @@ impl Client {
 
 fn describe_target(target: &SpaceDropTarget) -> String {
     match target {
-        SpaceDropTarget::Sidebar { window, index } => format!("sidebar of {window} at {index}"),
+        SpaceDropTarget::Sidebar { window, session: None, index } => format!("sidebar of {window} at {index}"),
+        SpaceDropTarget::Sidebar { window, session: Some(session), index } => format!("sidebar of {window} at {index} of session {session}"),
         SpaceDropTarget::Window(window) => format!("window {window}"),
         SpaceDropTarget::Card { session, index } => format!("card of session {session} at {index}"),
         SpaceDropTarget::Desktop => "the desktop".into(),
+        SpaceDropTarget::Nothing => "another host".into(),
     }
 }
 fn describe_away(away: &PaneAway) -> String {
@@ -1700,7 +1737,11 @@ fn describe_away(away: &PaneAway) -> String {
     }
 }
 
-/// Whether `pane` is the focused pane of `space`, the space shown: the row drawn as the selected pill.
-fn active_pane(c: &Client, space: &str, pane: &str) -> bool {
-    c.space_id.as_deref() == Some(space) && c.focus.current.as_deref() == Some(pane)
+/// A tab row's name, cut with an ellipsis so it never moves the ••• beside it.
+fn sidebar_name(name: &str, colour: u32) -> gpui::AnyElement {
+    div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).text_color(rgb(colour)).child(name.to_owned()).into_any_element()
+}
+
+fn away_tab<'a>(groups: &'a [crate::directory::Group], host: &str, space: &str) -> Option<&'a crate::directory::Tab> {
+    groups.iter().find(|g| g.key == host)?.tabs.iter().flat_map(|(_, tabs)| tabs).find(|t| t.id == space)
 }

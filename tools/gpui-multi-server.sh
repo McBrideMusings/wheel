@@ -169,6 +169,22 @@ debug POST "/rename?window=$W1&kind=server&action=begin" > /dev/null
 [ -n "${SHOTS:-}" ] && debug POST "/window/snapshot?window=$W1&path=$SHOTS/add-server.png" > /dev/null
 debug POST "/rename?window=$W1&kind=server&action=cancel" > /dev/null
 
+# The sidebar lists both machines, each with its sessions and tabs; a press on B's tab moves W1
+# there, and a press on this Mac's tab moves it back.
+debug POST "/sidebar?window=$W1&open=true" > /dev/null
+SIDE=$(debug GET "/state?window=$W1")
+[ "$(echo "$SIDE" | field "[h['host'] for h in d['sidebar']['hosts']]")" = "['local', '$B_ID']" ] && pass "the sidebar heads this Mac, then B" || fail "sidebar hosts: $(echo "$SIDE" | field "d['sidebar']['hosts']")"
+[ "$(echo "$SIDE" | field "[(t['host'], t['id']) for t in d['sidebar']['away']]")" = "[('$B_ID', '$SB')]" ] && pass "B's tab is listed under B" || fail "away tabs: $(echo "$SIDE" | field "d['sidebar']['away']")"
+[ -n "${SHOTS:-}" ] && debug POST "/window/snapshot?window=$W1&path=$SHOTS/sidebar-two-servers.png" > /dev/null
+debug POST "/sidebarpress?window=$W1&host=$B_ID&space=$SB" > /dev/null
+for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")" = "('$B_ID', '$SB')" ] && break; sleep 0.2; done
+[ "$(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")" = "('$B_ID', '$SB')" ] && pass "pressing B's tab shows it in $W1" || fail "after B's tab: $(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")"
+for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "any(t['id'] == '$SA' for t in d['sidebar']['away'])")" = True ] && break; sleep 0.2; done
+debug POST "/sidebarpress?window=$W1&host=local&space=$SA" > /dev/null
+for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")" = "('local', '$SA')" ] && break; sleep 0.2; done
+[ "$(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")" = "('local', '$SA')" ] && pass "pressing this Mac's tab moves $W1 back" || fail "after A's tab: $(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")"
+debug POST "/sidebar?window=$W1&open=false" > /dev/null
+
 # Pressing B's session moves W1 to B.
 debug POST "/titlemenu?window=$W1&action=open&menu=session" > /dev/null
 debug POST "/titlemenu?window=$W1&action=select&item=$B_ROW" > /dev/null

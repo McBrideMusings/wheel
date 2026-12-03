@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # § 4 Background spaces (ADR-0014): `wheel space new --background` makes a space that runs with no
-# window and leaves the screen alone; the Mac app closes a background space once its last pane
-# closes, and nothing else. Nothing but an explicit focus shows a space or focuses a pane, and a
-# space in a window keeps one empty pane when its last pane closes. Drives the real Mac app
+# window and leaves the screen alone; wheeld closes a space once its last pane closes, in a window
+# or not. Nothing but an explicit focus shows a space or focuses a pane. Drives the real Mac app
 # through its debug server against this script's own daemon.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"
@@ -76,12 +75,10 @@ app_post "/panemenu?action=run&pane=$PF2&item=split-right" >/dev/null
 sleep 1
 eq "the app's Split focuses the new pane" "$(st --arg p "$PF2" '.focus_key != $p')" "true"
 
-# A space in a window keeps one empty pane when its last pane closes.
+# A space in a window closes with its last pane too.
 P4="$(pane_of "$S1")"
 w pane start "$P4" terminal >/dev/null
 w pane close "$P4" >/dev/null
-sleep 2
-eq "a space in a window survives its last pane closing" "$(gone "$S1" && echo gone || echo kept)" "kept"
-eq "and holds one new empty pane" "$(w space ls | jq -r --arg s "$S1" '.spaces[] | select(.id == $s) | .root.kind')" "empty"
+check "a space in a window closes with its last pane" poll 10 gone "$S1"
 
 finish

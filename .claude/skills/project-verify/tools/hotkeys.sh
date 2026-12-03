@@ -108,11 +108,13 @@ eq "⌘9 shows the last space" "$(st .active)" "$B"
 press cmd+1
 wait_st ".active == \"$A\"" 5
 
-# ⌘W on a terminal asks; Esc keeps it, Return closes it.
+# ⌘W on a terminal running a program asks; Esc keeps it, Return closes it.
 focus "$P2"
+app_post "/term/type?pane=$P2&text=sleep%20600%0D" >/dev/null
+sleep 1
 press cmd+w
 wait_st '.confirmation != null' 5
-eq "⌘W on a terminal asks first" "$(st .confirmation.title)" "Kill this pane's shell?"
+eq "⌘W on a running terminal asks first" "$(st .confirmation.title)" "Did you mean to close this pane?"
 sleep 0.5
 press escape
 wait_st '.confirmation == null' 5

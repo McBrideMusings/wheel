@@ -26,8 +26,8 @@ pub enum Control {
 }
 
 impl Control {
-    /// The order the header draws the bar in: the controls a person moved into it, then the five
-    /// the bar holds by default (D-Main): split right, split down, duplicate, maximize, close.
+    /// The order the header draws the bar in. By default it holds copy pane image, split right,
+    /// split down, duplicate, maximize and close.
     pub const BAR: [Control; 12] = [Control::Browser, Control::SwitchView, Control::Conversations, Control::Info, Control::Screenshot, Control::Pop, Control::Background, Control::SplitRight, Control::SplitDown, Control::Duplicate, Control::Zoom, Control::Close];
 
     pub const ALL: [Control; 12] = [Control::Browser, Control::SwitchView, Control::Conversations, Control::Info, Control::SplitRight, Control::SplitDown, Control::Duplicate, Control::Pop, Control::Background, Control::Zoom, Control::Screenshot, Control::Close];
@@ -35,7 +35,7 @@ impl Control {
     /// Where the control is offered while the person has chosen nothing for it (ADR-0060).
     pub fn default_placement(self) -> Placement {
         match self {
-            Control::SplitRight | Control::SplitDown | Control::Duplicate | Control::Zoom | Control::Close => Placement::Bar,
+            Control::Screenshot | Control::SplitRight | Control::SplitDown | Control::Duplicate | Control::Zoom | Control::Close => Placement::Bar,
             _ => Placement::Menu,
         }
     }
@@ -289,18 +289,20 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_holds_the_five_racks_controls_by_default_and_a_narrow_header_drops_them_in_turn() {
+    fn the_bar_holds_six_controls_by_default_and_a_narrow_header_drops_them_in_turn() {
         let layout = Layout::default();
         let names = |level| layout.bar("agent", level).iter().map(|c| c.id()).collect::<Vec<_>>();
-        assert_eq!(names(0), ["split-right", "split-down", "duplicate", "zoom", "close"]);
+        assert_eq!(names(0), ["screenshot", "split-right", "split-down", "duplicate", "zoom", "close"]);
+        assert_eq!(names(1), ["split-right", "split-down", "duplicate", "zoom", "close"]);
         assert_eq!(names(3), ["zoom", "close"]);
         assert_eq!(names(4), ["close"]);
         let all = |_| true;
-        assert_eq!(layout.level("agent", 64. + width(5), 64., width, all), 0);
+        assert_eq!(layout.level("agent", 64. + width(6), 64., width, all), 0);
+        assert_eq!(layout.level("agent", 64. + width(6) - 1., 64., width, all), 1);
         assert_eq!(layout.level("agent", 64. + width(5) - 1., 64., width, all), 3);
         assert_eq!(layout.level("agent", 10., 64., width, all), 4);
         // Every other control is in the ⋯ menu until the person moves it.
-        for control in [Control::Browser, Control::SwitchView, Control::Conversations, Control::Info, Control::Pop, Control::Background, Control::Screenshot] {
+        for control in [Control::Browser, Control::SwitchView, Control::Conversations, Control::Info, Control::Pop, Control::Background] {
             assert_eq!(layout.placement(control, "agent"), Placement::Menu, "{control:?}");
         }
         assert!(layout.in_menu(Control::Browser, "browser", 0) && !layout.in_bar(Control::Browser, "browser", 0));

@@ -146,7 +146,7 @@ mod tests {
             split(leaf("a", Some(PaneStatus::Idle)), leaf("b", Some(PaneStatus::Working { progress: None }))),
             split(leaf("c", Some(PaneStatus::NeedsYou { waiting: 1, reason: None })), split(leaf("d", Some(PaneStatus::Working { progress: None })), leaf("e", Some(PaneStatus::Done)))),
         );
-        let space = Space { id: "s".into(), name: "s".into(), cwd: "/w".into(), root, status: None, popped: vec![], backgrounded: vec![], frames: Default::default(), background: false };
+        let space = Space { id: "s".into(), name: "s".into(), cwd: "/w".into(), root, status: None, popped: vec![], backgrounded: vec![], frames: Default::default(), background: false, muted: false };
         let (marks, more) = agent_statuses(&space, &all_ranks(), AGENT_DOT_LIMIT);
         assert_eq!(marks, vec![PaneStatus::NeedsYou { waiting: 1, reason: None }, PaneStatus::Working { progress: None }, PaneStatus::Working { progress: None }, PaneStatus::Done]);
         assert_eq!(more, 1);
@@ -156,7 +156,7 @@ mod tests {
 
     #[test]
     fn a_session_carries_its_most_urgent_shown_mark() {
-        let space = |id: &str, root: Tree, status: Option<PaneStatus>| Space { id: id.into(), name: id.into(), cwd: "/w".into(), root, status, popped: vec![], backgrounded: vec![], frames: Default::default(), background: false };
+        let space = |id: &str, root: Tree, status: Option<PaneStatus>| Space { id: id.into(), name: id.into(), cwd: "/w".into(), root, status, popped: vec![], backgrounded: vec![], frames: Default::default(), background: false, muted: false };
         let done = space("a", leaf("a", Some(PaneStatus::Done)), None);
         let idle = space("b", leaf("b", Some(PaneStatus::Idle)), None);
         let old = space("c", leaf("c", None), Some(PaneStatus::Stopped { reason: None }));
