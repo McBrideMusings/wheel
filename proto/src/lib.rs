@@ -891,8 +891,8 @@ pub enum ClientMsg {
         /// Ask every client to show the new space.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         focus: bool,
-        /// Run the space with no window: the Mac app keeps it in the background, and closes it
-        /// once its last pane closes (ADR-0014).
+        /// Run the space with no window: the Mac app keeps it in the background until a window
+        /// places it (ADR-0014).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         background: bool,
         /// The pane making the space: the space joins that pane's session (ADR-0021) unless
@@ -904,11 +904,37 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session: Option<String>,
     },
-    /// Make an empty session named `name` (ADR-0021). Replies `created` with the session id.
+    /// Make a session named `name` (ADR-0021). With `dir` it starts with one space at that folder
+    /// holding one empty pane (`~` is wheeld's home, which also stands in for a folder that is
+    /// gone); without, it is empty, for a space about to be moved in. Replies `created` with the
+    /// session id.
     SessionNew {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
         name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dir: Option<String>,
+    },
+    /// Which of `panes` would stop a running process if closed: a terminal whose shell has a
+    /// program in the foreground or a job of its own, or an agent pane whose agent's process is
+    /// alive. Replies `panes_running`.
+    PaneRunning {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        panes: Vec<String>,
+    },
+    /// Mark every pane of a space seen: a finished turn reads idle.
+    SpaceRead {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        space: String,
+    },
+    /// Whether a space sends pushes: `on: false` mutes every pane in it, now and later.
+    SpacePush {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        space: String,
+        on: bool,
     },
     /// Name a session, by id or current name. An empty name is refused.
     SessionRename {
@@ -1072,8 +1098,7 @@ pub enum ClientMsg {
         name: String,
     },
     /// Close a space and every pane in it; their terminals are killed. With `if_empty`, only
-    /// while the space holds one empty pane: the Mac app's close of a background space whose last
-    /// pane closed, refused when something started in it since.
+    /// while the space holds one empty pane.
     SpaceClose {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
@@ -1135,8 +1160,8 @@ pub enum ClientMsg {
         with: String,
     },
     /// Move a pane, in its space or to another, keeping its id, its process and its scrollback.
-    /// The split it left collapses; a space left with no pane gets one empty pane, and a target
-    /// space whose only pane is empty loses that empty pane.
+    /// The split it left collapses; a space left with no pane closes, and a target space whose
+    /// only pane is empty loses that empty pane.
     PaneMove {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
@@ -1153,7 +1178,9 @@ pub enum ClientMsg {
         source: String,
         space: String,
     },
-    /// Close a pane, killing its terminal. Closing a space's last pane leaves the space with one new empty pane; closing a space's only pane when it is already empty changes nothing.
+    /// Close a pane, killing its terminal. A space that loses its last pane closes, and with it a
+    /// session left with no space (the only session stays); a grid emptied while panes are popped
+    /// out or backgrounded gets one new empty pane.
     PaneClose {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
@@ -2999,6 +3026,12 @@ pub enum ServerMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         login: Option<PaneLogin>,
     },
+    /// The panes of a `pane_running` that hold a running process; empty when closing them all
+    /// stops nothing.
+    PanesRunning {
+        req: u64,
+        running: Vec<RunningPane>,
+    },
     /// What `pane_view` left `pane` showing: `view` is `agent` or `terminal` (none for any other
     /// kind), and `conversation` the Claude Code agent id it shows, when it shows one.
     PaneView {
@@ -3187,6 +3220,7 @@ impl ServerMsg {
             | ServerMsg::GuidancePath { req, .. }
             | ServerMsg::PaneView { req, .. }
             | ServerMsg::PaneInfo { req, .. }
+            | ServerMsg::PanesRunning { req, .. }
             | ServerMsg::Procs { req, .. }
             | ServerMsg::Opened { req, .. }
             | ServerMsg::PaneHome { req, .. }
@@ -3771,6 +3805,19 @@ pub struct ClientInfo {
     pub windows: Vec<WindowView>,
 }
 
+/// One pane whose close would stop a running process.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RunningPane {
+    pub pane: String,
+    /// The agent's harness (`claude`, `codex`, `pi`) when `agent`, else the program's file name.
+    pub name: String,
+    #[serde(default)]
+    pub agent: bool,
+    /// The agent is in a turn or has background tasks.
+    #[serde(default)]
+    pub working: bool,
+}
+
 /// One project's workspace: a directory and a split tree of panes.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SpaceInfo {
@@ -3801,6 +3848,9 @@ pub struct SpaceInfo {
     /// they were backgrounded. Backgrounding is per pane, even out of a popped tree.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub backgrounded: Vec<Node>,
+    /// The space sends no pushes (`space_push`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub muted: bool,
 }
 
 /// A floating pane's window, in points from the top left of its space's body (the grid's area).

@@ -181,22 +181,6 @@ struct WindowLayoutTests {
         #expect(back.window(second)?.session == "n2")
     }
 
-    /// A background space whose last pane closed is emptied; a new one, one in a shown session, and
-    /// one whose pane only became empty are not.
-    @Test func onlyABackgroundSpaceWhoseLastPaneClosedIsEmptied() {
-        var layout = WindowLayout()
-        layout.newWindow()
-        layout.reconcile(sessions([["s1"], ["s2", "s3", "s4"]]))
-        func space(_ id: String, _ pane: String, _ kind: PaneKind) -> SpaceInfo {
-            SpaceInfo(id: id, name: id, cwd: "/tmp", root: .pane(id: pane, kind: kind), focus: pane)
-        }
-        let old = [space("s1", "p1", .terminal(term: "t1")), space("s2", "p2", .terminal(term: "t2")),
-                   space("s3", "p3", .terminal(term: "t3"))]
-        let new = [space("s1", "p11", .empty), space("s2", "p12", .empty),
-                   space("s3", "p3", .empty), space("s4", "p4", .empty)]
-        #expect(layout.emptied(from: old, to: new) == ["s2"])
-    }
-
     /// Launching with restore off leaves one window, the focused one's, showing its session.
     @Test func collapseKeepsTheFocusedWindowAlone() {
         var (layout, _, second) = layout()

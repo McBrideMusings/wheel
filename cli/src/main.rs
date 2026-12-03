@@ -797,8 +797,7 @@ enum SpaceCommand {
         /// focused window as a tab and leaves the one shown as it is.
         #[arg(long, conflicts_with = "background")]
         focus: bool,
-        /// Run the new space with no window. The Mac app keeps it in the background and closes
-        /// it once its last pane closes.
+        /// Run the new space with no window. The Mac app keeps it in the background.
         #[arg(long)]
         background: bool,
         /// The pane making the space; the space joins that pane's session. Defaults to
@@ -986,7 +985,7 @@ enum PaneCommand {
     Swap { pane: String, with: String },
     /// Move a pane, keeping its id and its running process: beside a pane in any space, to the end
     /// of a space (`--end-of`), or into a new space after its own (`--new-space`). The split it
-    /// left collapses; a space left with no pane gets one empty pane, and a target space whose
+    /// left collapses; a space left with no pane closes, and a target space whose
     /// only pane is empty loses that empty pane.
     Move {
         pane: String,
@@ -1009,7 +1008,8 @@ enum PaneCommand {
         #[arg(long, requires = "new_space")]
         focus: bool,
     },
-    /// Close a pane; closing a space's last pane leaves the space with one new empty pane.
+    /// Close a pane; closing a space's last pane closes the space, and a session left with no
+    /// space closes too.
     Close { pane: String },
     /// Make a mirror of a pane in a space: a pane that draws the source's live content, where
     /// typing and answering act on the source. It holds only the source's id and closes when the
@@ -5910,6 +5910,7 @@ async fn session(conn: &mut Conn, command: SessionCommand) -> Result<(), Fail> {
         }
         SessionCommand::New { name } => {
             create(conn, |req| ClientMsg::SessionNew {
+                dir: None,
                 req: Some(req),
                 name,
             })

@@ -69,9 +69,14 @@ echo "     little: $(st -c '.window_info.little') background: $(st -c '.window_i
 eq "space focus opens a space no window shows in a little window that belongs to no window" "$(st --arg s "$S3" '[.window_info.little.littles[] | select(.space == $s and .owner == null)] | length')" "1"
 eq "the first window's spaces are unchanged" "$(order "$A")" "$S1,$S2"
 
-# Close Other Spaces asks first, then closes the rest of the window.
+# Close Other Spaces asks first when something runs there, then closes the rest of the window.
+P2="$(w space ls | jq -r --arg s "$S2" '[.spaces[] | select(.id==$s) | .root | .. | objects | select(.node=="pane")][0].id')"
+w pane start "$P2" terminal >/dev/null
+sleep 1
+w term send "$P2" 'sleep 600' --enter >/dev/null
+sleep 1
 menu "$S1" close-others
-eq "Close Other Spaces asks first" "$(st -r '.confirmation.title // empty')" "Close 1 other space in this window?"
+eq "Close Other Spaces asks first" "$(st -r '.confirmation.title // empty')" "Did you mean to close 1 other space in this window?"
 app_post "/confirm?answer=no" >/dev/null
 eq "declining closes nothing" "$(order "$A")" "$S1,$S2"
 menu "$S1" close-others

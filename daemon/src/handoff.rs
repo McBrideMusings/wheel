@@ -266,19 +266,25 @@ fn end_children(keep: &HashSet<u32>) -> Vec<u32> {
 }
 
 /// This process's children.
-#[cfg(target_os = "macos")]
 fn children() -> Vec<u32> {
+    children_of(std::process::id())
+}
+
+/// `parent`'s children.
+#[cfg(target_os = "macos")]
+pub(crate) fn children_of(parent: u32) -> Vec<u32> {
     let mut pids = vec![0 as libc::pid_t; 4096];
     let bytes = (pids.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
-    let n = unsafe { libc::proc_listchildpids(libc::getpid(), pids.as_mut_ptr().cast(), bytes) };
+    // SAFETY: proc_listchildpids writes at most `bytes` bytes into `pids`, which this frame owns.
+    let n = unsafe { libc::proc_listchildpids(parent as libc::pid_t, pids.as_mut_ptr().cast(), bytes) };
     pids.truncate(usize::try_from(n).unwrap_or(0));
     pids.into_iter().filter(|p| *p > 0).map(|p| p as u32).collect()
 }
 
-/// This process's children: every process whose parent field in `/proc/<pid>/stat` is this one.
+/// `parent`'s children: every process whose parent field in `/proc/<pid>/stat` is it.
 #[cfg(not(target_os = "macos"))]
-fn children() -> Vec<u32> {
-    let me = std::process::id().to_string();
+pub(crate) fn children_of(parent: u32) -> Vec<u32> {
+    let me = parent.to_string();
     let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
     dir.flatten()
         .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())

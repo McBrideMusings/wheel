@@ -61,7 +61,14 @@ fn process_exe(pid: u32) -> Option<String> {
 
 #[cfg(not(target_os = "macos"))]
 fn process_exe(pid: u32) -> Option<String> {
-    std::fs::read_link(format!("/proc/{pid}/exe")).ok().map(|p| p.display().to_string())
+    match std::fs::read_link(format!("/proc/{pid}/exe")) {
+        Ok(path) => Some(path.display().to_string()),
+        // Another user's process (`sudo`) hides its executable; its name is still readable.
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            std::fs::read_to_string(format!("/proc/{pid}/comm")).ok().map(|name| name.trim_end().to_owned())
+        }
+        Err(_) => None,
+    }
 }
 
 #[cfg(test)]

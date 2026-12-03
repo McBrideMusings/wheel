@@ -105,6 +105,8 @@ pub struct Space {
     /// Made with `wheel space new --background` (`SpaceInfo::background`): no window shows it as
     /// a tab until the app places it (`windows::Registry::place`).
     pub background: bool,
+    /// The space sends no pushes.
+    pub muted: bool,
 }
 
 impl Space {
@@ -133,6 +135,11 @@ impl Space {
             None
         }
     }
+}
+
+/// Every pane of the spaces `ids` names.
+pub fn panes_in(spaces: &[Space], ids: &[String]) -> Vec<String> {
+    spaces.iter().filter(|s| ids.contains(&s.id)).flat_map(|s| s.all().map(|l| l.id.clone())).collect()
 }
 
 /// The daemon's split tree as the view draws it.
@@ -258,7 +265,7 @@ pub struct Layout {
 impl Layout {
     fn new(spaces: &[SpaceInfo], sessions: &[SessionInfo]) -> Self {
         let mut layout = Self {
-            spaces: spaces.iter().map(|s| Space { id: s.id.clone(), name: s.name.clone(), cwd: s.cwd.clone(), root: Tree::from(&s.root), status: s.status.clone(), popped: s.popped.iter().map(Tree::from).collect(), backgrounded: s.backgrounded.iter().map(Tree::from).collect(), frames: s.frames.iter().map(|(p, f)| (p.clone(), Rect { x: f.x as f32, y: f.y as f32, w: f.w as f32, h: f.h as f32 })).collect(), background: s.background }).collect(),
+            spaces: spaces.iter().map(|s| Space { id: s.id.clone(), name: s.name.clone(), cwd: s.cwd.clone(), root: Tree::from(&s.root), status: s.status.clone(), popped: s.popped.iter().map(Tree::from).collect(), backgrounded: s.backgrounded.iter().map(Tree::from).collect(), frames: s.frames.iter().map(|(p, f)| (p.clone(), Rect { x: f.x as f32, y: f.y as f32, w: f.w as f32, h: f.h as f32 })).collect(), background: s.background, muted: s.muted }).collect(),
             sessions: sessions.iter().map(|s| Session { id: s.id.clone(), name: s.name.clone(), spaces: s.spaces.clone() }).collect(),
         };
         for space in &mut layout.spaces {

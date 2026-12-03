@@ -4426,9 +4426,9 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
     draw(window, None, cx)?;
     let holder = window.update(cx, |c, _, _| c.sidebar_json()["rows"].as_array().unwrap().iter().map(|r| (r["id"].as_str().unwrap().to_owned(), r["panes"].as_u64().unwrap())).collect::<Vec<_>>())?;
     let pane_space = window.update(cx, |c, _, _| c.state_json()["panes"][sb3_pane.as_str()]["space"].clone())?;
-    // sb4's only pane was empty, so wheeld drops it: the moved pane is now sb4's one pane, and sb3 got a new empty one.
-    let sb3_panes = window.update(cx, |c, _, _| c.state_json()["spaces"].as_array().unwrap().iter().find(|s| s["id"] == sb3).map(|s| s["panes"].clone()).unwrap_or_default())?;
-    ensure!(pane_space == sb4 && holder.iter().any(|(id, n)| id == &sb4 && *n == 1) && sb3_panes.as_array().is_some_and(|p| p.len() == 1 && p[0] != sb3_pane), "the pane did not move to sb4: pane in {pane_space}, rows {holder:?}, sb3 holds {sb3_panes}");
+    // sb4's only pane was empty, so wheeld drops it: the moved pane is now sb4's one pane, and sb3, left with none, closes.
+    let sb3_listed = session_order(cx)?.iter().any(|(id, _)| id == &sb3);
+    ensure!(pane_space == sb4 && holder.iter().any(|(id, n)| id == &sb4 && *n == 1) && !sb3_listed, "the pane did not move to sb4: pane in {pane_space}, rows {holder:?}, sb3 listed {sb3_listed}");
     // The hover preview: a pointer held over the fixture's row opens, after its delay, the card
     // with that space's six panes, the agent pane's last line among them; moving off closes it.
     let fixture_at = centre(row_frame(&sidebar_state(cx)?, &fixture_space).unwrap());
@@ -4459,6 +4459,10 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
         let r = s["rows"].as_array().unwrap().iter().find(|r| r["id"] == sb5).cloned().unwrap();
         [r["close"][0].as_f64().unwrap() + r["close"][2].as_f64().unwrap() / 2., r["close"][1].as_f64().unwrap() + r["close"][3].as_f64().unwrap() / 2.]
     };
+    // The button shows only under the pointer.
+    native.call(json!({"op":"post_mouse","kind":"move","point":close_at}));
+    tick(cx, 100).await;
+    draw(window, None, cx)?;
     native.call(json!({"op":"post_mouse","kind":"down","point":close_at}));
     native.call(json!({"op":"post_mouse","kind":"up","point":close_at}));
     // The row goes when wheeld's layout without sb5 arrives.
@@ -4490,12 +4494,11 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
     let hidden_bar = sidebar_state(cx)?;
     ensure!(hidden_bar["open"] == false && window.update(cx, |c, _, _| c.grid_area().x)? == wheel_gpui::racks::desktop::PANE_GAP, "hiding the sidebar should leave a full-width grid, one pane gap in from the edge: {hidden_bar}");
     window.update(cx, |c, _, _| c.toggle_sidebar())?;
-    // Close Other Spaces in Window… from the fixture row's menu closes the two made here.
+    // Close Other Spaces in Window… from the fixture row's menu closes the one left of those made
+    // here, at once: nothing runs in it.
     window.update(cx, |c, _, cx| c.run_space_menu("close-others", &fixture_space, cx))?;
-    let asked = window.update(cx, |c, _, _| c.confirmation.as_ref().map(|c| (c.title.clone(), c.button.clone())))?;
-    ensure!(asked.as_ref().map(|a| a.1.as_str()) == Some("Close Other Spaces") && asked.as_ref().is_some_and(|a| a.0.contains("2 other spaces")), "Close Other Spaces did not ask as expected: {asked:?}");
-    window.update(cx, |c, _, _| c.answer_confirmation(true))?;
-    // The rows go when wheeld's layout without the two spaces arrives.
+    ensure!(window.update(cx, |c, _, _| c.confirmation.is_none())?, "Close Other Spaces asked about a space that runs nothing");
+    // The row goes when wheeld's layout without that space arrives.
     let mut left_over: Vec<String> = Vec::new();
     for _ in 0..100 {
         pump(&mut connection, 100, &mut layouts, window, cx).await?;
@@ -8090,7 +8093,8 @@ async fn command_palette(run: Run, cli_path: String, terms: Vec<&String>, cx: &m
         }
     }
     ensure!(window.update(cx, |c, _, _| c.keymap.symbol("split-right"))? == "⌘D", "unsetting keybind did not bring ⌘D back");
-    // ⌘W closes the focused empty pane with no question; on a shell it asks, and Esc declines.
+    // ⌘W closes the focused empty pane with no question; on a shell running a program it asks,
+    // and Esc declines.
     let focused_now = window.update(cx, |c, _, _| c.focus.current.clone())?;
     post(&native, 'w', true);
     let mut after_close = after_rebind.clone();
@@ -8111,6 +8115,8 @@ async fn command_palette(run: Run, cli_path: String, terms: Vec<&String>, cx: &m
     tick(cx, 200).await;
     draw(window, None, cx)?;
     until_state(&mut connection, &mut layouts, window, "the terminal taking the keyboard again", |s| s["panes"][terms[0].as_str()]["terminal"]["focused"] == true, cx).await?;
+    route(window, "/term/type", &[("pane", terms[0].as_str()), ("text", "sleep 600\r")], "", cx).await?;
+    pump(&mut connection, 1000, &mut layouts, window, cx).await?;
     post(&native, 'w', true);
     for _ in 0..50 {
         pump(&mut connection, 100, &mut layouts, window, cx).await?;
@@ -8122,12 +8128,15 @@ async fn command_palette(run: Run, cli_path: String, terms: Vec<&String>, cx: &m
     let debug = (window.update(cx, |c, _, _| (c.actions_log.clone(), c.focus.current.clone(), c.keymap.symbol("close-pane")))?, client_state(window, cx)?);
     let asked = window.update(cx, |c, _, _| c.confirmation.clone())?.ok_or_else(|| anyhow::anyhow!("⌘W on a terminal asked nothing: actions {:?}, focus {:?}, close-pane key {:?}, terminal focused {:?}",
         debug.0.0, debug.0.1, debug.0.2, debug.1["panes"][terms[0].as_str()]["terminal"]["focused"]))?;
-    ensure!(asked.title == "Kill this pane's shell?" && asked.button == "Close Pane", "the question reads {asked:?}");
+    ensure!(asked.title == "Did you mean to close this pane?" && asked.button == "Close Pane" && asked.rows.iter().any(|(_, line)| line.contains("sleep")), "the question reads {asked:?}");
     draw(window, Some(output.join("client-confirm-close.png")), cx)?;
     native.call(json!({"op":"post_key","text":"\u{1b}","code":53}));
     tick(cx, 200).await;
     pump(&mut connection, 300, &mut layouts, window, cx).await?;
     ensure!(window.update(cx, |c, _, _| c.confirmation.is_none())? && leaves(cx)?.len() == after_close.len(), "Esc did not decline the close");
+    // The later sections want the shell back at its prompt.
+    route(window, "/term/type", &[("pane", terms[0].as_str()), ("text", "\u{3}")], "", cx).await?;
+    pump(&mut connection, 300, &mut layouts, window, cx).await?;
     let commands_report = json!({"root_rows": root_rows, "split_query": query, "split_pane": split_pane, "runner_pane": runner_pane, "runner_viewport": runner_viewport,
         "sheet_groups": sheet.iter().map(|g| json!({"name": g.0, "rows": g.1.len()})).collect::<Vec<_>>(), "rebound_key": moved_key,
         "panes": {"before": panes_before.len(), "after_split": after_split.len(), "after_run": after_run.len(), "after_rebind": after_rebind.len(), "after_close": after_close.len()},

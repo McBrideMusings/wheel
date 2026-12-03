@@ -1616,9 +1616,10 @@ final class PhoneModel {
         guard let pane = spaces.first(where: { $0.id == space })?.focus else { return }
         spaceOp(showing: .pane) { .paneSplit(req: $0, pane: pane, dir: .right, focus: false) }
     }
-    /// A new empty session, shown once it is made.
+    /// A new session holding one tab with an empty pane, at the shown space's folder (home when none), shown once it is made.
     func newSession(named name: String) {
-        spaceOp(showing: .session) { .sessionNew(req: $0, name: name.trimmingCharacters(in: .whitespaces)) }
+        let dir = activeSpace?.cwd ?? "~"
+        spaceOp(showing: .session) { .sessionNew(req: $0, name: name.trimmingCharacters(in: .whitespaces), dir: dir) }
     }
 
     // MARK: New Space folders
