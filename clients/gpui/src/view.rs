@@ -3539,8 +3539,8 @@ impl Client {
                 // HANDOFF.md §4.4: grey glyph, grey text and ›, no background, dots or colour coding.
                 let mut line = div().h(px(TOOL_ROW)).flex().gap(px(10.)).items_center().text_size(px(14.)).text_color(rgb(crate::racks::TEXT_SECONDARY))
                     .child(div().w(px(18.)).flex_none().flex().justify_center().font_family("Menlo").text_size(px(12.)).child(info.glyph))
-                    // One line, clipped at the pane's edge, as ToolViews.swift limits it; the figures after it keep their room.
-                    .child(div().min_w_0().overflow_hidden().whitespace_nowrap().child(texts.inline("tool", &self.linked_text(agent, &info.label), crate::racks::TEXT_SECONDARY)));
+                    // One line, cut with … at the pane's edge, as ToolViews.swift limits it; the figures after it keep their room.
+                    .child(div().min_w_0().truncate().child(texts.inline("tool", &self.linked_text(agent, &info.label), crate::racks::TEXT_SECONDARY)));
                 if let (Some(a), Some(r)) = (info.added, info.removed) {
                     line = line.child(div().flex_none().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(format!("+{a} −{r}")));
                 }

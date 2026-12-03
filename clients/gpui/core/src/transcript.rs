@@ -516,7 +516,7 @@ impl ToolRow {
             (Some(a), Some(r))
         };
         let reason = (status == "failed").then(|| failure_reason(content)).flatten();
-        Self { glyph: glyph(kind, creates), label: label(title, kind, creates, detail.is_some()), added, removed, reason }
+        Self { glyph: glyph(kind, creates), label: label(&title.replace(['\r', '\n'], " "), kind, creates, detail.is_some()), added, removed, reason }
     }
 
     /// The paths of the row's diffs, in order, each once.
@@ -913,6 +913,8 @@ mod tests {
         assert_eq!(l("Skill implement", "skill"), "Used the implement skill");
         assert_eq!(l("mcp__github__list_issues", "mcp"), "github: list_issues");
         assert_eq!(ToolRow::new("cargo test", "execute", "completed", &[], Some("Run the tests")).label, "cargo test");
+        // A row is one line, whatever the command holds.
+        assert_eq!(l("python3 - <<EOF\nimport json\nEOF", "execute"), "Ran python3 - <<EOF import json EOF");
         let created = [ToolContent::Diff { path: "src/new.go".into(), old_text: None, new_text: "a\nb\n".into() }];
         let w = ToolRow::new("Write src/new.go", "edit", "completed", &created, None);
         assert_eq!((w.glyph, w.label.as_str(), w.added, w.removed), ("✚", "Created new.go", Some(2), Some(0)));
