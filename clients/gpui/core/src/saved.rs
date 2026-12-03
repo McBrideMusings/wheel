@@ -9,9 +9,39 @@ use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::path::PathBuf;
 
-/// A frame in the pane host's `frame` coordinates: the content's top left from the main screen's top
-/// left, then its width and height, in points.
+/// A window's bounds from its display's top left, as GPUI's `window.bounds()` gives them and its
+/// window options take them: x, y, width and height, in points.
 pub type Frame = [f32; 4];
+
+/// Where a window was: its display, by the uuid that display keeps across launches, and its bounds
+/// on it (in full screen, the bounds it goes back to).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    pub display: String,
+    pub frame: Frame,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fullscreen: bool,
+}
+
+impl Place {
+    /// The one of `displays` (uuid, handle) the window was on; none when that display is not
+    /// connected or the frame is empty.
+    pub fn on<D: Copy>(&self, displays: &[(String, D)]) -> Option<D> {
+        let sized = self.frame[2] > 0. && self.frame[3] > 0.;
+        displays.iter().find(|(uuid, _)| sized && *uuid == self.display).map(|(_, display)| *display)
+    }
+
+    /// The frame on its display, now `width` by `height` points: as saved while its middle is on
+    /// it, else (the display's scaling changed) shrunk to fit and moved inside.
+    pub fn fitted(&self, [width, height]: [f32; 2]) -> Frame {
+        let [x, y, w, h] = self.frame;
+        if (0. ..width).contains(&(x + w / 2.)) && (0. ..height).contains(&(y + h / 2.)) {
+            return self.frame;
+        }
+        let (w, h) = (w.min(width), h.min(height));
+        [x.clamp(0., width - w), y.clamp(0., height - h), w, h]
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SavedWindow {
@@ -29,9 +59,15 @@ pub struct SavedWindow {
     #[serde(default)]
     pub pinned: bool,
     #[serde(default)]
-    pub frame: Option<Frame>,
+    pub place: Option<Place>,
     #[serde(default)]
     pub focused: bool,
+    /// What the window's body showed (`Client::mode`); none for the spaces grid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// The pane zoomed in the space shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoomed: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -42,7 +78,9 @@ pub struct SavedLittle {
     #[serde(default)]
     pub pinned: bool,
     #[serde(default)]
-    pub frame: Option<Frame>,
+    pub place: Option<Place>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoomed: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -56,7 +94,7 @@ pub struct Saved {
     pub littles: Vec<SavedLittle>,
     /// Where the main window closed last was, for the next new window.
     #[serde(default)]
-    pub last_closed: Option<Frame>,
+    pub closed: Option<Place>,
     /// The background spaces the app has placed in a window (`Registry::placed`).
     #[serde(default)]
     pub placed: Vec<SavedPlaced>,
@@ -76,7 +114,7 @@ fn yes() -> bool {
 
 impl Default for Saved {
     fn default() -> Self {
-        Self { restore: true, windows: vec![], littles: vec![], last_closed: None, placed: vec![] }
+        Self { restore: true, windows: vec![], littles: vec![], closed: None, placed: vec![] }
     }
 }
 
@@ -122,17 +160,20 @@ impl Saved {
             active: w.active.clone(),
             sidebar: w.sidebar,
             pinned: w.pinned,
-            frame: registry.frames.get(&w.id).copied(),
+            place: registry.places.get(&w.id).cloned(),
             focused: focused.as_deref() == Some(w.id.as_str()),
+            mode: (w.mode != "spaces").then(|| w.mode.clone()),
+            zoomed: w.zoomed.clone(),
         });
         let littles = registry.littles.iter().map(|l| SavedLittle {
             server: remote(&l.server),
             space: l.space.clone(),
             pinned: l.pinned,
-            frame: registry.frames.get(&l.id).copied(),
+            place: registry.places.get(&l.id).cloned(),
+            zoomed: l.zoomed.clone(),
         });
         let placed = registry.placed.iter().map(|(server, space)| SavedPlaced { server: remote(server), space: space.clone() }).collect();
-        Self { restore, windows: windows.collect(), littles: littles.collect(), last_closed: registry.last_closed, placed }
+        Self { restore, windows: windows.collect(), littles: littles.collect(), closed: registry.closed.clone(), placed }
     }
     /// These windows with `held` after them; a held window is never the focused one.
     pub fn keeping(mut self, held: &Held) -> Self {
@@ -149,7 +190,7 @@ impl Saved {
         }
         if !self.restore {
             let focused = self.windows.iter().find(|w| w.focused).unwrap_or(&self.windows[0]);
-            return vec![Launch::Main(SavedWindow { frame: None, focused: true, ..focused.clone() })];
+            return vec![Launch::Main(SavedWindow { place: None, focused: true, ..focused.clone() })];
         }
         // The focused window opens last, so it is the newest and the focused one again.
         let mut mains: Vec<&SavedWindow> = self.windows.iter().filter(|w| !w.focused).collect();
@@ -245,15 +286,19 @@ mod tests {
     use super::*;
     use crate::windows::{Little, Record};
 
+    fn place(display: &str, frame: Frame) -> Place {
+        Place { display: display.into(), frame, fullscreen: false }
+    }
+
     fn window(session: &str, active: &str, focused: bool, frame: Frame) -> SavedWindow {
-        SavedWindow { session: Some(session.into()), active: Some(active.into()), sidebar: true, frame: Some(frame), focused, ..Default::default() }
+        SavedWindow { session: Some(session.into()), active: Some(active.into()), sidebar: true, place: Some(place("main", frame)), focused, ..Default::default() }
     }
 
     #[test]
     fn launch_opens_every_saved_window_with_the_focused_one_last() {
         let a = window("n1", "s1", true, [0., 32., 1200., 720.]);
         let b = window("n2", "s2", false, [1400., 32., 1200., 720.]);
-        let little = SavedLittle { server: None, space: "s3".into(), pinned: true, frame: Some([10., 40., 480., 330.]) };
+        let little = SavedLittle { server: None, space: "s3".into(), pinned: true, place: Some(place("main", [10., 40., 480., 330.])), zoomed: None };
         let saved = Saved { restore: true, windows: vec![a.clone(), b.clone()], littles: vec![little.clone()], ..Default::default() };
         assert_eq!(saved.launch_plan(), vec![Launch::Main(b), Launch::Main(a), Launch::Little(little)]);
     }
@@ -264,7 +309,7 @@ mod tests {
         let plan = saved.launch_plan();
         assert_eq!(plan.len(), 1);
         let Launch::Main(only) = &plan[0] else { panic!("{plan:?}") };
-        assert_eq!((only.session.as_deref(), only.active.as_deref(), only.frame), (Some("n2"), Some("s2"), None));
+        assert_eq!((only.session.as_deref(), only.active.as_deref(), only.place.clone()), (Some("n2"), Some("s2"), None));
         let named = Saved { restore: false, windows: vec![SavedWindow { name: Some("Notes".into()), pinned: true, focused: true, ..window("n1", "s1", true, [0., 0., 1., 1.]) }], littles: vec![], ..Default::default() };
         let Launch::Main(kept) = &named.launch_plan()[0] else { panic!() };
         assert_eq!((kept.name.as_deref(), kept.pinned), (Some("Notes"), true));
@@ -274,16 +319,17 @@ mod tests {
     #[test]
     fn the_registry_saves_and_loads_back() {
         let mut registry = Registry::default();
-        registry.put(Record { id: "w1".into(), name: Some("Notes".into()), session: Some("n1".into()), active: Some("s1".into()), sidebar: false, pinned: true, ..Default::default() });
+        registry.put(Record { id: "w1".into(), name: Some("Notes".into()), session: Some("n1".into()), active: Some("s1".into()), sidebar: false, pinned: true, mode: "agents".into(), zoomed: Some("p1".into()), ..Default::default() });
         registry.put(Record { id: "w2".into(), server: "dev".into(), session: Some("n2".into()), active: Some("s2".into()), sidebar: true, ..Default::default() });
         registry.put_little(Little { id: "w3".into(), space: "s3".into(), owner: Some("w1".into()), ..Default::default() });
-        registry.set_frame("w1", [0., 32., 1200., 720.]);
-        registry.set_frame("w3", [50., 60., 480., 330.]);
+        let full = Place { fullscreen: true, ..place("left", [0., 32., 1200., 720.]) };
+        registry.set_place("w1", full.clone());
+        registry.set_place("w3", place("main", [50., 60., 480., 330.]));
         registry.focused = Some("w1".into());
         let saved = Saved::of(&registry, false);
-        assert_eq!(saved.windows[0], SavedWindow { server: None, name: Some("Notes".into()), session: Some("n1".into()), active: Some("s1".into()), sidebar: false, pinned: true, frame: Some([0., 32., 1200., 720.]), focused: true });
-        assert_eq!((saved.windows[1].server.as_deref(), saved.windows[1].frame, saved.windows[1].focused), (Some("dev"), None, false));
-        assert_eq!(saved.littles, vec![SavedLittle { server: None, space: "s3".into(), pinned: false, frame: Some([50., 60., 480., 330.]) }]);
+        assert_eq!(saved.windows[0], SavedWindow { server: None, name: Some("Notes".into()), session: Some("n1".into()), active: Some("s1".into()), sidebar: false, pinned: true, place: Some(full), focused: true, mode: Some("agents".into()), zoomed: Some("p1".into()) });
+        assert_eq!((saved.windows[1].server.as_deref(), saved.windows[1].place.clone(), saved.windows[1].focused, saved.windows[1].mode.clone()), (Some("dev"), None, false, None));
+        assert_eq!(saved.littles, vec![SavedLittle { server: None, space: "s3".into(), pinned: false, place: Some(place("main", [50., 60., 480., 330.])), zoomed: None }]);
         let file = std::env::temp_dir().join(format!("wheel-gpui-saved-test-{}.json", std::process::id()));
         saved.write(&file).unwrap();
         assert_eq!(Saved::load(Some(&file)), saved);
@@ -297,7 +343,7 @@ mod tests {
         registry.put(Record { id: "w1".into(), session: Some("n1".into()), ..Default::default() });
         registry.focused = Some("w1".into());
         let away = SavedWindow { server: Some("dev".into()), focused: true, ..window("n2", "s2", true, [0., 0., 1., 1.]) };
-        let little = SavedLittle { server: Some("dev".into()), space: "s3".into(), pinned: false, frame: None };
+        let little = SavedLittle { server: Some("dev".into()), space: "s3".into(), pinned: false, place: None, zoomed: None };
         let saved = Saved::of(&registry, true).keeping(&Held { windows: vec![away.clone()], littles: vec![little.clone()] });
         assert_eq!(saved.windows.len(), 2);
         assert!(saved.windows[0].focused);
@@ -310,12 +356,34 @@ mod tests {
         let mut registry = Registry::default();
         registry.put(Record { id: "w1".into(), ..Default::default() });
         registry.put_little(Little { id: "w2".into(), space: "s".into(), ..Default::default() });
-        registry.set_frame("w1", [10., 40., 900., 600.]);
-        registry.set_frame("w2", [5., 5., 300., 200.]);
+        registry.set_place("w1", place("main", [10., 40., 900., 600.]));
+        registry.set_place("w2", place("main", [5., 5., 300., 200.]));
         registry.remove("w2");
-        assert_eq!(registry.last_closed, None, "a little window's frame is not a main window's");
+        assert_eq!(registry.closed, None, "a little window's place is not a main window's");
         registry.remove("w1");
-        assert_eq!(registry.last_closed, Some([10., 40., 900., 600.]));
-        assert_eq!(Saved::of(&registry, true).last_closed, Some([10., 40., 900., 600.]));
+        assert_eq!(registry.closed, Some(place("main", [10., 40., 900., 600.])));
+        assert_eq!(Saved::of(&registry, true).closed, Some(place("main", [10., 40., 900., 600.])));
+    }
+
+    #[test]
+    fn a_place_is_restored_only_on_the_display_it_was_on() {
+        let displays = [("main".to_owned(), 1), ("left".to_owned(), 2)];
+        assert_eq!(place("left", [791., 757., 2649., 969.]).on(&displays), Some(2));
+        assert_eq!(place("gone", [791., 757., 2649., 969.]).on(&displays), None);
+        assert_eq!(place("left", [0., 0., 0., 969.]).on(&displays), None);
+    }
+
+    #[test]
+    fn a_frame_left_off_a_rescaled_display_is_moved_onto_it() {
+        assert_eq!(place("main", [2400., 200., 1200., 720.]).fitted([3840., 2160.]), [2400., 200., 1200., 720.]);
+        assert_eq!(place("main", [2400., 200., 1200., 720.]).fitted([1920., 1080.]), [720., 200., 1200., 720.]);
+        assert_eq!(place("main", [100., 1500., 2649., 969.]).fitted([1920., 1080.]), [0., 111., 1920., 969.]);
+    }
+
+    #[test]
+    fn a_file_with_no_places_still_opens_its_windows() {
+        let old = r#"{"restore":true,"windows":[{"session":"n1","active":"s1","sidebar":true,"frame":[-2649,683,2649,969],"focused":true}],"littles":[{"space":"s2","frame":[0,0,480,330]}],"last_closed":[0,0,1200,720]}"#;
+        let saved: Saved = serde_json::from_str(old).unwrap();
+        assert_eq!((saved.windows[0].active.as_deref(), saved.windows[0].place.clone(), saved.littles.len(), saved.closed), (Some("s1"), None, 1, None));
     }
 }

@@ -5,6 +5,7 @@
 use super::*;
 use super::settings::{DIM, LINE, TEXT};
 use crate::windows::{self, Record};
+use gpui::WindowBounds;
 use serde_json::{Value, json};
 use wheel_proto::WindowCommand;
 
@@ -32,16 +33,33 @@ impl Client {
 
     /// What this window says about itself to the app's list of windows.
     pub fn record(&self) -> Record {
-        Record { id: self.window_id.clone(), server: self.endpoint.server().to_owned(), name: self.window_name.clone(), session: self.session_id.clone(), active: self.space_id.clone(), sidebar: self.sidebar_open, pinned: self.pinned }
+        Record { id: self.window_id.clone(), server: self.endpoint.server().to_owned(), name: self.window_name.clone(), session: self.session_id.clone(), active: self.space_id.clone(), sidebar: self.sidebar_open, pinned: self.pinned, mode: self.mode.clone(), zoomed: self.saved_zoom() }
     }
-    /// Measure where this window's content is on screen and write it to the app's list, which
-    /// saves it (saved.rs); a window off every screen reports no size and keeps its last frame.
-    pub fn measure_frame(&self) {
-        let Some(placed) = crate::appkit::window::frame(self.native.ns_view()) else { return };
-        let frame = placed.frame.map(|v| v as f32);
+    /// Measure which display this window is on and where, and write it to the app's list, which
+    /// saves it (saved.rs); a window off every display keeps its last place.
+    pub fn measure_place(&self, window: &Window, cx: &App) {
+        let Some(display) = window.display(cx).and_then(|d| d.uuid().ok()) else { return };
+        let (bounds, fullscreen) = match window.window_bounds() {
+            WindowBounds::Fullscreen(b) => (b, true),
+            WindowBounds::Windowed(b) | WindowBounds::Maximized(b) => (b, false),
+        };
+        let frame = [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height].map(f32::from);
         if frame[2] > 0. && frame[3] > 0. {
-            windows::with(|r| r.set_frame(&self.window_id, [frame[0], frame[1], frame[2], frame[3]]));
+            windows::with(|r| r.set_place(&self.window_id, crate::saved::Place { display: display.to_string(), frame, fullscreen }));
         }
+    }
+    /// The zoom this window saves: the shown space's, or the restored one still waiting for its layout.
+    pub(super) fn saved_zoom(&self) -> Option<String> {
+        self.zoomed_here().map(str::to_owned).or_else(|| self.pending_zoom.clone())
+    }
+    /// Show what a restored window showed: its body's mode, and its zoomed pane once a layout lists it.
+    /// A plugin mode the space no longer offers is left when its modes arrive (`sync_mode`).
+    pub fn restore_view(&mut self, mode: Option<String>, zoomed: Option<String>) {
+        if let Some(mode) = mode {
+            self.mode = mode;
+        }
+        self.pending_zoom = zoomed;
+        self.publish();
     }
     /// Write this window's record to the app's list.
     pub fn publish(&self) {
