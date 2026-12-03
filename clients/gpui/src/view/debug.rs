@@ -522,25 +522,28 @@ impl Client {
                 self.scroll_sidebar(to - self.sidebar_scroll);
                 None
             }
-            // A press on one of the sidebar's own controls: `id` is toggle, eye, palette, new, settings,
-            // or add-host; `pane=` presses that pane's session row instead.
+            // A press on one of the sidebar's own controls: `id` is toggle, eye, palette, new,
+            // new-session, settings or add-host; `host=&space=` presses another host's tab instead.
             "/sidebarpress" => {
                 if !self.sidebar_shown() {
                     return refuse(MISSING, "the sidebar is not showing");
                 }
-                if let Some(pane) = q("pane") {
-                    let Some(space) = self.spaces.iter().find(|s| s.shown().any(|l| l.id == pane)).map(|s| s.id.clone()) else { return refuse(MISSING, "no such pane") };
-                    self.select_space(&space);
-                    self.focus_pane(&pane);
+                if let Some(space) = q("space") {
+                    // Another host's tab: this window moves there.
+                    let Some(host) = q("host") else { return refuse(BAD, "host= is required with space=; /spacetap presses this host's tabs") };
+                    let groups = crate::directory::groups();
+                    let Some(session) = groups.iter().find(|g| g.key == host).and_then(|g| g.tabs.iter().find(|(_, tabs)| tabs.iter().any(|t| t.id == space)).map(|(s, _)| s.clone())) else { return refuse(MISSING, "no such tab on that host") };
+                    self.show_away(&host, &session, &space);
                 } else {
                     match q("id").as_deref() {
                         Some("toggle") => self.press_title(&header::Hit::Sidebar),
                         Some("eye") => self.press_title(&header::Hit::Eye),
                         Some("palette") => self.press_title(&header::Hit::Palette),
                         Some("new") => self.press_title(&header::Hit::NewSpace),
+                        Some("new-session") => self.sidebar_new_session(),
                         Some("settings") => self.press_title(&header::Hit::Settings),
                         Some("add-host") => self.begin_add_server(),
-                        _ => return refuse(BAD, "id is toggle, eye, palette, new, settings or add-host, or pane="),
+                        _ => return refuse(BAD, "id is toggle, eye, palette, new, new-session, settings or add-host, or space= with host="),
                     }
                 }
                 None
@@ -554,8 +557,8 @@ impl Client {
                 None
             }
             // A space drag without a pointer: `action` is start (`space`), hover (`target`: sidebar:<index>
-            // or window for this window, sidebar:<window>:<index>, window:<window>, card:<session>:<index>
-            // or desktop), drop or cancel.
+            // or window for this window, session:<session>:<index>, sidebar:<window>:<index>,
+            // window:<window>, card:<session>:<index> or desktop), drop or cancel.
             "/spacedrag" => {
                 match q("action").as_deref() {
                     Some("start") => {
@@ -1151,9 +1154,10 @@ fn debug_space_target(text: &str, me: &str) -> Option<crate::sidebar::SpaceDropT
     Some(match parts[..] {
         ["window"] => T::Window(me.to_owned()),
         ["desktop"] => T::Desktop,
-        ["sidebar", index] => T::Sidebar { window: me.to_owned(), index: index.parse().ok()? },
+        ["sidebar", index] => T::Sidebar { window: me.to_owned(), session: None, index: index.parse().ok()? },
+        ["session", session, index] => T::Sidebar { window: me.to_owned(), session: Some(session.to_owned()), index: index.parse().ok()? },
         ["window", window] => T::Window(window.to_owned()),
-        ["sidebar", window, index] => T::Sidebar { window: window.to_owned(), index: index.parse().ok()? },
+        ["sidebar", window, index] => T::Sidebar { window: window.to_owned(), session: None, index: index.parse().ok()? },
         ["card", session, index] => T::Card { session: session.to_owned(), index: index.parse().ok()? },
         _ => return None,
     })

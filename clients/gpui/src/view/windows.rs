@@ -185,7 +185,17 @@ impl Client {
         self.send_layout(|req| ClientMsg::SessionMove { req: Some(req), space, session, index: None });
         true
     }
-    /// A layout arrived: a space placed here shows once this window's session holds it.
+    /// Show `space` once this window's session holds it, now when it does already.
+    pub fn show_when_listed(&mut self, space: String) {
+        self.pending_show = Some((space, settings::now_ms()));
+        // While the link is down the layout held is the last server's, whose ids may match: the
+        // next layout resolves it.
+        if self.link == Link::Up {
+            self.show_placed();
+            self.sync_view();
+        }
+    }
+    /// A layout arrived: a space waiting to show does so once this window's session holds it.
     pub(super) fn show_placed(&mut self) {
         let Some((space, at)) = self.pending_show.clone() else { return };
         self.place_space(&space);

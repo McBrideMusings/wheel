@@ -385,14 +385,19 @@ impl Client {
             self.select_space(&space);
         }
     }
-    /// Show `space`, switching to the session holding it when another does.
+    /// Show `space`, switching to the session holding it when another does. The session and the
+    /// space change together, so no other space of that session is ever reported as shown.
     pub(super) fn show_space_anywhere(&mut self, space: &str) {
-        if !self.session_spaces().iter().any(|s| s.id == space)
-            && let Some(session) = crate::windows::session_holding(&self.sessions, space).map(|s| s.id.clone())
-        {
-            self.select_session(&session);
+        match crate::windows::session_holding(&self.sessions, space).map(|s| s.id.clone()) {
+            Some(home) if self.session_id.as_deref() != Some(home.as_str()) => {
+                // A background space asked for becomes a tab, as `select_space` makes it one.
+                if !self.is_little() && self.spaces.iter().any(|s| s.id == space && s.background) {
+                    self.place_space(space);
+                }
+                self.select_session_at(&home, Some(space));
+            }
+            _ => self.select_space(space),
         }
-        self.select_space(space);
     }
 
     // Shortcut sheet

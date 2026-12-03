@@ -66,7 +66,11 @@ pub struct Registry {
 impl Registry {
     /// Whether `server`'s `space` runs with no window: made in the background and never placed.
     pub fn unplaced(&self, server: &str, space: &Space) -> bool {
-        space.background && !self.placed.iter().any(|(s, id)| s == server && id == &space.id)
+        space.background && !self.is_placed(server, &space.id)
+    }
+    /// `server`'s background space `space` has been made a tab.
+    pub fn is_placed(&self, server: &str, space: &str) -> bool {
+        self.placed.iter().any(|(s, id)| s == server && id == space)
     }
     /// Make `server`'s `space` a tab of whichever window shows its session.
     pub fn place(&mut self, server: &str, space: &str) {

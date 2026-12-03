@@ -1,28 +1,33 @@
-//! The spaces sidebar (SpacesSidebar.swift, SpaceMenu.swift, SpaceDrag.swift and WheelKit's
-//! SpaceDropping.swift), as pure geometry and rules: where each row is, where a dragged space or
+//! The spaces sidebar: machine, session, tab. Pure geometry and rules: where each row is, where a dragged space or
 //! pane would land, what a space's menu offers. The view draws it and the hidden check reads it.
 use crate::layout::Rect;
 
 pub const WIDTH: f32 = crate::racks::desktop::SIDEBAR_WIDTH;
-/// A session row's height (D2): a pane of the space, with its tile and status dot.
+/// A tab row's height: one space of a session.
 pub const ROW_H: f32 = crate::racks::desktop::SIDEBAR_ROW;
 pub const ROW_GAP: f32 = 2.0;
 /// The sidebar's side padding.
 pub const PAD: f32 = 10.0;
 /// The top row's height: the traffic lights, the toggle, the eye, the ⌘ and the +.
 pub const TOP_H: f32 = crate::header::HEIGHT;
-/// A host group's heading, and a space's label under it.
-pub const HOST_H: f32 = 30.0;
-pub const SPACE_H: f32 = 24.0;
-/// The gap above a host group and under a space's rows.
-pub const GROUP_GAP: f32 = 10.0;
-pub const SPACE_GAP: f32 = 4.0;
+/// A host's heading, and a session's divider under it.
+pub const HOST_H: f32 = 26.0;
+pub const SESSION_H: f32 = 26.0;
+/// The room between a session's divider and its first tab, and under its last one.
+pub const SESSION_GAP: f32 = 3.0;
+/// The gap above a host group after the first, and above New Session.
+pub const GROUP_GAP: f32 = 13.0;
+/// A tab's stacked tiles: each pane behind the first, two at most, peeks this far above the one
+/// before it and is narrower by this much on each side.
+pub const STACK_STEP: f32 = 2.5;
+pub const STACK_INSET: f32 = 2.0;
+pub const STACK_BEHIND: usize = 2;
 /// The bottom row holding settings and add host.
 pub const FOOTER_H: f32 = 44.0;
 /// A square control in the top row or the bottom row.
 pub const BUTTON: f32 = 28.0;
-/// The close button's square at the right of a space label.
-pub const CLOSE_W: f32 = 18.0;
+/// The ••• square at the right of a tab row, which opens the tab's menu.
+pub const MORE_W: f32 = 24.0;
 /// The gap between the sidebar and the grid.
 pub const GAP: f32 = 8.0;
 /// How far a press moves before it is a drag, as SpacePress counts it.
@@ -33,36 +38,59 @@ pub const PREVIEW_CLOSE_MS: u64 = 100;
 pub const PREVIEW_W: f32 = 360.0;
 pub const PREVIEW_GRID_H: f32 = 210.0;
 
-/// One space as drawn: its label, and a session row for each of its panes.
+/// One tab as drawn: a space of a session.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
+    pub host: String,
+    pub session: String,
     pub id: String,
-    /// The space's label row; a press on it shows the space and a drag from it moves the space.
     pub rect: Rect,
-    pub close: Rect,
-    /// (pane id, row), in the space's order.
-    pub panes: Vec<(String, Rect)>,
+    pub more: Rect,
 }
 
-/// What one host holds: the spaces of the session shown (this window's host) with their panes,
-/// or, for another connected host, its sessions.
+/// A session's divider.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Label {
+    pub host: String,
+    pub session: String,
+    pub rect: Rect,
+}
+
+/// What one host holds: its sessions in order, each with its tabs' space ids.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Section {
     pub host: String,
-    pub spaces: Vec<(String, Vec<String>)>,
-    pub sessions: Vec<String>,
+    /// The host this window is connected to: its tabs are dragged, renamed and closed here.
+    pub here: bool,
+    pub sessions: Vec<(String, Vec<String>)>,
 }
 
-/// The sidebar as placed: a heading per host, a label and pane rows per space, a row per session
-/// of another host.
+/// The sidebar as placed: a heading per host, a divider per session, a row per tab, New Session
+/// after the last.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layout {
     pub hosts: Vec<(String, Rect)>,
+    pub labels: Vec<Label>,
+    /// The tabs of this window's host.
     pub rows: Vec<Row>,
-    /// (host, session, row)
-    pub sessions: Vec<(String, String, Rect)>,
+    /// The tabs of every other host.
+    pub away: Vec<Row>,
+    /// The sessions of this window's host as a drag meets them: each one's divider and tabs.
+    pub lists: Vec<DropCard>,
+    /// The blocks of the other hosts, heading to last tab: nothing dragged lands there.
+    pub elsewhere: Vec<Rect>,
+    pub new_session: Rect,
     /// The height of everything listed, from the top of the list to the bottom of its last row.
     pub content: f32,
+}
+
+/// The tiles behind a tab's first pane tile, for a tab of `panes` panes with a `tile` point tile:
+/// back first, each relative to the front tile's top left.
+pub fn stack(panes: usize, tile: f32) -> Vec<Rect> {
+    (1..=panes.saturating_sub(1).min(STACK_BEHIND)).rev()
+        .map(|i| i as f32)
+        .map(|i| Rect { x: i * STACK_INSET, y: -i * STACK_STEP, w: tile - 2.0 * i * STACK_INSET, h: tile })
+        .collect()
 }
 
 /// The height of the list's window: between the top row and the bottom row.
@@ -115,30 +143,45 @@ pub fn layout(sections: &[Section], sidebar: Rect, scroll: f32) -> Layout {
     let (x, w) = (sidebar.x + PAD, sidebar.w - 2.0 * PAD);
     let top = sidebar.y + TOP_H;
     let mut y = top - scroll;
-    let mut out = Layout { hosts: vec![], rows: vec![], sessions: vec![], content: 0.0 };
+    let mut out = Layout { hosts: vec![], labels: vec![], rows: vec![], away: vec![], lists: vec![], elsewhere: vec![], new_session: Rect { x, y, w, h: 0.0 }, content: 0.0 };
     for (i, section) in sections.iter().enumerate() {
         if i > 0 {
             y += GROUP_GAP;
         }
+        let head = y;
         out.hosts.push((section.host.clone(), Rect { x, y, w, h: HOST_H }));
         y += HOST_H;
-        for (id, panes) in &section.spaces {
-            let rect = Rect { x, y, w, h: SPACE_H };
-            let close = Rect { x: rect.x + rect.w - CLOSE_W - 4.0, y: rect.y + (SPACE_H - CLOSE_W) / 2.0, w: CLOSE_W, h: CLOSE_W };
-            y += SPACE_H;
-            let panes = panes.iter().map(|pane| {
-                let row = Rect { x, y, w, h: ROW_H };
+        for (session, tabs) in &section.sessions {
+            let label = Rect { x, y, w, h: SESSION_H };
+            out.labels.push(Label { host: section.host.clone(), session: session.clone(), rect: label });
+            y += SESSION_H + SESSION_GAP;
+            let mut list = DropCard { session: session.clone(), frame: label, rows: vec![], spaces: vec![] };
+            for id in tabs {
+                let rect = Rect { x, y, w, h: ROW_H };
+                let more = Rect { x: x + w - MORE_W - 4.0, y: y + (ROW_H - MORE_W) / 2.0, w: MORE_W, h: MORE_W };
+                let row = Row { host: section.host.clone(), session: session.clone(), id: id.clone(), rect, more };
+                if section.here {
+                    list.frame.h = rect.y + rect.h - label.y;
+                    list.rows.push(rect);
+                    list.spaces.push(id.clone());
+                    out.rows.push(row);
+                } else {
+                    out.away.push(row);
+                }
                 y += ROW_H + ROW_GAP;
-                (pane.clone(), row)
-            }).collect();
-            y += SPACE_GAP;
-            out.rows.push(Row { id: id.clone(), rect, close, panes });
+            }
+            if section.here {
+                out.lists.push(list);
+            }
+            y += SESSION_GAP;
         }
-        for session in &section.sessions {
-            out.sessions.push((section.host.clone(), session.clone(), Rect { x, y, w, h: ROW_H }));
-            y += ROW_H + ROW_GAP;
+        if !section.here {
+            out.elsewhere.push(Rect { x: sidebar.x, y: head, w: sidebar.w, h: y - head });
         }
     }
+    y += GROUP_GAP;
+    out.new_session = Rect { x, y, w, h: ROW_H };
+    y += ROW_H + ROW_GAP;
     out.content = y + scroll - top;
     out
 }
@@ -147,30 +190,15 @@ pub fn contains(r: Rect, x: f32, y: f32) -> bool {
     x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
 }
 
-impl Row {
-    /// Everything the space draws: its label and all its session rows. A press, a hover or a
-    /// drop anywhere in it is on the space.
-    pub fn block(&self) -> Rect {
-        let end = self.panes.last().map_or(self.rect, |(_, r)| *r);
-        Rect { x: self.rect.x, y: self.rect.y, w: self.rect.w, h: end.y + end.h - self.rect.y }
-    }
-}
-
 /// The list's window in a sidebar at `sidebar`: between the top row and the bottom row.
 pub fn list_rect(sidebar: Rect) -> Rect {
     Rect { x: sidebar.x, y: sidebar.y + TOP_H, w: sidebar.w, h: list_height(sidebar) }
 }
 
 /// The space under a point: the point is in the list's window (never over the top row or the
-/// bottom row) and in the space's block.
+/// bottom row) and on the space's tab row.
 pub fn space_at(rows: &[Row], sidebar: Rect, x: f32, y: f32) -> Option<&Row> {
-    contains(list_rect(sidebar), x, y).then(|| rows.iter().find(|r| contains(r.block(), x, y))).flatten()
-}
-
-/// Where a space released at `y` goes: above the first row whose middle is below the pointer,
-/// else after the last (SpaceDropping.target's sidebar case).
-pub fn drop_index(rows: &[Row], y: f32) -> usize {
-    rows.iter().position(|r| y < r.rect.y + r.rect.h / 2.0).unwrap_or(rows.len())
+    contains(list_rect(sidebar), x, y).then(|| rows.iter().find(|r| contains(r.rect, x, y))).flatten()
 }
 
 /// The insertion bar's place for a drop at `index` while `dragged` is held in `held`, or none
@@ -193,12 +221,15 @@ pub fn move_index(index: usize, held: &[String], dragged: &str) -> usize {
     }
 }
 
-/// Where the bar is drawn for a drop at `bar` among `rows`: over the top edge of that row, or
-/// under the last row's bottom edge.
-pub fn bar_rect(rows: &[Row], bar: usize) -> Option<Rect> {
-    let y = if bar < rows.len() { rows[bar].rect.y - 2.0 } else { { let r = rows.last()?.panes.last().map_or(rows.last()?.rect, |(_, r)| *r); r.y + r.h } };
-    let first = rows.first()?;
-    Some(Rect { x: first.rect.x, y: y - 1.0, w: first.rect.w, h: 3.0 })
+/// Where the bar is drawn for a drop at `bar` among a session's tabs: over the top edge of that
+/// row, or under the last row's bottom edge.
+pub fn bar_rect(list: &DropCard, bar: usize) -> Option<Rect> {
+    let first = list.rows.first()?;
+    let y = match list.rows.get(bar) {
+        Some(row) => row.y - 1.0,
+        None => list.rows.last().map(|r| r.y + r.h + 1.0)?,
+    };
+    Some(Rect { x: first.x, y: y - 1.0, w: first.w, h: 3.0 })
 }
 
 /// A space held by its row (SpaceDrag): nothing moves until it is released.
@@ -219,15 +250,17 @@ pub struct SpaceDrag {
 /// Where releasing a dragged space would put it (SpaceDropping.SpaceDropTarget).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SpaceDropTarget {
-    /// Between `window`'s sidebar rows: `index` counts the rows above the bar, in the list as it
-    /// was before the drag.
-    Sidebar { window: String, index: usize },
+    /// Between the tabs of one session in `window`'s sidebar: `index` counts that session's rows
+    /// above the bar, in the list as it was before the drag. No `session` is the one the window shows.
+    Sidebar { window: String, session: Option<String>, index: usize },
     /// A window's body: the space goes to the end of the window's session.
     Window(String),
     /// A session's card in the menu bar popover: `index` counts the card's rows above the bar.
     Card { session: String, index: usize },
     /// No Wheel window under the pointer: the space opens in a little window.
     Desktop,
+    /// Over another host's tabs: releasing does nothing.
+    Nothing,
 }
 
 /// A main window as the pointer meets it, in screen points with the origin at the top left of
@@ -238,15 +271,17 @@ pub struct DropWindow {
     pub frame: Rect,
     /// The sidebar's rectangle while the window shows it.
     pub sidebar: Option<Rect>,
-    /// The sidebar's space labels, top to bottom: where a dragged space lands between them.
+    /// The sidebar's tab rows, top to bottom: what a dragged pane lands on.
     pub rows: Vec<Rect>,
-    /// Each space's block (label and session rows), as `rows`: what a dragged pane lands on.
-    pub blocks: Vec<Rect>,
+    /// The sidebar's sessions, top to bottom: where a dragged space lands between their tabs.
+    pub lists: Vec<DropCard>,
+    /// The sidebar's blocks of other hosts.
+    pub elsewhere: Vec<Rect>,
     /// The part of the sidebar the list shows; a point over the top row or the bottom row is on no space.
     pub list: Rect,
     /// A little window: under the pointer it takes nothing, and a space drag passes through it.
     pub little: bool,
-    /// The session's spaces in order, one per row or tab.
+    /// The spaces of the sidebar's rows in order; while it is hidden, of the window's session.
     pub spaces: Vec<String>,
     /// The space its grid shows; none while that space is away in a little window.
     pub shown: Option<String>,
@@ -297,7 +332,18 @@ pub fn space_target(x: f32, y: f32, windows: &[DropWindow], popover: Option<&Dro
     }
     let Some(window) = windows.iter().find(|w| !w.little && contains(w.frame, x, y)) else { return SpaceDropTarget::Desktop };
     match window.sidebar {
-        Some(bar) if contains(bar, x, y) && contains(window.list, x, y) => SpaceDropTarget::Sidebar { window: window.id.clone(), index: index_above(&window.rows, y) },
+        Some(bar) if contains(bar, x, y) && contains(window.list, x, y) => {
+            if window.elsewhere.iter().any(|r| contains(*r, x, y)) {
+                return SpaceDropTarget::Nothing;
+            }
+            // Between two sessions the nearer one is the intent, never one across another host.
+            let off = |r: Rect| (r.y - y).max(y - r.y - r.h).max(0.0);
+            let across = |r: Rect| window.elsewhere.iter().any(|e| e.y >= r.y + r.h && e.y < y);
+            match window.lists.iter().filter(|l| !across(l.frame)).min_by(|a, b| off(a.frame).total_cmp(&off(b.frame))) {
+                Some(list) => SpaceDropTarget::Sidebar { window: window.id.clone(), session: Some(list.session.clone()), index: index_above(&list.rows, y) },
+                None => SpaceDropTarget::Window(window.id.clone()),
+            }
+        }
         _ => SpaceDropTarget::Window(window.id.clone()),
     }
 }
@@ -309,6 +355,7 @@ pub fn space_hint(target: &SpaceDropTarget, space: &str, session_name: impl Fn(&
         SpaceDropTarget::Window(window) => format!("Move “{space}” to “{}”", window_title(window)),
         SpaceDropTarget::Card { session, .. } => format!("Move “{space}” to the “{}” session", session_name(session)),
         SpaceDropTarget::Desktop => format!("Release to open “{space}” in a little window"),
+        SpaceDropTarget::Nothing => format!("“{space}” stays on its machine"),
     }
 }
 
@@ -410,10 +457,10 @@ pub fn pane_target(x: f32, y: f32, windows: &[DropWindow], popover: Option<&Drop
     }
     if window.sidebar.is_some_and(|r| contains(r, x, y)) {
         // The top row and the bottom row are on no space.
-        if !contains(window.list, x, y) {
+        if !contains(window.list, x, y) || window.elsewhere.iter().any(|r| contains(*r, x, y)) {
             return PaneTarget::Nothing;
         }
-        for (space, slot) in window.spaces.iter().zip(&window.blocks) {
+        for (space, slot) in window.spaces.iter().zip(&window.rows) {
             if contains(*slot, x, y) {
                 return if Some(space.as_str()) == home { PaneTarget::Nothing } else { PaneTarget::Away(PaneAway::End(space.clone()), Some((window.id.clone(), space.clone()))) };
             }
@@ -580,31 +627,38 @@ mod tests {
         Rect { x: 0., y: 0., w: WIDTH, h: 600. }
     }
     fn one_host(spaces: &[String]) -> Vec<Section> {
-        vec![Section { host: "local".into(), spaces: spaces.iter().map(|id| (id.clone(), vec![format!("{id}-a"), format!("{id}-b")])).collect(), sessions: vec![] }]
+        vec![Section { host: "local".into(), here: true, sessions: vec![("n1".into(), spaces.to_vec())] }]
     }
     fn rows(spaces: &[String], sidebar: Rect) -> Vec<Row> {
         layout(&one_host(spaces), sidebar, 0.).rows
     }
+    fn two_sessions() -> Layout {
+        let mut sections = one_host(&ids(2));
+        sections[0].sessions.push(("n2".into(), vec!["s3".into()]));
+        layout(&sections, bar(), 0.)
+    }
 
     #[test]
-    fn a_host_holds_space_labels_and_34pt_session_rows_under_the_top_row() {
-        let placed = layout(&one_host(&ids(2)), bar(), 0.);
+    fn a_host_holds_a_divider_per_session_and_one_row_per_tab() {
+        let placed = two_sessions();
         assert_eq!(placed.hosts[0].1, Rect { x: PAD, y: TOP_H, w: WIDTH - 2. * PAD, h: HOST_H });
+        assert_eq!(placed.labels.iter().map(|l| l.session.as_str()).collect::<Vec<_>>(), ["n1", "n2"]);
+        assert_eq!(placed.labels[0].rect.y, TOP_H + HOST_H);
         let rows = &placed.rows;
-        assert_eq!(rows[0].rect.y, TOP_H + HOST_H);
-        assert_eq!(rows[0].panes.len(), 2);
-        assert_eq!(rows[0].panes[0].1.h, 34.);
-        assert_eq!(rows[0].panes[0].1.y, rows[0].rect.y + SPACE_H);
-        assert!(rows[1].rect.y > rows[0].panes[1].1.y + ROW_H);
-        assert!(rows[1].close.x + rows[1].close.w <= rows[1].rect.x + rows[1].rect.w);
+        assert_eq!(rows.iter().map(|r| (r.session.as_str(), r.id.as_str())).collect::<Vec<_>>(), [("n1", "s1"), ("n1", "s2"), ("n2", "s3")]);
+        assert_eq!(rows[0].rect.y, placed.labels[0].rect.y + SESSION_H + SESSION_GAP);
+        assert_eq!(rows[1].rect.y, rows[0].rect.y + 30. + ROW_GAP);
+        assert!(placed.labels[1].rect.y >= rows[1].rect.y + ROW_H && rows[2].rect.y > placed.labels[1].rect.y);
+        assert!(rows[1].more.x + rows[1].more.w <= rows[1].rect.x + rows[1].rect.w);
+        assert!(placed.new_session.y > rows[2].rect.y + ROW_H);
         assert_eq!(space_at(rows, bar(), 20., rows[0].rect.y + 2.).map(|r| r.id.as_str()), Some("s1"));
-        assert_eq!(space_at(rows, bar(), 20., rows[0].panes[1].1.y + 5.).map(|r| r.id.as_str()), Some("s1"));
-        assert_eq!(space_at(rows, bar(), 20., 590.), None);
+        assert_eq!(space_at(rows, bar(), 20., placed.labels[1].rect.y + 2.), None);
+        assert_eq!(placed.lists.iter().map(|l| (l.session.as_str(), l.spaces.len())).collect::<Vec<_>>(), [("n1", 2), ("n2", 1)]);
     }
 
     #[test]
     fn scrolling_moves_the_list_and_the_scroll_range_is_the_overflow() {
-        let sections = one_host(&ids(12));
+        let sections = one_host(&ids(24));
         let still = layout(&sections, bar(), 0.);
         let moved = layout(&sections, bar(), 100.);
         assert_eq!(moved.rows[0].rect.y, still.rows[0].rect.y - 100.);
@@ -612,20 +666,29 @@ mod tests {
         assert_eq!(max_scroll(still.content, bar()), still.content - list_height(bar()));
         assert_eq!(max_scroll(10., bar()), 0.);
         let end = layout(&sections, bar(), max_scroll(still.content, bar()));
-        let last = end.rows.last().unwrap().panes.last().unwrap().1;
-        assert_eq!(last.y + last.h + ROW_GAP + SPACE_GAP, TOP_H + list_height(bar()));
-        assert!(in_list(last, bar()) && !in_list(still.rows.last().unwrap().rect, bar()));
+        let last = end.new_session;
+        assert_eq!(last.y + last.h + ROW_GAP, TOP_H + list_height(bar()));
+        assert!(in_list(last, bar()) && !in_list(still.new_session, bar()));
     }
 
     #[test]
-    fn a_second_host_gets_its_own_group_with_a_row_per_session() {
+    fn another_host_lists_its_sessions_and_tabs_apart_from_this_ones() {
         let mut sections = one_host(&ids(1));
-        sections.push(Section { host: "mac2".into(), spaces: vec![], sessions: vec!["a".into(), "b".into()] });
+        sections.push(Section { host: "mac2".into(), here: false, sessions: vec![("a".into(), vec!["s1".into(), "s9".into()])] });
         let placed = layout(&sections, bar(), 0.);
         assert_eq!(placed.hosts.len(), 2);
-        assert!(placed.hosts[1].1.y > placed.rows[0].panes[1].1.y);
-        assert_eq!(placed.sessions.len(), 2);
-        assert_eq!(placed.sessions[1].2.y, placed.sessions[0].2.y + ROW_H + ROW_GAP);
+        assert!(placed.hosts[1].1.y > placed.rows[0].rect.y);
+        assert_eq!((placed.rows.len(), placed.away.len(), placed.labels.len()), (1, 2, 2));
+        assert_eq!(placed.away[1].rect.y, placed.away[0].rect.y + ROW_H + ROW_GAP);
+        // Another host's tabs take no drop.
+        assert_eq!(placed.lists.len(), 1);
+    }
+
+    #[test]
+    fn a_tab_stacks_a_tile_per_further_pane_two_at_most() {
+        assert!(stack(0, 20.).is_empty() && stack(1, 20.).is_empty());
+        assert_eq!(stack(2, 20.), vec![Rect { x: 2., y: -2.5, w: 16., h: 20. }]);
+        assert_eq!(stack(7, 20.), vec![Rect { x: 4., y: -5., w: 12., h: 20. }, Rect { x: 2., y: -2.5, w: 16., h: 20. }]);
     }
 
     #[test]
@@ -638,19 +701,43 @@ mod tests {
         assert!(f[0].x < f[1].x && f[1].y + f[1].h <= 600.);
     }
 
-    #[test]
-    fn a_drop_lands_above_the_first_row_whose_middle_is_below_the_pointer() {
-        let rows = rows(&ids(3), bar());
-        assert_eq!(drop_index(&rows, 40.), 0);
-        assert_eq!(drop_index(&rows, rows[0].rect.y + ROW_H - 1.), 1);
-        assert_eq!(drop_index(&rows, 400.), 3);
-    }
-
     fn window(id: &str, x: f32, sidebar: bool) -> DropWindow {
         let frame = Rect { x, y: 0., w: 1200., h: 720. };
         let bar = Rect { x, y: 0., w: WIDTH, h: 600. };
-        let placed = rows(&ids(3), bar);
-        DropWindow { id: id.into(), frame, sidebar: sidebar.then_some(bar), rows: placed.iter().map(|r| r.rect).collect(), blocks: placed.iter().map(Row::block).collect(), list: list_rect(bar), little: false, spaces: ids(3), shown: Some("s1".into()), layers: vec![] }
+        let placed = layout(&one_host(&ids(3)), bar, 0.);
+        DropWindow { id: id.into(), frame, sidebar: sidebar.then_some(bar), rows: placed.rows.iter().map(|r| r.rect).collect(), lists: placed.lists, elsewhere: placed.elsewhere, list: list_rect(bar), little: false, spaces: ids(3), shown: Some("s1".into()), layers: vec![] }
+    }
+
+    #[test]
+    fn a_space_lands_among_the_tabs_of_the_session_under_the_pointer() {
+        let placed = two_sessions();
+        let mut w = window("w1", 0., true);
+        w.lists = placed.lists.clone();
+        let at = |y: f32| space_target(20., y, &[w.clone()], None);
+        let into = |session: &str, index: usize| SpaceDropTarget::Sidebar { window: "w1".into(), session: Some(session.into()), index };
+        assert_eq!(at(placed.rows[0].rect.y + 2.), into("n1", 0));
+        assert_eq!(at(placed.rows[1].rect.y + ROW_H - 2.), into("n1", 2));
+        assert_eq!(at(placed.rows[2].rect.y + 2.), into("n2", 0));
+        assert_eq!(at(540.), into("n2", 1));
+        assert_eq!(bar_rect(&placed.lists[1], 0).unwrap().y, placed.rows[2].rect.y - 2.);
+        assert_eq!(bar_rect(&placed.lists[1], 1).unwrap().y, placed.rows[2].rect.y + ROW_H);
+    }
+
+    #[test]
+    fn another_hosts_tabs_take_no_drop() {
+        let sections = [
+            Section { host: "local".into(), here: true, sessions: vec![("n1".into(), ids(2))] },
+            Section { host: "b".into(), here: false, sessions: vec![("n1".into(), vec!["r1".into()])] },
+        ];
+        let placed = layout(&sections, bar(), 0.);
+        let mut w = window("w1", 0., true);
+        (w.lists, w.rows, w.elsewhere) = (placed.lists.clone(), placed.rows.iter().map(|r| r.rect).collect(), placed.elsewhere.clone());
+        let away = placed.away[0].rect;
+        let all = [w];
+        assert_eq!(space_target(20., away.y + 2., &all, None), SpaceDropTarget::Nothing);
+        assert_eq!(pane_target(20., away.y + 2., &all, None, "p1", Some("s9")), PaneTarget::Nothing);
+        // Under it, no session of this host is reached across it: the window's body takes the space.
+        assert_eq!(space_target(20., placed.new_session.y + 2., &all, None), SpaceDropTarget::Window("w1".into()));
     }
 
     #[test]
@@ -667,12 +754,12 @@ mod tests {
     fn the_front_window_under_the_pointer_takes_the_space() {
         let (front, back) = (window("w1", 0., true), window("w2", 600., true));
         let both = [front.clone(), back.clone()];
-        assert_eq!(space_target(20., 400., &both, None), SpaceDropTarget::Sidebar { window: "w1".into(), index: 3 });
-        assert_eq!(space_target(20., 60., &both, None), SpaceDropTarget::Sidebar { window: "w1".into(), index: 0 });
+        assert_eq!(space_target(20., 400., &both, None), SpaceDropTarget::Sidebar { window: "w1".into(), session: Some("n1".into()), index: 3 });
+        assert_eq!(space_target(20., 60., &both, None), SpaceDropTarget::Sidebar { window: "w1".into(), session: Some("n1".into()), index: 0 });
         assert_eq!(space_target(900., 400., &both, None), SpaceDropTarget::Window("w1".into()));
         // Past the front window's right edge the window behind it is under the pointer.
         assert_eq!(space_target(1500., 400., &both, None), SpaceDropTarget::Window("w2".into()));
-        assert_eq!(space_target(620., 400., &[back.clone(), front], None), SpaceDropTarget::Sidebar { window: "w2".into(), index: 3 });
+        assert_eq!(space_target(620., 400., &[back.clone(), front], None), SpaceDropTarget::Sidebar { window: "w2".into(), session: Some("n1".into()), index: 3 });
         assert_eq!(space_target(1900., 400., &both, None), SpaceDropTarget::Desktop);
         assert_eq!(space_target(20., 400., &[window("w3", 0., false)], None), SpaceDropTarget::Window("w3".into()));
         assert_eq!(space_target(20., 400., &[], None), SpaceDropTarget::Desktop);
@@ -680,33 +767,32 @@ mod tests {
 
     fn scrolled_window(spaces: usize, scroll: f32) -> (DropWindow, Layout) {
         let placed = layout(&one_host(&ids(spaces)), bar(), scroll);
-        let w = DropWindow { id: "w1".into(), frame: Rect { x: 0., y: 0., w: 1200., h: 720. }, sidebar: Some(bar()), rows: placed.rows.iter().map(|r| r.rect).collect(), blocks: placed.rows.iter().map(Row::block).collect(),
+        let w = DropWindow { id: "w1".into(), frame: Rect { x: 0., y: 0., w: 1200., h: 720. }, sidebar: Some(bar()), rows: placed.rows.iter().map(|r| r.rect).collect(), lists: placed.lists.clone(), elsewhere: vec![],
             list: list_rect(bar()), little: false, spaces: ids(spaces), shown: Some("s9".into()), layers: vec![] };
         (w, placed)
     }
 
     #[test]
-    fn a_pane_released_over_a_spaces_session_rows_lands_in_that_space() {
+    fn a_pane_released_over_a_tab_row_lands_in_that_space() {
         let (w, placed) = scrolled_window(3, 0.);
-        let label = placed.rows[0].rect;
-        let first = placed.rows[0].panes[0].1;
-        for y in [label.y + 2., label.y + 40., first.y + first.h - 1., placed.rows[0].panes[1].1.y + 5.] {
+        let first = placed.rows[0].rect;
+        for y in [first.y + 1., first.y + first.h - 1.] {
             assert_eq!(pane_target(20., y, &[w.clone()], None, "p1", Some("s3")), PaneTarget::Away(PaneAway::End("s1".into()), Some(("w1".into(), "s1".into()))), "y {y}");
         }
-        // Its own space takes nothing; the empty room under the last block is a new space.
-        assert_eq!(pane_target(20., label.y + 40., &[w.clone()], None, "p1", Some("s1")), PaneTarget::Nothing);
+        // Its own space takes nothing; the empty room under the last tab is a new space.
+        assert_eq!(pane_target(20., first.y + 5., std::slice::from_ref(&w), None, "p1", Some("s1")), PaneTarget::Nothing);
         assert_eq!(pane_target(20., 500., &[w], None, "p1", Some("s3")), PaneTarget::Away(PaneAway::NewSpace("w1".into()), None));
     }
 
     #[test]
     fn the_top_row_and_the_bottom_row_are_on_no_space() {
-        let (w, placed) = scrolled_window(12, 100.);
-        // Label 0 is scrolled under the top row.
+        let (w, placed) = scrolled_window(24, 100.);
+        // The first tab is scrolled under the top row.
         assert!(placed.rows[0].rect.y < TOP_H);
         let top_y = placed.rows[0].rect.y + 2.;
         let all = [w];
         for y in [20., top_y.max(1.).min(TOP_H - 1.), 580.] {
-            assert_eq!(pane_target(20., y, &all, None, "p1", Some("s11")), PaneTarget::Nothing, "pane at y {y}");
+            assert_eq!(pane_target(20., y, &all, None, "p1", Some("s23")), PaneTarget::Nothing, "pane at y {y}");
             assert!(matches!(space_target(20., y, &all, None), SpaceDropTarget::Window(_)), "space at y {y}");
         }
         assert!(space_at(&placed.rows, bar(), 20., 20.).is_none() && space_at(&placed.rows, bar(), 20., 580.).is_none());
@@ -717,7 +803,6 @@ mod tests {
             SpaceDropTarget::Sidebar { index, .. } => assert!(index >= hidden_above && index <= hidden_above + 1, "index {index} with {hidden_above} hidden above"),
             other => panic!("{other:?}"),
         }
-        assert!(space_at(&placed.rows, bar(), 20., TOP_H + 1.).is_some());
     }
 
     #[test]
@@ -750,7 +835,7 @@ mod tests {
     #[test]
     fn the_hint_names_what_releasing_does() {
         let (session, title) = (|s: &str| format!("S-{s}"), |w: &str| format!("T-{w}"));
-        assert_eq!(space_hint(&SpaceDropTarget::Sidebar { window: "w".into(), index: 0 }, "x", session, title), "Place “x” here in “T-w”");
+        assert_eq!(space_hint(&SpaceDropTarget::Sidebar { window: "w".into(), session: None, index: 0 }, "x", session, title), "Place “x” here in “T-w”");
         assert_eq!(space_hint(&SpaceDropTarget::Window("w".into()), "x", session, title), "Move “x” to “T-w”");
         assert_eq!(space_hint(&SpaceDropTarget::Card { session: "n".into(), index: 0 }, "x", session, title), "Move “x” to the “S-n” session");
         assert_eq!(space_hint(&SpaceDropTarget::Desktop, "x", session, title), "Release to open “x” in a little window");
@@ -767,9 +852,6 @@ mod tests {
         assert_eq!(move_index(4, &held, "s2"), 3);
         assert_eq!(move_index(0, &held, "s2"), 0);
         assert_eq!(move_index(1, &held, "s4"), 1);
-        let rows = rows(&held, bar());
-        assert_eq!(bar_rect(&rows, 0).unwrap().y, rows[0].rect.y - 3.);
-        assert_eq!(bar_rect(&rows, 4).unwrap().y, rows[3].panes[1].1.y + ROW_H - 1.);
     }
 
     #[test]

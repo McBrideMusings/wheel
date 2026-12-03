@@ -178,7 +178,7 @@ pub mod desktop {
     pub const PANE_TILE: f32 = 16.;
     pub const TITLEBAR_BUTTON: f32 = 32.;
     pub const SIDEBAR_WIDTH: f32 = 280.;
-    pub const SIDEBAR_ROW: f32 = 34.;
+    pub const SIDEBAR_ROW: f32 = 30.;
     pub const SIDEBAR_TILE: f32 = 20.;
     pub const MENU_RADIUS: f32 = 16.;
     pub const EYE_POPOVER_WIDTH: f32 = 380.;

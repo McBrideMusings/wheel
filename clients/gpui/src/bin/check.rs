@@ -4305,8 +4305,8 @@ async fn message_menu_and_scroll(run: Run, agent_pane: String, agent_name: Strin
 async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, String, Value)> {
     #[allow(unused_variables, unused_mut)]
     let Run { mut connection, mut layouts, window, native, markers, output } = run;
-    // The spaces sidebar (wheel-ynjo.5). Four more spaces join the first session, so the sidebar
-    // lists five rows; then each thing the Swift sidebar does is driven here with real events or
+    // The spaces sidebar (wheel-ynjo.5). Four more spaces join the first session, so its divider
+    // heads five tab rows; then each thing the Swift sidebar does is driven here with real events or
     // the client's own entry points, and the layout wheeld broadcasts shows the result.
     let sidebar_state = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.sidebar_json());
     // The window opened with no sidebar (D1); this step shows it below.
@@ -4319,7 +4319,8 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
     window.update(cx, |c, _, _| c.set_sidebar(true))?;
     draw(window, None, cx)?;
     let opening = sidebar_state(cx)?;
-    ensure!(opening["open"] == true && opening["rows"].as_array().map(Vec::len) == Some(1), "the sidebar should open with the fixture's one row: {opening}");
+    let rows_in = |state: &Value| -> Vec<Value> { state["rows"].as_array().into_iter().flatten().filter(|r| r["session"] == first_session_id.as_str()).cloned().collect() };
+    ensure!(opening["open"] == true && rows_in(&opening).len() == 1 && opening["sessions"].as_array().is_some_and(|s| s.len() > 1), "the sidebar should open with a divider per session and the fixture's one row under the first: {opening}");
     let grid_left = window.update(cx, |c, _, _| c.grid_area().x)?;
     ensure!(grid_left > wheel_gpui::sidebar::WIDTH, "the grid does not sit right of the sidebar: x {grid_left}");
     let mut made: Vec<String> = vec![];
@@ -4334,10 +4335,11 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
     pump(&mut connection, 800, &mut layouts, window, cx).await?;
     draw(window, None, cx)?;
     let five = sidebar_state(cx)?;
-    let row_names: Vec<String> = five["rows"].as_array().unwrap_or(&vec![]).iter().map(|r| r["name"].as_str().unwrap_or_default().to_owned()).collect();
+    let row_names: Vec<String> = rows_in(&five).iter().map(|r| r["name"].as_str().unwrap_or_default().to_owned()).collect();
     ensure!(row_names.len() == 5 && row_names[1..] == ["sb2", "sb3", "sb4", "sb5"], "five rows in session order expected: {row_names:?}");
-    ensure!(five["rows"][0]["active"] == true && !five["rows"][0]["dots"].as_array().map(Vec::is_empty).unwrap_or(true), "the fixture row should be active with the agent's mark: {}", five["rows"][0]);
-    let rows_y: Vec<f64> = five["rows"].as_array().unwrap().iter().map(|r| r["frame"][1].as_f64().unwrap()).collect();
+    let first_row = rows_in(&five)[0].clone();
+    ensure!(first_row["active"] == true && first_row["panes"] == 6 && first_row["stack"] == 2, "the fixture row should be active, its six panes stacked two tiles deep: {first_row}");
+    let rows_y: Vec<f64> = rows_in(&five).iter().map(|r| r["frame"][1].as_f64().unwrap()).collect();
     ensure!(rows_y.windows(2).all(|w| w[1] > w[0]), "rows out of order: {rows_y:?}");
     let row_frame = |state: &Value, id: &str| -> Option<[f64; 4]> {
         state["rows"].as_array()?.iter().find(|r| r["id"] == id).map(|r| [r["frame"][0].as_f64().unwrap(), r["frame"][1].as_f64().unwrap(), r["frame"][2].as_f64().unwrap(), r["frame"][3].as_f64().unwrap()])
@@ -4452,19 +4454,24 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
     tick(cx, 250).await;
     draw(window, None, cx)?;
     ensure!(sidebar_state(cx)?["preview"].is_null(), "the preview stayed open after the pointer left the row");
-    // The row's close button closes the space: at once, since nothing runs in sb5 (a space with a
-    // shell or an agent asks first; Close Other Spaces below asks).
-    let close_at = {
+    // The hovered row's ••• opens its space menu, whose Close closes the space: at once, since
+    // nothing runs in sb5 (a space with a shell or an agent asks first; Close Other Spaces below asks).
+    let more_at = {
         let s = sidebar_state(cx)?;
         let r = s["rows"].as_array().unwrap().iter().find(|r| r["id"] == sb5).cloned().unwrap();
-        [r["close"][0].as_f64().unwrap() + r["close"][2].as_f64().unwrap() / 2., r["close"][1].as_f64().unwrap() + r["close"][3].as_f64().unwrap() / 2.]
+        [r["more"][0].as_f64().unwrap() + r["more"][2].as_f64().unwrap() / 2., r["more"][1].as_f64().unwrap() + r["more"][3].as_f64().unwrap() / 2.]
     };
     // The button shows only under the pointer.
-    native.call(json!({"op":"post_mouse","kind":"move","point":close_at}));
+    native.call(json!({"op":"post_mouse","kind":"move","point":more_at}));
     tick(cx, 100).await;
     draw(window, None, cx)?;
-    native.call(json!({"op":"post_mouse","kind":"down","point":close_at}));
-    native.call(json!({"op":"post_mouse","kind":"up","point":close_at}));
+    native.call(json!({"op":"post_mouse","kind":"down","point":more_at}));
+    native.call(json!({"op":"post_mouse","kind":"up","point":more_at}));
+    tick(cx, 100).await;
+    draw(window, None, cx)?;
+    let more_menu = sidebar_state(cx)?["menu"].clone();
+    ensure!(more_menu["space"] == sb5 && more_menu["items"].as_array().is_some_and(|i| i.iter().any(|i| i["id"] == "close")), "sb5's ••• did not open its menu: {more_menu}");
+    window.update(cx, |c, _, cx| c.run_space_menu("close", &sb5, cx))?;
     // The row goes when wheeld's layout without sb5 arrives.
     let mut sb5_gone = false;
     for _ in 0..100 {
@@ -4474,7 +4481,7 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
             break;
         }
     }
-    ensure!(window.update(cx, |c, _, _| c.confirmation.is_none())? && sb5_gone, "sb5 is still listed 10 s after its close button");
+    ensure!(window.update(cx, |c, _, _| c.confirmation.is_none())? && sb5_gone, "sb5 is still listed 10 s after Close from its ••• menu");
     // Move to <the other session> takes a row out of this window's list.
     let second_session_id = std::env::var("WHEEL_CLIENT_SECOND_SESSION")?;
     window.update(cx, |c, _, cx| c.run_space_menu(&format!("session:{second_session_id}"), &sb4, cx))?;
@@ -4516,7 +4523,7 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
     ensure!(shown(window, cx)?.1.as_deref() == Some(fixture_space.as_str()), "the fixture space is not shown again");
     let sidebar_report = json!({"rows_with_five": row_names, "menu": menu_ids, "renamed": "renamed", "refusal": refused["renaming"]["error"],
         "drag_hint": dragging["drag"]["hint"], "order_after_drag": order_after_drag, "pane_drag_hint": pane_dragging["pane_drag"]["hint"], "pane_moved_to": pane_space,
-        "preview_panes": preview["panes"].as_array().map(Vec::len), "preview_agent_last": agent_last, "closed_by_button": sb5, "moved_to_other_session": sb4, "left_over": left_over});
+        "preview_panes": preview["panes"].as_array().map(Vec::len), "preview_agent_last": agent_last, "closed_by_menu": sb5, "moved_to_other_session": sb4, "left_over": left_over});
     native.call(json!({"op":"post_mouse","kind":"down","point":click}));
     native.call(json!({"op":"post_mouse","kind":"up","point":click}));
     tick(cx, 300).await;
@@ -5048,8 +5055,8 @@ async fn second_window_and_space_drags(run: Run, saved_file: PathBuf, native_pan
     let rows1 = window.update(cx, |c, _, _| c.sidebar_json())?;
     let from = centre(row_frame(&rows1, &dragged).ok_or_else(|| anyhow::anyhow!("window 1's sidebar has no row for {dragged}: {}", rows1["rows"]))?);
     let rows2 = second.update(cx, |c, _, _| c.sidebar_json())?;
-    let top2 = rows2["rows"][0]["frame"].as_array().map(|a| a.iter().map(|v| v.as_f64().unwrap_or(0.) as f32).collect::<Vec<_>>()).unwrap_or_default();
-    ensure!(top2.len() == 4, "window 2's sidebar has no rows: {}", rows2["rows"]);
+    let top2 = rows2["rows"].as_array().and_then(|r| r.iter().find(|r| r["session"] == second_session.as_str())).and_then(|r| r["frame"].as_array()).map(|a| a.iter().map(|v| v.as_f64().unwrap_or(0.) as f32).collect::<Vec<_>>()).unwrap_or_default();
+    ensure!(top2.len() == 4, "window 2's sidebar has no row under {second_session}'s divider: {}", rows2["rows"]);
     // Window 2's first row's top edge, on screen, then in window 1's own coordinates.
     let aim = (f2[0] + top2[0] + 20., f2[1] + top2[1] + 2.);
     let local1 = [f64::from(aim.0 - f1[0]), f64::from(aim.1 - f1[1])];
@@ -5064,7 +5071,7 @@ async fn second_window_and_space_drags(run: Run, saved_file: PathBuf, native_pan
     let over_window = window.update(cx, |c, _, _| c.sidebar_json()["drag"].clone())?;
     let window2_sees = second.update(cx, |c, _, _| c.sidebar_json())?["hovered"].clone();
     let window1_chip = window.update(cx, |c, _, _| c.sidebar_json()["hovered"]["chip"].clone())?;
-    ensure!(over_window["target"] == json!(format!("sidebar of {id2} at 0")) && over_window["hint"].as_str().is_some_and(|h| h.starts_with("Place “dragged” here in “"))
+    ensure!(over_window["target"] == json!(format!("sidebar of {id2} at 0 of session {second_session}")) && over_window["hint"].as_str().is_some_and(|h| h.starts_with("Place “dragged” here in “"))
         && over_window["measured"]["windows"].as_array().map(Vec::len) == Some(2),
         "the drag from window 1 did not aim at window 2's sidebar: {over_window}; window 1 at {f1:?}, window 2 at {f2:?}, aimed at {aim:?}");
     ensure!(window2_sees["insertion"] == 0 && window2_sees["chip"].is_array() && window1_chip.is_null(), "window 2 does not draw the bar and the chip: it sees {window2_sees}, window 1's chip {window1_chip}");

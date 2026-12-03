@@ -553,10 +553,7 @@ impl Client {
             self.pending_focus = Some((Some(space.to_owned()), pane.map(str::to_owned), super::settings::now_ms()));
             return false;
         }
-        if let Some(session) = crate::windows::session_holding(&self.sessions, space).map(|s| s.id.clone()) {
-            self.select_session(&session);
-        }
-        self.select_space(space);
+        self.show_space_anywhere(space);
         self.log(format!("space {space} focused by a request{}", pane.map(|p| format!(", pane {p}")).unwrap_or_default()));
         if let Some(pane) = pane.filter(|p| self.space_holding(p).is_some_and(|s| s.id == space)) {
             self.focus_pane(pane);

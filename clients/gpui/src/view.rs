@@ -1111,12 +1111,16 @@ impl Client {
     }
     /// Show `session`: the space it was last showing is not remembered, so its first space.
     pub fn select_session(&mut self, session: &str) {
+        self.select_session_at(session, None);
+    }
+    fn select_session_at(&mut self, session: &str, space: Option<&str>) {
         // A little window shows its one space.
         if self.is_little() || self.session_id.as_deref() == Some(session) || !self.sessions.iter().any(|s| s.id == session) {
             return;
         }
         self.session_id = Some(session.to_owned());
-        self.space_id = self.session_spaces().first().map(|s| s.id.clone());
+        let spaces = self.session_spaces();
+        self.space_id = space.filter(|id| spaces.iter().any(|s| s.id == *id)).map(str::to_owned).or_else(|| spaces.first().map(|s| s.id.clone()));
         self.overrides.clear();
         self.menu = None;
         self.ask_space_settings();

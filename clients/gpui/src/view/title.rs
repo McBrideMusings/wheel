@@ -403,7 +403,7 @@ impl Client {
 
     /// A pane's tile, `size` points square with `radius` corners: its program's mark on the
     /// program's colour (a terminal's or browser's own among them), or its kind's lettermark
-    /// `letters` points tall on a raised surface. The title row's tabs, the pane header and the sidebar's pane rows all draw it.
+    /// `letters` points tall on a raised surface. The title row's tabs, the pane header and the sidebar's tabs all draw it.
     pub(super) fn pane_tile(&self, tile: header::Tile, size: f32, radius: f32, letters: f32, cx: &App) -> gpui::Div {
         let base = div().w(px(size)).h(px(size)).flex_none().rounded(px(radius)).flex().items_center().justify_center();
         let glyph = match tile {
@@ -1057,7 +1057,7 @@ mod tests {
     use super::*;
 
     fn group(key: &str, up: bool, sessions: &[&str]) -> crate::directory::Group {
-        crate::directory::Group { key: key.into(), name: key.to_uppercase(), color: Some("blue".into()), platform: "linux_amd64".into(), up, sessions: sessions.iter().map(|s| (s.to_string(), format!("{s} name"))).collect() }
+        crate::directory::Group { key: key.into(), name: key.to_uppercase(), color: Some("blue".into()), platform: "linux_amd64".into(), up, sessions: sessions.iter().map(|s| (s.to_string(), format!("{s} name"))).collect(), tabs: vec![] }
     }
 
     #[test]
