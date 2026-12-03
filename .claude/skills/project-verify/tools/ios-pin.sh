@@ -6,7 +6,7 @@
 # Shots of every position go to $WHEEL_SHOTS (default $SCR/shots).
 #
 # Needs WHEEL_IOS_DERIVED_DATA: a derived data folder holding a `build-for-testing` of the WheelPhone scheme for the
-# simulator (see project-verify § iOS title menu). Run with `env -u WHEEL_SPACE -u WHEEL_PANE`.
+# simulator (see project-verify § iPhone home). Run with `env -u WHEEL_SPACE -u WHEEL_PANE`.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/ios-ui-lib.sh"
 

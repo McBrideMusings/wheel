@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Phone browser drags (wheel-zpa4.2.10.21): on a browser pane, left and right drags reach the page
-# and never change pane or go back; the top bar and an agent page still change pane. Driven with
+# and never change pane or go back; the browser page's header and an agent page still change pane. Driven with
 # real drags by WheelPhoneUITests/BrowserDragUITests against this script's own wheeld. At each step
 # the test writes `$SYNC/step-<name>`; this script checks wheeld, the page and phone.log, then
 # acknowledges.
 #
 # Needs WHEEL_IOS_DERIVED_DATA: a build-for-testing of the WheelPhone scheme for the simulator (see
-# project-verify § iOS title menu). Run with `env -u WHEEL_SPACE -u WHEEL_PANE`.
+# project-verify § iPhone home). Run with `env -u WHEEL_SPACE -u WHEEL_PANE`.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/ios-ui-lib.sh"
 
@@ -74,8 +74,8 @@ if step dragged-from-edge; then
   ack dragged-from-edge
 fi
 if step top-bar; then
-  expect_phone "a drag along the top bar moved the phone to $P2" "$P2"
-  check "phone.log has the top bar's swipe" plog "top bar: swipe left, page $P2"
+  expect_phone "a drag along the browser page's header moved the phone to $P2" "$P2"
+  check "phone.log has the header drag's page change" plog "page $P2: keyboard"
   ack top-bar
 fi
 if step agent-swipe; then

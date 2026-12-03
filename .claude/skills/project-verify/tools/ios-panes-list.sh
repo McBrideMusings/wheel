@@ -6,7 +6,7 @@
 # `$SYNC/step-<name>`; this script changes and checks wheeld, then acknowledges.
 #
 # Needs WHEEL_IOS_DERIVED_DATA: a build-for-testing of the WheelPhone scheme for the simulator (see
-# project-verify § iOS title menu). Run with `env -u WHEEL_SPACE -u WHEEL_PANE`.
+# project-verify § iPhone home). Run with `env -u WHEEL_SPACE -u WHEEL_PANE`.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/ios-ui-lib.sh"
 
@@ -65,7 +65,7 @@ fi
 lines_seen() { ls "$SYNC" | sed -n "s/^step-lines-$1-//p"; }
 if step list; then
   eq "the replied tile's last message is two lines" "$(lines_seen replied)" 2
-  check "phone.log has the button's tap" plog "panes button: open, 1 waiting"
+  check "phone.log has the title pill's tap" plog "page header: panes"
   check "phone.log has the list opening on three panes" plog "panes list open: 3 panes"
   check "phone.log lists the panes, then the agents, needs you first" plog "panes list: panes .$P1, $P2, $P3., agents $N4=Needs you(bg), $N2=Working"
   check "phone.log has the backgrounded toggle" plog "panes list: show 1 backgrounded"
@@ -102,14 +102,14 @@ if step open-tile; then
   ack open-tile
 fi
 if step closed; then
-  check "phone.log has the second tap closing the list" plog "panes button: close"
+  check "phone.log has the list's back closing it" plog "panes list: back"
   check "phone.log has the list closed" plog "panes list closed: 3 panes"
   ack closed
 fi
 if step open-alpha; then
   expect_phone "alpha's tile shows $P5" "$P5"
   eq "the phone shows space alpha" "$(w client ls --json | jq -r '.[].windows[] | select(.window=="phone") | .space')" "$A"
-  check "phone.log has the Agents tab's tap" plog "agents tab: open $N5 in $A/$P5"
+  check "phone.log has the home agents sheet's tap" plog "home agents: open $N5 in $A/$P5"
   w agent cancel "$N2" >/dev/null
   wait_status "$P2" done "$N2 stopped working (a cancelled turn reads done)"
   ack open-alpha

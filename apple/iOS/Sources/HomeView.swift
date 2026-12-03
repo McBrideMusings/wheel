@@ -1,0 +1,435 @@
+import SwiftUI
+import WheelKit
+import WheelUI
+
+/// Home, where the phone opens (HANDOFF.md R1): each paired server as a header with its glyph, name and ⋯, each of its
+/// sessions as a grey section header with ⊕ (new space) and ⌄ (collapse), and under it a card of the session's spaces.
+/// A row is the space's focused pane as a tile (stacked when the space holds more panes, an orange dot while an agent
+/// needs the person), its name, ••• while an agent works, and a chevron; a tap opens the space. The bottom bar holds
+/// Settings, search and the eye (the agents, with an orange dot while one waits).
+struct HomeView: View {
+    let model: PhoneModel
+    let servers: ServerList
+    @State private var collapsed: Set<String> = []
+    @State private var searching = false
+    @State private var search = ""
+    @State private var agentsOpen = false
+    @State private var settingsOpen = false
+    @State private var settingsTab: SettingsTab = .global
+    @State private var settingsProject: String?
+    @State private var newSpaceOn: PhoneModel?
+    @State private var addServerOpen = false
+    @State private var forgetting: PhoneModel?
+    @State private var newSessionOn: PhoneModel?
+    @State private var newSessionName = ""
+    @State private var renaming: (server: PhoneModel, space: String, name: String)?
+    @State private var closing: (server: PhoneModel, space: String, question: String)?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if searching {
+                    searchField.padding(.bottom, Racks.Space.gapLarge)
+                }
+                ForEach(servers.servers) { server in
+                    host(server)
+                }
+            }
+            .padding(.horizontal, Racks.Space.listSide)
+            .padding(.bottom, Self.barHeight + 24)
+        }
+        .scrollDismissesKeyboard(.immediately)
+        .accessibilityIdentifier("home")
+        .background(Racks.Tone.bgList.color.ignoresSafeArea())
+        .overlay(alignment: .bottom) { bottomBar }
+        .preferredColorScheme(.dark)
+        .onChange(of: shownSummary, initial: true) { _, summary in Log.info("home: shown, \(summary)") }
+        .sheet(isPresented: $agentsOpen) {
+            AgentsList(servers: servers, place: "home agents") { server in
+                agentsOpen = false
+                servers.show(server)
+                servers.leaveHome("agent tile on \(server.serverName)")
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $settingsOpen) {
+            SettingsView(model: model, servers: servers, tab: $settingsTab, project: $settingsProject)
+        }
+        .sheet(item: $newSpaceOn) { server in NewSpaceSheet(model: server) }
+        .sheet(isPresented: $addServerOpen, onDismiss: { servers.cancelAdding() }) {
+            PairView(model: servers.adding, adding: true)
+        }
+        .onChange(of: ObjectIdentifier(servers.adding)) { _, _ in addServerOpen = false }
+        .alert("Forget \(forgetting?.serverName ?? "")?", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } })) {
+            Button("Forget", role: .destructive) { if let forgetting { servers.remove(forgetting) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The phone stops connecting to it. Pairing again takes a new code from that server.")
+        }
+        .alert("New session", isPresented: Binding(get: { newSessionOn != nil }, set: { if !$0 { newSessionOn = nil } })) {
+            TextField("Name", text: $newSessionName).accessibilityIdentifier("session name field")
+            Button("Cancel", role: .cancel) {}
+            Button("Create") {
+                if let server = newSessionOn {
+                    servers.show(server)
+                    server.newSession(named: newSessionName)
+                }
+            }
+        }
+        .alert("Rename space", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Name", text: Binding(get: { renaming?.name ?? "" }, set: { renaming?.name = $0 }))
+                .accessibilityIdentifier("rename field")
+            Button("Cancel", role: .cancel) {}
+            Button("Rename") { if let renaming { renaming.server.renameSpace(renaming.space, to: renaming.name) } }
+        }
+        // An alert, not a confirmation dialog: iOS 26 draws a dialog with no anchor as a card with no Cancel.
+        .alert(closing?.question ?? "", isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } })) {
+            Button("Close space", role: .destructive) { if let closing { closing.server.closeSpace(closing.space) } }
+            Button("Cancel", role: .cancel) {}
+        }
+        // Home runs space and session ops on any server; a refusal lands on that server's model.
+        .alert("Could not change the space", isPresented: Binding(get: { refused != nil }, set: { if !$0 { refused?.spaceError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(refused?.spaceError ?? "")
+        }
+        .task { await driveFromEnvironment() }
+    }
+
+    /// The first server whose last space or session op wheeld refused.
+    private var refused: PhoneModel? { servers.servers.first { $0.spaceError != nil } }
+
+    // MARK: Hosts and sessions
+
+    private func host(_ server: PhoneModel) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: Racks.Space.gapLarge) {
+                Image(systemName: ServerMark.symbol(platform: server.host?.platform))
+                    .font(.system(size: 22))
+                    .foregroundStyle(Racks.Tone.textSecondary.color)
+                    .frame(width: 34)
+                Text(server.serverName).racksFont(.hostName)
+                    .foregroundStyle(Racks.Tone.textPrimary.color)
+                    .lineLimit(1)
+                if !server.isConnected {
+                    Text(connectionText(server)).racksFont(.caption)
+                        .foregroundStyle(Racks.Tone.textTertiary.color)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                hostMenu(server)
+            }
+            .frame(minHeight: Racks.Space.hitTarget)
+            .padding(.top, 20)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("host \(server.serverName)")
+            if server.showsServerBehind { ServerBehindNotice(model: server).padding(.bottom, Racks.Space.gap) }
+            ForEach(server.sessions) { session in
+                sessionSection(session, of: server)
+            }
+            if server.isConnected, server.sessions.isEmpty {
+                Text("No sessions").racksFont(.caption)
+                    .foregroundStyle(Racks.Tone.textTertiary.color)
+                    .padding(.vertical, Racks.Space.gap)
+            }
+        }
+        .opacity(server.isConnected ? 1 : 0.5)
+    }
+
+    private func hostMenu(_ server: PhoneModel) -> some View {
+        Menu {
+            Button("New Session", systemImage: "plus") {
+                newSessionName = ""
+                newSessionOn = server
+            }
+            Button("Add Server…", systemImage: "qrcode.viewfinder") { addServerOpen = true }
+            Divider()
+            Button("Forget Server", systemImage: "xmark", role: .destructive) { forgetting = server }
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Racks.Tone.textSecondary.color)
+                .frame(width: Racks.Space.hitTarget, height: Racks.Space.hitTarget)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("\(server.serverName) menu")
+        .accessibilityIdentifier("host menu \(server.serverName)")
+    }
+
+    private func sessionSection(_ session: SessionInfo, of server: PhoneModel) -> some View {
+        let key = "\(ObjectIdentifier(server).hashValue)/\(session.id)"
+        let folded = collapsed.contains(key) && !searching
+        let spaces = listed(session, of: server)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                Text(session.name).racksFont(.sectionHeader)
+                    .foregroundStyle(Racks.Tone.textSecondary.color)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Button {
+                    Log.info("home: new space in \(session.id) on \(server.serverName)")
+                    servers.show(server)
+                    server.selectSession(session.id)
+                    newSpaceOn = server
+                } label: {
+                    Image(systemName: "plus.circle").font(.system(size: 19))
+                        .frame(width: Racks.Space.hitTarget, height: Racks.Space.hitTarget)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("New space in \(session.name)")
+                .accessibilityIdentifier("new space \(session.name)")
+                Button {
+                    if collapsed.contains(key) { collapsed.remove(key) } else { collapsed.insert(key) }
+                    Log.info("home: \(session.name) \(collapsed.contains(key) ? "collapsed" : "expanded")")
+                } label: {
+                    Image(systemName: "chevron.down").font(.system(size: 15, weight: .semibold))
+                        .rotationEffect(.degrees(folded ? -90 : 0))
+                        .frame(width: Racks.Space.hitTarget, height: Racks.Space.hitTarget)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(folded ? "Expand \(session.name)" : "Collapse \(session.name)")
+                .accessibilityIdentifier("collapse \(session.name)")
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Racks.Tone.textSecondary.color)
+            .padding(.leading, Racks.Space.listSide)
+            .padding(.top, Racks.Space.gapLarge)
+            if !folded {
+                VStack(spacing: 0) {
+                    if spaces.isEmpty {
+                        Text(searching && !search.isEmpty ? "No space matches “\(search)”" : "No spaces")
+                            .racksFont(.caption)
+                            .foregroundStyle(Racks.Tone.textTertiary.color)
+                            .frame(maxWidth: .infinity, minHeight: Racks.Space.homeRow)
+                    }
+                    ForEach(Array(spaces.enumerated()), id: \.element.id) { i, space in
+                        if i > 0 {
+                            Racks.Tone.lineDivider.color.frame(height: 1)
+                                .padding(.leading, Racks.Space.listSide + Racks.Space.tile + Racks.Space.gapLarge)
+                                .padding(.trailing, Racks.Space.listSide)
+                        }
+                        row(space, of: server)
+                    }
+                }
+                .padding(.vertical, 4)
+                .background(Racks.Tone.surfaceCard.color, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("session \(session.name)")
+    }
+
+    /// The session's spaces in its order, narrowed by the search.
+    private func listed(_ session: SessionInfo, of server: PhoneModel) -> [SpaceInfo] {
+        let spaces = session.spaces.compactMap { id in server.spaces.first { $0.id == id } }
+        let query = search.trimmingCharacters(in: .whitespaces)
+        guard searching, !query.isEmpty else { return spaces }
+        return spaces.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
+
+    // MARK: Rows
+
+    private func row(_ space: SpaceInfo, of server: PhoneModel) -> some View {
+        let statuses = Array(space.paneStatuses.values)
+        let needsYou = statuses.contains { if case .needsYou = $0 { true } else { false } }
+        let working = statuses.contains { $0.rank == .working }
+        return Button {
+            Log.info("home: open \(space.id) on \(server.serverName)")
+            servers.open(space: space.id, of: server)
+        } label: {
+            HStack(spacing: Racks.Space.gapLarge) {
+                SpaceTile(space: space, needsYou: needsYou)
+                Text(space.name).racksFont(.rowTitle)
+                    .foregroundStyle(Racks.Tone.textPrimary.color)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(Racks.Tone.textTertiary.color)
+                    .opacity(working ? 1 : 0)
+                    .accessibilityHidden(!working)
+                    .accessibilityLabel("Working")
+                Image(systemName: "chevron.right").font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Racks.Tone.textTertiary.color)
+            }
+            .padding(.horizontal, Racks.Space.listSide)
+            .frame(minHeight: Racks.Space.homeRow + 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("space \(space.name)")
+        .accessibilityValue(needsYou ? "needs you" : working ? "working" : "")
+        .contextMenu { spaceActions(space, of: server) }
+    }
+
+    @ViewBuilder private func spaceActions(_ space: SpaceInfo, of server: PhoneModel) -> some View {
+        Button("Rename", systemImage: "pencil") { renaming = (server, space.id, space.name) }
+        Button("New pane", systemImage: "plus.square.on.square") { server.newPane(in: space.id) }
+        let others = server.sessions.filter { $0.id != server.sessions.session(of: space.id)?.id }
+        Menu("Move to session…", systemImage: "arrow.left.arrow.right") {
+            if others.isEmpty { Text("No other session") }
+            ForEach(others) { session in
+                Button(session.name) { server.moveSpace(space.id, toSession: session.id) }
+            }
+        }
+        Divider()
+        Button("Close space", systemImage: "xmark", role: .destructive) {
+            if let question = SessionCaption.closeQuestion(space) {
+                closing = (server, space.id, question)
+            } else {
+                Log.info("close \(space.id): no agent working, closed at once")
+                server.closeSpace(space.id)
+            }
+        }
+    }
+
+    // MARK: Bottom bar
+
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Racks.Tone.textSecondary.color)
+            TextField("Search spaces", text: $search)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .accessibilityIdentifier("home search field")
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 40)
+        .background(Racks.Tone.surfaceCard.color, in: Capsule())
+        .padding(.top, 8)
+    }
+
+    private var bottomBar: some View {
+        let waiting = servers.servers.contains { $0.needsYouCount > 0 }
+        return HStack(spacing: Racks.Space.gapLarge) {
+            barButton("gearshape", label: "Settings", id: "home settings") {
+                settingsTab = .global
+                if settingsProject == nil { settingsProject = model.spaces.first?.id }
+                settingsOpen = true
+            }
+            Spacer()
+            barButton(searching ? "xmark" : "magnifyingglass", label: searching ? "Close search" : "Search", id: "home search") {
+                searching.toggle()
+                if !searching { search = "" }
+                Log.info("home: search \(searching ? "open" : "closed")")
+            }
+            barButton("eye", label: "Agents", id: "home agents") {
+                Log.info("home: agents, \(waiting ? "something waits" : "nothing waits")")
+                agentsOpen = true
+            }
+            .overlay(alignment: .topTrailing) {
+                Circle().fill(Racks.Tone.needsYou.color).frame(width: 10, height: 10)
+                    .offset(x: -4, y: 4)
+                    .opacity(waiting ? 1 : 0)
+                    .accessibilityHidden(true)
+            }
+            .accessibilityValue(waiting ? "needs you" : "")
+        }
+        .padding(.horizontal, Racks.Space.listSide + 4)
+        .padding(.bottom, 8)
+        .frame(height: Self.barHeight, alignment: .bottom)
+    }
+
+    private func barButton(_ symbol: String, label: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 20, weight: .medium))
+                .foregroundStyle(Racks.Tone.textPrimary.color)
+                .frame(width: Self.barButton, height: Self.barButton)
+                .background(Racks.Tone.surfaceBar.color, in: Circle())
+                .overlay { Circle().strokeBorder(Racks.Tone.lineHairline.color, lineWidth: 1) }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(id)
+    }
+
+    private static let barButton: CGFloat = 56
+    private static let barHeight: CGFloat = 72
+
+    private func connectionText(_ server: PhoneModel) -> String {
+        switch server.connection {
+        case .connecting: "Connecting…"
+        case .connected: ""
+        case .unreachable: "Unreachable"
+        }
+    }
+
+    /// What home lists, for phone.log: each server's sessions with their space counts.
+    private var shownSummary: String {
+        servers.servers.map { server in
+            "\(server.serverName)[\(server.sessions.map { "\($0.name):\($0.spaces.count)" }.joined(separator: ","))]"
+        }.joined(separator: " ")
+    }
+
+    /// Checks drive home through launch environment: `WHEEL_SHOW_SESSION=<server>/<session>` shows that server's session
+    /// by names, `WHEEL_START_SPACE=<name>` opens that space from home as a row's tap does, and `WHEEL_HOME_AGENTS=1`
+    /// opens the agents sheet.
+    private func driveFromEnvironment() async {
+        #if DEBUG
+        let env = ProcessInfo.processInfo.environment
+        if let spec = env["WHEEL_SHOW_SESSION"], let slash = spec.firstIndex(of: "/") {
+            let (serverName, sessionName) = (String(spec[..<slash]), String(spec[spec.index(after: slash)...]))
+            for _ in 0 ..< 30 where !servers.servers.contains(where: { $0.serverName == serverName && $0.sessions.contains { $0.name == sessionName } }) {
+                try? await Task.sleep(for: .seconds(1))
+            }
+            if let server = servers.servers.first(where: { $0.serverName == serverName }), let session = server.sessions.first(where: { $0.name == sessionName }) {
+                Log.info("home: show session \(serverName)/\(sessionName)")
+                servers.show(session: session.id, of: server)
+            } else {
+                Log.info("home: no session \(spec)")
+            }
+        }
+        if let name = env["WHEEL_START_SPACE"] {
+            for _ in 0 ..< 30 where !servers.servers.contains(where: { $0.spaces.contains { $0.name == name } }) {
+                try? await Task.sleep(for: .seconds(1))
+            }
+            if let server = servers.servers.first(where: { $0.spaces.contains { $0.name == name } }),
+               let space = server.spaces.first(where: { $0.name == name }) {
+                Log.info("home: start space \(name)")
+                servers.open(space: space.id, of: server)
+            }
+        }
+        if env["WHEEL_HOME_AGENTS"] == "1" { agentsOpen = true }
+        #endif
+    }
+}
+
+/// A space's tile on home: its focused pane's logo or symbol on a 34 pt rounded square, a second square peeking above
+/// it when the space holds more than one pane, and an orange dot at the top right while an agent needs the person.
+private struct SpaceTile: View {
+    let space: SpaceInfo
+    let needsYou: Bool
+
+    var body: some View {
+        let panes = space.allPanes
+        let focused = panes.first { $0.id == space.focus } ?? panes.first
+        ZStack(alignment: .topTrailing) {
+            if panes.count > 1 {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Racks.Tone.textTertiary.color.opacity(0.55))
+                    .frame(width: Racks.Space.tile - 6, height: Racks.Space.tile)
+                    .offset(x: -3, y: -5)
+            }
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Racks.Tone.surfaceRaised.color)
+                .overlay { icon(focused?.kind).padding(8) }
+                .frame(width: Racks.Space.tile, height: Racks.Space.tile)
+            Circle().fill(Racks.Tone.needsYou.color)
+                .overlay { Circle().strokeBorder(Racks.Tone.surfaceCard.color, lineWidth: 1.5) }
+                .frame(width: 11, height: 11)
+                .offset(x: 3, y: -3)
+                .opacity(needsYou ? 1 : 0)
+        }
+        .frame(width: Racks.Space.tile, height: Racks.Space.tile)
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private func icon(_ kind: PaneKind?) -> some View {
+        switch kind {
+        case let .agent(_, harness, _)?: AgentLogo(agent: harness)
+        case let .terminal(_, found?)?: AgentLogo(agent: found.name)
+        case let kind?: Image(systemName: paneSymbol(kind)).resizable().scaledToFit().foregroundStyle(Racks.Tone.textSecondary.color)
+        case nil: Image(systemName: "square.dashed").resizable().scaledToFit().foregroundStyle(Racks.Tone.textTertiary.color)
+        }
+    }
+}

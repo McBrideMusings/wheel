@@ -92,45 +92,8 @@ public struct SessionView: Equatable, Sendable {
     }
 }
 
-/// The words the title menu's rows carry under each name.
+/// What home asks before closing a space.
 public enum SessionCaption {
-    /// "4 panes · 2 working · 1 needs you": the space's pane count, then how many of its agent
-    /// panes are at each rank `shown` lists, most urgent first. Idle panes add nothing.
-    public static func space(_ space: SpaceInfo, shown: Set<StatusRank>) -> String {
-        let panes = space.root.panes.count
-        return ([panes == 1 ? "1 pane" : "\(panes) panes"] + counts(space.paneStatuses.values.map(\.rank), shown: shown))
-            .joined(separator: " · ")
-    }
-
-    /// "3 spaces · 1 needs you · 2 working": the session's space count, then how many of its spaces
-    /// are at each rank `shown` lists; a session with none of those says "idle".
-    public static func session(_ session: SessionInfo, spaces: [SpaceInfo], shown: Set<StatusRank>) -> String {
-        let held = spaces.filter { session.spaces.contains($0.id) }
-        let count = session.spaces.count
-        let ranks = counts(held.compactMap { $0.status?.rank }, shown: shown)
-        return ([count == 1 ? "1 space" : "\(count) spaces"] + (ranks.isEmpty ? ["idle"] : ranks)).joined(separator: " · ")
-    }
-
-    /// The highest rank among a session's spaces, for its dot; nil when none has a status.
-    public static func rank(of session: SessionInfo, spaces: [SpaceInfo]) -> StatusRank? {
-        let held = Set(spaces.filter { session.spaces.contains($0.id) }.compactMap { $0.status?.rank })
-        return StatusRank.allCases.first(where: held.contains)
-    }
-
-    private static func counts(_ ranks: [StatusRank], shown: Set<StatusRank>) -> [String] {
-        StatusRank.allCases.filter { $0 != .idle && shown.contains($0) }.compactMap { rank in
-            let n = ranks.filter { $0 == rank }.count
-            guard n > 0 else { return nil }
-            switch rank {
-            case .needsYou: return "\(n) needs you"
-            case .stopped: return "\(n) stopped"
-            case .working: return "\(n) working"
-            case .done: return "\(n) done"
-            case .idle: return nil
-            }
-        }
-    }
-
     /// The question asked before closing a space whose agents are working, or nil when none is:
     /// "Close wheel? 2 agents are working. Closing ends them and every terminal in it."
     public static func closeQuestion(_ space: SpaceInfo) -> String? {

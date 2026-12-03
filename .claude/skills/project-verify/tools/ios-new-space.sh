@@ -37,10 +37,10 @@ launch() { # launch <WHEEL_NEW_SPACE value>: pairs on the first launch, reuses t
   xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
   if [ -z "${PAIRED:-}" ]; then
     local code; code="$(w remote pair --address 127.0.0.1)"
-    SIMCTL_CHILD_WHEEL_NEW_SPACE="$1" SIMCTL_CHILD_WHEEL_PAIR_JSON="$code" xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
+    SIMCTL_CHILD_WHEEL_NEW_SPACE="$1" SIMCTL_CHILD_WHEEL_PAIR_JSON="$code" SIMCTL_CHILD_WHEEL_START_SPACE=notes xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
     PAIRED=1
   else
-    SIMCTL_CHILD_WHEEL_NEW_SPACE="$1" xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
+    SIMCTL_CHILD_WHEEL_NEW_SPACE="$1" SIMCTL_CHILD_WHEEL_START_SPACE=notes xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
   fi
 }
 plog() { grep -q -- "$1" "$PLOG" 2>/dev/null; }

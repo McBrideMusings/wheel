@@ -119,7 +119,7 @@ PX_PID=$!
 relay() { curl -sf "http://127.0.0.1:$CPORT/$1" >/dev/null; }
 check "the relay to wheeld's remote port is up" poll 20 sh -c "(exec 3<>/dev/tcp/127.0.0.1/$PXPORT)"
 code="$(w remote pair --address "$HOST" | sed "s/:$RPORT\//:$PXPORT\//")"
-SIMCTL_CHILD_WHEEL_PAIR_JSON="$code" SIMCTL_CHILD_WHEEL_NOTIFICATIONS=off xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
+SIMCTL_CHILD_WHEEL_PAIR_JSON="$code" SIMCTL_CHILD_WHEEL_NOTIFICATIONS=off SIMCTL_CHILD_WHEEL_START_SPACE=proj xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
 check "the phone pairs at $HOST" poll 40 plog "connected to wss://$HOST:$PXPORT/ws"
 check "the phone loads the pane's loopback page under its own scheme" poll 30 plog "browser pane $PANE loading wheel-loopback://localhost:$SPORT/"
 check "the page arrives through wheeld's /loopback" poll 30 plog "browser pane $PANE loaded"
@@ -378,7 +378,7 @@ check "the Mac's browser did not move when the home changed" sh -c "[ \"\$('$WHE
 xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
 rm -f "$PLOG"
 # The pairing code is single use: the relaunched app reconnects with the credential it saved.
-SIMCTL_CHILD_WHEEL_NOTIFICATIONS=off xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
+SIMCTL_CHILD_WHEEL_NOTIFICATIONS=off SIMCTL_CHILD_WHEEL_START_SPACE=proj xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
 check "the relaunched phone opens at the new home" poll 40 plog "browser pane $PANE loading wheel-loopback://localhost:$SPORT/index.html"
 check "dom h1 --on phone returns the home page's heading" poll 20 dom_is h1 '<h1>Bicycle</h1>'
 

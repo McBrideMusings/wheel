@@ -41,7 +41,7 @@ rm -f "$PLOG"
 plog() { grep -q -- "$1" "$PLOG" 2>/dev/null; }
 
 code="$(w remote pair --address "$HOST")"
-SIMCTL_CHILD_WHEEL_PAIR_JSON="$code" xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
+SIMCTL_CHILD_WHEEL_PAIR_JSON="$code" SIMCTL_CHILD_WHEEL_START_SPACE=proj xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
 check "the phone pairs at $HOST" poll 40 plog "connected to wss://$HOST:$RPORT/ws"
 check "the web pane's folder loads with 200" poll 30 plog "web pane $PANE page wheel-page://pages/artifacts/$PANE/ -> 200"
 check "the page finishes loading" poll 30 plog "web pane $PANE loaded, status 200"

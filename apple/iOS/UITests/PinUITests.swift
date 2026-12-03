@@ -17,7 +17,8 @@ final class PinUITests: XCTestCase {
         app = .paired(pair)
         app.launch()
         allowNotifications()
-        XCTAssertTrue(app.buttons["Pane menu"].waitForExistence(timeout: 40))
+        app.openSpace()
+        XCTAssertTrue(app.paneMenu.waitForExistence(timeout: 40))
         XCTAssertTrue(pages("[grid] grid grid"), "three pages before any pin")
         XCTAssertFalse(sheet.exists, "no pins, no sheet")
 
@@ -29,15 +30,16 @@ final class PinUITests: XCTestCase {
         shot("low")
         sync("pinned")
 
-        // 3, 4. A drag on the header moves it through full, high, low and header; full covers everything under the bar.
-        let title = app.buttons["space switcher"].frame
-        drag(toY: title.maxY + 4)
+        // 3, 4. A drag on the header moves it through full, high, low and header; full covers the pages, their headers
+        // included. The `pages` element spans the pager, so its top is the pages' top.
+        let top = app.descendants(matching: .any)["pages"].frame.minY
+        drag(toY: top + 4)
         XCTAssertTrue(at("full"))
-        // At full the sheet fills the area under the bar, so its frame is the area the other positions divide.
+        // At full the sheet fills the pages' area, so its frame is the area the other positions divide.
         area = sheet.frame
         let header = app.otherElements["pin sheet header"].frame
-        XCTAssertGreaterThanOrEqual(header.minY, title.maxY, "the top bar stays uncovered: \(header) under \(title)")
-        XCTAssertLessThanOrEqual(header.minY, title.maxY + 20, "at full the sheet reaches the top bar: \(header) under \(title)")
+        XCTAssertGreaterThanOrEqual(header.minY, top - 1, "the sheet stays inside the pages: \(header) from \(top)")
+        XCTAssertLessThanOrEqual(header.minY, top + 20, "at full the sheet reaches the pages' top: \(header) from \(top)")
         shot("full")
         drag(toFraction: 0.7)
         XCTAssertTrue(at("high"))
@@ -95,7 +97,7 @@ final class PinUITests: XCTestCase {
         let unpin = menuRow("Unpin")
         XCTAssertTrue(unpin.waitForExistence(timeout: 5))
         unpin.tap()
-        XCTAssertTrue(app.buttons["Pane menu"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.paneMenu.waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["no panes"].exists, "the agent is a page again")
         XCTAssertTrue(at("low"))
         sync("unpinned")
@@ -103,7 +105,8 @@ final class PinUITests: XCTestCase {
         // 8. Pins survive a relaunch; the pairing code is spent, so the relaunch uses the saved credential.
         // The pairing code is spent; the relaunch connects with the credential the first launch saved.
         app.relaunchFromKeychain()
-        XCTAssertTrue(app.buttons["Pane menu"].waitForExistence(timeout: 40))
+        app.openSpace()
+        XCTAssertTrue(app.paneMenu.waitForExistence(timeout: 40))
         XCTAssertTrue(at("low"), "the pins came back with the sheet")
         // The script closes the web pane here: a pinned pane that closes leaves the pins.
         sync("relaunch")
@@ -128,7 +131,7 @@ final class PinUITests: XCTestCase {
     }
 
     private var sheet: XCUIElement { app.otherElements["pin sheet"] }
-    /// The area under the top bar the sheet's positions divide, read at full.
+    /// The pages' area the sheet's positions divide, read at full.
     private var area = CGRect.zero
     private var menuValue: String? { app.buttons["pin sheet menu"].value as? String }
 
@@ -136,14 +139,14 @@ final class PinUITests: XCTestCase {
         app.otherElements.matching(NSPredicate(format: "identifier == 'pin sheet' AND value == %@", position)).firstMatch.waitForExistence(timeout: 5)
     }
 
-    /// The `pages` element behind the top bar reads `value`.
+    /// The `pages` element behind the pager reads `value`.
     private func pages(_ value: String) -> Bool {
         app.otherElements.matching(NSPredicate(format: "identifier == 'pages' AND value == %@", value)).firstMatch.waitForExistence(timeout: 10)
     }
 
     /// The ⋯ on the page shown, then Pin.
     private func pin() {
-        app.buttons["Pane menu"].tap()
+        app.paneMenu.tap()
         let pin = app.buttons["Pin"]
         XCTAssertTrue(pin.waitForExistence(timeout: 5), "the pane menu offers Pin")
         pin.tap()

@@ -37,7 +37,7 @@ xcrun simctl spawn "$UDID" defaults delete "$BUNDLE" speech.stt >/dev/null 2>&1
 launch() { # launch <settings tab>: (re)start the app paired, on that Settings tab
   xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
   local code; code="$(w remote pair --address 127.0.0.1)"
-  SIMCTL_CHILD_WHEEL_PAIR_JSON="$code" SIMCTL_CHILD_WHEEL_SETTINGS="$1" xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
+  SIMCTL_CHILD_WHEEL_PAIR_JSON="$code" SIMCTL_CHILD_WHEEL_SETTINGS="$1" SIMCTL_CHILD_WHEEL_START_SPACE=a xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
 }
 plog() { grep -q -- "$1" "$PLOG" 2>/dev/null; }
 wait_plog() { poll "${2:-30}" plog "$1"; }
@@ -65,7 +65,7 @@ check "no model downloaded before asked" sh -c "! grep -q 'speech settings: down
 launch_do() { # launch_do <action>: relaunch on Speech running one Settings › Speech action
   xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
   local code; code="$(w remote pair --address 127.0.0.1)"
-  SIMCTL_CHILD_WHEEL_PAIR_JSON="$code" SIMCTL_CHILD_WHEEL_SETTINGS=speech SIMCTL_CHILD_WHEEL_SPEECH_DO="$1" xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
+  SIMCTL_CHILD_WHEEL_PAIR_JSON="$code" SIMCTL_CHILD_WHEEL_SETTINGS=speech SIMCTL_CHILD_WHEEL_SPEECH_DO="$1" SIMCTL_CHILD_WHEEL_START_SPACE=a xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
 }
 launch_do download:vad
 check "Silero VAD downloads" wait_plog "speech settings: Silero VAD v6 downloaded" 90

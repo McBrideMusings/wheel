@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# § 7 Status dots on the phone: the iOS app draws the status the daemon sends in the carousel's top
-# bar (the space's dot beside its name, the shown pane's dot beside its menu) and `status.dots`
-# hides ranks. Installs the built WheelPhone into a pool simulator, pairs it with this script's
+# § 7 Status dots on the phone: the iOS app draws the status the daemon sends on home (a space row's
+# orange dot while an agent needs the person, its ••• while one works) and `status.dots` hides
+# ranks. Installs the built WheelPhone into a pool simulator, pairs it with this script's
 # own daemon and reads the app's phone.log. Shots (simctl io) go to $WHEEL_SHOTS (default:
 # $SCR/shots), one per state and theme.
 #

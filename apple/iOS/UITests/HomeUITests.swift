@@ -1,0 +1,114 @@
+import XCTest
+
+/// Drives home (HANDOFF.md R1) with real taps against a wheeld that `.claude/skills/project-verify/tools/ios-home.sh` set
+/// up: session Main = wheel (two agents working, two idle), alpha (agents that will wait) and beta; Mobile = app; Games =
+/// chess. The script passes `WHEEL_PAIR_JSON`, `WHEEL_SYNC_DIR` and `WHEEL_SHOTS` as TEST_RUNNER_ variables; at each step
+/// the test writes `<sync>/step-<name>` and waits for the script's `<sync>/ack-<name>`.
+@MainActor
+final class HomeUITests: XCTestCase {
+    private let env = ProcessInfo.processInfo.environment
+    private var app: XCUIApplication!
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    func testHome() throws {
+        let pair = try XCTUnwrap(env["WHEEL_PAIR_JSON"], "WHEEL_PAIR_JSON")
+        app = .paired(pair)
+        app.launch()
+        allowNotifications()
+
+        // The app opens on home: every session of the server, Main's spaces in session order, 52 pt rows or taller.
+        let rows = ["wheel", "alpha", "beta"].map { app.buttons["space \($0)"] }
+        XCTAssertTrue(rows[0].waitForExistence(timeout: 40), "home lists wheel once paired")
+        for session in ["Main", "Mobile", "Games"] {
+            XCTAssertTrue(any("session \(session)").exists, "home shows session \(session)")
+        }
+        XCTAssertTrue(app.buttons["space app"].exists && app.buttons["space chess"].exists, "every session's spaces are listed")
+        XCTAssertTrue(rows[0].frame.minY < rows[1].frame.minY && rows[1].frame.minY < rows[2].frame.minY, "Main's spaces in session order")
+        XCTAssertGreaterThanOrEqual(rows[0].frame.height, 52, "a home row is at least 52 pt")
+        XCTAssertFalse(any("pages").exists, "home is not a space's pages")
+        XCTAssertTrue(waitUntil { (rows[0].value as? String) == "working" }, "wheel shows ••• while its agents work, has '\(rows[0].value as? String ?? "nil")'")
+        let eye = app.buttons["home agents"]
+        XCTAssertEqual(eye.value as? String ?? "", "", "nothing waits: no dot on the eye")
+        shot("quiet")
+        sync("quiet")
+
+        // Four agents wait, one in Games: alpha's row and the eye carry the orange dot.
+        XCTAssertTrue(waitUntil { (rows[1].value as? String) == "needs you" }, "alpha needs you, has '\(rows[1].value as? String ?? "nil")'")
+        XCTAssertTrue(waitUntil { (eye.value as? String) == "needs you" }, "the eye has its dot")
+        shot("waiting")
+        sync("waiting")
+
+        // ⌄ collapses a session and expands it again.
+        app.buttons["collapse Games"].tap()
+        XCTAssertTrue(waitUntil { !self.app.buttons["space chess"].exists }, "Games collapsed")
+        app.buttons["collapse Games"].tap()
+        XCTAssertTrue(app.buttons["space chess"].waitForExistence(timeout: 5), "Games expanded")
+
+        // Search narrows every session's spaces.
+        app.buttons["home search"].tap()
+        let field = app.textFields["home search field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("alp")
+        XCTAssertTrue(waitUntil { !rows[0].exists && !rows[2].exists && rows[1].exists }, "only alpha matches 'alp'")
+        shot("search")
+        app.buttons["home search"].tap()
+        XCTAssertTrue(rows[0].waitForExistence(timeout: 5), "closing search lists every space again")
+
+        // A row opens the space: one header on the page, nothing above it; back returns home.
+        rows[1].tap()
+        XCTAssertTrue(waitUntil { self.app.pageTitle.label.contains("alpha") }, "the page names alpha, has '\(app.pageTitle.label)'")
+        XCTAssertFalse(app.buttons["home agents"].exists, "home gave way to the space")
+        XCTAssertLessThan(app.pageBack.frame.minY, 80, "the page's own header is the top row")
+        shot("space")
+        sync("opened")
+        app.pageBack.tap()
+        XCTAssertTrue(eye.waitForExistence(timeout: 5), "back goes home")
+
+        // The eye lists the agents; Allow answers one from its tile.
+        eye.tap()
+        let allow = app.buttons["tile allow"].firstMatch
+        XCTAssertTrue(allow.waitForExistence(timeout: 10), "the agents sheet shows a waiting request")
+        let chess = any("agents list").staticTexts.matching(NSPredicate(format: "label CONTAINS 'chess'")).firstMatch
+        XCTAssertTrue(chess.waitForExistence(timeout: 5), "the eye lists chess's agent, in a session the phone is not showing")
+        shot("agents")
+        allow.tap()
+        sync("allowed")
+    }
+
+    private func any(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id] }
+
+    /// Polls up to 15 s for `condition`.
+    private func waitUntil(_ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline {
+            if condition() { return true }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        return condition()
+    }
+
+    /// Saves the screen as `<shots>/home-<name>.png`; the app draws home dark only.
+    private func shot(_ name: String) {
+        guard let dir = env["WHEEL_SHOTS"] else { return }
+        Thread.sleep(forTimeInterval: 1.0)
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/home-\(name).png"))
+    }
+
+    private func sync(_ step: String) {
+        guard let dir = env["WHEEL_SYNC_DIR"] else { return }
+        FileManager.default.createFile(atPath: "\(dir)/step-\(step)", contents: nil)
+        let ack = "\(dir)/ack-\(step)"
+        let deadline = Date().addingTimeInterval(60)
+        while !FileManager.default.fileExists(atPath: ack) && Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: ack), "the script acknowledged \(step)")
+    }
+
+    private func allowNotifications() {
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
+        if allow.waitForExistence(timeout: 10) { allow.tap() }
+    }
+}

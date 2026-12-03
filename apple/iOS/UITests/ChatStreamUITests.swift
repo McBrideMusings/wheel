@@ -18,6 +18,7 @@ final class ChatStreamUITests: XCTestCase {
         app = .paired(pair)
         app.launch()
         allowNotifications()
+        app.openSpace()
         XCTAssertTrue(app.buttons["agent-header"].waitForExistence(timeout: 40), "the chat shows once paired")
         sync("ready")
 

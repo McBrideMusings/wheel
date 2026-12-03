@@ -5,7 +5,7 @@
 # writes `$SYNC/step-<name>`; this script makes the agent work, checks wheeld, then acks.
 #
 # Needs WHEEL_IOS_DERIVED_DATA: a build-for-testing of the WheelPhone scheme for the simulator (see
-# project-verify § iOS title menu). Run with `env -u WHEEL_SPACE -u WHEEL_PANE`.
+# project-verify § iPhone home). Run with `env -u WHEEL_SPACE -u WHEEL_PANE`.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/ios-ui-lib.sh"
 

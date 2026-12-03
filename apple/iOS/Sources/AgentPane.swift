@@ -14,6 +14,8 @@ struct AgentPane: View {
     /// Nil where the chat is embedded in another pane, which has no carousel to go back to.
     var back: (() -> Void)?
     var switcher: (() -> Void)?
+    /// Opens Settings from the header's ⋯, which then holds the pane's actions; nil where the chat is embedded.
+    var settings: (() -> Void)?
     @State private var keyboardUp = false
     @State private var tasksOpen = false
     /// The transcript row of the tool call whose sheet is open.
@@ -29,7 +31,7 @@ struct AgentPane: View {
         let tray = model.trays[pane]
         VStack(spacing: 0) {
             AgentHeader(model: model, pane: pane, agent: agent, harness: harness, chat: chat,
-                        back: back, switcher: switcher, voice: openVoice)
+                        back: back, switcher: switcher, voice: openVoice, settings: settings)
             TranscriptView(
                 chat: chat,
                 empty: "Give this agent a task.",

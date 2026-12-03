@@ -17,6 +17,8 @@ struct AgentHeader: View {
     let switcher: (() -> Void)?
     /// Opens voice mode; nil where it is not offered.
     let voice: (() -> Void)?
+    /// Opens Settings; with it the ⋯ also holds the pane's actions. Nil where the chat is embedded in another pane.
+    var settings: (() -> Void)?
     @State private var usageOpen = false
 
     private var info: PaneHeaderInfo? { model.logins[pane] }
@@ -76,22 +78,19 @@ struct AgentHeader: View {
                 .accessibilityLabel("Usage")
                 .accessibilityValue(chat.context.map { "context \($0.percent) percent used" } ?? "no figure yet")
                 .accessibilityIdentifier("context ring")
-                Menu {
-                    if let switcher { Button("Panes", systemImage: "rectangle.on.rectangle", action: switcher) }
-                    if let voice { Button("Voice mode", systemImage: "waveform", action: voice) }
-                    if let mode = chat.config.first(where: { $0.category == "mode" }), case let .select(current, choices) = mode.kind {
-                        Picker(mode.name, selection: Binding(get: { current }, set: { model.setConfig(chat, mode, to: $0) })) {
-                            ForEach(choices) { Text($0.name).tag($0.value) }
-                        }
+                if let settings, let kind = model.kind(ofPane: pane) {
+                    PaneMenu(model: model, pane: pane, kind: kind, openSettings: settings) {
+                        chatItems
+                        Divider()
+                    } label: {
+                        moreLabel
                     }
-                } label: {
-                    Image(systemName: "ellipsis").font(.system(size: Racks.Chat.moreIcon, weight: .semibold))
-                        .foregroundStyle(Racks.Tone.textPrimary.color)
-                        .frame(width: Racks.Chat.headerInnerWidth, height: Racks.Chat.headerInner)
-                        .contentShape(Rectangle())
+                    .accessibilityIdentifier("agent more")
+                } else {
+                    Menu { chatItems } label: { moreLabel }
+                        .accessibilityLabel("More")
+                        .accessibilityIdentifier("agent more")
                 }
-                .accessibilityLabel("More")
-                .accessibilityIdentifier("agent more")
             }
             .padding(.leading, Racks.Chat.headerPillLeading).padding(.trailing, Racks.Chat.headerPillTrailing)
             .frame(height: Racks.Chat.headerControl)
@@ -107,6 +106,23 @@ struct AgentHeader: View {
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)
         }
+    }
+
+    @ViewBuilder private var chatItems: some View {
+        if let switcher { Button("Panes", systemImage: "rectangle.on.rectangle", action: switcher) }
+        if let voice { Button("Voice mode", systemImage: "waveform", action: voice) }
+        if let mode = chat.config.first(where: { $0.category == "mode" }), case let .select(current, choices) = mode.kind {
+            Picker(mode.name, selection: Binding(get: { current }, set: { model.setConfig(chat, mode, to: $0) })) {
+                ForEach(choices) { Text($0.name).tag($0.value) }
+            }
+        }
+    }
+
+    private var moreLabel: some View {
+        Image(systemName: "ellipsis").font(.system(size: Racks.Chat.moreIcon, weight: .semibold))
+            .foregroundStyle(Racks.Tone.textPrimary.color)
+            .frame(width: Racks.Chat.headerInnerWidth, height: Racks.Chat.headerInner)
+            .contentShape(Rectangle())
     }
 
     private var card: some View {

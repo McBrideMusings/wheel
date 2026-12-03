@@ -15,7 +15,11 @@ struct PhoneApp: App {
         WindowGroup {
             Group {
                 if let model = servers.shown, !model.certificateMismatch, !model.credentialRefused {
-                    SpaceCarousel(model: model, servers: servers)
+                    if servers.home {
+                        HomeView(model: model, servers: servers)
+                    } else {
+                        SpaceCarousel(model: model, servers: servers)
+                    }
                 } else {
                     // A server that refuses this phone is paired again in place; with none paired, the first one is.
                     PairView(model: servers.shown ?? servers.adding, servers: servers)
