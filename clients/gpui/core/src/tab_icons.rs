@@ -71,6 +71,11 @@ pub fn for_harness(harness: &str) -> Option<&'static Glyph> {
     GLYPHS.iter().find(|g| g.id == harness)
 }
 
+/// The tile of one of Wheel's own pane kinds (`terminal`, `browser`).
+pub fn own(id: &str) -> &'static Glyph {
+    GLYPHS.iter().find(|g| g.id == id).expect("the catalogue has Wheel's own tiles")
+}
+
 /// The entry whose key is `candidate`, or ends it after a `/`, comparing ASCII letters without
 /// case; the longest such key wins. A key such as `./gradlew` names a file run from its own
 /// folder, so it matches without the `./`.

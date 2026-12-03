@@ -77,7 +77,7 @@ pub const MODES: [(&str, &str, &str); 2] = [
 ];
 
 /// What a pane's tile draws: its program's mark on the program's colour (Rex's tab glyphs), else
-/// a lettermark for its kind.
+/// the browser's or terminal's tile or a lettermark for its kind.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tile {
     Glyph(&'static Glyph),
@@ -97,23 +97,26 @@ impl Tile {
 /// A pane's tile: the agent's harness, else the program holding a terminal's foreground, else
 /// the pane's kind.
 pub fn tile(leaf: &Leaf) -> Tile {
-    leaf.harness
-        .as_deref()
-        .and_then(tab_icons::for_harness)
-        .or_else(|| leaf.program.as_ref().filter(|_| leaf.kind == "terminal").and_then(tab_icons::for_program))
-        .map_or_else(|| Tile::Letters(tile_mark(&leaf.kind)), Tile::Glyph)
+    leaf.program
+        .as_ref()
+        .filter(|_| leaf.kind == "terminal" && leaf.harness.as_deref().and_then(tab_icons::for_harness).is_none())
+        .and_then(tab_icons::for_program)
+        .map_or_else(|| kind_tile(&leaf.kind, leaf.harness.as_deref()), Tile::Glyph)
 }
 
-/// The lettermark of a pane whose program has no glyph, by the pane's kind.
-pub fn tile_mark(kind: &str) -> &'static str {
-    match kind {
+/// The tile of `kind` with no program to name: the harness's mark, else the browser's tile or
+/// the kind's lettermark, else (a terminal, an empty pane) the terminal's.
+pub fn kind_tile(kind: &str, harness: Option<&str>) -> Tile {
+    if let Some(glyph) = harness.and_then(tab_icons::for_harness) {
+        return Tile::Glyph(glyph);
+    }
+    Tile::Letters(match kind {
         "agent" => "AI",
-        "terminal" => ">_",
-        "browser" => "◎",
         "web" => "≡",
         "plugin" => "◇",
-        _ => "·",
-    }
+        "browser" => return Tile::Glyph(tab_icons::own("browser")),
+        _ => return Tile::Glyph(tab_icons::own("terminal")),
+    })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -276,7 +279,7 @@ mod tests {
         row.chips.iter().map(|c| frame_id(&c.hit).unwrap_or_else(|| "title".into())).collect()
     }
     fn tab(id: &str, panes: usize, shown: bool) -> Tab {
-        Tab { id: id.into(), name: format!("space {id}"), marks: vec![Tile::Letters(">_"); panes], shown }
+        Tab { id: id.into(), name: format!("space {id}"), marks: vec![Tile::Letters("AI"); panes], shown }
     }
     fn shown(tabs: Vec<Tab>, agents_mode: bool, needs_you: bool) -> Shown {
         Shown { session: "rex-style-header".into(), host: "Studio".into(), host_icon: "laptopcomputer".into(), tabs, agents_mode, agents_offered: true, needs_you, sidebar: false }
@@ -363,8 +366,10 @@ mod tests {
         assert_eq!(tile(&leaf("agent", Some("claude"), None)).name(), "claude");
         assert_eq!(tile(&leaf("terminal", Some("codex"), Some("node"))).name(), "codex", "the harness wins over the program running it");
         assert_eq!(tile(&leaf("terminal", None, Some("nvim"))).name(), "neovim");
-        assert_eq!(tile(&leaf("terminal", None, Some("zsh"))).name(), ">_", "a shell at its prompt keeps the lettermark");
-        assert_eq!(tile(&leaf("terminal", None, Some("frobnicate"))).name(), ">_");
+        assert_eq!(tile(&leaf("terminal", None, Some("zsh"))).name(), "terminal", "a shell at its prompt draws the terminal's tile");
+        assert_eq!(tile(&leaf("empty", None, None)).name(), "terminal");
+        assert_eq!(tile(&leaf("terminal", None, Some("frobnicate"))).name(), "terminal");
+        assert_eq!(tile(&leaf("browser", None, None)).name(), "browser");
         assert_eq!(tile(&leaf("web", None, Some("nvim"))).name(), "≡", "only a terminal's program counts");
         assert_eq!(tile(&leaf("agent", Some("gemini-cli"), None)).name(), "AI");
     }

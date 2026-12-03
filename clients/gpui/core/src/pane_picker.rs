@@ -2,6 +2,7 @@
 //! plugin pane and artifact of the space. Pure state and the ranker, so the view draws it and a
 //! check reads it back. The ranker's cases live in `clients/shared/pane-picker-ranker.json`, the
 //! fixture the Swift ranker reads too.
+use crate::header;
 use serde::Deserialize;
 
 /// What a picked item turns the pane into. The order is the ranker's tie-break.
@@ -25,16 +26,6 @@ impl Kind {
             Kind::Artifact => "artifact",
         }
     }
-    /// The SF Symbol drawn beside the item.
-    pub fn symbol(self) -> &'static str {
-        match self {
-            Kind::Terminal => "terminal",
-            Kind::Browser => "globe",
-            Kind::Agent => "sparkle",
-            Kind::Plugin => "puzzlepiece.extension",
-            Kind::Artifact => "doc",
-        }
-    }
 }
 
 /// One thing the picker can open: `terminal`, `browser`, `agent:<name>`, `plugin:<plugin>/<pane>`
@@ -50,6 +41,21 @@ pub struct Item {
 impl Item {
     pub fn new(id: impl Into<String>, kind: Kind, name: impl Into<String>, title: impl Into<String>) -> Self {
         Self { id: id.into(), kind, name: name.into(), title: title.into() }
+    }
+    /// The tile the item's pane draws once opened.
+    pub fn tile(&self) -> header::Tile {
+        let kind = match self.kind {
+            Kind::Terminal => "terminal",
+            Kind::Browser => "browser",
+            Kind::Agent => "agent",
+            Kind::Plugin => "plugin",
+            Kind::Artifact => "web",
+        };
+        header::kind_tile(kind, self.agent())
+    }
+    /// The agent an `agent:<name>` item starts.
+    pub fn agent(&self) -> Option<&str> {
+        self.id.strip_prefix("agent:")
     }
     /// The title is a line of its own only when it says something the name does not.
     pub fn has_title(&self) -> bool {
@@ -241,6 +247,14 @@ mod tests {
         let hits = rank(&items, "bd");
         assert_eq!(hits.iter().map(|h| (h.item.kind, h.name_match.clone(), h.title_match.clone())).collect::<Vec<_>>(), [(Kind::Plugin, vec![0, 3], vec![]), (Kind::Artifact, vec![], vec![4, 8])]);
         assert!(rank(&items, "").is_empty());
+    }
+
+    #[test]
+    fn an_item_draws_the_tile_of_the_pane_it_opens() {
+        let tile = |id: &str, kind| Item::new(id, kind, "n", "n").tile().name();
+        assert_eq!(tile("terminal", Kind::Terminal), "terminal");
+        assert_eq!(["claude", "codex", "pi", "other"].map(|a| tile(&format!("agent:{a}"), Kind::Agent)), ["claude", "codex", "pi", "AI"]);
+        assert_eq!([tile("browser", Kind::Browser), tile("plugin:a/b", Kind::Plugin), tile("artifact:project/a", Kind::Artifact)], ["browser", "◇", "≡"]);
     }
 
     #[test]

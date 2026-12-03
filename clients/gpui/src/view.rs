@@ -2364,8 +2364,8 @@ impl Client {
         Some(serde_json::json!({
             "query": picker.query, "selected": picker.selected, "field_focused": picker.field_focused,
             "count": pane_picker::count(&picker.query, shown, total), "placeholder": pane_picker::placeholder(total),
-            "rows": rows.iter().map(|i| serde_json::json!({"id": i.id, "kind": i.kind.word(), "name": i.name})).collect::<Vec<_>>(),
-            "buttons": self.picker_buttons().iter().map(|(i, found)| serde_json::json!({"id": i.id, "enabled": found})).collect::<Vec<_>>(),
+            "rows": rows.iter().map(|i| serde_json::json!({"id": i.id, "kind": i.kind.word(), "name": i.name, "tile": i.tile().name()})).collect::<Vec<_>>(),
+            "buttons": self.picker_buttons().iter().map(|(i, found)| serde_json::json!({"id": i.id, "enabled": found, "tile": i.tile().name()})).collect::<Vec<_>>(),
             "button_row": frame("picker-buttons"), "field": frame("picker-field"), "artifact_error": self.picker_artifact_error(pane),
         }))
     }
@@ -2375,7 +2375,7 @@ impl Client {
         match item.kind {
             pane_picker::Kind::Terminal => self.set_kind(pane, NewPaneKind::Terminal),
             pane_picker::Kind::Browser => self.set_kind(pane, NewPaneKind::Browser),
-            pane_picker::Kind::Agent => self.ask_start_agent(pane, item.id.trim_start_matches("agent:")),
+            pane_picker::Kind::Agent => self.ask_start_agent(pane, item.agent().unwrap_or_default()),
             pane_picker::Kind::Plugin => {
                 if let Some((plugin, plugin_pane)) = item.id.trim_start_matches("plugin:").split_once('/') {
                     self.show_plugin(pane, plugin, plugin_pane);
