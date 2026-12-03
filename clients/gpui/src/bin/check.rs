@@ -3594,7 +3594,7 @@ async fn conversations(run: Run, agent_pane: String, agent_name: String, cli_pat
     } else {
         let level = agent_header["header_level"].as_u64().unwrap_or(0) as u8;
         ensure!(agent_header["more_menu"].as_array().is_some_and(|m| m.iter().any(|i| i == "conversations")), "the agent pane's header at level {level} offers Conversations nowhere: {agent_header}");
-        window.update(cx, |c, _, _| c.open_pane_menu(&agent_pane, 400., 100., level))?;
+        window.update(cx, |c, _, _| c.open_pane_menu(&agent_pane, 400., 100.))?;
         ensure!(window.update(cx, |c, _, _| c.choose_header_menu("conversations", &agent_pane))?, "the ⋯ menu did not run Conversations…");
         "menu"
     };
@@ -9409,7 +9409,7 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     let wide = state!();
     let header_kind = wide["panes"][grid_a.as_str()]["kind"].as_str().unwrap_or_default().to_owned();
     let wide_order = strings(&wide["panes"][grid_a.as_str()]["header_order"]);
-    ensure!(wide["panes"][grid_a.as_str()]["header_level"] == 0 && wide_order == ["split-right", "split-down", "duplicate", "zoom", "close"], "a wide {header_kind} header: level {} order {wide_order:?}", wide["panes"][grid_a.as_str()]["header_level"]);
+    ensure!(wide["panes"][grid_a.as_str()]["header_level"] == 0 && wide_order == ["screenshot", "split-right", "split-down", "duplicate", "zoom", "close"], "a wide {header_kind} header: level {} order {wide_order:?}", wide["panes"][grid_a.as_str()]["header_level"]);
     let (code, _) = call!("POST", format!("/paneheader?kind={header_kind}&control=zoom&placement=menu"));
     ensure!(code == 200, "paneheader zoom menu got {code}");
     let (code, _) = call!("POST", format!("/paneheader?kind={header_kind}&control=pop&placement=off"));
@@ -9439,7 +9439,7 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     };
     let mut narrowed = vec![];
     let mut last_width = frame(&wide, &grid_a)[2];
-    // About 287, 172 and 96 pt of the grid's 957: all five controls, then Zoom and Close, then
+    // About 287, 172 and 96 pt of the grid's 957: all six controls, then Zoom and Close, then
     // only Close.
     for (share, level) in [(0.3, 0), (0.18, 3), (0.1, 4)] {
         for s in &splits {
@@ -9451,6 +9451,8 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
         for id in &wide_order {
             let dropped = !order.contains(id);
             let offered = more.contains(id);
+            // A right-click offers it too (`menu`; Split and Close are listed there on their own).
+            ensure!(id != "screenshot" || !dropped || strings(&narrow["panes"][grid_a.as_str()]["menu"]).contains(id), "{id} dropped and not in the right-click menu: {}", narrow["panes"][grid_a.as_str()]["menu"]);
             ensure!(!dropped || offered, "{id} dropped from a {} pt header (level {}) and not in its ⋯ menu {more:?}", frame(&narrow, &grid_a)[2], narrow["panes"][grid_a.as_str()]["header_level"]);
         }
         ensure!(order.ends_with(&["close".to_owned()]), "a narrow header kept {order:?}");
@@ -9459,8 +9461,7 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     }
     // The pane menu (no ⋯ button in the bar) opens at the header's level.
     let narrow_now = state!();
-    let level_now = narrow_now["panes"][grid_a.as_str()]["header_level"].as_u64().unwrap_or(0) as u8;
-    window.update(cx, |c, _, _| c.open_pane_menu(&grid_a, 420., 120., level_now))?;
+    window.update(cx, |c, _, _| c.open_pane_menu(&grid_a, 420., 120.))?;
     let dots_open = until!("the pane menu opened", |s: &Value| s["pane_menu"]["pane"] == grid_a.as_str());
     ensure!(dots_open["pane_menu"]["level"] == narrow_now["panes"][grid_a.as_str()]["header_level"], "the ⋯ menu opened at level {} for a header at {}", dots_open["pane_menu"]["level"], narrow_now["panes"][grid_a.as_str()]["header_level"]);
     draw(window, Some(output.join("client-header-narrow-menu.png")), cx)?;
@@ -9517,8 +9518,8 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     ensure!(code == 200 && state!()["pane_info"].is_null(), "Esc left the Pane info popover open");
     header_report["info"] = json!({"fields": cli_fields.len(), "copied": copied.1, "menu_item": info_item["title"]});
     // Copy pane image (wheel-ynjo.8.4.3): the header's camera by a real press puts a PNG of the
-    // pane on the clipboard and posts "Copied <pane> as an image", which goes 3 s later; set to the
-    // ⋯ menu it is Copy Pane Image there and copies the same way.
+    // pane on the clipboard and posts "Copied <pane> as an image", which goes 3 s later; it is in
+    // the bar by default, and set to the ⋯ menu it is Copy Pane Image there and copies the same way.
     let png_on_clipboard = |cx: &mut AsyncApp| -> Result<Option<(u32, u32)>> {
         let image = window.update(cx, |_, _, cx| cx.read_from_clipboard().and_then(|item| item.entries().iter().find_map(|e| match e { gpui::ClipboardEntry::Image(i) => Some(i.clone()), _ => None })))?;
         Ok(image.filter(|i| i.format == gpui::ImageFormat::Png && i.bytes.starts_with(&[0x89, b'P', b'N', b'G'])).and_then(|i| image::load_from_memory(&i.bytes).ok().map(|d| (d.width(), d.height()))))
@@ -9526,8 +9527,6 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     window.update(cx, |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("nothing copied yet".into())))?;
     let notice = format!("Copied {grid_a} as an image");
     let has_notice = |s: &Value| s["toasts"].as_array().is_some_and(|t| t.iter().any(|x| x["id"] == "pane-image" && x["text"] == notice.as_str() && x["level"] == "notice"));
-    let (code, _) = call!("POST", format!("/paneheader?kind={header_kind}&control=screenshot&placement=bar"));
-    ensure!(code == 200, "paneheader screenshot bar got {code}");
     let camera = until!("the header drawing Copy pane image in the bar", |s: &Value| s["panes"][grid_a.as_str()]["header_buttons"]["screenshot"]["frame"].is_array())["panes"][grid_a.as_str()]["header_buttons"]["screenshot"]["frame"].clone();
     ensure!(camera.is_array(), "the header draws no Copy pane image button: {}", state!()["panes"][grid_a.as_str()]["header_order"]);
     let at = [camera[0].as_f64().unwrap_or(0.) + 9., camera[1].as_f64().unwrap_or(0.) + 9.];
@@ -9541,9 +9540,9 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     let notice_ms = posted.elapsed().as_millis();
     ensure!((1500..=5500).contains(&notice_ms), "the copied notice stayed {notice_ms} ms after it was seen, wanted about 3000");
     window.update(cx, |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("nothing copied yet".into())))?;
-    let (code, _) = call!("POST", format!("/paneheader?kind={header_kind}&reset=1"));
-    ensure!(code == 200, "paneheader reset got {code}");
-    let shot_in_menu = until!("the reset header leaving Copy pane image to the ⋯ menu", |s: &Value| strings(&s["panes"][grid_a.as_str()]["header_order"]) == wide_order);
+    let (code, _) = call!("POST", format!("/paneheader?kind={header_kind}&control=screenshot&placement=menu"));
+    ensure!(code == 200, "paneheader screenshot menu got {code}");
+    let shot_in_menu = until!("Copy pane image moved to the ⋯ menu", |s: &Value| !strings(&s["panes"][grid_a.as_str()]["header_order"]).contains(&"screenshot".to_owned()));
     let shot_item = shot_in_menu["panes"][grid_a.as_str()]["menu"].as_array().and_then(|m| m.iter().find(|i| i["id"] == "screenshot")).cloned().unwrap_or(Value::Null);
     ensure!(shot_item["title"] == "Copy Pane Image" && !strings(&shot_in_menu["panes"][grid_a.as_str()]["header_order"]).contains(&"screenshot".to_owned()), "Copy pane image set to the ⋯ menu: item {shot_item}, bar {:?}", shot_in_menu["panes"][grid_a.as_str()]["header_order"]);
     let (code, _) = call!("POST", format!("/panemenu?action=run&pane={grid_a}&item=screenshot"));
@@ -9551,6 +9550,9 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     until!("the menu item posting the copied notice", |s: &Value| has_notice(s));
     ensure!(png_on_clipboard(cx)?.is_some(), "the clipboard holds no PNG after the menu's Copy Pane Image");
     until!("the copied notice gone", |s: &Value| !has_notice(s));
+    let (code, _) = call!("POST", format!("/paneheader?kind={header_kind}&reset=1"));
+    ensure!(code == 200, "paneheader reset got {code}");
+    until!("the reset header drawing Copy pane image again", |s: &Value| strings(&s["panes"][grid_a.as_str()]["header_order"]) == wide_order);
     header_report["screenshot"] = json!({"png": [pane_png.0, pane_png.1], "notice_ms": notice_ms, "menu_item": shot_item["title"]});
     // The chat / terminal switch (wheel-ynjo.8.4.5). A shell with no agent has no other view: its
     // header and menu carry no switch and the command is disabled.
@@ -9585,7 +9587,7 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
         "button"
     } else {
         ensure!(strings(&switch_state["panes"][grid_b.as_str()]["more_menu"]).contains(&"switch-view".to_owned()), "the agent pane's header offers the switch nowhere: {}", switch_state["panes"][grid_b.as_str()]);
-        let (code, _) = call!("POST", format!("/panemenu?action=open&pane={grid_b}&x=420&y=120&level=header"));
+        let (code, _) = call!("POST", format!("/panemenu?action=open&pane={grid_b}&x=420&y=120"));
         ensure!(code == 200, "panemenu open got {code}");
         let (code, _) = call!("POST", format!("/panemenu?action=run&pane={grid_b}&item=switch-view"));
         ensure!(code == 200, "the ⋯ menu's Show in Terminal got {code}");
@@ -9602,7 +9604,7 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     ensure!(!strings(&in_menu["panes"][grid_b.as_str()]["header_order"]).contains(&"switch-view".to_owned()) && strings(&in_menu["panes"][grid_b.as_str()]["more_menu"]).contains(&"switch-view".to_owned()),
         "the switch set to the ⋯ menu: bar {:?}, menu {:?}", in_menu["panes"][grid_b.as_str()]["header_order"], in_menu["panes"][grid_b.as_str()]["more_menu"]);
     until_stand_in_ready(&grid_b, &mut connection, &mut layouts, window, cx).await?;
-    let (code, _) = call!("POST", format!("/panemenu?action=open&pane={grid_b}&x=420&y=120&level=header"));
+    let (code, _) = call!("POST", format!("/panemenu?action=open&pane={grid_b}&x=420&y=120"));
     ensure!(code == 200, "panemenu open got {code}");
     let (code, _) = call!("POST", format!("/panemenu?action=run&pane={grid_b}&item=switch-view"));
     ensure!(code == 200, "the ⋯ menu's Show as Chat got {code}");
@@ -9667,7 +9669,7 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     let menu_titles = |s: &Value| -> Vec<String> { s["panes"][browser_pane.as_str()]["menu"].as_array().into_iter().flatten().filter(|i| i["id"].as_str().is_some_and(|id| id.starts_with("browser:"))).filter_map(|i| i["title"].as_str().map(str::to_owned)).collect() };
     let presses_before = state!()["presses"].clone();
     if browser_from == "menu" {
-        let (code, _) = call!("POST", format!("/panemenu?action=open&pane={browser_pane}&x=420&y=120&level=header"));
+        let (code, _) = call!("POST", format!("/panemenu?action=open&pane={browser_pane}&x=420&y=120"));
         ensure!(code == 200, "panemenu open got {code}");
     }
     let (code, _) = call!("POST", format!("/panemenu?action=run&pane={browser_pane}&item=browser:reload"));

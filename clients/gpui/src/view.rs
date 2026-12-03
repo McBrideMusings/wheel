@@ -2858,7 +2858,7 @@ impl Client {
                         if e.modifiers.control {
                             cx.stop_propagation();
                             this.focus_pane(&id);
-                            this.open_pane_menu(&id, x, y, 0);
+                            this.open_pane_menu(&id, x, y);
                             cx.notify();
                             return;
                         }
@@ -2883,7 +2883,7 @@ impl Client {
                     move |this, e: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
                         this.focus_pane(&id);
-                        this.open_pane_menu(&id, f32::from(e.position.x), f32::from(e.position.y), 0);
+                        this.open_pane_menu(&id, f32::from(e.position.x), f32::from(e.position.y));
                         cx.notify();
                     }
                 }))

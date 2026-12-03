@@ -204,8 +204,8 @@ impl Client {
     /// first each control the header dropped at that level or the person moved to the menu, then
     /// the four splits, every space it can move to under its session's name, the kinds it can
     /// change to, a new space, a new little window (none until wheel-ynjo.7.5, so disabled), and
-    /// Close. A right-click asks at level 0; Split Right, Split Down and Close set to Off are left
-    /// out.
+    /// Close. `open_pane_menu` asks at the header's own level (`header_level`), so a control the bar
+    /// is not drawing is in the menu; Split Right, Split Down and Close set to Off are left out.
     pub fn header_menu(&self, pane: &str, level: u8) -> Vec<HeaderMenuItem> {
         let item = |id: String, title: String, enabled: bool| HeaderMenuItem { id, title, enabled };
         let Some(space) = self.space_holding(pane) else { return vec![] };
@@ -334,7 +334,7 @@ impl Client {
             "browser" => {
                 let at = self.header_button_frames(&pane).and_then(|f| f["browser"]["frame"].as_array().cloned()).map(|f| (f[0].as_f64().unwrap_or(0.) as f32, f[1].as_f64().unwrap_or(0.) as f32));
                 let (x, y) = at.unwrap_or((40., 40.));
-                self.open_pane_menu(&pane, x + BUTTON - MENU_W, y + BUTTON + 4., BROWSER_MENU);
+                self.open_pane_menu_at(&pane, x + BUTTON - MENU_W, y + BUTTON + 4., BROWSER_MENU);
             }
             "browser:back" => self.browser_press(&pane, Press::Back),
             "browser:forward" => self.browser_press(&pane, Press::Forward),
@@ -399,8 +399,13 @@ impl Client {
         self.run_header_menu(id, pane);
         true
     }
-    /// Open the menu of a header at `level` (0 for a right-click, the header's own for ⋯).
-    pub fn open_pane_menu(&mut self, pane: &str, x: f32, y: f32, level: u8) {
+    /// Open `pane`'s menu at the level its header draws, so it offers whatever the bar does not.
+    pub fn open_pane_menu(&mut self, pane: &str, x: f32, y: f32) {
+        let level = self.header_level(pane);
+        self.open_pane_menu_at(pane, x, y, level);
+    }
+    /// Open the menu `header_menu` lists for `level`, which may be `BROWSER_MENU`.
+    fn open_pane_menu_at(&mut self, pane: &str, x: f32, y: f32, level: u8) {
         self.close_space_menu();
         self.message_menu = None;
         self.link_menu = None;
@@ -442,10 +447,12 @@ impl Client {
     // MARK: The header's buttons
 
     /// The level `pane`'s header falls to for its width (PaneHeader.levels): the first whose
-    /// buttons leave the title its ideal width.
+    /// buttons leave the title its ideal width. A pane with no bar drawn (Agents mode, or not on
+    /// screen) is at the last level, so its menu offers every control the bar would hold.
     pub fn header_level(&self, pane: &str) -> u8 {
         let (leaves, _) = self.scene();
-        leaves.iter().find(|p| p.leaf.id == pane).map_or(0, |p| self.header_level_for(&p.leaf, p.rect.w))
+        let placed = leaves.iter().find(|p| p.leaf.id == pane).filter(|_| self.mode != "agents");
+        placed.map_or(*pane_header::LEVELS.end(), |p| self.header_level_for(&p.leaf, p.rect.w))
     }
     /// The level of a header `width` points wide over `leaf`.
     pub(super) fn header_level_for(&self, leaf: &Leaf, width: f32) -> u8 {

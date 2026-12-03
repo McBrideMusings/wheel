@@ -1550,7 +1550,7 @@ impl Client {
             .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 this.focus_pane(&menu_pane);
-                this.open_pane_menu(&menu_pane, f32::from(e.position.x), f32::from(e.position.y), 0);
+                this.open_pane_menu(&menu_pane, f32::from(e.position.x), f32::from(e.position.y));
                 cx.notify();
             }))
             .child(mark)
@@ -1562,7 +1562,7 @@ impl Client {
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     this.focus_pane(&dots_pane);
-                    this.open_pane_menu(&dots_pane, f32::from(e.position.x), f32::from(e.position.y), 0);
+                    this.open_pane_menu(&dots_pane, f32::from(e.position.x), f32::from(e.position.y));
                     cx.notify();
                 }))
                 .child("•••"));

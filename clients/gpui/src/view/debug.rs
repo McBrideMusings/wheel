@@ -658,17 +658,14 @@ impl Client {
                 }
                 None
             }
-            // A pane header's menu and buttons: `action` open (`pane`, optional `x`, `y`, and
-            // `level=header` for the ⋯ menu), close, or run (`pane`, `item`: a menu item's id or a
-            // header button's).
+            // A pane header's menu and buttons: `action` open (`pane`, optional `x`, `y`), close, or
+            // run (`pane`, `item`: a menu item's id or a header button's).
             "/panemenu" => {
                 match q("action").as_deref() {
                     Some("open") => {
                         let Some(pane) = q("pane").filter(|p| !self.header_menu(p, 0).is_empty()) else { return refuse(MISSING, "pane= names no pane in the grid") };
                         let num = |k: &str| q(k).and_then(|v| v.parse::<f32>().ok()).unwrap_or(40.);
-                        // `level=header` opens the ⋯ menu of the header as it is drawn; otherwise the right-click one.
-                        let level = if q("level").as_deref() == Some("header") { self.header_level(&pane) } else { 0 };
-                        self.open_pane_menu(&pane, num("x"), num("y"), level);
+                        self.open_pane_menu(&pane, num("x"), num("y"));
                     }
                     Some("close") => self.close_pane_menu(),
                     Some("run") => {
@@ -967,7 +964,7 @@ impl Client {
                 let mut entry = json!({
                     "space": space.id, "kind": leaf.kind, "label": leaf.label, "term": leaf.term, "url": leaf.url, "agent": leaf.agent,
                     "harness": leaf.harness, "program": leaf.program, "tile": header::tile(leaf).name(), "earlier": leaf.agent.as_deref().map(|a| self.earlier_json(a)), "status": leaf.status, "visible": placed.is_some(), "site": space.site_of(&leaf.id).map(|s| s.name()),
-                    "menu": self.header_menu(&leaf.id, 0).iter().map(|i| json!({"id": i.id, "title": i.title, "enabled": i.enabled})).collect::<Vec<_>>(),
+                    "menu": self.header_menu(&leaf.id, self.header_level(&leaf.id)).iter().map(|i| json!({"id": i.id, "title": i.title, "enabled": i.enabled})).collect::<Vec<_>>(),
                     "header_buttons": self.header_button_frames(&leaf.id),
                     "header_order": self.header_buttons_at(&leaf.id, level).iter().map(|b| b.id).collect::<Vec<_>>(),
                     "header_level": level,
