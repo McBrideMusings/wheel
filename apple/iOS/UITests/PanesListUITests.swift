@@ -24,28 +24,22 @@ final class PanesListUITests: XCTestCase {
         app = .paired(pair)
         app.launch()
         allowNotifications()
-        XCTAssertTrue(app.buttons["mode"].waitForExistence(timeout: 40), "the title shows once paired")
+        app.openSpace()
 
-        // Case 1: no orange dot while nobody waits. The button counts the pages and says it is closed.
-        let panes = app.buttons["panes"]
-        XCTAssertTrue(panes.waitForExistence(timeout: 10), "the panes button shows")
-        XCTAssertEqual(panes.label, "Panes")
-        XCTAssertTrue(waitUntil { (panes.value as? String) == "3 panes" }, "three pages and no badge, have '\(panes.value as? String ?? "nil")'")
-        XCTAssertFalse(panes.isSelected, "the button is not selected while the list is closed")
+        // Case 1: the list is closed; the page's title pill opens it.
+        let panes = app.pageTitle
+        XCTAssertTrue(panes.waitForExistence(timeout: 10), "the page's title pill shows")
         XCTAssertFalse(any("panes list").exists, "the list is closed")
         shot("quiet")
         sync("quiet")
 
-        // The script made the backgrounded agent ask: the orange dot shows, in the button's value.
-        XCTAssertTrue(waitUntil { (panes.value as? String) == "3 panes, needs you" }, "the badge shows, have '\(panes.value as? String ?? "nil")'")
+        // The script made the backgrounded agent ask.
         shot("badged")
 
         // Case 2: the button swaps the page for the list: the space's panes, then its agents, needs you, then working,
         // then idle, with the backgrounded agent hidden behind a button.
         panes.tap()
-        XCTAssertTrue(any("panes list").waitForExistence(timeout: 5), "the panes button opens the list")
-        XCTAssertTrue(panes.isSelected, "the button is selected while the list is open")
-        XCTAssertEqual(panes.value as? String, "3 panes, needs you, open")
+        XCTAssertTrue(any("panes list").waitForExistence(timeout: 5), "the title pill opens the list")
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pane row '"))
         XCTAssertTrue(waitUntil { rows.count == 3 }, "a row for each of the three panes, have \(rows.count)")
         XCTAssertEqual(rows.element(boundBy: 0).value as? String, "shown", "the first pane is the one shown")
@@ -91,7 +85,6 @@ final class PanesListUITests: XCTestCase {
         // Case 5: Allow answers the request from the list; the tile leaves needs you and the dot goes.
         waiting.buttons["tile allow"].tap()
         XCTAssertTrue(waitUntil { !self.tile(backgrounded).buttons["tile allow"].exists }, "the tile leaves needs you")
-        XCTAssertTrue(waitUntil { (panes.value as? String) == "3 panes, open" }, "the dot goes, have '\(panes.value as? String ?? "nil")'")
         sync("allowed")
 
         // The script made the replied agent ask; its tile moves first, its row says needs you, and Deny denies it.
@@ -107,7 +100,7 @@ final class PanesListUITests: XCTestCase {
         // Case 6: a backgrounded agent's tile opens the last page on that pane and closes the list.
         tile(backgrounded).buttons["agentrow \(backgrounded)"].tap()
         XCTAssertTrue(waitUntil { !self.any("panes list").exists }, "the list closes")
-        XCTAssertTrue(app.buttons["tray back"].waitForExistence(timeout: 5), "the last page shows the pane in place")
+        XCTAssertTrue(app.pageBack.waitForExistence(timeout: 5), "the last page shows the pane in place")
         expectPages(endingWith: "[tray]")
         shot("open-backgrounded")
         sync("open-backgrounded")
@@ -129,21 +122,21 @@ final class PanesListUITests: XCTestCase {
         XCTAssertTrue(waitUntil { (self.any("pages").value as? String ?? "").hasPrefix("[grid]") }, "the replied agent's page shows")
         sync("open-tile")
 
-        // A second tap on the button closes the list.
+        // The list's own header back closes it.
         panes.tap()
         XCTAssertTrue(any("panes list").waitForExistence(timeout: 5))
-        panes.tap()
-        XCTAssertTrue(waitUntil { !self.any("panes list").exists }, "a second tap on the button closes the list")
-        XCTAssertFalse(panes.isSelected)
+        app.pageBack.tap()
+        XCTAssertTrue(waitUntil { !self.any("panes list").exists }, "the list's back closes it")
         sync("closed")
 
-        // An agent in another space is one tap from the space switcher's Agents tab: the phone switches to that
-        // space and its pane.
-        app.buttons["space switcher"].tap()
-        app.buttons["tab agents"].tap()
-        XCTAssertTrue(tile(alpha).waitForExistence(timeout: 5), "the Agents tab lists the other space's agent")
+        // An agent in another space is one tap from home's agents sheet: back goes home, the eye opens the sheet, and a
+        // tile switches the phone to that space and its pane.
+        app.pageBack.tap()
+        XCTAssertTrue(app.buttons["home agents"].waitForExistence(timeout: 5), "back goes home")
+        app.buttons["home agents"].tap()
+        XCTAssertTrue(tile(alpha).waitForExistence(timeout: 5), "the agents sheet lists the other space's agent")
         tile(alpha).buttons["agentrow \(alpha)"].tap()
-        XCTAssertTrue(waitUntil { self.app.buttons["space switcher"].label.hasPrefix("alpha") }, "the title shows alpha, have '\(app.buttons["space switcher"].label)'")
+        XCTAssertTrue(waitUntil { self.app.pageTitle.label.contains("alpha") }, "the page names alpha, have '\(app.pageTitle.label)'")
         sync("open-alpha")
 
         // The script stopped the working turn: alpha's list has its one agent idle, no spinner.
@@ -182,7 +175,7 @@ final class PanesListUITests: XCTestCase {
 
     private func expectPages(endingWith suffix: String) {
         let pages = any("pages")
-        XCTAssertTrue(pages.waitForExistence(timeout: 10), "the pages element is behind the top bar")
+        XCTAssertTrue(pages.waitForExistence(timeout: 10), "the pages element is behind the pager")
         XCTAssertTrue(waitUntil { ((pages.value as? String) ?? "").hasSuffix(suffix) }, "pages end '\(suffix)', have '\(pages.value as? String ?? "nil")'")
     }
 

@@ -46,7 +46,7 @@ DATA="$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data)"
 PLOG="$DATA/Documents/phone.log"
 rm -f "$PLOG"
 plog() { grep -q -- "$1" "$PLOG" 2>/dev/null; }
-launch() { xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1; : >"$PLOG"; env "$@" xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null; }
+launch() { xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1; : >"$PLOG"; env "$@" SIMCTL_CHILD_WHEEL_START_SPACE=proj xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null; }
 
 code="$(w remote pair --address 127.0.0.1)"
 launch SIMCTL_CHILD_WHEEL_PAIR_JSON="$code"

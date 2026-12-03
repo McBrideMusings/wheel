@@ -5,7 +5,7 @@
 # sends it as A's next message. A answers every prompt with that recorded reply (`wheel-fake-agent --replay`); B
 # echoes. Shots: `$WHEEL_SHOTS/suggestions-chat.png` with the chips, `suggestions-sent.png` after the tap.
 #
-# Needs WHEEL_IOS_DERIVED_DATA: a build-for-testing of WheelPhone (project-verify § iOS title menu). With SHOTS_ONLY=1
+# Needs WHEEL_IOS_DERIVED_DATA: a build-for-testing of WheelPhone (project-verify § iPhone home). With SHOTS_ONLY=1
 # it installs that build's app and shoots the chat without the UI test, so a build without SuggestionsUITests (the
 # base commit's) shoots the same fixture. Run with `env -u WHEEL_SPACE -u WHEEL_PANE`.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"

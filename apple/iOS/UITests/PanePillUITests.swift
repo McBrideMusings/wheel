@@ -21,7 +21,7 @@ final class PanePillUITests: XCTestCase {
         app = .paired(pair)
         app.launch()
         allowNotifications()
-        XCTAssertTrue(app.buttons["mode"].waitForExistence(timeout: 40), "the title shows once paired")
+        app.openSpace()
 
         let pill = any("pane pill")
         XCTAssertTrue(pill.waitForExistence(timeout: 15), "the pane pill shows")
@@ -128,8 +128,8 @@ final class PanePillUITests: XCTestCase {
         XCTAssertEqual(pill.frame.union(plus.frame), before, "back at its rect")
         sync("keyboard-down")
 
-        // Whether the top bar's own ⋯ menu also raises a keyboard after the composer had it (printed for the report).
-        let paneMenu = app.buttons["Pane menu"].firstMatch
+        // Whether the page header's ⋯ menu also raises a keyboard after the composer had it (printed for the report).
+        let paneMenu = app.paneMenu
         if paneMenu.exists {
             paneMenu.tap()
             Thread.sleep(forTimeInterval: 1.5)

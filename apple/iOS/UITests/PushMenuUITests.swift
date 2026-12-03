@@ -14,7 +14,8 @@ final class PushMenuUITests: XCTestCase {
         app = .paired(try XCTUnwrap(env["WHEEL_PAIR_JSON"], "WHEEL_PAIR_JSON"))
         app.launch()
         allowNotifications()
-        XCTAssertTrue(app.buttons["Pane menu"].waitForExistence(timeout: 40))
+        app.openSpace()
+        XCTAssertTrue(app.paneMenu.waitForExistence(timeout: 40))
 
         // A pane that sends pushes offers to turn them off; choosing it makes the pane quiet in wheeld.
         choose("Turn Notifications Off", shot: "on")
@@ -22,13 +23,13 @@ final class PushMenuUITests: XCTestCase {
         // The layout wheeld sends back flips the item.
         choose("Turn Notifications On", shot: "off")
         sync("on")
-        app.buttons["Pane menu"].tap()
+        app.paneMenu.tap()
         XCTAssertTrue(app.buttons["Turn Notifications Off"].waitForExistence(timeout: 5), "the pane pushes again")
     }
 
     /// Open the ⋯, shoot the open menu, then tap `title`.
     private func choose(_ title: String, shot name: String) {
-        app.buttons["Pane menu"].tap()
+        app.paneMenu.tap()
         let item = app.buttons[title]
         XCTAssertTrue(item.waitForExistence(timeout: 10), "the pane menu offers \(title)")
         shot(name)

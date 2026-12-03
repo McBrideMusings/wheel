@@ -14,6 +14,7 @@ final class ToolSheetUITests: XCTestCase {
         let folder = try XCTUnwrap(env["WHEEL_TOOL_FOLDER"], "WHEEL_TOOL_FOLDER")
         let app = XCUIApplication.paired(pair)
         app.launch()
+        app.openSpace()
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
         if allow.waitForExistence(timeout: 10) { allow.tap() }
 

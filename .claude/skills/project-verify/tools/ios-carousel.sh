@@ -5,7 +5,7 @@
 # writes `$SYNC/step-<name>`; this script checks wheeld and phone.log, then acknowledges.
 #
 # Needs WHEEL_IOS_DERIVED_DATA: a build-for-testing of the WheelPhone scheme for the simulator (see
-# project-verify § iOS title menu). Run with `env -u WHEEL_SPACE -u WHEEL_PANE`.
+# project-verify § iPhone home). Run with `env -u WHEEL_SPACE -u WHEEL_PANE`.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/ios-ui-lib.sh"
 
@@ -63,7 +63,7 @@ if step tray-open; then
   ack tray-open
 fi
 if step tray-back; then
-  check "phone.log has the Back tap" plog "tray: back"
+  check "phone.log has the header's back to the list" plog "page header: back to the backgrounded panes"
   w agent send "$P5" "permission described" >/dev/null &
   for _ in $(seq 1 40); do [ "$(w space ls | jq -r --arg p "$P5" '.. | objects | select(.id? == $p and .node? == "pane") | .status.kind // ""')" = needs_you ] && break; sleep 0.25; done
   eq "$P5 needs the person" "$(w space ls | jq -r --arg p "$P5" '.. | objects | select(.id? == $p and .node? == "pane") | .status.kind // ""')" needs_you

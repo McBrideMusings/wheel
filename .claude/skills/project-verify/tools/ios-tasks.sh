@@ -6,7 +6,7 @@
 # completed) and the test checks the Finished rows and the command's detail. Shots in `$WHEEL_SHOTS`:
 # `tasks-running.png`, `tasks-stopped.png`, `tasks-failed.png`, `tasks-detail.png`.
 #
-# Needs WHEEL_IOS_DERIVED_DATA: a build-for-testing of WheelPhone (project-verify § iOS title menu). With
+# Needs WHEEL_IOS_DERIVED_DATA: a build-for-testing of WheelPhone (project-verify § iPhone home). With
 # SHOTS_ONLY=1 it installs that build's app, opens nothing and shoots the chat, so the base commit's build
 # shoots the same fixture. Run with `env -u WHEEL_SPACE -u WHEEL_PANE`.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"

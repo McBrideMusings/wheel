@@ -18,7 +18,7 @@ final class ChatR3UITests: XCTestCase {
         app = .paired(pair)
         app.launch()
         allowNotifications()
-        XCTAssertTrue(app.buttons["mode"].waitForExistence(timeout: 40), "the title shows once paired")
+        app.openSpace()
 
         // The header (§4.2): a 44pt round back button, the centred title pill and the pill with the ring and •••.
         let back = app.buttons["agent back"], header = app.buttons["agent-header"]

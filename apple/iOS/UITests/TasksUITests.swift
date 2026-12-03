@@ -13,6 +13,7 @@ final class TasksUITests: XCTestCase {
         let pair = try XCTUnwrap(env["WHEEL_PAIR_JSON"], "WHEEL_PAIR_JSON")
         let app = XCUIApplication.paired(pair)
         app.launch()
+        app.openSpace()
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
         if allow.waitForExistence(timeout: 10) { allow.tap() }
 

@@ -286,12 +286,6 @@ final class PhoneModel {
             n + space.paneStatuses.values.filter { if case .needsYou = $0 { true } else { false } }.count
         }
     }
-    /// The shown session's spaces, in its order: the only ones the title menu lists.
-    var sessionSpaces: [SpaceInfo] {
-        let ids = shownSession?.spaces ?? []
-        return spaces.filter { ids.contains($0.id) }.sorted { (ids.firstIndex(of: $0.id) ?? 0) < (ids.firstIndex(of: $1.id) ?? 0) }
-    }
-
     /// Whether the composer offers attachments: an upload is an HTTP request every connected
     /// server takes, and the message that names the files is `agent_send`.
     var canAttach: Bool { isConnected && serverOffer.has("agent_send") }
@@ -1549,7 +1543,7 @@ final class PhoneModel {
         spaceOp(showing: .space) { .spaceCreate(req: $0, cwd: cwd, focus: false, session: session) }
     }
 
-    // MARK: Space and session ops, from the title menu. A refusal reaches `spaceError`.
+    // MARK: Space and session ops, from home. A refusal reaches `spaceError`.
 
     /// The daemon's refusal of the last space or session op, shown as an alert until dismissed.
     var spaceError: String?

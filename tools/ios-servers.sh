@@ -1,8 +1,8 @@
 #!/bin/bash
 # Check the iPhone app with two paired wheelds (wheel-2aln.10, ADR-0057): two throwaway wheelds
 # ("alpha" teal, "beta" orange) with remote listeners on loopback; one launch pastes both pairing
-# codes; the Keychain keeps both and a relaunch reconnects to both; a tap on beta's session chip
-# shows it, and wheel client ls lists the phone on beta alone; with beta stopped its chips dim.
+# codes; the Keychain keeps both and a relaunch reconnects to both; showing beta's session from home
+# shows it, and wheel client ls lists the phone on beta alone; with beta stopped home dims it.
 # Keeps screenshots in $SHOTS (default $T/shots). Uses no GUI of the Mac; kills what it starts by pid.
 #
 #   WHEEL_IOS_APP=<built WheelPhone Wheel.app> UDID=<booted simulator> tools/ios-servers.sh
@@ -60,23 +60,23 @@ xcrun simctl uninstall "$UDID" "$BUNDLE" > /dev/null 2>&1
 xcrun simctl keychain "$UDID" reset > /dev/null 2>&1
 xcrun simctl install "$UDID" "$APP"
 CODES="[$(w alpha remote pair --address 127.0.0.1),$(w beta remote pair --address 127.0.0.1)]"
-launch SIMCTL_CHILD_WHEEL_PAIR_JSON="$CODES" SIMCTL_CHILD_WHEEL_SESSIONS_OPEN=1
+launch SIMCTL_CHILD_WHEEL_PAIR_JSON="$CODES"
 wait_log "server alpha id" && wait_log "server beta id" && pass "both codes pair (phone.log names servers alpha and beta)" || fail "both codes pair"
 [ "$(w alpha remote devices | grep -c connected)" -ge 1 ] && [ "$(w beta remote devices | grep -c connected)" -ge 1 ] \
   && pass "each wheeld lists the phone as a connected device" || fail "each wheeld lists the phone"
 sleep 3
 xcrun simctl io "$UDID" screenshot "$SHOTS/two-servers.png" > /dev/null 2>&1
 
-launch SIMCTL_CHILD_WHEEL_SHOW_SESSION=alpha/Main SIMCTL_CHILD_WHEEL_SESSIONS_OPEN=1
+launch SIMCTL_CHILD_WHEEL_SHOW_SESSION=alpha/Main
 wait_log "servers: 2 paired" && pass "a relaunch reads two pairings from the Keychain" || fail "a relaunch reads two pairings (log: $(grep 'servers:' "$(LOG)" | tail -1))"
-wait_log "showing server alpha" && pass "a tap on alpha's Main chip shows alpha" || fail "a tap on alpha's Main chip shows alpha"
+wait_log "showing server alpha" && pass "showing alpha's Main from home shows alpha" || fail "showing alpha's Main from home shows alpha"
 sleep 3
 [ -n "$(phone_view alpha)" ] && [ -z "$(phone_view beta)" ] && pass "client ls: the phone on alpha ($(phone_view alpha)), none on beta" \
   || fail "client ls after alpha (alpha '$(phone_view alpha)', beta '$(phone_view beta)')"
 xcrun simctl io "$UDID" screenshot "$SHOTS/alpha-shown.png" > /dev/null 2>&1
 
-launch SIMCTL_CHILD_WHEEL_SHOW_SESSION=beta/work SIMCTL_CHILD_WHEEL_SESSIONS_OPEN=1
-wait_log "showing server beta" && wait_log "switch to session $WORK" && pass "a tap on beta's work chip shows beta's session work" || fail "a tap on beta's work chip"
+launch SIMCTL_CHILD_WHEEL_SHOW_SESSION=beta/work
+wait_log "showing server beta" && wait_log "switch to session $WORK" && pass "showing beta's work from home shows beta's session work" || fail "showing beta's work from home"
 sleep 3
 [ "$(phone_view beta)" = "$WORK" ] && [ -z "$(phone_view alpha)" ] && pass "client ls: the phone on beta's work ($WORK), none on alpha" \
   || fail "client ls after beta (alpha '$(phone_view alpha)', beta '$(phone_view beta)')"
@@ -94,7 +94,7 @@ xcrun simctl io "$UDID" screenshot "$SHOTS/beta-down.png" > /dev/null 2>&1
 # alpha revokes the phone while it is shown: the pairing screen offers beta (down) and Forget alpha.
 DEV=$(w alpha remote devices | grep -o '^d[0-9]*' | sort -V | tail -1)  # the newest: the re-pair made it
 launch SIMCTL_CHILD_WHEEL_SHOW_SESSION=alpha/Main
-wait_log "session bar: tap alpha/Main" && w alpha remote revoke "$DEV" > /dev/null
+wait_log "home: show session alpha/Main" && w alpha remote revoke "$DEV" > /dev/null
 wait_log "refused this phone's credential" && pass "alpha refuses the revoked phone" || fail "alpha refuses the revoked phone"
 sleep 2
 xcrun simctl io "$UDID" screenshot "$SHOTS/alpha-revoked.png" > /dev/null 2>&1

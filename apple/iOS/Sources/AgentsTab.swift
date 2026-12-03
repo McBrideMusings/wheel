@@ -3,14 +3,10 @@ import SwiftUI
 import WheelKit
 import WheelUI
 
-/// The sheet's two tabs.
-enum ThumbTab: Equatable { case spaces, agents }
-
-/// Which agents the Agents tab lists.
+/// Which agents a list shows: the shown space's, or every space's in every session.
 enum AgentScope: Equatable { case thisSpace, all }
 
-/// One agent of the shown session, as the Agents tab draws it: an agent pane, or a terminal pane
-/// running an agent the daemon has seen.
+/// One agent, as a tile draws it: an agent pane, or a terminal pane running an agent the daemon has seen.
 struct AgentRow: Identifiable {
     let pane: String
     let agent: String
@@ -27,13 +23,12 @@ struct AgentRow: Identifiable {
 }
 
 extension PhoneModel {
-    /// Every agent in the shown session's spaces, most in need first: a waiting request, then
-    /// stopped, working, done, idle; session order and layout order within a rank. `scope` narrows
-    /// it to the shown space. Each agent's status comes from its space, its oldest waiting request
-    /// from `perms`.
+    /// Every agent in every space of every session, most in need first: a waiting request, then
+    /// stopped, working, done, idle; layout order within a rank. `scope` narrows it to the shown
+    /// space. Each agent's status comes from its space, its oldest waiting request from `perms`.
     func agentRows(scope: AgentScope) -> [AgentRow] {
-        let spaces = scope == .all ? sessionSpaces : sessionSpaces.filter { $0.id == active }
-        let rows = spaces.flatMap { space in
+        let listed = scope == .all ? spaces : spaces.filter { $0.id == active }
+        let rows = listed.flatMap { space in
             space.ownedPanes.compactMap { pane -> AgentRow? in
                 let agent: String, harness: String
                 switch pane.kind {
@@ -48,38 +43,41 @@ extension PhoneModel {
         }
         return StatusRank.allCases.flatMap { rank in rows.filter { $0.rank == rank } }
     }
-
-    /// How many of the shown session's agents wait on the person.
-    var sessionNeedsYou: Int { Self.needsYou(in: sessionSpaces) }
 }
 
-/// Every agent of the shown session as one flat column of full-width tiles, most in need first.
-/// The title menu's Agents tab shows it, narrowed by its filter. A tile carries no status dot and nothing an agent declares through the
-/// person's own skills: only its pane's status, its conversation's title, its chat and its request.
+/// Home's eye: every agent on every paired server as one flat column of full-width tiles, most in need first within a
+/// server, under the server's name when more than one is paired. A tile carries no status dot and nothing an agent
+/// declares through the person's own skills: only its pane's status, its conversation's title, its chat and its request.
 struct AgentsList: View {
-    let model: PhoneModel
-    let scope: AgentScope
-    /// Where the list shows, for phone.log: `agents sheet` or `agents tab`.
+    let servers: ServerList
+    /// Where the list shows, for phone.log.
     let place: String
-    /// Closes the sheet once a tile has taken the phone to its pane.
-    let done: () -> Void
+    /// Closes the sheet once a tile has focused its pane on `server`, and shows that server.
+    let done: (_ server: PhoneModel) -> Void
 
     var body: some View {
-        let rows = model.agentRows(scope: scope)
+        let lists = servers.servers.map { (server: $0, rows: $0.agentRows(scope: .all)) }
         ScrollView {
-            VStack(spacing: 10) {
-                if rows.isEmpty {
-                    Text(scope == .all ? "No agents in this session" : "No agents in this space")
+            VStack(alignment: .leading, spacing: 10) {
+                if lists.allSatisfy({ $0.rows.isEmpty }) {
+                    Text("No agents")
                         .font(.subheadline).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity).padding(.vertical, 24)
                         .accessibilityIdentifier("no agents")
                 }
-                AgentTiles(model: model, rows: rows, place: place, done: done)
+                ForEach(lists.filter { !$0.rows.isEmpty }, id: \.server.id) { list in
+                    if servers.servers.count > 1 {
+                        Text(list.server.serverName).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                    }
+                    AgentTiles(model: list.server, rows: list.rows, place: place) { done(list.server) }
+                }
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
         }
         .accessibilityIdentifier("agents list")
-        .onAppear { Log.info("\(place) \(scope == .all ? "all" : "this space"): \(rows.map { "\($0.agent)=\($0.rank.title)" }.joined(separator: ", "))") }
+        .onAppear {
+            Log.info("\(place): \(lists.map { "\($0.server.serverName)[\($0.rows.map { "\($0.agent) in \($0.space.name)=\($0.rank.title)" }.joined(separator: ", "))]" }.joined(separator: " "))")
+        }
     }
 }
 

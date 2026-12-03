@@ -2,14 +2,17 @@ import SwiftUI
 import WheelKit
 import WheelUI
 
-/// The ⋯ in the top bar: what the Mac's pane header offers for the page on screen. Each item asks
+/// The ⋯ in a page's header: what the Mac's pane header offers for the page on screen. Each item asks
 /// the daemon; the layout it broadcasts back is what changes the screen, and a refusal shows as an alert.
-struct PaneMenu: View {
+struct PaneMenu<Label: View, Extra: View>: View {
     let model: PhoneModel
     let pane: String
     let kind: PaneKind
-    /// Opens Settings: the menu carries it so the top bar has one ⋯.
+    /// Opens Settings: the menu carries it so the header has one ⋯.
     let openSettings: () -> Void
+    /// The header's own items, above the pane's.
+    @ViewBuilder let extra: () -> Extra
+    @ViewBuilder let label: () -> Label
     @State private var confirmingClose = false
     @State private var confirmingKind: (() -> Void)?
     @State private var pickingArtifact = false
@@ -19,6 +22,7 @@ struct PaneMenu: View {
 
     var body: some View {
         Menu {
+            extra()
             Button("Pane info", systemImage: "info.circle") {
                 model.requestPaneInfo(pane)
                 showingInfo = true
@@ -65,7 +69,7 @@ struct PaneMenu: View {
                 if endsAnAgent { confirmingClose = true } else { model.closePane(pane) }
             }
         } label: {
-            Image(systemName: "ellipsis.circle").font(.title3)
+            label()
         }
         .accessibilityLabel("Pane menu")
         .confirmationDialog("Close this pane?", isPresented: $confirmingClose) {
@@ -119,7 +123,9 @@ struct PaneMenu: View {
     /// A mirror draws its source's kind, but closing or changing it leaves the source running.
     private var mirrored: Bool { model.mirror(pane) != nil }
     private var endsAnAgent: Bool { kind.endsAnAgent && !mirrored }
+}
 
+enum PaneMenuDrive {
     /// Runs one menu item without the confirmation a finger would answer, for the debug launch
     /// variable `WHEEL_MENU`: `split-right`, `split-down`, `close`, `view-chat`, `view-terminal`,
     /// `kind-empty`, `kind-terminal`, `kind-agent:<name>`, `kind-web:<artifact name>`,

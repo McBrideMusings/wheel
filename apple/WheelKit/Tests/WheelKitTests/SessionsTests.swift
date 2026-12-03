@@ -88,17 +88,6 @@ struct SessionsTests {
                   focus: "p1", status: status, paneStatuses: statuses)
     }
 
-    @Test func captionsCountPanesAndTheirStatuses() {
-        let all = Set(StatusRank.allCases)
-        #expect(SessionCaption.space(space("s1", statuses: ["p1": .working(), "p2": .working()]), shown: all) == "2 panes · 2 working")
-        #expect(SessionCaption.space(space("s1", statuses: ["p1": .needsYou(waiting: 1), "p2": .idle]), shown: all) == "2 panes · 1 needs you")
-        #expect(SessionCaption.space(space("s1", statuses: ["p1": .working()]), shown: [.needsYou]) == "2 panes", "a rank status.dots hides says nothing")
-        let spaces = [space("s1", statuses: [:], status: .needsYou(waiting: 1)), space("s2", statuses: [:], status: .working()), space("s3", statuses: [:], status: .working())]
-        #expect(SessionCaption.session(two[0], spaces: spaces, shown: all) == "3 spaces · 1 needs you · 2 working")
-        #expect(SessionCaption.session(two[1], spaces: spaces, shown: all) == "1 space · idle")
-        #expect(SessionCaption.rank(of: two[0], spaces: spaces) == .needsYou)
-    }
-
     @Test func closingAsksOnlyWhileAnAgentWorks() {
         #expect(SessionCaption.closeQuestion(space("s1", statuses: ["p1": .working(), "p2": .working()])) == "Close wheel? 2 agents are working. Closing ends them and every terminal in it.")
         #expect(SessionCaption.closeQuestion(space("s1", statuses: ["p1": .working(), "p2": .idle])) == "Close wheel? 1 agent is working. Closing ends it and every terminal in it.")

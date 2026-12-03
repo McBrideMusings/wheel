@@ -44,7 +44,7 @@ rm -f "$PLOG"
 plog() { grep -q -- "$1" "$PLOG" 2>/dev/null; }
 
 code="$(w remote pair --address 127.0.0.1)"
-SIMCTL_CHILD_WHEEL_PAIR_JSON="$code" SIMCTL_CHILD_WHEEL_NOTIFICATIONS=off xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
+SIMCTL_CHILD_WHEEL_PAIR_JSON="$code" SIMCTL_CHILD_WHEEL_NOTIFICATIONS=off SIMCTL_CHILD_WHEEL_START_SPACE=proj xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
 check "the phone pairs" poll 40 plog "connected to wss://127.0.0.1:$RPORT/ws"
 
 w agent send "$PA" "show me the deploy" >/dev/null

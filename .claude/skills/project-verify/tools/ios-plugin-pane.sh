@@ -38,7 +38,7 @@ plog() { grep -q -- "$1" "$PLOG" 2>/dev/null; }
 shot() { [ -n "${WHEEL_SHOTS:-}" ] && mkdir -p "$WHEEL_SHOTS" && xcrun simctl io "$UDID" screenshot "$WHEEL_SHOTS/ios-plugin-$1.png" >/dev/null 2>&1; return 0; }
 
 code="$(w remote pair --address 127.0.0.1)"
-SIMCTL_CHILD_WHEEL_PAIR_JSON="$code" SIMCTL_CHILD_WHEEL_PLUGIN_PRESS="root/Button0,root/Button0" xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
+SIMCTL_CHILD_WHEEL_PAIR_JSON="$code" SIMCTL_CHILD_WHEEL_PLUGIN_PRESS="root/Button0,root/Button0" SIMCTL_CHILD_WHEEL_START_SPACE=proj xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
 check "the phone pairs" poll 40 plog "connected to wss://127.0.0.1:$RPORT/ws"
 check "the phone holds the plugin pane" poll 20 plog "plugin pane $PANE: sample/counter in "
 check "the script loads with no error" poll 20 plog "plugin pane $PANE: sample/main.luau, reloads 0, error none, state {\"count\":0"
@@ -106,7 +106,7 @@ check "the embed shows $MARK on screen" grep -q "$MARK" <(swift "$(dirname "${BA
 # Typing into the embed: the phone, relaunched on the plugin page, pastes a line and Return into the embed's surface.
 xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
 TYPED="phone-typed-$RANDOM"
-SIMCTL_CHILD_WHEEL_START_PAGE=1 SIMCTL_CHILD_WHEEL_TYPE="echo $TYPED" xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
+SIMCTL_CHILD_WHEEL_START_PAGE=1 SIMCTL_CHILD_WHEEL_TYPE="echo $TYPED" SIMCTL_CHILD_WHEEL_START_SPACE=proj xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
 check "the phone types into the embed of $TERM_ID" poll 40 plog "typed into $TERM_ID in plugin pane $PANE: paste true, return true"
 check "the shell got the typed line" w term read "$TERM_ID" --until "$TYPED" --timeout 10
 sleep 3; shot typed

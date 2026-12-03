@@ -21,7 +21,7 @@ final class CarouselUITests: XCTestCase {
         app = .paired(pair)
         app.launch()
         allowNotifications()
-        XCTAssertTrue(app.buttons["mode"].waitForExistence(timeout: 40), "the title shows once paired")
+        app.openSpace()
 
         // Grid panes in reading order, then the popped window's: two grid pages, two popped pages with rings, then the tray page.
         expectPages("[grid] grid popped popped tray")
@@ -54,12 +54,12 @@ final class CarouselUITests: XCTestCase {
 
         // A tap opens the pane in place; Back returns to the list.
         app.buttons["tray row \(tray[0])"].tap()
-        XCTAssertTrue(app.buttons["tray back"].waitForExistence(timeout: 5), "the open pane has a back control")
+        XCTAssertTrue(app.pageBack.waitForExistence(timeout: 5), "the open pane has a back control")
         XCTAssertFalse(list.exists, "the list gives way to the pane")
         expectPages("grid grid popped popped [tray]")
         shot("last-page-pane-open")
         sync("tray-open")
-        app.buttons["tray back"].tap()
+        app.pageBack.tap()
         XCTAssertTrue(list.waitForExistence(timeout: 5), "Back shows the list again")
         sync("tray-back")
 
@@ -70,7 +70,7 @@ final class CarouselUITests: XCTestCase {
 
         // The open pane leaving the tray (the script returns it to the grid) gives way to the list.
         app.buttons["tray row \(tray[0])"].tap()
-        XCTAssertTrue(app.buttons["tray back"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.pageBack.waitForExistence(timeout: 5))
         sync("reopened")
         XCTAssertTrue(list.waitForExistence(timeout: 10), "the open pane left the tray: the list shows")
         XCTAssertEqual(rows.allElementsBoundByIndex.map { $0.identifier }, ["tray row \(tray[1])"])
@@ -88,7 +88,7 @@ final class CarouselUITests: XCTestCase {
 
     private func expectPages(_ value: String) {
         let pages = app.descendants(matching: .any)["pages"]
-        XCTAssertTrue(pages.waitForExistence(timeout: 10), "the pages element is behind the top bar")
+        XCTAssertTrue(pages.waitForExistence(timeout: 10), "the pages element is behind the pager")
         XCTAssertEqual(pages.label, "Pages")
         XCTAssertTrue(waitUntil { (pages.value as? String) == value }, "pages read '\(value)', have '\(pages.value as? String ?? "nil")'")
     }

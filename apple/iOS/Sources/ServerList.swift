@@ -17,6 +17,9 @@ final class ServerList {
     /// connects it joins `servers` and a fresh one takes its place.
     private(set) var adding: PhoneModel!
 
+    /// The phone shows home (every server, its sessions and their spaces); false: the shown server's space.
+    private(set) var home = true
+
     /// Debug: further pairing codes from `WHEEL_PAIR_JSON`, held while they connect.
     @ObservationIgnored private var trials: [PhoneModel] = []
 
@@ -88,6 +91,7 @@ final class ServerList {
             pendingFocus = nil
             show(servers[i])
             servers[i].focus(space: target.space, pane: target.pane)
+            leaveHome("notification")
         case .wait:
             Log.info("notification from server \(target.server): not every server has said its id; waiting for a layout")
             pendingFocus = target
@@ -139,6 +143,27 @@ final class ServerList {
             return
         }
         await model.answer(fromIsland: request, allow: allow)
+    }
+
+    /// Open `space` of `model`'s server from home.
+    func open(space: String, of model: PhoneModel) {
+        show(model)
+        model.select(space: space)
+        leaveHome("space \(space) on \(model.serverName)")
+    }
+
+    /// Back to home from a space's pages.
+    func goHome() {
+        guard !home else { return }
+        home = true
+        Log.info("home: shown")
+    }
+
+    /// Leave home for the shown server's space; `why` names what opened it, for phone.log.
+    func leaveHome(_ why: String) {
+        guard home else { return }
+        home = false
+        Log.info("home: left for \(why)")
     }
 
     /// Show `model`'s server; every other server stops streaming and drops its view.
@@ -195,7 +220,7 @@ final class ServerList {
     private static let shownKey = "shownServer"
 }
 
-/// A server is its model: the list and the session bar key it by the model's identity.
+/// A server is its model: home keys it by the model's identity.
 extension PhoneModel: Identifiable {}
 
 /// A server's mark: its system colour on a server glyph (a Mac's `laptopcomputer`, a Linux

@@ -4,7 +4,7 @@ import XCTest
 /// `.claude/skills/project-verify/tools/ios-browser-drag.sh` set up: one space whose first grid
 /// pane is a browser on a page that records how far a finger moved, and a second grid pane that is
 /// an agent. Sideways drags on the browser page reach the page and leave the pane where it is; a
-/// drag along the top bar, and one on the agent page, still change pane. At each step the test
+/// drag along the browser page's header, and one on the agent page, still change pane. At each step the test
 /// writes `<sync>/step-<name>` and waits for the script's `<sync>/ack-<name>`.
 @MainActor
 final class BrowserDragUITests: XCTestCase {
@@ -20,7 +20,7 @@ final class BrowserDragUITests: XCTestCase {
         app = .paired(pair)
         app.launchEnvironment["WHEEL_NOTIFICATIONS"] = "off"
         app.launch()
-        XCTAssertTrue(app.buttons["mode"].waitForExistence(timeout: 40), "the title shows once paired")
+        app.openSpace()
         expectPages("[grid] grid")
         XCTAssertTrue(app.buttons["browser-home"].waitForExistence(timeout: 20), "the browser row shows")
         sync("loaded")
@@ -35,13 +35,11 @@ final class BrowserDragUITests: XCTestCase {
         holdPages("[grid] grid")
         sync("dragged-from-edge")
 
-        // A sideways drag on the top bar, between the title and the panes button, still changes pane: the bar is the
-        // strip a page cannot take.
-        let panes = app.buttons["panes"], mode = app.buttons["mode"]
-        XCTAssertTrue(panes.exists, "the panes button shows")
-        let row = mode.frame.midY
-        let startX = panes.frame.minX - 12
-        XCTAssertGreaterThan(startX, mode.frame.maxX, "the drag starts right of the title: \(startX) vs \(mode.frame)")
+        // A sideways drag on the browser page's header still changes pane: the header is the strip a page cannot take.
+        let title = app.pageTitle
+        XCTAssertTrue(title.exists, "the browser page's header shows")
+        let row = title.frame.midY
+        let startX = title.frame.maxX - 12
         let origin = app.coordinate(withNormalizedOffset: .zero)
         origin.withOffset(CGVector(dx: startX, dy: row))
             .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: startX - 140, dy: row)),
@@ -68,7 +66,7 @@ final class BrowserDragUITests: XCTestCase {
 
     private func expectPages(_ value: String) {
         let pages = app.descendants(matching: .any)["pages"]
-        XCTAssertTrue(pages.waitForExistence(timeout: 10), "the pages element is behind the top bar")
+        XCTAssertTrue(pages.waitForExistence(timeout: 10), "the pages element is behind the pager")
         XCTAssertTrue(waitUntil { pagesValue() == value }, "pages read '\(value)', have '\(pagesValue())'")
     }
 

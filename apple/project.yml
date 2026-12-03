@@ -84,8 +84,8 @@ targets:
         IPHONEOS_DEPLOYMENT_TARGET: "18.0"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: ${IOS_DEVELOPMENT_TEAM}
-  # Drives the phone with real taps where a launch variable cannot reach: the title menu's popover
-  # and a row's long-press menu. `.claude/skills/project-verify/tools/ios-title-menu.sh` runs it against
+  # Drives the phone with real taps where a launch variable cannot reach: home, the pages and their
+  # sheets. Each `.claude/skills/project-verify/tools/ios-*.sh` (`ios-home.sh` first) runs it against
   # its own wheeld, passing the pairing code and a shots folder as TEST_RUNNER_ variables.
   WheelPhoneUITests:
     type: bundle.ui-testing

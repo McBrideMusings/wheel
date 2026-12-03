@@ -13,6 +13,7 @@ final class SuggestionsUITests: XCTestCase {
         let paneB = try XCTUnwrap(env["WHEEL_PANE_B"], "WHEEL_PANE_B")
         let app = XCUIApplication.paired(pair)
         app.launch()
+        app.openSpace()
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
         if allow.waitForExistence(timeout: 10) { allow.tap() }
 

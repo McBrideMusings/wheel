@@ -10,6 +10,30 @@ extension XCUIApplication {
         return app
     }
 
+    /// Opens a space from home with a real tap, once paired: the one named, else the first row.
+    func openSpace(_ name: String? = nil, timeout: TimeInterval = 40, file: StaticString = #filePath, line: UInt = #line) {
+        let row = name.map { buttons["space \($0)"] }
+            ?? buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'space '")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: timeout), "home lists \(name ?? "a space") once paired", file: file, line: line)
+        row.tap()
+    }
+
+    /// The shown page's header back: a chat's, or any other page's.
+    var pageBack: XCUIElement {
+        buttons.matching(NSPredicate(format: "identifier IN {'agent back', 'page back'}")).firstMatch
+    }
+
+    /// The shown page's title pill, which opens the panes list: a chat's, or any other page's.
+    var pageTitle: XCUIElement {
+        buttons.matching(NSPredicate(format: "identifier IN {'agent-header', 'page title'}")).firstMatch
+    }
+
+    /// The shown page's ⋯: the pager keeps its neighbours' headers in the tree, so the one on screen is the hittable one.
+    var paneMenu: XCUIElement {
+        let all = buttons.matching(NSPredicate(format: "label == 'Pane menu'"))
+        return all.allElementsBoundByIndex.first { $0.isHittable } ?? all.firstMatch
+    }
+
     /// Relaunches on the pairing the Keychain kept: no code, and nothing forgotten.
     func relaunchFromKeychain() {
         terminate()
