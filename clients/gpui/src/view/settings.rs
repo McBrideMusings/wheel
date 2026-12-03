@@ -799,7 +799,7 @@ impl Client {
             }))
             .child(div().flex().justify_between().items_center().px_3().pt_2().child(self.settings_title_element()).child(div().text_xs().text_color(rgb(DIM)).child("Esc closes")))
             .child(tabs)
-            .child(div().id("settings-page").overflow_y_scroll().flex_1().min_h_0().p_4().child(page));
+            .child(div().id("settings-page").overflow_y_scroll().track_scroll(&self.settings_scroll).flex_1().min_h_0().p_4().child(page));
         if let Some((name, files)) = self.settings.builtins.edited.clone() {
             card = card.child(self.edited_sheet(&name, &files, cx));
         }
