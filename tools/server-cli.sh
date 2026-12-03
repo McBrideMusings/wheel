@@ -5,7 +5,8 @@
 # refuses; a dead address ahead of a live one is passed over and the live one remembered (ADR-0062);
 # an address that now leads to B is refused naming both ids; `remove` forgets it. The list
 # goes to a scratch file (WHEEL_SERVERS_FILE); the credential goes to the login Keychain under
-# "Wheel Server" and the scratch server's id, and `remove` takes it out. Prints PASS or FAIL per
+# "Wheel Server" and the scratch server's id, and `remove` takes it out. Then the ssh:// route through
+# this Mac's sshd (skipped when it needs a prompt). Prints PASS or FAIL per
 # check. Uses no GUI; kills what it starts by pid.
 #
 #   tools/server-cli.sh        # uses target/debug/wheeld and target/debug/wheel
@@ -122,5 +123,28 @@ echo "$OUT" | grep -q only-on-a && fail "the refused server's spaces are not lis
 w server remove box > /dev/null
 security find-generic-password -s "Wheel Server" -a "$A_ID" > /dev/null 2>&1 && fail "remove deletes the credential" || pass "remove deletes the credential"
 w server list | grep -q box && fail "remove drops the entry" || pass "remove drops the entry"
+
+# The ssh:// route (ADR-0062), through this Mac's own sshd and the person's keys: the far end's
+# `wheel remote local` reports A, and the CLI forwards to it. WHEEL_SSH_REMOTE_WHEEL points the far
+# end at this build and A. Skipped when ssh to 127.0.0.1 needs a prompt.
+if ssh -o BatchMode=yes -o ConnectTimeout=5 127.0.0.1 true > /dev/null 2>&1; then
+  REPORT=$(local_w "$T/a" "$AL" remote local 2>&1)
+  echo "$REPORT" | python3 -c "import json,sys; r=json.load(sys.stdin); sys.exit(not (r['port'] == $AL and r['server'] == '$NEW_ID' and r['token'] == open('$T/a/support/token').read().strip()))" && pass "remote local reports A's port, token and id" || fail "remote local: $REPORT"
+  export WHEEL_SSH_REMOTE_WHEEL="'$WHEEL' --url ws://127.0.0.1:$AL/ws --token-file '$T/a/support/token'"
+  OUT=$(w server add ssh://127.0.0.1 --label viassh 2>&1)
+  echo "$OUT" | grep -q "added viassh ($NEW_ID) the address ssh://127.0.0.1" && pass "server add ssh:// adds A by its id" || fail "server add ssh: $OUT"
+  grep -q 'route = "ssh"' "$T/servers.toml" && pass "servers.toml lists the ssh address" || fail "servers.toml: $(cat "$T/servers.toml")"
+  w --server viassh space ls 2>&1 | grep -q only-on-a && pass "--server reaches A over ssh" || fail "--server over ssh: $(w --server viassh space ls 2>&1)"
+  pgrep -f "wheel-ssh-[0-9]+-[0-9]+/wheeld.sock" > /dev/null && fail "the forward ends with the command" || pass "the forward ends with the command"
+  ls -d "${TMPDIR:-/tmp}"/wheel-ssh-* > /dev/null 2>&1 && fail "the forward's socket folder is removed: $(ls -d "${TMPDIR:-/tmp}"/wheel-ssh-*)" || pass "the forward's socket folder is removed"
+  OUT=$(WHEEL_SSH_REMOTE_WHEEL=/nonexistent/wheel w server add ssh://127.0.0.1 2>&1)
+  echo "$OUT" | grep -q "has no \`wheel\`" && pass "a far end without wheel says so" || fail "no wheel: $OUT"
+  OUT=$(w server add ssh://-oProxyCommand=touch 2>&1)
+  echo "$OUT" | grep -q "not an ssh://" && pass "an address ssh would read as an option is refused" || fail "option address: $OUT"
+  w server remove viassh > /dev/null
+  unset WHEEL_SSH_REMOTE_WHEEL
+else
+  echo "SKIP ssh:// route: ssh to 127.0.0.1 needs a prompt"
+fi
 
 [ "$FAILS" -eq 0 ] && echo "ALL PASS" || { echo "$FAILS FAILED"; exit 1; }

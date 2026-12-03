@@ -32,6 +32,7 @@ pub mod running;
 pub mod saved;
 pub mod server;
 pub mod servers;
+pub mod ssh;
 pub mod settings;
 pub mod sidebar;
 pub mod speech_models;

@@ -8,6 +8,7 @@
 
 mod hook;
 mod servers;
+mod ssh;
 mod statusline;
 
 use std::io::Write as _;
@@ -324,6 +325,10 @@ enum RemoteCommand {
     },
     /// Forget a paired device: its credential stops working and its connections close.
     Revoke { id: String },
+    /// Print, as one JSON line, how a client that reached this machine over ssh connects to its
+    /// wheeld: `{port, token, server, name}` for the local listener. Starts the installed wheeld
+    /// when none answers. Clients run it on the far end of an `ssh://` address (ADR-0062).
+    Local,
 }
 
 #[derive(Subcommand)]
@@ -343,7 +348,8 @@ enum ServerCommand {
     /// a credential, pin its certificate and record its id. Pairing again with a server already
     /// listed keeps its label and replaces its address, certificate and credential.
     Add {
-        /// The pairing code, `{url, token, cert_sha256}` as JSON; `-` reads it from stdin.
+        /// The pairing code, `{url, token, cert_sha256}` as JSON, `-` to read it from stdin, or an
+        /// `ssh://[user@]host[:port]` address reached with this machine's ssh.
         code: String,
         /// What to call it; defaults to its name in lowercase, made of letters, digits and `-`.
         #[arg(long)]
@@ -1805,6 +1811,35 @@ type Ws = WebSocketStream<Box<dyn Io>>;
 /// How long the daemon has to take a connection, read a request, or answer one it answers by itself.
 const LINK_WAIT: Duration = Duration::from_secs(10);
 
+/// The WebSocket handshake over `io`, as `request` names it; `shown` is its address for an error.
+async fn handshake(
+    shown: &str,
+    request: tokio_tungstenite::tungstenite::handshake::client::Request,
+    io: Box<dyn Io>,
+) -> Result<Ws, Fail> {
+    // An image the daemon sends is up to 20 MB, a third more as base64: past the 16 MiB default.
+    let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(64 << 20))
+        .max_frame_size(Some(64 << 20));
+    let (ws, _) = tokio_tungstenite::client_async_with_config(request, io, Some(config))
+        .await
+        .map_err(|e| Fail::Connect(format!("connect to {shown}: {e}")))?;
+    Ok(ws)
+}
+
+/// The local wheeld's client token, from `token_file` or the default instance's support folder.
+fn read_token(token_file: Option<PathBuf>) -> Result<String, Fail> {
+    let path = match token_file {
+        Some(path) => path,
+        None => wheel_proto::support_dir(wheel_proto::DEFAULT_INSTANCE)
+            .map(|dir| dir.join("token"))
+            .map_err(|_| Fail::Connect("HOME is not set; pass --token-file".into()))?,
+    };
+    std::fs::read_to_string(&path)
+        .map(|t| t.trim().to_string())
+        .map_err(|e| Fail::Connect(format!("read token from {}: {e}", path.display())))
+}
+
 /// Open a WebSocket to `url` (its query included), over TLS pinning `pin` when given. A wheeld
 /// too busy to take the connection would otherwise hold this command forever: the kernel
 /// completes the TCP handshake whether or not wheeld ever reads, so the whole dial has a deadline.
@@ -1825,10 +1860,6 @@ async fn dial(url: &str, pin: Option<&str>) -> Result<Ws, Fail> {
         .uri()
         .port_u16()
         .unwrap_or(if pin.is_some() { 443 } else { 80 });
-    // An image the daemon sends is up to 20 MB, a third more as base64: past the 16 MiB default.
-    let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
-        .max_message_size(Some(64 << 20))
-        .max_frame_size(Some(64 << 20));
     let open = async {
         let tcp = TcpStream::connect((host.as_str(), port))
             .await
@@ -1848,10 +1879,7 @@ async fn dial(url: &str, pin: Option<&str>) -> Result<Ws, Fail> {
                 Box::new(tls)
             }
         };
-        let (ws, _) = tokio_tungstenite::client_async_with_config(request, io, Some(config))
-            .await
-            .map_err(|e| Fail::Connect(format!("connect to {shown}: {e}")))?;
-        Ok(ws)
+        handshake(&shown, request, io).await
     };
     tokio::time::timeout(LINK_WAIT, open).await.map_err(|_| {
         Fail::Timeout(format!(
@@ -1869,25 +1897,25 @@ struct Conn {
     /// What the running wheeld offers, once `require_compatible_server` read it: `send` refuses
     /// an op it did not list (ADR-0050).
     offer: Option<wheel_proto::Offer>,
+    /// The ssh forwarding an `ssh://` address's connection runs through, ended with the connection.
+    tunnel: Option<ssh::Tunnel>,
 }
 
 impl Conn {
     async fn open(url: &str, token_file: Option<PathBuf>) -> Result<Conn, Fail> {
-        let path = match token_file {
-            Some(path) => path,
-            None => wheel_proto::support_dir(wheel_proto::DEFAULT_INSTANCE)
-                .map(|dir| dir.join("token"))
-                .map_err(|_| Fail::Connect("HOME is not set; pass --token-file".into()))?,
-        };
-        let token = std::fs::read_to_string(&path)
-            .map_err(|e| Fail::Connect(format!("read token from {}: {e}", path.display())))?;
-        let ws = dial(&format!("{url}?token={}", token.trim()), None).await?;
-        Ok(Conn {
+        let token = read_token(token_file)?;
+        let ws = dial(&format!("{url}?token={token}"), None).await?;
+        Ok(Conn::over(ws))
+    }
+
+    fn over(ws: Ws) -> Conn {
+        Conn {
             ws,
             next_req: 0,
             events: Default::default(),
             offer: None,
-        })
+            tunnel: None,
+        }
     }
 
     /// A connection to a paired server's remote listener at `url` presenting `query`
@@ -1895,12 +1923,7 @@ impl Conn {
     /// certificate whose SHA-256 is `fingerprint`.
     async fn open_remote(url: &str, fingerprint: &str, query: &str) -> Result<Conn, Fail> {
         let ws = dial(&format!("{url}?{query}"), Some(fingerprint)).await?;
-        Ok(Conn {
-            ws,
-            next_req: 0,
-            events: Default::default(),
-            offer: None,
-        })
+        Ok(Conn::over(ws))
     }
 
     fn req(&mut self) -> u64 {
@@ -2238,16 +2261,21 @@ async fn open_server(
     list: &std::path::Path,
     server: &servers::Server,
 ) -> Result<(Conn, String), Fail> {
-    let credential = servers::credential_get(list, &server.id).map_err(Fail::Connect)?;
     let mut failed = Vec::new();
-    for address in server.order().into_iter().filter(|a| a.route.dialable()) {
-        let mut conn = match Conn::open_remote(
-            &address.url,
-            &address.fingerprint,
-            &format!("token={credential}"),
-        )
-        .await
-        {
+    for address in server.order() {
+        let opened = match address.route {
+            servers::Route::Https => match servers::credential_get(list, &server.id) {
+                Ok(credential) => {
+                    Conn::open_remote(&address.url, &address.fingerprint, &format!("token={credential}"))
+                        .await
+                }
+                Err(why) => Err(Fail::Connect(why)),
+            },
+            servers::Route::Ssh => ssh::open(&address.url).await.map(|(conn, _)| conn),
+            // This build has no tailnet dial; such an address is passed over.
+            servers::Route::Tailnet => continue,
+        };
+        let mut conn = match opened {
             Ok(conn) => conn,
             Err(fail) => {
                 failed.push(format!("{}: {fail}", address.url));
@@ -2330,6 +2358,9 @@ async fn server_command(
         }
         ServerCommand::Status { json } => {
             server_status(&path, &list, url, token_file, json).await
+        }
+        ServerCommand::Add { code, label } if code.starts_with("ssh://") => {
+            server_add_ssh(&path, &mut list, code, label).await
         }
         ServerCommand::Add { code, label } => server_add(&path, &mut list, code, label).await,
         ServerCommand::Rename { server, label } => {
@@ -2459,26 +2490,7 @@ async fn server_add(
         Err(fail) => return Err(orphan(fail.to_string())),
     };
     let listed = list.iter().position(|s| s.id == id);
-    let label = match (label, listed) {
-        (Some(label), _) => label,
-        (None, Some(at)) => list[at].label.clone(),
-        // The name's label, else the id's first part; `-2`, `-3`... when another server has it.
-        (None, None) => {
-            let base = match servers::label_of(&host.name) {
-                l if l.is_empty() || l == servers::LOCAL => {
-                    format!("server-{}", id.split('-').next().unwrap_or(&id))
-                }
-                l => l,
-            };
-            (1..)
-                .map(|n| match n {
-                    1 => base.clone(),
-                    n => format!("{base}-{n}"),
-                })
-                .find(|l| servers::check_label(list, l, &id).is_ok())
-                .expect("some suffix is free")
-        }
-    };
+    let label = label_for(list, label, listed, &host.name, &id);
     servers::check_label(list, &label, &id).map_err(orphan)?;
     servers::credential_set(path, &id, &credential).map_err(orphan)?;
     let address = servers::Address {
@@ -2514,6 +2526,80 @@ async fn server_add(
     }
     let verb = if listed.is_some() { "paired again with" } else { "paired with" };
     println!("{verb} {label} ({id}), named {}", host.name);
+    Ok(())
+}
+
+/// The label a server is added under: the one asked for, else the one it is listed under, else
+/// its name's, else its id's first part; `-2`, `-3`... when another server has it.
+fn label_for(
+    list: &[servers::Server],
+    asked: Option<String>,
+    listed: Option<usize>,
+    name: &str,
+    id: &str,
+) -> String {
+    match (asked, listed) {
+        (Some(label), _) => label,
+        (None, Some(at)) => list[at].label.clone(),
+        (None, None) => {
+            let base = match servers::label_of(name) {
+                l if l.is_empty() || l == servers::LOCAL => {
+                    format!("server-{}", id.split('-').next().unwrap_or(id))
+                }
+                l => l,
+            };
+            (1..)
+                .map(|n| match n {
+                    1 => base.clone(),
+                    n => format!("{base}-{n}"),
+                })
+                .find(|l| servers::check_label(list, l, id).is_ok())
+                .expect("some suffix is free")
+        }
+    }
+}
+
+/// Add the wheeld at an `ssh://` address, reached with this machine's ssh, or give the server
+/// already listed under its id that address. Nothing is kept for it: ssh authenticates each time.
+async fn server_add_ssh(
+    path: &std::path::Path,
+    list: &mut Vec<servers::Server>,
+    url: String,
+    label: Option<String>,
+) -> Result<(), Fail> {
+    if let Some(label) = &label {
+        servers::check_label(&[], label, "").map_err(Fail::Other)?;
+    }
+    let (mut conn, report) = ssh::open(&url).await?;
+    let id = server_id(&mut conn).await?;
+    servers::check_id(&id).map_err(Fail::Other)?;
+    let listed = list.iter().position(|s| s.id == id);
+    let label = label_for(list, label, listed, &report.name, &id);
+    servers::check_label(list, &label, &id).map_err(Fail::Other)?;
+    let address = servers::Address {
+        route: servers::Route::Ssh,
+        url: url.clone(),
+        fingerprint: String::new(),
+        device: String::new(),
+    };
+    match listed {
+        Some(at) => {
+            let held = &mut list[at];
+            held.label = label.clone();
+            held.add_address(address);
+            held.answered = Some(url.clone());
+        }
+        None => list.push(servers::Server {
+            id: id.clone(),
+            label: label.clone(),
+            addresses: vec![address],
+            answered: Some(url.clone()),
+            enabled: true,
+        }),
+    }
+    servers::save(path, list).map_err(Fail::Other)?;
+    let verb = if listed.is_some() { "gave" } else { "added" };
+    println!("{verb} {label} ({id}) the address {url}, named {}", report.name);
     Ok(())
 }
 
@@ -7045,6 +7131,15 @@ async fn run() -> ExitCode {
             return ExitCode::SUCCESS;
         }
     }
+    if let Command::Remote(RemoteCommand::Local) = command {
+        return match ssh::remote_local(&cli.url, cli.token_file).await {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(fail) => {
+                eprintln!("wheel: {fail}");
+                ExitCode::from(fail.code())
+            }
+        };
+    }
     if let Command::Pane(PaneCommand::Statusline { pane }) = command {
         return statusline(&cli.url, cli.token_file, pane).await;
     }
@@ -7077,7 +7172,9 @@ async fn run() -> ExitCode {
             conn.require_compatible_server().await?;
         }
         match command {
-            Command::Install { .. } | Command::Server(_) => unreachable!("handled before connecting"),
+            Command::Install { .. } | Command::Server(_) | Command::Remote(RemoteCommand::Local) => {
+                unreachable!("handled before connecting")
+            }
             Command::Status { .. } => status(&mut conn).await,
             Command::Restart => simple(&mut conn, |req| ClientMsg::ServerReexec { req: Some(req) }).await,
             Command::Usage => usage(&mut conn).await,

@@ -26,7 +26,9 @@ pub struct Endpoint {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Remote {
     pub id: String,
+    /// The certificate pinned for the https route; empty for ssh, whose tunnel is plain loopback.
     pub fingerprint: String,
+    pub route: wheel_proto::hosts::Route,
 }
 /// What the app calls the local wheeld until its `status` names it.
 pub const LOCAL: &str = "local";
@@ -51,7 +53,23 @@ impl Endpoint {
             url: url.to_owned(),
             token_file: PathBuf::new(),
             service: None,
-            remote: Some(Remote { id: id.to_owned(), fingerprint: fingerprint.to_ascii_lowercase() }),
+            remote: Some(Remote { id: id.to_owned(), fingerprint: fingerprint.to_ascii_lowercase(), route: wheel_proto::hosts::Route::Https }),
+        }
+    }
+    /// A host at an ssh:// address, before its tunnel is open: the connection's thread opens it
+    /// (`crate::ssh::open`) and dials the endpoint that names the tunnel's port.
+    pub fn ssh(url: &str, id: &str) -> Self {
+        Self::through_tunnel(url, id, 0, "")
+    }
+    /// The wheeld at ssh:// address `url`, reached through a tunnel on loopback `port`.
+    pub fn through_tunnel(url: &str, id: &str, port: u16, token: &str) -> Self {
+        Self {
+            ws: format!("ws://127.0.0.1:{port}/ws?token={token}"),
+            token: token.to_owned(),
+            url: url.to_owned(),
+            token_file: PathBuf::new(),
+            service: None,
+            remote: Some(Remote { id: id.to_owned(), fingerprint: String::new(), route: wheel_proto::hosts::Route::Ssh }),
         }
     }
     /// The key the app holds this wheeld's connection under: the remote's id, else [`LOCAL`].
@@ -100,8 +118,8 @@ pub fn frame(message: &ClientMsg) -> String {
 
 pub type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 
-/// How long reaching a remote wheeld may take, the TCP connect and the TLS and WebSocket
-/// handshakes each.
+/// How long reaching a wheeld may take, the TCP connect and the TLS and WebSocket handshakes
+/// each.
 const REMOTE_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The socket, connected and blocking (the connection thread makes it non-blocking and sleeps in
@@ -110,26 +128,30 @@ const REMOTE_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_se
 pub fn socket(url: &str, pin: Option<&str>) -> Result<Socket> {
     // An error names the address, never the token in its query.
     let shown = url.split('?').next().unwrap_or(url);
+    use tungstenite::client::IntoClientRequest as _;
+    let request = url.into_client_request().with_context(|| format!("{shown} is not a WebSocket URL"))?;
+    let host = request.uri().host().unwrap_or_default().trim_matches(['[', ']']).to_owned();
+    let port = request.uri().port_u16().unwrap_or(if pin.is_some() { 443 } else { 80 });
+    // A blackholed address, a stalled handshake or an ssh tunnel whose far end went quiet must not
+    // hold this server's connection thread (every window on it waits on that thread) for the
+    // OS's minute-long defaults.
+    let addresses: Vec<_> = std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), port)).with_context(|| format!("resolving {shown}"))?.collect();
+    let mut last = None;
+    let stream = addresses
+        .iter()
+        .find_map(|address| TcpStream::connect_timeout(address, REMOTE_CONNECT_TIMEOUT).map_err(|e| last = Some(e)).ok())
+        .ok_or_else(|| match last {
+            Some(error) => anyhow::anyhow!("connecting to wheeld at {shown}: {error}"),
+            None => anyhow::anyhow!("{shown} resolves to no address"),
+        })?;
+    stream.set_read_timeout(Some(REMOTE_CONNECT_TIMEOUT))?;
+    stream.set_write_timeout(Some(REMOTE_CONNECT_TIMEOUT))?;
+    // A wheeld that vanishes without closing (sleep, a network switch) is found by the kernel's
+    // keepalive, which errors the socket and wakes the poll below: the window then reads Down.
+    wheel_proto::net::keep_alive(&stream).with_context(|| format!("keepalive on {shown}"))?;
     let ws = match pin {
-        None => tungstenite::connect(url).with_context(|| format!("connecting to wheeld at {shown}"))?.0,
+        None => tungstenite::client(request, MaybeTlsStream::Plain(stream)).map_err(|e| anyhow::anyhow!("connecting to wheeld at {shown}: {e}"))?.0,
         Some(pin) => {
-            use tungstenite::client::IntoClientRequest as _;
-            let request = url.into_client_request().with_context(|| format!("{shown} is not a WebSocket URL"))?;
-            let host = request.uri().host().unwrap_or_default().trim_matches(['[', ']']).to_owned();
-            let port = request.uri().port_u16().unwrap_or(443);
-            // A blackholed address or a stalled handshake must not hold this server's connection
-            // thread (every window on it waits on that thread) for the OS's minute-long defaults.
-            let address = std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), port))
-                .with_context(|| format!("resolving {shown}"))?
-                .next()
-                .ok_or_else(|| anyhow::anyhow!("{shown} resolves to no address"))?;
-            let stream = TcpStream::connect_timeout(&address, REMOTE_CONNECT_TIMEOUT).with_context(|| format!("connecting to wheeld at {shown}"))?;
-            stream.set_read_timeout(Some(REMOTE_CONNECT_TIMEOUT))?;
-            stream.set_write_timeout(Some(REMOTE_CONNECT_TIMEOUT))?;
-            // A remote wheeld that vanishes without closing (sleep, a network switch) is found by
-            // the kernel's keepalive, which errors the socket and wakes the poll below: the
-            // window then reads Down.
-            wheel_proto::net::keep_alive(&stream).with_context(|| format!("keepalive on {shown}"))?;
             let config = wheel_proto::tls::pinned(pin).context("the pinned TLS configuration")?;
             let connector = tungstenite::Connector::Rustls(std::sync::Arc::new(config));
             tungstenite::client_tls_with_config(request, stream, None, Some(connector)).map_err(|e| anyhow::anyhow!("connecting to wheeld at {shown}: {e}"))?.0
@@ -449,7 +471,20 @@ enum Ended {
 /// `error` and never sent.
 fn session(endpoint: &Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::unix::net::UnixStream, hub: &mut Hub) -> Ended {
     let lost = |was_up, why: String| Ended::Lost { was_up, reason: Event::Down(why) };
-    let mut ws = match socket(&endpoint.ws, endpoint.remote.as_ref().map(|r| r.fingerprint.as_str())) {
+    // An ssh:// host is dialled through a tunnel that lives exactly as long as this session.
+    let (_tunnel, tunnelled);
+    let endpoint = match endpoint.remote.as_ref().map(|r| r.route) {
+        Some(wheel_proto::hosts::Route::Ssh) => match crate::ssh::open(endpoint) {
+            Ok((tunnel, through)) => {
+                (_tunnel, tunnelled) = (Some(tunnel), through);
+                &tunnelled
+            }
+            Err(error) => return lost(false, format!("{error:#}")),
+        },
+        _ => endpoint,
+    };
+    let pin = endpoint.remote.as_ref().map(|r| r.fingerprint.as_str()).filter(|f| !f.is_empty());
+    let mut ws = match socket(&endpoint.ws, pin) {
         Ok(ws) => ws,
         Err(error) => return lost(false, format!("{error:#}")),
     };

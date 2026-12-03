@@ -162,8 +162,13 @@ pub fn endpoint(server: &Server, current: Option<&str>) -> Result<Endpoint> {
     let Some(address) = server.next_after(current) else {
         bail!("{} has no address this app can dial yet: {}", server.label, server.addresses.iter().map(|a| a.url.as_str()).collect::<Vec<_>>().join(", "))
     };
-    let credential = credential_get(&store(), &server.id)?;
-    Ok(Endpoint::remote(&address.url, &server.id, &credential, &address.fingerprint))
+    match address.route {
+        Route::Ssh => Ok(Endpoint::ssh(&address.url, &server.id)),
+        _ => {
+            let credential = credential_get(&store(), &server.id)?;
+            Ok(Endpoint::remote(&address.url, &server.id, &credential, &address.fingerprint))
+        }
+    }
 }
 
 /// How long pairing waits for each answer.
