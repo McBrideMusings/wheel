@@ -2306,7 +2306,10 @@ async fn handle(
             }
             created(req, made)
         }
-        ClientMsg::SessionNew { req, name } => created(req, state.session_new(&name)),
+        ClientMsg::SessionNew { req, name, dir } => created(req, state.session_new(&name, dir.as_deref())),
+        ClientMsg::PaneRunning { req, panes } => req.map(|req| ServerMsg::PanesRunning { req, running: state.pane_running(&panes) }),
+        ClientMsg::SpaceRead { req, space } => done(req, state.space_read(&space)),
+        ClientMsg::SpacePush { req, space, on } => done(req, state.space_push(&space, on)),
         ClientMsg::SessionRename { req, session, name } => {
             done(req, state.session_rename(&session, &name))
         }

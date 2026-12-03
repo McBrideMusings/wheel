@@ -27,9 +27,11 @@ wait_kind terminal
 eq "Shell makes the pane a terminal" "$(kind_of)" "terminal"
 eq "Shell is off on a shell" "$(st --arg p "$P" '.panes[$p].menu[] | select(.id=="kind:shell") | .enabled')" "false"
 
+app_post "/term/type?pane=$P&text=sleep%20600%0D" >/dev/null
+sleep 1
 pick kind:agent:claude
 wait_st '.confirmation != null' 10
-eq "Claude Code on a shell asks first" "$(st .confirmation.title)" "Kill this pane's shell?"
+eq "Claude Code on a running shell asks first" "$(st .confirmation.title)" "Kill this pane's shell?"
 app_post "/confirm?answer=yes" >/dev/null
 wait_kind agent 15
 eq "Claude Code makes the pane an agent" "$(kind_of)" "agent"

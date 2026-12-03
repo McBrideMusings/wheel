@@ -1302,10 +1302,11 @@ impl AppState {
         &self,
         space: Option<&str>,
     ) -> Result<Option<(String, String)>, String> {
-        let spaces = self.spaces.lock().unwrap();
+        // No lock without a space: a machine setting is read while the spaces lock is held.
         let Some(id) = space.map(str::to_string) else {
             return Ok(None);
         };
+        let spaces = self.spaces.lock().unwrap();
         spaces
             .spaces
             .iter()

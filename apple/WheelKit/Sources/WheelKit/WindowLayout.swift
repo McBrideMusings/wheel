@@ -210,19 +210,6 @@ public struct WindowLayout: Codable, Equatable, Sendable {
         return first ? [] : now.flatMap(\.spaces).filter { !before.contains($0) }
     }
 
-    /// The background spaces whose last pane closed between two reports: each was in `old`, and
-    /// now holds only an empty pane `old` did not have, which is what wheeld puts in a space when
-    /// its last pane closes. A space that just appeared, or whose one pane became empty, is not one.
-    public func emptied(from old: [SpaceInfo], to new: [SpaceInfo]) -> [String] {
-        let before = Dictionary(old.map { ($0.id, Set($0.root.panes.map(\.id))) }) { a, _ in a }
-        let shown = background
-        return new.compactMap { space in
-            guard shown.contains(space.id), let had = before[space.id],
-                  case let .pane(id, .empty) = space.root, !had.contains(id) else { return nil }
-            return space.id
-        }
-    }
-
     /// One window showing the focused window's session, with its sidebar flag and name: what a launch
     /// with "Restore windows at launch" off opens. The little windows close.
     public mutating func collapse() {

@@ -501,6 +501,11 @@ pub(crate) fn find_leaf_mut<'a>(node: &'a mut Node, pane: &str) -> Option<&'a mu
     }
 }
 
+/// Whether `pane` is the space's grid and nothing is popped out or backgrounded beside it.
+fn is_only_pane(space: &SpaceInfo, pane: &str) -> bool {
+    matches!(&space.root, Node::Pane { id, .. } if id == pane) && space.popped.is_empty() && space.backgrounded.is_empty()
+}
+
 /// Take pane `pane` out of whichever tree of `space` holds it, whole, and give the leaf back. The
 /// grid left with no pane gets one new empty pane named by `fresh`; a popped tree left with none
 /// is gone; a tray leaf leaves the tray.
@@ -945,8 +950,12 @@ impl AppState {
             });
             let Some((space_id, pane, source)) = lost else { return };
             let Ok(index) = spaces.index(&space_id) else { return };
+            let last = spaces.spaces[index].site_of(&pane) == Some(PaneSite::Grid) && is_only_pane(&spaces.spaces[index], &pane);
             take_leaf(&mut spaces.spaces[index], &pane, &mut || self.new_id('p'));
             tracing::info!(space = %space_id, %pane, %source, "mirror closed with its source");
+            if last {
+                self.close_emptied(spaces, &space_id);
+            }
         }
     }
 
@@ -1039,6 +1048,7 @@ impl AppState {
             popped: Vec::new(),
             frames: Default::default(),
             backgrounded: Vec::new(),
+            muted: false,
         };
         let mut spaces = self.spaces.lock().unwrap();
         let joined = self.session_to_join(&mut spaces, from_pane, session)?;
@@ -1087,8 +1097,9 @@ impl AppState {
         Ok(spaces.sessions.len() - 1)
     }
 
-    /// Make an empty session named `name`.
-    pub fn session_new(&self, name: &str) -> Result<String, String> {
+    /// Make a session named `name`; with `dir`, one space at that folder holding one empty pane,
+    /// else none.
+    pub fn session_new(&self, name: &str, dir: Option<&str>) -> Result<String, String> {
         let name = name.trim();
         if name.is_empty() {
             return Err("a session needs a name".into());
@@ -1100,8 +1111,18 @@ impl AppState {
             name: name.to_string(),
             spaces: Vec::new(),
         });
-        tracing::info!(session = %id, %name, "session created");
-        self.changed(&mut spaces);
+        tracing::info!(session = %id, %name, dir = dir.unwrap_or("-"), "session created");
+        let Some(dir) = dir else {
+            self.changed(&mut spaces);
+            return Ok(id);
+        };
+        drop(spaces);
+        let asked = crate::dirs::expand_home(dir);
+        let cwd = if Path::new(&asked).is_absolute() && Path::new(&asked).is_dir() { asked } else { crate::dirs::expand_home("~") };
+        if let Err(e) = self.space_create(cwd, None, false, None, Some(&id)) {
+            let _ = self.session_close(&id);
+            return Err(e);
+        }
         Ok(id)
     }
 
@@ -1256,9 +1277,8 @@ impl AppState {
         let quiet = spaces
             .spaces
             .iter()
-            .flat_map(|s| s.trees())
-            .find_map(|t| find_leaf(t, pane))
-            .is_some_and(|leaf| matches!(leaf, Node::Pane { quiet: true, .. }));
+            .find_map(|s| s.trees().find_map(|t| find_leaf(t, pane)).map(|leaf| s.muted || matches!(leaf, Node::Pane { quiet: true, .. })))
+            .unwrap_or(false);
         quiet
     }
 
@@ -1314,7 +1334,32 @@ impl AppState {
         Ok(())
     }
 
-    /// Whether `sessions.close_empty` is on. Read before the spaces lock is taken.
+    /// Close space `id` after its last pane left it, and its session when that empties it. A
+    /// space with a running stream stays: the stream is its, with or without a pane.
+    fn close_emptied(&self, spaces: &mut Spaces, id: &str) {
+        let Ok(index) = spaces.index(id) else { return };
+        if self.streams.runs_in(id) {
+            return;
+        }
+        let session = spaces.session_holding(id);
+        tracing::info!(space = %id, "space closing: its last pane is gone");
+        self.close_locked(spaces, index);
+        if self.closes_empty_sessions() {
+            self.close_if_empty(spaces, session);
+        }
+    }
+
+    /// Mute or unmute a space's pushes.
+    pub fn space_push(&self, id: &str, on: bool) -> Result<(), String> {
+        let mut spaces = self.spaces.lock().unwrap();
+        let index = spaces.index(id)?;
+        spaces.spaces[index].muted = !on;
+        tracing::info!(space = %id, push = on, "space push set");
+        self.changed(&mut spaces);
+        Ok(())
+    }
+
+    /// Whether `sessions.close_empty` is on.
     fn closes_empty_sessions(&self) -> bool {
         self.setting(SESSIONS_CLOSE_EMPTY, None).is_ok_and(|v| v == "true")
     }
@@ -1499,8 +1544,8 @@ impl AppState {
     /// Move `pane` to `to`, keeping its id, its process and its scrollback. Beside a pane in its
     /// own space, the split `pane` left collapses and a new one holds `pane` and the target.
     /// Across spaces (beside a pane, at the end of a space, or in a new space after its own) the
-    /// source space shows its remaining panes, or one new empty pane when none remain, and a
-    /// target space whose only pane is empty loses that empty pane. An error changes nothing.
+    /// source space shows its remaining panes, and closes when it has none left; a target space
+    /// whose only pane is empty loses that empty pane. An error changes nothing.
     pub fn pane_move(&self, pane: &str, to: MoveTarget) -> Result<(), String> {
         let mut spaces = self.spaces.lock().unwrap();
         let from = spaces.holding(pane)?;
@@ -1614,6 +1659,7 @@ impl AppState {
                         popped: Vec::new(),
                         frames: Default::default(),
                         backgrounded: Vec::new(),
+                        muted: false,
                     },
                 );
                 match spaces.session_holding(&from_id) {
@@ -1635,35 +1681,47 @@ impl AppState {
         if let (Some(frame), Ok(index)) = (frame, spaces.index(&dest_id)) {
             spaces.spaces[index].frames.insert(pane.to_owned(), frame);
         }
+        if let Some(fresh) = &fresh {
+            // The moved pane was the whole grid; with nothing popped or backgrounded, the space goes.
+            if spaces.index(&from_id).is_ok_and(|i| is_only_pane(&spaces.spaces[i], fresh)) {
+                self.close_emptied(&mut spaces, &from_id);
+            }
+        }
         tracing::info!(from = %from_id, to = %dest_id, %pane, split = %split_id, "pane moved to another space");
         self.changed(&mut spaces);
         Ok(())
     }
 
-    /// Close a pane; closing a space's last grid pane leaves the space with one new empty pane.
+    /// Close a pane. A space that loses its last pane closes, and with it a session left with no
+    /// space; a grid emptied while panes are popped out or backgrounded gets one new empty pane.
     /// A popped tree that loses its last pane is gone; a backgrounded pane leaves the tray.
     pub fn pane_close(&self, pane: &str) -> Result<(), String> {
+        self.close_pane(pane, true)
+    }
+
+    /// `pane_close` for a stream ending its own run pane: the space stays, with an empty pane.
+    pub(crate) fn pane_close_keeping_space(&self, pane: &str) -> Result<(), String> {
+        self.close_pane(pane, false)
+    }
+
+    fn close_pane(&self, pane: &str, close_space: bool) -> Result<(), String> {
         let mut spaces = self.spaces.lock().unwrap();
         let index = spaces.holding(pane)?;
         let space = &mut spaces.spaces[index];
         let site = space.site_of(pane).expect("holding found the pane");
-        // An empty pane that is the whole space is already what closing it would leave.
-        if site == PaneSite::Grid
-            && matches!(&space.root, Node::Pane { id, kind: PaneKind::Empty { .. }, .. } if id == pane)
-        {
+        let last = site == PaneSite::Grid && is_only_pane(space, pane);
+        // Kept, a space whose whole is one empty pane is already what closing it would leave.
+        if !close_space && last && matches!(&space.root, Node::Pane { kind: PaneKind::Empty { .. }, .. }) {
             return Ok(());
         }
         let kind = space_find(space, pane).cloned().expect("holding found the pane");
         let fresh = self.new_id('p');
         take_leaf(space, pane, &mut || fresh.clone());
         self.drop_content(pane, &kind);
-        match site {
-            PaneSite::Grid if matches!(&space.root, Node::Pane { id, .. } if *id == fresh) => {
-                tracing::info!(space = %space.id, %pane, new = %fresh, "pane closed; it was the last, so the space holds one empty pane");
-            }
-            _ => {
-                tracing::info!(space = %space.id, %pane, site = site.name(), "pane closed");
-            }
+        tracing::info!(space = %space.id, %pane, site = site.name(), "pane closed");
+        if close_space && last {
+            let id = space.id.clone();
+            self.close_emptied(&mut spaces, &id);
         }
         self.changed(&mut spaces);
         Ok(())

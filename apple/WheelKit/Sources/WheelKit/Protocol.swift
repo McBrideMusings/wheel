@@ -38,8 +38,9 @@ public enum ClientMsg: Sendable, Equatable {
     case spaceClose(req: UInt64?, id: String, ifEmpty: Bool = false)
     /// Name a space; the daemon saves the name and tells every client. An empty name is refused.
     case spaceRename(req: UInt64?, space: String, name: String)
-    /// Make an empty session named `name` (ADR-0021); the daemon answers `created` with its id.
-    case sessionNew(req: UInt64?, name: String)
+    /// Make a session named `name` (ADR-0021); the daemon answers `created` with its id. With `dir` it starts with one
+    /// space at that folder holding one empty pane, else with none.
+    case sessionNew(req: UInt64?, name: String, dir: String? = nil)
     /// Name a session, by id or current name. An empty name is refused.
     case sessionRename(req: UInt64?, session: String, name: String)
     /// Close a session, by id or name: closes every space in it and every pane in those.
@@ -496,8 +497,9 @@ public enum ClientMsg: Sendable, Equatable {
             o = ["op": "agent_fork", "agent": agent, "turns": turns]; put(req)
         case let .spaceRename(req, space, name):
             o = ["op": "space_rename", "space": space, "name": name]; put(req)
-        case let .sessionNew(req, name):
+        case let .sessionNew(req, name, dir):
             o = ["op": "session_new", "name": name]; put(req)
+            if let dir { o["dir"] = dir }
         case let .sessionRename(req, session, name):
             o = ["op": "session_rename", "session": session, "name": name]; put(req)
         case let .sessionClose(req, session):

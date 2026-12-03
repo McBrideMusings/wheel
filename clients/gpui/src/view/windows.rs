@@ -287,6 +287,9 @@ impl Client {
         self.out.leave();
         self.out = out;
         self.endpoint = endpoint;
+        if self.after_switch.as_ref().is_some_and(|(host, ..)| host != self.endpoint.server()) {
+            self.after_switch = None;
+        }
         self.pump = None;
         self.close_title_menu();
         self.session_id = Some(session);

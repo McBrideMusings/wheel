@@ -939,12 +939,15 @@ impl Client {
     // MARK: The menu
 
     pub fn space_menu_items(&self, space: &str) -> Vec<MenuItem> {
+        if let Some((kind, target)) = space.split_once(':') {
+            return self.keyed_menu_items(kind, target);
+        }
         let home = crate::windows::session_holding(&self.sessions, space);
         let sessions: Vec<(String, String)> = self.sessions.iter().map(|s| (s.id.clone(), s.name.clone())).collect();
         sidebar::menu(space, home.map(|s| s.id.as_str()), &sessions, home.map(|s| s.spaces.as_slice()).unwrap_or(&[]), self.little_showing(space).is_some())
     }
     pub fn open_space_menu(&mut self, space: &str, x: f32, y: f32) {
-        if !self.spaces.iter().any(|s| s.id == space) {
+        if self.space_menu_items(space).is_empty() {
             return;
         }
         self.close_preview();
@@ -970,8 +973,19 @@ impl Client {
     }
     /// Run a space menu item, as the menu and the debug route do (AppModel.runSpaceMenu).
     pub fn run_space_menu(&mut self, id: &str, space: &str, cx: &mut App) {
+        let at = self.space_menu.as_ref().map_or((0., 0.), |(_, x, y)| (*x, *y));
+        if let Some((kind, target)) = space.split_once(':') {
+            if !self.keyed_menu_items(kind, target).iter().any(|i| i.id == id && i.enabled) {
+                self.log(format!("menu {space}: {id} not available"));
+                return;
+            }
+            self.log(format!("menu {space}: {id}"));
+            self.close_space_menu();
+            return self.run_keyed_menu(id, kind, target, at, cx);
+        }
         self.close_space_menu();
         let Some(info) = self.spaces.iter().find(|s| s.id == space).cloned() else { return };
+        // A tab menu's Move and Close are the sidebar menu's.
         if !self.space_menu_items(space).iter().any(|i| i.id == id && i.enabled) {
             self.log(format!("space menu {space}: {id} not available"));
             return;
@@ -986,7 +1000,7 @@ impl Client {
                 let req = self.req();
                 self.layout_reqs.insert(req);
                 self.space_for_new_session = Some((req, space_id));
-                self.send(&ClientMsg::SessionNew { req: Some(req), name });
+                self.send(&ClientMsg::SessionNew { req: Some(req), name, dir: None });
             }
             "left" | "right" => {
                 let Some(home) = home else { return };
@@ -1024,10 +1038,10 @@ impl Client {
         if others.is_empty() {
             return;
         }
-        let names: Vec<String> = others.iter().filter_map(|id| self.space_name(id)).map(|n| format!("“{n}”")).collect();
+        let panes = crate::layout::panes_in(&self.spaces, &others);
         let count = if others.len() == 1 { "1 other space".to_owned() } else { format!("{} other spaces", others.len()) };
         let button = if others.len() == 1 { "Close Other Space" } else { "Close Other Spaces" };
-        self.confirm(&format!("Close {count} in this window?"), format!("Every terminal and agent in {} stops.", names.join(", ")), button.into(), Pending::CloseSpaces(others));
+        self.ask_ending(panes, &format!("Did you mean to close {count} in this window?"), button, Pending::CloseSpaces(others));
     }
 
     // MARK: Renaming
@@ -1250,7 +1264,7 @@ impl Client {
     }
     /// The pane host's hole for the menu or the preview, which sit over the grid's native views.
     pub(super) fn sync_sidebar_overlay(&mut self) {
-        if self.command_palette.is_some() || self.shortcuts_open || self.settings_open || self.confirmation.is_some() || self.pairing.open || self.procs.open.is_some() {
+        if self.command_palette.is_some() || self.shortcuts_open || self.settings_open || self.confirmation.is_some() || self.pairing.open || self.procs.open.is_some() || self.title_menu.is_some() {
             return;
         }
         // GPUI draws over the native views only inside one rect: the open menu, else the lit drop

@@ -194,7 +194,7 @@ fn term_of(space: &SpaceInfo, pane: &str) -> Option<String> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn changes_reach_every_client_and_the_last_pane_leaves_an_empty_one() {
+async fn changes_reach_every_client_and_the_last_pane_takes_its_space() {
     let (url, _) = start_daemon(None).await;
     let mut ws = connect(&url).await;
     let mut watcher = connect(&url).await;
@@ -269,69 +269,79 @@ async fn changes_reach_every_client_and_the_last_pane_leaves_an_empty_one() {
     assert!(matches!(&spaces[0].root, Node::Pane { id, .. } if *id == first));
 
     let other = created(&mut ws, new_space("/")).await;
-    ok(
-        &mut ws,
-        ClientMsg::Focus {
-            req: Some(5),
-            space: Some(space.clone()),
-            pane: None,
-        },
-    )
-    .await;
     ok(&mut ws, terminal(&first)).await;
-    ok(
-        &mut ws,
-        ClientMsg::PaneClose {
-            req: Some(6),
-            pane: first.clone(),
-        },
-    )
-    .await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(6), pane: first }).await;
     let (spaces, _) = layout(&mut ws).await;
-    assert_eq!(
-        spaces.iter().map(|s| s.id.clone()).collect::<Vec<_>>(),
-        vec![space.clone(), other.clone()],
-        "closing the last pane keeps the space"
-    );
-    let Node::Pane {
-        id: fresh,
-        kind: PaneKind::Empty { .. },
-        ..
-    } = spaces[0].root.clone()
-    else {
-        panic!("the space holds one empty pane")
-    };
-    assert_ne!(fresh, first, "the empty pane is a new one");
+    assert_eq!(spaces.iter().map(|s| s.id.clone()).collect::<Vec<_>>(), vec![other.clone()], "closing the last pane closes the space");
 
-    ok(
-        &mut ws,
-        ClientMsg::PaneClose {
-            req: Some(8),
-            pane: fresh.clone(),
-        },
-    )
-    .await;
+    // A lone empty pane is a pane: closing it closes its space too.
     let (spaces, _) = layout(&mut ws).await;
-    assert!(
-        matches!(&spaces[0].root, Node::Pane { id, .. } if *id == fresh),
-        "closing an empty pane that is the whole space changes nothing"
-    );
+    let pane = first_pane(&spaces[0].root);
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(8), pane }).await;
+    assert!(layout(&mut ws).await.0.is_empty());
+}
 
-    ok(
-        &mut ws,
-        ClientMsg::SpaceClose {
-            req: Some(7),
-            id: space,
-            if_empty: false,
-        },
-    )
-    .await;
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_session_with_a_folder_holds_one_empty_pane_and_goes_with_it() {
+    let (url, _) = start_daemon(None).await;
+    let mut ws = connect(&url).await;
+    created(&mut ws, new_space("/tmp")).await;
+    let made = created(&mut ws, ClientMsg::SessionNew { req: Some(2), name: "fresh".into(), dir: Some("/tmp".into()) }).await;
+    let held = sessions(&mut ws).await;
+    let session = held.iter().find(|s| s.id == made).expect("listed");
+    assert_eq!(session.spaces.len(), 1, "{session:?}");
     let (spaces, _) = layout(&mut ws).await;
-    assert_eq!(
-        spaces.iter().map(|s| s.id.clone()).collect::<Vec<_>>(),
-        vec![other.clone()]
-    );
-    assert_eq!(spaces[0].id, other);
+    let space = spaces.iter().find(|s| s.id == session.spaces[0]).unwrap();
+    assert_eq!(space.cwd, resolved("/tmp"));
+    let Node::Pane { id, kind: PaneKind::Empty { .. }, .. } = space.root.clone() else { panic!("one empty pane: {space:?}") };
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(3), pane: id }).await;
+    assert!(sessions(&mut ws).await.iter().all(|s| s.id != made), "its last tab closed, so the session did");
+}
+
+async fn running_in(ws: &mut Ws, pane: &str) -> Vec<wheel_proto::RunningPane> {
+    match call(ws, ClientMsg::PaneRunning { req: Some(90), panes: vec![pane.into()] }).await {
+        ServerMsg::PanesRunning { running, .. } => running,
+        other => panic!("expected panes_running, got {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_terminal_running_something_counts_as_running() {
+    let (url, _) = start_daemon(None).await;
+    let mut ws = connect(&url).await;
+    created(&mut ws, new_space("/tmp")).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let pane = first_pane(&spaces[0].root);
+    assert!(running_in(&mut ws, &pane).await.is_empty(), "an empty pane runs nothing");
+    ok(&mut ws, terminal(&pane)).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let term = term_of(&spaces[0], &pane).expect("terminal pane");
+    let idle = wait_running(&mut ws, &pane, false).await;
+    assert!(idle.is_empty(), "a shell at its prompt runs nothing: {idle:?}");
+    // A background job leaves the shell in the foreground; it still counts.
+    ok(&mut ws, ClientMsg::TermInput { req: Some(4), id: term, data: wheel_proto::encode_bytes(b"sleep 60 &\r") }).await;
+    // The person's shell may run a prompt hook of its own beside it for a moment.
+    let mut busy = Vec::new();
+    for _ in 0..100 {
+        busy = running_in(&mut ws, &pane).await;
+        if busy.iter().any(|r| r.name == "sleep") {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("the background sleep never counted: {busy:?}");
+}
+
+async fn wait_running(ws: &mut Ws, pane: &str, want: bool) -> Vec<wheel_proto::RunningPane> {
+    let mut last = Vec::new();
+    for _ in 0..100 {
+        last = running_in(ws, pane).await;
+        if last.is_empty() != want {
+            return last;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    last
 }
 
 /// The Mac app's close of an emptied background space is refused once something started in it,
@@ -358,10 +368,6 @@ async fn a_close_if_empty_spares_a_space_something_started_in() {
     assert_eq!(spaces.len(), 1, "the space is still there");
     assert!(terms.iter().any(|t| t.alive), "its terminal still runs");
 
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(4), pane }).await;
-    ok(&mut ws, close(true)).await;
-    let (spaces, _) = layout(&mut ws).await;
-    assert!(spaces.is_empty(), "a space holding one empty pane closes");
 }
 
 async fn sessions(ws: &mut Ws) -> Vec<wheel_proto::SessionInfo> {
@@ -378,7 +384,7 @@ async fn a_session_closes_itself_when_its_last_space_leaves_but_never_the_last_s
     let first = created(&mut ws, new_space("/tmp")).await;
     let other = created(
         &mut ws,
-        ClientMsg::SessionNew { req: Some(2), name: "other".into() },
+        ClientMsg::SessionNew { req: Some(2), name: "other".into(), dir: None },
     )
     .await;
     // A session made empty stays: nothing has left it.
@@ -4301,7 +4307,7 @@ async fn a_pane_moves_to_another_space_keeping_its_terminal() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_space_left_with_no_pane_gets_an_empty_one_and_an_empty_target_loses_its_own() {
+async fn a_space_left_with_no_pane_closes_and_an_empty_target_loses_its_own() {
     let (url, _) = start_daemon(None).await;
     let mut ws = connect(&url).await;
     created(&mut ws, new_space("/tmp")).await;
@@ -4314,19 +4320,14 @@ async fn a_space_left_with_no_pane_gets_an_empty_one_and_an_empty_target_loses_i
     ok(&mut ws, terminal(&a)).await;
     let term = term_of(&layout(&mut ws).await.0[0], &a).unwrap();
 
-    // b is the empty pane that fills s2; a replaces it, and s1 is left with one new empty pane.
+    // b is the empty pane that fills s2; a replaces it, and s1, left with no pane, closes.
     ok(&mut ws, move_msg(&a, &b, Dir::Right)).await;
     let (spaces, _) = layout(&mut ws).await;
-    assert_eq!(only_pane(&spaces[1]), a);
-    assert_eq!(term_of(&spaces[1], &a).unwrap(), term);
-    let left = only_pane(&spaces[0]).to_string();
-    assert!(left != a && left != b);
-    assert!(matches!(
-        find_kind(&spaces[0].root, &left),
-        Some(PaneKind::Empty { .. })
-    ));
+    assert_eq!(spaces.len(), 1);
+    assert_eq!(only_pane(&spaces[0]), a);
+    assert_eq!(term_of(&spaces[0], &a).unwrap(), term);
     assert!(
-        find_kind(&spaces[1].root, &b).is_none(),
+        find_kind(&spaces[0].root, &b).is_none(),
         "the empty pane is gone"
     );
 }
@@ -4377,11 +4378,10 @@ async fn a_pane_moves_into_a_new_space_after_its_own() {
     )
     .await;
     let (spaces, _) = layout(&mut ws).await;
-    assert_eq!(spaces[1].name, "tmp");
-    assert!(matches!(
-        find_kind(&spaces[0].root, only_pane(&spaces[0])),
-        Some(PaneKind::Empty { .. })
-    ));
+    assert_eq!(spaces.len(), 3, "the space a2 was the last pane of is gone");
+    assert!(spaces.iter().all(|s| s.id != s1));
+    assert_eq!(spaces[0].name, "tmp");
+    assert_eq!(only_pane(&spaces[0]), a2);
 
     // Refusals change nothing.
     let before = layout(&mut ws).await.0;
@@ -4395,7 +4395,7 @@ async fn a_pane_moves_into_a_new_space_after_its_own() {
         move_to(
             &a1,
             wheel_proto::MoveTarget::End {
-                space: spaces[2].id.clone(),
+                space: spaces[1].id.clone(),
             },
         ),
         move_to(
@@ -8520,7 +8520,7 @@ async fn a_mirror_shows_a_pane_of_another_session_and_closes_only_with_it() {
     let (url, _) = start_daemon(None).await;
     let mut ws = connect(&url).await;
     let home = created(&mut ws, new_space("/tmp")).await;
-    let other = created(&mut ws, ClientMsg::SessionNew { req: Some(2), name: "other".into() }).await;
+    let other = created(&mut ws, ClientMsg::SessionNew { req: Some(2), name: "other".into(), dir: None }).await;
     let away = created(
         &mut ws,
         ClientMsg::SpaceCreate { req: Some(3), cwd: "/tmp".into(), name: None, focus: false, background: false, pane: None, session: Some(other.clone()) },
@@ -8539,7 +8539,7 @@ async fn a_mirror_shows_a_pane_of_another_session_and_closes_only_with_it() {
     assert!(matches!(kind, PaneKind::Terminal { .. }), "{kind:?}");
 
     // Moving the source's space to yet another session keeps the mirror.
-    let third = created(&mut ws, ClientMsg::SessionNew { req: Some(5), name: "third".into() }).await;
+    let third = created(&mut ws, ClientMsg::SessionNew { req: Some(5), name: "third".into(), dir: None }).await;
     ok(&mut ws, ClientMsg::SessionMove { req: Some(6), space: away.clone(), session: third, index: None }).await;
     let (spaces, _) = layout(&mut ws).await;
     assert!(spaces.iter().any(|s| s.site_of(&mirror).is_some()), "the mirror outlives its source's move");

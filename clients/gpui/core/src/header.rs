@@ -41,6 +41,12 @@ pub const TAB_GAP: f32 = 4.0;
 pub const TILE: f32 = 18.0;
 pub const TILE_STEP: f32 = 12.0;
 pub const TILES_MAX: usize = 3;
+/// A tab's close button, at its right end; its room is held whether or not it shows.
+pub const TAB_CLOSE: f32 = 18.0;
+/// Where `tab`'s close button is.
+pub fn tab_close(tab: Rect) -> Rect {
+    Rect { x: tab.x + tab.w - 6. - TAB_CLOSE, y: tab.y + (tab.h - TAB_CLOSE) / 2., w: TAB_CLOSE, h: TAB_CLOSE }
+}
 pub const GLYPH: f32 = 28.0;
 pub const GLYPH_Y: f32 = (HEIGHT - GLYPH) / 2.0;
 pub const GLYPH_GAP: f32 = 6.0;
@@ -344,6 +350,12 @@ mod tests {
         }
         let three = row(1200., &shown((0..3).map(|i| tab(&i.to_string(), 1, i == 0)).collect(), false, false));
         assert!(three.chips.iter().filter(|c| matches!(c.hit, Hit::Tab(_))).all(|t| t.rect.w == TAB_W));
+    }
+
+    #[test]
+    fn a_tabs_close_button_sits_at_its_right_end_inside_it() {
+        let tab = Rect { x: 282., y: 5., w: 100., h: 30. };
+        assert_eq!(tab_close(tab), Rect { x: 358., y: 11., w: 18., h: 18. });
     }
 
     #[test]

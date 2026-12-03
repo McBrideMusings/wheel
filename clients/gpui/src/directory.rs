@@ -43,6 +43,8 @@ pub enum Ask {
     Switch { window: String, server: String, session: String },
     /// Make a session on `server` and show it in `window`.
     NewSession { window: String, server: String },
+    /// Move `session` of `server` one place up or down among its sessions.
+    Reorder { server: String, session: String, up: bool },
     /// Pair with the server `wheel remote pair`'s `code` names; `window` hears how it went.
     Pair { window: String, code: String },
 }
@@ -205,6 +207,7 @@ fn run(cx: &mut App, ask: Ask) {
     match ask {
         Ask::Switch { window, server, session } => switch(cx, &window, &server, &session),
         Ask::NewSession { window, server } => new_session(cx, window, server),
+        Ask::Reorder { server, session, up } => reorder(server, session, up),
         Ask::Pair { window, code } => {
             let task = pair(cx, code, device_name());
             cx.spawn(async move |cx| {
@@ -245,6 +248,20 @@ fn switch(cx: &mut App, window: &str, server: &str, session: &str) {
     crate::switch_server(cx, handle, endpoint, session.to_owned());
 }
 
+/// Send `server` the move of one of its sessions.
+fn reorder(server: String, session: String, up: bool) {
+    let sent = ENTRIES.with(|e| {
+        let mut entries = e.borrow_mut();
+        let entry = entries.iter_mut().find(|e| e.group.key == server && e.group.up)?;
+        let i = entry.group.sessions.iter().position(|(id, _)| *id == session)?;
+        let index = if up { i.saturating_sub(1) } else { i + 1 };
+        let req = entry.next_req;
+        entry.next_req += 1;
+        entry.out.send(daemon::frame(&ClientMsg::SessionReorder { req: Some(req), session: session.clone(), index })).ok()
+    });
+    log(format!("server {server}: session {session} move {}: {}", if up { "up" } else { "down" }, if sent.is_some() { "sent" } else { "not sent" }));
+}
+
 /// New Session on `server` for `window`: the name is the first free one on that server.
 fn new_session(cx: &mut App, window: String, server: String) {
     let sent = ENTRIES.with(|e| {
@@ -257,7 +274,7 @@ fn new_session(cx: &mut App, window: String, server: String) {
         let name = header::session_name(&taken);
         let req = entry.next_req;
         entry.next_req += 1;
-        entry.out.send(daemon::frame(&ClientMsg::SessionNew { req: Some(req), name: name.clone() })).ok()?;
+        entry.out.send(daemon::frame(&ClientMsg::SessionNew { req: Some(req), name: name.clone(), dir: Some("~".into()) })).ok()?;
         entry.pending.push((req, window.clone()));
         Some((req, name))
     });

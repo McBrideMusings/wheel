@@ -740,9 +740,11 @@ impl Client {
                 None
             }
             // A space's menu: `space` opens it (with `item`, runs that item as the menu would).
+            // `space` is also `tab:<space>`, `tabmove:<space>` or `session:<host>:<id>`, the
+            // right-click menus; `x` and `y` place the menu.
             "/spacemenu" => {
                 let Some(space) = q("space") else { return refuse(BAD, "space= is required") };
-                if !self.spaces.iter().any(|s| s.id == space) {
+                if self.space_menu_items(&space).is_empty() {
                     return refuse(MISSING, "no such space");
                 }
                 match q("item") {
@@ -753,8 +755,9 @@ impl Client {
                         self.run_space_menu(&item, &space, cx);
                     }
                     None => {
-                        let at = self.space_hit_rect(&space).map(|r| (r.x + 20., r.y + r.h)).unwrap_or_default();
-                        self.open_space_menu(&space, at.0, at.1);
+                        let under = self.space_hit_rect(space.strip_prefix("tab:").unwrap_or(&space)).map(|r| (r.x + 20., r.y + r.h)).unwrap_or_default();
+                        let given = |key| q(key).and_then(|v| v.parse::<f32>().ok());
+                        self.open_space_menu(&space, given("x").unwrap_or(under.0), given("y").unwrap_or(under.1));
                     }
                 }
                 None
@@ -1052,7 +1055,7 @@ impl Client {
             "toast_frames": self.toast_frames.borrow().iter().map(|r| json!([r.x, r.y, r.w, r.h])).collect::<Vec<_>>(),
             "palette": self.command_palette.as_ref().map(|p| json!({"open": true, "mode": match p.mode { crate::command_palette::Mode::Root => "root", crate::command_palette::Mode::NewSpace => "new_space" }, "query": p.query, "rows": p.rows.iter().map(|r| r.id()).collect::<Vec<_>>(), "selected": p.selected})).unwrap_or(json!({"open": false})),
             "settings": self.settings_json(),
-            "confirmation": self.confirmation.as_ref().map(|c| json!({"title": c.title, "message": c.message, "button": c.button})),
+            "confirmation": self.confirmation.as_ref().map(|c| json!({"title": c.title, "message": c.message, "button": c.button, "rows": c.rows.iter().map(|(pane, line)| json!({"pane": pane, "line": line})).collect::<Vec<_>>(), "anchor": c.anchor.map(|(x, y)| json!([x, y]))})),
             "shortcuts": {"open": self.shortcuts_open, "groups": if self.shortcuts_open { self.shortcut_sheet().iter().map(|(name, rows)| json!({"name": name,
                 "rows": rows.iter().map(|r| json!({"id": r.id, "title": r.title, "keys": r.keys})).collect::<Vec<_>>()})).collect::<Vec<_>>() } else { vec![] }},
             "sidebar": self.sidebar_json(),

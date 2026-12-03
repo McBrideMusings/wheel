@@ -5,6 +5,7 @@ mod driver;
 mod program;
 mod agent_feeds;
 mod agents;
+mod closing;
 mod artifacts;
 mod authorship;
 mod backends;

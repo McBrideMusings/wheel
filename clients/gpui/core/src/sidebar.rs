@@ -484,6 +484,42 @@ pub fn menu(space: &str, home: Option<&str>, sessions: &[(String, String)], held
     items
 }
 
+/// A title-row tab's menu. `muted`: the space sends no pushes; `unread`: a pane of it reads done
+/// and wheeld can mark it read; `can_mute`: wheeld can mute a space.
+pub fn tab_menu(space: &str, held: &[String], muted: bool, unread: bool, can_mute: bool) -> Vec<MenuItem> {
+    let item = |id: &str, title: &str, enabled: bool, section: u8, destructive: bool| MenuItem { id: id.to_owned(), title: title.to_owned(), enabled, section, destructive };
+    let index = held.iter().position(|id| id == space);
+    vec![
+        item("rename", "Rename Tab…", true, 0, false),
+        item("push", if muted { "Unmute Tab" } else { "Mute Tab" }, can_mute, 0, false),
+        item("read", "Mark as Read", unread, 0, false),
+        item("left", "Move Left", index.is_some_and(|i| i > 0), 1, false),
+        item("right", "Move Right", index.is_some_and(|i| i + 1 < held.len()), 1, false),
+        item("move", "Move to Session ›", true, 1, false),
+        item("close", "Close", true, 2, true),
+    ]
+}
+
+/// What a tab menu's Move to Session opens in its place.
+pub fn tab_move_menu(home: Option<&str>, sessions: &[(String, String)]) -> Vec<MenuItem> {
+    let item = |id: String, title: String, section: u8| MenuItem { id, title, enabled: true, section, destructive: false };
+    sessions.iter().filter(|(id, _)| Some(id.as_str()) != home).map(|(id, name)| item(format!("session:{id}"), name.clone(), 0))
+        .chain([item("new-session".into(), "New Session".into(), 1)])
+        .collect()
+}
+
+/// A session's menu in the session picker: the session at `index` of `count` on a host that is `up`.
+pub fn session_menu(index: usize, count: usize, up: bool) -> Vec<MenuItem> {
+    let item = |id: &str, title: &str, enabled: bool, section: u8, destructive: bool| MenuItem { id: id.to_owned(), title: title.to_owned(), enabled: enabled && up, section, destructive };
+    vec![
+        item("new-tab", "New Tab in Session…", true, 0, false),
+        item("rename", "Rename Session…", true, 0, false),
+        item("up", "Move Session Up", index > 0, 1, false),
+        item("down", "Move Session Down", index + 1 < count, 1, false),
+        item("close", "Close Session", true, 2, true),
+    ]
+}
+
 /// The menu's width and the height of each of its rows.
 pub const MENU_W: f32 = 240.0;
 pub const MENU_ROW_H: f32 = 24.0;
@@ -520,6 +556,26 @@ mod tests {
     fn ids(n: usize) -> Vec<String> {
         (1..=n).map(|i| format!("s{i}")).collect()
     }
+    #[test]
+    fn a_tab_menu_offers_only_the_moves_and_marks_that_apply() {
+        let held = ids(2);
+        let items = tab_menu("s1", &held, false, false, true);
+        assert_eq!(items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["rename", "push", "read", "left", "right", "move", "close"]);
+        let on = |items: &[MenuItem], id: &str| items.iter().any(|i| i.id == id && i.enabled);
+        assert!(!on(&items, "read") && !on(&items, "left") && on(&items, "right") && on(&items, "push"));
+        let muted = tab_menu("s2", &held, true, true, false);
+        assert!(muted.iter().any(|i| i.title == "Unmute Tab" && !i.enabled));
+        assert!(on(&muted, "read") && on(&muted, "left") && !on(&muted, "right"));
+    }
+
+    #[test]
+    fn a_session_menu_moves_within_the_list_and_is_off_on_a_host_that_is_down() {
+        let items = session_menu(0, 2, true);
+        assert_eq!(items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["new-tab", "rename", "up", "down", "close"]);
+        assert_eq!(items.iter().filter(|i| i.enabled).map(|i| i.id.as_str()).collect::<Vec<_>>(), ["new-tab", "rename", "down", "close"]);
+        assert!(session_menu(1, 2, false).iter().all(|i| !i.enabled));
+    }
+
     fn bar() -> Rect {
         Rect { x: 0., y: 0., w: WIDTH, h: 600. }
     }

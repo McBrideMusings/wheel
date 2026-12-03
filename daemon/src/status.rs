@@ -273,6 +273,25 @@ impl AppState {
         self.refresh_statuses();
     }
 
+    /// Mark every pane of `space` seen (`space_read`): a finished turn reads idle, and its
+    /// terminals' done and error records go.
+    pub(crate) fn space_read(&self, space: &str) -> Result<(), String> {
+        let spaces = self.spaces();
+        let held = spaces.spaces.iter().find(|s| s.id == space).ok_or_else(|| format!("no space {space}"))?;
+        let mut panes = Vec::new();
+        for (pane, kind) in space_panes(held) {
+            if let PaneKind::Terminal { term, .. } = kind {
+                if let Some(term) = self.term(term) {
+                    term.program_status_seen();
+                }
+            }
+            panes.push(pane.to_string());
+        }
+        tracing::info!(%space, panes = panes.len(), "space marked read");
+        self.panes_shown(&panes);
+        Ok(())
+    }
+
     /// A program's done or error record waits for the person; a client showing its pane is the
     /// person seeing it, whether it was shown before the record came or after.
     fn program_status_seen(&self, spaces: &Spaces) {

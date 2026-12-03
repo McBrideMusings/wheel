@@ -88,6 +88,7 @@ impl Client {
     /// Text, and chords the keymap owns, are not its.
     pub fn switcher_key(&mut self, key: &str) -> bool {
         match key {
+            "escape" if self.space_menu.is_some() => self.close_space_menu(),
             "escape" => self.close_title_menu(),
             "up" | "down" | "tab" => {
                 let rows = self.switcher_rows();
@@ -153,7 +154,8 @@ impl Client {
         let req = self.req();
         self.layout_reqs.insert(req);
         self.session_show_req = Some(req);
-        self.send(&ClientMsg::SessionNew { req: Some(req), name });
+        let dir = Some(self.new_session_dir());
+        self.send(&ClientMsg::SessionNew { req: Some(req), name, dir });
     }
 
     /// The open switcher for `/state`: the field, the rows with their frames, the card.
@@ -250,6 +252,15 @@ impl Client {
             return el.into_any_element();
         }
         let hover = id.clone();
+        let session = id.strip_prefix("session:").map(|rest| match rest.split_once(':') {
+            Some((host, session)) => format!("session:{host}:{session}"),
+            None => format!("session:{}:{rest}", self.server()),
+        });
+        let el = el.when_some(session, |el, key| el.on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            this.open_space_menu(&key, f32::from(e.position.x), f32::from(e.position.y));
+            cx.notify();
+        })));
         el.id(gpui::SharedString::from(id.clone())).cursor_pointer()
                 .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                     if *hovered && this.switcher.selected.as_deref() != Some(hover.as_str()) {

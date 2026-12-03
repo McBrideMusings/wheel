@@ -612,6 +612,11 @@ impl Streams {
         }
     }
 
+    /// Whether a stream group is running in `space`.
+    pub(crate) fn runs_in(&self, space: &str) -> bool {
+        self.all.lock().unwrap().iter().any(|((s, _), run)| s == space && run.is_running())
+    }
+
     /// Every started group.
     fn all(&self) -> Vec<Arc<Running>> {
         self.all.lock().unwrap().values().cloned().collect()
@@ -657,7 +662,7 @@ impl AppState {
         let panes = std::mem::take(&mut *run.panes.lock().unwrap());
         for (source, RunPane { pane, gone }) in panes {
             gone.notify_one();
-            match self.pane_close(&pane) {
+            match self.pane_close_keeping_space(&pane) {
                 Ok(()) => tracing::info!(space = %run.space, group = %run.group, %source, %pane, %why, "stream run pane closed"),
                 Err(e) => tracing::warn!(space = %run.space, group = %run.group, %source, %pane, error = %e, "stream run pane was not closed"),
             }
