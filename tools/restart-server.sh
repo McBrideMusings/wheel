@@ -1,7 +1,7 @@
 #!/bin/bash
 # Restart the installed app's wheeld on the version that app carries. The installed app's
 # Resources/wheel-server.sh (the script the app runs itself) copies that version to Application
-# Support, makes it Current and has wheeld re-execute itself in place (ADR-0062): the pid stays,
+# Support, makes it Current and has wheeld re-execute itself in place (ADR-0063): the pid stays,
 # terminals keep running, agents restart. A wheeld too old for that is restarted by launchd, which
 # ends every terminal and agent, the pane that ran this one included, so the restart runs detached
 # and writes what happened to ~/Library/Logs/wheel/restart-server.log. The release restart then restarts the Linux host's wheeld

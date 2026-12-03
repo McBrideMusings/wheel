@@ -69,7 +69,7 @@ deploy-dev: ## Build the dev GPUI client (DEV icon, .dev id, its own wheeld) and
 snapshot-deploy-dev:
 	bash $(ROOT)/tools/install-app.sh dev
 
-restart-server: ## Restart Wheel.app's wheeld from its bundle, then restart-server-linux; a wheeld that re-executes in place keeps its terminals (ADR-0062), the Linux host's end
+restart-server: ## Restart Wheel.app's wheeld from its bundle, then restart-server-linux; a wheeld that re-executes in place keeps its terminals (ADR-0063), the Linux host's end
 	bash $(ROOT)/tools/restart-server.sh release
 
 restart-server-dev: ## Restart Wheel Dev.app's wheeld from its bundle

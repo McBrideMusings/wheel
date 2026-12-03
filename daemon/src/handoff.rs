@@ -1,4 +1,4 @@
-//! A planned restart that keeps every terminal running (ADR-0062): on SIGUSR1 wheeld freezes each
+//! A planned restart that keeps every terminal running (ADR-0063): on SIGUSR1 wheeld freezes each
 //! terminal ([`crate::pty::Term::freeze`]), writes what the next wheeld needs to `handoff.json` in
 //! its support directory, and re-executes the program launchd started it as, which the restart has
 //! pointed at the new version. `execve` keeps the pid, so every shell stays this process's child

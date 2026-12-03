@@ -571,7 +571,7 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
     },
-    /// Restart wheeld by re-executing the program launchd started it as, in place (ADR-0062):
+    /// Restart wheeld by re-executing the program launchd started it as, in place (ADR-0063):
     /// every terminal keeps its shell, job and screen; agents and connections start again.
     /// Replies `ok` before it stops. Local clients only.
     ServerReexec {

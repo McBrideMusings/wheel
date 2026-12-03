@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# § 2b-reexec A restart that keeps the terminals (ADR-0062): `wheel restart` re-executes wheeld in
+# § 2b-reexec A restart that keeps the terminals (ADR-0063): `wheel restart` re-executes wheeld in
 # place, and every terminal keeps its id, shell, job and screen. Also: a handoff of another version
 # falls back to reopening the shells, a stale handoff is removed, and kill -9 keeps today's restore.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"

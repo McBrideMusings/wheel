@@ -11,7 +11,7 @@
 #                             (ADR-0020: a client deploy never restarts the server).
 #   wheel-server.sh restart   make this app's version Current and run it: the owner's step. A running
 #                             wheeld that has the server_reexec op re-executes itself in place
-#                             (ADR-0062): terminals keep running, agents restart. Otherwise launchd
+#                             (ADR-0063): terminals keep running, agents restart. Otherwise launchd
 #                             restarts the job, which ends every terminal and agent.
 #   wheel-server.sh stop      unload the agent and keep it from loading at login.
 #   wheel-server.sh rollbackable   print the version `rollback` would run and exit 0 when the agent
