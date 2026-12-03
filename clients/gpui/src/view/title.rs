@@ -1002,6 +1002,7 @@ impl Client {
                 "rows": self.title_menu_placed().map(|(_, rows)| rows.iter().map(|(r, rect)| json!({"id": r.id, "title": r.title, "enabled": r.enabled, "checked": r.checked, "heading": r.heading.is_some(), "mark": r.heading.as_ref().map(|(icon, color)| json!({"icon": icon, "color": color})), "frame": [rect.x, rect.y, rect.w, rect.h]})).collect::<Vec<_>>()).unwrap_or_default()}))) },
             "mode": self.mode,
             "pinned": self.pinned,
+            "place": crate::windows::with(|r| r.places.get(&self.window_id).cloned()),
             "connection_badge": self.connection_badge().1,
         })
     }

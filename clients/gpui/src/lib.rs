@@ -156,8 +156,8 @@ pub enum Opening {
 
 /// Open a client window over `connection_out` and give it its native pane host. `hidden` is
 /// the test mode: the window is never shown, never key, and the application never activates.
-/// The caller feeds the window the connection's events. `frame` is where a restored window goes
-/// (saved.rs), in the pane host's top-left screen coordinates; none opens it at its default place.
+/// The caller feeds the window the connection's events. `place` is where a restored window goes
+/// (saved.rs); none, or one on a display that is not connected, opens it at its default place.
 #[allow(clippy::too_many_arguments)]
 pub fn create_window(
     cx: &mut App,
@@ -167,7 +167,7 @@ pub fn create_window(
     prefer_space: Option<String>,
     hidden: bool,
     opening: Opening,
-    frame: Option<saved::Frame>,
+    place: Option<saved::Place>,
 ) -> Result<view::ClientWindow> {
     // The app's one server control, made by the first window or the menu bar.
     view::server::ensure(cx, endpoint.service.clone(), hidden);
@@ -186,14 +186,29 @@ pub fn create_window(
             (Bounds::centered(None, size(px(w), px(h)), cx), Some(size(px(mw), px(mh))))
         }
     };
-    // A restored window opens at its saved size near its place; the pane host then puts its content's
-    // top left exactly where it was, as WindowManager puts a displaced window back.
-    // A frame whose centre is on no screen now (a display that went) is dropped, as AppKit moves a
-    // restored frame onto the screens it can see.
-    let on_screen = |f: &saved::Frame| cx.displays().iter().any(|d| d.bounds().contains(&point(px(f[0] + f[2] / 2.), px(f[1] + f[3] / 2.))));
-    let frame = frame.filter(|f| f[2] > 0. && f[3] > 0. && on_screen(f));
-    if let Some([x, y, w, h]) = frame {
-        bounds = Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) };
+    // GPUI places a window from its display's own top left, so a saved place needs that display.
+    let mut display_id = None;
+    let mut fullscreen = false;
+    if let Some(place) = &place {
+        let displays: Vec<_> = cx.displays().iter().filter_map(|d| Some((d.uuid().ok()?.to_string(), (d.id(), d.bounds().size)))).collect();
+        let mut frame = place.frame;
+        if let Some((id, size)) = place.on(&displays) {
+            display_id = Some(id);
+            frame = place.fitted([size.width, size.height].map(f32::from));
+        }
+        let [x, y, w, h] = frame;
+        if display_id.is_some() {
+            bounds = Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) };
+            // A hidden run never takes a screen over.
+            fullscreen = place.fullscreen && !hidden;
+        }
+        let outcome = match (display_id.is_some(), place.fullscreen) {
+            (false, _) => "missing, opened at the default place",
+            (true, false) => "found, frame applied",
+            (true, true) if fullscreen => "found, frame applied in full screen",
+            (true, true) => "found, frame applied; a hidden run stays out of full screen",
+        };
+        eprintln!("wheel-gpui: window {window_id}: saved display {} {outcome}: {x} {y} {w} {h}", place.display);
     }
     let speech = speech::entity(cx);
     // Reduce Motion is the app's, read and followed from the first window on.
@@ -211,7 +226,8 @@ pub fn create_window(
     let window = view::ClientWindow::open(
         cx,
         WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_bounds: Some(if fullscreen { WindowBounds::Fullscreen(bounds) } else { WindowBounds::Windowed(bounds) }),
+            display_id,
             window_min_size: min_size,
             focus: !hidden,
             show: !hidden,
@@ -292,13 +308,10 @@ pub fn create_window(
         };
         native.set_host(appkit::pane_host::PaneHost::new(handle.ns_view.as_ptr(), frames, hidden), handle.ns_view.as_ptr());
         // Every move and resize is saved with the window (saved.rs).
-        cx.observe_window_bounds(window, |client: &mut view::Client, _, _| client.measure_frame()).detach();
-        if let Some([x, y, ..]) = frame {
-            appkit::window::move_to(native.ns_view(), [f64::from(x), f64::from(y)]);
-        }
+        cx.observe_window_bounds(window, |client: &mut view::Client, window, cx| client.measure_place(window, cx)).detach();
         Ok(())
     })??;
-    let _ = window.update(cx, |client, _, _| client.measure_frame());
+    let _ = window.update(cx, |client, window, cx| client.measure_place(window, cx));
     cx.spawn(async move |cx| {
         while let Some(frame) = incoming.next().await {
             if window.update(cx, |client, _, cx| {
@@ -645,23 +658,23 @@ pub fn open_window(
     prefer_space: Option<String>,
     hidden: bool,
 ) -> Result<view::ClientWindow> {
-    open_window_as(cx, endpoint, prefer_session, prefer_space, hidden, Opening::Main, new_window_frame())
+    open_window_as(cx, endpoint, prefer_session, prefer_space, hidden, Opening::Main, new_window_place())
 }
 
 /// Where a new main window opens: where the last one closed, moved down and right by a title bar
 /// while an open window already sits there, so the two never stack exactly.
-fn new_window_frame() -> Option<saved::Frame> {
+fn new_window_place() -> Option<saved::Place> {
     windows::with(|r| {
-        let mut frame = r.last_closed?;
-        while r.frames.values().any(|f| f[0] == frame[0] && f[1] == frame[1]) {
-            frame[0] += 28.;
-            frame[1] += 28.;
+        let mut place = saved::Place { fullscreen: false, ..r.closed.clone()? };
+        while r.places.values().any(|p| p.display == place.display && p.frame[..2] == place.frame[..2]) {
+            place.frame[0] += 28.;
+            place.frame[1] += 28.;
         }
-        Some(frame)
+        Some(place)
     })
 }
 
-/// `open_window` for a main or a little window, at `frame` when it is restored.
+/// `open_window` for a main or a little window, at `place` when it is restored.
 #[allow(clippy::too_many_arguments)]
 pub fn open_window_as(
     cx: &mut App,
@@ -670,7 +683,7 @@ pub fn open_window_as(
     prefer_space: Option<String>,
     hidden: bool,
     opening: Opening,
-    frame: Option<saved::Frame>,
+    place: Option<saved::Place>,
 ) -> Result<view::ClientWindow> {
     // The window subscribes to its wheeld's one connection; when it closes it reports an empty
     // view and leaves (`Client::shutdown`), so wheeld forgets its view and what only it held.
@@ -680,7 +693,7 @@ pub fn open_window_as(
     if let (Opening::Main, Some(space)) = (&opening, &prefer_space) {
         windows::with(|r| r.place(endpoint.server(), space));
     }
-    let window = create_window(cx, send, endpoint, prefer_session, prefer_space, hidden, opening, frame)?;
+    let window = create_window(cx, send, endpoint, prefer_session, prefer_space, hidden, opening, place)?;
     pump(cx, window, incoming);
     Ok(window)
 }
@@ -865,7 +878,7 @@ fn run_window_command(cx: &mut App, via: view::ClientWindow, command: &WindowCom
 pub fn launch(cx: &mut App, endpoint: daemon::Endpoint, space: Option<String>, hidden: bool, file: Option<std::path::PathBuf>) -> Result<Vec<view::ClientWindow>> {
     let saved = saved::Saved::load(file.as_ref());
     windows::with(|r| {
-        r.last_closed = saved.last_closed;
+        r.closed = saved.closed.clone();
         r.placed = saved.placed();
     });
     saved::start(cx, file, saved.restore);
@@ -941,19 +954,21 @@ pub fn open_saved(cx: &mut App, endpoint: daemon::Endpoint, space: Option<String
             saved::Launch::Main(w) => {
                 // `--space` names a space of this Mac's wheeld.
                 let shown = if w.server.is_none() { space.take().or(w.active) } else { w.active };
-                let handle = open_window_as(cx, endpoint, w.session, shown, hidden, Opening::Main, w.frame)?;
+                let handle = open_window_as(cx, endpoint, w.session, shown, hidden, Opening::Main, w.place)?;
                 let _ = handle.update(cx, |client, _, cx| {
                     client.set_sidebar(w.sidebar);
                     client.set_window_name(w.name);
                     client.set_pinned(w.pinned);
+                    client.restore_view(w.mode, w.zoomed);
                     cx.notify();
                 });
                 handle
             }
             saved::Launch::Little(l) => {
-                let handle = open_window_as(cx, endpoint, None, Some(l.space), hidden, Opening::Little, l.frame)?;
+                let handle = open_window_as(cx, endpoint, None, Some(l.space), hidden, Opening::Little, l.place)?;
                 let _ = handle.update(cx, |client, _, cx| {
                     client.set_pinned(l.pinned);
+                    client.restore_view(None, l.zoomed);
                     cx.notify();
                 });
                 handle

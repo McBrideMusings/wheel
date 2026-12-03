@@ -5009,8 +5009,8 @@ async fn second_window_and_space_drags(run: Run, saved_file: PathBuf, native_pan
     // Windows restored at launch (wheel-ynjo.7.5.3; AppModel.openLaunchWindows, WindowManager's
     // saved frames): the file names both windows with their sessions and frames; opening what it
     // saved, as launch does, opens two windows there; with the setting off, one.
-    // Launch drops a frame whose centre is on no screen, and beside window 1 window 2 may be off
-    // this machine's screen: for the restore it moves to a place on screen, then back.
+    // Beside window 1, window 2 may be off this machine's screen, where it has no display to
+    // save: for the restore it moves to a place on screen, then back.
     wheel_gpui::appkit::window::move_to(native2.ns_view(), [f64::from(f1[0] + 160.), f64::from(f1[1] + 90.)]);
     let mut f2_on = vec![];
     for _ in 0..20 {
@@ -9934,19 +9934,36 @@ async fn restore_check(file: &std::path::Path, frames: (&[f32], &[f32]), session
     let little_id = cx.update(|app| handles.0.update(app, |c, _, cx| c.open_little(&little_space, cx)))?.ok_or_else(|| anyhow::anyhow!("no little window opened on {little_space}"))?;
     let little = wheel_gpui::window_handle(&little_id).ok_or_else(|| anyhow::anyhow!("no handle for little window {little_id}"))?;
     let near = |a: &[f32], b: &[f32]| a.len() == 4 && b.len() == 4 && a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1.);
-    let names = |s: &Saved, session: Option<&str>, frame: &[f32]| s.windows.iter().any(|w| w.session.as_deref() == session && w.frame.is_some_and(|f| near(&f, frame)));
+    // Window 2's body mode and a zoomed pane are saved and restored with it.
+    let zoom_pane = handles.1.update(cx, |c, _, _| {
+        let (spaces, shown) = (c.layout_lists().1, c.state_json()["active"].clone());
+        spaces.iter().find(|s| shown == json!(s.id)).and_then(|s| wheel_gpui::layout::leaves_of(&s.root).first().map(|l| l.id.clone()))
+    })?.ok_or_else(|| anyhow::anyhow!("window 2 shows no pane to zoom"))?;
+    handles.1.update(cx, |c, _, cx| { c.toggle_zoom(&zoom_pane); cx.notify() })?;
+    handles.0.update(cx, |c, _, cx| { c.set_mode("agents"); cx.notify() })?;
+    draw(handles.0, None, cx)?;
+    draw(handles.1, None, cx)?;
+    // The file holds each window's bounds on its display; the reopened windows are measured on screen.
+    let bounds_of = |handle: ClientWindow, cx: &mut AsyncApp| -> Result<Vec<f32>> {
+        Ok(handle.update(cx, |_, w, _| { let b = w.bounds(); [b.origin.x, b.origin.y, b.size.width, b.size.height].map(f32::from).to_vec() })?)
+    };
+    tick(cx, 500).await;
+    let on_display = (bounds_of(handles.0, cx)?, bounds_of(handles.1, cx)?);
+    let little_native = little.update(cx, |c, _, _| c.native())?;
+    let little_frame: Vec<f32> = wheel_gpui::appkit::window::frame(little_native.ns_view()).map(|p| p.frame.iter().map(|v| *v as f32).collect()).unwrap_or_default();
+    let names = |s: &Saved, session: Option<&str>, bounds: &[f32]| s.windows.iter().any(|w| w.session.as_deref() == session && w.place.as_ref().is_some_and(|p| near(&p.frame, bounds)));
     let mut saved = Saved::load(Some(&file));
     for _ in 0..40 {
-        if saved.windows.len() == 2 && names(&saved, sessions.0.as_deref(), frames.0) && names(&saved, Some(sessions.1), frames.1) && saved.littles.iter().any(|l| l.space == little_space && l.frame.is_some()) {
+        if saved.windows.len() == 2 && names(&saved, sessions.0.as_deref(), &on_display.0) && names(&saved, Some(sessions.1), &on_display.1) && saved.littles.iter().any(|l| l.space == little_space && l.place.is_some()) {
             break;
         }
         tick(cx, 100).await;
         saved = Saved::load(Some(&file));
     }
-    ensure!(saved.restore && saved.windows.len() == 2 && names(&saved, sessions.0.as_deref(), frames.0) && names(&saved, Some(sessions.1), frames.1),
-        "the saved windows do not name both windows at {frames:?} on {sessions:?}: {saved:?}");
+    ensure!(saved.restore && saved.windows.len() == 2 && names(&saved, sessions.0.as_deref(), &on_display.0) && names(&saved, Some(sessions.1), &on_display.1),
+        "the saved windows do not name both windows at {on_display:?} on {sessions:?}: {saved:?}");
     let little_saved = saved.littles.iter().find(|l| l.space == little_space).cloned().ok_or_else(|| anyhow::anyhow!("the saved windows hold no little window on {little_space}: {saved:?}"))?;
-    ensure!(little_saved.frame.is_some(), "the little window was saved with no frame: {little_saved:?}");
+    ensure!(little_saved.place.is_some() && little_frame.len() == 4, "the little window was saved with no place: {little_saved:?}, on screen at {little_frame:?}");
     let (endpoint, hidden) = handles.0.update(cx, |c, _, _| c.opener())?;
     // Every handle `open_saved` returned, measured until each shows its session at its frame.
     async fn settle(opened: &[ClientWindow], want: &[(Option<String>, Option<String>, Option<Vec<f32>>)], cx: &mut AsyncApp) -> Result<Vec<Value>> {
@@ -9985,10 +10002,32 @@ async fn restore_check(file: &std::path::Path, frames: (&[f32], &[f32]), session
             let frame = if w.session.as_deref() == Some(sessions.1.as_str()) { frames.1 } else { frames.0 };
             (w.session.clone(), None, Some(frame.to_vec()))
         }
-        wheel_gpui::saved::Launch::Little(l) => (None, Some(l.space.clone()), little_saved.frame.map(|f| f.to_vec())),
+        wheel_gpui::saved::Launch::Little(l) => (None, Some(l.space.clone()), Some(little_frame.clone())),
     }).collect();
     let reopened = settle(&opened, &want, cx).await?;
+    // The zoom is applied by the first layout, which can arrive after the session and frame.
+    let mut views = vec![];
+    for _ in 0..50 {
+        views.clear();
+        for handle in &opened {
+            draw(*handle, None, cx)?;
+            views.push(handle.update(cx, |c, _, _| (c.mode.clone(), c.state_json()["grid_motion"]["zoomed"].clone()))?);
+        }
+        if views.iter().any(|v| v.0 == "agents") && views.iter().any(|v| v.1 == json!(zoom_pane)) {
+            break;
+        }
+        tick(cx, 100).await;
+    }
+    let mut zoom_log = vec![];
+    for handle in &opened {
+        zoom_log.push(handle.update(cx, |c, _, _| (c.window_id().to_owned(), c.state_json()["active"].clone(), c.toast_log.iter().filter(|l| l.contains("zoom")).cloned().collect::<Vec<_>>()))?);
+    }
+    ensure!(views.iter().any(|v| v.0 == "agents") && views.iter().any(|v| v.1 == json!(zoom_pane)), "the reopened windows restored neither Agents mode nor the zoom on {zoom_pane}: {views:?}, {zoom_log:?}");
     close_all(&opened, cx)?;
+    handles.1.update(cx, |c, _, cx| { c.toggle_zoom(&zoom_pane); cx.notify() })?;
+    handles.0.update(cx, |c, _, cx| { c.set_mode("spaces"); cx.notify() })?;
+    draw(handles.0, None, cx)?;
+    draw(handles.1, None, cx)?;
     // Off: the file says so, and the same launch opens one window on the focused window's session.
     cx.update(|_| wheel_gpui::saved::set_restores(false));
     let off = Saved::load(Some(&file));
@@ -10006,8 +10045,8 @@ async fn restore_check(file: &std::path::Path, frames: (&[f32], &[f32]), session
     let after = Saved::load(Some(&file));
     ensure!(after.restore && after.windows.len() == 2 && after.littles.is_empty(), "after closing the reopened windows the file holds {after:?}");
     Ok(json!({
-        "saved": saved.windows.iter().map(|w| json!({"session": w.session, "active": w.active, "frame": w.frame, "focused": w.focused})).collect::<Vec<_>>(),
-        "saved_little": {"space": little_saved.space, "frame": little_saved.frame},
+        "saved": saved.windows.iter().map(|w| json!({"session": w.session, "active": w.active, "place": w.place, "focused": w.focused})).collect::<Vec<_>>(),
+        "saved_little": {"space": little_saved.space, "place": little_saved.place},
         "reopened": reopened, "off": {"restore": off.restore, "focused_session": focused_session, "opened": collapsed}, "file_after": after.windows.len(),
     }))
 }

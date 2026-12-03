@@ -22,10 +22,14 @@ pub struct Record {
     pub sidebar: bool,
     /// The pin: the window floats over every other.
     pub pinned: bool,
+    /// What the window's body shows (`Client::mode`).
+    pub mode: String,
+    /// The pane zoomed in the space shown.
+    pub zoomed: Option<String>,
 }
 impl Default for Record {
     fn default() -> Self {
-        Self { id: String::new(), server: crate::daemon::LOCAL.into(), name: None, session: None, active: None, sidebar: false, pinned: false }
+        Self { id: String::new(), server: crate::daemon::LOCAL.into(), name: None, session: None, active: None, sidebar: false, pinned: false, mode: "spaces".into(), zoomed: None }
     }
 }
 
@@ -39,10 +43,11 @@ pub struct Little {
     /// The main window whose tab for `space` it dims; none when it belongs to none.
     pub owner: Option<String>,
     pub pinned: bool,
+    pub zoomed: Option<String>,
 }
 impl Default for Little {
     fn default() -> Self {
-        Self { id: String::new(), server: crate::daemon::LOCAL.into(), space: String::new(), owner: None, pinned: false }
+        Self { id: String::new(), server: crate::daemon::LOCAL.into(), space: String::new(), owner: None, pinned: false, zoomed: None }
     }
 }
 
@@ -53,10 +58,10 @@ pub struct Registry {
     pub focused: Option<String>,
     /// The little windows, in the order they opened.
     pub littles: Vec<Little>,
-    /// Where each window's content was last measured on screen, by window id (saved.rs).
-    pub frames: std::collections::HashMap<String, crate::saved::Frame>,
+    /// Where each window was last measured, by window id (saved.rs).
+    pub places: std::collections::HashMap<String, crate::saved::Place>,
     /// Where the main window closed last was: the next new window opens there (saved.rs).
-    pub last_closed: Option<crate::saved::Frame>,
+    pub closed: Option<crate::saved::Place>,
     /// Told after every change to the windows: the menu bar item counts what no window shows.
     pub watchers: Vec<futures::channel::mpsc::UnboundedSender<()>>,
     /// The background spaces (`Space::background`) the app has placed in a window, as
@@ -132,23 +137,23 @@ impl Registry {
         }
         self.changed();
     }
-    /// Window `id` moved or resized to `frame`.
-    pub fn set_frame(&mut self, id: &str, frame: crate::saved::Frame) {
-        if self.frames.get(id) == Some(&frame) {
+    /// Window `id` moved or resized to `place`.
+    pub fn set_place(&mut self, id: &str, place: crate::saved::Place) {
+        if self.places.get(id) == Some(&place) {
             return;
         }
-        self.frames.insert(id.to_owned(), frame);
+        self.places.insert(id.to_owned(), place);
         self.changed();
     }
     pub fn remove(&mut self, id: &str) {
         if self.windows.iter().any(|w| w.id == id)
-            && let Some(frame) = self.frames.get(id)
+            && let Some(place) = self.places.get(id)
         {
-            self.last_closed = Some(*frame);
+            self.closed = Some(place.clone());
         }
         self.windows.retain(|w| w.id != id);
         self.littles.retain(|l| l.id != id);
-        self.frames.remove(id);
+        self.places.remove(id);
         if self.focused.as_deref() == Some(id) {
             self.focused = None;
         }
