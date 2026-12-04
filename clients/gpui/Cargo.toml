@@ -93,4 +93,5 @@ async-task = { git = "https://github.com/smol-rs/async-task.git", rev = "b4486cd
 calloop = { git = "https://github.com/zed-industries/calloop" }
 
 [patch."https://github.com/zed-industries/zed.git"]
+gpui = { path = "vendor/gpui" }
 gpui_macos = { path = "vendor/gpui_macos" }
