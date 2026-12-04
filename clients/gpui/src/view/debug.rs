@@ -536,8 +536,8 @@ impl Client {
                 self.scroll_sidebar(to - self.sidebar_scroll);
                 None
             }
-            // A press on one of the sidebar's own controls: `id` is toggle, eye, palette, new,
-            // new-session, fold, settings or add-host; `host=            // new-session, settings or add-host; `host=&space=` presses another host's tab instead.space=` presses another host's tab instead.
+            // A press on one of the sidebar's own controls: `id` is toggle, views, palette, new,
+            // new-session or fold; `host=&space=` presses another host's tab instead.
             "/sidebarpress" => {
                 if !self.sidebar_shown() {
                     return refuse(MISSING, "the sidebar is not showing");
@@ -563,9 +563,7 @@ impl Client {
                             let host = q("host").unwrap_or_else(|| self.server().to_owned());
                             self.fold_host(&host);
                         }
-                        Some("settings") => self.press_title(&header::Hit::Settings),
-                        Some("add-host") => self.begin_add_server(),
-                        _ => return refuse(BAD, "id is toggle, views, palette, new, new-session, fold, settings or add-host, or space= with host="),
+                        _ => return refuse(BAD, "id is toggle, views, palette, new, new-session or fold, or space= with host="),
                     }
                 }
                 None
@@ -787,6 +785,12 @@ impl Client {
             }
             // A press on a title-row control by its id (`sidebar`, `session`, `mode`, `plugin-<id>`,
             // `processes`, `palette`, `pin`, `new-space`, `host`, `tab-<space>`, `eye`), through the row's own press.
+            // A press on the bottom row's Settings or Add Remote Host: `id=settings|add-host`.
+            "/bottompress" => {
+                let Some(id) = q("id").filter(|id| ["settings", "add-host"].contains(&id.as_str())) else { return refuse(BAD, "id is settings or add-host") };
+                self.press_bottom(&id);
+                None
+            }
             "/title" => {
                 let Some(id) = q("id") else { return refuse(BAD, "id= is required") };
                 let Some(chip) = self.header_chips().into_iter().find(|c| header::frame_id(&c.hit).as_deref() == Some(id.as_str())) else {
@@ -977,10 +981,11 @@ impl Client {
     }
 
     /// Where the title row's controls are, for a check that presses them with real events:
-    /// `title_buttons` by their ids, and the title.
+    /// `title_buttons` and `bottom_buttons` by their ids, and the title.
     fn geometry_json(&self) -> Value {
         let row = self.title_row();
         json!({"viewport": [self.viewport.0, self.viewport.1], "title_buttons": self.title_button_frames(),
+            "bottom_buttons": super::title::bottom_buttons(self.viewport.1).iter().map(|(id, r)| (id.to_string(), json!([r.x, r.y, r.w, r.h]))).collect::<serde_json::Map<_, _>>(),
             "title": row.chips.iter().find(|c| c.hit == Hit::Title).map(|c| json!({"label": c.label, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]}))})
     }
 

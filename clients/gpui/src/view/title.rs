@@ -15,6 +15,23 @@ use wheel_proto::{TitleSide, UsageAccount, UsageAgent, UsageMeterLevel};
 
 /// The bottom row's height: 6 pt over the 22 pt row and 8 pt under it.
 pub const BOTTOM: f32 = 36.0;
+/// Settings and Add Remote Host, the two squares at the left of the bottom row in every mode.
+pub const BOTTOM_BUTTON: f32 = 22.0;
+const BOTTOM_GAP: f32 = 4.0;
+
+/// The bottom row's Settings and Add Remote Host squares in a window `h` tall, left to right,
+/// with their `/state` ids.
+pub fn bottom_buttons(h: f32) -> [(&'static str, crate::layout::Rect); 2] {
+    // The row's text sits in a 22 pt box 6 pt below the row's top; the squares share its centre.
+    let y = h - BOTTOM + 6. + (22. - BOTTOM_BUTTON) / 2.;
+    let at = |x: f32| crate::layout::Rect { x, y, w: BOTTOM_BUTTON, h: BOTTOM_BUTTON };
+    [("settings", at(header::MARGIN - 3.)), ("add-host", at(header::MARGIN - 3. + BOTTOM_BUTTON + BOTTOM_GAP))]
+}
+
+/// Where the bottom row's text starts, after the two squares.
+fn bottom_text_x() -> f32 {
+    header::MARGIN - 3. + 2. * BOTTOM_BUTTON + BOTTOM_GAP + 10.
+}
 const CARD_BG: u32 = crate::racks::SURFACE_SHEET;
 const ORANGE: u32 = crate::racks::NEEDS_YOU;
 const BADGE_RED: u32 = crate::racks::STOPPED;
@@ -764,18 +781,42 @@ impl Client {
         let badge_text = self.connection_badge().1;
         let badge_w = 16. + 4. + measure(badge_text, 11.);
         let more_w = measure(&format!("+{}", items.len()), 13.);
-        let room = self.viewport.0 - 2. * header::MARGIN - badge_w - 12. - 8.;
+        let room = self.viewport.0 - bottom_text_x() - header::MARGIN - badge_w - 12. - 8.;
         let shown = strip::fitting(&widths, more_w, 16., room);
         (items, shown, widths)
     }
-    /// The row along the bottom edge: the badge, the entries that fit, `+N` and the gauge.
+    /// Settings and Add Remote Host at the left of the bottom row.
+    pub(super) fn bottom_buttons(&mut self, cx: &mut Context<Self>) -> Vec<gpui::Stateful<gpui::Div>> {
+        bottom_buttons(self.viewport.1).into_iter().map(|(id, r)| {
+            let (icon, tip) = if id == "settings" { ("gearshape", "Settings") } else { ("globe", "Add Remote Host") };
+            div().id(id).tooltip(crate::tooltip::tip(tip)).absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h))
+                .flex().items_center().justify_center().rounded(px(5.)).cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
+                .children(self.symbol(icon, 13., DIM))
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.press_bottom(id);
+                    cx.notify();
+                }))
+        }).collect()
+    }
+    /// A press on the bottom row's `settings` or `add-host`.
+    pub fn press_bottom(&mut self, id: &str) {
+        self.press(format!("bottom {id}"));
+        match id {
+            "settings" => self.press_title(&header::Hit::Settings),
+            _ => self.begin_add_server(),
+        }
+    }
+    /// The row along the bottom edge after Settings and Add Remote Host: the badge, the entries that
+    /// fit, `+N` and the gauge.
     pub(super) fn bottom_row(&mut self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let (w, h) = self.viewport;
         let (items, shown, _) = self.strip_fit(window);
         let (badge_icon, badge_text) = self.connection_badge();
         let board = self.settings.usage.clone();
         let now = now_unix();
-        let mut row = div().absolute().left(px(header::MARGIN)).top(px(h - BOTTOM + 6.)).w(px(w - 2. * header::MARGIN)).h(px(22.)).flex().items_center().gap(px(12.)).overflow_hidden().whitespace_nowrap().text_sm();
+        let text_x = bottom_text_x();
+        let mut row = div().absolute().left(px(text_x)).top(px(h - BOTTOM + 6.)).w(px((w - text_x - header::MARGIN).max(0.))).h(px(22.)).flex().items_center().gap(px(12.)).overflow_hidden().whitespace_nowrap().text_sm();
         row = row.child(div().flex().items_center().gap_1().flex_none().text_xs().text_color(rgb(DIM)).children(self.symbol(badge_icon, 11., DIM)).child(badge_text));
         // A `[strip] command` fills the row in place of the usage strip (ADR-0034).
         if let Some(runs) = self.strip_line() {
@@ -1087,6 +1128,14 @@ fn usage_bar_flex(pct: f64, stale: bool, pace: Option<f64>) -> gpui::Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bottom_squares_sit_inside_the_row_before_its_text() {
+        let [(a, settings), (b, host)] = bottom_buttons(700.);
+        assert_eq!((a, b), ("settings", "add-host"));
+        assert!(settings.x >= 0. && settings.x + settings.w < host.x && host.x + host.w < bottom_text_x());
+        assert!(settings.y >= 700. - BOTTOM && settings.y + settings.h <= 700.);
+    }
 
     fn group(key: &str, up: bool, sessions: &[&str]) -> crate::directory::Group {
         crate::directory::Group { key: key.into(), name: key.to_uppercase(), color: Some("blue".into()), platform: "linux_amd64".into(), up, sessions: sessions.iter().map(|s| (s.to_string(), format!("{s} name"))).collect(), tabs: vec![] }

@@ -118,6 +118,24 @@ else fail "spaces: the buttons' x: $X_NEW $X_AG $X_BO $X_MO $X_PA"; fi
 SPACES_VIEWS="$(frame view-agents) $(frame view-board/main) $(frame more) $(frame palette)"
 shot spaces
 
+# The bottom row: Settings and Add Remote Host at its left in every mode (wheel-phpd.8).
+bottom() { api /geometry | python3 -c 'import json,sys; b=json.load(sys.stdin)["bottom_buttons"]; print(" ".join("%s:%d,%d,%d" % (k, *[int(v) for v in b[k][:3]]) for k in ("settings", "add-host")))'; }
+BOTTOM_SPACES=$(bottom)
+case "$BOTTOM_SPACES" in settings:*" add-host:"*) pass "bottom: Settings and Add Remote Host at the left of the bottom row ($BOTTOM_SPACES)" ;; *) fail "bottom: $BOTTOM_SPACES" ;; esac
+post "/sidebar?open=true&quiet=1" > /dev/null
+api /state > "$T/state.json"
+python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))["sidebar"]; sys.exit(0 if s["shown"] and "footer" not in s else 1)' "$T/state.json" \
+  && pass "bottom: the open sidebar holds no Settings or Add Remote Host" || fail "bottom: the sidebar: $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sidebar"].get("footer"))' "$T/state.json")"
+post "/sidebar?open=false&quiet=1" > /dev/null
+state_is() { for _ in $(seq 1 50); do api /state > "$T/state.json"; python3 -c "import json,sys; s=json.load(open(sys.argv[1])); sys.exit(0 if ($1) else 1)" "$T/state.json" && return 0; sleep 0.2; done; return 1; }
+post "/bottompress?id=settings" > /dev/null
+state_is 's["settings"]["open"]' && pass "bottom: Settings opens Settings" || fail "bottom: Settings did not open"
+post "/settings?action=close" > /dev/null 2>&1
+state_is 'not s["settings"]["open"]' || fail "bottom: Settings would not close"
+post "/bottompress?id=add-host" > /dev/null
+state_is '(s["window_info"]["name_edit"] or {}).get("target") == "server"' && pass "bottom: Add Remote Host opens its panel" || fail "bottom: the panel: $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["window_info"]["name_edit"])' "$T/state.json")"
+post "/rename?kind=server&action=cancel" > /dev/null
+
 # badge: the agent asks for a permission.
 w agent send "$AGENT" permission > /dev/null 2>&1
 for _ in $(seq 1 75); do [ "$(field view-agents 6)" = "1" ] && [ "$(field view-board/main 5)" = "True" ] && break; sleep 0.2; done
@@ -134,6 +152,7 @@ if until_ids "view-agents view-board/main more palette"; then pass "pinned-activ
 [ "$(field view-board/main 4)" = "True" ] && [ "$(field view-agents 4)" = "False" ] && pass "pinned-active: board is lit, Agents is not" || fail "pinned-active: $(row)"
 [ "$SPACES_VIEWS" = "$(frame view-agents) $(frame view-board/main) $(frame more) $(frame palette)" ] && pass "pinned-active: every view button and ⌘ kept its frame" \
   || fail "pinned-active: frames $(frame view-agents) $(frame view-board/main) $(frame more) $(frame palette), were $SPACES_VIEWS"
+[ "$(bottom)" = "$BOTTOM_SPACES" ] && pass "pinned-active: Settings and Add Remote Host keep their frames in a view" || fail "pinned-active: bottom $(bottom), were $BOTTOM_SPACES"
 shot pinned-active
 post "/title?id=view-board/main" > /dev/null
 if until_ids "$WANT"; then pass "pinned-active: the lit button returns to Spaces"; else fail "pinned-active: after the second press the row is '$(ids)'"; fi

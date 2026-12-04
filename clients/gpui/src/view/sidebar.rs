@@ -185,8 +185,7 @@ impl Client {
         self.sidebar_warm = true;
         for (name, size, colour) in [("sidebar.left", 14., crate::racks::TEXT_SECONDARY), ("laptopcomputer", 14., crate::racks::TEXT_SECONDARY), ("laptopcomputer", 14., crate::racks::TEXT_TERTIARY),
             ("server.rack", 14., crate::racks::TEXT_SECONDARY), ("server.rack", 14., crate::racks::TEXT_TERTIARY), ("plus.rectangle.on.rectangle", 14., crate::racks::TEXT_SECONDARY),
-            ("gearshape", 14., crate::racks::TEXT_SECONDARY), ("globe", 14., crate::racks::TEXT_SECONDARY),
-            ("eye", 13., crate::racks::TEXT_TERTIARY)] {
+            (header::VIEWS_ICON, 13., crate::racks::TEXT_PRIMARY)] {
             drop(self.symbol(name, size, colour));
         }
     }
@@ -1330,7 +1329,6 @@ impl Client {
         json!({
             "open": self.sidebar_open, "shown": self.sidebar_shown(), "frame": [r.x, r.y, r.w, r.h], "rows": rows,
             "top": {"toggle": rect(top.toggle), "eye": rect(top.eye), "palette": rect(top.palette), "new": rect(top.new)},
-            "footer": sidebar::footer(r).iter().zip(["settings", "add-host"]).map(|(f, name)| json!({"id": name, "frame": rect(*f)})).collect::<Vec<_>>(),
             "scroll": self.sidebar_scroll, "content": placed.content, "list": [r.x, sidebar::TOP_H, r.w, sidebar::list_height(r)],
             "hosts": placed.hosts.iter().map(|(key, f)| {
                 let [new, fold] = sidebar::heading_buttons(*f);
@@ -1571,24 +1569,6 @@ impl Client {
                 cx.notify();
             }))
             .child(inner));
-
-        // The bottom row: settings, add host.
-        let [settings, add_host] = sidebar::footer(r);
-        bar = bar.child(at(settings, "sidebar-settings", "Settings").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
-            .children(self.symbol("gearshape", 14., racks::TEXT_SECONDARY))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                cx.stop_propagation();
-                this.press_title(&header::Hit::Settings);
-                cx.notify();
-            })));
-        bar = bar.child(at(add_host, "sidebar-add-host", "Add a host").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
-            .children(self.symbol("globe", 14., racks::TEXT_SECONDARY))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                cx.stop_propagation();
-                this.press("sidebar add-host".into());
-                this.begin_add_server();
-                cx.notify();
-            })));
 
         bar
     }

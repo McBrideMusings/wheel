@@ -24,9 +24,7 @@ pub const HEAD_BUTTON: f32 = 22.0;
 pub const STACK_STEP: f32 = 2.5;
 pub const STACK_INSET: f32 = 2.0;
 pub const STACK_BEHIND: usize = 2;
-/// The bottom row holding settings and add host.
-pub const FOOTER_H: f32 = 44.0;
-/// A square control in the top row or the bottom row.
+/// A square control in the top row.
 pub const BUTTON: f32 = 28.0;
 /// The ••• square at the right of a tab row, which opens the tab's menu.
 pub const MORE_W: f32 = 24.0;
@@ -105,9 +103,9 @@ pub fn stack(panes: usize, tile: f32) -> Vec<Rect> {
         .collect()
 }
 
-/// The height of the list's window: between the top row and the bottom row.
+/// The height of the list's window: below the top row.
 pub fn list_height(sidebar: Rect) -> f32 {
-    (sidebar.h - TOP_H - FOOTER_H).max(0.0)
+    (sidebar.h - TOP_H).max(0.0)
 }
 
 /// How far the list can scroll.
@@ -140,14 +138,6 @@ pub fn top(sidebar: Rect) -> Top {
         palette: at(right - 2.0 * BUTTON - 4.0),
         eye: at(right - 3.0 * BUTTON - 8.0),
     }
-}
-
-/// The bottom row's buttons: settings at the left, add host at the right.
-pub fn footer(sidebar: Rect) -> [Rect; 2] {
-    let y = sidebar.y + sidebar.h - FOOTER_H + (FOOTER_H - BUTTON) / 2.0;
-    let at = |x: f32| Rect { x, y, w: BUTTON, h: BUTTON };
-    let right = sidebar.x + sidebar.w - PAD;
-    [at(sidebar.x + PAD), at(right - BUTTON)]
 }
 
 /// Place `sections` in a sidebar at `sidebar`, top to bottom under the top row, the list scrolled up by `scroll`.
@@ -705,13 +695,11 @@ mod tests {
     }
 
     #[test]
-    fn the_top_row_holds_the_toggle_and_three_buttons_inside_48pt_and_the_footer_two() {
+    fn the_top_row_holds_the_toggle_and_three_buttons_inside_48pt() {
         let t = top(bar());
         assert!(t.toggle.x >= crate::header::LIGHTS_W && t.toggle.x + t.toggle.w < t.eye.x);
         assert!(t.eye.x + t.eye.w < t.palette.x && t.palette.x + t.palette.w < t.new.x && t.new.x + t.new.w <= WIDTH);
         assert!(t.new.y + t.new.h <= TOP_H);
-        let f = footer(bar());
-        assert!(f[0].x < f[1].x && f[1].y + f[1].h <= 600.);
     }
 
     fn window(id: &str, x: f32, sidebar: bool) -> DropWindow {
@@ -821,17 +809,17 @@ mod tests {
     }
 
     #[test]
-    fn the_top_row_and_the_bottom_row_are_on_no_space() {
+    fn the_top_row_is_on_no_space() {
         let (w, placed) = scrolled_window(24, 100.);
         // The first tab is scrolled under the top row.
         assert!(placed.rows[0].rect.y < TOP_H);
         let top_y = placed.rows[0].rect.y + 2.;
         let all = [w];
-        for y in [20., top_y.max(1.).min(TOP_H - 1.), 580.] {
+        for y in [20., top_y.max(1.).min(TOP_H - 1.)] {
             assert_eq!(pane_target(20., y, &all, None, "p1", Some("s23")), PaneTarget::Nothing, "pane at y {y}");
             assert!(matches!(space_target(20., y, &all, None), SpaceDropTarget::Window(_)), "space at y {y}");
         }
-        assert!(space_at(&placed.rows, bar(), 20., 20.).is_none() && space_at(&placed.rows, bar(), 20., 580.).is_none());
+        assert!(space_at(&placed.rows, bar(), 20., 20.).is_none());
         // In the list a drop counts only the rows above it: the ones scrolled out above all count.
         let hidden_above = placed.rows.iter().filter(|r| r.rect.y + r.rect.h <= TOP_H).count();
         assert!(hidden_above > 0);

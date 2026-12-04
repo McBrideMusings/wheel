@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# The optional sidebar: 280 pt, closed at launch. Shown, it holds the toggle, the eye, ⌘ and + in
+# The optional sidebar: 280 pt, closed at launch. Shown, it holds the toggle, the views button, ⌘ and + in
 # its top row (the title row draws none of them), a host heading, a divider per session, one 30 pt
-# row per tab (a space, never a pane) whose 20 pt tile stacks one more tile per further pane, and
-# settings and add host at the bottom. A host's heading folds its sessions away and holds New Session. The first session holds A (two agent panes, one
+# row per tab (a space, never a pane) whose 20 pt tile stacks one more tile per further pane; Settings
+# and Add Remote Host are in the window's bottom row, not here. A host's heading folds its sessions away and holds New Session. The first session holds A (two agent panes, one
 # waiting on a permission, one working), B (an agent whose turn ended) and ten more spaces; the
 # session "side" holds D (a terminal). Shots go to $WHEEL_SHOTS (default $SCR/shots): sidebar-hidden,
 # sidebar-shown, sidebar-other-session, sidebar-scroll-bottom, sidebar-folded.
@@ -56,14 +56,14 @@ geo() { app_get /geometry; }
 shot() { app_post "/window/snapshot?path=$SHOTS/sidebar-$1.png" >/dev/null && echo "     shot $SHOTS/sidebar-$1.png"; }
 
 eq "the window opens with the sidebar closed" "$(st '.sidebar.shown')" "false"
-eq "the title row holds the eye, palette and new space" "$(geo | jq -r '[.title_buttons | keys[] | select(startswith("tab-") | not)] | join(",")')" "eye,host,new-space,palette,sidebar"
+eq "the title row holds the view buttons, palette and new space" "$(geo | jq -r '[.title_buttons | keys[] | select(startswith("tab-") | not)] | join(",")')" "host,more,new-space,palette,sidebar,view-agents"
 shot hidden
 
 app_post "/sidebar?open=true" >/dev/null
 check "the sidebar shows" wait_st '.sidebar.shown == true' 5
 sleep 1
 eq "it is 280 pt wide" "$(st '.sidebar.frame[2] | floor')" "280"
-eq "case 1: the title row drew the eye, palette and new space out" "$(geo | jq -r '[.title_buttons | keys[] | select(startswith("tab-") | not)] | join(",")')" "host"
+eq "case 1: the title row draws nothing while the sidebar shows" "$(geo | jq -r '[.title_buttons | keys[] | select(startswith("tab-") | not)] | join(",")')" ""
 eq "case 1: the sidebar's top row holds them, each inside the 40 pt top row" "$(st '.sidebar.top | [.eye, .palette, .new] | map(.[1] + .[3] <= 40 and .[0] + .[2] <= 280) | all')" "true"
 eq "one host group" "$(st '.sidebar.hosts | length')" "1"
 eq "a divider per session" "$(st '.sidebar.sessions | length')" "2"
@@ -83,7 +83,7 @@ shot other-session
 app_post "/spacetap?space=$A" >/dev/null
 check "and back" wait_st ".active == \"$A\"" 5
 
-# The list scrolls between the top row and the bottom row; both stay put.
+# The list scrolls below the top row, which stays put.
 app_post "/sidebar/scroll?y=0" >/dev/null
 sleep 0.5
 shot scroll-top
@@ -102,14 +102,13 @@ eq "the top row did not move" "$(st -c '.sidebar.top')" "$TOP_ROW"
 eq "the window itself did not scroll" "$(geo | jq -c '.viewport')" "[1400.0,900.0]"
 app_post "/sidebar/scroll?y=0" >/dev/null
 
-# A pane dragged over a tab row lands in that space; over the top row or the bottom row, scrolled
-# or not, it lands in none.
+# A pane dragged over a tab row lands in that space; over the top row, scrolled or not, it lands
+# in none.
 away() { app_post "/panedrag?action=hover&target=at:$1,$2" >/dev/null; st '.sidebar.pane_drag.away'; }
 app_post "/panedrag?action=start&pane=$PA1" >/dev/null
 BY="$(st --arg s "$B" '.sidebar.rows[] | select(.id==$s) | .frame[1]')"
 eq "a pane over a tab row lands in that space" "$(away 20 "$(jq -n "$BY + 10")")" "the end of space $B"
 eq "a pane over the top row lands in no space" "$(away 20 20)" "null"
-eq "a pane over the bottom row lands in no space" "$(away 20 840)" "null"
 app_post "/sidebar/scroll?y=end" >/dev/null
 sleep 0.3
 LASTID="$(st '.sidebar.rows[-1].id')"
@@ -148,5 +147,5 @@ check "the sidebar's ⌘ opens the command palette" wait_st '.palette.open == tr
 app_post "/key?keys=escape" >/dev/null
 app_post "/sidebarpress?id=toggle" >/dev/null
 check "the toggle hides the sidebar" wait_st '.sidebar.shown == false' 5
-eq "and the title row draws its three buttons again" "$(geo | jq -r '[.title_buttons | keys[] | select(startswith("tab-") | not)] | join(",")')" "eye,host,new-space,palette,sidebar"
+eq "and the title row draws its buttons again" "$(geo | jq -r '[.title_buttons | keys[] | select(startswith("tab-") | not)] | join(",")')" "host,more,new-space,palette,sidebar,view-agents"
 finish
