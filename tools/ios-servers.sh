@@ -2,7 +2,8 @@
 # Check the iPhone app with two paired wheelds (wheel-2aln.10, ADR-0057): two throwaway wheelds
 # ("alpha" teal, "beta" orange) with remote listeners on loopback; one launch pastes both pairing
 # codes; the Keychain keeps both and a relaunch reconnects to both; showing beta's session from home
-# shows it, and wheel client ls lists the phone on beta alone; with beta stopped home dims it.
+# shows it, and wheel client ls lists the phone on beta alone; moving the second machine to the top in
+# Settings › Machines reorders home and survives a relaunch; with beta stopped home dims it.
 # Keeps screenshots in $SHOTS (default $T/shots). Uses no GUI of the Mac; kills what it starts by pid.
 #
 #   WHEEL_IOS_APP=<built WheelPhone Wheel.app> UDID=<booted simulator> tools/ios-servers.sh
@@ -87,6 +88,28 @@ launch SIMCTL_CHILD_WHEEL_PAIR_JSON="$(w alpha remote pair --address 127.0.0.1)"
 wait_log "paired again; the new pairing replaces it" && pass "a new code for alpha replaces alpha's pairing" || fail "a new code for alpha replaces alpha's pairing"
 launch
 wait_log "servers: 2 paired" && pass "after the re-pair the Keychain holds two pairings" || fail "after the re-pair (log: $(grep 'servers:' "$(LOG)" | tail -1))"
+
+# Settings › Machines: moving the second machine above the first (as its drag does) reorders home and the
+# Keychain list, which a relaunch reads back. Pairing both in one launch keeps them in the order they
+# connected, so the check reads that order first.
+# first_name: the server phone.log lists first in this launch's `servers: … order <ids>` line.
+first_name() { local id; id=$(grep -o 'order [^ ]*' "$(LOG)" | tail -1 | awk '{print $2}')
+  wait_log "id $id" && grep -o "server [^ ]* id $id" "$(LOG)" | tail -1 | awk '{print $2}'; }
+launch SIMCTL_CHILD_WHEEL_SETTINGS=Machines
+wait_log "home: open settings Machines" && sleep 2
+xcrun simctl io "$UDID" screenshot "$SHOTS/machines-before.png" > /dev/null 2>&1
+FIRST=$(first_name); SECOND=$([ "$FIRST" = alpha ] && echo beta || echo alpha)
+launch SIMCTL_CHILD_WHEEL_MOVE_SERVER=1,0
+wait_log "servers reordered: $SECOND, $FIRST" && pass "moving $SECOND above $FIRST reorders the list ($SECOND, $FIRST)" \
+  || fail "moving $SECOND above $FIRST (log: $(grep 'reordered' "$(LOG)" | tail -1))"
+sleep 2
+xcrun simctl io "$UDID" screenshot "$SHOTS/home-reordered.png" > /dev/null 2>&1
+launch SIMCTL_CHILD_WHEEL_SETTINGS=Machines
+wait_log "home: open settings Machines" && sleep 2
+xcrun simctl io "$UDID" screenshot "$SHOTS/machines-after.png" > /dev/null 2>&1
+[ "$(first_name)" = "$SECOND" ] && pass "a relaunch reads $SECOND first from the Keychain" || fail "after the move (log: $(grep 'servers:' "$(LOG)" | tail -1))"
+launch SIMCTL_CHILD_WHEEL_MOVE_SERVER=1,0
+wait_log "servers reordered: $FIRST, $SECOND" && pass "moving $FIRST back restores $FIRST, $SECOND" || fail "moving $FIRST back"
 
 kill "$PID_beta"; sleep 4
 xcrun simctl io "$UDID" screenshot "$SHOTS/beta-down.png" > /dev/null 2>&1

@@ -383,8 +383,9 @@ struct HomeView: View {
     }
 
     /// Checks drive home through launch environment: `WHEEL_SHOW_SESSION=<server>/<session>` shows that server's session
-    /// by names, `WHEEL_START_SPACE=<name>` opens that space from home as a row's tap does, and `WHEEL_HOME_AGENTS=1`
-    /// opens the agents sheet.
+    /// by names, `WHEEL_START_SPACE=<name>` opens that space from home as a row's tap does, `WHEEL_HOME_AGENTS=1`
+    /// opens the agents sheet, `WHEEL_SETTINGS=<tab>` opens Settings on that tab, and `WHEEL_MOVE_SERVER=<from>,<to>`
+    /// moves a server as a drag in Settings › Machines does (`to` as `onMove` gives it).
     private func driveFromEnvironment() async {
         #if DEBUG
         let env = ProcessInfo.processInfo.environment
@@ -411,6 +412,17 @@ struct HomeView: View {
             }
         }
         if env["WHEEL_HOME_AGENTS"] == "1" { agentsOpen = true }
+        if let spec = env["WHEEL_MOVE_SERVER"]?.split(separator: ",").compactMap({ Int($0) }), spec.count == 2 {
+            for _ in 0 ..< 30 where servers.servers.contains(where: { $0.host == nil }) {
+                try? await Task.sleep(for: .seconds(1))
+            }
+            servers.move(fromOffsets: IndexSet(integer: spec[0]), toOffset: spec[1])
+        }
+        if let tab = env["WHEEL_SETTINGS"].flatMap({ SettingsTab(rawValue: $0.capitalized) }) {
+            Log.info("home: open settings \(tab.rawValue)")
+            settingsTab = tab
+            settingsOpen = true
+        }
         #endif
     }
 }

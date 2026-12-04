@@ -6,13 +6,14 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case global = "Global"
     case project = "Project"
     case speech = "Speech"
+    case machines = "Machines"
 
     var id: String { rawValue }
 }
 
 /// The phone's Settings: the two `wheel.toml` layers the Mac's Settings window edits, written
 /// through the same `setting_set` and `setting_unset` ops, on the wheeld of the session shown, and
-/// the phone's own speech models. The title names that server, in its mark with several (ADR-0057).
+/// the phone's own speech models, and the order of its paired servers. The title names that server, in its mark with several (ADR-0057).
 struct SettingsView: View {
     let model: PhoneModel
     let servers: ServerList
@@ -33,6 +34,7 @@ struct SettingsView: View {
                 case .global: SettingsList(model: model, layer: .global)
                 case .project: projectTab
                 case .speech: SpeechList()
+                case .machines: MachineList(servers: servers)
                 }
             }
             .navigationTitle("Settings")
@@ -145,6 +147,27 @@ private struct SettingRow: View {
         case .global: stored == nil ? "\(setting.help) Not set: wheel's default." : "\(setting.help) Default: \(setting.default)."
         case .project: stored == nil ? "\(setting.help) Not set here: the global value." : "\(setting.help) Global: \(setting.global)."
         }
+    }
+}
+
+/// Settings › Machines: every paired server, dragged into the order home lists them in.
+private struct MachineList: View {
+    let servers: ServerList
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(servers.servers) { server in
+                    ServerMark(model: server)
+                        .accessibilityIdentifier("machine \(server.serverName)")
+                }
+                .onMove { servers.move(fromOffsets: $0, toOffset: $1) }
+            } footer: {
+                Text("Home lists machines in this order.")
+            }
+        }
+        .environment(\.editMode, .constant(.active))
+        .accessibilityIdentifier("settings machines")
     }
 }
 
