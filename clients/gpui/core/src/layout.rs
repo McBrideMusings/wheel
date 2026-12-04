@@ -146,7 +146,7 @@ pub fn panes_in(spaces: &[Space], ids: &[String]) -> Vec<String> {
 impl From<&Node> for Tree {
     fn from(node: &Node) -> Self {
         match node {
-            Node::Split { id, axis, ratio, a, b } => Tree::Split {
+            Node::Split { id, axis, ratio, a, b, .. } => Tree::Split {
                 id: id.clone(),
                 horizontal: *axis == wheel_proto::Axis::Horizontal,
                 ratio: *ratio,

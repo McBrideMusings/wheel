@@ -125,4 +125,23 @@ start_daemon --state-file "$STATE"
 eq "the recent list survives a restart" "$(w space recent --json | jget 1.dir)" "$(cd "$RECENT_B" && pwd -P)"
 has_log "space recent restored rows=2" "log: space recent restored rows=2"
 
+# The grid balances itself as panes open and close; a divider someone placed stays until `space equalize`.
+BS="$(w space new "$PROJ")"
+tree() { w space ls | python3 -I -c 'import json,sys
+def t(n): return n["id"] if n["node"]=="pane" else "%s%.3f(%s,%s)"%("H" if n["axis"]=="horizontal" else "V",n["ratio"],t(n["a"]),t(n["b"]))
+print(t([s for s in json.load(sys.stdin)["spaces"] if s["id"]==sys.argv[1]][0]["root"]))' "$BS"; }
+P1="$(tree)"
+P2="$(w pane split "$P1" right)"
+P3="$(w pane split "$P2" right)"
+eq "a third column makes thirds" "$(tree)" "H0.333($P1,H0.500($P2,$P3))"
+OUTER="$(w space ls | python3 -I -c 'import json,sys; print([s for s in json.load(sys.stdin)["spaces"] if s["id"]==sys.argv[1]][0]["root"]["id"])' "$BS")"
+expect_exit 0 "place the first divider at 0.6" w pane ratio "$OUTER" 0.6
+P4="$(w pane split "$P3" right)"
+eq "the placed divider stays, the rest share" "$(tree)" "H0.600($P1,H0.333($P2,H0.500($P3,$P4)))"
+expect_exit 0 "close a column" w pane close "$P4"
+eq "...and again after a close" "$(tree)" "H0.600($P1,H0.500($P2,$P3))"
+expect_exit 0 "space equalize exits 0" w space equalize "$BS"
+eq "equalize lets the placed divider go" "$(tree)" "H0.333($P1,H0.500($P2,$P3))"
+has_log "panes equalized" "log: panes equalized"
+
 finish

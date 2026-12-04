@@ -77,6 +77,7 @@ pub mod perms;
 pub mod agent;
 mod shell;
 mod sites;
+mod balance;
 pub mod spaces;
 mod status;
 mod stream_time;

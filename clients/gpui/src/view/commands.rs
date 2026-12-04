@@ -119,7 +119,8 @@ impl Client {
             "close-space" => self.space().is_some(),
             "split-right" | "split-down" | "pane-terminal" | "pane-browser" | "pane-artifact" => has_pane(),
             "focus-previous" | "focus-next" | "focus-left" | "focus-right" | "focus-up" | "focus-down"
-            | "resize-left" | "resize-right" | "resize-up" | "resize-down" | "equalize-splits" => self.many_panes(),
+            | "resize-left" | "resize-right" | "resize-up" | "resize-down" => self.many_panes(),
+            "equalize-splits" => self.many_panes() && self.server_has("space_equalize"),
             "previous-space" | "next-space" => spaces() > 1,
             "last-space" => spaces() > 0,
             "settings" => true,
@@ -342,29 +343,10 @@ impl Client {
         let ratio = (ratio + step).clamp(0.1, 0.9);
         self.send(&ClientMsg::SplitRatio { req: None, split, ratio });
     }
-    /// ⌃⌘=: give every pane along each split the same share.
+    /// ⌃⌘=: give every pane along each split the same share, letting go of placed dividers.
     pub fn equalize_splits(&mut self) {
-        fn along(t: &Tree, horizontal: bool) -> usize {
-            match t {
-                Tree::Pane(_) => 1,
-                Tree::Split { horizontal: h, a, b, .. } if *h == horizontal => along(a, horizontal) + along(b, horizontal),
-                Tree::Split { .. } => 1,
-            }
-        }
-        fn walk(t: &Tree, out: &mut Vec<(String, f64)>) {
-            if let Tree::Split { id, horizontal, a, b, .. } = t {
-                let (na, nb) = (along(a, *horizontal), along(b, *horizontal));
-                out.push((id.clone(), na as f64 / (na + nb) as f64));
-                walk(a, out);
-                walk(b, out);
-            }
-        }
-        let mut ratios = vec![];
-        if let Some(space) = self.space() {
-            walk(&space.root, &mut ratios);
-        }
-        for (split, ratio) in ratios {
-            self.send(&ClientMsg::SplitRatio { req: None, split, ratio });
+        if let Some(space) = self.space_id.clone() {
+            self.send(&ClientMsg::SpaceEqualize { req: None, space });
         }
     }
 
