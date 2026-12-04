@@ -91,7 +91,7 @@ wait_log "servers: 2 paired" && pass "after the re-pair the Keychain holds two p
 kill "$PID_beta"; sleep 4
 xcrun simctl io "$UDID" screenshot "$SHOTS/beta-down.png" > /dev/null 2>&1
 
-# alpha revokes the phone while it is shown: the pairing screen offers beta (down) and Forget alpha.
+# alpha revokes the phone while it is shown: the Add Remote Host screen offers beta (down) and Forget alpha.
 DEV=$(w alpha remote devices | grep -o '^d[0-9]*' | sort -V | tail -1)  # the newest: the re-pair made it
 launch SIMCTL_CHILD_WHEEL_SHOW_SESSION=alpha/Main
 wait_log "home: show session alpha/Main" && w alpha remote revoke "$DEV" > /dev/null

@@ -13,7 +13,7 @@ final class ServerList {
     private(set) var servers: [PhoneModel] = []
     /// The server whose session the phone shows.
     private(set) var shown: PhoneModel?
-    /// The model a pairing code for a new server is tried on (first run, Add Server…); once a code
+    /// The model a pairing code for a new server is tried on (Add Remote Host); once a code
     /// connects it joins `servers` and a fresh one takes its place.
     private(set) var adding: PhoneModel!
 
@@ -64,7 +64,7 @@ final class ServerList {
         Log.info("servers: \(servers.count) paired, showing \(shown?.saved?.label ?? "none")")
         #if DEBUG
         // `WHEEL_PAIR_JSON` is pasted pairing codes: one code's JSON, or a JSON array of them, each
-        // added as Add Server… adds it.
+        // added as Add Remote Host adds it.
         if let json = env["WHEEL_PAIR_JSON"] {
             Log.info("pairing from WHEEL_PAIR_JSON")
             for code in Self.codes(in: json) {
@@ -76,7 +76,7 @@ final class ServerList {
         #endif
     }
 
-    /// Add Server… closed: a code still being tried stops.
+    /// Add Remote Host closed: a code still being tried stops.
     func cancelAdding() {
         if adding.isTrying { adding.unpair() }
     }

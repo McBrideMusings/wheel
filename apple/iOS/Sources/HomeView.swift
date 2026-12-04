@@ -35,13 +35,26 @@ struct HomeView: View {
                     host(server)
                 }
             }
+            // With no host the list is empty and would otherwise take no width, squeezing the empty state.
+            .frame(maxWidth: .infinity)
             .padding(.horizontal, Racks.Space.listSide)
             .padding(.bottom, Self.barHeight + 24)
         }
         .scrollDismissesKeyboard(.immediately)
         .accessibilityIdentifier("home")
         .background(Racks.Tone.bgList.color.ignoresSafeArea())
-        .overlay(alignment: .bottom) { bottomBar }
+        .overlay {
+            if servers.servers.isEmpty {
+                ContentUnavailableView {
+                    Label("No Remote Hosts", systemImage: "server.rack")
+                } actions: {
+                    Button("Add Remote Host") { addServerOpen = true }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("add remote host")
+                }
+            }
+        }
+        .overlay(alignment: .bottom) { if !servers.servers.isEmpty { bottomBar } }
         .preferredColorScheme(.dark)
         .onChange(of: shownSummary, initial: true) { _, summary in Log.info("home: shown, \(summary)") }
         .sheet(isPresented: $agentsOpen) {
@@ -58,7 +71,7 @@ struct HomeView: View {
         }
         .sheet(item: $newSpaceOn) { server in NewSpaceSheet(model: server) }
         .sheet(isPresented: $addServerOpen, onDismiss: { servers.cancelAdding() }) {
-            PairView(model: servers.adding, adding: true)
+            AddHostView(model: servers.adding, servers: servers, adding: true)
         }
         .onChange(of: ObjectIdentifier(servers.adding)) { _, _ in addServerOpen = false }
         .alert("Forget \(forgetting?.serverName ?? "")?", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } })) {
@@ -143,7 +156,7 @@ struct HomeView: View {
                 newSessionName = ""
                 newSessionOn = server
             }
-            Button("Add Server…", systemImage: "qrcode.viewfinder") { addServerOpen = true }
+            Button("Add Remote Host…", systemImage: "plus") { addServerOpen = true }
             Divider()
             Button("Forget Server", systemImage: "xmark", role: .destructive) { forgetting = server }
         } label: {
@@ -285,17 +298,10 @@ struct HomeView: View {
     // MARK: Bottom bar
 
     private var searchField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").foregroundStyle(Racks.Tone.textSecondary.color)
+        CapsuleField {
             TextField("Search spaces", text: $search)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
                 .accessibilityIdentifier("home search field")
         }
-        .padding(.horizontal, 12)
-        .frame(height: 40)
-        .background(Racks.Tone.surfaceCard.color, in: Capsule())
-        .padding(.top, 8)
     }
 
     private var bottomBar: some View {
@@ -431,5 +437,23 @@ private struct SpaceTile: View {
         case let kind?: Image(systemName: paneSymbol(kind)).resizable().scaledToFit().foregroundStyle(Racks.Tone.textSecondary.color)
         case nil: Image(systemName: "square.dashed").resizable().scaledToFit().foregroundStyle(Racks.Tone.textTertiary.color)
         }
+    }
+}
+
+/// A search-style field: a magnifying glass and a text field, typed as written, in a capsule.
+struct CapsuleField<Field: View>: View {
+    @ViewBuilder let field: Field
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Racks.Tone.textSecondary.color)
+            field
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 40)
+        .background(Racks.Tone.surfaceCard.color, in: Capsule())
+        .padding(.top, 8)
     }
 }
