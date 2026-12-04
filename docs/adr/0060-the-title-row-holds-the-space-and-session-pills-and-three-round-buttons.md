@@ -11,3 +11,5 @@ Each pane is a 10 pt rounded frame in `pane.bg` with a 1 pt `pane.border` (`pane
 Supersedes ADR-0037 for where the client draws the title row's built-in buttons and the entries in Spaces and Agents mode.
 
 ADR-0061 supersedes this ADR's first paragraph: the title row holds the session pill and a tab per space.
+
+ADR-0064 supersedes the eye and the `[[mode]]` entries: views are a plugin's `[[view]]` tables, chosen by view buttons.
