@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 import WheelKit
 import WheelUI
 
@@ -879,7 +880,8 @@ private struct KeyboardWatch: ViewModifier {
                 Log.info("keyboard up, top \(Int(frame.minY.rounded())), for \(responder.map { String(describing: type(of: $0)) } ?? "none")")
                 // Only a text field's keyboard counts: an opening menu takes first responder and posts this notice too,
                 // and hiding the pill then would close the + menu. A hardware keyboard reports a frame below the screen.
-                up = responder is UIKeyInput && Self.coversScreen(frame)
+                // A field on a web page answers as its `WKWebView`, which takes no key input itself.
+                up = (responder is UIKeyInput || responder is WKWebView) && Self.coversScreen(frame)
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in up = false }
             .onChange(of: up) { _, up in Log.info("pane pill \(up ? "hidden: keyboard up" : "shown")") }
