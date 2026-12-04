@@ -170,8 +170,22 @@ fn newest_report(dir: &Path) -> Option<PathBuf> {
             let name = name.to_string_lossy();
             name.starts_with("Wheel-") && name.ends_with(".ips")
         })
+        .filter(|e| is_mac_app_report(&e.path()))
         .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())
         .map(|e| e.path())
+}
+
+/// The iPhone app is named Wheel too, so its Simulator reports share the file name; the report's
+/// first line is a JSON header whose `bundleID` tells them apart.
+fn is_mac_app_report(path: &Path) -> bool {
+    use std::io::BufRead;
+    let Ok(file) = std::fs::File::open(path) else { return false };
+    let mut header = String::new();
+    if std::io::BufReader::new(file).read_line(&mut header).is_err() {
+        return false;
+    }
+    let id = serde_json::from_str::<serde_json::Value>(&header).ok().and_then(|v| v["bundleID"].as_str().map(str::to_owned));
+    matches!(id.as_deref(), Some("com.piercemakes.wheel" | "com.piercemakes.wheel.dev"))
 }
 
 /// The spaces and panes the last crash named, held out of the grid until the person opens them.
@@ -230,6 +244,25 @@ mod tests {
         clear();
         record();
         assert_eq!(Crash::read(&file, &dir), None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn only_the_mac_apps_reports_are_read() {
+        let dir = std::env::temp_dir().join(format!("wheel-gpui-reports-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let base = std::time::SystemTime::now();
+        let write = |name: &str, id: &str, age: u64| {
+            let path = dir.join(name);
+            std::fs::write(&path, format!("{{\"bundleID\":\"{id}\"}}\n{{}}\n")).unwrap();
+            let modified = base - std::time::Duration::from_secs(age);
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(modified).unwrap();
+        };
+        write("Wheel-2026-12-04-100000.ips", "com.piercemakes.wheel", 60);
+        assert_eq!(newest_report(&dir), Some(dir.join("Wheel-2026-12-04-100000.ips")));
+        write("Wheel-2026-12-04-110000.ips", "com.piercemakes.wheel.phone", 0);
+        write("wheeld-2026-12-04-110000.ips", "com.piercemakes.wheel", 0);
+        assert_eq!(newest_report(&dir), Some(dir.join("Wheel-2026-12-04-100000.ips")), "a newer iPhone or wheeld report is passed over");
         std::fs::remove_dir_all(&dir).ok();
     }
 
