@@ -73,6 +73,11 @@ impl Client {
         let mut all = actions::fixed();
         let agents: Vec<(String, String)> = self.agents.iter().filter(|a| a.found).map(|a| (a.name.clone(), capitalized(&a.name))).collect();
         all.extend(actions::agent_actions(&agents));
+        // Every space's views, so a binding for one holds in a space that lacks it (it does nothing there).
+        let mut views: Vec<(String, String)> = self.views.values().flatten().map(|v| (super::modes::view_mode(v), v.title.clone())).collect();
+        views.sort();
+        views.dedup_by(|a, b| a.0 == b.0);
+        all.extend(actions::view_actions(&views));
         all
     }
     /// Build the keymap again from the actions there are and the `keybind` setting.
@@ -141,6 +146,9 @@ impl Client {
                 }
                 if let Some(mode) = other.strip_prefix("mode-") {
                     return self.mode_offered(mode);
+                }
+                if let Some(n) = other.strip_prefix("pin-").and_then(|n| n.parse::<usize>().ok()) {
+                    return self.pinned_modes().len() >= n;
                 }
                 false
             }
@@ -271,6 +279,11 @@ impl Client {
                     self.press_plugin(id);
                 } else if let Some(mode) = other.strip_prefix("mode-") {
                     self.set_mode(mode);
+                } else if let Some(n) = other.strip_prefix("pin-").and_then(|n| n.parse::<usize>().ok()) {
+                    // The showing view's key returns to Spaces.
+                    if let Some(mode) = self.pinned_modes().get(n - 1).cloned() {
+                        self.set_mode(if self.mode == mode { "spaces" } else { &mode });
+                    }
                 }
             }
         }

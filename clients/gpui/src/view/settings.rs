@@ -885,7 +885,69 @@ impl Client {
         let form = self.settings_form(Layer::Global, topic, cx);
         let content = self.content(Layer::Global, form, cx);
         // The pane header is this client's own drawing, so its box shows whether or not wheeld answers.
-        if topic == Topic::General { div().flex().flex_col().gap_4().child(self.windows_box(cx)).child(self.pane_header_box(cx)).child(content) } else { content }
+        if topic == Topic::General { div().flex().flex_col().gap_4().child(self.windows_box(cx)).child(self.views_box(cx)).child(self.pane_header_box(cx)).child(content) } else { content }
+    }
+
+    /// Settings › General › Views (ADR-0064): how many pins the title row draws, 0 to 8, and the
+    /// Pinned and More lists a view is dragged between; the order of Pinned is the pins' order and
+    /// their ⌥⌘ keys'. One list for every window of this Mac.
+    fn views_box(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let pins = self.view_pins();
+        let offered: Vec<(String, String, String)> = self.modes_offered().into_iter().filter(|(id, _, _)| id != "spaces").collect();
+        let counts: Vec<String> = (0..=crate::view_pins::MAX).map(|n| n.to_string()).collect();
+        let count = segmented(&counts.iter().enumerate().map(|(n, t)| (t.as_str(), n == pins.count)).collect::<Vec<_>>(), false, cx, |this, n| {
+            let pins = this.view_pins();
+            this.set_view_pins(crate::view_pins::Pins { count: n, ..pins });
+        });
+        let mut rows = div().flex().flex_col()
+            .child(div().flex().items_center().justify_between().gap_2().px_3().py_2().child("Pinned views in the title row").child(count));
+        let row = |this: &Self, mode: &str, detail: Option<&str>, pinned: bool, index: usize, cx: &mut Context<Self>| {
+            let (title, icon) = offered.iter().find(|(id, _, _)| id == mode).map_or((mode.to_owned(), "questionmark.square.dashed".to_owned()), |(_, t, i)| (t.clone(), i.clone()));
+            let drag = PinDrag { mode: mode.to_owned(), title: title.clone() };
+            div().id(gpui::SharedString::from(format!("view-row-{mode}"))).flex().items_center().gap_2().px_3().py_2().cursor_grab()
+                .child(div().w(px(20.)).flex().justify_center().children(this.symbol(&icon, 12., TEXT)))
+                .child(div().flex_1().child(title))
+                .children(detail.map(|d| div().text_xs().text_color(rgb(DIM)).child(d.to_owned())))
+                .child(div().text_color(rgb(DIM)).child("≡"))
+                .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
+                .drag_over::<PinDrag>(|style, _, _, _| style.bg(rgb(SELECTED)))
+                .on_drop(cx.listener(move |this, d: &PinDrag, _, cx| {
+                    this.move_view_pin(&d.mode, pinned, index);
+                    cx.notify();
+                }))
+        };
+        // A drop target: a view dropped here goes to place `index` of Pinned, or to More.
+        let target = |id: &'static str, text: &'static str, pinned: bool, index: usize, cx: &mut Context<Self>| {
+            div().id(id).px_3().py_1().text_xs().text_color(rgb(DIM)).child(text)
+                .drag_over::<PinDrag>(|style, _, _, _| style.bg(rgb(SELECTED)))
+                .on_drop(cx.listener(move |this, d: &PinDrag, _, cx| {
+                    this.move_view_pin(&d.mode, pinned, index);
+                    cx.notify();
+                }))
+        };
+        // A drop on a pinned row puts the view before it; the line under the last puts it last.
+        rows = rows.child(divider()).child(target("views-pinned", "Pinned", true, 0, cx));
+        let all: Vec<String> = offered.iter().map(|(id, _, _)| id.clone()).collect();
+        let drawn: Vec<&String> = pins.shown(&all).collect();
+        for (index, mode) in pins.modes.iter().enumerate() {
+            let detail = if !all.contains(mode) {
+                Some("not in this space")
+            } else if !drawn.contains(&mode) {
+                Some("past the count")
+            } else {
+                None
+            };
+            rows = rows.child(row(self, mode, detail, true, index, cx));
+        }
+        let last = if pins.modes.is_empty() { "Drag a view here to pin it." } else { "Drop here to pin it last." };
+        rows = rows.child(target("views-pinned-end", last, true, pins.modes.len(), cx));
+        rows = rows.child(divider()).child(target("views-more", "More", false, 0, cx));
+        for (mode, _, _) in offered.iter().filter(|(id, _, _)| !pins.modes.contains(id)) {
+            rows = rows.child(row(self, mode, None, false, 0, cx));
+        }
+        rows = rows.child(divider()).child(div().px_3().py_2().text_xs().text_color(rgb(DIM))
+            .child("Drag a view between Pinned and More. The first pins take ⌥⌘2 to ⌥⌘9 in order; ⌥⌘1 shows Spaces."));
+        titled("Views", boxed(rows))
     }
 
     /// Settings › General › Pane header (PaneHeaderSettings): a kind picker, Reset, and for each
@@ -1904,5 +1966,18 @@ impl Client {
     fn settings_title_element(&self) -> gpui::Div {
         let (title, color) = self.settings_title();
         div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(super::title::tint(color.as_deref()).unwrap_or(TEXT))).child(title)
+    }
+}
+
+/// A view dragged in Settings › General › Views, and the chip that follows the pointer.
+#[derive(Clone)]
+struct PinDrag {
+    mode: String,
+    title: String,
+}
+
+impl Render for PinDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().px_2().py_1().rounded_md().bg(rgb(SELECTED)).text_sm().text_color(rgb(TEXT)).child(self.title.clone())
     }
 }
