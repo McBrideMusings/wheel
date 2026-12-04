@@ -38,7 +38,7 @@ struct HomeView: View {
             // With no host the list is empty and would otherwise take no width, squeezing the empty state.
             .frame(maxWidth: .infinity)
             .padding(.horizontal, Racks.Space.listSide)
-            .padding(.bottom, Self.barHeight + 24)
+            .padding(.bottom, Self.barHeight + Self.barFade)
         }
         .scrollDismissesKeyboard(.immediately)
         .accessibilityIdentifier("home")
@@ -333,6 +333,20 @@ struct HomeView: View {
         .padding(.horizontal, Racks.Space.listSide + 4)
         .padding(.bottom, 8)
         .frame(height: Self.barHeight, alignment: .bottom)
+        .background { barFade }
+    }
+
+    /// The list fades into the page background above the buttons, which sit on that background.
+    private var barFade: some View {
+        let bg = Racks.Tone.bgList.color
+        return VStack(spacing: 0) {
+            LinearGradient(colors: [bg.opacity(0), bg], startPoint: .top, endPoint: .bottom)
+                .frame(height: Self.barFade)
+            bg
+        }
+        .padding(.top, -Self.barFade)
+        .ignoresSafeArea(edges: .bottom)
+        .allowsHitTesting(false)
     }
 
     private func barButton(_ symbol: String, label: String, id: String, action: @escaping () -> Void) -> some View {
@@ -351,6 +365,7 @@ struct HomeView: View {
 
     private static let barButton: CGFloat = 56
     private static let barHeight: CGFloat = 72
+    private static let barFade: CGFloat = 72
 
     private func connectionText(_ server: PhoneModel) -> String {
         switch server.connection {
