@@ -57,9 +57,9 @@ pub struct Shown<'a> {
 }
 
 /// The session menu's rows (SessionMenu.swift). With one server: its sessions, New Session,
-/// Rename Session…, Close Session…, then Add Server…. With more, each server's heading and
+/// Rename Session…, Close Session…, then Add Remote Host…. With more, each server's heading and
 /// sessions (`session:<server>:<id>`, disabled while it is down), a New Session row per server,
-/// Rename and Close for the session shown, then Add Server….
+/// Rename and Close for the session shown, then Add Remote Host….
 pub fn session_rows(groups: &[crate::directory::Group], shown: &Shown) -> Vec<MenuRow> {
     let row = |id: String, title: String, enabled: bool, checked: bool, divided: bool| MenuRow { id, title, enabled, checked, divided, heading: None };
     let mut rows = vec![];
@@ -81,7 +81,7 @@ pub fn session_rows(groups: &[crate::directory::Group], shown: &Shown) -> Vec<Me
     }
     rows.push(row("rename-session".into(), "Rename Session…".into(), shown.session.is_some() && shown.up, false, false));
     rows.push(row("close-session".into(), "Close Session…".into(), shown.session.is_some(), false, false));
-    rows.push(row("add-server".into(), "Add Server…".into(), true, false, true));
+    rows.push(row("add-server".into(), "Add Remote Host…".into(), true, false, true));
     rows
 }
 

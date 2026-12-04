@@ -156,11 +156,11 @@ impl Client {
                     Ok(crate::servers::Typed::Https(url)) => {
                         self.name_edit = Some(NameEdit { target: NameTarget::Server { attempt: None, error: None, code_for: Some(url) }, draft: String::new() });
                     }
-                    Ok(crate::servers::Typed::Ssh(url)) => {
+                    Ok(crate::servers::Typed::Ssh(url) | crate::servers::Typed::Tailnet(url)) => {
                         self.log(format!("add host: {url}"));
                         let attempt = next_attempt();
                         self.name_edit = Some(NameEdit { target: NameTarget::Server { attempt: Some(attempt), error: None, code_for: None }, draft: edit.draft });
-                        crate::directory::ask(crate::directory::Ask::AddSsh { window: self.window_id.clone(), attempt, url });
+                        crate::directory::ask(crate::directory::Ask::Add { window: self.window_id.clone(), attempt, url });
                     }
                 }
                 return;

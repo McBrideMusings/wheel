@@ -51,6 +51,8 @@ pub mod pty;
 mod refresh;
 mod reload;
 pub mod remote;
+pub mod signals;
+pub mod tailnet;
 mod render;
 mod resume;
 mod builtin_feed;

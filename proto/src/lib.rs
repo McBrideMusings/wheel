@@ -727,6 +727,19 @@ pub enum ClientMsg {
         req: Option<u64>,
         id: String,
     },
+    /// Let a revoked tailnet device back in. Local clients only.
+    DeviceAllow {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        id: String,
+    },
+    /// Turn the tailnet node on or off for the wheeld asked: it writes the key its own instance
+    /// reads, `server.tailnet.enabled` or `server.<instance>.tailnet.enabled`. Local clients only.
+    TailnetSet {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        enabled: bool,
+    },
     /// The phone's push token (Apple's device token, hex) for the notifications `wheeld` sends.
     /// Sent when the phone connects and whenever the token changes; the daemon keeps it with the
     /// phone's credential. Paired devices only: a local client has no device to keep it with.
@@ -978,6 +991,17 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
         path: String,
+    },
+    /// Whether a file is there, and word when that changes: `path` and `cwd` read as `file_peek`
+    /// reads them. Replies `file_peek` with no lines; while this connection lasts, wheeld then
+    /// sends `file_changed` each time a file that was found goes, comes back or resolves elsewhere.
+    /// A file that is not found is not watched.
+    FileWatch {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
     },
     /// The lines of a file on the daemon's machine around `line` (the first lines without one),
     /// `context` lines each side of it (5 when absent, 200 at most; 0 with no `line` reads nothing
@@ -2273,6 +2297,8 @@ pub enum ServerMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
         version: String,
+        #[serde(default)]
+        tailnet: TailnetInfo,
         /// The protocol the server speaks (`PROTOCOL_VERSION`); 1 from a server that predates it.
         #[serde(default = "first_protocol")]
         protocol: u32,
@@ -2412,6 +2438,8 @@ pub enum ServerMsg {
         /// This wheeld's id (`status.host.id`), which a client pairing with it records.
         #[serde(default)]
         server: String,
+        #[serde(default)]
+        tailnet: TailnetInfo,
     },
     /// A pairing token, in reply to `pairing_issue`. It works once and stops working at
     /// `expires_ms` (unix ms).
@@ -2424,6 +2452,10 @@ pub enum ServerMsg {
     Devices {
         req: u64,
         devices: Vec<DeviceInfo>,
+    },
+    /// The tailnet node moved. Sent to local clients only: it carries the login link.
+    TailnetChanged {
+        tailnet: TailnetInfo,
     },
     /// The paired devices changed: one paired, connected, disconnected or was revoked. Sent to
     /// every connection.
@@ -2843,6 +2875,15 @@ pub enum ServerMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+    /// A file watched with `file_watch` changed. `path` and `cwd` are the request's own; `resolved`
+    /// and `found` are what a `file_peek` would answer now.
+    FileChanged {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
+        resolved: String,
+        found: bool,
+    },
     /// A file's lines, in reply to `file_peek`. `path` is the absolute path the request named
     /// (symlinks resolved) when the file exists, else the request's path with `~` expanded. `start` is the
     /// number of the first of `lines`. `error` says why a file that exists gave no lines.
@@ -2854,6 +2895,10 @@ pub enum ServerMsg {
         lines: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        /// In reply to `file_watch`: wheeld watches this file and sends `file_changed` when it
+        /// moves. Unset, the client asks again when it needs a newer answer.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        watched: bool,
     },
     /// An image file's bytes, in reply to `file_image`. `path` is the absolute path (symlinks
     /// resolved) when the file exists, else the request's path with `~` expanded. `mime` and
@@ -3247,6 +3292,7 @@ impl ServerMsg {
             | ServerMsg::StripChanged { .. }
             | ServerMsg::ModesChanged { .. }
             | ServerMsg::DevicesChanged { .. }
+            | ServerMsg::TailnetChanged { .. }
             | ServerMsg::Paired { .. }
             | ServerMsg::DeviceConnected { .. }
             | ServerMsg::Agent { .. }
@@ -3261,6 +3307,7 @@ impl ServerMsg {
             | ServerMsg::Toast { .. }
             | ServerMsg::ToastClear { .. }
             | ServerMsg::Stopping
+            | ServerMsg::FileChanged { .. }
             | ServerMsg::AgentTitle { .. }
             | ServerMsg::PermRequested { .. }
             | ServerMsg::Lease { .. }
@@ -3327,6 +3374,9 @@ pub enum WindowCommand {
 /// A device that paired with this daemon.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DeviceInfo {
+    /// A tailnet device that was revoked and stays refused until it is removed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refused: bool,
     pub id: String,
     pub name: String,
     pub paired_ms: u64,
@@ -3334,6 +3384,40 @@ pub struct DeviceInfo {
     pub last_seen_ms: u64,
     /// Connections it has open now.
     pub connected: u32,
+}
+
+/// Where wheeld's tailnet node (`server.tailnet.enabled`, ADR-0062) stands.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TailnetState {
+    /// The setting is off.
+    #[default]
+    Off,
+    /// The node is connecting.
+    Starting,
+    /// Nobody has logged the node in: `login_url` is where to do it.
+    NeedsLogin,
+    /// Logged in, waiting for a tailnet admin to approve the device.
+    NeedsApproval,
+    /// Serving https at `url`.
+    Running,
+    /// Not serving; `problem` says why.
+    Failed,
+}
+
+/// The tailnet node as `status` and `remote_info` report it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct TailnetInfo {
+    #[serde(default)]
+    pub state: TailnetState,
+    /// `https://<node>.<tailnet>.ts.net`, while running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Where to log the node in. Told to local clients only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
 
 /// A directory a space was made for, and when (unix ms).

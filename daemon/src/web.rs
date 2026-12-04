@@ -1499,7 +1499,10 @@ fn authorize(
         let own = headers
             .get(header::HOST)
             .and_then(|h| h.to_str().ok())
-            .map(|h| format!("http://{h}"));
+            .map(|h| match listener {
+                Listener::Tailnet(_) => format!("https://{h}"),
+                _ => format!("http://{h}"),
+            });
         if origin.to_str().ok() != own.as_deref() {
             tracing::warn!(via, ?origin, "refused: browser origin");
             return Err(StatusCode::FORBIDDEN);

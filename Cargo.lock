@@ -3206,6 +3206,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -3226,6 +3227,14 @@ dependencies = [
  "toml_edit",
  "ureq",
  "wheel-plugin-sdk",
+ "workspace-hack",
+]
+
+[[package]]
+name = "wheel-tailnet"
+version = "0.1.0"
+dependencies = [
+ "libc",
  "workspace-hack",
 ]
 
@@ -3278,6 +3287,7 @@ dependencies = [
  "wheel-diagrams",
  "wheel-plugin-sdk",
  "wheel-proto",
+ "wheel-tailnet",
  "workspace-hack",
 ]
 

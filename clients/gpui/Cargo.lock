@@ -9019,6 +9019,7 @@ dependencies = [
  "futures",
  "gpui",
  "gpui-component",
+ "gpui_macos",
  "gpui_platform",
  "image",
  "json-patch",
@@ -9124,6 +9125,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]

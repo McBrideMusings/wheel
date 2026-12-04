@@ -19,14 +19,15 @@ pub struct Endpoint {
     /// The bundled wheeld this endpoint names, when it came from the bundle and not from a URL:
     /// the window's server control is its launch agent (`crate::server::Control::for_service`).
     pub service: Option<crate::server::Service>,
-    /// A paired remote wheeld: its id, as `status.host.id` reports it, and the SHA-256 of the
-    /// certificate the app pinned when it paired. None for the local wheeld.
+    /// A remote wheeld: its id, as `status.host.id` reports it, and how it is reached. None for
+    /// the local wheeld.
     pub remote: Option<Remote>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Remote {
     pub id: String,
-    /// The certificate pinned for the https route; empty for ssh, whose tunnel is plain loopback.
+    /// The certificate pinned for the https route; empty for ssh, whose tunnel is plain loopback,
+    /// and for a tailnet node, whose certificate gets the ordinary checks.
     pub fingerprint: String,
     pub route: wheel_proto::hosts::Route,
 }
@@ -56,6 +57,18 @@ impl Endpoint {
             remote: Some(Remote { id: id.to_owned(), fingerprint: fingerprint.to_ascii_lowercase(), route: wheel_proto::hosts::Route::Https }),
         }
     }
+    /// The tailnet node at `url` (`https://<node>.<tailnet>.ts.net`), reached with `credential`
+    /// over TLS with ordinary certificate checks; None when `url` is not a tailnet address.
+    pub fn tailnet(url: &str, id: &str, credential: &str) -> Option<Self> {
+        Some(Self {
+            ws: format!("{}?token={credential}", wheel_proto::hosts::Route::tailnet_socket(url)?),
+            token: credential.to_owned(),
+            url: url.to_owned(),
+            token_file: PathBuf::new(),
+            service: None,
+            remote: Some(Remote { id: id.to_owned(), fingerprint: String::new(), route: wheel_proto::hosts::Route::Tailnet }),
+        })
+    }
     /// A host at an ssh:// address, before its tunnel is open: the connection's thread opens it
     /// (`crate::ssh::open`) and dials the endpoint that names the tunnel's port.
     pub fn ssh(url: &str, id: &str) -> Self {
@@ -71,6 +84,11 @@ impl Endpoint {
             service: None,
             remote: Some(Remote { id: id.to_owned(), fingerprint: String::new(), route: wheel_proto::hosts::Route::Ssh }),
         }
+    }
+    /// Whether wheeld takes this connection for one of its own machine's, which alone may change
+    /// its devices and tailnet node: a local token, directly or through the ssh tunnel.
+    pub fn manages(&self) -> bool {
+        self.remote.as_ref().is_none_or(|r| r.route == wheel_proto::hosts::Route::Ssh)
     }
     /// The key the app holds this wheeld's connection under: the remote's id, else [`LOCAL`].
     pub fn server(&self) -> &str {
@@ -131,7 +149,8 @@ pub fn socket(url: &str, pin: Option<&str>) -> Result<Socket> {
     use tungstenite::client::IntoClientRequest as _;
     let request = url.into_client_request().with_context(|| format!("{shown} is not a WebSocket URL"))?;
     let host = request.uri().host().unwrap_or_default().trim_matches(['[', ']']).to_owned();
-    let port = request.uri().port_u16().unwrap_or(if pin.is_some() { 443 } else { 80 });
+    let secure = request.uri().scheme_str() == Some("wss");
+    let port = request.uri().port_u16().unwrap_or(if secure { 443 } else { 80 });
     // A blackholed address, a stalled handshake or an ssh tunnel whose far end went quiet must not
     // hold this server's connection thread (every window on it waits on that thread) for the
     // OS's minute-long defaults.
@@ -149,12 +168,25 @@ pub fn socket(url: &str, pin: Option<&str>) -> Result<Socket> {
     // A wheeld that vanishes without closing (sleep, a network switch) is found by the kernel's
     // keepalive, which errors the socket and wakes the poll below: the window then reads Down.
     wheel_proto::net::keep_alive(&stream).with_context(|| format!("keepalive on {shown}"))?;
-    let ws = match pin {
-        None => tungstenite::client(request, MaybeTlsStream::Plain(stream)).map_err(|e| anyhow::anyhow!("connecting to wheeld at {shown}: {e}"))?.0,
-        Some(pin) => {
-            let config = wheel_proto::tls::pinned(pin).context("the pinned TLS configuration")?;
+    // A pin replaces the certificate checks; a wss:// address without one (a tailnet node) gets
+    // the ordinary ones.
+    let config = match pin {
+        Some(pin) => Some(wheel_proto::tls::pinned(pin).context("the pinned TLS configuration")?),
+        None if secure => Some(wheel_proto::tls::public().context("the TLS configuration")?),
+        None => None,
+    };
+    let failed = |e: tungstenite::HandshakeError<_>| match &e {
+        tungstenite::HandshakeError::Failure(tungstenite::Error::Http(reply)) => match wheel_proto::hosts::refusal(reply.body().as_deref()) {
+            Some(why) => anyhow::anyhow!("wheeld at {shown} refused: {why}"),
+            None => anyhow::anyhow!("connecting to wheeld at {shown}: {e}"),
+        },
+        _ => anyhow::anyhow!("connecting to wheeld at {shown}: {e}"),
+    };
+    let ws = match config {
+        None => tungstenite::client(request, MaybeTlsStream::Plain(stream)).map_err(|e| failed(e))?.0,
+        Some(config) => {
             let connector = tungstenite::Connector::Rustls(std::sync::Arc::new(config));
-            tungstenite::client_tls_with_config(request, stream, None, Some(connector)).map_err(|e| anyhow::anyhow!("connecting to wheeld at {shown}: {e}"))?.0
+            tungstenite::client_tls_with_config(request, stream, None, Some(connector)).map_err(|e| failed(e))?.0
         }
     };
     let stream = tcp(&ws).ok_or_else(|| anyhow::anyhow!("wheeld at {shown} is neither a plain nor a TLS socket"))?;

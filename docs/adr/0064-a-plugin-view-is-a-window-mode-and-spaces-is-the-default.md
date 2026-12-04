@@ -1,0 +1,11 @@
+# ADR-0064: A plugin's view is a window mode, and Spaces is the default
+
+A plugin declares full-screen views as `[[view]]` tables in its `wheel-plugin.toml`: `id`, `title`, `icon` (an SF Symbol), `script`, `reads`, `actions` and `badge`. Once the person approves the plugin, each of its views is a window mode of every space that can use the plugin, run as a pane script is (ADR-0041) and drawn by each client over the whole window. Spaces is the only mode the clients draw natively and the one a window falls back to; Agents is a view of a plugin in `plugins/`, like any other. `[[mode]]` entries in a `wheel.toml` do not exist.
+
+In a view the Mac window's title row holds the traffic lights, the view buttons and the command palette button; the sidebar button, the session pill, the space tabs and New Space are not drawn, and New Space sits left of the view buttons so nothing moves when it hides. The bottom row stays in every mode and starts with Settings and Add Remote Host. The view buttons replace the eye: each pinned view has a fixed slot, then a More button opens the list of Spaces and every view. The shown view's button is lit in its slot and a press on it shows Spaces; a view that is not pinned shows lit in More's slot, with an arrow on its corner that opens the list; a window too narrow for the pins shows one button. On the iPhone the home bar holds Settings, Search, the pins and More; in a view the pins and More are one lit button in More's slot, and a tap shows Spaces.
+
+Pins (which views, their order and their count) belong to each client (ADR-0022): the Mac app's preferences hold one list for every window, from 0 to 8 pins, 3 by default, and the iPhone holds its own. A fresh install pins Agents; a newly approved view goes to the list behind More. A pinned view the shown space does not offer is left out in that space. On the Mac ⌥⌘1 shows Spaces and ⌥⌘2 to ⌥⌘9 the pins in order, and every view is a command palette row.
+
+A view's `badge` names a feed whose value (`dot`, `count`, `tint`) the client draws on the view's button, on More and on the lit button, without running the view's script. wheeld publishes the needs-you badge Agents names beside `wheel.agents`.
+
+Supersedes ADR-0037 and the `[[mode]]` entries of ADR-0060; supersedes ADR-0060's and ADR-0061's eye; supersedes ADR-0041's native GPUI and Swift agent views.

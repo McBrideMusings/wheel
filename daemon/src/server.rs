@@ -102,6 +102,9 @@ type SizeRequest = (SocketAddr, u16, u16);
 pub(crate) enum Listener {
     Local,
     Remote,
+    /// wheeld's tailnet node, by connection: a caller WhoIs admitted, holding the credential its
+    /// node was given.
+    Tailnet(u64),
 }
 
 /// Who a request was admitted as.
@@ -136,6 +139,8 @@ pub struct AppState {
     pub(crate) devices: crate::devices::Devices,
     /// The signing token for Apple's push service.
     pub(crate) push: crate::push::Push,
+    /// The tailnet node (`server.tailnet.enabled`).
+    pub(crate) tailnet: crate::tailnet::Tailnet,
     /// Wakes the Live Activity follower when a phone registers a token.
     pub(crate) activity: crate::activity::Activity,
     /// A device id whose pairing was just revoked; its connections close.
@@ -416,6 +421,7 @@ impl AppState {
             started: Instant::now(),
             server_id,
             devices,
+            tailnet: Default::default(),
             revoked,
             stopping,
             connections: Default::default(),
@@ -1078,7 +1084,12 @@ impl AppState {
                         == 0;
                 matches.then_some(Caller::Local)
             }
-            (Listener::Remote, Some(t)) => self.devices.authenticate(t).map(Caller::Device),
+            (Listener::Remote, Some(t)) => self.devices.authenticate(t, None).map(Caller::Device),
+            (Listener::Tailnet(connection), Some(t)) => self
+                .tailnet
+                .node_of(connection)
+                .and_then(|node| self.devices.authenticate(t, Some(&node)))
+                .map(Caller::Device),
         };
         admitted.ok_or_else(|| {
             tracing::warn!(via, ?listener, "refused: missing or wrong token");
@@ -1230,6 +1241,7 @@ impl AppState {
         };
         ServerMsg::Status {
             req,
+            tailnet: self.tailnet.info(),
             version: env!("CARGO_PKG_VERSION").to_string(),
             protocol: wheel_proto::PROTOCOL_VERSION,
             compat: wheel_proto::COMPAT,
@@ -1371,10 +1383,14 @@ pub(crate) fn app(state: Arc<AppState>, listener: Listener) -> Router {
         .merge(crate::web::router(state.clone()))
         .merge(crate::uploads::router(state.clone()));
     // The rewrite runs before `routes` routes, so a mirror's page requests reach its source's.
-    Router::new()
+    let routed = Router::new()
         .fallback_service(routes)
-        .layer(axum::middleware::map_request_with_state(state, crate::web::mirror_to_source))
-        .layer(axum::Extension(listener))
+        .layer(axum::middleware::map_request_with_state(state, crate::web::mirror_to_source));
+    match listener {
+        // Which connection a request came on is only known to the tailnet's own gate.
+        Listener::Tailnet(_) => routed,
+        _ => routed.layer(axum::Extension(listener)),
+    }
 }
 
 async fn upgrade(
@@ -1384,13 +1400,14 @@ async fn upgrade(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
+    tailnet: Option<axum::Extension<crate::tailnet::Peer>>,
 ) -> Response {
     let via = format!("ws {peer}");
     // A phone with no credential yet presents its pairing token as `pair`, with its own name; the
     // daemon spends the token and sends the credential as the connection's first frame.
     if let Some(pair) = query.get("pair") {
-        if listener != Listener::Remote {
-            tracing::warn!(via, "refused: a pairing token is for the remote listener");
+        if listener == Listener::Local {
+            tracing::warn!(via, "refused: a pairing token is for the remote and tailnet listeners");
             return StatusCode::UNAUTHORIZED.into_response();
         }
         if headers.get("origin").is_some() {
@@ -1398,7 +1415,18 @@ async fn upgrade(
             return StatusCode::FORBIDDEN.into_response();
         }
         let name = query.get("name").map(String::as_str).unwrap_or_default();
-        return match state.devices.redeem(pair, name) {
+        // On the tailnet WhoIs has already said who this is, so the node needs no code.
+        let paired = match (&tailnet, listener) {
+            (Some(peer), Listener::Tailnet(_)) => {
+                let name = match name {
+                    "" => peer.caller.name.as_str(),
+                    name => name,
+                };
+                state.devices.enroll(&peer.caller.node, name)
+            }
+            _ => state.devices.redeem(pair, name),
+        };
+        return match paired {
             Ok((id, credential)) => {
                 tracing::info!(via, device = %id, "paired a device");
                 ws.on_upgrade(move |socket| {
@@ -1406,8 +1434,9 @@ async fn upgrade(
                 })
             }
             Err(why) => {
-                tracing::warn!(via, why, "refused: pairing token");
-                StatusCode::UNAUTHORIZED.into_response()
+                tracing::warn!(via, why, "refused: pairing");
+                // The client shows this text: a pairing refusal says what the person can do.
+                (StatusCode::UNAUTHORIZED, why.to_string()).into_response()
             }
         };
     }
@@ -1471,8 +1500,13 @@ async fn connection(
         });
         state.devices_changed();
     }
+    let to_device = device.is_some();
     let writer = tokio::spawn(async move {
-        while let Some(msg) = out_rx.recv().await {
+        while let Some(mut msg) = out_rx.recv().await {
+            // The tailnet login link admits whoever follows it, so only this machine is told it.
+            if let (true, ServerMsg::Status { tailnet, .. } | ServerMsg::Remote { tailnet, .. }) = (to_device, &mut msg) {
+                tailnet.login_url = None;
+            }
             let text = serde_json::to_string(&msg).expect("server messages serialize");
             if sink.send(Message::Text(text.into())).await.is_err() {
                 return;
@@ -1494,7 +1528,7 @@ async fn connection(
         loop {
             match global.recv().await {
                 // Who is paired, and who connected from where, is for the machine's own clients.
-                Ok(ServerMsg::DevicesChanged { .. } | ServerMsg::DeviceConnected { .. })
+                Ok(ServerMsg::DevicesChanged { .. } | ServerMsg::DeviceConnected { .. } | ServerMsg::TailnetChanged { .. })
                     if local_only => {}
                 Ok(msg) => {
                     if global_out.send(msg).await.is_err() {
@@ -1517,6 +1551,8 @@ async fn connection(
     });
     // One output stream per terminal and agent on this connection; attaching again replaces it.
     let mut forwards: HashMap<String, JoinHandle<()>> = HashMap::new();
+    // The files this connection has wheeld watching (`file_watch`).
+    let mut watches = crate::files::FileWatches::default();
 
     while !stopped {
         let frame = tokio::select! {
@@ -1546,7 +1582,7 @@ async fn connection(
         match ClientMsg::deserialize(&raw) {
             Ok(msg) => {
                 let started = Instant::now();
-                let reply = handle(&state, msg, &out, &mut forwards, peer, &caller).await;
+                let reply = handle(&state, msg, &out, &mut forwards, &mut watches, peer, &caller).await;
                 // What the journal records: an error reply is a failure, any other reply a
                 // success, and no reply here (one sent later by a task of its own) is neither.
                 let outcome = match &reply {
@@ -1612,6 +1648,8 @@ async fn connection(
     state.release_sizes(peer, None);
     state.leases_gone(peer);
     global_task.abort();
+    // Its watcher's report task holds a sender of `out` until the watcher goes.
+    drop(watches);
     if stopped {
         // Every sender of `out` must be gone for the writer to see the channel close, so that it
         // writes what is queued (`stopping` first among it) and closes the socket.
@@ -1642,6 +1680,7 @@ async fn handle(
     msg: ClientMsg,
     out: &mpsc::Sender<ServerMsg>,
     forwards: &mut HashMap<String, JoinHandle<()>>,
+    watches: &mut crate::files::FileWatches,
     peer: SocketAddr,
     caller: &Caller,
 ) -> Option<ServerMsg> {
@@ -1660,6 +1699,8 @@ async fn handle(
         | ClientMsg::PairingCancel { .. }
         | ClientMsg::DeviceList { .. }
         | ClientMsg::DeviceRevoke { .. }
+        | ClientMsg::DeviceAllow { .. }
+        | ClientMsg::TailnetSet { .. }
         | ClientMsg::WindowOffer {}
         | ClientMsg::WindowAnswer { .. }
         | ClientMsg::Window { .. }
@@ -1670,6 +1711,8 @@ async fn handle(
                 | ClientMsg::PairingCancel { req, .. }
                 | ClientMsg::DeviceList { req }
                 | ClientMsg::DeviceRevoke { req, .. }
+                | ClientMsg::DeviceAllow { req, .. }
+                | ClientMsg::TailnetSet { req, .. }
                 | ClientMsg::Window { req, .. } => *req,
                 _ => None,
             };
@@ -1699,13 +1742,32 @@ async fn handle(
             devices: state.devices.list(),
         }),
         ClientMsg::DeviceRevoke { req, id } => {
-            if state.devices.revoke(&id) {
-                tracing::info!(%peer, device = %id, "device revoked");
-                let _ = state.revoked.send(id);
+            let gone = state.devices.revoke(&id);
+            if !gone.is_empty() {
+                for id in gone {
+                    tracing::info!(%peer, device = %id, "device revoked");
+                    let _ = state.revoked.send(id);
+                }
                 state.devices_changed();
                 req.map(|req| ServerMsg::Ok { req })
             } else {
                 Some(failed(req, format!("no paired device {id}")))
+            }
+        }
+        ClientMsg::DeviceAllow { req, id } => {
+            if state.devices.allow(&id) {
+                tracing::info!(%peer, device = %id, "revoked tailnet device allowed again");
+                state.devices_changed();
+                req.map(|req| ServerMsg::Ok { req })
+            } else {
+                Some(failed(req, format!("no revoked tailnet device {id}")))
+            }
+        }
+        ClientMsg::TailnetSet { req, enabled } => {
+            let written = state.tailnet_set(enabled);
+            match settings_changed(state, req, written, "server.tailnet.enabled", &format!("tailnet set {enabled}")) {
+                Some(ServerMsg::Settings { .. }) => req.map(|req| ServerMsg::Ok { req }),
+                other => other,
             }
         }
         ClientMsg::PushRegister { req, token } => {
@@ -2338,6 +2400,7 @@ async fn handle(
                 error,
             }
         }),
+        ClientMsg::FileWatch { req, path, cwd } => req.map(|req| watches.watch(req, path, cwd, out)),
         ClientMsg::FilePeek {
             req,
             path,

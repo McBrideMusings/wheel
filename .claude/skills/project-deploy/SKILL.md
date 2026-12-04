@@ -12,8 +12,8 @@ Two layers run separately (ADR-0020): the **client** (`/Applications/Wheel.app`,
 | Changed | Steps |
 | --- | --- |
 | `clients/gpui/` only (the Mac app) | 1 |
-| `cli/` | 1 (the running server finds `Helpers/wheel` by path, so it uses the new one at once) |
-| `daemon/`, `proto/`, `Cargo.lock` | 1, then 2 (each also stages and restarts the Linux host) |
+| `cli/` | 1 (the running server finds `Helpers/wheel` by path, so it uses the new one at once), then `make restart-server-linux` for the Linux host, which only moves `current` and ends no terminal |
+| `daemon/`, `tailnet/`, `proto/`, `Cargo.lock` | 1, then 2 (each also stages and restarts the Linux host) |
 | `daemon/src/wheel.css`, `daemon/src/client.js` | 1, then 2 (compiled into `wheeld`) |
 | `artifacts/<built-in>/` | 1, 2, then 3 |
 | `apple/iOS/`, or WheelKit when the phone needs it | 4 |
@@ -34,8 +34,8 @@ Several landed beads deploy together in one pass through this order, once, at th
 
 wheeld also runs on a Linux host, the always-on agent machine (ADR-0058), named by `WHEEL_LINUX_HOST` (an ssh destination) in `~/.claude/.env`. Both steps go through `tools/linux-server.sh`, log to `~/Library/Logs/wheel/deploy-linux.log`, and with no host set say so and do nothing.
 
-- `make deploy-linux` (run last by `make deploy-client`) cross-compiles `wheeld`, `wheel` and `wheel-runner` with `cargo zigbuild --release --target x86_64-unknown-linux-gnu.2.41` and copies them to `~/.local/share/wheel/server/versions/<source hash>/` on the host through a staging folder, never touching a version that exists, and points `staged` at it. It never runs it; the running pid stays.
-- `make restart-server-linux` (run by `make restart-server` after the Mac's restart) moves `previous` to the old `current` and `current` to `staged`, installs `~/.config/systemd/user/wheel.service` from `daemon/linux/wheeld.service.in` when it is missing or differs, restarts it, and waits for `wheel status` on the host. It ends every terminal and agent on the host, so it waits for the person's yes like step 2. Its last line names the old and new pid and the source hash `wheel status` reports.
+- `make deploy-linux` (run last by `make deploy-client`) cross-compiles `wheeld`, `wheel` and `wheel-runner` with `cargo zigbuild --release --target x86_64-unknown-linux-gnu.2.41` and copies them to `~/.local/share/wheel/server/versions/<source hash>-<cli digest>/` on the host (the digest is 8 hex of `wheel`'s sha256, so a CLI-only change stages a version of its own) through a staging folder, never touching a version that exists, and points `staged` at it. It never runs it; the running pid stays.
+- `make restart-server-linux` (run by `make restart-server` after the Mac's restart) moves `previous` to the old `current` and `current` to `staged`, installs `~/.config/systemd/user/wheel.service` from `daemon/linux/wheeld.service.in` when it is missing or differs, restarts it, and waits for `wheel status` on the host. It ends every terminal and agent on the host, so it waits for the person's yes like step 2. When the staged wheeld has the running one's source and the unit is unchanged (a CLI-only change), it only moves `current`: wheeld runs `current/wheel` by path, so the new CLI is live and no terminal ends. Its last line names the old and new pid and the source hash `wheel status` reports.
 - An unreachable host never fails either step: the step prints `behind: unreachable (<ssh's error>)` and exits 0. A failed build, or a host that answers ssh and then fails a step, fails it.
 - The remote listener on the host's Tailscale address is the host's own setting (`remote.listen` in its `~/.wheel/wheel.toml`), not the unit's.
 - `bash tools/linux-server-check.sh` drives both steps on the host with a throwaway instance (`wheel-check` on 127.0.0.1:7491) and removes it.

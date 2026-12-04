@@ -1,0 +1,9 @@
+[package]
+name = "wheel-tailnet"
+version.workspace = true
+edition.workspace = true
+links = "tailscale"
+
+[dependencies]
+libc = "0.2"
+workspace-hack = { version = "0.1", path = "../workspace-hack" }

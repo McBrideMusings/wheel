@@ -2,11 +2,15 @@
 # wheeld on the Linux host, the Mac's second deploy target (ADR-0058), split like the Mac's
 # (ADR-0020):
 #   linux-server.sh deploy    cross-compile wheeld, wheel and wheel-runner and stage them on the
-#                             host as ~/.local/share/<instance>/server/versions/<source hash>/,
-#                             never running them
+#                             host as ~/.local/share/<instance>/server/versions/<source hash>-<cli>/
+#                             (<cli> is 8 hex of the sha256 of `wheel`, so a CLI-only change
+#                             stages a version of its own), never running them
 #   linux-server.sh restart   point `current` at the staged version, install the systemd --user
 #                             unit when it is missing or changed, restart it, and confirm the new
-#                             pid and the source hash `wheel status` reports
+#                             pid and the source hash `wheel status` reports. When the running
+#                             wheeld has the staged one's source and the unit is unchanged, only
+#                             `current` moves: wheeld runs `current/wheel` by path, so the new CLI
+#                             is live at once and no terminal ends
 # The host is WHEEL_LINUX_HOST (an ssh destination), read from ~/.claude/.env when not already
 # set; with none, both steps say so and do nothing. An unreachable host never fails the step: it
 # prints the host as behind and exits 0 (a host that answers and then fails a step fails it), so the Mac's deploy and restart that call this still
@@ -57,7 +61,8 @@ if [ "$STEP" = deploy ]; then
     fail "build failed (see $BUILD_LOG); nothing was staged"
   fi
   # The files arrive as a tar on the same ssh, in a staging folder removed unless it becomes the
-  # version. The hash comes from the copied wheeld itself; a version that exists is never touched.
+  # version. Its name is the copied wheeld's own source hash and a digest of `wheel`, which that
+  # hash does not cover; a version that exists is never touched.
   stage="$(cat <<'EOF'
 set -e
 root="$HOME/.local/share/$1/server"
@@ -66,7 +71,7 @@ rm -rf "$root"/versions/.staging.*
 staging="$(mktemp -d "$root/versions/.staging.XXXXXX")"
 trap 'rm -rf "$staging"' EXIT
 tar -xf - -C "$staging"
-hash="$("$staging/wheeld" --source-hash)"
+hash="$("$staging/wheeld" --source-hash)-$(sha256sum "$staging/wheel" | cut -c1-8)"
 [ -e "$root/versions/$hash" ] || mv -T "$staging" "$root/versions/$hash"
 ln -sfn "versions/$hash" "$root/staged.new" && mv -T "$root/staged.new" "$root/staged"
 echo "staged=$hash"
@@ -97,7 +102,9 @@ if [ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null)" != yes ]; the
   echo "warning=lingering is off for $USER, so wheeld stops when the last session ends (loginctl enable-linger)"
 fi
 mkdir -p "$(dirname "$unit")"
+unit_changed=
 if [ "$(cat "$unit" 2>/dev/null)" != "$3" ]; then
+  unit_changed=1
   printf '%s\n' "$3" >"$unit.new" && mv -T "$unit.new" "$unit"
   systemctl --user daemon-reload
   echo "unit=installed $unit"
@@ -108,7 +115,14 @@ new="$(readlink "$root/staged")"
 if [ -n "$old" ] && [ "$old" != "$new" ]; then ln -sfn "$old" "$root/previous.new" && mv -T "$root/previous.new" "$root/previous"; fi
 ln -sfn "$new" "$root/current.new" && mv -T "$root/current.new" "$root/current"
 systemctl --user enable --quiet "$1.service"
-systemctl --user restart "$1.service"
+# A version is <source hash>-<cli digest>; one named by the source hash alone predates the digest.
+old_source="$(basename "$old")"; old_source="${old_source%%-*}"
+new_source="$(basename "$new")"; new_source="${new_source%%-*}"
+if [ "$before" != 0 ] && [ -z "$unit_changed" ] && [ "$old_source" = "$new_source" ]; then
+  echo "kept=1"
+else
+  systemctl --user restart "$1.service"
+fi
 echo "before=$before"
 echo "version=$(basename "$new")"
 # wheeld is up once `wheel status` answers on its listener.
@@ -130,5 +144,10 @@ field() { sed -n "s/^$1=//p" <<<"$report"; }
 [ -z "$(field unit)" ] || say "$(field unit)"
 [ -z "$(field error)" ] || fail "$(field error)"
 source="$(field status | plutil -extract host.source raw -o - - 2>/dev/null || echo none)"
-say "restarted $INSTANCE.service: pid $(field before) -> $(field after), version $(field version), status reports source $source"
-[ "$source" = "$(field version)" ] || fail "the running wheeld reports source $source, not the version current names"
+version="$(field version)"
+if [ -n "$(field kept)" ]; then
+  say "moved current to $version; wheeld $source unchanged, pid $(field before) kept, so the new wheel is live and no terminal ended"
+else
+  say "restarted $INSTANCE.service: pid $(field before) -> $(field after), version $version, status reports source $source"
+fi
+[ "$source" = "${version%%-*}" ] || fail "the running wheeld reports source $source, not the version current names"

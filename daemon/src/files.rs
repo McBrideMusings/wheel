@@ -1,9 +1,14 @@
 //! Reading a few lines of a file for a client: the answer to whether a file path in a chat reply
 //! names a file on the daemon's machine. Every client reads the same answer here.
 
+use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use notify::{RecursiveMode, Watcher};
+use tokio::sync::mpsc;
 use wheel_proto::ServerMsg;
 
 use crate::dirs::expand_home;
@@ -115,7 +120,7 @@ pub(crate) fn file_peek(
     context: Option<u32>,
 ) -> ServerMsg {
     let p = peek(path, cwd, line, context);
-    tracing::info!(
+    tracing::debug!(
         path, ?cwd, ?line, resolved = %p.path, found = p.found, start = p.start,
         count = p.lines.len(), error = ?p.error, "file_peek"
     );
@@ -126,7 +131,171 @@ pub(crate) fn file_peek(
         start: p.start,
         lines: p.lines,
         error: p.error,
+        watched: false,
     }
+}
+
+/// A save is often a remove and a create: events are read once they pause this long.
+const WATCH_QUIET: Duration = Duration::from_millis(300);
+/// The longest a folder that never pauses (a build) holds a change back.
+const WATCH_MOST: Duration = Duration::from_secs(2);
+
+/// One watched request, and what it was last told.
+struct Asked {
+    path: String,
+    cwd: Option<String>,
+    resolved: String,
+    found: bool,
+}
+
+/// Requests by the real path they found. Ordered, so a folder's files follow it.
+type Watched = Arc<Mutex<BTreeMap<PathBuf, Vec<Asked>>>>;
+
+/// The files one connection asked wheeld to watch (`file_watch`). A file under its request's `cwd`
+/// is covered by one recursive watch of that folder, any other by a watch of its own folder.
+#[derive(Default)]
+pub(crate) struct FileWatches {
+    files: Watched,
+    watcher: Option<crate::fswatch::Handle>,
+    folders: HashSet<(PathBuf, bool)>,
+}
+
+impl FileWatches {
+    /// Answer `file_watch` as a `file_peek` of context 0, and watch the file when it is there.
+    pub(crate) fn watch(
+        &mut self,
+        req: u64,
+        path: String,
+        cwd: Option<String>,
+        out: &mpsc::Sender<ServerMsg>,
+    ) -> ServerMsg {
+        let mut p = peek(&path, cwd.as_deref(), None, Some(0));
+        let mut watched = false;
+        if p.found {
+            let real = PathBuf::from(&p.path);
+            let under = cwd
+                .as_deref()
+                .and_then(|c| std::fs::canonicalize(expand_home(c)).ok())
+                .filter(|c| real.starts_with(c));
+            let folder = match under {
+                Some(c) => Some((c, true)),
+                None => real.parent().map(|d| (d.to_path_buf(), false)),
+            };
+            if folder.is_some_and(|folder| self.cover(folder, out)) {
+                watched = true;
+                // Looked at again once watched, so a change in between is in this answer.
+                p = peek(&path, cwd.as_deref(), None, Some(0));
+                let mut files = self.files.lock().unwrap();
+                let asked = files.entry(real).or_default();
+                asked.retain(|a| a.path != path || a.cwd != cwd);
+                asked.push(Asked {
+                    path: path.clone(),
+                    cwd: cwd.clone(),
+                    resolved: p.path.clone(),
+                    found: p.found,
+                });
+            }
+        }
+        tracing::debug!(%path, ?cwd, resolved = %p.path, found = p.found, watched, "file_watch");
+        ServerMsg::FilePeek {
+            req,
+            path: p.path,
+            found: p.found,
+            start: p.start,
+            lines: p.lines,
+            error: p.error,
+            watched,
+        }
+    }
+
+    /// Watch `folder` unless it already is. False when it cannot be watched.
+    fn cover(&mut self, folder: (PathBuf, bool), out: &mpsc::Sender<ServerMsg>) -> bool {
+        if self.folders.contains(&folder) || self.folders.contains(&(folder.0.clone(), true)) {
+            return true;
+        }
+        if self.watcher.is_none() {
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<PathBuf>();
+            let files = self.files.clone();
+            let made = crate::fswatch::watcher(move |event: notify::Result<notify::Event>| {
+                let Ok(event) = event else { return };
+                let files = files.lock().unwrap();
+                for path in event.paths {
+                    // Most events under a project folder (a build's) touch no watched file.
+                    if under(&files, &path).next().is_some() {
+                        let _ = tx.send(path);
+                    }
+                }
+            });
+            match made {
+                Ok(watcher) => {
+                    self.watcher = Some(watcher);
+                    tokio::spawn(report(rx, self.files.clone(), out.clone()));
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "cannot make a file watcher");
+                    return false;
+                }
+            }
+        }
+        let mode = if folder.1 { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive };
+        let Some(watcher) = self.watcher.as_mut() else { return false };
+        match watcher.watch(&folder.0, mode) {
+            Ok(()) => {
+                self.folders.insert(folder);
+                true
+            }
+            Err(e) => {
+                tracing::warn!(dir = %folder.0.display(), error = %e, "cannot watch a file's folder");
+                false
+            }
+        }
+    }
+}
+
+/// The watched files at `path` or below it.
+fn under<'a>(files: &'a BTreeMap<PathBuf, Vec<Asked>>, path: &'a Path) -> impl Iterator<Item = (&'a PathBuf, &'a Vec<Asked>)> {
+    files.range(path.to_path_buf()..).take_while(move |(real, _)| real.starts_with(path))
+}
+
+/// Send `file_changed` for each watched request whose answer moved, until the watcher is dropped
+/// with its connection.
+async fn report(mut rx: tokio::sync::mpsc::UnboundedReceiver<PathBuf>, files: Watched, out: mpsc::Sender<ServerMsg>) {
+    while let Some(first) = rx.recv().await {
+        let mut paths: HashSet<PathBuf> = crate::fswatch::settle(&mut rx, WATCH_QUIET, WATCH_MOST).await.into_iter().collect();
+        paths.insert(first);
+        for msg in changes(&files, &paths) {
+            if out.send(msg).await.is_err() {
+                return;
+            }
+        }
+    }
+}
+
+/// Look again at every watched request at or below `paths`, and say which answers moved.
+fn changes(files: &Watched, paths: &HashSet<PathBuf>) -> Vec<ServerMsg> {
+    let mut files = files.lock().unwrap();
+    let touched: HashSet<PathBuf> = paths
+        .iter()
+        .flat_map(|path| under(&files, path).map(|(real, _)| real.clone()))
+        .collect();
+    let mut out = Vec::new();
+    for real in touched {
+        for asked in files.get_mut(&real).into_iter().flatten() {
+            let p = peek(&asked.path, asked.cwd.as_deref(), None, Some(0));
+            if p.found == asked.found && p.path == asked.resolved {
+                continue;
+            }
+            (asked.found, asked.resolved) = (p.found, p.path.clone());
+            tracing::info!(path = %asked.path, cwd = ?asked.cwd, resolved = %p.path, found = p.found, "file_changed");
+            out.push(ServerMsg::FileChanged {
+                path: asked.path.clone(),
+                cwd: asked.cwd.clone(),
+                resolved: p.path,
+                found: p.found,
+            });
+        }
+    }
+    out
 }
 
 /// The largest image file sent whole.
@@ -239,6 +408,29 @@ pub(crate) fn file_image(req: u64, path: &str, cwd: Option<&str>, unless: Option
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn a_watched_file_is_reported_when_it_goes_and_comes_back_and_not_when_saved_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().canonicalize().unwrap().display().to_string();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        std::fs::write(dir.path().join("sub/a.rs"), "a").unwrap();
+        let (out, mut rx) = tokio::sync::mpsc::channel(8);
+        let mut watches = super::FileWatches::default();
+        let first = watches.watch(1, "sub/a.rs".into(), Some(cwd.clone()), &out);
+        assert!(matches!(first, wheel_proto::ServerMsg::FilePeek { found: true, watched: true, .. }));
+        let wait = std::time::Duration::from_secs(10);
+        // Replaced whole, as an editor saves: still there, so nothing is said.
+        std::fs::write(dir.path().join("sub/tmp"), "b").unwrap();
+        std::fs::rename(dir.path().join("sub/tmp"), dir.path().join("sub/a.rs")).unwrap();
+        assert!(tokio::time::timeout(std::time::Duration::from_secs(3), rx.recv()).await.is_err());
+        // Its folder renamed: only the folder is named by the event.
+        std::fs::rename(dir.path().join("sub"), dir.path().join("moved")).unwrap();
+        let gone = tokio::time::timeout(wait, rx.recv()).await.unwrap().unwrap();
+        assert!(matches!(gone, wheel_proto::ServerMsg::FileChanged { ref path, found: false, .. } if path == "sub/a.rs"), "{gone:?}");
+        std::fs::rename(dir.path().join("moved"), dir.path().join("sub")).unwrap();
+        let back = tokio::time::timeout(wait, rx.recv()).await.unwrap().unwrap();
+        assert!(matches!(back, wheel_proto::ServerMsg::FileChanged { found: true, .. }), "{back:?}");
+    }
     use super::*;
 
     #[test]

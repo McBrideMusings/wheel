@@ -24,6 +24,7 @@ pub struct SettingsReqs {
     pub pairing: Option<u64>,
     /// The `remote_info` request whose answer runs the menu bar's pairing ask.
     pub pairing_remote: Option<u64>,
+    pub tailnet: Option<u64>,
 }
 
 /// What the keyboard types into while the window is open.
@@ -155,6 +156,31 @@ impl Client {
         let req = self.settings_req();
         self.settings_reqs.pairing = Some(req);
         self.send(&ClientMsg::DeviceRevoke { req: Some(req), id: id.to_owned() });
+    }
+
+    /// Let a revoked tailnet device back in.
+    pub fn allow_device(&mut self, id: &str) {
+        if self.link != Link::Up {
+            return;
+        }
+        let req = self.settings_req();
+        self.settings_reqs.pairing = Some(req);
+        self.send(&ClientMsg::DeviceAllow { req: Some(req), id: id.to_owned() });
+    }
+
+    pub fn set_tailnet(&mut self, enabled: bool) {
+        if self.link != Link::Up || !self.server_has("tailnet_set") {
+            return;
+        }
+        let req = self.settings_req();
+        self.settings_reqs.tailnet = Some(req);
+        self.settings.devices.tailnet_refusal = None;
+        self.send(&ClientMsg::TailnetSet { req: Some(req), enabled });
+    }
+
+    pub(super) fn tailnet_line(&self) -> model::TailnetLine {
+        let d = &self.settings.devices;
+        model::tailnet_line(&d.tailnet, d.tailnet_refusal.as_deref(), self.server_has("tailnet_set"), self.endpoint.manages(), self.server() == crate::daemon::LOCAL)
     }
 
     pub(super) fn ask_builtins(&mut self) {
@@ -470,6 +496,10 @@ impl Client {
                     self.settings.guidance.error = Some(message.clone());
                 } else if self.settings_reqs.guidance_open.remove(req).is_some() {
                     self.settings.guidance.error = Some(message.clone());
+                } else if Some(*req) == self.settings_reqs.tailnet {
+                    self.settings_reqs.tailnet = None;
+                    self.log(format!("tailnet refused: {message}"));
+                    self.settings.devices.tailnet_refusal = Some(message.clone());
                 } else if Some(*req) == self.settings_reqs.pairing {
                     self.settings_reqs.pairing = None;
                     self.settings.devices.code_problem = Some(message.clone());
@@ -538,7 +568,15 @@ impl Client {
                 }
                 true
             }
-            ServerMsg::Remote { req, listen, addresses, port, fingerprint, problem, .. } => {
+            ServerMsg::TailnetChanged { tailnet } => {
+                self.log(format!("tailnet: {:?}", tailnet.state));
+                self.settings.devices.tailnet = tailnet.clone();
+                self.settings.devices.tailnet_refusal = None;
+                true
+            }
+            ServerMsg::Remote { req, listen, addresses, port, fingerprint, problem, tailnet, .. } => {
+                self.settings.devices.tailnet = tailnet.clone();
+                self.settings.devices.tailnet_refusal = None;
                 self.settings.devices.info = Some(model::Remote { listen: listen.clone(), addresses: addresses.clone(), port: *port, fingerprint: fingerprint.clone(), problem: problem.clone() });
                 if self.settings_reqs.pairing_remote == Some(*req) {
                     self.settings_reqs.pairing_remote = None;
@@ -663,7 +701,10 @@ impl Client {
             "title": model::log_shipping_title(Some(l)), "detail": model::log_shipping_detail(Some(l)),
         }));
         let editing = match &self.settings_edit { Some(SettingsEdit::Field(f)) => Some(f.key.clone()), _ => None };
-        serde_json::json!({"open": self.settings_open, "tab": s.tab.id(), "project": s.project, "title": self.settings_title().0,
+        let line = self.tailnet_line();
+        let tailnet = serde_json::json!({"state": line.state, "text": line.text, "button": line.button, "enabled": line.press != model::TailnetPress::Nothing, "turn_off": line.turn_off, "refused": line.refused});
+        let devices: Vec<serde_json::Value> = s.devices.paired.iter().map(|d| serde_json::json!({"id": d.id, "name": d.name, "refused": d.refused})).collect();
+        serde_json::json!({"tailnet": tailnet, "devices": devices, "open": self.settings_open, "tab": s.tab.id(), "project": s.project, "title": self.settings_title().0,
             "loaded": s.loaded, "space": s.space, "list_error": s.list_error, "editing": editing, "rows": rows, "logs": logs})
     }
 
@@ -693,6 +734,9 @@ impl Client {
         }
         self.settings_reqs = SettingsReqs::default();
         self.settings.forget_requests();
+        // Another connection, maybe to another host: what was refused or reported on the old one is not its.
+        self.settings.devices.tailnet = Default::default();
+        self.settings.devices.tailnet_refusal = None;
         if self.settings_open {
             self.ask_settings();
             self.ask_settings_status();
@@ -1589,10 +1633,59 @@ impl Client {
         if self.link != Link::Up {
             return notice("wheeld unreachable", Some("Devices come from the daemon; they show here once it answers."));
         }
+        if self.settings.devices.info.is_none() {
+            return notice("Asking wheeld how devices reach it…", None);
+        }
+        let tailnet = self.tailnet_block(cx);
+        let pairing = self.pairing_block(cx);
+        let paired = self.paired_block(cx);
+        div().flex().flex_col().gap_4().child(tailnet).child(pairing).child(paired)
+    }
+
+    /// One line whose dot, name, text, button and Turn Off hold their places in every state.
+    fn tailnet_block(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        use wheel_proto::TailnetState as State;
+        let line = self.tailnet_line();
+        let dot = match line.state {
+            State::Off => DIM,
+            State::Starting | State::NeedsLogin | State::NeedsApproval => ORANGE,
+            State::Running => GREEN,
+            State::Failed => RED,
+        };
+        // A long problem takes the line's second row, and hovering shows all of it.
+        let mut text = div().id("tailnet-text").flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().tooltip(crate::tooltip::tip(&line.text)).child(line.text.clone());
+        text = if line.address { text.whitespace_nowrap().font_family("Menlo").text_xs() } else { text.line_clamp(2) };
+        if line.refused {
+            text = text.text_color(rgb(RED));
+        }
+        let press = line.press.clone();
+        let enabled = press != model::TailnetPress::Nothing;
+        let button = slot_button(line.button, line.primary, enabled, cx.listener(move |this, _, _, cx| {
+            match &press {
+                model::TailnetPress::TurnOn => this.set_tailnet(true),
+                model::TailnetPress::Open(url) => cx.open_url(url),
+                model::TailnetPress::Copy(url) => cx.write_to_clipboard(ClipboardItem::new_string(url.clone())),
+                model::TailnetPress::Nothing => {}
+            }
+            cx.stop_propagation();
+            cx.notify();
+        }));
+        let mut off = div().w(px(56.)).flex_none().flex().justify_end().text_xs().text_color(rgb(DIM));
+        if line.turn_off {
+            off = off.cursor_pointer().child("Turn Off").on_mouse_down(MouseButton::Left, click(cx, |this| this.set_tailnet(false)));
+        }
+        boxed(div().h(px(46.)).px_3().flex().items_center().gap_2()
+            .child(div().w(px(8.)).h(px(8.)).flex_none().rounded_full().bg(rgb(dot)))
+            .child(div().w(px(56.)).flex_none().font_weight(FontWeight::SEMIBOLD).child("Tailnet"))
+            .child(text).child(button).child(off)).flex_none()
+    }
+
+    /// The QR code and addresses another device pairs with, or why there are none.
+    fn pairing_block(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         let now = now_ms();
         let qr_rows = self.settings.devices.pairing_json(now).map(|payload| self.qr_rows(&payload));
         let d = &self.settings.devices;
-        let Some(info) = &d.info else { return notice("Asking wheeld how devices reach it…", None) };
+        let Some(info) = &d.info else { return div() };
         if let Some(problem) = &info.problem {
             return notice("Remote access did not start", Some(problem));
         }
@@ -1646,24 +1739,36 @@ impl Client {
             }
             None => div().w(px(220.)).text_xs().text_color(rgb(DIM)).child(format!("No pairing code: {}", d.unavailable())),
         };
+        if live_code_expires.is_some() {
+            self.redraw_in(1000, cx);
+        }
+        div().flex().items_start().gap_4().child(left).child(qr)
+    }
+
+    fn paired_block(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        let now = now_ms();
+        let can_allow = self.server_has("device_allow");
+        let d = &self.settings.devices;
         let mut paired = div().flex().flex_col().gap_1().child(div().font_weight(FontWeight::SEMIBOLD).child("Paired devices"));
         if d.paired.is_empty() {
             paired = paired.child(div().text_xs().text_color(rgb(DIM)).child("None yet. Scan the code from the iPhone app."));
         }
         for device in &d.paired {
             let id = device.id.clone();
-            let seen = if device.connected > 0 { "Connected".to_owned() } else { format!("Last seen {}", ago(now.saturating_sub(device.last_seen_ms))) };
+            let refused = device.refused;
+            let seen = if refused { "Revoked".to_owned() } else if device.connected > 0 { "Connected".to_owned() } else { format!("Last seen {}", ago(now.saturating_sub(device.last_seen_ms))) };
             paired = paired.child(div().flex().items_center().gap_2().py_1().border_b_1().border_color(rgb(LINE))
                 .child(div().flex().flex_col().child(device.name.clone()).child(div().text_xs().text_color(rgb(DIM)).child(seen)))
                 .child(div().flex_1())
-                .child(button("Revoke", click(cx, move |this| {
-                    this.revoke_device(&id);
+                .child(slot_button(if refused { "Allow" } else { "Revoke" }, false, !refused || can_allow, click(cx, move |this| {
+                    if !refused {
+                        this.revoke_device(&id);
+                    } else if can_allow {
+                        this.allow_device(&id);
+                    }
                 }))));
         }
-        if live_code_expires.is_some() {
-            self.redraw_in(1000, cx);
-        }
-        div().flex().flex_col().gap_4().child(div().flex().items_start().gap_4().child(left).child(qr)).child(paired)
+        paired
     }
 }
 
@@ -1733,6 +1838,18 @@ fn write_order(cx: &mut Context<Client>, field: &Field, on: &[String], edit: imp
         edit(&mut words);
         this.write_control(&field, words.join(","));
     })
+}
+
+/// A button of one width, so its label never moves it or its neighbours.
+fn slot_button(label: &str, primary: bool, enabled: bool, on: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static) -> gpui::Div {
+    let mut b = div().w(px(128.)).flex_none().flex().justify_center().py(px(3.)).rounded_sm().text_xs()
+        .bg(rgb(if !enabled { BOX } else if primary { crate::racks::ACCENT } else { SELECTED }))
+        .text_color(rgb(if !enabled { DIM } else if primary { crate::racks::TEXT_PRIMARY } else { TEXT }))
+        .border_1().border_color(rgb(LINE)).child(label.to_owned());
+    if enabled {
+        b = b.cursor_pointer().on_mouse_down(MouseButton::Left, on);
+    }
+    b
 }
 
 pub(super) fn button(label: &str, on: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static) -> gpui::Div {
