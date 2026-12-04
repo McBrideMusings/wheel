@@ -9,6 +9,29 @@ import WheelKit
         try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
     }
 
+    @Test func scaleEffectIsAScaleOrAScaleAndAUnitPoint() throws {
+        #expect(paneScaleEffect(try value("0.5"))?.0 == 0.5)
+        #expect(paneScaleEffect(try value("0.5"))?.1 == .center)
+        #expect(paneScaleEffect(try value(#"{"scale": 2, "anchor": "topLeading"}"#))?.1 == .topLeading)
+        #expect(paneScaleEffect(try value(#"{"scale": 2, "anchor": "nowhere"}"#)) == nil)
+        #expect(paneScaleEffect(try value("0")) == nil)
+        #expect(paneScaleEffect(try value(#""big""#)) == nil)
+    }
+
+    @Test func aPinchRaisesWhileUnansweredOnlyAtItsEndAndShowsBeyondTheAnswer() throws {
+        let a = [try value(#"{"scaleEffect": 1}"#)], b = [try value(#"{"scaleEffect": 1.1}"#)]
+        var m = PaneMagnifyState()
+        #expect(m.event(1.1, ended: false, list: a)! == (1.1, false))
+        #expect(m.event(1.1, ended: false, list: a) == nil)
+        #expect(abs(m.shown(a) - 1.1) < 1e-9)
+        #expect(abs(m.shown(b) - 1) < 1e-9)
+        #expect(m.event(1.21, ended: false, list: b)! == (1.21, false))
+        #expect(abs(m.shown(b) - 1.1) < 1e-9)
+        #expect(m.event(1.21, ended: true, list: b)!.1)
+        #expect(m.shown(a) == 1)
+        #expect(m.event(1.5, ended: false, list: a)! == (1.5, false))
+    }
+
     @Test func colourNamesAreSwiftUIsOwn() {
         #expect(paneColor("green") != nil)
         #expect(paneColor("secondary") != nil)

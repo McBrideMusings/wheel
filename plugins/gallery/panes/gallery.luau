@@ -455,6 +455,14 @@ local function modifiers_class(state)
         mrow("dragGesture", "a table raised on release with x, y (points moved); the view follows the pointer until the script answers",
             mod("drag me", { padding = 8 }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } },
                 { offset = { x = (state.moved or {}).x or 0, y = (state.moved or {}).y or 0 } }, { dragGesture = { type = "moved" } })),
+        mrow("scaleEffect", "a scale, or {scale, anchor}: anchor a UnitPoint name (center, top, bottom, leading, trailing, topLeading, topTrailing, bottomLeading, bottomTrailing); draws the view scaled about it, text and hit areas included, in the place layout gave it", row({
+            mod("half size", { padding = 8 }, { background = "controlBackground" }, { scaleEffect = 0.5 }),
+            mod("1.5 from top leading", { padding = 8 }, { background = "controlBackground" }, { scaleEffect = { scale = 1.5, anchor = "topLeading" } }),
+            put("Button", nil, { child = txt("Scaled button"), action = act(), modifiers = { { scaleEffect = 0.8 } } }),
+        }, { justify = "start" })),
+        mrow("magnifyGesture", "a table raised with magnification (since the pinch began) and ended, as the pinch changes and when it ends; the view follows the pinch until the script answers",
+            mod(string.format("pinch me: %d%%", math.floor((state.zoom or 1) * 100 + 0.5)), { padding = 8 }, { background = "controlBackground" },
+                { clipShape = { cornerRadius = 6 } }, { scaleEffect = state.zoom or 1 }, { magnifyGesture = { type = "zoomed" } })),
         mrow("onHover, animation", "onHover: a table raised with hovering on enter and leave; animation {curve, duration, delay, value}: animates the modifiers before it when value changes",
             mod(if state.hovered then "pointer on me" else "fades 2 s after the pointer leaves", { padding = 8 }, { background = "controlBackground" },
                 { clipShape = { cornerRadius = 6 } }, { opacity = if state.hovered then 1 else 0.3 },
@@ -749,6 +757,8 @@ local function own_class(data)
         { "AgentChat", "AgentChat", {
             { "pane: an agent pane's id, height: points tall (default 320), as wide as it is offered. Pane \"p1\" is not an agent pane in most spaces, so the host shows its own note for it; a pane naming a live agent pane draws the agent's conversation and composer live",
                 put("AgentChat", nil, { pane = "p1", height = 120 }) },
+            { "with scaleEffect 0.75: the conversation drawn at three quarters, its text sharp, its composer taking clicks and typing where it shows",
+                put("AgentChat", nil, { pane = "p1", height = 160, modifiers = { { scaleEffect = 0.75 } } }) },
         } },
         { "WebView", "WebView", {
             { "url: an http or https address, height: points tall (default 320), as wide as it is offered; any other scheme shows a dashed note in place",
@@ -784,6 +794,11 @@ end
 local function update(state, msg)
     if msg.type == "hovered" then
         state.hovered = msg.hovering
+    elseif msg.type == "zoomed" then
+        -- magnification is since the pinch began: scale from where the pinch started, and keep it at the end.
+        state.zoom_base = state.zoom_base or state.zoom or 1
+        state.zoom = math.clamp(state.zoom_base * msg.magnification, 0.25, 4)
+        if msg.ended then state.zoom_base = nil end
     elseif msg.type == "moved" then
         local m = state.moved or { x = 0, y = 0 }
         state.moved = { x = m.x + msg.x, y = m.y + msg.y }

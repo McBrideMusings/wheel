@@ -1,3 +1,16 @@
+# gpui (vendored)
+
+Copied from Zed's `gpui-embedded-in-gpui` branch at 7bc1c05 (`crates/gpui`: `src`, `build.rs`, `docs`, `README.md` below, `LICENSE-APACHE`). `Cargo.toml` gives every `workspace = true` entry its concrete value from Zed's root `Cargo.toml` (a Zed crate becomes a git dependency on the same branch) and drops the examples, dev-dependencies and lints. `clients/gpui/Cargo.toml` points `gpui` here with `[patch]`, as it does `gpui_macos`.
+
+One source change: a scale scope, `Window::with_scale(origin, scale, f)`, for pane scripts' `scaleEffect` (wheel-phpd.4). Called around both the prepaint and the paint of the same children, it draws them scaled about `origin` with their layout untouched:
+
+- Paint: `scale_factor()` returns the display's times the scope's scale, so every primitive's device bounds and every glyph's raster size scale; `Window::insert_primitive` then moves each primitive (and its content mask, shadow, path vertices, sprite matrix, layer bounds) by the scope's offset in whole device pixels (`Primitive::translate` in `scene.rs`). `Scene::replay` never moves a primitive again.
+- Clipping: entering a scope pushes the content mask around it mapped into the scope's points.
+- Input: a hitbox keeps the scope's transform and `Frame::hit_test` maps the pointer into it; a mouse listener registered in a scope gets its event in the scope's points (`MouseEvent::scaled`, a pixel scroll divided by the scale), and `mouse_position()` answers in them inside a scope and its listeners; an input handler's IME rect and point (`PlatformInputHandler`) and an element's accessibility bounds are mapped back to the window.
+- A deferred draw (a popover, a menu) keeps the scopes it was deferred in, and a cached view is never replayed at another scale (`ViewCacheKey.scale`).
+
+---
+
 # Welcome to GPUI!
 
 GPUI is a hybrid immediate and retained mode, GPU accelerated, UI framework

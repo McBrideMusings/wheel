@@ -30,7 +30,7 @@ pub const COMPONENTS: &[&str] = &[
 pub const MODIFIERS: &[&str] = &[
     "accessibilityLabel", "animation", "background", "clipShape", "disabled", "fixedSize", "font", "fontWeight", "foregroundStyle", "frame",
     "help", "hoverEffect", "layoutPriority", "lineLimit", "magnifyGesture", "monospacedDigit", "multilineTextAlignment", "offset", "onHover",
-    "opacity", "overlay", "padding", "pointerStyle", "scaleEffect", "textCase", "textSelection", "tint", "tracking", "truncationMode",
+    "opacity", "overlay", "padding", "pointerStyle", "scaleEffect", "textCase", "textFieldStyle", "textSelection", "tint", "tracking", "truncationMode",
 ];
 
 /// A colour name a modifier may give (`paneColor`, Modifiers.swift), as RGBA in the dark

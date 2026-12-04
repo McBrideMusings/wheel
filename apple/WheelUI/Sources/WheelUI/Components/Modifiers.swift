@@ -159,6 +159,10 @@ struct PaneModifiers: ViewModifier {
                 view = AnyView(view.modifier(PaneDragMove(node: node, tree: tree, keyPath: "modifiers.\(i).dragGesture", moved: list)))
                 continue
             }
+            if name == "magnifyGesture" {
+                view = AnyView(view.modifier(PaneMagnify(node: node, tree: tree, keyPath: "modifiers.\(i).magnifyGesture", list: list)))
+                continue
+            }
             if name == "onHover" {
                 let keyPath = "modifiers.\(i).onHover"
                 view = AnyView(view.onHover { over in tree.raise(node, keyPath, ["hovering": .bool(over)]) })
@@ -200,6 +204,8 @@ struct PaneModifiers: ViewModifier {
         case "opacity": if let n = arg.numberValue { return AnyView(v.opacity(n)) }
         case "animation":
             if let a = paneAnimation(arg) { return AnyView(v.animation(a, value: arg.dictionaryValue?["value"] ?? .null)) }
+        case "scaleEffect":
+            if let (scale, anchor) = paneScaleEffect(arg) { return AnyView(v.scaleEffect(scale, anchor: anchor)) }
         case "offset":
             if let o = arg.dictionaryValue {
                 return AnyView(v.offset(x: o["x"]?.numberValue ?? 0, y: o["y"]?.numberValue ?? 0))
@@ -350,5 +356,92 @@ struct PaneDragMove: ViewModifier {
                     }
             )
             .onChange(of: moved) { if moved != answered { translation = .zero } }
+    }
+}
+
+/// `scaleEffect`'s argument: a scale about the centre, or `{scale, anchor}` with a `UnitPoint` name; nil for anything else.
+func paneScaleEffect(_ arg: JSONValue) -> (CGFloat, UnitPoint)? {
+    let scale: Double
+    var anchor = "center"
+    if let n = arg.numberValue {
+        scale = n
+    } else if let d = arg.dictionaryValue, let n = d["scale"]?.numberValue {
+        scale = n
+        if let a = d["anchor"] {
+            guard let name = a.stringValue else { return nil }
+            anchor = name
+        }
+    } else {
+        return nil
+    }
+    let points: [String: UnitPoint] = [
+        "center": .center, "top": .top, "bottom": .bottom, "leading": .leading, "trailing": .trailing, "zero": .zero,
+        "topLeading": .topLeading, "topTrailing": .topTrailing, "bottomLeading": .bottomLeading, "bottomTrailing": .bottomTrailing,
+    ]
+    guard scale.isFinite, scale > 0, let point = points[anchor] else { return nil }
+    return (CGFloat(scale), point)
+}
+
+/// One `magnifyGesture`'s pinch: how far it has magnified since it began and how much of that the script's view already
+/// shows. While a raise is unanswered no other change is raised, so the view shows the pinch beyond the script's answer and
+/// never twice. The Mac client keeps the same state (`Magnify` in `clients/gpui/src/view/plugin_draw.rs`).
+struct PaneMagnifyState: Equatable {
+    var now: Double = 1
+    var raised: Double = 1
+    var answered: Double = 1
+    var under: [JSONValue] = []
+    var pending = false
+    var ended = false
+    var active = false
+
+    /// The scale drawn over the script's view, its modifiers now being `list`.
+    func shown(_ list: [JSONValue]) -> Double {
+        guard active else { return 1 }
+        let answered = pending && list != under ? raised : self.answered
+        return ended && list != under ? 1 : now / answered
+    }
+
+    /// The pinch is at `magnification` since it began (`ended` at its end): what to raise, if anything.
+    mutating func event(_ magnification: Double, ended: Bool, list: [JSONValue]) -> (Double, Bool)? {
+        if !active || self.ended {
+            self = PaneMagnifyState(under: list, active: true)
+        }
+        if pending && list != under {
+            answered = raised
+            pending = false
+        }
+        now = magnification
+        if pending && !ended { return nil }
+        self.ended = ended
+        raised = now
+        under = list
+        pending = true
+        return (now, ended)
+    }
+}
+
+/// `{magnifyGesture = <table>}`: a pinch on the view raises the table with `magnification` (since the pinch began, as
+/// `MagnifyGesture.Value.magnification`) and `ended`, as it changes and when it ends; the view follows the pinch until the
+/// script's modifiers answer.
+struct PaneMagnify: ViewModifier {
+    let node: ViewNode
+    let tree: ViewTree
+    let keyPath: String
+    let list: [JSONValue]
+    @State private var state = PaneMagnifyState()
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(state.shown(list))
+            .gesture(
+                MagnifyGesture()
+                    .onChanged { value in raise(state.event(value.magnification, ended: false, list: list)) }
+                    .onEnded { value in raise(state.event(value.magnification, ended: true, list: list)) }
+            )
+    }
+
+    private func raise(_ r: (Double, Bool)?) {
+        guard let (magnification, ended) = r else { return }
+        tree.raise(node, keyPath, ["magnification": .number(magnification), "ended": .bool(ended)])
     }
 }
