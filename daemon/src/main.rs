@@ -119,6 +119,25 @@ fn load_token(path: &Path) -> anyhow::Result<String> {
     Ok(token)
 }
 
+/// What bare `wheeld` prints: what it is, the commands a person types, and where the rest is.
+const SHORT_HELP: &str = "\
+wheeld runs Wheel's terminals and agents for the apps that connect to it.
+
+Usage: wheeld [OPTIONS]            run the daemon
+       wheeld <COMMAND>
+
+Commands:
+  tailnet up     put this machine on your tailnet, printing the login link and the address
+  tailnet down   take it off
+  pair           print a one-time pairing code for a device
+
+Examples:
+  wheeld tailnet up
+  wheeld pair
+
+Run `wheeld --help` for every option.
+";
+
 fn main() -> anyhow::Result<()> {
     // A refresh's warden is this binary, and it must be watching before anything else runs.
     if std::env::args().nth(1).as_deref() == Some(wheeld::WARDEN_ARG) {
@@ -126,6 +145,11 @@ fn main() -> anyhow::Result<()> {
     }
     // Before any thread starts: the variable is only for this process.
     let handoff = wheeld::handoff::take_env();
+    // Typed bare, wheeld says what it is; every launcher starts the daemon with its flags.
+    if std::env::args_os().len() == 1 {
+        print!("{SHORT_HELP}");
+        return Ok(());
+    }
     let mut args = Args::parse();
     if args.source_hash {
         println!("{}", env!("WHEELD_SOURCE_HASH"));
