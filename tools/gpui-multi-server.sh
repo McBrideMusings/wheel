@@ -87,7 +87,7 @@ launch_app() {
   local log=$1; shift
   WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$AL/ws" WHEEL_TOKEN_FILE="$T/a/support/token" \
     WHEEL_GPUI_SERVERS_FILE="$T/servers.json" WHEEL_GPUI_WINDOWS_FILE="$T/windows.json" \
-    "$APP/Contents/MacOS/wheel-gpui" "$@" > "$log" 2>&1 &
+    "$APP/Contents/MacOS/Wheel" "$@" > "$log" 2>&1 &
   APP_PID=$!
   PIDS+=($APP_PID)
   for _ in $(seq 1 100); do debug GET /state > /dev/null 2>&1 && break; sleep 0.2; done

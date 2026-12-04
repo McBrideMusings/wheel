@@ -7,7 +7,7 @@
 #         the window is snapshotted then ($T/partial.png).
 # Case 2: once the turn ends (the pane reads `done` or `idle`), the app holds the whole reply ($T/whole.png).
 #
-#   tools/gpui-chat-stream.sh [path to a Wheel*.app holding wheel-gpui]
+#   tools/gpui-chat-stream.sh [path to a Wheel*.app holding Contents/MacOS/Wheel]
 #   default: clients/gpui/target/app/Wheel Dev.app, else /Applications/Wheel Dev.app
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -52,7 +52,7 @@ echo "space $SPACE: agent pane $PANE"
 
 env -u WHEEL_SPACE -u WHEEL_PANE WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$PORT/ws" \
   WHEEL_TOKEN_FILE="$T/support/token" WHEEL_CLIENT_SPACE="$SPACE" \
-  "$APP/Contents/MacOS/wheel-gpui" --space "$SPACE" > "$T/app.out" 2>&1 &
+  "$APP/Contents/MacOS/Wheel" --space "$SPACE" > "$T/app.out" 2>&1 &
 PIDS+=($!)
 
 # Prints "<wheeld's status of the pane>|<the app's last_reply of the pane>".

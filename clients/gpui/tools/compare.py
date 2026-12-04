@@ -79,7 +79,7 @@ class Client:
         s = socket_free_port()
         self.port = s
         env = dict(self.env, WHEEL_DEBUG_PORT=str(s))
-        command = [str(GPUI_APP / 'Contents/MacOS/wheel-gpui'), '--hidden', '--space', self.space]
+        command = [str(GPUI_APP / 'Contents/MacOS/Wheel'), '--hidden', '--space', self.space]
         self.started = time.monotonic()
         self.proc = subprocess.Popen(command, env=env, stdout=log, stderr=log)
 
@@ -288,7 +288,7 @@ def du(path):
 
 def sizes():
     out = {}
-    for name, app, binary in [('gpui_release', GPUI_APP, 'Contents/MacOS/wheel-gpui')]:
+    for name, app, binary in [('gpui_release', GPUI_APP, 'Contents/MacOS/Wheel')]:
         if app.exists():
             exe = app / binary
             out[name] = dict(app=str(app), bundle_mb=round(du(app), 1), binary_mb=round(exe.stat().st_size / 1048576, 1),

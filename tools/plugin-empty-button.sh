@@ -6,7 +6,7 @@
 #      (`wheel pane ls`) and its drawn script from the app (`POST /plugin?action=state`): the counter heading;
 #   2. confirms A's empty pane lists onlya/main in /state `plugins` and B's does not, and that pressing it on B is refused.
 #
-#   tools/plugin-empty-button.sh [path to a Wheel*.app holding wheel-gpui]
+#   tools/plugin-empty-button.sh [path to a Wheel*.app holding Contents/MacOS/Wheel]
 #   default: clients/gpui/target/app/Wheel Dev.app (build it with `python3 clients/gpui/tools/build.py dev`)
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -53,7 +53,7 @@ PANE_B=$(w pane ls | awk -v s="$SPACE_B" '$1 == s {print $2; exit}')
 launch() { # space debug-port
   env -u WHEEL_SPACE -u WHEEL_PANE WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$2 WHEEL_URL="ws://127.0.0.1:$PORT/ws" \
     WHEEL_TOKEN_FILE="$T/support/token" WHEEL_CLIENT_SPACE="$1" \
-    "$APP/Contents/MacOS/wheel-gpui" --space "$1" > "$T/app-$2.out" 2>&1 &
+    "$APP/Contents/MacOS/Wheel" --space "$1" > "$T/app-$2.out" 2>&1 &
   PIDS+=($!)
 }
 launch "$SPACE_A" "$DEBUG_A"

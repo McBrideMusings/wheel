@@ -17,7 +17,7 @@
 # wheeld a minute. Run it after every client deploy; real agents stream more than the fake agent does.
 if [ "${1:-}" = --live ]; then
   WINDOW_S="${LIVE_WINDOW_S:-60}"
-  pid="$(pgrep -fx /Applications/Wheel.app/Contents/MacOS/wheel-gpui | head -1)"
+  pid="$(pgrep -fx /Applications/Wheel.app/Contents/MacOS/Wheel | head -1)"
   [ -n "$pid" ] || { echo "no Wheel app running" >&2; exit 2; }
   # cputime as M:SS.ss or H:MM:SS, in seconds.
   cpu_s() { ps -o time= -p "$pid" | awk -F: '{ s = 0; for (i = 1; i <= NF; i++) s = s * 60 + $i; print s }'; }

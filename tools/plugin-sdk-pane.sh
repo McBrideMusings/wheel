@@ -5,7 +5,7 @@
 # server (`POST /plugin?pane=&action=state`, the plugin op check.rs plugin_panes uses), waits for the heading to count
 # up ("Tick <n> at <time>", n rising), and draws the pane with `wheel pane shot`.
 #
-#   tools/plugin-sdk-pane.sh [path to a Wheel*.app holding wheel-gpui]
+#   tools/plugin-sdk-pane.sh [path to a Wheel*.app holding Contents/MacOS/Wheel]
 #   default: clients/gpui/target/app/Wheel Dev.app (build it with `python3 clients/gpui/tools/build.py dev`)
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -50,7 +50,7 @@ w pane kind "$PANE" plugin --plugin ticker --plugin-pane main > /dev/null
 
 env -u WHEEL_SPACE -u WHEEL_PANE WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$PORT/ws" \
   WHEEL_TOKEN_FILE="$T/support/token" WHEEL_CLIENT_SPACE="$SPACE" \
-  "$APP/Contents/MacOS/wheel-gpui" --space "$SPACE" > "$T/app.out" 2>&1 &
+  "$APP/Contents/MacOS/Wheel" --space "$SPACE" > "$T/app.out" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 100); do
   curl -s -H "$AUTH" "http://127.0.0.1:$DEBUG/state" > "$T/state.json" 2>/dev/null; [ -s "$T/state.json" ] && break; sleep 0.2

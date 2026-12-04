@@ -10,7 +10,7 @@ sys.path.insert(0, str(here))
 from fixture import fixture  # noqa: E402
 
 app = here.parent / 'target/app/Wheel.app/Contents/MacOS'
-client = [str(app / 'wheel-gpui')]
+client = [str(app / 'Wheel')]
 if '--real' in sys.argv:
     subprocess.run(client)
 else:
