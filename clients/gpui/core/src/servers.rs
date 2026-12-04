@@ -1,8 +1,9 @@
 //! The remote wheelds this app has added (ADR-0057), each a label and the addresses that reach it
 //! (ADR-0062, `wheel_proto::hosts`): the list in the app's preferences, each credential in the Keychain under this app's own service, so no other program's item is
-//! read and no cross-binary Keychain prompt appears; under any HOME but the account's own (a check's
-//! scratch HOME) credentials go in a file instead (`store_for`). The local wheeld is built in and
-//! never listed.
+//! read and no cross-binary Keychain prompt appears. Only an app bundle under the account's own HOME
+//! uses the Keychain and the account's list; a bare `target/*/wheel-gpui` (a check's build, whose
+//! signature changes every rebuild, so "Always Allow" never sticks) and any scratch HOME keep both
+//! in a file instead (`place_for`). The local wheeld is built in and never listed.
 use crate::daemon::{Endpoint, socket};
 use anyhow::{Context as _, Result, bail};
 use serde::Deserialize;
@@ -26,15 +27,41 @@ pub enum Store {
     File(PathBuf),
 }
 
-/// The Keychain only for the account's own home: under any other HOME macOS finds no default
-/// keychain and puts a "Keychain Not Found" dialog on the person's screen inside the call itself.
-pub fn store_for(home: Option<&std::path::Path>, account_home: Option<&std::path::Path>) -> Store {
+/// Where the server list and its credentials live.
+#[derive(Debug, PartialEq)]
+pub struct Place {
+    pub store: Store,
+    pub dir: PathBuf,
+}
+
+/// The Keychain and the account's support folder only for an app bundle under the account's own
+/// home. Under any other HOME macOS finds no default keychain and puts a "Keychain Not Found" dialog
+/// on the person's screen; an unbundled build under the account's home gets its own folder, so it
+/// never reads the hosts Wheel.app paired nor asks the Keychain for their credentials.
+pub fn place_for(home: Option<&std::path::Path>, account_home: Option<&std::path::Path>, bundled: bool) -> Place {
     let same = |a: &std::path::Path, b: &std::path::Path| a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y);
-    match (home, account_home) {
-        (None, _) => Store::Keychain,
-        (Some(h), Some(a)) if same(h, a) => Store::Keychain,
-        (Some(h), _) => Store::File(h.join("Library/Application Support/wheel-gpui").join(CREDENTIAL_FILE)),
+    let own = match (home, account_home) {
+        (None, _) => true,
+        (Some(h), Some(a)) => same(h, a),
+        (Some(_), None) => false,
+    };
+    let base = home.or(account_home).unwrap_or(std::path::Path::new("")).join("Library/Application Support/wheel-gpui");
+    match (own, bundled) {
+        (true, true) => Place { store: Store::Keychain, dir: base },
+        (true, false) => {
+            let dir = base.join("unbundled");
+            Place { store: Store::File(dir.join(CREDENTIAL_FILE)), dir }
+        }
+        (false, _) => Place { store: Store::File(base.join(CREDENTIAL_FILE)), dir: base },
     }
+}
+
+/// Whether this executable runs from inside an app bundle (`<name>.app/Contents/MacOS/<exe>`).
+fn bundled(exe: &std::path::Path) -> bool {
+    let macos = exe.parent();
+    let contents = macos.and_then(std::path::Path::parent);
+    let app = contents.and_then(std::path::Path::parent);
+    macos.and_then(|p| p.file_name()) == Some("MacOS".as_ref()) && contents.and_then(|p| p.file_name()) == Some("Contents".as_ref()) && app.and_then(|p| p.extension()) == Some("app".as_ref())
 }
 
 /// The account's home directory from the user database, whatever `HOME` says.
@@ -50,9 +77,14 @@ fn account_home() -> Option<PathBuf> {
     Some(PathBuf::from(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(dir.to_bytes())))
 }
 
-fn store() -> Store {
+fn place() -> Place {
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    store_for(home.as_deref(), account_home().as_deref())
+    let exe = std::env::current_exe().unwrap_or_default();
+    place_for(home.as_deref(), account_home().as_deref(), bundled(&exe))
+}
+
+fn store() -> Store {
+    place().store
 }
 
 fn read_map(file: &std::path::Path) -> Result<std::collections::BTreeMap<String, String>> {
@@ -130,9 +162,9 @@ struct PairingCode {
     cert_sha256: String,
 }
 
-/// Where the list is kept: `WHEEL_GPUI_SERVERS_FILE` for a check, else the app's support folder.
+/// Where the list is kept: `WHEEL_GPUI_SERVERS_FILE` for a check, else the folder `place` picks.
 pub fn default_file() -> PathBuf {
-    std::env::var_os("WHEEL_GPUI_SERVERS_FILE").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Application Support/wheel-gpui/servers.json"))
+    std::env::var_os("WHEEL_GPUI_SERVERS_FILE").map(PathBuf::from).unwrap_or_else(|| place().dir.join("servers.json"))
 }
 
 pub fn load(file: &std::path::Path) -> Vec<Server> {
@@ -434,20 +466,29 @@ mod tests {
     }
 
     #[test]
-    fn a_scratch_home_never_reaches_the_keychain() {
+    fn only_a_bundle_under_the_account_home_reaches_the_keychain() {
         let real = std::path::Path::new("/Users/someone");
+        let support = real.join("Library/Application Support/wheel-gpui");
         let scratch = std::path::Path::new("/private/var/folders/x/wheel-check.abc/home");
-        assert_eq!(store_for(Some(real), Some(real)), Store::Keychain);
-        assert_eq!(store_for(None, Some(real)), Store::Keychain);
-        assert_eq!(store_for(Some(scratch), Some(real)), Store::File(scratch.join("Library/Application Support/wheel-gpui").join(CREDENTIAL_FILE)));
-        assert!(matches!(store_for(Some(scratch), None), Store::File(_)));
+        let scratch_support = scratch.join("Library/Application Support/wheel-gpui");
+        assert_eq!(place_for(Some(real), Some(real), true), Place { store: Store::Keychain, dir: support.clone() });
+        assert_eq!(place_for(None, Some(real), true), Place { store: Store::Keychain, dir: support.clone() });
+        let unbundled = support.join("unbundled");
+        assert_eq!(place_for(Some(real), Some(real), false), Place { store: Store::File(unbundled.join(CREDENTIAL_FILE)), dir: unbundled });
+        for bundle in [true, false] {
+            assert_eq!(place_for(Some(scratch), Some(real), bundle), Place { store: Store::File(scratch_support.join(CREDENTIAL_FILE)), dir: scratch_support.clone() });
+            assert!(matches!(place_for(Some(scratch), None, bundle).store, Store::File(_)));
+        }
+        assert!(bundled(std::path::Path::new("/Applications/Wheel.app/Contents/MacOS/Wheel")));
+        assert!(!bundled(std::path::Path::new("/w/clients/gpui/target/debug/wheel-gpui")));
+        assert!(!bundled(std::path::Path::new("/w/Contents/MacOS/wheel-gpui")));
     }
 
     #[test]
     fn the_file_store_keeps_sets_and_deletes_a_credential_privately() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = std::env::temp_dir().join(format!("wheel-cred-{}", std::process::id()));
-        let store = store_for(Some(&dir), Some(std::path::Path::new("/nonexistent-real-home")));
+        let store = place_for(Some(&dir), Some(std::path::Path::new("/nonexistent-real-home")), true).store;
         let Store::File(file) = &store else { panic!("expected the file store") };
         credential_set(&store, "srv1", "secret").unwrap();
         assert_eq!(credential_get(&store, "srv1").unwrap(), "secret");
