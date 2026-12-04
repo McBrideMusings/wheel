@@ -304,12 +304,16 @@ impl Host for PaneHost {
         Retained::as_ptr(slot) as usize
     }
 
-    fn place(&self, pane: &str, rect: [f64; 4], hidden: bool, holes: &[[f64; 4]], alpha: f64) {
+    fn place(&self, pane: &str, rect: [f64; 4], hidden: bool, holes: &[[f64; 4]], alpha: f64, zoom: f64) {
         let Some(slot) = self.slots.borrow().get(pane).cloned() else { return };
         slot.setHidden(hidden);
         slot.setAlphaValue(alpha);
         *slot.ivars().holes_top.borrow_mut() = holes.to_vec();
-        slot.setFrame(self.rect_from_top(rect));
+        let frame = self.rect_from_top(rect);
+        slot.setFrame(frame);
+        // The content keeps the size it was laid out at, and the slot draws it scaled into its frame.
+        slot.setBoundsOrigin(NSPoint::new(0., 0.));
+        slot.setBoundsSize(NSSize::new(frame.size.width / zoom, frame.size.height / zoom));
         let bounds = slot.bounds();
         for content in slot.subviews().iter() {
             content.setFrame(bounds);

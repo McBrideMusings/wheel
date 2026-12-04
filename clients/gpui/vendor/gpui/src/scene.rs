@@ -245,6 +245,63 @@ impl Primitive {
     }
 }
 
+impl Primitive {
+    /// Moves the primitive by `d` device pixels: what `Window::with_scale` adds to everything painted
+    /// inside it, after drawing at the scope's scale.
+    pub(crate) fn translate(&mut self, d: Point<ScaledPixels>) {
+        fn mask(m: &mut ContentMask<ScaledPixels>, d: Point<ScaledPixels>) {
+            m.bounds.origin = m.bounds.origin + d;
+        }
+        // A sprite's matrix turns it about a point in device pixels, which moves with it.
+        fn matrix(t: &mut TransformationMatrix, d: Point<ScaledPixels>) {
+            let [[a, b], [c, e]] = t.rotation_scale;
+            t.translation[0] += d.x.0 - (a * d.x.0 + b * d.y.0);
+            t.translation[1] += d.y.0 - (c * d.x.0 + e * d.y.0);
+        }
+        match self {
+            Primitive::Shadow(p) => {
+                p.bounds.origin = p.bounds.origin + d;
+                p.element_bounds.origin = p.element_bounds.origin + d;
+                mask(&mut p.content_mask, d);
+            }
+            Primitive::Quad(p) => {
+                p.bounds.origin = p.bounds.origin + d;
+                mask(&mut p.content_mask, d);
+            }
+            Primitive::Path(p) => {
+                p.bounds.origin = p.bounds.origin + d;
+                mask(&mut p.content_mask, d);
+                for v in &mut p.vertices {
+                    v.xy_position = v.xy_position + d;
+                    mask(&mut v.content_mask, d);
+                }
+            }
+            Primitive::Underline(p) => {
+                p.bounds.origin = p.bounds.origin + d;
+                mask(&mut p.content_mask, d);
+            }
+            Primitive::MonochromeSprite(p) => {
+                p.bounds.origin = p.bounds.origin + d;
+                mask(&mut p.content_mask, d);
+                matrix(&mut p.transformation, d);
+            }
+            Primitive::SubpixelSprite(p) => {
+                p.bounds.origin = p.bounds.origin + d;
+                mask(&mut p.content_mask, d);
+                matrix(&mut p.transformation, d);
+            }
+            Primitive::PolychromeSprite(p) => {
+                p.bounds.origin = p.bounds.origin + d;
+                mask(&mut p.content_mask, d);
+            }
+            Primitive::Surface(p) => {
+                p.bounds.origin = p.bounds.origin + d;
+                mask(&mut p.content_mask, d);
+            }
+        }
+    }
+}
+
 #[cfg_attr(
     all(
         any(target_os = "linux", target_os = "freebsd"),

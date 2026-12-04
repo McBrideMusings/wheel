@@ -57,8 +57,10 @@ pub(super) fn stream_note(stream: &str, has: Option<bool>) -> Option<String> {
 /// One embed's own state, kept by node id on its host while the node keeps its component.
 pub struct Embed {
     pub component: String,
-    /// Where the embed last drew, in window points: x, y, width, height.
+    /// Where the embed last drew, in its `scaleEffect` scopes' points (the window's when there are none): x, y, width, height.
     pub bounds: Rc<Cell<[f32; 4]>>,
+    /// The `scaleEffect` scopes it last drew in, which a native slot is placed and scaled through.
+    pub scale: Rc<Cell<Option<gpui::ScaleTransform>>>,
     /// The frame (`Client::frames`) whose paint last drew the embed.
     pub drawn: Rc<Cell<Option<u64>>>,
     /// Whether the latest frame drew the embed, as counted when this frame began (`count`): an
@@ -74,7 +76,7 @@ pub struct Embed {
 
 impl Embed {
     fn new(component: &str) -> Self {
-        Self { component: component.to_owned(), bounds: Rc::new(Cell::new([0.; 4])), drawn: Rc::default(), counted: false, term: None, artifact: None, stream: None }
+        Self { component: component.to_owned(), bounds: Rc::new(Cell::new([0.; 4])), scale: Rc::default(), drawn: Rc::default(), counted: false, term: None, artifact: None, stream: None }
     }
 
     /// Whether frame `frame`'s paint drew the embed.
@@ -431,7 +433,7 @@ impl Client {
             let mut e = serde_json::json!({
                 "component": n.component, "key": key, "bounds": embed.map(Embed::shown), "drawn": embed.is_some_and(|e| e.counted),
                 "slot": self.embed_slots.get(&key).map(|_| self.native.embed_facts(&key)),
-                "placed": self.embed_slots.get(&key).and_then(|(_, p)| p.as_ref()).map(|p| serde_json::json!({"rect": p.0, "hidden": p.1, "holes": p.2})),
+                "placed": self.embed_slots.get(&key).and_then(|(_, p)| p.as_ref()).map(|(p, zoom)| serde_json::json!({"rect": p.0, "hidden": p.1, "holes": p.2, "zoom": zoom})),
             });
             if n.component == "VideoStream" {
                 let name = n.string("stream").unwrap_or("");
@@ -731,7 +733,7 @@ impl Client {
     /// over its page), and closed once its node, its page or its host is gone. A VideoStream's slot
     /// is closed too while the frame did not draw it, as its SwiftUI view disappears, so its sound stops. `hosts` are the previewed panes drawn this frame.
     pub(super) fn sync_embed_slots(&mut self, hosts: &[String]) {
-        let mut wanted: HashMap<String, (Embedded, Placement)> = HashMap::new();
+        let mut wanted: HashMap<String, (Embedded, (Placement, f64))> = HashMap::new();
         for (h, host) in &self.plugins {
             let cwd = host.pane.context.get("cwd").and_then(serde_json::Value::as_str).unwrap_or("");
             let page = self.pages.get(h);
@@ -771,11 +773,19 @@ impl Client {
                     },
                     _ => continue,
                 };
-                let bounds = host.embeds.get(&n.id).map_or([0.; 4], Embed::shown);
+                // A native view is not drawn by GPUI, so it goes where the scopes show its place, scaled as they are.
+                let (bounds, zoom) = host.embeds.get(&n.id).map_or(([0.; 4], 1.), |e| match e.scale.get() {
+                    Some(t) => {
+                        let [x, y, w, h] = e.shown();
+                        let p = t.apply(gpui::point(gpui::px(x), gpui::px(y)));
+                        ([f32::from(p.x), f32::from(p.y), w * t.scale, h * t.scale], f64::from(t.scale))
+                    }
+                    None => (e.shown(), 1.),
+                });
                 // The page's body as drawn (below the title row and inside the padding), not the pane's slot rect.
                 let body = self.control_bounds(h, "body").map(|(x, y, w, b)| [f64::from(x), f64::from(y), f64::from(w), f64::from(b)]).or(page.map(|p| p.0));
                 let placement = place_embed(bounds, body, page.map_or(&[][..], |p| &p.2), hidden, page.map_or(1., |p| p.3));
-                wanted.insert(embed_key(h, &n.id), (what, placement));
+                wanted.insert(embed_key(h, &n.id), (what, (placement, zoom)));
             }
         }
         let gone: Vec<String> = self.embed_slots.keys().filter(|k| !wanted.contains_key(*k)).cloned().collect();
@@ -790,7 +800,8 @@ impl Client {
                 slot.0 = what;
             }
             if slot.1.as_ref() != Some(&placement) {
-                self.native.place(&key, placement.0, placement.1, &placement.2, placement.3);
+                let ((rect, hidden, holes, alpha), zoom) = &placement;
+                self.native.place(&key, *rect, *hidden, holes, *alpha, *zoom);
                 slot.1 = Some(placement);
             }
         }
@@ -819,11 +830,12 @@ impl Draw<'_> {
                 cx.notify();
             })).child(view).into_any_element(),
         };
-        let cells = self.host.embeds.get(&n.id).map(|e| (e.bounds.clone(), e.drawn.clone()));
+        let cells = self.host.embeds.get(&n.id).map(|e| (e.bounds.clone(), e.scale.clone(), e.drawn.clone()));
         let client = cx.entity().downgrade();
         // Only the copy a frame paints gets here: a ViewThatFits' measured copies are laid out, never painted.
-        let mark = canvas(move |b, _, cx| {
-            let Some((cell, drawn)) = cells else { return };
+        let mark = canvas(move |b, window, cx| {
+            let Some((cell, scale, drawn)) = cells else { return };
+            scale.set(window.current_scale());
             if let Some(c) = client.upgrade() {
                 drawn.set(Some(c.read(cx).frames));
             }

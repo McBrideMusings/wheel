@@ -1170,6 +1170,9 @@ impl From<TileId> for etagere::AllocId {
 pub struct PlatformInputHandler {
     cx: AsyncWindowContext,
     handler: Box<dyn InputHandler>,
+    /// The `Window::with_scale` scopes the handler's element was painted in: the rects it gives
+    /// (where the IME's candidates go) and the points it is asked about are mapped through it.
+    scale: Option<crate::ScaleTransform>,
 }
 
 #[expect(missing_docs)]
@@ -1182,7 +1185,12 @@ pub struct PlatformInputHandler {
 )]
 impl PlatformInputHandler {
     pub fn new(cx: AsyncWindowContext, handler: Box<dyn InputHandler>) -> Self {
-        Self { cx, handler }
+        Self { cx, handler, scale: None }
+    }
+
+    pub(crate) fn scaled(mut self, scale: Option<crate::ScaleTransform>) -> Self {
+        self.scale = scale;
+        self
     }
 
     pub fn selected_text_range(&mut self, ignore_disabled_input: bool) -> Option<UTF16Selection> {
@@ -1261,6 +1269,7 @@ impl PlatformInputHandler {
             .update(|window, cx| self.handler.bounds_for_range(range_utf16, window, cx))
             .ok()
             .flatten()
+            .map(|b| self.scale.map_or(b, |t| t.apply_bounds(b)))
     }
 
     #[allow(dead_code)]
@@ -1325,6 +1334,7 @@ impl PlatformInputHandler {
 
     #[allow(unused)]
     pub fn character_index_for_point(&mut self, point: Point<Pixels>) -> Option<usize> {
+        let point = self.scale.map_or(point, |t| t.invert(point));
         self.cx
             .update(|window, cx| self.handler.character_index_for_point(point, window, cx))
             .ok()

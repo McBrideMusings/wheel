@@ -343,7 +343,8 @@ pub struct Client {
     plugins: HashMap<String, plugin::PluginHost>,
     /// The native slots previewed pages' WebView and Map embeds show in, by `<host>#<node>`: what each
     /// shows and where it was last put (`plugin_embeds.rs`).
-    embed_slots: HashMap<String, (wheel_gpui_core::native::Embedded, Option<Placement>)>,
+    /// Each embed's native slot: what it shows, and where it was last placed and at what zoom.
+    embed_slots: HashMap<String, (wheel_gpui_core::native::Embedded, Option<(Placement, f64)>)>,
     /// Text a previewed pane's Button copied, put on the pasteboard by the next draw or press.
     plugin_copied: Vec<String>,
     /// The context menus and pop-up menus previewed plugin panes open, and what each item does.
@@ -605,6 +606,29 @@ pub struct Drawn {
     /// The links in `text`: (byte range, address).
     pub links: Vec<(Range<usize>, String)>,
     pub layout: TextLayout,
+    /// The `scaleEffect` scopes it was drawn in: `layout` is in their points, not the window's.
+    pub scale: Option<gpui::ScaleTransform>,
+}
+
+impl Drawn {
+    /// The text's box in the window's points.
+    pub fn bounds(&self) -> Bounds<Pixels> {
+        let b = self.layout.bounds();
+        self.scale.map_or(b, |t| t.apply_bounds(b))
+    }
+    /// The byte under window point `p` (Err: the nearest, when `p` is off the text).
+    pub fn index_at(&self, p: Point<Pixels>) -> Result<usize, usize> {
+        self.layout.index_for_position(self.scale.map_or(p, |t| t.invert(p)))
+    }
+    /// Where byte `index` starts, in the window's points.
+    pub fn point_of(&self, index: usize) -> Option<Point<Pixels>> {
+        let p = self.layout.position_for_index(index)?;
+        Some(self.scale.map_or(p, |t| t.apply(p)))
+    }
+    /// One line's height as drawn.
+    pub fn line_height(&self) -> Pixels {
+        self.layout.line_height() * self.scale.map_or(1., |t| t.scale)
+    }
 }
 
 /// The state of the connection to wheeld.
@@ -1362,9 +1386,9 @@ impl Client {
         let texts: Vec<&Drawn> = drawn.iter().filter(|d| d.agent == agent).collect();
         let mut above: Option<&Drawn> = None;
         for d in &texts {
-            let b = d.layout.bounds();
+            let b = d.bounds();
             if b.contains(&point) {
-                let offset = d.layout.index_for_position(point).unwrap_or_else(|i| i);
+                let offset = d.index_at(point).unwrap_or_else(|i| i);
                 return Some(Pos { row: d.row, block: d.block, offset: offset.min(d.text.len()) });
             }
             if b.bottom() <= point.y || (b.top() <= point.y && point.y <= b.bottom() && b.right() <= point.x) {
@@ -1409,14 +1433,14 @@ impl Client {
     pub fn text_point(&self, agent: &str, row: usize, block: usize, index: usize) -> Option<(f32, f32)> {
         let drawn = self.drawn.borrow();
         let d = drawn.iter().find(|d| d.agent == agent && d.row == row && d.block == block)?;
-        let p = d.layout.position_for_index(index)?;
-        Some((f32::from(p.x), f32::from(p.y + d.layout.line_height() / 2.)))
+        let p = d.point_of(index)?;
+        Some((f32::from(p.x), f32::from(p.y + d.line_height() / 2.)))
     }
     /// The selection machinery's state in words, for a failing check.
     pub fn selection_debug(&self, agent: &str) -> String {
         let drawn = self.drawn.borrow();
         let boxes: Vec<String> = drawn.iter().filter(|d| d.agent == agent).map(|d| {
-            let b = d.layout.bounds();
+            let b = d.bounds();
             format!("{}:{}:{} {:?} at ({:.0},{:.0}) {:.0}x{:.0}", d.row, d.block, d.kind, d.text.chars().take(16).collect::<String>(), f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height))
         }).collect();
         format!("pending_down={:?} pending_move={:?} selection={:?} drawn={} [{}] presses={:?}", self.pending_down, self.pending_move, self.selection, drawn.len(), boxes.join("; "), self.presses.iter().rev().take(4).collect::<Vec<_>>())
@@ -2509,7 +2533,7 @@ impl Client {
                     self.placed.remove(&p.leaf.id);
                 }
                 if self.placed.get(&p.leaf.id).is_none_or(|(r, f, h, a)| (*r, *f, *a) != (rect, failed, alpha) || *h != holes) {
-                    self.native.place(&p.leaf.id, rect, failed, &holes, alpha);
+                    self.native.place(&p.leaf.id, rect, failed, &holes, alpha, 1.);
                     self.placed.insert(p.leaf.id.clone(), (rect, failed, holes.clone(), alpha));
                 }
                 self.native_panes.push(p.leaf.id.clone());
@@ -2522,7 +2546,7 @@ impl Client {
         let shown: HashSet<&String> = self.native_panes.iter().collect();
         let to_hide: Vec<(String, [f64; 4])> = self.placed.iter().filter(|(id, (_, hidden, _, _))| !shown.contains(id) && !hidden).map(|(id, (rect, _, _, _))| (id.clone(), *rect)).collect();
         for (id, rect) in to_hide {
-            self.native.place(&id, rect, true, &[], 1.);
+            self.native.place(&id, rect, true, &[], 1., 1.);
             self.placed.insert(id, (rect, true, vec![], 1.));
         }
         let alive: HashSet<&str> = self.spaces.iter().flat_map(|s| s.shown()).map(|l| l.id.as_str()).collect();
@@ -3897,9 +3921,9 @@ impl Texts<'_> {
         if let Some(kept) = &mut self.kept {
             kept.push(text.to_owned());
         }
-        let entry = Drawn { agent: self.agent.clone(), row: self.row, block, kind, language: language.map(str::to_owned), highlighted, text: text.to_owned(), links: crate::chat_links::links_of(runs), layout: styled.layout().clone() };
+        let entry = Drawn { agent: self.agent.clone(), row: self.row, block, kind, language: language.map(str::to_owned), highlighted, text: text.to_owned(), links: crate::chat_links::links_of(runs), layout: styled.layout().clone(), scale: None };
         let (drawn, scope) = (self.drawn.clone(), self.drawn.scope());
-        div().relative().child(styled).child(canvas(move |_, _, _| drawn.push(&scope, entry), |_, _, _, _| ()).absolute().size_0())
+        div().relative().child(styled).child(canvas(move |_, window, _| drawn.push(&scope, Drawn { scale: window.current_scale(), ..entry }), |_, _, _, _| ()).absolute().size_0())
     }
     fn inline(&mut self, kind: &'static str, text: &Text, base: u32) -> gpui::Div {
         self.styled(kind, &text.text, &text.runs, base, None, false)

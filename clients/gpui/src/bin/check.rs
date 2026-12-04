@@ -1189,8 +1189,8 @@ async fn markdown_reply(mut run: Run, agent_pane: String, agent_name: String, cl
     let pane_frame = window.update(cx, |c, _, _| c.state_json()["panes"][agent_pane.as_str()]["frame"].clone())?;
     let pane_right = pane_frame[0].as_f64().unwrap_or(0.) + pane_frame[2].as_f64().unwrap_or(0.);
     let wraps: Vec<Value> = drawn.iter().filter(|d| d.text.contains("Bazzite")).map(|d| {
-        let b = d.layout.bounds();
-        let lines = (f32::from(b.size.height) / f32::from(d.layout.line_height())).round();
+        let b = d.bounds();
+        let lines = (f32::from(b.size.height) / f32::from(d.line_height())).round();
         json!({"row": d.row, "kind": d.kind, "right": f32::from(b.origin.x + b.size.width), "lines": lines})
     }).collect();
     ensure!(wraps.iter().filter(|w| w["row"] == json!(md_row)).count() == 2 && wraps.iter().all(|w| w["right"].as_f64().unwrap_or(f64::MAX) <= pane_right + 0.5 && w["lines"].as_f64().unwrap_or(0.) > 1.),

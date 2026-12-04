@@ -300,15 +300,15 @@ impl Client {
     /// The link address under `point` in `agent`'s transcript, from the last frame's texts.
     pub(super) fn link_at(&self, agent: &str, point: Point<Pixels>) -> Option<String> {
         let drawn = self.drawn.borrow();
-        let d = drawn.iter().find(|d| d.agent == agent && !d.links.is_empty() && d.layout.bounds().contains(&point))?;
-        let at = d.layout.index_for_position(point).ok()?;
+        let d = drawn.iter().find(|d| d.agent == agent && !d.links.is_empty() && d.bounds().contains(&point))?;
+        let at = d.index_at(point).ok()?;
         d.links.iter().find(|(r, _)| r.contains(&at)).map(|(_, a)| a.clone())
     }
     /// The transcript link under `point`, from the last frame's texts.
     fn link_under(&self, point: Point<Pixels>) -> Option<Hover> {
         let drawn = self.drawn.borrow();
-        drawn.iter().filter(|d| !d.links.is_empty() && d.layout.bounds().contains(&point)).find_map(|d| {
-            let at = d.layout.index_for_position(point).ok()?;
+        drawn.iter().filter(|d| !d.links.is_empty() && d.bounds().contains(&point)).find_map(|d| {
+            let at = d.index_at(point).ok()?;
             let (range, address) = d.links.iter().find(|(r, _)| r.contains(&at))?;
             Some(Hover { agent: d.agent.clone(), row: d.row, block: d.block, range: range.clone(), address: address.clone() })
         })
@@ -318,11 +318,11 @@ impl Client {
     pub(super) fn card_rect(&self, hover: &Hover) -> Option<Bounds<Pixels>> {
         let drawn = self.drawn.borrow();
         let d = drawn.iter().find(|d| d.agent == hover.agent && d.row == hover.row && d.block == hover.block && d.links.iter().any(|(r, _)| *r == hover.range))?;
-        let at = d.layout.position_for_index(hover.range.start)?;
+        let at = d.point_of(hover.range.start)?;
         let height = px(card_height(&hover.address));
-        let y = if at.y >= height { at.y - height } else { at.y + d.layout.line_height() };
+        let y = if at.y >= height { at.y - height } else { at.y + d.line_height() };
         // Kept inside the text's own column, so it never runs over the pane beside it.
-        let text = d.layout.bounds();
+        let text = d.bounds();
         let x = at.x.min(text.right() - px(CARD_W)).max(text.left());
         Some(Bounds { origin: gpui::point(x, y), size: gpui::size(px(CARD_W), height) })
     }

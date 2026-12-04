@@ -39,6 +39,8 @@ pub struct PluginHost {
     /// keep in proportion; and the divider press a drag moves from.
     pub(super) splits: HashMap<String, Vec<f32>>,
     split_press: Option<SplitPress>,
+    /// Each `magnifyGesture`'s pinch, by `<node id>#<modifier index>`.
+    pub(super) magnify: HashMap<String, super::plugin_draw::Magnify>,
     /// The row each Table's last plain or ⌘ click selected, where a shift-click's range starts.
     pub(super) anchors: HashMap<String, String>,
     pub(super) fits: Rc<RefCell<HashMap<String, Fit>>>,
@@ -544,6 +546,16 @@ impl Client {
         ok
     }
 
+    /// A pinch over node `id`'s `magnifyGesture` (its modifier `i`, the node's modifiers now `mods`):
+    /// raises the gesture's table with `magnification` and `ended` when `Magnify::event` says to.
+    pub fn plugin_magnify(&mut self, pane: &str, id: &str, i: usize, e: &gpui::PinchEvent, mods: &Json, cx: &mut App) {
+        let Some(host) = self.plugins.get_mut(pane) else { return };
+        let Some((magnification, ended)) = host.magnify.entry(format!("{id}#{i}")).or_default().event(e.phase, e.delta, mods) else { return };
+        let context = serde_json::json!({"magnification": magnification, "ended": ended});
+        self.log(format!("plugin {pane} magnify {id}: magnification {magnification:.4} ended {ended}"));
+        self.plugin_raise(pane, id, &format!("modifiers.{i}.magnifyGesture"), &context, cx);
+    }
+
     /// Hands the size command Canvas `key` measured to the script, which draws again when it changed.
     pub fn plugin_canvas_size(&mut self, pane: &str, key: &str, width: f64, height: f64) {
         let Some(host) = self.plugins.get_mut(pane) else { return };
@@ -871,6 +883,7 @@ impl Client {
             }).collect::<serde_json::Map<_, _>>(),
             "pending_feeds": host.feed_reqs.values().map(|(f, p)| format!("{f} {p}")).collect::<Vec<_>>(),
             "canvases": host.canvases.borrow().iter().map(|(id, c)| (id.clone(), c.borrow().json())).collect::<serde_json::Map<_, _>>(),
+            "magnify": host.magnify.iter().map(|(k, m)| (k.clone(), m.json())).collect::<serde_json::Map<_, _>>(),
             "embeds": self.plugin_embeds_json(pane),
             "menu": self.plugin_menu.open.as_ref().filter(|(p, _)| p == pane).map(|_| self.plugin_menu.built.clone()),
             "color_panel": self.plugin_panels.color_for.as_ref().filter(|(at, _)| at == pane).map(|(_, id)| {

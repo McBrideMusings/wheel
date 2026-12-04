@@ -17,7 +17,8 @@ use wheel_proto::ConsoleEntry;
 pub trait Host {
     /// The slot view of `pane` as an address, made and added to the window on first ask.
     fn slot(&self, pane: &str) -> usize;
-    fn place(&self, pane: &str, rect: [f64; 4], hidden: bool, holes: &[[f64; 4]], alpha: f64);
+    /// `zoom` scales what the view shows inside `rect` (a `scaleEffect` around an embed); 1 draws it as laid out.
+    fn place(&self, pane: &str, rect: [f64; 4], hidden: bool, holes: &[[f64; 4]], alpha: f64, zoom: f64);
     /// Cut `rect` (the palette's, a sheet's) out of every slot, or close the cut with None.
     fn overlay(&self, rect: Option<[f64; 4]>);
     /// Give the keyboard to `pane`'s content view, else to the GPUI view; whether the window took it.
@@ -182,7 +183,7 @@ impl Native {
             (Some("place"), Some(_)) => {
                 let holes: Vec<[f64; 4]> = serde_json::from_value(value["holes"].clone()).unwrap_or_default();
                 if let Some(r) = rect(&value["rect"]) {
-                    self.place(value["pane"].as_str().unwrap_or_default(), r, value["hidden"] == true, &holes, value["alpha"].as_f64().unwrap_or(1.));
+                    self.place(value["pane"].as_str().unwrap_or_default(), r, value["hidden"] == true, &holes, value["alpha"].as_f64().unwrap_or(1.), value["zoom"].as_f64().unwrap_or(1.));
                 }
                 self.status()
             }
@@ -324,10 +325,11 @@ impl Native {
         self.call(json!({"op":"reload","pane":pane}));
     }
     /// Put `pane`'s view on `rect` (x, y, w, h in window points, top-left origin), with `holes`
-    /// (the same coordinates) cut out of it: the cards drawn over it. `alpha` is how opaque it draws.
-    pub fn place(&self, pane: &str, rect: [f64; 4], hidden: bool, holes: &[[f64; 4]], alpha: f64) {
+    /// (the same coordinates) cut out of it: the cards drawn over it. `alpha` is how opaque it draws,
+    /// and `zoom` how much what it shows is scaled.
+    pub fn place(&self, pane: &str, rect: [f64; 4], hidden: bool, holes: &[[f64; 4]], alpha: f64, zoom: f64) {
         if let Some(host) = self.host() {
-            host.place(pane, rect, hidden, holes, alpha);
+            host.place(pane, rect, hidden, holes, alpha, zoom);
         }
     }
     /// Cut `rect` (the palette's, a sheet's; window points from the top left) out of every native

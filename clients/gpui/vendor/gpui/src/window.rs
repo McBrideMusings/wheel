@@ -12,7 +12,7 @@ use crate::{
     PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite,
     Priority, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams, RenderImage,
     RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
-    SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size,
+    Primitive, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size,
     StrikethroughStyle, Style, SubpixelSprite, SubscriberSet, Subscription, SystemWindowTab,
     SystemWindowTabController, TabStopMap, TaffyLayoutEngine, Task, TextRenderingMode, TextStyle,
     TextStyleRefinement, ThermalState, TransformationMatrix, Underline, UnderlineStyle,
@@ -206,6 +206,10 @@ impl WindowInvalidator {
 
     pub fn not_drawing(&self) -> bool {
         self.inner.borrow().draw_phase == DrawPhase::None
+    }
+
+    pub(crate) fn phase(&self) -> DrawPhase {
+        self.inner.borrow().draw_phase
     }
 
     #[track_caller]
@@ -672,6 +676,54 @@ impl HitboxId {
     }
 }
 
+/// A uniform scale and an offset that [`Window::with_scale`] applies to everything drawn inside it:
+/// a point at `p` in the scope's own points draws at `offset + p * scale` in the window's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScaleTransform {
+    /// Where the scope's origin lands, in the window's points.
+    pub offset: Point<Pixels>,
+    /// How many window points one of the scope's points covers.
+    pub scale: f32,
+}
+
+impl Default for ScaleTransform {
+    fn default() -> Self {
+        Self { offset: Point::default(), scale: 1. }
+    }
+}
+
+impl ScaleTransform {
+    /// A scale by `scale` that leaves `origin` where it is.
+    pub fn about(origin: Point<Pixels>, scale: f32) -> Self {
+        Self { offset: point(origin.x * (1. - scale), origin.y * (1. - scale)), scale }
+    }
+
+    /// Where a point of the scope draws in the space around it.
+    pub fn apply(&self, p: Point<Pixels>) -> Point<Pixels> {
+        point(self.offset.x + p.x * self.scale, self.offset.y + p.y * self.scale)
+    }
+
+    /// The point of the scope that draws at `p` in the space around it.
+    pub fn invert(&self, p: Point<Pixels>) -> Point<Pixels> {
+        point((p.x - self.offset.x) / self.scale, (p.y - self.offset.y) / self.scale)
+    }
+
+    /// Where a region of the scope draws in the space around it.
+    pub fn apply_bounds(&self, b: Bounds<Pixels>) -> Bounds<Pixels> {
+        Bounds { origin: self.apply(b.origin), size: size(b.size.width * self.scale, b.size.height * self.scale) }
+    }
+
+    /// The region of the scope that draws over `b` in the space around it.
+    pub fn invert_bounds(&self, b: Bounds<Pixels>) -> Bounds<Pixels> {
+        Bounds { origin: self.invert(b.origin), size: size(b.size.width / self.scale, b.size.height / self.scale) }
+    }
+
+    /// This transform applied after `inner`, which is in this one's scope.
+    pub fn then(&self, inner: &ScaleTransform) -> Self {
+        Self { offset: self.apply(inner.offset), scale: self.scale * inner.scale }
+    }
+}
+
 /// A rectangular region that potentially blocks hitboxes inserted prior.
 /// See [Window::insert_hitbox] for more details.
 #[derive(Clone, Debug, Deref)]
@@ -685,6 +737,9 @@ pub struct Hitbox {
     pub content_mask: ContentMask<Pixels>,
     /// Flags that specify hitbox behavior.
     pub behavior: HitboxBehavior,
+    /// The [`Window::with_scale`] scopes it was inserted in, which map the window's points to its
+    /// own; `bounds` and `content_mask` are in its own.
+    pub transform: Option<ScaleTransform>,
 }
 
 impl Hitbox {
@@ -816,6 +871,8 @@ pub(crate) struct DeferredDraw {
     rem_size: Pixels,
     element: Option<AnyElement>,
     absolute_offset: Point<Pixels>,
+    /// The `with_scale` scopes it was deferred in, which it is drawn in too.
+    scale: Option<ScaleTransform>,
     prepaint_range: Range<PrepaintStateIndex>,
     paint_range: Range<PaintIndex>,
 }
@@ -940,6 +997,7 @@ impl Frame {
         let mut hit_test = HitTest::default();
         for hitbox in self.hitboxes.iter().rev() {
             let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+            let position = hitbox.transform.map_or(position, |t| t.invert(position));
             if bounds.contains(&position) {
                 hit_test.ids.push(hitbox.id);
                 if !set_hover_hitbox_count
@@ -1009,6 +1067,14 @@ pub struct Window {
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
+    /// The `with_scale` scopes being drawn, each the whole transform from its points to the window's.
+    scale_stack: Vec<ScaleTransform>,
+    /// While painting inside a `with_scale` scope: its scale, which `scale_factor` multiplies in, and
+    /// the device pixels every primitive is moved by.
+    paint_scale: f32,
+    paint_translation: Option<Point<ScaledPixels>>,
+    /// The scope of the mouse listener being called, which `mouse_position` answers in.
+    listener_scale: Option<ScaleTransform>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     pub(crate) image_cache_stack: Vec<AnyImageCache>,
     pub(crate) rendered_frame: Frame,
@@ -1717,6 +1783,10 @@ impl Window {
             rendered_entity_stack: Vec::new(),
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
+            scale_stack: Vec::new(),
+            paint_scale: 1.,
+            paint_translation: None,
+            listener_scale: None,
             element_opacity: 1.0,
             requested_autoscroll: None,
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
@@ -2416,8 +2486,11 @@ impl Window {
     /// The scale factor of the display associated with the window. For example, it could
     /// return 2.0 for a "retina" display, indicating that each logical pixel should actually
     /// be rendered as two pixels on screen.
+    ///
+    /// While painting inside [`Window::with_scale`] it is the display's times the scope's scale, so
+    /// what the scope paints is rasterized at the size it shows.
     pub fn scale_factor(&self) -> f32 {
-        self.scale_factor
+        self.scale_factor * self.paint_scale
     }
 
     /// The size of an em for the base font of the application. Adjusting this value allows the
@@ -2588,8 +2661,14 @@ impl Window {
     }
 
     /// The position of the mouse relative to the window.
+    ///
+    /// Inside [`Window::with_scale`], and in a mouse listener registered there, it is in the scope's
+    /// own points.
     pub fn mouse_position(&self) -> Point<Pixels> {
-        self.mouse_position
+        match self.scale_stack.last().or(self.listener_scale.as_ref()) {
+            Some(t) => t.invert(self.mouse_position),
+            None => self.mouse_position,
+        }
     }
 
     /// Captures the pointer for the given hitbox. While captured, all mouse move and mouse up
@@ -2997,12 +3076,14 @@ impl Window {
                 if let Some(element) = deferred_draw.element.as_mut() {
                     self.with_rendered_view(deferred_draw.current_view, |window| {
                         window.with_rem_size(Some(deferred_draw.rem_size), |window| {
-                            window.with_absolute_element_offset(
-                                deferred_draw.absolute_offset,
-                                |window| {
-                                    element.prepaint(window, cx);
-                                },
-                            );
+                            window.with_scale_transform(deferred_draw.scale, |window| {
+                                window.with_absolute_element_offset(
+                                    deferred_draw.absolute_offset,
+                                    |window| {
+                                        element.prepaint(window, cx);
+                                    },
+                                );
+                            });
                         });
                     })
                 } else {
@@ -3048,7 +3129,9 @@ impl Window {
                 self.with_rendered_view(deferred_draw.current_view, |window| {
                     window.with_content_mask(content_mask, |window| {
                         window.with_rem_size(Some(deferred_draw.rem_size), |window| {
-                            element.paint(window, cx);
+                            window.with_scale_transform(deferred_draw.scale, |window| {
+                                element.paint(window, cx);
+                            });
                         });
                     })
                 })
@@ -3125,6 +3208,7 @@ impl Window {
                     priority: deferred_draw.priority,
                     element: None,
                     absolute_offset: deferred_draw.absolute_offset,
+                    scale: deferred_draw.scale,
                     prepaint_range: deferred_draw.prepaint_range.clone(),
                     paint_range: deferred_draw.paint_range.clone(),
                 }),
@@ -3252,6 +3336,61 @@ impl Window {
         } else {
             f(self)
         }
+    }
+
+    /// Draws what `f` prepaints or paints scaled by `scale` about `origin` (both in the current
+    /// points): its layout is untouched, its pixels are drawn at the scaled size (text rasterized at
+    /// it), its hitboxes and mouse listeners take the window's points through the inverse, and the
+    /// content mask around it clips it where it shows. Call it around both the prepaint and the
+    /// paint of the same children, with the same arguments. Scopes nest.
+    pub fn with_scale<R>(&mut self, origin: Point<Pixels>, scale: f32, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.invalidator.debug_assert_paint_or_prepaint();
+        if scale == 1. || !scale.is_finite() || scale <= 0. {
+            return f(self);
+        }
+        let rel = ScaleTransform::about(origin, scale);
+        let abs = self.scale_stack.last().copied().unwrap_or_default().then(&rel);
+        self.with_scale_transform(Some(abs), f)
+    }
+
+    /// Draws what `f` prepaints or paints in the `with_scale` scopes whose whole transform is `abs`,
+    /// from wherever it is called (a deferred draw is drawn after its scopes have closed).
+    pub(crate) fn with_scale_transform<R>(&mut self, abs: Option<ScaleTransform>, f: impl FnOnce(&mut Self) -> R) -> R {
+        let Some(abs) = abs else { return f(self) };
+        let around = self.scale_stack.last().copied().unwrap_or_default();
+        let mask = ContentMask { bounds: abs.invert_bounds(around.apply_bounds(self.content_mask().bounds)) };
+        self.content_mask_stack.push(mask);
+        self.scale_stack.push(abs);
+        let painting = self.invalidator.phase() == DrawPhase::Paint;
+        let saved = (self.paint_scale, self.paint_translation);
+        if painting {
+            let device = self.scale_factor;
+            self.paint_scale = abs.scale;
+            // Whole device pixels, so glyph sprites stay on the pixel grid they were rasterized for.
+            self.paint_translation = Some(point(
+                ScaledPixels((abs.offset.x.0 * device).round()),
+                ScaledPixels((abs.offset.y.0 * device).round()),
+            ));
+        }
+        let result = f(self);
+        (self.paint_scale, self.paint_translation) = saved;
+        self.scale_stack.pop();
+        self.content_mask_stack.pop();
+        result
+    }
+
+    /// The whole transform of the `with_scale` scopes being drawn, if any.
+    pub fn current_scale(&self) -> Option<ScaleTransform> {
+        self.scale_stack.last().copied()
+    }
+
+    /// Puts a primitive in the next frame, moved where the current `with_scale` scope draws it.
+    fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
+        let mut primitive = primitive.into();
+        if let Some(d) = self.paint_translation {
+            primitive.translate(d);
+        }
+        self.next_frame.scene.insert_primitive(primitive);
     }
 
     /// Updates the global element offset relative to the current offset. This is used to implement
@@ -3624,6 +3763,7 @@ impl Window {
             priority,
             element: Some(element),
             absolute_offset,
+            scale: self.scale_stack.last().copied(),
             prepaint_range: PrepaintStateIndex::default()..PrepaintStateIndex::default(),
             paint_range: PaintIndex::default()..PaintIndex::default(),
         });
@@ -3640,9 +3780,11 @@ impl Window {
         let content_mask = self.content_mask();
         let clipped_bounds = bounds.intersect(&content_mask.bounds);
         if !clipped_bounds.is_empty() {
-            self.next_frame
-                .scene
-                .push_layer(self.cover_bounds(clipped_bounds));
+            let mut layer = self.cover_bounds(clipped_bounds);
+            if let Some(d) = self.paint_translation {
+                layer.origin = layer.origin + d;
+            }
+            self.next_frame.scene.push_layer(layer);
         }
 
         let result = f(self);
@@ -3677,7 +3819,7 @@ impl Window {
                 continue;
             }
             let shadow_bounds = (bounds + shadow.offset).dilate(shadow.spread_radius);
-            self.next_frame.scene.insert_primitive(Shadow {
+            self.insert_primitive(Shadow {
                 order: 0,
                 blur_radius: shadow.blur_radius.scale(scale_factor),
                 bounds: self.cover_bounds(shadow_bounds),
@@ -3722,7 +3864,7 @@ impl Window {
                 bottom_right: (corner_radii.bottom_right - shadow.spread_radius).max(zero),
                 bottom_left: (corner_radii.bottom_left - shadow.spread_radius).max(zero),
             };
-            self.next_frame.scene.insert_primitive(Shadow {
+            self.insert_primitive(Shadow {
                 order: 0,
                 blur_radius: shadow.blur_radius.scale(scale_factor),
                 bounds: self.cover_bounds(hole),
@@ -3752,7 +3894,7 @@ impl Window {
         let opacity = self.element_opacity();
         let snapped_bounds = self.snap_bounds(quad.bounds);
         let snapped_border_widths = self.snap_border_widths(quad.border_widths);
-        self.next_frame.scene.insert_primitive(Quad {
+        self.insert_primitive(Quad {
             order: 0,
             bounds: snapped_bounds,
             content_mask: self.snapped_content_mask(),
@@ -3776,9 +3918,7 @@ impl Window {
         path.content_mask = content_mask;
         let color: Background = color.into();
         path.color = color.opacity(opacity);
-        self.next_frame
-            .scene
-            .insert_primitive(path.scale(scale_factor));
+        self.insert_primitive(path.scale(scale_factor));
     }
 
     /// Paint an underline into the scene for the next frame at the current z-index.
@@ -3805,7 +3945,7 @@ impl Window {
         };
         let element_opacity = self.element_opacity();
 
-        self.next_frame.scene.insert_primitive(Underline {
+        self.insert_primitive(Underline {
             order: 0,
             pad: 0,
             bounds,
@@ -3835,7 +3975,7 @@ impl Window {
         };
         let opacity = self.element_opacity();
 
-        self.next_frame.scene.insert_primitive(Underline {
+        self.insert_primitive(Underline {
             order: 0,
             pad: 0,
             bounds,
@@ -3908,7 +4048,7 @@ impl Window {
             let content_mask = self.snapped_content_mask();
 
             if subpixel_rendering {
-                self.next_frame.scene.insert_primitive(SubpixelSprite {
+                self.insert_primitive(SubpixelSprite {
                     order: 0,
                     pad: 0,
                     bounds,
@@ -3918,7 +4058,7 @@ impl Window {
                     transformation: TransformationMatrix::unit(),
                 });
             } else {
-                self.next_frame.scene.insert_primitive(MonochromeSprite {
+                self.insert_primitive(MonochromeSprite {
                     order: 0,
                     pad: 0,
                     bounds,
@@ -3999,7 +4139,7 @@ impl Window {
             let content_mask = self.snapped_content_mask();
             let opacity = self.element_opacity();
 
-            self.next_frame.scene.insert_primitive(PolychromeSprite {
+            self.insert_primitive(PolychromeSprite {
                 order: 0,
                 pad: 0,
                 grayscale: false,
@@ -4065,7 +4205,7 @@ impl Window {
             .map_origin(|value| ScaledPixels(round_half_toward_zero(value.0)))
             .map_size(|size| size.ceil());
 
-        self.next_frame.scene.insert_primitive(MonochromeSprite {
+        self.insert_primitive(MonochromeSprite {
             order: 0,
             pad: 0,
             bounds: final_bounds,
@@ -4114,7 +4254,7 @@ impl Window {
         let corner_radii = corner_radii.scale(self.scale_factor());
         let opacity = self.element_opacity();
 
-        self.next_frame.scene.insert_primitive(PolychromeSprite {
+        self.insert_primitive(PolychromeSprite {
             order: 0,
             pad: 0,
             grayscale,
@@ -4138,7 +4278,7 @@ impl Window {
 
         let bounds = self.snap_bounds(bounds);
         let content_mask = self.snapped_content_mask();
-        self.next_frame.scene.insert_primitive(PaintSurface {
+        self.insert_primitive(PaintSurface {
             order: 0,
             bounds,
             content_mask,
@@ -4263,6 +4403,7 @@ impl Window {
             bounds,
             content_mask,
             behavior,
+            transform: self.scale_stack.last().copied(),
         };
         self.next_frame.hitboxes.push(hitbox.clone());
         hitbox
@@ -4360,7 +4501,7 @@ impl Window {
             let cx = self.to_async(cx);
             self.next_frame
                 .input_handlers
-                .push(Some(PlatformInputHandler::new(cx, Box::new(input_handler))));
+                .push(Some(PlatformInputHandler::new(cx, Box::new(input_handler)).scaled(self.scale_stack.last().copied())));
         }
     }
 
@@ -4375,10 +4516,18 @@ impl Window {
     ) {
         self.invalidator.debug_assert_paint();
 
+        let scale = self.scale_stack.last().copied();
         self.next_frame.mouse_listeners.push(Some(Box::new(
             move |event: &dyn Any, phase: DispatchPhase, window: &mut Window, cx: &mut App| {
-                if let Some(event) = event.downcast_ref() {
-                    listener(event, phase, window, cx)
+                if let Some(event) = event.downcast_ref::<Event>() {
+                    match scale {
+                        None => listener(event, phase, window, cx),
+                        Some(t) => {
+                            let saved = window.listener_scale.replace(t);
+                            listener(&event.scaled(&t), phase, window, cx);
+                            window.listener_scale = saved;
+                        }
+                    }
                 }
             },
         )));

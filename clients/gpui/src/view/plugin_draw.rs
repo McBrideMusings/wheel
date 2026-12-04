@@ -29,8 +29,8 @@ pub const COMPONENTS: &[&str] = &[
 /// Every modifier name `Draw::modifier` applies; any other draws the warning marker.
 pub const MODIFIERS: &[&str] = &[
     "accessibilityLabel", "animation", "background", "clipShape", "disabled", "fixedSize", "font", "fontWeight", "foregroundStyle", "frame",
-    "help", "hoverEffect", "layoutPriority", "lineLimit", "monospacedDigit", "multilineTextAlignment", "offset", "onHover", "opacity",
-    "overlay", "padding", "pointerStyle", "textCase", "textSelection", "tint", "tracking", "truncationMode",
+    "help", "hoverEffect", "layoutPriority", "lineLimit", "magnifyGesture", "monospacedDigit", "multilineTextAlignment", "offset", "onHover",
+    "opacity", "overlay", "padding", "pointerStyle", "scaleEffect", "textCase", "textSelection", "tint", "tracking", "truncationMode",
 ];
 
 /// A colour name a modifier may give (`paneColor`, Modifiers.swift), as RGBA in the dark
@@ -609,6 +609,23 @@ impl Draw<'_> {
                 let at = |k: &str| arg.get(k).and_then(Json::as_f64).unwrap_or(0.) as f32;
                 wrap().relative().left(px(at("x"))).top(px(at("y"))).child(el).into_any_element()
             }
+            "scaleEffect" => match scale_effect(arg) {
+                Some((scale, anchor)) => Scaled { child: Some(wrap().child(el).into_any_element()), scale, anchor }.into_any_element(),
+                None => return Err(el),
+            },
+            "magnifyGesture" if arg.is_object() => {
+                let key = format!("{}#{i}", n.id);
+                // The pinch shows at once; the script's answer takes over from it (`Magnify::shown`).
+                let mods = n.props.get("modifiers").cloned().unwrap_or(Json::Null);
+                let local = self.host.magnify.get(&key).map_or(1., |m| m.shown(&mods));
+                let (pane, id) = (self.pane.to_owned(), n.id.clone());
+                let pinch = wrap().id(el_id(self.pane, &n.id, &format!("magnify{i}"))).child(el).on_pinch(cx.listener(move |this, e: &gpui::PinchEvent, _, cx| {
+                    this.plugin_magnify(&pane, &id, i, e, &mods, cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                }));
+                if local == 1. { pinch.into_any_element() } else { Scaled { child: Some(pinch.into_any_element()), scale: local, anchor: (0.5, 0.5) }.into_any_element() }
+            }
             "lineLimit" => match arg.as_f64().filter(|f| *f >= 1.) { Some(l) => wrap().line_clamp(l as usize).text_ellipsis().child(el).into_any_element(), None => return Err(el) },
             "fixedSize" => wrap().flex_none().whitespace_nowrap().child(el).into_any_element(),
             "help" => match arg.as_str() {
@@ -632,6 +649,123 @@ impl Draw<'_> {
             "monospacedDigit" | "truncationMode" | "multilineTextAlignment" | "textCase" | "textSelection" | "tracking" | "accessibilityLabel" | "layoutPriority" | "animation" => el,
             _ => return Err(el),
         })
+    }
+}
+
+/// `scaleEffect`'s argument as a scale and its anchor (a unit point in the view): a number about the
+/// centre, or `{scale, anchor}` with a SwiftUI `UnitPoint` name. None for anything else, which shows the marker.
+fn scale_effect(arg: &Json) -> Option<(f32, (f32, f32))> {
+    let (scale, anchor) = match arg {
+        Json::Number(n) => (n.as_f64()?, "center"),
+        Json::Object(d) => (d.get("scale")?.as_f64()?, d.get("anchor").map_or(Some("center"), Json::as_str)?),
+        _ => return None,
+    };
+    let anchor = match anchor {
+        "center" => (0.5, 0.5),
+        "top" => (0.5, 0.),
+        "bottom" => (0.5, 1.),
+        "leading" => (0., 0.5),
+        "trailing" => (1., 0.5),
+        "topLeading" | "zero" => (0., 0.),
+        "topTrailing" => (1., 0.),
+        "bottomLeading" => (0., 1.),
+        "bottomTrailing" => (1., 1.),
+        _ => return None,
+    };
+    (scale.is_finite() && scale > 0.).then_some((scale as f32, anchor))
+}
+
+/// SwiftUI's `scaleEffect`: its child laid out as it is, and drawn (and hit) scaled about `anchor`.
+struct Scaled {
+    child: Option<gpui::AnyElement>,
+    scale: f32,
+    anchor: (f32, f32),
+}
+
+impl Scaled {
+    fn origin(&self, b: gpui::Bounds<gpui::Pixels>) -> gpui::Point<gpui::Pixels> {
+        gpui::point(b.origin.x + b.size.width * self.anchor.0, b.origin.y + b.size.height * self.anchor.1)
+    }
+}
+
+impl gpui::IntoElement for Scaled {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl gpui::Element for Scaled {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+    fn request_layout(&mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>, window: &mut Window, cx: &mut App) -> (gpui::LayoutId, ()) {
+        (self.child.as_mut().expect("laid out once").request_layout(window, cx), ())
+    }
+    fn prepaint(&mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>, bounds: gpui::Bounds<gpui::Pixels>, _: &mut (), window: &mut Window, cx: &mut App) {
+        let (origin, scale) = (self.origin(bounds), self.scale);
+        let child = self.child.as_mut().expect("laid out once");
+        window.with_scale(origin, scale, |window| child.prepaint(window, cx));
+    }
+    fn paint(&mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>, bounds: gpui::Bounds<gpui::Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
+        let (origin, scale) = (self.origin(bounds), self.scale);
+        let child = self.child.as_mut().expect("laid out once");
+        window.with_scale(origin, scale, |window| child.paint(window, cx));
+    }
+}
+
+/// One `magnifyGesture`'s pinch: how far it has magnified since it began, and how much of that the
+/// script's view already shows. While a raise is unanswered no other change is raised, so the view
+/// shows the pinch beyond the script's answer and never twice.
+#[derive(Clone, Debug, Default)]
+pub struct Magnify {
+    /// The magnification since the pinch began (SwiftUI's `MagnifyGesture.Value.magnification`).
+    now: f32,
+    /// The magnification the last raise sent, and the view's modifiers when it was sent: a new list
+    /// is the script's answer.
+    raised: f32,
+    under: Json,
+    /// The magnification the script's view showed before the raise in flight.
+    answered: f32,
+    pending: bool,
+    ended: bool,
+}
+
+impl Magnify {
+    /// The scale the client draws over the script's view, the view's modifiers now being `mods`.
+    pub fn shown(&self, mods: &Json) -> f32 {
+        let answered = if self.pending && *mods != self.under { self.raised } else { self.answered };
+        if self.ended && *mods != self.under { 1. } else { self.now / answered }
+    }
+
+    /// A pinch event: what to raise, if anything, as (magnification, ended).
+    pub fn event(&mut self, phase: gpui::TouchPhase, delta: f32, mods: &Json) -> Option<(f32, bool)> {
+        if matches!(phase, gpui::TouchPhase::Started) || self.ended || self.now == 0. {
+            *self = Magnify { now: 1., raised: 1., answered: 1., under: mods.clone(), ..Default::default() };
+        }
+        if self.pending && *mods != self.under {
+            self.answered = self.raised;
+            self.pending = false;
+        }
+        self.now *= 1. + delta;
+        let ended = matches!(phase, gpui::TouchPhase::Ended);
+        if self.pending && !ended {
+            return None;
+        }
+        self.ended = ended;
+        self.raised = self.now;
+        self.under = mods.clone();
+        self.pending = true;
+        Some((self.now, ended))
+    }
+
+    pub fn json(&self) -> Json {
+        serde_json::json!({"magnification": self.now, "raised": self.raised, "answered": self.answered, "pending": self.pending, "ended": self.ended})
     }
 }
 
@@ -808,5 +942,70 @@ mod tests {
         assert!(unknown.is_empty(), "the gallery names {unknown:?}, which COMPONENTS does not list");
         let unknown: Vec<&String> = mods.iter().filter(|m| !MODIFIERS.contains(&m.as_str()) && !MARKED.contains(&m.as_str())).collect();
         assert!(unknown.is_empty(), "the gallery names modifiers {unknown:?}, which MODIFIERS does not list");
+    }
+
+    #[test]
+    fn scale_effect_reads_a_number_or_a_scale_and_a_unit_point() {
+        assert_eq!(scale_effect(&serde_json::json!(0.5)), Some((0.5, (0.5, 0.5))));
+        assert_eq!(scale_effect(&serde_json::json!({"scale": 2, "anchor": "topLeading"})), Some((2., (0., 0.))));
+        assert_eq!(scale_effect(&serde_json::json!({"scale": 2, "anchor": "nowhere"})), None);
+        assert_eq!(scale_effect(&serde_json::json!(0)), None);
+        assert_eq!(scale_effect(&serde_json::json!("big")), None);
+    }
+
+    #[test]
+    fn a_pinch_raises_while_unanswered_only_at_its_end_and_shows_beyond_the_answer() {
+        use gpui::TouchPhase::{Ended, Moved, Started};
+        let (a, b) = (serde_json::json!([{"scaleEffect": 1}]), serde_json::json!([{"scaleEffect": 1.1}]));
+        let mut m = Magnify::default();
+        assert_eq!(m.event(Started, 0.1, &a), Some((1.1, false)));
+        // Unanswered: the next change is not raised, and the view shows the whole pinch itself.
+        assert_eq!(m.event(Moved, 0.0, &a), None);
+        assert!((m.shown(&a) - 1.1).abs() < 1e-6);
+        // The script answered with 1.1: the client shows only what is beyond it, and raises again.
+        assert!((m.shown(&b) - 1.).abs() < 1e-6);
+        let r = m.event(Moved, 0.1, &b).unwrap();
+        assert!((r.0 - 1.21).abs() < 1e-5 && !r.1);
+        assert!((m.shown(&b) - 1.1).abs() < 1e-5);
+        // The end is raised even while a change is unanswered, and once answered nothing is drawn over the view.
+        let r = m.event(Ended, 0., &b).unwrap();
+        assert!(r.1);
+        assert_eq!(m.shown(&a), 1.);
+        // A new pinch starts from 1.
+        assert_eq!(m.event(Started, 0.5, &a), Some((1.5, false)));
+    }
+
+    struct Probe(Rc<RefCell<Vec<(f32, f32)>>>, f32);
+
+    impl Render for Probe {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let hits = self.0.clone();
+            let target = div().id("target").size_full().on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, _| {
+                hits.borrow_mut().push((f32::from(e.position.x), f32::from(e.position.y)));
+            });
+            div().size_full().child(div().w(px(200.)).h(px(100.)).child(Scaled { child: Some(target.into_any_element()), scale: self.1, anchor: (0.5, 0.5) }))
+        }
+    }
+
+    /// A press reaches a scaled view where it shows, in the view's own points, and misses where it
+    /// would be unscaled.
+    #[gpui::test]
+    fn a_scaled_view_is_hit_where_it_shows(cx: &mut gpui::TestAppContext) {
+        let hits = Rc::new(RefCell::new(vec![]));
+        let window = cx.add_window({
+            let hits = hits.clone();
+            move |_, _| Probe(hits, 0.5)
+        });
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+        // 200×100 at half size about its centre shows at (50, 25)–(150, 75).
+        cx.simulate_click(gpui::point(px(10.), px(10.)), gpui::Modifiers::none());
+        assert!(hits.borrow().is_empty(), "a press outside the scaled view hit it: {:?}", hits.borrow());
+        cx.simulate_click(gpui::point(px(60.), px(30.)), gpui::Modifiers::none());
+        assert_eq!(*hits.borrow(), vec![(20., 10.)]);
+        cx.simulate_click(gpui::point(px(149.), px(74.)), gpui::Modifiers::none());
+        assert_eq!(hits.borrow().len(), 2);
+        cx.simulate_click(gpui::point(px(160.), px(80.)), gpui::Modifiers::none());
+        assert_eq!(hits.borrow().len(), 2);
     }
 }
