@@ -957,6 +957,7 @@ pub fn open_saved(cx: &mut App, endpoint: daemon::Endpoint, space: Option<String
                 let handle = open_window_as(cx, endpoint, w.session, shown, hidden, Opening::Main, w.place)?;
                 let _ = handle.update(cx, |client, _, cx| {
                     client.set_sidebar(w.sidebar);
+                    client.sidebar_collapsed = w.collapsed.into_iter().collect();
                     client.set_window_name(w.name);
                     client.set_pinned(w.pinned);
                     client.restore_view(w.mode, w.zoomed);

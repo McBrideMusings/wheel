@@ -154,11 +154,13 @@ impl Client {
             let mine = sidebar::Section {
                 host: here.clone(),
                 here: true,
+                collapsed: self.sidebar_collapsed.contains(&here),
                 sessions: self.sessions.iter().map(|s| (s.id.clone(), s.spaces.iter().filter(|id| self.spaces.iter().any(|sp| &sp.id == *id && !r.unplaced(&here, sp))).cloned().collect())).collect(),
             };
             let other = |g: &crate::directory::Group| sidebar::Section {
                 host: g.key.clone(),
                 here: false,
+                collapsed: self.sidebar_collapsed.contains(&g.key),
                 sessions: g.tabs.iter().map(|(session, tabs)| (session.clone(), tabs.iter().filter(|t| !t.background || r.is_placed(&g.key, &t.id)).map(|t| t.id.clone()).collect())).collect(),
             };
             let listed = groups.iter().any(|g| g.key == here);
@@ -231,6 +233,15 @@ impl Client {
             self.close_space_menu();
             self.close_preview();
         }
+    }
+    /// Fold `host`'s sessions under its heading, or unfold them.
+    pub fn fold_host(&mut self, host: &str) {
+        let folded = !self.sidebar_collapsed.remove(host);
+        if folded {
+            self.sidebar_collapsed.insert(host.to_owned());
+        }
+        self.press(format!("sidebar {} {host}", if folded { "fold" } else { "unfold" }));
+        self.publish();
     }
     pub fn toggle_sidebar(&mut self) {
         self.set_sidebar(!self.sidebar_open);
@@ -1325,10 +1336,13 @@ impl Client {
             "top": {"toggle": rect(top.toggle), "eye": rect(top.eye), "palette": rect(top.palette), "new": rect(top.new)},
             "footer": sidebar::footer(r).iter().zip(["settings", "add-host"]).map(|(f, name)| json!({"id": name, "frame": rect(*f)})).collect::<Vec<_>>(),
             "scroll": self.sidebar_scroll, "content": placed.content, "list": [r.x, sidebar::TOP_H, r.w, sidebar::list_height(r)],
-            "hosts": placed.hosts.iter().map(|(key, f)| json!({"host": key, "frame": rect(*f)})).collect::<Vec<_>>(),
+            "hosts": placed.hosts.iter().map(|(key, f)| {
+                let [new, fold] = sidebar::heading_buttons(*f);
+                json!({"host": key, "frame": rect(*f), "collapsed": self.sidebar_collapsed.contains(key), "new": rect(new), "fold": rect(fold)})
+            }).collect::<Vec<_>>(),
             "sessions": placed.labels.iter().map(|l| json!({"host": l.host, "session": l.session, "name": self.sidebar_session_name(&l.host, &l.session), "frame": rect(l.rect)})).collect::<Vec<_>>(),
             "away": placed.away.iter().map(|t| json!({"host": t.host, "session": t.session, "id": t.id, "name": away_tab(&crate::directory::groups(), &t.host, &t.id).map(|a| a.name.clone()), "frame": rect(t.rect)})).collect::<Vec<_>>(),
-            "new_session": rect(placed.new_session),
+            "new_sessions": placed.new_sessions.iter().map(|(host, f)| json!({"host": host, "frame": rect(*f)})).collect::<Vec<_>>(),
             "drag": self.space_drag.as_ref().map(|d| json!({"space": d.space, "target": d.target.as_ref().map(describe_target), "insertion": self.space_drag_insertion().map(|(_, i)| i), "insertion_session": self.space_drag_insertion().map(|(s, _)| s), "hint": self.space_drag_hint(),
                 "screen": d.screen.map(|(x, y)| [x, y]), "measured": self.space_drag_world.as_ref().map(|w| json!({"origin": [w.origin.0, w.origin.1], "windows": w.windows.iter().filter(|d| !d.little).map(|d| d.id.clone()).collect::<Vec<_>>(), "popover": w.popover.as_ref().map(|p| p.cards.len())}))})),
             // A drag from any window, as this window draws it.
@@ -1404,15 +1418,39 @@ impl Client {
         // The list between the top row and the bottom row scrolls; what is outside it is not built.
         let list_h = sidebar::list_height(r);
         let mut inner = div().absolute().left_0().top(px(-sidebar::TOP_H)).w(px(r.w)).h(px(r.h));
-        // A host's heading: its machine glyph and name.
+        // A host's heading: its machine glyph and name, and while the pointer is over it New Session
+        // and the fold; a folded host keeps its fold showing.
         for (key, rect) in placed.hosts.iter().filter(|(_, rect)| sidebar::in_list(*rect, r)) {
             let group = groups.iter().find(|g| &g.key == key);
             let up = group.is_none_or(|g| g.up);
             let colour = if up { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY };
             let name = if key == "local" { "This Mac".to_owned() } else { group.map_or_else(|| key.clone(), |g| g.name.clone()) };
-            inner = inner.child(div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).px(px(10.)).flex().items_center().gap(px(8.))
-                .child(div().w(px(racks::desktop::SIDEBAR_TILE)).flex_none().flex().justify_center().children(self.symbol(group.map_or("laptopcomputer", |g| g.icon()), 14., colour)))
-                .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(colour)).child(name)));
+            let folded = self.sidebar_collapsed.contains(key);
+            let hover = gpui::SharedString::from(format!("sidebar-host-{key}"));
+            let [new, fold] = sidebar::heading_buttons(*rect);
+            let button = |id: String, at: Rect, tip: &'static str| div().id(gpui::SharedString::from(id)).tooltip(crate::tooltip::tip(tip)).absolute().left(px(at.x - rect.x)).top(px(at.y - rect.y)).w(px(at.w)).h(px(at.h))
+                .flex().items_center().justify_center().rounded(px(at.w / 2.)).cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)));
+            let (new_host, fold_host) = (key.clone(), key.clone());
+            inner = inner.child(div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).group(hover.clone())
+                .child(div().size_full().px(px(10.)).pr(px(2. * sidebar::HEAD_BUTTON + 8.)).flex().items_center().gap(px(8.))
+                    .child(div().w(px(racks::desktop::SIDEBAR_TILE)).flex_none().flex().justify_center().children(self.symbol(group.map_or("laptopcomputer", |g| g.icon()), 14., colour)))
+                    .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(colour)).child(name)))
+                .when(up, |d| d.child(button(format!("sidebar-host-new-{key}"), new, "New Session")
+                    .invisible().group_hover(hover.clone(), |s| s.visible())
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.sidebar_new_session(&new_host);
+                        cx.notify();
+                    }))
+                    .children(self.symbol("plus.rectangle.on.rectangle", 13., racks::TEXT_SECONDARY))))
+                .child(button(format!("sidebar-host-fold-{key}"), fold, if folded { "Show Sessions" } else { "Hide Sessions" })
+                    .when(!folded, |d| d.invisible().group_hover(hover.clone(), |s| s.visible()))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.fold_host(&fold_host);
+                        cx.notify();
+                    }))
+                    .children(self.symbol(if folded { "chevron.right" } else { "chevron.down" }, 11., racks::TEXT_SECONDARY))));
         }
 
         // A session's divider: its name. A right press offers the session's menu.
@@ -1511,13 +1549,14 @@ impl Client {
             inner = inner.child(el);
         }
 
-        if sidebar::in_list(placed.new_session, r) {
-            let rect = placed.new_session;
+        // New Session under a host with no session.
+        for (host, rect) in placed.new_sessions.iter().filter(|(_, rect)| sidebar::in_list(*rect, r)) {
+            let (host, rect) = (host.clone(), *rect);
             inner = inner.child(div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).px(px(10.)).rounded_full().flex().items_center().gap(px(8.))
                 .cursor_pointer().hover(|s| s.bg(rgb(racks::TITLEBAR_HOST_PILL)))
-                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.sidebar_new_session();
+                    this.sidebar_new_session(&host);
                     cx.notify();
                 }))
                 .child(div().w(px(racks::desktop::SIDEBAR_TILE)).flex_none().flex().justify_center().children(self.symbol("plus.rectangle.on.rectangle", 14., racks::TEXT_SECONDARY)))
@@ -1569,10 +1608,14 @@ impl Client {
         self.press(format!("tab {host}:{space}"));
         crate::directory::ask(crate::directory::Ask::Show { window: self.window_id.clone(), server: host.to_owned(), session: session.to_owned(), space: space.to_owned() });
     }
-    /// The sidebar's New Session: a session on the window's host.
-    pub fn sidebar_new_session(&mut self) {
-        self.press("sidebar new-session".into());
-        self.new_session_named(None);
+    /// The sidebar's New Session on `host`: on another host it moves this window there.
+    pub fn sidebar_new_session(&mut self, host: &str) {
+        self.press(format!("sidebar new-session {host}"));
+        if host == self.server() {
+            self.new_session_named(None);
+        } else {
+            crate::directory::ask(crate::directory::Ask::NewSession { window: self.window_id.clone(), server: host.to_owned() });
+        }
     }
     /// A tab row's pill with its mark: the first pane's tile, the tiles of two more peeking above
     /// it, and the status dot of the tab's most urgent pane. The caller adds the name.

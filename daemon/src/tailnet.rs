@@ -43,15 +43,25 @@ const API_WAIT: Duration = Duration::from_secs(10);
 pub(crate) struct Tailnet {
     info: Mutex<TailnetInfo>,
     open: Mutex<HashMap<u64, (Caller, Own, CancellationToken)>>,
-    /// Why the running node cannot present a certificate.
-    cert_problem: Mutex<Option<String>>,
+    cert: Mutex<Cert>,
+}
+
+/// Whether the running node can present a certificate, so `https` at its address answers.
+#[derive(Clone, Default)]
+enum Cert {
+    /// None fetched yet: a first one comes from Let's Encrypt and takes tens of seconds.
+    #[default]
+    Waiting,
+    Ready,
+    Failed(String),
 }
 
 impl Tailnet {
     pub(crate) fn info(&self) -> TailnetInfo {
         let info = self.info.lock().unwrap().clone();
-        match (info.state, self.cert_problem.lock().unwrap().clone()) {
-            (TailnetState::Running, Some(problem)) => TailnetInfo { state: TailnetState::Failed, problem: Some(problem), ..info },
+        match (info.state, self.cert.lock().unwrap().clone()) {
+            (TailnetState::Running, Cert::Waiting) => TailnetInfo { state: TailnetState::Starting, ..info },
+            (TailnetState::Running, Cert::Failed(problem)) => TailnetInfo { state: TailnetState::Failed, problem: Some(problem), ..info },
             _ => info,
         }
     }
@@ -290,11 +300,15 @@ struct Certificate {
 impl Certificate {
     async fn acceptor(&self) -> anyhow::Result<TlsAcceptor> {
         let fetched = self.fetch().await;
-        let problem = fetched.as_ref().err().map(|e| format!("{e:#}"));
-        if let Some(problem) = &problem {
-            tracing::error!(problem, "tailnet certificate");
-        }
-        report(&self.state, |t| *t.cert_problem.lock().unwrap() = problem);
+        let cert = match &fetched {
+            Ok(_) => Cert::Ready,
+            Err(e) => {
+                let problem = format!("{e:#}");
+                tracing::error!(problem, "tailnet certificate");
+                Cert::Failed(problem)
+            }
+        };
+        report(&self.state, |t| *t.cert.lock().unwrap() = cert);
         fetched
     }
 
@@ -610,7 +624,7 @@ async fn session(state: Arc<AppState>, dir: PathBuf, name: String, stop: Cancell
         std::io::Result::Ok((node, api))
     })
     .await??;
-    report(&state, |t| *t.cert_problem.lock().unwrap() = None);
+    report(&state, |t| *t.cert.lock().unwrap() = Cert::Waiting);
     let node = Arc::new(node);
     let mut serving: Option<tokio::task::JoinHandle<anyhow::Result<()>>> = None;
     let ran = async {
@@ -713,6 +727,19 @@ pub fn start(state: &Arc<AppState>, support: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn running_waits_for_the_certificate() {
+        let tailnet = Tailnet::default();
+        let url = Some("https://node.example".to_string());
+        tailnet.set(TailnetInfo { state: TailnetState::Running, url: url.clone(), ..Default::default() });
+        assert_eq!(tailnet.info().state, TailnetState::Starting);
+        assert_eq!(tailnet.info().url, url);
+        *tailnet.cert.lock().unwrap() = Cert::Ready;
+        assert_eq!(tailnet.info().state, TailnetState::Running);
+        *tailnet.cert.lock().unwrap() = Cert::Failed("no certificate".into());
+        assert_eq!(tailnet.info().state, TailnetState::Failed);
+    }
 
     fn person(user: i64, login: &str) -> Caller {
         Caller { node: "n1".into(), user, login: login.into(), ..Default::default() }
