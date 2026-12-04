@@ -4657,7 +4657,7 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
     // The lit button returns to Spaces and the view's script ends.
     click_chip(window, Hit::View("board/main".into()), cx).await?;
     ensure!(title_state(cx)?["mode"] == "spaces" && preview(cx)?.is_null() && row_ids(&title_state(cx)?) == order, "the lit board button did not take the view back to Spaces: {}", title_state(cx)?["mode"]);
-    // The actions ⌥⌘1 and ⌥⌘2 run take the window to each mode too.
+    // Show Agents and ⌥⌘1's Show Spaces take the window to each mode too.
     for (action, mode) in [("mode-agents", "agents"), ("mode-spaces", "spaces")] {
         ensure!(window.update(cx, |c, _, _| c.action_enabled(action))?, "{action} is disabled");
         window.update(cx, |c, _, cx| c.run_action(action, cx))?;

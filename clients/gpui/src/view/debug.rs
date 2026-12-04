@@ -813,6 +813,15 @@ impl Client {
                 self.set_view_pins(pins);
                 None
             }
+            // Settings › General › Views' drop: view `mode=` to place `index=` of the pins
+            // (`to=pinned`), or to More (`to=more`).
+            "/views/move" => {
+                let Some(mode) = q("mode") else { return refuse(BAD, "mode= is required") };
+                let pinned = match q("to").as_deref() { Some("pinned") => true, Some("more") => false, _ => return refuse(BAD, "to is pinned or more") };
+                let index = q("index").and_then(|i| i.parse().ok()).unwrap_or(usize::MAX);
+                self.move_view_pin(&mode, pinned, index);
+                None
+            }
             // The session or mode menu: open (`menu=session|mode`), close, or select a row (`item=`).
             "/titlemenu" => {
                 match q("action").as_deref() {

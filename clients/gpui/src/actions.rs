@@ -35,12 +35,16 @@ pub fn fixed() -> Vec<Action> {
         action("processes", "Processes", None),
         action("pin-on-top", "Pin on Top", None),
         action("mode-spaces", "Show Spaces", Some("opt+cmd+1")),
-        action("mode-agents", "Show Agents", Some("opt+cmd+2")),
+        action("mode-agents", "Show Agents", None),
         action("split-right", "Split Right", Some("cmd+d")),
         action("split-down", "Split Down", Some("shift+cmd+d")),
         action("focus-previous", "Previous Pane", Some("cmd+bracket_left")),
         action("focus-next", "Next Pane", Some("cmd+bracket_right")),
     ];
+    // ⌥⌘2 to ⌥⌘9: the pinned views in pin order (ADR-0064).
+    for n in 1..=crate::view_pins::MAX {
+        list.push(Action { id: format!("pin-{n}"), title: format!("Show Pinned View {n}"), keys: Some(format!("opt+cmd+{}", n + 1)) });
+    }
     for (dir, arrow) in DIRS {
         list.push(Action { id: format!("focus-{dir}"), title: format!("Pane {}", capitalized(dir)), keys: Some(format!("opt+cmd+{arrow}")) });
     }
@@ -63,6 +67,12 @@ pub fn fixed() -> Vec<Action> {
     }
     list.push(action("last-space", "Last Space", Some("cmd+9")));
     list
+}
+
+/// One "Show <title>" action per view in `views` (mode id, title), with no key of its own
+/// (ADR-0064); one a space does not offer is disabled there.
+pub fn view_actions(views: &[(String, String)]) -> Vec<Action> {
+    views.iter().map(|(mode, title)| Action { id: format!("mode-{mode}"), title: format!("Show {title}"), keys: None }).collect()
 }
 
 /// One "show this agent" action per agent whose program was found, in the picker's order.
@@ -90,7 +100,8 @@ pub fn shortcut_groups() -> Vec<(&'static str, Vec<String>)> {
         ("Panes", ["split-right", "split-down", "close-pane", "focus-previous", "focus-next", "focus-left", "focus-right", "focus-up", "focus-down",
             "resize-left", "resize-right", "resize-up", "resize-down", "equalize-splits", "zoom-pane"].map(String::from).to_vec()),
         ("Spaces", spaces),
-        ("Windows", ["new-session", "new-window", "close-window", "rename-window", "open-folder", "toggle-sidebar", "processes", "pin-on-top", "mode-spaces", "mode-agents", "settings", "command-palette", "shortcuts"].map(String::from).to_vec()),
+        ("Windows", ["new-session", "new-window", "close-window", "rename-window", "open-folder", "toggle-sidebar", "processes", "pin-on-top", "settings", "command-palette", "shortcuts"].map(String::from).to_vec()),
+        ("Views", std::iter::once("mode-spaces".to_owned()).chain((1..=crate::view_pins::MAX).map(|n| format!("pin-{n}"))).chain(["mode-agents".to_owned()]).collect()),
         ("Agent", vec!["switch-view".into(), "voice-here".into()]),
     ]
 }

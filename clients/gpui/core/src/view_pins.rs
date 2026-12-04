@@ -35,6 +35,14 @@ impl Pins {
     pub fn json(&self) -> serde_json::Value {
         serde_json::json!({"pins": self.modes, "count": self.count})
     }
+    /// The pins with `mode` moved to place `index` of the pinned list (`pinned`), or to More.
+    pub fn moved(&self, mode: &str, pinned: bool, index: usize) -> Pins {
+        let mut modes: Vec<String> = self.modes.iter().filter(|m| *m != mode).cloned().collect();
+        if pinned {
+            modes.insert(index.min(modes.len()), mode.to_owned());
+        }
+        Pins { modes, count: self.count }
+    }
     /// The pins of `offered` the row draws, in pin order: a pin the shown space does not offer is
     /// left out there, and no more than the count.
     pub fn shown<'a>(&'a self, offered: &'a [String]) -> impl Iterator<Item = &'a String> + 'a {
@@ -68,5 +76,14 @@ mod tests {
         assert_eq!(Pins::parse(r#"{"count": 40}"#).count, MAX);
         assert_eq!(Pins::parse("not json"), Pins::default());
         assert_eq!(Pins::parse(&pins.json().to_string()), pins);
+    }
+
+    #[test]
+    fn a_view_moves_into_the_pins_at_a_place_and_back_to_more() {
+        let pins = Pins { modes: ["agents", "board/main"].map(String::from).into(), count: 3 };
+        assert_eq!(pins.moved("clock/main", true, 1).modes, ["agents", "clock/main", "board/main"]);
+        assert_eq!(pins.moved("agents", true, 9).modes, ["board/main", "agents"]);
+        assert_eq!(pins.moved("agents", false, 0).modes, ["board/main"]);
+        assert_eq!(pins.moved("clock/main", false, 0), pins);
     }
 }
