@@ -217,6 +217,8 @@ pub struct CommandPalette {
     /// Index into `rows`; 0 when there are none.
     pub selected: usize,
     pub rows: Vec<Row>,
+    /// The window shows this Mac's wheeld, so the Finder panel picks a folder it can open.
+    pub finder: bool,
     spaces: Vec<OpenSpace>,
     panes: Vec<OpenPane>,
     artifacts: Vec<ArtifactInfo>,
@@ -228,7 +230,7 @@ pub struct CommandPalette {
 
 impl CommandPalette {
     pub fn new(mode: Mode) -> Self {
-        Self { mode, verb: None, query: String::new(), selected: 0, rows: vec![], spaces: vec![], panes: vec![], artifacts: vec![], recents: vec![], actions: vec![], roots: vec![], listings: HashMap::new() }
+        Self { mode, verb: None, query: String::new(), selected: 0, rows: vec![], finder: true, spaces: vec![], panes: vec![], artifacts: vec![], recents: vec![], actions: vec![], roots: vec![], listings: HashMap::new() }
     }
     /// Whether Esc or Backspace on an empty field steps back instead of closing.
     pub fn is_staged(&self) -> bool {
@@ -272,6 +274,11 @@ impl CommandPalette {
         self.verb = None;
         self.mode = Mode::NewSpace;
         self.query.clear();
+        self.refilter();
+    }
+    /// Show whether the window's wheeld is this Mac's, which decides whether Finder is offered.
+    pub fn set_finder(&mut self, finder: bool) {
+        self.finder = finder;
         self.refilter();
     }
     /// The browsing roots, as absolute paths.
@@ -327,7 +334,7 @@ impl CommandPalette {
     fn refilter(&mut self) {
         self.rows = match self.mode {
             Mode::Root => verb_rows(self.verb, &self.spaces, &self.panes, &self.artifacts, &self.recents, &self.actions, &self.query),
-            Mode::NewSpace => new_space_rows(&self.spaces, &self.recents, &self.roots, &self.listings, &self.query),
+            Mode::NewSpace => new_space_rows(&self.spaces, &self.recents, &self.roots, &self.listings, &self.query, self.finder),
         };
         self.selected = 0;
     }
@@ -363,8 +370,9 @@ type Entry = (Item, Vec<String>);
 
 /// New Space mode. A path query lists the subfolders of its folder, scored by the rest; any
 /// other query scores the recent directories and every root's subfolders. A folder the daemon
-/// could not list gives a "No folder at" row. "Choose in Finder…" is always last.
-fn new_space_rows(spaces: &[OpenSpace], recents: &[RecentDir], roots: &[String], listings: &HashMap<String, Listing>, query: &str) -> Vec<Row> {
+/// could not list gives a "No folder at" row. "Choose in Finder…" is last when `finder`: the
+/// window shows this Mac's wheeld, the only one whose folders the Finder panel shows.
+fn new_space_rows(spaces: &[OpenSpace], recents: &[RecentDir], roots: &[String], listings: &HashMap<String, Listing>, query: &str, finder: bool) -> Vec<Row> {
     let open_id = |dir: &str| spaces.iter().find(|s| s.dir == dir).map(|s| s.id.clone());
     let listed_folder = |d: &DirEntry| (Item::Folder { path: d.path.clone(), space: d.space.clone().or_else(|| open_id(&d.path)) }, vec![d.name.clone()]);
     let mut items: Vec<Entry> = vec![];
@@ -399,7 +407,9 @@ fn new_space_rows(spaces: &[OpenSpace], recents: &[RecentDir], roots: &[String],
         Some((item @ Item::Missing { .. }, _)) => vec![Row { item: item.clone(), score: 0 }],
         _ => rank(items, &needle),
     };
-    rows.push(Row { item: Item::OpenFolder { choose_in_finder: true }, score: 0 });
+    if finder {
+        rows.push(Row { item: Item::OpenFolder { choose_in_finder: true }, score: 0 });
+    }
     rows
 }
 
@@ -579,6 +589,16 @@ mod tests {
         p.type_text("/nowhere/");
         p.listed("/nowhere", Listing { dirs: vec![], error: Some("no such folder".into()) });
         assert_eq!(p.rows[0].item.title(), "No folder at /nowhere/");
+    }
+
+    #[test]
+    fn a_window_on_another_machine_offers_no_finder() {
+        let mut p = palette();
+        p.enter_new_space();
+        p.set_finder(false);
+        p.type_text("~/");
+        p.listed("~/", Listing { dirs: vec![DirEntry { name: "src".into(), path: "/home/me/src".into(), space: None }], error: None });
+        assert_eq!(p.rows.iter().map(Row::id).collect::<Vec<_>>(), ["folder:/home/me/src"]);
     }
 
     #[test]
