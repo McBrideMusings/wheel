@@ -422,6 +422,8 @@ pub struct Client {
     pub title_buttons: HashMap<String, Vec<TitleButtonInfo>>,
     /// Each space's plugin views by space id (`views_changed`, ADR-0064).
     pub views: HashMap<String, Vec<wheel_proto::ViewInfo>>,
+    /// The address of the view this frame draws over the grid area: its embeds are placed and attached as a drawn plugin pane's are.
+    view_drawn: Option<String>,
     title_asked: HashSet<String>,
     /// What each space's `[strip] command` last printed (ADR-0034), by space id; a space not here
     /// draws the built-in usage strip.
@@ -479,6 +481,8 @@ pub struct Client {
     pub server_started: Option<u64>,
     /// The spaces sidebar is shown (SpacesSidebar.swift); the spaces row of chips stands in when it is not.
     pub sidebar_open: bool,
+    /// The hosts folded in the sidebar, by `Endpoint::server` key.
+    pub sidebar_collapsed: std::collections::BTreeSet<String>,
     /// How far the sidebar's list is scrolled up, in points.
     pub sidebar_scroll: f32,
     /// The sidebar's symbols are in the cache.
@@ -635,11 +639,11 @@ impl Client {
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, recent_dirs: vec![], palette_artifacts: vec![], palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, asking: None, after_switch: None, routed: vec![], actions_log: vec![], close_window_requested: false,
             settings_open: false, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), settings_status_poll: false, settings_edit: None, settings_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, running: Default::default(),
-            posted: vec![], toast_sources, title_buttons: HashMap::new(), views: HashMap::new(), title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), mode: "spaces".into(), surface, pinned: false, usage_open: false, usage_refreshing: false,
+            posted: vec![], toast_sources, title_buttons: HashMap::new(), views: HashMap::new(), view_drawn: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), mode: "spaces".into(), surface, pinned: false, usage_open: false, usage_refreshing: false,
             session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
-            sidebar_open: false, sidebar_scroll: 0., sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
+            sidebar_open: false, sidebar_collapsed: Default::default(), sidebar_scroll: 0., sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
             window_name: None, name_edit: None, pending_show: None, title_set: String::new(), little: false, pump: None,
         }
     }
@@ -1088,9 +1092,9 @@ impl Client {
         crate::windows::with(|r| r.place(self.server(), space));
     }
     /// Whether the body draws something of its own in place of the shown space's grid: the Agents
-    /// surface.
+    /// surface or a plugin view.
     pub fn grid_off(&self) -> bool {
-        self.mode == "agents"
+        self.mode != "spaces"
     }
     pub fn window_id(&self) -> &str {
         &self.window_id
@@ -2505,6 +2509,10 @@ impl Client {
                 self.native_panes.push(p.leaf.id.clone());
             }
         }
+        // The view drawn over the grid area is its embeds' page, under what draws over every layer.
+        if let Some(address) = self.view_drawn.clone() {
+            self.pages.insert(address, (at(area), false, over_all.iter().copied().map(at).collect(), 1.));
+        }
         let shown: HashSet<&String> = self.native_panes.iter().collect();
         let to_hide: Vec<(String, [f64; 4])> = self.placed.iter().filter(|(id, (_, hidden, _, _))| !shown.contains(id) && !hidden).map(|(id, (rect, _, _, _))| (id.clone(), *rect)).collect();
         for (id, rect) in to_hide {
@@ -3009,6 +3017,7 @@ impl Render for Client {
         }
         crate::crash_guard::mark_space(self.space_id.as_deref().unwrap_or(""));
         self.sync_mode();
+        let view = self.sync_view_host();
         let space_held = self.space_id.as_deref().is_some_and(|s| self.quarantine.isolates_space(s));
         // A quarantined space opens none of its views and draws its card in place of its panes.
         // The Agents surface draws in place of the grid.
@@ -3016,6 +3025,7 @@ impl Render for Client {
         // While the server is stopped from the menu, the window says so in place of the grid.
         let server_stopped = !self.is_little() && self.server_stopped_notice();
         let layers = if space_held || grid_off || server_stopped { vec![] } else { layers };
+        self.view_drawn = view.filter(|_| !self.is_little() && !space_held && !server_stopped && !matches!(self.link, Link::Incompatible { .. }));
         let leaves: Vec<Placed> = layers.iter().flat_map(|l| l.leaves.iter().cloned()).collect();
         self.grid_drawn = layers.first().map(|l| l.leaves.iter().map(|p| (p.leaf.id.clone(), p.rect)).collect()).unwrap_or_default();
         self.sync_native(&layers);
@@ -3107,7 +3117,12 @@ impl Render for Client {
         if server_stopped {
             root = root.child(self.server_stopped_element());
         } else if !little && grid_off && !space_held && !matches!(self.link, Link::Incompatible { .. }) {
-            root = root.child(self.surface_element(&cards, window, cx));
+            if self.mode == "agents" {
+                root = root.child(self.surface_element(&cards, window, cx));
+            } else if let Some(address) = self.view_drawn.clone() {
+                let a = self.grid_area();
+                root = root.child(div().absolute().left(px(a.x)).top(px(a.y)).child(self.plugin_body(&address, a.w, a.h, window, cx)));
+            }
         }
         // While the grid moves or a pane is zoomed, panes slide past the grid's edge: they draw
         // clipped to it, in window coordinates inside a layer the grid's size.

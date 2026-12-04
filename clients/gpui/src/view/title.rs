@@ -167,7 +167,7 @@ impl Client {
         let session = self.sessions.iter().find(|s| Some(&s.id) == self.session_id.as_ref()).map_or(name, |s| s.name.clone());
         let tabs = self.session_spaces().iter().map(|s| header::Tab { id: s.id.clone(), name: s.name.clone(), marks: s.shown().filter(|l| l.kind != "empty").map(header::tile).collect(), shown: Some(&s.id) == self.space_id.as_ref() }).collect();
         let needs_you = self.session_spaces().iter().flat_map(|s| s.shown()).any(|l| matches!(l.status, Some(PaneStatus::NeedsYou { .. })));
-        header::row(self.viewport.0, &header::Shown { session, host, host_icon, tabs, agents_mode: self.mode == "agents", needs_you, sidebar: self.sidebar_shown() })
+        header::row(self.viewport.0, &header::Shown { session, host, host_icon, tabs, view_mode: self.mode != "spaces", needs_you, sidebar: self.sidebar_shown() })
     }
     /// The row's chips: every button, tab and the title, with the rectangle a check presses.
     pub fn header_chips(&self) -> Vec<header::Chip> {
@@ -242,7 +242,7 @@ impl Client {
                 self.metrics.borrow_mut().pressed(space);
                 self.select_space(&space.clone());
             }
-            Hit::Eye => self.set_mode(if self.mode == "agents" { "spaces" } else { "agents" }),
+            Hit::Eye => self.set_mode(if self.mode == "spaces" { "agents" } else { "spaces" }),
             Hit::Sidebar => self.toggle_sidebar(),
             Hit::SessionMenu => self.toggle_title_menu(TitleMenu::Session),
             Hit::Mode => self.toggle_title_menu(TitleMenu::Mode),
@@ -274,7 +274,7 @@ impl Client {
         self.log(format!("title button {id} pressed in space {space}"));
         self.send(&ClientMsg::TitleButtonPress { req: None, space, id: id.to_owned() });
     }
-    /// What the window's body draws: `spaces` (the grid), or `agents` (`WindowMode`).
+    /// What the window's body draws: `spaces` (the grid), `agents`, or a view's `<plugin>/<view>`.
     pub fn set_mode(&mut self, mode: &str) {
         self.close_title_menu();
         if !self.mode_offered(mode) {
@@ -286,6 +286,8 @@ impl Client {
         }
         self.mode = mode.to_owned();
         self.log(format!("window {}: mode {mode}", &self.window_id[..self.window_id.len().min(12)]));
+        // A view left ends its script.
+        self.prune_plugins();
     }
     /// The pin: the window floats over every other while it is on.
     pub fn set_pinned(&mut self, on: bool) {

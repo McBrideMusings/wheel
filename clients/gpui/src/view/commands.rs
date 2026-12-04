@@ -489,7 +489,9 @@ impl Client {
         if self.command_palette.is_some() {
             return;
         }
-        self.command_palette = Some(CommandPalette::new(mode));
+        let mut palette = CommandPalette::new(mode);
+        palette.set_finder(self.endpoint.server() == crate::daemon::LOCAL);
+        self.command_palette = Some(palette);
         self.menu = None;
         self.refresh_command_palette();
         self.ask_recent_dirs();
@@ -690,8 +692,15 @@ impl Client {
             Item::Target { .. } | Item::NewSpaceMode | Item::Verb(_) | Item::Missing { .. } => {}
         }
     }
-    /// Open Folder: the system folder picker, and a space for the folder chosen. A hidden app shows no picker.
+    /// Open Folder: the system folder picker, and a space for the folder chosen. The panel shows this
+    /// Mac's folders, so a window on another wheeld browses that machine's in New Space mode
+    /// instead, from its home folder. A hidden app shows no picker.
     fn choose_folder(&mut self, cx: &mut App) {
+        if self.endpoint.server() != crate::daemon::LOCAL {
+            self.open_new_space_palette();
+            self.command_palette_typed("~/");
+            return;
+        }
         if self.hidden {
             self.note_action("open-folder: no folder picker in a hidden app".into());
             return;

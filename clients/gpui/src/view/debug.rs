@@ -537,7 +537,7 @@ impl Client {
                 None
             }
             // A press on one of the sidebar's own controls: `id` is toggle, eye, palette, new,
-            // new-session, settings or add-host; `host=&space=` presses another host's tab instead.
+            // new-session, fold, settings or add-host; `host=            // new-session, settings or add-host; `host=&space=` presses another host's tab instead.space=` presses another host's tab instead.
             "/sidebarpress" => {
                 if !self.sidebar_shown() {
                     return refuse(MISSING, "the sidebar is not showing");
@@ -554,10 +554,18 @@ impl Client {
                         Some("eye") => self.press_title(&header::Hit::Eye),
                         Some("palette") => self.press_title(&header::Hit::Palette),
                         Some("new") => self.press_title(&header::Hit::NewSpace),
-                        Some("new-session") => self.sidebar_new_session(),
+                        // A host's New Session and fold: `host=` names it, this window's host when absent.
+                        Some("new-session") => {
+                            let host = q("host").unwrap_or_else(|| self.server().to_owned());
+                            self.sidebar_new_session(&host);
+                        }
+                        Some("fold") => {
+                            let host = q("host").unwrap_or_else(|| self.server().to_owned());
+                            self.fold_host(&host);
+                        }
                         Some("settings") => self.press_title(&header::Hit::Settings),
                         Some("add-host") => self.begin_add_server(),
-                        _ => return refuse(BAD, "id is toggle, eye, palette, new, new-session, settings or add-host, or space= with host="),
+                        _ => return refuse(BAD, "id is toggle, eye, palette, new, new-session, fold, settings or add-host, or space= with host="),
                     }
                 }
                 None

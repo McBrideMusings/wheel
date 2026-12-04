@@ -4564,15 +4564,17 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
     let row_ids = |t: &Value| t["row"].as_array().map(|r| r.iter().filter_map(|c| c["id"].as_str().map(str::to_owned)).collect::<Vec<_>>()).unwrap_or_default();
     let chip_of = |t: &Value, id: &str| t["row"].as_array().and_then(|r| r.iter().find(|c| c["id"] == id).cloned()).unwrap_or(Value::Null);
     let log_has = |cx: &mut AsyncApp, needle: &str| -> Result<bool> { Ok(window.update(cx, |c, _, _| c.state_json()["log"].as_array().is_some_and(|l| l.iter().any(|e| e.as_str().is_some_and(|e| e.contains(needle)))))?) };
+    // The sidebar section leaves the sidebar open, and the row holds nothing while it shows.
+    window.update(cx, |c, _, _| c.set_sidebar(false))?;
     pump(&mut connection, 200, &mut layouts, window, cx).await?;
     let title = title_state(cx)?;
     draw(window, None, cx)?;
-    // Spaces mode: the session pill, a tab per space of the session, the eye, the palette, new space.
+    // Spaces mode: the session pill, a tab per space of the session, new space, the eye, the palette.
     let order = row_ids(&title);
     let tab_ids: Vec<String> = window.update(cx, |c, _, _| c.session_spaces().iter().map(|s| format!("tab-{}", s.id)).collect())?;
     let mut want = vec!["sidebar".to_owned(), "host".to_owned()];
     want.extend(tab_ids);
-    want.extend(["eye", "palette", "new-space"].map(str::to_owned));
+    want.extend(["new-space", "eye", "palette"].map(str::to_owned));
     ensure!(order == want, "the Spaces row's order: {order:?}, want {want:?} ({title})");
     let shown_tab = window.update(cx, |c, _, _| c.space_id().map(|s| format!("tab-{s}")))?.unwrap_or_default();
     ensure!(chip_of(&title, &shown_tab)["active"] == true, "the shown space's tab is not marked: {}", chip_of(&title, &shown_tab));
@@ -4599,8 +4601,60 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
         let hidden = mode != "spaces";
         wait(&native, &format!("every pane hidden={hidden} in {mode} mode"), |st| native_panes.iter().all(|(id, _)| st["panes"][id.as_str()]["hidden"] == hidden), cx).await?;
         draw(window, Some(output.join(format!("client-mode-{mode}.png"))), cx)?;
-        ensure!(row_ids(&title_state(cx)?) == order, "the row changed in {mode} mode: {}", title_state(cx)?["row"]);
+        let row = title_state(cx)?;
+        if mode == "spaces" {
+            ensure!(row_ids(&row) == order, "the row changed back in Spaces mode: {}", row["row"]);
+        } else {
+            // Agents keeps only the eye and the palette, each where Spaces mode put it (ADR-0064).
+            ensure!(row_ids(&row) == ["eye", "palette"] && ["eye", "palette"].iter().all(|id| chip_of(&row, id)["frame"] == chip_of(&title, id)["frame"]), "the row in {mode} mode: {}", row["row"]);
+        }
     }
+    // A plugin view (the fixture's `board/main`) takes the window: its script draws over the
+    // grid, the row is trimmed as in Agents, and an error in its script keeps its last render.
+    let address = until_state(&mut connection, &mut layouts, window, "the board view listed", |s| s["modes"]["views"].as_array().is_some_and(|v| v.iter().any(|v| v["plugin"] == "board")), cx).await?["modes"]["views"]
+        .as_array().unwrap().iter().find(|v| v["plugin"] == "board").unwrap()["address"].as_str().unwrap().to_owned();
+    ensure!(window.update(cx, |c, _, _| c.mode_offered("board/main"))?, "board/main is not an offered mode");
+    window.update(cx, |c, _, _| c.set_mode("board/main"))?;
+    let board = |s: &Value| s["modes"]["shown_view"]["address"].as_str().map(str::to_owned);
+    let shown = until_state(&mut connection, &mut layouts, window, "the board view drawn", |s| board(s).is_some(), cx).await?;
+    ensure!(board(&shown).as_deref() == Some(address.as_str()) && !window.update(cx, |c, _, _| c.sidebar_shown())?, "the view shown: {}", shown["modes"]);
+    let preview = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.plugin_preview_json(&address));
+    let text_of = |p: &Value, text: &str| p["components"].as_array().and_then(|c| c.iter().find(|n| n["text"] == text || n["label"] == text).and_then(|n| n["id"].as_str()).map(str::to_owned));
+    let mut drawn = preview(cx)?;
+    for _ in 0..50 {
+        if text_of(&drawn, "Board 0").is_some() {
+            break;
+        }
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        draw(window, None, cx)?;
+        drawn = preview(cx)?;
+    }
+    ensure!(text_of(&drawn, "Board 0").is_some(), "the board view's script drew nothing: {drawn}");
+    let row = title_state(cx)?;
+    ensure!(row_ids(&row) == ["eye", "palette"] && chip_of(&row, "eye")["active"] == true, "the row in the board view: {}", row["row"]);
+    // Its Map embed gets a shown native slot, as a drawn plugin pane's does.
+    let map = |p: &Value| p["embeds"].as_object().into_iter().flatten().find(|(_, v)| v["component"] == "Map").map(|(_, v)| v["slot"]["hidden"].clone());
+    for _ in 0..50 {
+        if map(&preview(cx)?) == Some(json!(false)) {
+            break;
+        }
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        draw(window, None, cx)?;
+    }
+    ensure!(map(&preview(cx)?) == Some(json!(false)), "the board view's Map has no shown slot: {}", preview(cx)?["embeds"]);
+    draw(window, Some(output.join("client-mode-view.png")), cx)?;
+    let button = |p: &Value, label: &str| p["components"].as_array().and_then(|c| c.iter().position(|n| n["text"] == label)).and_then(|i| p["components"][i - 1]["id"].as_str().map(str::to_owned));
+    let (add, brk) = (button(&drawn, "Add"), button(&drawn, "Break"));
+    ensure!(add.is_some() && brk.is_some(), "the board view's buttons: {drawn}");
+    window.update(cx, |c, _, cx| c.plugin_press(&address, add.as_deref().unwrap(), cx))?;
+    window.update(cx, |c, _, cx| c.plugin_press(&address, brk.as_deref().unwrap(), cx))?;
+    draw(window, Some(output.join("client-mode-view-error.png")), cx)?;
+    let broke = preview(cx)?;
+    ensure!(broke["error"].as_str().is_some_and(|e| e.contains("board broke")) && text_of(&broke, "Board 1").is_some(), "the broken view lost its last render or its error: {broke}");
+    ensure!(row_ids(&title_state(cx)?) == ["eye", "palette"], "the row moved when the view broke: {}", title_state(cx)?["row"]);
+    // The eye returns to Spaces and the view's script ends.
+    click_chip(window, Hit::Eye, cx).await?;
+    ensure!(title_state(cx)?["mode"] == "spaces" && preview(cx)?.is_null() && row_ids(&title_state(cx)?) == order, "the eye did not take the view back to Spaces: {}", title_state(cx)?["mode"]);
     // The actions ⌥⌘1 and ⌥⌘2 run take the window to each mode too.
     for (action, mode) in [("mode-agents", "agents"), ("mode-spaces", "spaces")] {
         ensure!(window.update(cx, |c, _, _| c.action_enabled(action))?, "{action} is disabled");
@@ -4764,7 +4818,8 @@ async fn agents_surface(run: Run, agent_pane: String, agent_name: String, cli_pa
     // A real drag on the empty surface pans it.
     let area = window.update(cx, |c, _, _| c.grid_area())?;
     let pan_before = state(cx)?["camera"]["pan"].clone();
-    let empty = (0..40).flat_map(|i| (0..20).map(move |j| (area.x + 20. + i as f32 * area.w / 40., area.y + 20. + j as f32 * area.h / 20.)))
+    // From 40 pt inside the surface, so the drag up and left ends inside it too.
+    let empty = (0..40).flat_map(|i| (0..20).map(move |j| (area.x + 40. + i as f32 * area.w / 40., area.y + 40. + j as f32 * area.h / 20.)))
         .find(|&(x, y)| { let s = state(cx).unwrap_or(Value::Null); !s["cards"].as_array().into_iter().flatten().any(|c| wheel_gpui::sidebar::contains(rect_of(&c["hit"]), x, y)) && !wheel_gpui::sidebar::contains(rect_of(&s["control"]), x, y) && !wheel_gpui::sidebar::contains(rect_of(&s["readout"]), x, y) })
         .ok_or_else(|| anyhow::anyhow!("no empty point on the surface"))?;
     drag(&native, window, [f64::from(empty.0), f64::from(empty.1)], (-30., -20.), cx).await?;

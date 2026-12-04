@@ -20,6 +20,8 @@ pub struct Record {
     /// The space shown.
     pub active: Option<String>,
     pub sidebar: bool,
+    /// The hosts folded in its sidebar, by `Endpoint::server` key.
+    pub collapsed: Vec<String>,
     /// The pin: the window floats over every other.
     pub pinned: bool,
     /// What the window's body shows (`Client::mode`).
@@ -29,7 +31,7 @@ pub struct Record {
 }
 impl Default for Record {
     fn default() -> Self {
-        Self { id: String::new(), server: crate::daemon::LOCAL.into(), name: None, session: None, active: None, sidebar: false, pinned: false, mode: "spaces".into(), zoomed: None }
+        Self { id: String::new(), server: crate::daemon::LOCAL.into(), name: None, session: None, active: None, sidebar: false, collapsed: vec![], pinned: false, mode: "spaces".into(), zoomed: None }
     }
 }
 
@@ -256,6 +258,7 @@ pub fn ls(registry: &Registry, server: &str, sessions: &[Session], spaces: &[Spa
             "spaces": spaces_of(w.session.as_deref(), sessions, spaces).iter().filter(|s| !registry.unplaced(server, s)).map(named).collect::<Vec<_>>(),
             "active": w.active,
             "sidebar": w.sidebar,
+            "collapsed": w.collapsed,
             "focused": Some(&w.id) == focused.as_ref(),
         })).collect::<Vec<_>>(),
         "background": background,

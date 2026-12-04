@@ -119,6 +119,25 @@ fn load_token(path: &Path) -> anyhow::Result<String> {
     Ok(token)
 }
 
+/// What bare `wheeld` prints: what it is, the commands a person types, and where the rest is.
+const SHORT_HELP: &str = "\
+wheeld runs Wheel's terminals and agents for the apps that connect to it.
+
+Usage: wheeld [OPTIONS]            run the daemon
+       wheeld <COMMAND>
+
+Commands:
+  tailnet up     put this machine on your tailnet, printing the login link and the address
+  tailnet down   take it off
+  pair           print a one-time pairing code for a device
+
+Examples:
+  wheeld tailnet up
+  wheeld pair
+
+Run `wheeld --help` for every option.
+";
+
 fn main() -> anyhow::Result<()> {
     // A refresh's warden is this binary, and it must be watching before anything else runs.
     if std::env::args().nth(1).as_deref() == Some(wheeld::WARDEN_ARG) {
@@ -126,6 +145,11 @@ fn main() -> anyhow::Result<()> {
     }
     // Before any thread starts: the variable is only for this process.
     let handoff = wheeld::handoff::take_env();
+    // Typed bare, wheeld says what it is; every launcher starts the daemon with its flags.
+    if std::env::args_os().len() == 1 {
+        print!("{SHORT_HELP}");
+        return Ok(());
+    }
     let mut args = Args::parse();
     if args.source_hash {
         println!("{}", env!("WHEELD_SOURCE_HASH"));
@@ -326,7 +350,11 @@ fn tailnet_step(before: Option<&TailnetInfo>, now: &TailnetInfo, waits: bool) ->
             None => UpStep::Wait,
         },
         S::NeedsApproval => UpStep::Say("Logged in; waiting for a tailnet admin to approve the device…".into()),
-        S::Off | S::Starting => UpStep::Wait,
+        S::Starting => match &now.url {
+            Some(url) => UpStep::Say(format!("Getting an HTTPS certificate for {url}; the first one takes up to a minute…")),
+            None => UpStep::Wait,
+        },
+        S::Off => UpStep::Wait,
     }
 }
 
@@ -603,6 +631,8 @@ mod tailnet_up_tests {
     fn a_terminal_shows_each_login_link_once_and_waits() {
         let login = at(TailnetState::NeedsLogin, Some("https://login.tailscale.com/a/1"));
         assert_eq!(tailnet_step(None, &at(TailnetState::Starting, None), true), UpStep::Wait);
+        let certifying = TailnetInfo { url: Some("https://node.example".into()), ..at(TailnetState::Starting, None) };
+        assert!(matches!(tailnet_step(None, &certifying, true), UpStep::Say(said) if said.contains("https://node.example")));
         assert_eq!(tailnet_step(None, &login, true), UpStep::Login("https://login.tailscale.com/a/1".into()));
         assert_eq!(tailnet_step(Some(&login), &login, true), UpStep::Wait);
         let fresh = at(TailnetState::NeedsLogin, Some("https://login.tailscale.com/a/2"));

@@ -3370,7 +3370,7 @@ pub enum TailnetState {
     /// The setting is off.
     #[default]
     Off,
-    /// The node is connecting.
+    /// The node is connecting, or getting its first certificate: `url`, when set, answers once it has one.
     Starting,
     /// Nobody has logged the node in: `login_url` is where to do it.
     NeedsLogin,

@@ -1,8 +1,9 @@
 //! The window's title row (ADR-0061), drawn under a transparent title bar as Rex draws its header.
-//! In Spaces and Agents mode it holds the traffic lights, the sidebar button, the session pill (the host's mark, the
+//! In Spaces mode it holds the traffic lights, the sidebar button, the session pill (the host's mark, the
 //! session's name, the host under it), a tab per space of the session (a tile per pane, then the
-//! space's name), and at the right end three glyph buttons: the eye, ⌘ and +. While the sidebar
-//! shows it holds nothing, as Rex's does: the sidebar lists the spaces and the grid rises to the window's top.
+//! space's name), and at the right end three glyph buttons: +, the eye and ⌘. In Agents and every
+//! plugin view (ADR-0064) it holds only the lights, the eye and ⌘, each where Spaces mode puts it.
+//! While the sidebar shows it holds nothing, as Rex's does: the sidebar lists the spaces and the grid rises to the window's top.
 //! Every control holds a fixed size and place, so a state change moves no neighbour.
 use crate::layout::{Leaf, Rect};
 use crate::tab_icons::{self, Glyph};
@@ -131,7 +132,7 @@ pub enum Hit {
     Host,
     /// A space's tab, by the space's id; a press shows the space.
     Tab(String),
-    /// The eye; a press shows Agents mode, or Spaces mode again.
+    /// The eye; a press shows Agents mode, or from any other mode Spaces again.
     Eye,
     Sidebar,
     SessionMenu,
@@ -157,7 +158,7 @@ pub struct Chip {
     pub label: String,
     /// The line under the session pill's name: the host.
     pub detail: String,
-    /// The eye while Agents mode shows; the pin while it is on; the shown space's tab.
+    /// The eye while a mode other than Spaces shows; the pin while it is on; the shown space's tab.
     pub active: bool,
     /// The SF Symbol a button or the session pill draws; empty for ⌘K, the title and a tab.
     pub icon: String,
@@ -210,7 +211,7 @@ pub struct Tab {
     pub shown: bool,
 }
 
-/// What the Spaces and Agents row shows: the session and its host, the session's spaces, the mode.
+/// What the row shows: the session and its host, the session's spaces, the mode.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
     pub session: String,
@@ -218,9 +219,10 @@ pub struct Shown {
     /// The host's SF Symbol: a Mac or a rack.
     pub host_icon: String,
     pub tabs: Vec<Tab>,
-    pub agents_mode: bool,
+    /// A mode other than Spaces shows: Agents or a plugin view.
+    pub view_mode: bool,
     pub needs_you: bool,
-    /// The sidebar shows: it lists the spaces and holds the eye, ⌘ and +, so the row holds nothing.
+    /// The sidebar shows: it lists the spaces and holds the eye, ⌘ and +, so the row holds nothing. Spaces mode only.
     pub sidebar: bool,
 }
 
@@ -228,23 +230,27 @@ fn chip(hit: Hit, rect: Rect, label: &str, icon: &str) -> Chip {
     Chip { hit, rect, label: label.to_owned(), detail: String::new(), active: false, icon: icon.to_owned(), marks: vec![], badge: None, tint: None, dot: false, enabled: true, pressable: true }
 }
 
-/// The Spaces and Agents row for a window `width` points wide; empty while the sidebar shows.
+/// The row for a window `width` points wide; empty while the sidebar shows.
 pub fn row(width: f32, shown: &Shown) -> Row {
     if shown.sidebar {
         return Row { chips: vec![] };
+    }
+    let glyph = |i: f32| Rect { x: width - GLYPH_TRAILING - GLYPH - i * (GLYPH + GLYPH_GAP), y: GLYPH_Y, w: GLYPH, h: GLYPH };
+    let mut eye = chip(Hit::Eye, glyph(1.), if shown.view_mode { "Back to the spaces" } else { "Agents" }, "eye");
+    eye.active = shown.view_mode;
+    eye.dot = shown.needs_you;
+    let palette = chip(Hit::Palette, glyph(0.), "Command palette", "command");
+    if shown.view_mode {
+        return Row { chips: vec![eye, palette] };
     }
     // The sidebar button sits where the sidebar's own toggle does, so it never moves as the sidebar opens.
     let toggle = Rect { x: LIGHTS_W + 8., y: GLYPH_Y, w: GLYPH, h: GLYPH };
     let host_x = toggle.x + GLYPH + GLYPH_GAP;
     let mut host = chip(Hit::Host, Rect { x: host_x, y: PILL_Y, w: HOST_W, h: PILL_H }, &shown.session, &shown.host_icon);
     host.detail = shown.host.clone();
-    let glyph = |i: f32| Rect { x: width - GLYPH_TRAILING - GLYPH - i * (GLYPH + GLYPH_GAP), y: GLYPH_Y, w: GLYPH, h: GLYPH };
     let mut chips = vec![chip(Hit::Sidebar, toggle, "Show the sidebar", "sidebar.left"), host];
     chips.extend(tabs(&shown.tabs, host_x + HOST_W + PILL_GAP, glyph(2.).x - PILL_GAP));
-    let mut eye = chip(Hit::Eye, glyph(2.), if shown.agents_mode { "Back to the spaces" } else { "Agents" }, "eye");
-    eye.active = shown.agents_mode;
-    eye.dot = shown.needs_you;
-    chips.extend([eye, chip(Hit::Palette, glyph(1.), "Command palette", "command"), chip(Hit::NewSpace, glyph(0.), "New space", "plus")]);
+    chips.extend([chip(Hit::NewSpace, glyph(2.), "New space", "plus"), eye, palette]);
     Row { chips }
 }
 
@@ -283,8 +289,8 @@ mod tests {
     fn tab(id: &str, panes: usize, shown: bool) -> Tab {
         Tab { id: id.into(), name: format!("space {id}"), marks: vec![Tile::Letters("AI"); panes], shown }
     }
-    fn shown(tabs: Vec<Tab>, agents_mode: bool, needs_you: bool) -> Shown {
-        Shown { session: "rex-style-header".into(), host: "Studio".into(), host_icon: "laptopcomputer".into(), tabs, agents_mode, needs_you, sidebar: false }
+    fn shown(tabs: Vec<Tab>, view_mode: bool, needs_you: bool) -> Shown {
+        Shown { session: "rex-style-header".into(), host: "Studio".into(), host_icon: "laptopcomputer".into(), tabs, view_mode, needs_you, sidebar: false }
     }
 
     #[test]
@@ -298,10 +304,10 @@ mod tests {
     }
 
     #[test]
-    fn the_row_holds_the_session_pill_a_tab_per_space_then_the_eye_the_palette_and_new_space() {
+    fn the_row_holds_the_session_pill_a_tab_per_space_then_new_space_the_eye_and_the_palette() {
         assert_eq!(LIGHTS_X + 3. * 14. + 2. * 6. <= LIGHTS_W, true, "the lights end before the pill");
         let r = row(1400., &shown(vec![tab("a", 3, false), tab("b", 1, true)], false, false));
-        assert_eq!(ids(&r), ["sidebar", "host", "tab-a", "tab-b", "eye", "palette", "new-space"]);
+        assert_eq!(ids(&r), ["sidebar", "host", "tab-a", "tab-b", "new-space", "eye", "palette"]);
         assert_eq!(r.chips[0].rect, Rect { x: 88., y: 6., w: 28., h: 28. });
         assert_eq!(r.chips[0].rect, crate::sidebar::top(Rect { x: 0., y: 0., w: crate::sidebar::WIDTH, h: 600. }).toggle, "the button sits where the sidebar's toggle does");
         assert_eq!(r.chips[1].rect, Rect { x: 122., y: 5., w: 150., h: 30. });
@@ -313,6 +319,18 @@ mod tests {
         assert_eq!(r.chips[6].rect, Rect { x: 1362., y: 6., w: 28., h: 28. });
         assert_eq!(r.chips[5].rect.x, 1328.);
         assert_eq!(r.chips[4].rect.x, 1294.);
+    }
+
+    #[test]
+    fn a_view_keeps_only_the_eye_and_the_palette_where_spaces_puts_them() {
+        let spaces = row(1400., &shown(vec![tab("a", 1, true)], false, false));
+        let view = row(1400., &shown(vec![tab("a", 1, true)], true, true));
+        assert_eq!(ids(&view), ["eye", "palette"]);
+        let at = |r: &Row, id: &str| r.chips.iter().find(|c| frame_id(&c.hit).as_deref() == Some(id)).unwrap().rect;
+        assert_eq!(at(&view, "eye"), at(&spaces, "eye"), "the eye stays put as + hides");
+        assert_eq!(at(&view, "palette"), at(&spaces, "palette"));
+        let eye = &view.chips[0];
+        assert!(eye.active && eye.dot && eye.label == "Back to the spaces");
     }
 
     #[test]
@@ -347,10 +365,9 @@ mod tests {
     fn a_state_change_moves_no_neighbour() {
         let rects = |r: &Row| r.chips.iter().map(|c| c.rect).collect::<Vec<_>>();
         let plain = row(1200., &shown(vec![tab("a", 1, true)], false, false));
-        let busy = row(1200., &Shown { session: "a session name far longer than the pill could ever hold".into(), ..shown(vec![tab("a", 9, true)], true, true) });
+        let busy = row(1200., &Shown { session: "a session name far longer than the pill could ever hold".into(), ..shown(vec![tab("a", 9, true)], false, true) });
         assert_eq!(rects(&plain), rects(&busy));
-        let eye = busy.chips.iter().find(|c| c.hit == Hit::Eye).unwrap();
-        assert!(eye.active && eye.dot);
+        assert!(busy.chips.iter().find(|c| c.hit == Hit::Eye).unwrap().dot);
     }
 
     #[test]

@@ -132,7 +132,7 @@ def wheelhouse_project(root):
     git('remote', 'add', 'origin', 'https://github.com/o/fixture.git')
     git('add', '-A')
     git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '--allow-empty', '-m', 'first')
-    bd = lambda *a: subprocess.run(['bd', *a], cwd=project, check=True, capture_output=True, text=True).stdout  # noqa: E731
+    bd = lambda *a: subprocess.run(['bd', *a], cwd=project, check=True, stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout  # noqa: E731
     bd('init', '--quiet', '--prefix', 'fx')
     epic = json.loads(bd('create', 'Fixture epic', '--type', 'epic', '--json'))['id']
     slices = [json.loads(bd('create', title, '--parent', epic, '--json'))['id'] for title in ['First slice', 'Second slice']]
@@ -221,6 +221,21 @@ def fixture():
             'end\n'
             'local function view(state, data)\n'
             '    return ui.Column({ ui.Text("Count " .. state.count), ui.Button{ child = ui.Text("Add"), action = { type = "add" } } })\n'
+            'end\n'
+            'return { init = init, update = update, view = view }\n')
+        # A plugin whose one view (ADR-0064) counts presses of Add, and whose Break errors in
+        # `update`, so the view keeps its last good render with the error.
+        (root / 'plugins/board/views').mkdir(parents=True)
+        (root / 'plugins/board/wheel-plugin.toml').write_text('[plugin]\nid = "board"\nversion = "0.1.0"\n\n[[view]]\nid = "main"\ntitle = "Board"\nicon = "square.grid.3x3"\nscript = "views/main.luau"\n')
+        (root / 'plugins/board/views/main.luau').write_text(
+            'local function init(previous) return previous or { count = 0 } end\n'
+            'local function update(state, msg)\n'
+            '    if msg.type == "break" then error("board broke") end\n'
+            '    if msg.type == "add" then state.count = state.count + 1 end\n'
+            '    return state\n'
+            'end\n'
+            'local function view(state, data)\n'
+            '    return ui.Column({ ui.Text("Board " .. state.count), ui.Button{ child = ui.Text("Add"), action = { type = "add" } }, ui.Button{ child = ui.Text("Break"), action = { type = "break" } }, ui.Map{ latitude = 51.5, longitude = -0.12, span = 0.2 } })\n'
             'end\n'
             'return { init = init, update = update, view = view }\n')
         # A plugin whose script owns its dialogs and its Table's selection, as SwiftUI leaves them
