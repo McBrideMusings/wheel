@@ -898,7 +898,7 @@ impl Client {
         let picker = segmented(&kinds.iter().zip(KINDS).map(|(t, k)| (t.as_str(), k == kind)).collect::<Vec<_>>(), false, cx, |this, index| {
             this.header_settings_kind = KINDS[index];
         });
-        let changed = store.layout.choices.contains_key(kind);
+        let changed = store.choices.contains_key(kind);
         let mut rows = div().flex().flex_col()
             .child(div().flex().items_center().justify_between().gap_2().px_3().py_2().child(picker)
                 .child(button_state("Reset", !changed, click(cx, move |this| {
@@ -907,7 +907,7 @@ impl Client {
                     }
                 }))));
         for control in Control::ALL.into_iter().filter(|c| c.applies(kind)) {
-            let now = store.layout.placement(control, kind);
+            let now = store.placement(control, kind);
             let icon = self.symbol(control.symbol(), 12., TEXT).unwrap_or_else(|| div().into_any_element());
             let places = segmented(&Placement::ALL.iter().map(|p| (p.title(), *p == now)).collect::<Vec<_>>(), false, cx, move |this, index| {
                 this.set_header_placement(control, kind, Placement::ALL[index]);

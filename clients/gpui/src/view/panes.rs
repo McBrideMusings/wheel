@@ -214,7 +214,7 @@ impl Client {
         let kind = pane_header::kind_name(&leaf.kind);
         let known = kind != "unknown";
         let store = self.header_layout.borrow();
-        let layout = &store.layout;
+        let layout: &pane_header::Layout = &store;
         let browser_items = |prefix: &str| {
             let state = self.browser_state(pane);
             let can = |f: fn(&crate::native::BrowserState) -> bool| state.is_some_and(f);
@@ -457,7 +457,7 @@ impl Client {
     /// The level of a header `width` points wide over `leaf`.
     pub(super) fn header_level_for(&self, leaf: &Leaf, width: f32) -> u8 {
         let drawn = |control: Control| control != Control::SwitchView || self.other_view(leaf).is_some();
-        self.header_layout.borrow().layout.level(pane_header::kind_name(&leaf.kind), width - 2. * HEADER_PAD - DOT, TITLE_MIN, buttons_width, drawn)
+        self.header_layout.borrow().level(pane_header::kind_name(&leaf.kind), width - 2. * HEADER_PAD - DOT, TITLE_MIN, buttons_width, drawn)
     }
     /// The buttons `pane`'s header draws at `level`, left to right: the controls its kind's layout
     /// puts in the bar, the pane menu, then Close.
@@ -467,7 +467,7 @@ impl Client {
         let (zoom_enabled, zoomed) = self.zoom_button(pane);
         let popped = self.site_of(pane) == Some(PaneSite::Popped);
         let mut out = vec![];
-        for control in self.header_layout.borrow().layout.bar(kind, level) {
+        for control in self.header_layout.borrow().bar(kind, level) {
             // The switch is drawn only for a pane with another view.
             if control == Control::SwitchView && other_view.is_none() {
                 continue;
@@ -531,12 +531,12 @@ impl Client {
     }
     /// Settings › General › Pane header, and its debug route: place `control` for `kind`.
     pub fn set_header_placement(&mut self, control: Control, kind: &str, placement: Placement) {
-        self.header_layout.borrow_mut().set(control, kind, placement);
+        self.header_layout.borrow_mut().update(|l| l.set(control, kind, placement));
         self.log(format!("pane header: {kind} {} -> {}", control.name(), placement.name()));
         self.close_pane_menu();
     }
     pub fn reset_header_layout(&mut self, kind: &str) {
-        self.header_layout.borrow_mut().reset(kind);
+        self.header_layout.borrow_mut().update(|l| l.reset(kind));
         self.log(format!("pane header: {kind} reset"));
         self.close_pane_menu();
     }

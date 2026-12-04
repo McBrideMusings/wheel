@@ -551,7 +551,7 @@ impl Client {
                 } else {
                     match q("id").as_deref() {
                         Some("toggle") => self.press_title(&header::Hit::Sidebar),
-                        Some("eye") => self.press_title(&header::Hit::Eye),
+                        Some("views") => self.press_title(&header::Hit::Mode),
                         Some("palette") => self.press_title(&header::Hit::Palette),
                         Some("new") => self.press_title(&header::Hit::NewSpace),
                         // A host's New Session and fold: `host=` names it, this window's host when absent.
@@ -565,7 +565,7 @@ impl Client {
                         }
                         Some("settings") => self.press_title(&header::Hit::Settings),
                         Some("add-host") => self.begin_add_server(),
-                        _ => return refuse(BAD, "id is toggle, eye, palette, new, new-session, fold, settings or add-host, or space= with host="),
+                        _ => return refuse(BAD, "id is toggle, views, palette, new, new-session, fold, settings or add-host, or space= with host="),
                     }
                 }
                 None
@@ -793,6 +793,20 @@ impl Client {
                     return refuse(MISSING, "no title-row control with that id");
                 };
                 self.press_title(&chip.hit);
+                None
+            }
+            // The views pinned to the title row (ADR-0064): `modes=` a comma list of mode ids, first
+            // leftmost, and `count=` how many the row draws; what is absent keeps its value.
+            "/views/pins" => {
+                let mut pins = self.view_pins();
+                if let Some(modes) = q("modes") {
+                    pins.modes = modes.split(',').map(str::trim).filter(|m| !m.is_empty()).map(str::to_owned).collect();
+                }
+                if let Some(count) = q("count") {
+                    let Ok(n) = count.parse::<usize>() else { return refuse(BAD, "count is a number") };
+                    pins.count = n;
+                }
+                self.set_view_pins(pins);
                 None
             }
             // The session or mode menu: open (`menu=session|mode`), close, or select a row (`item=`).
@@ -1124,7 +1138,7 @@ impl Client {
         out["frames"] = json!(self.frames);
         // The turning arcs the window's layers show, and those the last snapshot drew, `[x, y, w, h]` in device pixels.
         out["spinners"] = json!({"layers": gpui_macos::shown_spinners(), "snapshot": gpui_macos::imaged_spinners()});
-        out["header_layout"] = self.header_layout.borrow().layout.choices_json();
+        out["header_layout"] = self.header_layout.borrow().choices_json();
         out["header_settings_kind"] = json!(self.header_settings_kind);
         out["builtins"] = self.builtins_json();
         out["grid_motion"] = self.motion_json();

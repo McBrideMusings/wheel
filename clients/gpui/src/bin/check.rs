@@ -4569,12 +4569,12 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
     pump(&mut connection, 200, &mut layouts, window, cx).await?;
     let title = title_state(cx)?;
     draw(window, None, cx)?;
-    // Spaces mode: the session pill, a tab per space of the session, new space, the eye, the palette.
+    // Spaces mode: the session pill, a tab per space of the session, new space, the pinned Agents, More, the palette.
     let order = row_ids(&title);
     let tab_ids: Vec<String> = window.update(cx, |c, _, _| c.session_spaces().iter().map(|s| format!("tab-{}", s.id)).collect())?;
     let mut want = vec!["sidebar".to_owned(), "host".to_owned()];
     want.extend(tab_ids);
-    want.extend(["new-space", "eye", "palette"].map(str::to_owned));
+    want.extend(["new-space", "view-agents", "more", "palette"].map(str::to_owned));
     ensure!(order == want, "the Spaces row's order: {order:?}, want {want:?} ({title})");
     let shown_tab = window.update(cx, |c, _, _| c.space_id().map(|s| format!("tab-{s}")))?.unwrap_or_default();
     ensure!(chip_of(&title, &shown_tab)["active"] == true, "the shown space's tab is not marked: {}", chip_of(&title, &shown_tab));
@@ -4591,12 +4591,12 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
     ensure!(switcher_ids.first().is_some_and(|id| id.starts_with("host:")) && switcher_ids.ends_with(&["new-session".to_owned(), "add-server".to_owned()]) && session_count > 0, "the switcher's rows: {switcher}");
     window.update(cx, |c, _, cx| c.key(&gpui::KeyDownEvent { keystroke: wheel_gpui::keymap::KeyChord::parse("escape").unwrap().keystroke(), is_held: false, prefer_character_input: false }, cx))?;
     ensure!(title_state(cx)?["menu"].is_null(), "Esc did not close the switcher");
-    // The eye takes the window to Agents mode and back.
+    // Agents' pin takes the window to Agents mode, and lit, back to Spaces.
     let mut modes_seen = vec![];
     for mode in ["agents", "spaces"] {
-        click_chip(window, Hit::Eye, cx).await?;
+        click_chip(window, Hit::View("agents".into()), cx).await?;
         let state = title_state(cx)?;
-        ensure!(state["mode"] == mode && state["menu"].is_null(), "the eye did not take the window to {mode}: {}", state["mode"]);
+        ensure!(state["mode"] == mode && state["menu"].is_null(), "the Agents button did not take the window to {mode}: {}", state["mode"]);
         modes_seen.push(state["mode"].clone());
         let hidden = mode != "spaces";
         wait(&native, &format!("every pane hidden={hidden} in {mode} mode"), |st| native_panes.iter().all(|(id, _)| st["panes"][id.as_str()]["hidden"] == hidden), cx).await?;
@@ -4605,8 +4605,8 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
         if mode == "spaces" {
             ensure!(row_ids(&row) == order, "the row changed back in Spaces mode: {}", row["row"]);
         } else {
-            // Agents keeps only the eye and the palette, each where Spaces mode put it (ADR-0064).
-            ensure!(row_ids(&row) == ["eye", "palette"] && ["eye", "palette"].iter().all(|id| chip_of(&row, id)["frame"] == chip_of(&title, id)["frame"]), "the row in {mode} mode: {}", row["row"]);
+            // Agents keeps only the view buttons and the palette, each where Spaces mode put it (ADR-0064).
+            ensure!(row_ids(&row) == ["view-agents", "more", "palette"] && ["view-agents", "more", "palette"].iter().all(|id| chip_of(&row, id)["frame"] == chip_of(&title, id)["frame"]) && chip_of(&row, "view-agents")["active"] == true, "the row in {mode} mode: {}", row["row"]);
         }
     }
     // A plugin view (the fixture's `board/main`) takes the window: its script draws over the
@@ -4631,7 +4631,9 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
     }
     ensure!(text_of(&drawn, "Board 0").is_some(), "the board view's script drew nothing: {drawn}");
     let row = title_state(cx)?;
-    ensure!(row_ids(&row) == ["eye", "palette"] && chip_of(&row, "eye")["active"] == true, "the row in the board view: {}", row["row"]);
+    // Not pinned, the board view shows lit in More's slot with the arrow on its corner.
+    ensure!(row_ids(&row) == ["view-agents", "view-board/main", "more-arrow", "palette"] && chip_of(&row, "view-board/main")["active"] == true
+        && chip_of(&row, "view-board/main")["frame"] == chip_of(&title, "more")["frame"], "the row in the board view: {}", row["row"]);
     // Its Map embed gets a shown native slot, as a drawn plugin pane's does.
     let map = |p: &Value| p["embeds"].as_object().into_iter().flatten().find(|(_, v)| v["component"] == "Map").map(|(_, v)| v["slot"]["hidden"].clone());
     for _ in 0..50 {
@@ -4651,10 +4653,10 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
     draw(window, Some(output.join("client-mode-view-error.png")), cx)?;
     let broke = preview(cx)?;
     ensure!(broke["error"].as_str().is_some_and(|e| e.contains("board broke")) && text_of(&broke, "Board 1").is_some(), "the broken view lost its last render or its error: {broke}");
-    ensure!(row_ids(&title_state(cx)?) == ["eye", "palette"], "the row moved when the view broke: {}", title_state(cx)?["row"]);
-    // The eye returns to Spaces and the view's script ends.
-    click_chip(window, Hit::Eye, cx).await?;
-    ensure!(title_state(cx)?["mode"] == "spaces" && preview(cx)?.is_null() && row_ids(&title_state(cx)?) == order, "the eye did not take the view back to Spaces: {}", title_state(cx)?["mode"]);
+    ensure!(row_ids(&title_state(cx)?) == ["view-agents", "view-board/main", "more-arrow", "palette"], "the row moved when the view broke: {}", title_state(cx)?["row"]);
+    // The lit button returns to Spaces and the view's script ends.
+    click_chip(window, Hit::View("board/main".into()), cx).await?;
+    ensure!(title_state(cx)?["mode"] == "spaces" && preview(cx)?.is_null() && row_ids(&title_state(cx)?) == order, "the lit board button did not take the view back to Spaces: {}", title_state(cx)?["mode"]);
     // The actions ⌥⌘1 and ⌥⌘2 run take the window to each mode too.
     for (action, mode) in [("mode-agents", "agents"), ("mode-spaces", "spaces")] {
         ensure!(window.update(cx, |c, _, _| c.action_enabled(action))?, "{action} is disabled");
@@ -4870,8 +4872,8 @@ async fn agents_surface(run: Run, agent_pane: String, agent_name: String, cli_pa
     draw(window, None, cx)?;
     let waiting = card_of(&state(cx)?, &agent_pane);
     ensure!(waiting["status"] == "needs_you" && waiting["colour"] == "#ff9f0a", "a waiting card should read needs you in orange: {waiting}");
-    let eye_waiting = window.update(cx, |c, _, _| c.title_json())?["row"].as_array().and_then(|r| r.iter().find(|c| c["id"] == "eye").cloned()).unwrap_or(Value::Null);
-    ensure!(eye_waiting["dot"] == true, "the eye shows no dot while an agent of the shown session waits: {eye_waiting}");
+    let eye_waiting = window.update(cx, |c, _, _| c.title_json())?["row"].as_array().and_then(|r| r.iter().find(|c| c["id"] == "view-agents").cloned()).unwrap_or(Value::Null);
+    ensure!(eye_waiting["dot"] == true, "Agents' button shows no dot while an agent of the shown session waits: {eye_waiting}");
     draw(window, Some(output.join("client-agents-permission.png")), cx)?;
     let allow_id = perm["buttons"].as_array().and_then(|b| b.iter().find(|b| b["prominent"] == true)).and_then(|b| b["id"].as_str()).unwrap_or_default().to_owned();
     let allow = window.update(cx, |c, _, _| c.control_bounds(&agent_name, &format!("perm:{allow_id}")))?.ok_or_else(|| anyhow::anyhow!("the card drew no Allow button: {perm}"))?;
@@ -4922,11 +4924,11 @@ async fn agents_surface(run: Run, agent_pane: String, agent_name: String, cli_pa
     ensure!(away_waiting, "the agent in {away_space} never read needs you in this window's spaces");
     draw(window, None, cx)?;
     let away_state = state(cx)?;
-    let eye = window.update(cx, |c, _, _| c.title_json())?["row"].as_array().and_then(|r| r.iter().find(|c| c["id"] == "eye").cloned()).unwrap_or(Value::Null);
+    let eye = window.update(cx, |c, _, _| c.title_json())?["row"].as_array().and_then(|r| r.iter().find(|c| c["id"] == "view-agents").cloned()).unwrap_or(Value::Null);
     let shown_session = window.update(cx, |c, _, _| c.session_id().map(str::to_owned))?;
     ensure!(shown_session.as_deref() != Some(away_session.as_str()), "the window shows the away session {away_session}");
     ensure!(card_of(&away_state, &away_pane).is_null() && !window.update(cx, |c, _, _| c.session_agents().iter().any(|(l, _, _)| l.id == away_pane))?, "the agent of another session is a card: {away_state}");
-    ensure!(eye["dot"] == false, "the eye lights for an agent of another session: {eye}");
+    ensure!(eye["dot"] == false, "Agents' button shows a dot for an agent of another session: {eye}");
     draw(window, Some(output.join("client-agents-away-session.png")), cx)?;
     let (ok, _, err) = run_pumped(&["session", "close", &away_session], &mut connection, &mut layouts, window, cx).await?;
     ensure!(ok, "wheel session close {away_session} failed: {err}");

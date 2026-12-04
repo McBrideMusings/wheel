@@ -347,10 +347,21 @@ impl Client {
         for effect in host.pane.take_effects() {
             if let Effect::Feeds { unsubscribe, .. } = effect {
                 for (feed, params) in unsubscribe {
-                    self.send(&ClientMsg::FeedUnsubscribe { req: None, pane: pane.into(), feed, params });
+                    self.release_feed(pane, feed, params);
                 }
             }
         }
+    }
+
+    /// Ends wheeld's forward of `feed` with `params` for `pane` once nothing here reads it. The
+    /// pane's script and its view's badge share one forward, which wheeld keys by pane, feed and
+    /// params, so whichever lets go first leaves it to the other.
+    pub(super) fn release_feed(&self, pane: &str, feed: String, params: Json) {
+        let script_reads = self.plugins.get(pane).is_some_and(|h| h.pane.feeds().iter().any(|(f, p)| *f == feed && same_params(p, &params)));
+        if script_reads || self.reads_badge(pane, &feed, &params) {
+            return;
+        }
+        self.send(&ClientMsg::FeedUnsubscribe { req: None, pane: pane.into(), feed, params });
     }
 
     fn request_plugin_source(&mut self, pane: &str) {
@@ -379,7 +390,7 @@ impl Client {
                 match effect {
                     Effect::Feeds { subscribe, unsubscribe } => {
                         for (feed, params) in unsubscribe {
-                            self.send(&ClientMsg::FeedUnsubscribe { req: None, pane: pane.into(), feed, params });
+                            self.release_feed(pane, feed, params);
                         }
                         for (feed, params) in subscribe {
                             // With no connection nothing is sent: the reconnect subscribes every feed the pane holds.
@@ -414,6 +425,8 @@ impl Client {
         if self.on_embed_message(message) {
             return true;
         }
+        // A view's badge reads the same feed as its script may: both take the update.
+        let badge = self.on_badge_update(message);
         let pane = match message {
             ServerMsg::PluginSource { req, pane, chunk, source, modules, .. } => {
                 let Some(host) = self.plugins.get_mut(pane) else { return false };
@@ -426,8 +439,8 @@ impl Client {
             ServerMsg::FeedUpdate { req, pane, feed, params, value, patch, stale } => {
                 // Only a feed the script reads: the same pane may carry another reader's feed (the queue's).
                 let Some(host) = self.plugins.get_mut(pane).filter(|h| {
-                    req.is_some_and(|r| h.feed_reqs.contains_key(&r)) || h.pane.feeds().iter().any(|(f, p)| f == feed && wheel_luau::tree::json_eq(p, params))
-                }) else { return false };
+                    req.is_some_and(|r| h.feed_reqs.contains_key(&r)) || h.pane.feeds().iter().any(|(f, p)| f == feed && same_params(p, params))
+                }) else { return badge };
                 if let Some(req) = req {
                     host.feed_reqs.remove(req);
                 }
@@ -478,6 +491,8 @@ impl Client {
     /// The connection came up again: wheeld forgot every request and subscription with the old one,
     /// so each previewed pane asks for its script again, keeping its state, and subscribes again.
     pub(super) fn plugin_link_up(&mut self) {
+        // wheeld forgot the badges' subscriptions too: the next frame subscribes them again.
+        self.view_badges.clear();
         let panes: Vec<String> = self.plugins.keys().cloned().collect();
         for pane in panes {
             self.request_plugin_source(&pane);
@@ -888,9 +903,23 @@ impl Client {
     }
 }
 
+/// Whether two feeds' params name one forward, as wheeld keys them: no params is `{}`.
+pub(super) fn same_params(a: &Json, b: &Json) -> bool {
+    let empty = |v: &Json| v.is_null() || v.as_object().is_some_and(serde_json::Map::is_empty);
+    (empty(a) && empty(b)) || wheel_luau::tree::json_eq(a, b)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_params_and_empty_params_name_one_forward() {
+        use serde_json::json;
+        assert!(same_params(&Json::Null, &json!({})));
+        assert!(same_params(&json!({"a": 1}), &json!({"a": 1})));
+        assert!(!same_params(&Json::Null, &json!({"a": 1})));
+    }
 
     #[test]
     fn a_scroll_reads_dy_before_to() {

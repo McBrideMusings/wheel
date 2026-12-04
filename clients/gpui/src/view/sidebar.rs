@@ -204,10 +204,6 @@ impl Client {
     pub fn space_hit_rect(&self, space: &str) -> Option<Rect> {
         self.sidebar_shown().then(|| self.sidebar_rows().into_iter().find(|r| r.id == space).map(|r| r.rect)).flatten()
     }
-    /// Whether some agent pane of the session needs the person: the eye's orange dot.
-    fn any_needs_you(&self) -> bool {
-        self.session_spaces().iter().flat_map(|s| s.shown()).any(|l| matches!(l.status, Some(PaneStatus::NeedsYou { .. })))
-    }
     /// The area the grid is placed in: under the title row, or right of the sidebar and up to the
     /// window's top while the sidebar is open, since the row then holds nothing (Rex's layout).
     pub fn grid_area(&self) -> Rect {
@@ -1379,10 +1375,12 @@ impl Client {
         let at = |rect: Rect, id: &'static str, tip: &'static str| div().id(id).tooltip(crate::tooltip::tip(tip)).absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h))
             .flex().items_center().justify_center().rounded(px(rect.w / 2.));
 
-        // The top row: the toggle after the traffic lights, then the eye, ⌘ and + that left the title row.
+        // The top row: the toggle after the traffic lights, then the views button, ⌘ and + that left the title row.
         let top = sidebar::top(r);
-        // The sidebar shows in Spaces mode only, so its eye is never lit.
-        let needs_you = self.any_needs_you();
+        // The sidebar shows in Spaces mode only: its views button opens the list of every view,
+        // with a dot while any view's badge shows.
+        let badge = header::Badge::any(self.view_buttons().iter().map(|b| &b.badge));
+        let dot = super::title::tint(badge.tint.as_deref()).unwrap_or(racks::NEEDS_YOU);
         bar = bar.child(at(top.toggle, "sidebar-toggle", "Hide the sidebar").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
             .children(self.symbol("sidebar.left", 14., racks::TEXT_SECONDARY))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
@@ -1390,13 +1388,13 @@ impl Client {
                 this.press_title(&header::Hit::Sidebar);
                 cx.notify();
             })));
-        let mut eye = at(top.eye, "sidebar-eye", "Agents").relative()
-            .children(self.symbol("eye", 13., racks::TEXT_PRIMARY))
-            .when(needs_you, |d| d.child(div().absolute().top(px(3.)).right(px(3.)).w(px(8.)).h(px(8.)).rounded_full().bg(rgb(racks::NEEDS_YOU))));
+        let mut eye = at(top.eye, "sidebar-views", "Views").relative()
+            .children(self.symbol(header::VIEWS_ICON, 13., racks::TEXT_PRIMARY))
+            .when(badge.shows(), |d| d.child(div().absolute().top(px(3.)).right(px(3.)).w(px(8.)).h(px(8.)).rounded_full().bg(rgb(dot))));
         eye = eye.cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
-                this.press_title(&header::Hit::Eye);
+                this.press_title(&header::Hit::Mode);
                 cx.notify();
             }));
         bar = bar.child(eye);

@@ -422,6 +422,10 @@ pub struct Client {
     pub title_buttons: HashMap<String, Vec<TitleButtonInfo>>,
     /// Each space's plugin views by space id (`views_changed`, ADR-0064).
     pub views: HashMap<String, Vec<wheel_proto::ViewInfo>>,
+    /// The views pinned to the title row, shared by every window (ADR-0064).
+    view_pins: Rc<RefCell<crate::view_pins::Store>>,
+    /// Each view's badge feed this connection reads, by the view's address: the feed, and its last value.
+    pub(super) view_badges: HashMap<String, (String, Option<serde_json::Value>)>,
     /// The address of the view this frame draws over the grid area: its embeds are placed and attached as a drawn plugin pane's are.
     view_drawn: Option<String>,
     title_asked: HashSet<String>,
@@ -639,7 +643,7 @@ impl Client {
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, recent_dirs: vec![], palette_artifacts: vec![], palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, asking: None, after_switch: None, routed: vec![], actions_log: vec![], close_window_requested: false,
             settings_open: false, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), settings_status_poll: false, settings_edit: None, settings_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, running: Default::default(),
-            posted: vec![], toast_sources, title_buttons: HashMap::new(), views: HashMap::new(), view_drawn: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), mode: "spaces".into(), surface, pinned: false, usage_open: false, usage_refreshing: false,
+            posted: vec![], toast_sources, title_buttons: HashMap::new(), views: HashMap::new(), view_pins: crate::view_pins::Store::shared((!hidden).then(crate::view_pins::Store::default_file)), view_badges: HashMap::new(), view_drawn: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), mode: "spaces".into(), surface, pinned: false, usage_open: false, usage_refreshing: false,
             session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
@@ -3017,6 +3021,7 @@ impl Render for Client {
         }
         crate::crash_guard::mark_space(self.space_id.as_deref().unwrap_or(""));
         self.sync_mode();
+        self.sync_view_badges();
         let view = self.sync_view_host();
         let space_held = self.space_id.as_deref().is_some_and(|s| self.quarantine.isolates_space(s));
         // A quarantined space opens none of its views and draws its card in place of its panes.

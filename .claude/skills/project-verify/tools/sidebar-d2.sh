@@ -140,10 +140,9 @@ SESSIONS="$(st '.sidebar.sessions | length')"
 app_post "/sidebarpress?id=new-session" >/dev/null
 check "the heading's New Session makes a session on this host" wait_st ".sidebar.sessions | length == $SESSIONS + 1" 10
 
-app_post "/sidebarpress?id=eye" >/dev/null
-check "the sidebar's eye shows Agents mode" wait_st '.title.mode == "agents"' 5
-app_post "/sidebarpress?id=eye" >/dev/null
-check "and shows the spaces again" wait_st '.title.mode == "spaces"' 5
+app_post "/sidebarpress?id=views" >/dev/null
+check "the sidebar's views button opens the list of Spaces and every view" wait_st '.title.menu.kind == "mode" and .title.menu.rows[0].id == "mode:spaces"' 5
+app_post "/titlemenu?action=close" >/dev/null
 app_post "/sidebarpress?id=palette" >/dev/null
 check "the sidebar's ⌘ opens the command palette" wait_st '.palette.open == true' 5
 app_post "/key?keys=escape" >/dev/null

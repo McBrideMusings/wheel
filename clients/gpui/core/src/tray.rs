@@ -2,7 +2,6 @@
 //! opens (TrayChip.swift `TrayPlace`, `TrayChip`, `TrayList`; AppModel.swift `trayTitle`). Where
 //! the chip sits is this client's own (ADR-0022): one place for every space, never sent to wheeld.
 use crate::layout::{Leaf, Rect};
-use std::{cell::RefCell, path::PathBuf, rc::Rc};
 use wheel_proto::Dir;
 
 /// The chip's side and its gap from the grid's edges, as the Swift client's.
@@ -163,38 +162,18 @@ pub fn icon(kind: &str) -> &'static str {
     }
 }
 
-/// The chip's place, read from `file` and written back as it moves; kept in memory only without one.
-pub struct Store {
-    pub place: Place,
-    file: Option<PathBuf>,
+impl crate::prefs::Pref for Place {
+    const FILE: &'static str = "tray-place";
+    const WHAT: &'static str = "tray chip's place";
+    fn parse(text: &str) -> Option<Self> {
+        Place::parse(text)
+    }
+    fn text(&self) -> String {
+        Place::text(self)
+    }
 }
 
-impl Store {
-    pub fn load(file: Option<PathBuf>) -> Self {
-        let place = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| Place::parse(&t)).unwrap_or_default();
-        Self { place, file }
-    }
-    pub fn default_file() -> PathBuf {
-        PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Application Support/wheel-gpui/tray-place")
-    }
-    /// The one place every window of this process reads and writes for `file`.
-    pub fn shared(file: Option<PathBuf>) -> Rc<RefCell<Store>> {
-        thread_local! {
-            static SHARED: RefCell<std::collections::HashMap<Option<PathBuf>, Rc<RefCell<Store>>>> = RefCell::default();
-        }
-        SHARED.with(|s| s.borrow_mut().entry(file.clone()).or_insert_with(|| Rc::new(RefCell::new(Store::load(file)))).clone())
-    }
-    pub fn set(&mut self, place: Place) {
-        self.place = place;
-        let Some(file) = &self.file else { return };
-        if let Some(dir) = file.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Err(error) = std::fs::write(file, place.text()) {
-            eprintln!("wheel-gpui: the tray chip's place was not saved to {}: {error}", file.display());
-        }
-    }
-}
+pub type Store = crate::prefs::Store<Place>;
 
 /// A press on the chip: where it went down and where the pointer is; `moved` once it went
 /// `DRAG_DISTANCE`, after which the release places the chip instead of opening the list.
