@@ -725,8 +725,10 @@ impl gpui::Element for Scaled {
 /// scroll does, through children that let scrolls by.
 struct Pinchable {
     child: Option<gpui::AnyElement>,
-    on: Rc<dyn Fn(&gpui::PinchEvent, &mut Window, &mut App)>,
+    on: Rc<OnPinch>,
 }
+
+type OnPinch = dyn Fn(&gpui::PinchEvent, &mut Window, &mut App);
 
 impl gpui::IntoElement for Pinchable {
     type Element = Self;
