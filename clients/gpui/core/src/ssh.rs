@@ -7,7 +7,7 @@ use anyhow::{Context as _, Result, bail};
 use std::io::Read as _;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
-use wheel_proto::hosts::{FORWARD_WAIT, SshTarget, last_line};
+use wheel_proto::hosts::{FORWARD_WAIT, SshReport, SshTarget, last_line};
 
 /// The forwarding ssh. Its remote command reads the stdin this app holds, so it also ends when
 /// the app does, however the app ends.
@@ -20,11 +20,9 @@ impl Drop for Tunnel {
     }
 }
 
-/// Open the tunnel to the wheeld at `endpoint`'s ssh:// address, and the endpoint that dials it
-/// through the tunnel. Blocks on the network: the connection's own thread calls it.
-pub fn open(endpoint: &Endpoint) -> Result<(Tunnel, Endpoint)> {
-    let url = endpoint.url();
-    let id = endpoint.server();
+/// Ask the far end of the ssh:// address `url` for its wheeld's local listener. Blocks on the
+/// network: run it off the main thread.
+pub fn report(url: &str) -> Result<(SshTarget, SshReport)> {
     let target = SshTarget::parse(url).with_context(|| format!("{url} is not an ssh://[user@]host[:port] address"))?;
     let out = Command::new("ssh")
         .args(target.options())
@@ -34,6 +32,15 @@ pub fn open(endpoint: &Endpoint) -> Result<(Tunnel, Endpoint)> {
         .output()
         .context("running ssh")?;
     let report = wheel_proto::hosts::read_report(&target.destination, out.status.code(), &out.stdout, &out.stderr).map_err(anyhow::Error::msg)?;
+    Ok((target, report))
+}
+
+/// Open the tunnel to the wheeld at `endpoint`'s ssh:// address, and the endpoint that dials it
+/// through the tunnel. Blocks on the network: the connection's own thread calls it.
+pub fn open(endpoint: &Endpoint) -> Result<(Tunnel, Endpoint)> {
+    let url = endpoint.url();
+    let id = endpoint.server();
+    let (target, report) = report(url)?;
     if report.server != id {
         bail!("{url} now leads to another wheeld: this host is {id}, that one is {}", if report.server.is_empty() { "a wheeld that reports no id" } else { &report.server });
     }

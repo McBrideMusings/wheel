@@ -19,13 +19,20 @@ pub enum NameTarget {
     Window,
     /// A session's name, in the Rename Session card.
     Session(String),
-    /// The pairing code, in the Add Server card: whether it is pairing, and why the last try failed.
-    Server { busy: bool, error: Option<String> },
+    /// The Add Remote Host panel: the attempt whose result it waits for while it connects, why
+    /// the last try failed, and the https:// address whose pairing code the field now takes.
+    Server { attempt: Option<u64>, error: Option<String>, code_for: Option<String> },
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct NameEdit {
     pub target: NameTarget,
     pub draft: String,
+}
+
+/// A number no other Add Remote Host attempt in this app has, so a window's panel knows its own.
+fn next_attempt() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Client {
@@ -139,19 +146,35 @@ impl Client {
                     self.send_layout(|req| ClientMsg::SessionRename { req: Some(req), session, name });
                 }
             }
-            NameTarget::Server { busy: true, .. } => {
+            NameTarget::Server { attempt: Some(_), .. } => {
                 self.name_edit = Some(edit);
                 return;
             }
-            NameTarget::Server { .. } => {
+            NameTarget::Server { code_for: None, .. } => {
+                match crate::servers::typed(&crate::servers::load(&crate::servers::default_file()), &edit.draft) {
+                    Err(error) => self.name_edit = Some(NameEdit { target: NameTarget::Server { attempt: None, error: Some(error), code_for: None }, draft: edit.draft }),
+                    Ok(crate::servers::Typed::Https(url)) => {
+                        self.name_edit = Some(NameEdit { target: NameTarget::Server { attempt: None, error: None, code_for: Some(url) }, draft: String::new() });
+                    }
+                    Ok(crate::servers::Typed::Ssh(url)) => {
+                        self.log(format!("add host: {url}"));
+                        let attempt = next_attempt();
+                        self.name_edit = Some(NameEdit { target: NameTarget::Server { attempt: Some(attempt), error: None, code_for: None }, draft: edit.draft });
+                        crate::directory::ask(crate::directory::Ask::AddSsh { window: self.window_id.clone(), attempt, url });
+                    }
+                }
+                return;
+            }
+            NameTarget::Server { code_for: Some(url), .. } => {
                 let code = edit.draft.trim().to_owned();
                 if code.is_empty() {
-                    self.name_edit = Some(NameEdit { target: NameTarget::Server { busy: false, error: Some("Paste a pairing code first".into()) }, draft: edit.draft });
+                    self.name_edit = Some(NameEdit { target: NameTarget::Server { attempt: None, error: Some("Paste the pairing code first".into()), code_for: Some(url) }, draft: edit.draft });
                     return;
                 }
-                self.log("add server: pairing".into());
-                self.name_edit = Some(NameEdit { target: NameTarget::Server { busy: true, error: None }, draft: edit.draft });
-                crate::directory::ask(crate::directory::Ask::Pair { window: self.window_id.clone(), code });
+                self.log(format!("add host: pairing with {url}"));
+                let attempt = next_attempt();
+                self.name_edit = Some(NameEdit { target: NameTarget::Server { attempt: Some(attempt), error: None, code_for: Some(url.clone()) }, draft: edit.draft });
+                crate::directory::ask(crate::directory::Ask::Pair { window: self.window_id.clone(), attempt, code, address: Some(url) });
                 return;
             }
         }
@@ -293,7 +316,7 @@ impl Client {
             "id": self.window_id,
             "name": self.window_name,
             "title": self.window_title(),
-            "name_edit": self.name_edit.as_ref().map(|e| json!({"target": match &e.target { NameTarget::Window => "window".to_owned(), NameTarget::Session(s) => format!("session:{s}"), NameTarget::Server { .. } => "server".to_owned() }, "error": match &e.target { NameTarget::Server { error, .. } => error.clone(), _ => None }, "draft": e.draft})),
+            "name_edit": self.name_edit.as_ref().map(|e| json!({"target": match &e.target { NameTarget::Window => "window".to_owned(), NameTarget::Session(s) => format!("session:{s}"), NameTarget::Server { .. } => "server".to_owned() }, "error": match &e.target { NameTarget::Server { error, .. } => error.clone(), _ => None }, "code_for": match &e.target { NameTarget::Server { code_for, .. } => code_for.clone(), _ => None }, "busy": matches!(e.target, NameTarget::Server { attempt: Some(_), .. }), "draft": e.draft})),
             "windows": windows::with(|r| windows::ls(r, self.endpoint.server(), &self.sessions, &self.spaces)),
             "little": self.little_json(),
         })
@@ -331,28 +354,34 @@ impl Client {
         self.link = Link::Down("switching servers".into());
         self.publish();
     }
-    /// Add Server…: a card with a field for the code `wheel remote pair` prints.
+    /// Add Remote Host…: a panel with a field for the host's address.
     pub fn begin_add_server(&mut self) {
         self.close_title_menu();
         self.rename = None;
-        self.name_edit = Some(NameEdit { target: NameTarget::Server { busy: false, error: None }, draft: String::new() });
+        self.name_edit = Some(NameEdit { target: NameTarget::Server { attempt: None, error: None, code_for: None }, draft: String::new() });
         self.sync_overlay();
     }
-    /// The pairing Add Server… asked for ended: the card closes, or says why it failed.
-    pub fn paired(&mut self, result: Result<String, String>) {
+    /// The host Add Remote Host… asked for was added, and the panel closes, or it says why not.
+    pub fn paired(&mut self, attempt: u64, result: Result<String, String>) {
+        // A result for an attempt the panel no longer waits for (cancelled, or another since)
+        // leaves the panel alone; a host it added is listed all the same.
+        let waiting = match &mut self.name_edit {
+            Some(NameEdit { target: NameTarget::Server { attempt: waiting, error, .. }, .. }) if *waiting == Some(attempt) => Some((waiting, error)),
+            _ => None,
+        };
+        let Some((waiting, shown)) = waiting else {
+            self.log(format!("add host: attempt {attempt} ended after the panel moved on: {}", result.as_deref().unwrap_or_else(|e| e)));
+            return;
+        };
         match result {
             Ok(name) => {
-                self.log(format!("add server: paired with {name}"));
-                if self.name_edit.as_ref().is_some_and(|e| matches!(e.target, NameTarget::Server { .. })) {
-                    self.name_edit = None;
-                    self.sync_overlay();
-                }
+                self.name_edit = None;
+                self.log(format!("add host: added {name}"));
+                self.sync_overlay();
             }
             Err(error) => {
-                self.log(format!("add server: pairing failed: {error}"));
-                if let Some(edit) = self.name_edit.as_mut().filter(|e| matches!(e.target, NameTarget::Server { .. })) {
-                    edit.target = NameTarget::Server { busy: false, error: Some(error) };
-                }
+                (*waiting, *shown) = (None, Some(error.clone()));
+                self.log(format!("add host: failed: {error}"));
             }
         }
     }
@@ -361,17 +390,21 @@ impl Client {
         self.log(text.clone());
         self.post(crate::toasts::Toast::posted("directory".into(), crate::toasts::Level::Error, text, None));
     }
-    /// The Add Remote Host panel: a search-style field over one centred line that says
-    /// what to paste, then Pairing… or the error in its place. Enter pairs; a click outside cancels.
+    /// The Add Remote Host panel: a search-style field over one centred line that says what to
+    /// type, then Connecting…, Pairing… or the error in its place. Return adds; a click outside
+    /// cancels.
     pub(super) fn add_server_overlay(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Option<gpui::Div> {
         use crate::racks;
         let edit = self.name_edit.as_ref()?;
-        let NameTarget::Server { busy, error } = &edit.target else { return None };
-        let busy = *busy;
-        let (line, colour) = match (busy, error) {
-            (true, _) => ("Pairing…".to_owned(), racks::TEXT_SECONDARY),
-            (false, Some(e)) => (e.clone(), racks::STOPPED),
-            (false, None) => ("Paste the code `wheel remote pair` prints".to_owned(), racks::TEXT_SECONDARY),
+        let NameTarget::Server { attempt, error, code_for } = &edit.target else { return None };
+        let busy = attempt.is_some();
+        let host = code_for.as_deref().and_then(wheel_proto::hosts::host_of);
+        let (line, colour) = match (busy, error, host) {
+            (true, _, None) => ("Connecting…".to_owned(), racks::TEXT_SECONDARY),
+            (true, _, Some(_)) => ("Pairing…".to_owned(), racks::TEXT_SECONDARY),
+            (false, Some(e), _) => (e.clone(), racks::STOPPED),
+            (false, None, Some(host)) => (format!("Paste the pairing code from {host}"), racks::TEXT_SECONDARY),
+            (false, None, None) => ("Type an ssh:// login or https:// address".to_owned(), racks::TEXT_SECONDARY),
         };
         let field = div().h(px(28.)).rounded(px(8.)).bg(rgb(racks::SURFACE_RAISED)).px(px(8.)).flex().items_center().gap(px(6.)).text_size(px(13.)).text_color(rgb(racks::TEXT_PRIMARY))
             .children(self.symbol("magnifyingglass", 12., racks::TEXT_SECONDARY))

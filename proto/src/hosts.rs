@@ -23,19 +23,43 @@ impl Route {
 
     /// The route `url` takes, or None for a scheme no route reads.
     pub fn of(url: &str) -> Option<Route> {
-        let (scheme, rest) = url.split_once("://")?;
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-        let host = authority.rsplit('@').next().unwrap_or_default();
-        let host = match host.strip_prefix('[') {
-            Some(v6) => v6.split(']').next().unwrap_or_default(),
-            None => host.split(':').next().unwrap_or_default(),
-        };
+        let (scheme, _) = url.split_once("://")?;
+        let host = host_of(url).unwrap_or_default();
         match scheme.to_ascii_lowercase().as_str() {
             "ssh" => Some(Route::Ssh),
             "https" | "wss" if host.to_ascii_lowercase().trim_end_matches('.').ends_with(".ts.net") => Some(Route::Tailnet),
             "https" | "wss" => Some(Route::Https),
             _ => None,
         }
+    }
+}
+
+/// The host an address names, without its scheme, login, port or path: `box` for
+/// `ssh://me@box:22` and `wss://box:7421/ws`, `::1` for `https://[::1]/`.
+pub fn host_of(url: &str) -> Option<&str> {
+    let (_, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    let host = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => host.split(':').next().unwrap_or_default(),
+    };
+    Some(host).filter(|h| !h.is_empty())
+}
+
+/// The port an address names, or None when it names none or one that is no port.
+pub fn port_of(url: &str) -> Option<u16> {
+    port_text(url)?.parse().ok()
+}
+
+/// What follows the host's `:` in an address, whether or not it reads as a port.
+pub fn port_text(url: &str) -> Option<&str> {
+    let (_, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let hostport = authority.rsplit('@').next()?;
+    match hostport.strip_prefix('[') {
+        Some(v6) => v6.split_once(']')?.1.strip_prefix(':'),
+        None => Some(hostport.rsplit_once(':')?.1),
     }
 }
 
@@ -301,5 +325,18 @@ mod tests {
         assert_eq!(read_report("me@h", Some(255), b"", b"warn\nPermission denied\n\n").unwrap_err(), "ssh me@h: Permission denied");
         assert!(read_report("me@h", Some(0), b"old wheel", b"").unwrap_err().contains("update Wheel there"));
         assert!(read_report("me@h", None, b"", b"killed").unwrap_err().ends_with("killed"));
+    }
+
+    #[test]
+    fn host_of_drops_scheme_login_port_and_path() {
+        assert_eq!(host_of("ssh://me@box:22"), Some("box"));
+        assert_eq!(host_of("wss://box.lan:7421/ws?x=1"), Some("box.lan"));
+        assert_eq!(host_of("https://[::1]:8/"), Some("::1"));
+        assert_eq!(host_of("https://"), None);
+        assert_eq!(host_of("box"), None);
+        assert_eq!(port_of("ssh://me@box:22"), Some(22));
+        assert_eq!(port_of("https://[::1]:8/"), Some(8));
+        assert_eq!(port_of("https://box/"), None);
+        assert_eq!(port_of("https://[::1]/"), None);
     }
 }

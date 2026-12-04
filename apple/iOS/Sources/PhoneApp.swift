@@ -14,15 +14,15 @@ struct PhoneApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if let model = servers.shown, !model.certificateMismatch, !model.credentialRefused {
-                    if servers.home {
-                        HomeView(model: model, servers: servers)
-                    } else {
-                        SpaceCarousel(model: model, servers: servers)
-                    }
+                if let model = servers.shown, model.refusedHost {
+                    // A host that refuses this phone is paired again in place.
+                    // Its own identity per host: a typed address never carries over to another's screen.
+                    AddHostView(model: model, servers: servers)
+                        .id(ObjectIdentifier(model))
+                } else if let model = servers.shown, !servers.home {
+                    SpaceCarousel(model: model, servers: servers)
                 } else {
-                    // A server that refuses this phone is paired again in place; with none paired, the first one is.
-                    PairView(model: servers.shown ?? servers.adding, servers: servers)
+                    HomeView(model: servers.shown ?? servers.adding, servers: servers)
                 }
             }
             // Voice mode's turns and its audio's own stops reach the shown server's session wherever the pane is.

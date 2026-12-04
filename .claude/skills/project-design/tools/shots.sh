@@ -4,7 +4,8 @@
 #
 # Surfaces and states (DESIGN.md names each):
 #   window : no-spaces, empty-pane, grid (a terminal beside an agent), sidebar-open,
-#            add-host (the Add Remote Host panel), add-host-error (it after Return with no code)
+#            add-host (the Add Remote Host panel), add-host-error (it after Return with no address),
+#            add-host-code (it after an https:// address, asking for the pairing code)
 #   chat   : empty, finished, working, request
 #
 # Runs its own daemon and the GPUI app from `python3 clients/gpui/tools/build.py` (project-verify's mac-lib.sh),
@@ -16,7 +17,7 @@ source "$VERIFY_TOOLS/lib.sh"
 SHOTS="${WHEEL_SHOTS:-/private/tmp/claude/wheel/shots}"
 mkdir -p "$SHOTS"
 
-ALL="window:no-spaces window:empty-pane window:grid window:sidebar-open window:add-host window:add-host-error chat:empty chat:finished chat:working chat:request"
+ALL="window:no-spaces window:empty-pane window:grid window:sidebar-open window:add-host window:add-host-error window:add-host-code chat:empty chat:finished chat:working chat:request"
 want=()
 if [ $# -eq 0 ]; then want=($ALL); else
   for a in "$@"; do
@@ -45,7 +46,7 @@ setup() {
   case "$state" in
     window:no-spaces) ;;
     window:empty-pane) FOCUS="$(w space new "$d")" ;;
-    window:grid|window:sidebar-open|window:add-host|window:add-host-error)
+    window:grid|window:sidebar-open|window:add-host|window:add-host-error|window:add-host-code)
       s="$(w space new "$d")"; p="$(pane_of "$s")"
       w pane split "$p" right >/dev/null
       p2="$(w space ls | jq -r --arg s "$s" --arg p "$p" '[.spaces[] | select(.id==$s) | .root | .. | objects | select(.node=="pane") | .id | select(. != $p)] | first')"
@@ -71,6 +72,7 @@ for state in "${want[@]}"; do
   case "$state" in
     window:add-host) app_post "/rename?kind=server&action=begin" >/dev/null ;;
     window:add-host-error) app_post "/rename?kind=server&action=commit&name=" >/dev/null ;;
+    window:add-host-code) app_post "/rename?kind=server&action=commit&name=https%3A%2F%2Fbox.local" >/dev/null ;;
   esac
   sleep 2
   out="$SHOTS/${state%%:*}-${state#*:}.png"

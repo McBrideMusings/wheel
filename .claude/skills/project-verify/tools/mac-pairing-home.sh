@@ -16,6 +16,7 @@ launch_app
 
 CRED="$APP_HOME/Library/Application Support/wheel-gpui/wheel-gpui-server-credentials.json"
 code="$(w remote pair --address 127.0.0.1)"
+app_post "/rename?kind=server&action=commit&name=https%3A%2F%2F127.0.0.1%3A$RPORT" >/dev/null
 app_post "/rename?kind=server&action=commit&name=$(printf '%s' "$code" | jq -sRr @uri)" >/dev/null
 check "the app pairs and keeps the credential in the scratch-HOME file" poll 20 test -s "$CRED"
 check "the credential file is readable by its owner only" sh -c "[ \"\$(stat -f %Lp '$CRED')\" = 600 ]"

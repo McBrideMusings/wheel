@@ -8,6 +8,7 @@ use anyhow::{Context as _, Result, bail};
 use serde::Deserialize;
 use std::path::PathBuf;
 use tungstenite::Message;
+use wheel_proto::hosts::{SshTarget, host_of, port_of, port_text};
 use wheel_proto::{ClientMsg, ServerMsg};
 
 /// The Keychain service each credential is kept under, the account being the server's id.
@@ -177,11 +178,19 @@ const WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// Pair with the wheeld whose pairing code is `code` (the JSON `wheel remote pair` prints), as
 /// `device_name`; keep its credential and list it in `file`, replacing an entry with its id.
 /// Blocks on the network: run it off the main thread.
-pub fn pair(file: &std::path::Path, code: &str, device_name: &str) -> Result<Server> {
+/// `address`, when given, is the https:// or wss:// address the person typed: it is dialled and
+/// kept in place of the code's, on the code's port when it names none.
+pub fn pair(file: &std::path::Path, code: &str, device_name: &str, address: Option<&str>) -> Result<Server> {
     let code: PairingCode = serde_json::from_str(code.trim()).context("that is not a pairing code")?;
     if !code.url.starts_with("wss://") {
         bail!("the pairing code's address must start with wss://");
     }
+    // The code's certificate pin, not the name, proves the wheeld at the typed address is the one
+    // that printed the code: a name and the address the code names for one machine both pair.
+    let url = match address {
+        Some(address) => listener_url(address, &code.url).with_context(|| format!("{address} names no host"))?,
+        None => code.url.clone(),
+    };
     if code.cert_sha256.len() != 64 || !code.cert_sha256.chars().all(|c| c.is_ascii_hexdigit()) {
         bail!("the pairing code's certificate fingerprint is not 64 hex digits");
     }
@@ -194,7 +203,7 @@ pub fn pair(file: &std::path::Path, code: &str, device_name: &str) -> Result<Ser
             })
             .collect()
     };
-    let mut ws = socket(&format!("{}?pair={}&name={}", code.url, escape(&code.token), escape(device_name)), Some(&fingerprint))?;
+    let mut ws = socket(&format!("{url}?pair={}&name={}", escape(&code.token), escape(device_name)), Some(&fingerprint))?;
     if let Some(stream) = match ws.get_ref() {
         tungstenite::stream::MaybeTlsStream::Rustls(s) => Some(&s.sock),
         tungstenite::stream::MaybeTlsStream::Plain(s) => Some(s),
@@ -226,7 +235,7 @@ pub fn pair(file: &std::path::Path, code: &str, device_name: &str) -> Result<Ser
     // From here the code is spent and the server lists this app: every failure says which device.
     let orphan = |why: String| anyhow::anyhow!("{why}; the server lists this app as {device}: run `wheel remote revoke {device}` there");
     if id.is_empty() {
-        return Err(orphan(format!("the wheeld at {} reports no id; restart it to update, then pair again", code.url)));
+        return Err(orphan(format!("the wheeld at {url} reports no id; restart it to update, then pair again")));
     }
     ws.send(Message::text(crate::daemon::frame(&ClientMsg::Status { req: Some(1) }))).map_err(|e| orphan(e.to_string()))?;
     let host = loop {
@@ -241,7 +250,7 @@ pub fn pair(file: &std::path::Path, code: &str, device_name: &str) -> Result<Ser
     let _ = ws.close(None);
     let store = store();
     credential_set(&store, &id, &credential).map_err(|e| orphan(format!("{e:#}")))?;
-    let address = Address { route: Route::Https, url: code.url.clone(), fingerprint, device: device.clone() };
+    let address = Address { route: Route::Https, url: url.clone(), fingerprint, device: device.clone() };
     let mut list = load(file);
     let before = list.clone();
     // Paired again: the label and the other addresses stay, this address is replaced or added.
@@ -252,7 +261,7 @@ pub fn pair(file: &std::path::Path, code: &str, device_name: &str) -> Result<Ser
             held.clone()
         }
         None => {
-            let server = Server { id: id.clone(), label: host.name.clone(), addresses: vec![address], answered: Some(code.url), enabled: true };
+            let server = Server { id: id.clone(), label: host.name.clone(), addresses: vec![address], answered: Some(url), enabled: true };
             list.push(server.clone());
             server
         }
@@ -263,6 +272,90 @@ pub fn pair(file: &std::path::Path, code: &str, device_name: &str) -> Result<Ser
         }
         return Err(orphan(format!("{why:#}")));
     }
+    Ok(server)
+}
+
+/// The wss:// listener at the https:// or wss:// address `typed`: its host, its port or else
+/// the port of `coded` (the address a pairing code names), and `/ws`.
+pub fn listener_url(typed: &str, coded: &str) -> Option<String> {
+    let host = host_of(typed)?;
+    let host = if host.contains(':') { format!("[{host}]") } else { host.to_owned() };
+    Some(match port_of(typed).or(port_of(coded)) {
+        Some(port) => format!("wss://{host}:{port}/ws"),
+        None => format!("wss://{host}/ws"),
+    })
+}
+
+/// Whether the saved `address` is the place `url`, read as `typed` reads it, names: the same
+/// ssh:// login, or an https:// listener on the same host and, when `url` names one, port.
+fn same_place(address: &Address, route: Route, url: &str) -> bool {
+    match route {
+        Route::Https => {
+            address.route == Route::Https
+                && host_of(&address.url).zip(host_of(url)).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+                && port_of(url).is_none_or(|port| port_of(&address.url) == Some(port))
+        }
+        _ => address.url == url,
+    }
+}
+
+/// What the Add Remote Host panel read from what was typed.
+#[derive(Debug, PartialEq)]
+pub enum Typed {
+    /// An `ssh://user@host[:port]` login: added once its far end reports its wheeld.
+    Ssh(String),
+    /// An `https://` or `wss://` address: it asks for the code `wheel remote pair` prints there.
+    Https(String),
+}
+
+/// Read an address typed into the Add Remote Host panel, or say what is wrong with it; `list` is
+/// the hosts already saved, none of which may hold it.
+pub fn typed(list: &[Server], text: &str) -> std::result::Result<Typed, String> {
+    let url = text.trim();
+    let Some(route) = Route::of(url).filter(|_| host_of(url).is_some()) else {
+        return Err("Type an ssh:// login or https:// address".into());
+    };
+    let typed = match route {
+        Route::Ssh => match SshTarget::parse(url) {
+            None => return Err("That is not an ssh://you@host address".into()),
+            Some(target) if !target.destination.contains('@') => return Err(format!("Add the login: ssh://you@{}", target.destination)),
+            Some(_) => Typed::Ssh(url.to_owned()),
+        },
+        // A mistyped port would otherwise be dropped and the pairing code's dialled in its place.
+        Route::Https if port_text(url).is_some() && port_of(url).is_none() => return Err("That port is not a number from 0 to 65535".into()),
+        Route::Https => Typed::Https(url.to_owned()),
+        Route::Tailnet => return Err("This Mac cannot reach a tailnet address yet".into()),
+    };
+    match list.iter().find(|s| s.addresses.iter().any(|a| same_place(a, route, url))) {
+        Some(held) => Err(format!("{} already has this address", held.label)),
+        None => Ok(typed),
+    }
+}
+
+/// Add the host at the far end of the ssh:// address `url` to `file`: a host listed already (by
+/// its id) gains the address and keeps its label, a new one is named for its wheeld. Blocks on
+/// the network: run it off the main thread.
+pub fn add_ssh(file: &std::path::Path, url: &str) -> Result<Server> {
+    let (_, report) = crate::ssh::report(url)?;
+    if report.server.is_empty() {
+        bail!("the wheeld at {url} reports no id; restart it to update");
+    }
+    let address = Address { route: Route::Ssh, url: url.to_owned(), fingerprint: String::new(), device: String::new() };
+    let mut list = read(file)?;
+    let server = match list.iter_mut().find(|s| s.id == report.server) {
+        Some(held) => {
+            held.add_address(address);
+            held.answered = Some(url.to_owned());
+            held.enabled = true;
+            held.clone()
+        }
+        None => {
+            let server = Server { id: report.server.clone(), label: report.name.clone(), addresses: vec![address], answered: Some(url.to_owned()), enabled: true };
+            list.push(server.clone());
+            server
+        }
+    };
+    save(file, &list)?;
     Ok(server)
 }
 
@@ -285,9 +378,9 @@ mod tests {
     #[test]
     fn a_code_that_is_not_wss_or_has_a_bad_fingerprint_is_refused_before_it_is_spent() {
         let file = std::env::temp_dir().join("wheel-gpui-servers-test.json");
-        let bad = pair(&file, r#"{"url":"ws://127.0.0.1:1/ws","token":"t","cert_sha256":"00"}"#, "t").unwrap_err();
+        let bad = pair(&file, r#"{"url":"ws://127.0.0.1:1/ws","token":"t","cert_sha256":"00"}"#, "t", None).unwrap_err();
         assert!(format!("{bad:#}").contains("wss://"), "{bad:#}");
-        let bad = pair(&file, r#"{"url":"wss://127.0.0.1:1/ws","token":"t","cert_sha256":"zz"}"#, "t").unwrap_err();
+        let bad = pair(&file, r#"{"url":"wss://127.0.0.1:1/ws","token":"t","cert_sha256":"zz"}"#, "t", None).unwrap_err();
         assert!(format!("{bad:#}").contains("64 hex"), "{bad:#}");
     }
 
@@ -331,5 +424,35 @@ mod tests {
         credential_delete(&store, "srv1");
         assert!(credential_get(&store, "srv1").is_err());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn typed_reads_each_form_and_says_what_is_wrong() {
+        let address = |route, url: &str| Address { route, url: url.into(), fingerprint: String::new(), device: String::new() };
+        let held = Server { id: "a".into(), label: "box".into(), addresses: vec![address(Route::Ssh, "ssh://me@box"), address(Route::Https, "wss://box:7421/ws")], answered: None, enabled: true };
+        let list = [held];
+        assert_eq!(typed(&list, " ssh://me@other:22 "), Ok(Typed::Ssh("ssh://me@other:22".into())));
+        assert_eq!(typed(&list, "https://other"), Ok(Typed::Https("https://other".into())));
+        assert_eq!(typed(&list, "wss://other:7421/ws"), Ok(Typed::Https("wss://other:7421/ws".into())));
+        assert_eq!(typed(&list, "ssh://other"), Err("Add the login: ssh://you@other".into()));
+        assert_eq!(typed(&list, "ssh://-oProxyCommand=x"), Err("That is not an ssh://you@host address".into()));
+        assert_eq!(typed(&list, "ssh://me@box"), Err("box already has this address".into()));
+        assert_eq!(typed(&list, "https://BOX"), Err("box already has this address".into()));
+        assert_eq!(typed(&list, "https://box:7421"), Err("box already has this address".into()));
+        assert_eq!(typed(&list, "https://box:9"), Ok(Typed::Https("https://box:9".into())));
+        assert_eq!(typed(&list, "other"), Err("Type an ssh:// login or https:// address".into()));
+        assert_eq!(typed(&list, ""), Err("Type an ssh:// login or https:// address".into()));
+        assert_eq!(typed(&list, "https://"), Err("Type an ssh:// login or https:// address".into()));
+        assert_eq!(typed(&list, "https://other:742l"), Err("That port is not a number from 0 to 65535".into()));
+        assert_eq!(typed(&list, "https://[::1]:74210/ws"), Err("That port is not a number from 0 to 65535".into()));
+        assert_eq!(typed(&list, "https://n.tail1.ts.net"), Err("This Mac cannot reach a tailnet address yet".into()));
+    }
+
+    #[test]
+    fn the_typed_address_is_dialled_on_the_codes_port_when_it_names_none() {
+        assert_eq!(listener_url("https://mybox.local", "wss://100.1.2.3:7421/ws").as_deref(), Some("wss://mybox.local:7421/ws"));
+        assert_eq!(listener_url("wss://mybox:9/x", "wss://100.1.2.3:7421/ws").as_deref(), Some("wss://mybox:9/ws"));
+        assert_eq!(listener_url("https://[::1]", "wss://h/ws").as_deref(), Some("wss://[::1]/ws"));
+        assert_eq!(listener_url("https://", "wss://h:1/ws"), None);
     }
 }

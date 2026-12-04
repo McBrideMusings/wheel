@@ -685,8 +685,9 @@ impl Client {
             // begin, commit with `name=`, or cancel, as Return and Esc do.
             "/rename" if matches!(q("kind").as_deref(), Some("window" | "session" | "server")) => {
                 let target = match q("kind").as_deref() {
-                    // The Add Server card; commit's `name=` is the pairing code.
-                    Some("server") => NameTarget::Server { busy: false, error: None },
+                    // The Add Remote Host panel; commit's `name=` is the address, then the
+                    // pairing code when an https:// address asks for one.
+                    Some("server") => NameTarget::Server { attempt: None, error: None, code_for: None },
                     Some("session") => {
                         let Some(id) = q("id").filter(|id| self.sessions.iter().any(|s| &s.id == id)) else { return refuse(MISSING, "id= names no session") };
                         NameTarget::Session(id)

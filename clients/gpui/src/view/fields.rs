@@ -50,7 +50,8 @@ impl Client {
         let mut open = Vec::new();
         if let Some(edit) = &self.name_edit {
             let placeholder = match edit.target {
-                super::NameTarget::Server { .. } => "Pairing code".to_owned(),
+                super::NameTarget::Server { code_for: Some(_), .. } => "Pairing code".to_owned(),
+                super::NameTarget::Server { .. } => "ssh://me@host, https://host".to_owned(),
                 _ => self.space().map(|s| s.name.clone()).unwrap_or_else(|| "Window name".into()),
             };
             open.push((FieldId::WindowName, edit.draft.clone(), placeholder));

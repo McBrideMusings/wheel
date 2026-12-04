@@ -47,6 +47,8 @@ final class PhoneModel {
     /// Set when the Mac refused the saved credential (the device was revoked there); the phone
     /// asks to pair again instead of retrying.
     private(set) var credentialRefused = false
+    /// This saved host refused the phone; stays set while a new code is tried, until one is kept.
+    private(set) var refusedHost = false
     private(set) var spaces: [SpaceInfo] = [] {
         didSet {
             links.layoutChanged(spaces)
@@ -457,15 +459,16 @@ final class PhoneModel {
         syncAttachments()
     }
 
-    /// Tries `json` (a pairing code's text). Returns why it is not one; otherwise connects and, on
-    /// the daemon's first answer, keeps it.
+    /// Tries `json` (a pairing code's text), at `address` when the person typed one. Returns why it
+    /// is not a code; otherwise connects and, on the daemon's first answer, keeps it.
     @discardableResult
-    func pair(json: String) -> String? {
-        let parsed: Pairing
+    func pair(json: String, at address: URL? = nil) -> String? {
+        var parsed: Pairing
         do { parsed = try Pairing.parse(json) } catch {
             Log.info("pairing refused: \(error.localizedDescription)")
             return error.localizedDescription
         }
+        if let address { parsed = parsed.dialing(address) }
         close()
         certificateMismatch = false
         credentialRefused = false
@@ -483,6 +486,7 @@ final class PhoneModel {
         }
         saved = nil
         pairing = nil
+        refusedHost = false
         host = nil
         trying = nil
         spaces = []
@@ -550,7 +554,8 @@ final class PhoneModel {
         let endpoint = DaemonEndpoint(url: p.url, token: DaemonEndpoint.token(p.token), pairingAs: trying == nil ? nil : UIDevice.current.name)
         // Each dial pins the address being dialled, which moves on when one never answers.
         let client = DaemonClient(endpoint: endpoint) { [weak self] url in
-            PinnedWebSocket(url: url, pairing: self?.pairing ?? p) {
+            // A code being tried pins its own certificate, not the one the host was saved with.
+            PinnedWebSocket(url: url, pairing: self?.trying ?? self?.pairing ?? p) {
                 Task { @MainActor in
                     if let self, self.generation == mine { self.pinFailed() }
                 }
@@ -596,6 +601,7 @@ final class PhoneModel {
                 if status == errSecSuccess, let kept {
                     saved = kept
                     pairing = trying
+                    refusedHost = false
                     Log.info("paired with \(trying.url.absoluteString) (server \(trying.server ?? "unnamed"))")
                     onPaired?(self)
                 } else {
@@ -621,10 +627,11 @@ final class PhoneModel {
             guard let self, generation == mine else { return }
             if trying != nil {
                 Log.info("the Mac refused the pairing code")
-                pairProblem = "The Mac refused the pairing code. Make a new one in Settings › Devices."
+                pairProblem = "The pairing code was refused. Make a new one."
             } else {
                 Log.info("the Mac refused this phone's credential; asking to pair again")
                 credentialRefused = true
+                refusedHost = saved != nil
             }
             trying = nil
             close()
@@ -679,6 +686,7 @@ final class PhoneModel {
     private func pinFailed() {
         Log.info("certificate does not match the pinned fingerprint")
         certificateMismatch = true
+        refusedHost = saved != nil
         close()
         trying = nil
     }
