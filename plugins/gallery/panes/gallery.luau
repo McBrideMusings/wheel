@@ -446,7 +446,7 @@ local function modifiers_class(state)
             mod("keeps its whole width", { fixedSize = true }, { overlay = { stroke = "separator" } }),
             mod("squeezed", { lineLimit = 1 }, { frame = { width = 50 } }, { overlay = { stroke = "separator" } }),
         }, { justify = "start" })),
-        mrow("truncationMode", "head, middle, tail (with lineLimit)", mod("plugins/wheelhouse/panes/diff.luau", { lineLimit = 1 }, { truncationMode = "head" }, { frame = { width = 160, alignment = "leading" } })),
+        mrow("truncationMode", "head, middle, tail (with lineLimit)", mod("plugins/gallery/panes/gallery.luau", { lineLimit = 1 }, { truncationMode = "head" }, { frame = { width = 160, alignment = "leading" } })),
         mrow("textFieldStyle", "automatic, plain, roundedBorder: for every TextField inside", put("TextField", nil, { label = "Plain", value = "", modifiers = { { textFieldStyle = "plain" }, { frame = { width = 180 } } } })),
         mrow("overlay", "{stroke: colour, cornerRadius}", mod("outlined, radius 8", { padding = 10 }, { overlay = { stroke = "separator", cornerRadius = 8 } })),
         mrow("clipShape", "{cornerRadius}", mod("clipped, radius 12", { padding = 10 }, { background = "controlBackground" }, { clipShape = { cornerRadius = 12 } })),
@@ -668,6 +668,70 @@ local CANVAS_SCENE = {
     { op = "text", t = { { 360, 64, "end" } }, size = 10, anchor = "end", fill = "faint" },
 }
 
+-- ---- Canvas: a drawn Canvas a script steers with pointerAction: one box that lights on hover,
+-- opens on a click and pans with a drag past a few points. `state.canvas` holds what the pointer did.
+local POINTER_BOX = { x = 40, y = 40, w = 120, h = 44 }
+local POINTER_SLOP = 3
+
+local function pointer_hit(c, x, y)
+    local bx, by = POINTER_BOX.x + c.ox, POINTER_BOX.y + c.oy
+    if x >= bx and x <= bx + POINTER_BOX.w and y >= by and y <= by + POINTER_BOX.h then return "box" end
+    return nil
+end
+
+local function pointer(c, msg)
+    if msg.kind == "move" then
+        c.hover = pointer_hit(c, msg.x, msg.y)
+    elseif msg.kind == "down" then
+        c.press = { x = msg.x, y = msg.y, moved = false }
+        c.hover = pointer_hit(c, msg.x, msg.y)
+    elseif msg.kind == "drag" then
+        local p = c.press
+        if p then
+            if p.moved then
+                c.ox += msg.dx
+                c.oy += msg.dy
+            elseif math.abs(msg.x - p.x) > POINTER_SLOP or math.abs(msg.y - p.y) > POINTER_SLOP then
+                -- The first event past the slop carries the whole movement since the press.
+                p.moved = true
+                c.ox += msg.x - p.x
+                c.oy += msg.y - p.y
+            end
+            if p.moved then c.hover = nil end
+        end
+    elseif msg.kind == "up" then
+        local p = c.press
+        c.press = nil
+        if p and not p.moved then
+            local id = pointer_hit(c, msg.x, msg.y)
+            if id then c.open = id end
+        end
+        c.hover = pointer_hit(c, msg.x, msg.y)
+    end
+end
+
+local function pointer_canvas(c, events)
+    return ui.Canvas{
+        key = "pointer", height = 160, on_pointer = { type = "pointer" },
+        draw = function(ctx, w, h)
+            -- The view is mounted, so the drawing runs again only when a state it read changes.
+            events:get()
+            ctx:translate(c.ox, c.oy)
+            local lit = c.hover == "box" or c.open == "box"
+            ctx.fillStyle = if lit then "accentFill" else "fill"
+            ctx.strokeStyle = if lit then "accent" else "muted"
+            ctx.lineWidth = 1.5
+            ctx:beginPath()
+            ctx:roundRect(POINTER_BOX.x, POINTER_BOX.y, POINTER_BOX.w, POINTER_BOX.h, 6)
+            ctx:fill()
+            ctx:stroke()
+            ctx.fillStyle = "fg"
+            ctx.font = "12px sans-serif"
+            ctx:fillText(if c.open == "box" then "box (open)" else "box", POINTER_BOX.x + 12, POINTER_BOX.y + 26)
+        end,
+    }
+end
+
 -- ---- Canvas: a 16x16 RGBA gradient, base64 of its bytes
 local ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
@@ -727,13 +791,16 @@ local CANVAS_COMMANDS = {
     { "set", "font", "10px sans-serif" }, { "set", "fillStyle", "faint" }, { "fillText", "drawImage: 16x16 RGBA, 1x and 3x", 110, 214 },
 }
 
-local function own_class(data)
-    local input = data.feed("gallery.input", {})
-    local last = "no input yet"
-    if type(input) == "table" and input.last then last = input.count .. " events; last: " .. input.last end
+local function own_class(data, state)
+    -- The view runs once, so the backend's input feed is read in a computed that follows it.
+    local last = ui.computed(function()
+        local input = data.feed("gallery.input", {})
+        if type(input) == "table" and input.last then return input.count .. " events; last: " .. input.last end
+        return "no input yet"
+    end)
     return klass("Wheel's own component", "Only where neither the library nor SwiftUI has one.", {
         { "Canvas", "Canvas", {
-            { "ops: a display list with a camera (drag to pan, scroll to zoom, Fit + −) and hit regions that outline on hover and show their tip; used by the Beads dependency graph",
+            { "ops: a display list with a camera (drag to pan, scroll to zoom, Fit + −) and hit regions that outline on hover and show their tip",
                 put("Canvas", nil, { height = 220, bounds = { 0, 0, 400, 160 }, ops = CANVAS_SCENE, hits = {
                     { id = "a", rect = { 20, 20, 120, 44 }, tip = { "Node A", { { t = "ready", tone = "ok" }, { t = " · P1", tone = "muted" } } } },
                     { id = "b", rect = { 240, 96, 140, 44 }, tip = { "Node B: a long label cut to its box" } },
@@ -741,6 +808,8 @@ local function own_class(data)
                 } }) },
             { "commands: a Canvas 2D command list a pane script records (paths, curves, arc, rect, roundRect, styles, globalAlpha, save/restore, translate, scale, rotate, fillText, drawImage); no camera, controls, background or border, `height` points tall, as wide as it is offered; reports its size as canvas-size:<canvasKey>; pointerAction raises {kind, x, y, button, dx, dy}",
                 put("Canvas", nil, { commands = CANVAS_COMMANDS, height = 240, canvasKey = "gallery" }) },
+            { "draw: ui.Canvas{key, height, draw = function(ctx, w, h), on_pointer = msg}; the script draws at the size the client reports and gets {kind = move|down|drag|up, x, y, button, dx, dy} merged into msg; hover the box, click to open it, drag to pan",
+                pointer_canvas(state.canvas, state.canvas_events) },
         } },
         { "Terminal", "Terminal", {
             { "pane: a terminal pane's id, height: points tall (default 320), as wide as it is offered; a pane script's host draws that pane's live terminal. Pane \"p1\" is not a terminal pane in most spaces, so the host shows its own note for it; a pane naming a live terminal pane draws it live",
@@ -778,6 +847,8 @@ local function init(previous)
     local s = previous or {}
     if not is_state(s.order) then s.order = ui.state({ "a", "b", "c" }) end
     if not is_state(s.count) then s.count = ui.state(0) end
+    if type(s.canvas) ~= "table" then s.canvas = { ox = 0, oy = 0, layout = { box = { x = POINTER_BOX.x, y = POINTER_BOX.y } } } end
+    if not is_state(s.canvas_events) then s.canvas_events = ui.state(0) end
     return s
 end
 
@@ -794,6 +865,9 @@ local function update(state, msg)
         state.order:set(flipped)
     elseif msg.type == "inc" then
         state.count:set(state.count:get() + 1)
+    elseif msg.type == "pointer" then
+        pointer(state.canvas, msg)
+        state.canvas_events:set(state.canvas_events:get() + 1)
     end
     return state
 end
@@ -812,7 +886,7 @@ local function view(state, data)
         system_class(),
         table_class(),
         modifiers_class(state),
-        own_class(data),
+        own_class(data, state),
     }, { align = "start", modifiers = { { padding = 28 } } })
     return ui.Column{ align = "stretch", modifiers = { { font = { size = 13 } } }, page }
 end
