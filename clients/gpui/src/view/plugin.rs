@@ -5,6 +5,7 @@
 use super::*;
 use serde_json::Value as Json;
 use wheel_luau::pane::{Effect, PluginPane};
+use wheel_luau::same_params;
 
 /// One plugin pane run here: its script and the requests it waits on.
 #[derive(Default)]
@@ -903,23 +904,9 @@ impl Client {
     }
 }
 
-/// Whether two feeds' params name one forward, as wheeld keys them: no params is `{}`.
-pub(super) fn same_params(a: &Json, b: &Json) -> bool {
-    let empty = |v: &Json| v.is_null() || v.as_object().is_some_and(serde_json::Map::is_empty);
-    (empty(a) && empty(b)) || wheel_luau::tree::json_eq(a, b)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn no_params_and_empty_params_name_one_forward() {
-        use serde_json::json;
-        assert!(same_params(&Json::Null, &json!({})));
-        assert!(same_params(&json!({"a": 1}), &json!({"a": 1})));
-        assert!(!same_params(&Json::Null, &json!({"a": 1})));
-    }
 
     #[test]
     fn a_scroll_reads_dy_before_to() {

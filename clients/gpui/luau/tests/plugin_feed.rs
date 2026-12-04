@@ -173,3 +173,19 @@ fn an_update_for_a_feed_not_read_is_ignored() {
     keys.sort();
     assert_eq!(keys, ["x.y {}"]);
 }
+
+#[test]
+fn a_read_with_no_params_takes_an_update_for_empty_params() {
+    // wheeld keys no params as `{}`, and a view's badge subscribes the same feed with `{}`: when its
+    // subscription owns the forward, the script's read with none must take those updates.
+    let mut pane = PluginPane::new();
+    pane.load(r#"return { view = function(_, data) local v = data.feed("x.y") return ui.Text("v " .. tostring(v and v.n)) end }"#, HashMap::new(), "t.luau");
+    let _ = pane.take_effects();
+    assert_eq!(pane.feeds(), vec![("x.y".to_string(), json!({}))]);
+    pane.feed_update("x.y", &json!({}), Some(&json!({"n": 1})), None, false);
+    assert_eq!(first(&pane).as_deref(), Some("v 1"));
+    pane.feed_update("x.y", &Json::Null, Some(&json!({"n": 2})), None, false);
+    assert_eq!(first(&pane).as_deref(), Some("v 2"));
+    assert!(wheel_luau::same_params(&Json::Null, &json!({})));
+    assert!(!wheel_luau::same_params(&Json::Null, &json!({"a": 1})));
+}

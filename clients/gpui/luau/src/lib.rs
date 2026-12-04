@@ -62,12 +62,19 @@ impl FeedRead {
     }
 }
 
-/// Params are an object; a Luau `{}` reaches here as an empty array, and none as null.
-pub(crate) fn params_of(given: &Json) -> Json {
+/// Params are an object; a Luau `{}` reaches here as an empty array, and none as null: both are
+/// `{}`, as wheeld keys them, so a read with none and an update for `{}` name one feed.
+pub fn params_of(given: &Json) -> Json {
     match given {
+        Json::Null => Json::Object(Map::new()),
         Json::Array(a) if a.is_empty() => Json::Object(Map::new()),
         _ => given.clone(),
     }
+}
+
+/// Whether two readers' params name the same feed forward in wheeld.
+pub fn same_params(a: &Json, b: &Json) -> bool {
+    tree::json_eq(&params_of(a), &params_of(b))
 }
 
 /// A feed's name and params as one string: a mounted view re-runs what read the feed on

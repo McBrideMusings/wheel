@@ -136,8 +136,9 @@ post "/bottompress?id=add-host" > /dev/null
 state_is '(s["window_info"]["name_edit"] or {}).get("target") == "server"' && pass "bottom: Add Remote Host opens its panel" || fail "bottom: the panel: $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["window_info"]["name_edit"])' "$T/state.json")"
 post "/rename?kind=server&action=cancel" > /dev/null
 
-# badge: the agent asks for a permission.
-w agent send "$AGENT" permission > /dev/null 2>&1
+# badge: the agent asks for a permission. `agent send` waits for the turn, which waits on the answer.
+w agent send "$AGENT" permission > /dev/null 2>&1 &
+PIDS+=($!)
 for _ in $(seq 1 75); do [ "$(field view-agents 6)" = "1" ] && [ "$(field view-board/main 5)" = "True" ] && break; sleep 0.2; done
 if [ "$(field view-agents 6)" = "1" ] && [ "$(field view-agents 5)" = "True" ]; then pass "badge: Agents carries a count of 1 while the agent waits"
 else fail "badge: Agents' button: $(row | grep '^view-agents')"; fi
@@ -243,6 +244,36 @@ post "/views/move?mode=agents&to=pinned&index=0" > /dev/null
 post "/views/move?mode=clock/main&to=pinned&index=1" > /dev/null
 PINS=$(api /state | python3 -c 'import json,sys; print(",".join(json.load(sys.stdin)["modes"]["pins"]["pins"]))')
 [ "$PINS" = "agents,clock/main" ] && pass "settings: a view dropped under the last pin is pinned last ($PINS)" || fail "settings: pins $PINS"
+
+# Reconnect (wheel-phpd.11): board's script and its badge read one wheeld forward. With board shown,
+# wheeld stops and starts again; afterwards a request and its answer reach both the view's text and
+# board's badge.
+post "/views/pins?modes=agents,board/main&count=3" > /dev/null
+w perm answer "$AGENT" allow > /dev/null 2>&1
+post "/title?id=view-board/main" > /dev/null
+until_mode board/main || fail "reconnect: board did not show: $(mode)"
+BOARD="view:$SPACE/board/main"
+view_text() { post "/plugin?pane=$BOARD&action=state" | grep -o 'board view [a-z0-9]*' | head -1; }
+until_text() { for _ in $(seq 1 75); do [ "$(view_text)" = "$1" ] && return 0; sleep 0.2; done; return 1; }
+until_badge() { for _ in $(seq 1 75); do [ "$(field view-board/main 5)" = "$1" ] && return 0; sleep 0.2; done; return 1; }
+until_text "board view nil" || until_text "board view 0" || fail "reconnect: before, the view reads '$(view_text)'"
+BEFORE=$(view_text)
+link() { api /state | python3 -c 'import json,sys; print(json.load(sys.stdin)["connection"])'; }
+until_link() { for _ in $(seq 1 100); do [ "$(link)" "$1" connected ] && return 0; sleep 0.2; done; return 1; }
+kill "${PIDS[0]}"; wait "${PIDS[0]}" 2>/dev/null
+until_link != || fail "reconnect: the app did not see wheeld go"
+env -u WHEEL_SPACE -u WHEEL_PANE "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
+  --log-dir "$T/logs" --cli "$WHEEL" >> "$T/wheeld.out" 2>&1 &
+PIDS[0]=$!
+until_link = || fail "reconnect: the app did not connect again ($(link))"
+until_mode board/main && pass "reconnect: board is still shown after wheeld came back" || fail "reconnect: the mode is $(mode)"
+w agent send "$AGENT" permission > /dev/null 2>&1 &
+PIDS+=($!)
+until_text "board view 1" && pass "reconnect: the view's script reads the new request ($BEFORE -> $(view_text))" || fail "reconnect: the view reads '$(view_text)'"
+until_badge True && pass "reconnect: board's badge shows it too" || fail "reconnect: board's button: $(row | grep '^view-board')"
+w perm answer "$AGENT" allow > /dev/null 2>&1
+until_badge False && pass "reconnect: the answer clears board's badge" || fail "reconnect: the badge after the answer: $(row | grep '^view-board')"
+until_text "board view 0" || until_text "board view nil" && pass "reconnect: and the view's text ($(view_text))" || fail "reconnect: the view after the answer reads '$(view_text)'"
 
 grep -E "view badge|view pins" "$T/app.out" | head -4
 echo "pictures: $T/views-*.png"

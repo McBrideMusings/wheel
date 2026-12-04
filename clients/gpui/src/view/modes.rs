@@ -167,7 +167,7 @@ impl Client {
 
 /// A badge reads its feed with no params; a script's read with other params is the script's alone.
 fn badge_params(params: &serde_json::Value) -> bool {
-    super::plugin::same_params(params, &serde_json::Value::Null)
+    wheel_luau::same_params(params, &serde_json::Value::Null)
 }
 
 /// The window mode that shows `view`: `<plugin>/<view>`, which no built-in mode's id can be.
