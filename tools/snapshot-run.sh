@@ -17,12 +17,14 @@ shift
 trap '' HUP PIPE
 
 HERE="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
-MAIN="$(cd "$(git -C "$HERE" rev-parse --git-common-dir)/.." && pwd)"
+MAIN="$(cd "$(git -C "$HERE" rev-parse --path-format=absolute --git-common-dir)/.." && pwd)"
 ROOT_DIR="${WHEEL_SNAPSHOT_ROOT:-$HOME/.worktrees/$(basename "$MAIN")}"
+mkdir -p "$ROOT_DIR"
+# The physical path, as `git worktree list` prints it (/var is /private/var on macOS).
+ROOT_DIR="$(cd "$ROOT_DIR" && pwd -P)"
 SNAP="$ROOT_DIR/deploy-$NAME"
 LOCK="$SNAP.lock"
 
-mkdir -p "$ROOT_DIR"
 # The rest runs holding an flock on $LOCK (lockf(1)): the kernel drops it when the run exits,
 # however it exits, so no lock outlives its run.
 if [ "${SNAPSHOT_RUN_LOCKED:-}" != "$LOCK" ]; then
@@ -46,9 +48,11 @@ else
   COMMIT="$(git -C "$HERE" commit-tree "$TREE" -p "$HEAD" -m "deploy-$NAME snapshot of $HERE")"
 fi
 
+locked() { git -C "$HERE" worktree list --porcelain | awk -v p="worktree $SNAP" '$0 == p { f = 1; next } /^worktree / { f = 0 } f && /^locked/ { found = 1 } END { exit !found }'; }
 if [ ! -e "$SNAP/.git" ]; then
   rm -rf "$SNAP"
-  # A kept worktree deleted by hand is still registered; prune lets `add` make it again.
+  # A kept worktree deleted by hand is still registered, and locked; unlock and prune let `add` make it again.
+  if locked; then git -C "$HERE" worktree unlock "$SNAP"; fi
   git -C "$HERE" worktree prune
   git -C "$HERE" worktree add -q --detach "$SNAP" "$COMMIT"
 else
@@ -56,6 +60,9 @@ else
   # Ignored files (the target directories) stay; anything else left by an earlier run goes.
   git -C "$SNAP" clean -fdq
 fi
+# The lock keeps worktree cleanup from removing the kept worktree, and its warm target directories,
+# once its detached commit is merged.
+if ! locked; then git -C "$HERE" worktree lock --reason "deploy-$NAME build cache (tools/snapshot-run.sh)" "$SNAP"; fi
 state="clean"
 [ "$COMMIT" = "$HEAD" ] || state="HEAD $HEAD with the checkout's uncommitted changes"
 echo "deploy-$NAME: building $COMMIT ($state) in $SNAP"
