@@ -453,6 +453,13 @@ pub async fn answer_debug(window: view::ClientWindow, request: &debug::Request, 
             window.update(cx, |_, _, cx| cx.notify())?;
             Ok(("200 OK".to_owned(), serde_json::json!({"pane": pane, "x": x, "y": y, "target": down["target"]})))
         }
+        view::DebugAnswer::Pinch((x, y), delta, phase) => {
+            let any: gpui::AnyWindowHandle = window.into();
+            let event = gpui::PinchEvent { position: gpui::point(gpui::px(x), gpui::px(y)), delta, modifiers: gpui::Modifiers::none(), phase };
+            let handled = any.update(cx, |_, window, cx| window.dispatch_event(gpui::PlatformInput::Pinch(event), cx).propagate)?;
+            window.update(cx, |_, _, cx| cx.notify())?;
+            Ok(("200 OK".to_owned(), serde_json::json!({"x": x, "y": y, "delta": delta, "propagated": handled})))
+        }
         view::DebugAnswer::Snapshot(target) => {
             let any: gpui::AnyWindowHandle = window.into();
             let frame = any.update(cx, |_, window, cx| {

@@ -849,6 +849,7 @@ fn host_state(host: &PluginHost, embeds: Vec<Json>) -> Json {
         "perf": {"update_ms": p.perf.update_ms, "view_ms": p.perf.view_ms, "reconcile_ms": p.perf.reconcile_ms, "nodes": p.perf.nodes, "renders": p.perf.renders,
             "frames": host.drew.frames.get(), "built": host.drew.built.get(), "cells": host.drew.cells.get()},
         "scroll": host.scroll_metrics().map(|m| m.json()),
+        "magnify": host.magnify.iter().map(|(k, m)| (k.clone(), m.json())).collect::<serde_json::Map<_, _>>(),
         "embeds": embeds,
     })
 }
@@ -883,7 +884,6 @@ impl Client {
             }).collect::<serde_json::Map<_, _>>(),
             "pending_feeds": host.feed_reqs.values().map(|(f, p)| format!("{f} {p}")).collect::<Vec<_>>(),
             "canvases": host.canvases.borrow().iter().map(|(id, c)| (id.clone(), c.borrow().json())).collect::<serde_json::Map<_, _>>(),
-            "magnify": host.magnify.iter().map(|(k, m)| (k.clone(), m.json())).collect::<serde_json::Map<_, _>>(),
             "embeds": self.plugin_embeds_json(pane),
             "menu": self.plugin_menu.open.as_ref().filter(|(p, _)| p == pane).map(|_| self.plugin_menu.built.clone()),
             "color_panel": self.plugin_panels.color_for.as_ref().filter(|(at, _)| at == pane).map(|(_, id)| {

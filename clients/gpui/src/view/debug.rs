@@ -20,6 +20,9 @@ pub enum Answer {
     /// A left click the caller sends through the window's views at a point from the window's top
     /// left, once the view is free (GPUI's own handlers update it), and the pane under that point.
     Click(Rc<Native>, Option<String>, (f32, f32)),
+    /// A trackpad pinch the caller dispatches through the window as `gpui_macos` hands a real one:
+    /// its point from the window's top left, its magnification step and its phase.
+    Pinch((f32, f32), f32, gpui::TouchPhase),
 }
 
 fn ok(body: Value) -> Answer {
@@ -236,6 +239,17 @@ impl Client {
             }
             // Scrolls a plugin pane's view or an agent pane's transcript with no pointer: `dy=<points>` (positive is down) or
             // `to=top|bottom`; a plugin pane answers its `fills` and `scroll` offsets; an agent pane's shows in `/state` `panes.<p>.scroll`.
+            "/pinch" => {
+                let number = |name: &str| q(name).and_then(|v| v.parse::<f32>().ok());
+                let (Some(x), Some(y)) = (number("x"), number("y")) else { return refuse(BAD, "x=, y=, delta= and phase=start|move|end are required") };
+                let phase = match q("phase").as_deref() {
+                    Some("start") => gpui::TouchPhase::Started,
+                    Some("move") => gpui::TouchPhase::Moved,
+                    Some("end") => gpui::TouchPhase::Ended,
+                    _ => return refuse(BAD, "phase is start, move or end"),
+                };
+                return Answer::Pinch((x, y), number("delta").unwrap_or(0.), phase);
+            }
             "/pane/scroll" => {
                 let Some(pane) = q("pane") else { return refuse(BAD, "pane= and dy=<points> or to=top|bottom are required") };
                 let dy = q("dy").map(|d| d.parse::<f64>());

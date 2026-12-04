@@ -619,12 +619,13 @@ impl Draw<'_> {
                 let mods = n.props.get("modifiers").cloned().unwrap_or(Json::Null);
                 let local = self.host.magnify.get(&key).map_or(1., |m| m.shown(&mods));
                 let (pane, id) = (self.pane.to_owned(), n.id.clone());
-                let pinch = wrap().id(el_id(self.pane, &n.id, &format!("magnify{i}"))).child(el).on_pinch(cx.listener(move |this, e: &gpui::PinchEvent, _, cx| {
+                let on = cx.listener(move |this, e: &gpui::PinchEvent, _, cx| {
                     this.plugin_magnify(&pane, &id, i, e, &mods, cx);
                     cx.stop_propagation();
                     cx.notify();
-                }));
-                if local == 1. { pinch.into_any_element() } else { Scaled { child: Some(pinch.into_any_element()), scale: local, anchor: (0.5, 0.5) }.into_any_element() }
+                });
+                let pinch = Pinchable { child: Some(wrap().child(el).into_any_element()), on: Rc::new(on) }.into_any_element();
+                if local == 1. { pinch } else { Scaled { child: Some(pinch), scale: local, anchor: (0.5, 0.5) }.into_any_element() }
             }
             "lineLimit" => match arg.as_f64().filter(|f| *f >= 1.) { Some(l) => wrap().line_clamp(l as usize).text_ellipsis().child(el).into_any_element(), None => return Err(el) },
             "fixedSize" => wrap().flex_none().whitespace_nowrap().child(el).into_any_element(),
@@ -716,6 +717,50 @@ impl gpui::Element for Scaled {
         let (origin, scale) = (self.origin(bounds), self.scale);
         let child = self.child.as_mut().expect("laid out once");
         window.with_scale(origin, scale, |window| child.paint(window, cx));
+    }
+}
+
+/// A view that takes a trackpad pinch anywhere over it, its children included (as a SwiftUI
+/// `MagnifyGesture` on a container does), unless a child takes it first: a pinch reaches it as a
+/// scroll does, through children that let scrolls by.
+struct Pinchable {
+    child: Option<gpui::AnyElement>,
+    on: Rc<dyn Fn(&gpui::PinchEvent, &mut Window, &mut App)>,
+}
+
+impl gpui::IntoElement for Pinchable {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl gpui::Element for Pinchable {
+    type RequestLayoutState = ();
+    type PrepaintState = gpui::Hitbox;
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+    fn request_layout(&mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>, window: &mut Window, cx: &mut App) -> (gpui::LayoutId, ()) {
+        (self.child.as_mut().expect("laid out once").request_layout(window, cx), ())
+    }
+    fn prepaint(&mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>, bounds: gpui::Bounds<gpui::Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> gpui::Hitbox {
+        // Inserted before the children's, so theirs sit over it and it never blocks them.
+        let hitbox = window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal);
+        self.child.as_mut().expect("laid out once").prepaint(window, cx);
+        hitbox
+    }
+    fn paint(&mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>, _: gpui::Bounds<gpui::Pixels>, _: &mut (), hitbox: &mut gpui::Hitbox, window: &mut Window, cx: &mut App) {
+        let (on, hitbox) = (self.on.clone(), hitbox.clone());
+        window.on_mouse_event(move |e: &gpui::PinchEvent, phase, window, cx| {
+            if phase == gpui::DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
+                on(e, window, cx);
+            }
+        });
+        self.child.as_mut().expect("laid out once").paint(window, cx);
     }
 }
 

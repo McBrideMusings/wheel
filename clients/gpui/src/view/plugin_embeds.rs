@@ -93,6 +93,19 @@ impl Embed {
     pub fn shown(&self) -> [f32; 4] {
         if self.counted { self.bounds.get() } else { [0.; 4] }
     }
+
+    /// Where the embed shows in the window's points, through the `scaleEffect` scopes it drew in,
+    /// and their scale.
+    pub fn in_window(&self) -> ([f32; 4], f32) {
+        let [x, y, w, h] = self.shown();
+        match self.scale.get() {
+            Some(t) => {
+                let p = t.apply(gpui::point(gpui::px(x), gpui::px(y)));
+                ([f32::from(p.x), f32::from(p.y), w * t.scale, h * t.scale], t.scale)
+            }
+            None => ([x, y, w, h], 1.),
+        }
+    }
 }
 
 /// What an embed's place shows, built before the tree draws and turned into an element by every
@@ -432,6 +445,7 @@ impl Client {
             let embed = host.embeds.get(&n.id);
             let mut e = serde_json::json!({
                 "component": n.component, "key": key, "bounds": embed.map(Embed::shown), "drawn": embed.is_some_and(|e| e.counted),
+                "in_window": embed.map(|e| { let (r, s) = e.in_window(); serde_json::json!({"rect": r, "scale": s}) }),
                 "slot": self.embed_slots.get(&key).map(|_| self.native.embed_facts(&key)),
                 "placed": self.embed_slots.get(&key).and_then(|(_, p)| p.as_ref()).map(|(p, zoom)| serde_json::json!({"rect": p.0, "hidden": p.1, "holes": p.2, "zoom": zoom})),
             });
@@ -475,6 +489,7 @@ impl Client {
             let mut e = serde_json::json!({
                 "component": n.component, "pane": n.string("pane").unwrap_or(""), "key": key,
                 "note": target.as_ref().err(), "bounds": bounds, "drawn": host.embeds.get(&n.id).is_some_and(|e| e.counted),
+                "in_window": host.embeds.get(&n.id).map(|e| { let (r, s) = e.in_window(); serde_json::json!({"rect": r, "scale": s}) }),
                 "focused": self.keyboard_target().as_deref() == Some(key.as_str()),
             });
             match target {
@@ -520,6 +535,9 @@ impl Client {
                 "state": chat.map(|t| t.state.clone()), "items": chat.map_or(0, |t| t.rows.len()),
                 "draft": agent.as_ref().and_then(|a| self.drafts.get(a)).cloned().unwrap_or_default(),
                 "error": agent.as_ref().and_then(|a| self.composer_errors.get(a)),
+                "component": "AgentChat",
+                "in_window": host.embeds.get(&n.id).map(|e| { let (r, s) = e.in_window(); json!({"rect": r, "scale": s}) }),
+                "focused": self.keyboard_target().as_deref() == Some(embed_key(pane, &n.id).as_str()),
             })
         }));
         let facts = |id: &str| self.native.embed_facts(&embed_key(pane, id));
@@ -774,14 +792,8 @@ impl Client {
                     _ => continue,
                 };
                 // A native view is not drawn by GPUI, so it goes where the scopes show its place, scaled as they are.
-                let (bounds, zoom) = host.embeds.get(&n.id).map_or(([0.; 4], 1.), |e| match e.scale.get() {
-                    Some(t) => {
-                        let [x, y, w, h] = e.shown();
-                        let p = t.apply(gpui::point(gpui::px(x), gpui::px(y)));
-                        ([f32::from(p.x), f32::from(p.y), w * t.scale, h * t.scale], f64::from(t.scale))
-                    }
-                    None => (e.shown(), 1.),
-                });
+                let (bounds, zoom) = host.embeds.get(&n.id).map_or(([0.; 4], 1.), Embed::in_window);
+                let zoom = f64::from(zoom);
                 // The page's body as drawn (below the title row and inside the padding), not the pane's slot rect.
                 let body = self.control_bounds(h, "body").map(|(x, y, w, b)| [f64::from(x), f64::from(y), f64::from(w), f64::from(b)]).or(page.map(|p| p.0));
                 let placement = place_embed(bounds, body, page.map_or(&[][..], |p| &p.2), hidden, page.map_or(1., |p| p.3));
