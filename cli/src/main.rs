@@ -109,6 +109,9 @@ enum Command {
     /// Remote access to the daemon.
     #[command(subcommand)]
     Remote(RemoteCommand),
+    /// This machine's tailnet node (ADR-0062): turn it on and log it in, or turn it off.
+    #[command(subcommand)]
+    Tailnet(TailnetCommand),
     /// The servers this `wheel` is paired with, kept in ~/.wheel/servers.toml with each credential
     /// in the Keychain. Needs no daemon but the ones it pairs with or checks.
     #[command(subcommand)]
@@ -333,6 +336,17 @@ enum RemoteCommand {
     /// wheeld: `{port, token, server, name}` for the local listener. Starts the installed wheeld
     /// when none answers. Clients run it on the far end of an `ssh://` address (ADR-0062).
     Local,
+}
+
+#[derive(Subcommand)]
+enum TailnetCommand {
+    /// Turn the node on and wait until it serves: print Tailscale's login link (and a QR) when it
+    /// needs one, then the address another machine adds with `wheel server add`. Without a
+    /// terminal on stdout, print the node's state as one JSON line once it is connected or waits
+    /// on a person, and exit without waiting.
+    Up,
+    /// Turn the node off.
+    Down,
 }
 
 #[derive(Subcommand)]
@@ -2831,6 +2845,99 @@ async fn remote_info(conn: &mut Conn) -> Result<(), Fail> {
     println!("port: {port}");
     println!("fingerprint: {fingerprint}");
     Ok(())
+}
+
+/// The node's state now, from `remote_info`.
+async fn tailnet_now(conn: &mut Conn) -> Result<wheel_proto::TailnetInfo, Fail> {
+    let req = conn.req();
+    match conn.call(ClientMsg::RemoteInfo { req: Some(req) }, req).await? {
+        ServerMsg::Remote { tailnet, .. } => Ok(tailnet),
+        _ => Err(Fail::Other("unexpected reply to remote_info".into())),
+    }
+}
+
+/// What `tailnet up` does on seeing the node in `now`, having last seen `before`: print a line (or
+/// none), and whether it is done, with the error it ends on. `waits` is false without a terminal:
+/// then any state that needs a person ends it too.
+#[derive(Debug, PartialEq)]
+enum UpStep {
+    Wait,
+    Say(String),
+    Login(String),
+    Done(Option<String>),
+}
+
+fn tailnet_step(before: Option<&wheel_proto::TailnetInfo>, now: &wheel_proto::TailnetInfo, waits: bool) -> UpStep {
+    use wheel_proto::TailnetState as S;
+    let moved = before.is_none_or(|b| b != now);
+    let problem = || now.problem.clone().unwrap_or_else(|| "the tailnet node failed".into());
+    match now.state {
+        S::Running => UpStep::Done(None),
+        S::Failed if !waits => UpStep::Done(Some(problem())),
+        S::NeedsLogin | S::NeedsApproval if !waits => UpStep::Done(None),
+        _ if !moved => UpStep::Wait,
+        // wheeld restarts a failed node on its own, so a person watching keeps waiting for it.
+        S::Failed => UpStep::Say(format!("{}; wheeld tries again shortly…", problem())),
+        S::NeedsLogin => match &now.login_url {
+            Some(url) => UpStep::Login(url.clone()),
+            None => UpStep::Wait,
+        },
+        S::NeedsApproval => UpStep::Say("Logged in; waiting for a tailnet admin to approve the device…".into()),
+        S::Off | S::Starting => UpStep::Wait,
+    }
+}
+
+/// `wheel tailnet up`: turn the node on and follow it until it serves (ADR-0062).
+async fn tailnet_up(conn: &mut Conn, terminal: bool) -> Result<(), Fail> {
+    let mut seen = tailnet_now(conn).await?;
+    if seen.state != wheel_proto::TailnetState::Running {
+        let req = conn.req();
+        conn.call(ClientMsg::TailnetSet { req: Some(req), enabled: true }, req).await?;
+        if terminal {
+            println!("Turning on the tailnet node…");
+        }
+        seen = tailnet_now(conn).await?;
+    }
+    let mut before: Option<wheel_proto::TailnetInfo> = None;
+    // Without a terminal nobody is watching: a node that never reaches a state worth reporting
+    // ends the command rather than hang a script.
+    let deadline = (!terminal).then(|| tokio::time::Instant::now() + Duration::from_secs(60));
+    loop {
+        let step = tailnet_step(before.as_ref(), &seen, terminal);
+        match step {
+            UpStep::Done(problem) => {
+                if !terminal {
+                    println!("{}", serde_json::to_string(&seen).map_err(other)?);
+                } else if let Some(url) = seen.url.as_deref().filter(|_| problem.is_none()) {
+                    println!("Connected.\n\n  {url}\n\nOn another machine: wheel server add {url}");
+                }
+                return match problem {
+                    Some(problem) => Err(Fail::Other(problem)),
+                    None => Ok(()),
+                };
+            }
+            UpStep::Login(url) => {
+                println!("Log it in to your tailnet:\n\n  {url}\n");
+                print!("{}", wheel_proto::pairing::qr(&url).map_err(Fail::Other)?);
+                println!("Waiting for you to log in… (Ctrl-C stops waiting; the node stays on)");
+            }
+            UpStep::Say(line) => println!("{line}"),
+            UpStep::Wait => {}
+        }
+        before = Some(seen.clone());
+        let wait = match deadline {
+            Some(at) => at.saturating_duration_since(tokio::time::Instant::now()),
+            None => Duration::from_secs(3600),
+        };
+        if wait.is_zero() {
+            println!("{}", serde_json::to_string(&seen).map_err(other)?);
+            return Err(Fail::Timeout("the tailnet node did not connect or ask for a login within 60s".into()));
+        }
+        match conn.recv(wait).await? {
+            Some(ServerMsg::TailnetChanged { tailnet }) => seen = tailnet,
+            Some(_) | None => {}
+        }
+    }
 }
 
 /// The pairing code for a new token: the JSON a phone reads, and with `qr` the QR it scans.
@@ -7321,6 +7428,12 @@ async fn run() -> ExitCode {
             }
             Command::Window(command) => window(&mut conn, command).await,
             Command::Remote(RemoteCommand::Info) => remote_info(&mut conn).await,
+            Command::Tailnet(TailnetCommand::Up) => tailnet_up(&mut conn, std::io::IsTerminal::is_terminal(&std::io::stdout())).await,
+            Command::Tailnet(TailnetCommand::Down) => {
+                simple(&mut conn, |req| ClientMsg::TailnetSet { req: Some(req), enabled: false }).await?;
+                println!("the tailnet node is off");
+                Ok(())
+            }
             Command::Remote(RemoteCommand::Pair { address, qr }) => remote_pair(&mut conn, address, qr).await,
             Command::Remote(RemoteCommand::Devices { json }) => remote_devices(&mut conn, json).await,
             Command::Remote(RemoteCommand::Revoke { id }) => remote_revoke(&mut conn, id).await,
@@ -8018,5 +8131,38 @@ mod strip_text_tests {
         let board: wheel_proto::UsageBoard = serde_json::from_str(r#"{"agents": [{"accounts": [{"dirs": ["/h/.claude"], "id": "a1", "name": ".claude", "usage": {"age_secs": 900, "kind": "stale", "reading": {"billing": "Max", "extra_usage": false, "read_at": 1, "windows": [{"id": "weekly", "label": "Weekly", "length_secs": 604800, "pct": 62.0, "resets_at": "2026-12-02T07:00:00+00:00"}]}, "source": "s", "why": "old"}}], "id": "claude", "name": "Claude", "readable": true, "shown": true}, {"accounts": [], "id": "codex", "name": "Codex", "readable": false, "shown": true, "why": "not detected"}], "meters": [{"agent": "claude", "level": "meter", "window": "5h"}, {"agent": "claude", "level": "full", "window": "weekly"}], "labels": []}"#).unwrap();
         let line = super::strip_text(&board);
         assert_eq!(line, "\x1b[2mClaude\x1b[0m \x1b[2m▮▮▮▯▯\x1b[0m \x1b[2m62%\x1b[0m \x1b[2mweekly\x1b[0m \x1b[2mstale\x1b[0m   \x1b[2mCodex: not detected\x1b[0m");
+    }
+}
+
+#[cfg(test)]
+mod tailnet_up_tests {
+    use super::{tailnet_step, UpStep};
+    use wheel_proto::{TailnetInfo, TailnetState};
+
+    fn at(state: TailnetState, login: Option<&str>) -> TailnetInfo {
+        TailnetInfo { state, login_url: login.map(str::to_string), ..Default::default() }
+    }
+
+    #[test]
+    fn a_terminal_shows_each_login_link_once_and_waits() {
+        let login = at(TailnetState::NeedsLogin, Some("https://login.tailscale.com/a/1"));
+        assert_eq!(tailnet_step(None, &at(TailnetState::Starting, None), true), UpStep::Wait);
+        assert_eq!(tailnet_step(None, &login, true), UpStep::Login("https://login.tailscale.com/a/1".into()));
+        assert_eq!(tailnet_step(Some(&login), &login, true), UpStep::Wait);
+        let fresh = at(TailnetState::NeedsLogin, Some("https://login.tailscale.com/a/2"));
+        assert_eq!(tailnet_step(Some(&login), &fresh, true), UpStep::Login("https://login.tailscale.com/a/2".into()));
+        assert_eq!(tailnet_step(Some(&fresh), &at(TailnetState::Running, None), true), UpStep::Done(None));
+        let failed = TailnetInfo { state: TailnetState::Failed, problem: Some("no HTTPS".into()), ..Default::default() };
+        assert_eq!(tailnet_step(None, &failed, true), UpStep::Say("no HTTPS; wheeld tries again shortly…".into()));
+        assert_eq!(tailnet_step(Some(&failed), &failed, true), UpStep::Wait);
+    }
+
+    #[test]
+    fn without_a_terminal_a_state_needing_a_person_ends_it() {
+        let login = at(TailnetState::NeedsLogin, Some("https://login.tailscale.com/a/1"));
+        assert_eq!(tailnet_step(None, &login, false), UpStep::Done(None));
+        assert_eq!(tailnet_step(None, &at(TailnetState::Starting, None), false), UpStep::Wait);
+        let failed = TailnetInfo { state: TailnetState::Failed, problem: Some("no HTTPS".into()), ..Default::default() };
+        assert_eq!(tailnet_step(None, &failed, false), UpStep::Done(Some("no HTTPS".into())));
     }
 }
