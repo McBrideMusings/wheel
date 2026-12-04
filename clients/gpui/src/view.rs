@@ -423,10 +423,8 @@ pub struct Client {
     pub toast_sources: crate::toasts::Sources,
     /// The `[[title.button]]` entries wheeld merged for each space (ADR-0037), and the spaces asked.
     pub title_buttons: HashMap<String, Vec<TitleButtonInfo>>,
-    /// Each space's `[[mode]]` entries by space id (`modes_changed`).
-    pub modes: HashMap<String, Vec<wheel_proto::ModeInfo>>,
-    /// The page asked for the plugin mode the window shows (`mode_page`).
-    pub mode_page: Option<modes::ModePageAsk>,
+    /// Each space's plugin views by space id (`views_changed`, ADR-0064).
+    pub views: HashMap<String, Vec<wheel_proto::ViewInfo>>,
     title_asked: HashSet<String>,
     /// What each space's `[strip] command` last printed (ADR-0034), by space id; a space not here
     /// draws the built-in usage strip.
@@ -640,7 +638,7 @@ impl Client {
             keymap: Keymap::default(), keybind: String::new(), runners: vec![], runners_space: None, command_palette: None, recent_dirs: vec![], palette_artifacts: vec![], palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, asking: None, after_switch: None, routed: vec![], actions_log: vec![], close_window_requested: false,
             settings_open: false, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), settings_status_poll: false, settings_edit: None, settings_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, running: Default::default(),
-            posted: vec![], toast_sources, title_buttons: HashMap::new(), modes: HashMap::new(), mode_page: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), mode: "spaces".into(), surface, pinned: false, usage_open: false, usage_refreshing: false,
+            posted: vec![], toast_sources, title_buttons: HashMap::new(), views: HashMap::new(), title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), mode: "spaces".into(), surface, pinned: false, usage_open: false, usage_refreshing: false,
             session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
@@ -681,8 +679,8 @@ impl Client {
                     self.apply(layout, !fresh);
                     self.prune_plugins();
                     // A wheeld that carries the lists in `status` needs no asking; an older one is asked.
-                    if let ServerMsg::Status { modes, .. } = message.as_ref() {
-                        self.take_status_modes(modes);
+                    if let ServerMsg::Status { views, .. } = message.as_ref() {
+                        self.take_status_views(views);
                     }
                     let carried = match message.as_ref() {
                         ServerMsg::Status { title_buttons, .. } if !title_buttons.is_empty() => {
@@ -1093,9 +1091,9 @@ impl Client {
         crate::windows::with(|r| r.place(self.server(), space));
     }
     /// Whether the body draws something of its own in place of the shown space's grid: the Agents
-    /// surface or a plugin mode's page.
+    /// surface.
     pub fn grid_off(&self) -> bool {
-        self.mode == "agents" || self.in_plugin_mode()
+        self.mode == "agents"
     }
     pub fn window_id(&self) -> &str {
         &self.window_id
@@ -3115,7 +3113,7 @@ impl Render for Client {
         if server_stopped {
             root = root.child(self.server_stopped_element());
         } else if !little && grid_off && !space_held && !matches!(self.link, Link::Incompatible { .. }) {
-            root = root.child(if self.mode == "agents" { self.surface_element(&cards, window, cx) } else { self.mode_element(cx) });
+            root = root.child(self.surface_element(&cards, window, cx));
         }
         // While the grid moves or a pane is zoomed, panes slide past the grid's edge: they draw
         // clipped to it, in window coordinates inside a layer the grid's size.

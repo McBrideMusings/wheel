@@ -60,7 +60,7 @@ impl Client {
         self.zoomed_here().map(str::to_owned).or_else(|| self.pending_zoom.clone())
     }
     /// Show what a restored window showed: its body's mode, and its zoomed pane once a layout lists it.
-    /// A plugin mode the space no longer offers is left when its modes arrive (`sync_mode`).
+    /// A mode this client does not offer is left on the next frame (`sync_mode`).
     pub fn restore_view(&mut self, mode: Option<String>, zoomed: Option<String>) {
         if let Some(mode) = mode {
             self.mode = mode;

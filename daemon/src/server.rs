@@ -241,6 +241,10 @@ pub struct AppState {
     /// The folders watched for plugin script saves, and the script each plugin pane last sent.
     pub(crate) plugin_watch: Mutex<Option<crate::plugins::Watch>>,
     pub(crate) plugin_seen: Mutex<crate::plugins::Seen>,
+    /// The views each space's clients were last told (`views_changed`), and the script each view
+    /// last sent, by view address.
+    pub(crate) views_told: Mutex<HashMap<String, Vec<wheel_proto::ViewInfo>>>,
+    pub(crate) view_seen: Mutex<HashMap<String, crate::plugins::Script>>,
     /// Fired when a pane closes or changes kind, and when a plugin folder changes: each feed
     /// forward then checks again that its pane may still read its feed.
     pub(crate) grants_changed: broadcast::Sender<()>,
@@ -280,9 +284,6 @@ pub struct AppState {
     /// The page of each artifact a plugin pane embeds (`plugin_embed`), keyed by its page id: the
     /// `cards::EMBEDS_KEPT` each plugin pane used last. Served like a web pane's.
     pub(crate) embed_pages: Mutex<HashMap<String, crate::cards::EmbedPage>>,
-    /// The page each plugin window mode shows (`mode_page`), keyed by its page id: one per space
-    /// and mode. Served like a web pane's.
-    pub(crate) mode_pages: Mutex<HashMap<String, crate::modes::ModePage>>,
     /// Orders the uses of embed pages, so a pane past its limit drops the one it used least lately.
     pub(crate) embed_seq: std::sync::atomic::AtomicU64,
     /// The refresh runner of each web pane whose artifact declares a command, keyed by pane id.
@@ -464,6 +465,8 @@ impl AppState {
             settings_seen: Mutex::new(Default::default()),
             plugin_watch: Mutex::new(None),
             plugin_seen: Mutex::new(Default::default()),
+            views_told: Mutex::new(HashMap::new()),
+            view_seen: Mutex::new(HashMap::new()),
             grants_changed: broadcast::channel(16).0,
             backends: Default::default(),
             builtins_write: Mutex::new(()),
@@ -483,7 +486,6 @@ impl AppState {
             pages: Mutex::new(HashMap::new()),
             card_pages: Mutex::new(HashMap::new()),
             embed_pages: Mutex::new(HashMap::new()),
-            mode_pages: Mutex::new(HashMap::new()),
             embed_seq: std::sync::atomic::AtomicU64::new(0),
             refreshers: Mutex::new(crate::refresh::Refreshers::new()),
             builtin_feeds: Mutex::new(HashMap::new()),
@@ -1261,7 +1263,7 @@ impl AppState {
             refreshes: self.refreshes().await,
             usage_board: Box::new(self.usage_board()),
             title_buttons: self.title_button_lists().await,
-            modes: self.mode_lists().await,
+            views: self.view_lists().await,
             agents,
             shell_integration: self.shell_problem.lock().unwrap().clone(),
             login_path: self.login_path.lock().unwrap().clone(),
@@ -3415,16 +3417,6 @@ async fn handle(
             }
             None
         }
-        ClientMsg::ModePage { req, space, mode } => match state.mode_page(&space, &mode) {
-            Ok((found, id)) => {
-                tracing::info!(%peer, %space, %mode, page = %id, "mode page");
-                req.map(|req| ServerMsg::ModePage { req, space, mode, artifact: found.name().to_string(), scope: found.scope(), id })
-            }
-            Err(message) => {
-                tracing::warn!(%peer, %space, %mode, %message, "mode page refused");
-                Some(failed(req, message))
-            }
-        },
         ClientMsg::PluginEmbed { req, pane, artifact } => match state.plugin_embed(&pane, &artifact) {
             Ok((found, id)) => {
                 tracing::info!(%peer, %pane, %artifact, page = %id, "plugin embed");

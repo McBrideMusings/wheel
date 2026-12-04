@@ -5339,6 +5339,9 @@ async fn plugin_ls(conn: &mut Conn, space: Option<String>, json: bool) -> Result
         for pane in &plugin.panes {
             println!("  {}\t{}\t{}", pane.id, pane.title, pane.script);
         }
+        for view in &plugin.views {
+            println!("  view {}\t{}\t{}\t{}", view.id, view.title, view.icon, view.script);
+        }
     }
     Ok(())
 }
