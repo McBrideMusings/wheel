@@ -144,7 +144,7 @@ make_project() {
   local dir=$1 prefix=$2
   mkdir -p "$dir"
   git -C "$dir" init -q
-  ( cd "$dir" && bd init --quiet --prefix "$prefix" > /dev/null 2>&1 )
+  ( cd "$dir" && bd init --quiet --prefix "$prefix" < /dev/null > /dev/null 2>&1 )
 }
 new_bead() { # dir title [bd create flags...] -> prints the id
   local dir=$1 title=$2
