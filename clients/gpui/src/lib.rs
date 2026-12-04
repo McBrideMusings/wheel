@@ -694,35 +694,44 @@ pub fn open_window_as(
         windows::with(|r| r.place(endpoint.server(), space));
     }
     let window = create_window(cx, send, endpoint, prefer_session, prefer_space, hidden, opening, place)?;
-    pump(cx, window, incoming);
+    pump(cx, window, incoming, None);
     Ok(window)
 }
 
-/// Feed `window` its subscription's events. The window holds the task, so a new pump (a switch
-/// to another server) drops the old one and nothing the old connection buffered arrives after.
-fn pump(cx: &mut App, window: view::ClientWindow, mut incoming: daemon::Events) {
+/// Feed `window` its subscription's events. The window holds the task; a switch's pump waits
+/// beside the old one until `rebind` makes it the window's, so the old connection keeps the window
+/// live until then and nothing it buffered arrives after.
+/// The events from an `Up` through its `status` are delivered in one update, and a switch's
+/// `rebind` with them, so no frame draws the window between one wheeld's state and the next.
+fn pump(cx: &mut App, window: view::ClientWindow, mut incoming: daemon::Events, mut switch: Option<(daemon::Outbox, daemon::Endpoint, String)>) {
+    let switching = switch.is_some();
     let task = cx.spawn(async move |cx| {
+        let mut batch = daemon::UpBatch::default();
         while let Some(event) = incoming.next().await {
-            if cx.update(|cx| deliver(cx, window, event)).is_err() {
+            let ready = batch.take(event);
+            if ready.is_empty() {
+                continue;
+            }
+            let delivered = cx.update(|cx| {
+                if let Some((send, endpoint, session)) = switch.take() {
+                    window.update(cx, |client, _, _| client.rebind(send, endpoint, session))?;
+                    refresh_windows(cx);
+                }
+                ready.into_iter().try_for_each(|event| deliver(cx, window, event).map(drop))
+            });
+            if delivered.is_err() {
                 return;
             }
         }
     });
-    let _ = window.update(cx, |client, _, _| client.set_pump(task));
+    let _ = window.update(cx, |client, _, _| if switching { client.set_next_pump(task) } else { client.set_pump(task) });
 }
 
-/// Show `session` of `endpoint`'s wheeld in `window`: the window leaves its connection's
-/// subscription and subscribes to `endpoint`'s, as a window opened there would.
+/// Show `session` of `endpoint`'s wheeld in `window`: the window subscribes to `endpoint`'s
+/// connection, as a window opened there would, and moves there once that wheeld's state arrives.
 pub fn switch_server(cx: &mut App, window: view::ClientWindow, endpoint: daemon::Endpoint, session: String) {
     let (send, incoming) = connection(&endpoint).subscribe();
-    if window.update(cx, |client, _, cx| {
-        client.rebind(send, endpoint, session);
-        cx.notify();
-    }).is_err() {
-        return;
-    }
-    pump(cx, window, incoming);
-    refresh_windows(cx);
+    pump(cx, window, incoming, Some((send, endpoint, session)));
 }
 
 /// Hand `window` one thing its connection reported. A window command acts on other windows
