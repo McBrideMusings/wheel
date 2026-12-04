@@ -26,7 +26,7 @@ Every binary and the bundle are signed with the keychain's Apple Development cer
 granted across rebuilds; with no certificate the signature is ad hoc.
 
 `--check` also builds the hidden regression check, `wheel-gpui-check`, and makes
-`target/app/check/<name>.app`: a copy of the bundle with the check beside `wheel-gpui`, signed again.
+`target/app/check/<name>.app`: a copy of the bundle with the check beside `Wheel`, signed again.
 The check runs from inside a bundle because it finds the server through its own path; the bundle that is installed never carries it.
 """
 import os, pathlib, plistlib, re, shutil, subprocess, sys, tempfile
@@ -88,8 +88,8 @@ def sign(path):
     signed = subprocess.run(['codesign', '--force', '--sign', identity, str(path)], capture_output=True, text=True)
     if signed.returncode:
         sys.exit(f'codesign of {path} failed: {signed.stderr.strip()}')
-shutil.copy2(target / 'release/wheel-gpui', contents / 'MacOS/wheel-gpui')
-sign(contents / 'MacOS/wheel-gpui')
+shutil.copy2(target / 'release/wheel-gpui', contents / 'MacOS/Wheel')
+sign(contents / 'MacOS/Wheel')
 
 # The icon is the asset set beside the client (the DEV band for the dev variant), folded into an .icns:
 # the set's sizes are each iconset entry and its @2x.
@@ -103,7 +103,7 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(['iconutil', '-c', 'icns', str(iconset), '-o', str(fresh(contents / 'Resources/AppIcon.icns'))], check=True)
 
 (contents / 'Info.plist').write_bytes(plistlib.dumps(dict(
-    CFBundleDevelopmentRegion='en', CFBundleExecutable='wheel-gpui', CFBundleIdentifier=spec['bundle_id'],
+    CFBundleDevelopmentRegion='en', CFBundleExecutable='Wheel', CFBundleIdentifier=spec['bundle_id'],
     CFBundleName=spec['name'], CFBundleDisplayName=spec['name'], CFBundlePackageType='APPL',
     CFBundleInfoDictionaryVersion='6.0', CFBundleIconFile='AppIcon', CFBundleSupportedPlatforms=['MacOSX'],
     LSApplicationCategoryType='public.app-category.developer-tools', LSMinimumSystemVersion='15.0',
@@ -115,7 +115,7 @@ subprocess.run(['bash', str(client / 'tools/embed-wheeld.sh')], check=True, env=
     CONFIGURATION=spec['configuration'], CONTENTS=str(contents), SIGN_IDENTITY=identity))
 # The bundle is signed last, after every file inside it is in place and signed.
 sign(bundle)
-check_no_swift(contents / 'MacOS/wheel-gpui')
+check_no_swift(contents / 'MacOS/Wheel')
 if with_check:
     checked = client / 'target/app/check' / bundle.name
     shutil.rmtree(checked, ignore_errors=True)

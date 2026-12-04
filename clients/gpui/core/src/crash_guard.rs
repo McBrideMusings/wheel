@@ -168,7 +168,7 @@ fn newest_report(dir: &Path) -> Option<PathBuf> {
         .filter(|e| {
             let name = e.file_name();
             let name = name.to_string_lossy();
-            name.starts_with("wheel-gpui-") && name.ends_with(".ips")
+            name.starts_with("Wheel-") && name.ends_with(".ips")
         })
         .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())
         .map(|e| e.path())

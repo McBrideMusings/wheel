@@ -6,7 +6,7 @@
 # page "tf-sample", and an older one with only a title and a body. Pick 1A is pressed through the app's debug /plugin
 # route; the check then reads the agent's transcript for "picked 1A". Needs jq-free python3 and curl only.
 #
-#   tools/turn-feed-pane.sh [path to a Wheel*.app holding wheel-gpui]
+#   tools/turn-feed-pane.sh [path to a Wheel*.app holding Contents/MacOS/Wheel]
 #   default: clients/gpui/target/app/Wheel Dev.app
 #   needs cargo build -p turn-feed -p wheeld -p wheel-cli --bins
 set -u
@@ -31,7 +31,7 @@ trap cleanup EXIT
 pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1"; FAILS=$((FAILS + 1)); }
 
-for f in "$WHEELD" "$WHEEL" "$FAKE" "$ROOT/target/debug/turn-feed" "$APP/Contents/MacOS/wheel-gpui"; do
+for f in "$WHEELD" "$WHEEL" "$FAKE" "$ROOT/target/debug/turn-feed" "$APP/Contents/MacOS/Wheel"; do
   [ -x "$f" ] || { echo "missing $f" >&2; exit 2; }
 done
 rm -rf "$T"
@@ -106,7 +106,7 @@ w pane kind "$PANE" plugin --plugin turn-feed --plugin-pane feed > /dev/null
 
 env -u WHEEL_SPACE -u WHEEL_PANE WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$PORT/ws" \
   WHEEL_TOKEN_FILE="$T/support/token" WHEEL_CLIENT_SPACE="$SPACE" \
-  "$APP/Contents/MacOS/wheel-gpui" --space "$SPACE" > "$T/app.out" 2>&1 &
+  "$APP/Contents/MacOS/Wheel" --space "$SPACE" > "$T/app.out" 2>&1 &
 PIDS+=($!)
 
 # The feed's pane is the split's first pane: give it 90% of the window's width so the cards and the gallery's columns fit.

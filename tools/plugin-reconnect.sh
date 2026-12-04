@@ -4,7 +4,7 @@
 # Case 1: wheeld is killed; the pane's error reads "lost the connection to wheeld ... retrying" and the last view stays.
 # Case 2: wheeld starts again on the same port and support dir; the script reloads, the error clears, the pane's state is kept.
 #
-#   tools/plugin-reconnect.sh [path to a Wheel*.app holding wheel-gpui]
+#   tools/plugin-reconnect.sh [path to a Wheel*.app holding Contents/MacOS/Wheel]
 #   default: clients/gpui/target/app/Wheel Dev.app, else /Applications/Wheel Dev.app
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -56,7 +56,7 @@ w pane kind "$PANE" plugin --plugin clock --plugin-pane main > /dev/null
 
 env -u WHEEL_SPACE -u WHEEL_PANE WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$PORT/ws" \
   WHEEL_TOKEN_FILE="$T/support/token" WHEEL_CLIENT_SPACE="$SPACE" \
-  "$APP/Contents/MacOS/wheel-gpui" --space "$SPACE" > "$T/app.out" 2>&1 &
+  "$APP/Contents/MacOS/Wheel" --space "$SPACE" > "$T/app.out" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 100); do appstate; [ -s "$T/state.json" ] && break; sleep 0.2; done
 
