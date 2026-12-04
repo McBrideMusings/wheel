@@ -326,7 +326,11 @@ fn tailnet_step(before: Option<&TailnetInfo>, now: &TailnetInfo, waits: bool) ->
             None => UpStep::Wait,
         },
         S::NeedsApproval => UpStep::Say("Logged in; waiting for a tailnet admin to approve the device…".into()),
-        S::Off | S::Starting => UpStep::Wait,
+        S::Starting => match &now.url {
+            Some(url) => UpStep::Say(format!("Getting an HTTPS certificate for {url}; the first one takes up to a minute…")),
+            None => UpStep::Wait,
+        },
+        S::Off => UpStep::Wait,
     }
 }
 
@@ -603,6 +607,8 @@ mod tailnet_up_tests {
     fn a_terminal_shows_each_login_link_once_and_waits() {
         let login = at(TailnetState::NeedsLogin, Some("https://login.tailscale.com/a/1"));
         assert_eq!(tailnet_step(None, &at(TailnetState::Starting, None), true), UpStep::Wait);
+        let certifying = TailnetInfo { url: Some("https://node.example".into()), ..at(TailnetState::Starting, None) };
+        assert!(matches!(tailnet_step(None, &certifying, true), UpStep::Say(said) if said.contains("https://node.example")));
         assert_eq!(tailnet_step(None, &login, true), UpStep::Login("https://login.tailscale.com/a/1".into()));
         assert_eq!(tailnet_step(Some(&login), &login, true), UpStep::Wait);
         let fresh = at(TailnetState::NeedsLogin, Some("https://login.tailscale.com/a/2"));
