@@ -676,6 +676,14 @@ impl HitboxId {
     }
 }
 
+/// Steps per doubling of the scales `Window::with_scale` draws at (about 2.9% apart).
+pub const SCALE_STEPS_PER_OCTAVE: f32 = 24.;
+
+/// `scale` at the nearest step of `SCALE_STEPS_PER_OCTAVE` per doubling; 1 and every power of two are steps.
+pub fn quantize_scale(scale: f32) -> f32 {
+    ((scale.log2() * SCALE_STEPS_PER_OCTAVE).round() / SCALE_STEPS_PER_OCTAVE).exp2()
+}
+
 /// A uniform scale and an offset that [`Window::with_scale`] applies to everything drawn inside it:
 /// a point at `p` in the scope's own points draws at `offset + p * scale` in the window's.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -3342,10 +3350,16 @@ impl Window {
     /// points): its layout is untouched, its pixels are drawn at the scaled size (text rasterized at
     /// it), its hitboxes and mouse listeners take the window's points through the inverse, and the
     /// content mask around it clips it where it shows. Call it around both the prepaint and the
-    /// paint of the same children, with the same arguments. Scopes nest.
+    /// paint of the same children, with the same arguments. Scopes nest. The scale is drawn at the
+    /// nearest step of `SCALE_STEPS_PER_OCTAVE` per doubling: text and icons are rasterized per
+    /// scale and the atlas never frees a raster, so the steps bound how many a pinch can add.
     pub fn with_scale<R>(&mut self, origin: Point<Pixels>, scale: f32, f: impl FnOnce(&mut Self) -> R) -> R {
         self.invalidator.debug_assert_paint_or_prepaint();
-        if scale == 1. || !scale.is_finite() || scale <= 0. {
+        if !scale.is_finite() || scale <= 0. {
+            return f(self);
+        }
+        let scale = quantize_scale(scale);
+        if scale == 1. {
             return f(self);
         }
         let rel = ScaleTransform::about(origin, scale);

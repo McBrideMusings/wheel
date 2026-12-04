@@ -460,7 +460,7 @@ local function modifiers_class(state)
             mod("1.5 from top leading", { padding = 8 }, { background = "controlBackground" }, { scaleEffect = { scale = 1.5, anchor = "topLeading" } }),
             put("Button", nil, { child = txt("Scaled button"), action = act(), modifiers = { { scaleEffect = 0.8 } } }),
         }, { justify = "start" })),
-        mrow("magnifyGesture", "a table raised with magnification (since the pinch began) and ended, as the pinch changes and when it ends; the view follows the pinch until the script answers",
+        mrow("magnifyGesture", "a table raised with magnification (since the pinch began) and ended, on every change and at its end; the scaleEffect the script sets from it follows the fingers",
             mod(string.format("pinch me: %d%%", math.floor((state.zoom or 1) * 100 + 0.5)), { padding = 8 }, { background = "controlBackground" },
                 { clipShape = { cornerRadius = 6 } }, { scaleEffect = state.zoom or 1 }, { magnifyGesture = { type = "zoomed" } })),
         mrow("onHover, animation", "onHover: a table raised with hovering on enter and leave; animation {curve, duration, delay, value}: animates the modifiers before it when value changes",

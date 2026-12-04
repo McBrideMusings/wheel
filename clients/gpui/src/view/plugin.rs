@@ -546,14 +546,16 @@ impl Client {
         ok
     }
 
-    /// A pinch over node `id`'s `magnifyGesture` (its modifier `i`, the node's modifiers now `mods`):
-    /// raises the gesture's table with `magnification` and `ended` when `Magnify::event` says to.
-    pub fn plugin_magnify(&mut self, pane: &str, id: &str, i: usize, e: &gpui::PinchEvent, mods: &Json, cx: &mut App) {
-        let Some(host) = self.plugins.get_mut(pane) else { return };
-        let Some((magnification, ended)) = host.magnify.entry(format!("{id}#{i}")).or_default().event(e.phase, e.delta, mods) else { return };
+    /// A pinch event for node `id`'s `magnifyGesture` (its modifier `i`), `over` the node or not:
+    /// raises the gesture's table with `magnification` and `ended` when `Magnify::event` says the
+    /// pinch is this node's. True when it was.
+    pub fn plugin_magnify(&mut self, pane: &str, id: &str, i: usize, e: &gpui::PinchEvent, over: bool, cx: &mut App) -> bool {
+        let Some(host) = self.plugins.get_mut(pane) else { return false };
+        let Some((magnification, ended)) = host.magnify.entry(format!("{id}#{i}")).or_default().event(e.phase, e.delta, over) else { return false };
         let context = serde_json::json!({"magnification": magnification, "ended": ended});
         self.log(format!("plugin {pane} magnify {id}: magnification {magnification:.4} ended {ended}"));
         self.plugin_raise(pane, id, &format!("modifiers.{i}.magnifyGesture"), &context, cx);
+        true
     }
 
     /// Hands the size command Canvas `key` measured to the script, which draws again when it changed.

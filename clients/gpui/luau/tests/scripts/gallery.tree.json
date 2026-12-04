@@ -31077,7 +31077,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "a table raised with magnification (since the pinch began) and ended, as the pinch changes and when it ends; the view follows the pinch until the script answers"
+                                    "text" : "a table raised with magnification (since the pinch began) and ended, on every change and at its end; the scaleEffect the script sets from it follows the fingers"
                                   }
                                 ],
                                 "component" : "Column",
@@ -31180,7 +31180,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "a table raised with magnification (since the pinch began) and ended, as the pinch changes and when it ends; the view follows the pinch until the script answers"
+                                "text" : "a table raised with magnification (since the pinch began) and ended, on every change and at its end; the scaleEffect the script sets from it follows the fingers"
                               },
                               {
                                 "component" : "Text",

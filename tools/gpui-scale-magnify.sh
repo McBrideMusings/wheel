@@ -5,9 +5,10 @@
 # {scaleEffect = {scale = zoom, anchor = "topLeading"}} and {magnifyGesture = {type = "zoomed"}}.
 # Each pinch step goes through the window as gpui_macos hands a real one (/pinch); each press is a
 # real AppKit mouse event (/pane/click x= y=); the text goes in as typed keys (/type).
-# Case 1: a pinch raises {magnification, ended} on change and at its end, one change in flight at a
-#         time, and the script's zoom follows: 3 steps of -0.2 end at 0.512 and the card's embed
-#         shows at that scale (in_window.scale) at the anchor, its size scaled.
+# Case 1: a pinch raises {magnification, ended} on every change and at its end, and the script's zoom
+#         follows: 3 steps of -0.2 end at 0.512, and the card's embed shows at that scale's drawn step
+#         (2^(-23/24) = 0.5146, in_window.scale) at the anchor, its size scaled. The pinch ends with the
+#         pointer outside the shrunken card, and its end still reaches the script.
 # Case 2: the scaled AgentChat takes input where it shows: a press on its composer (inside the
 #         scaled rect, outside where it would be unscaled) gives it the keyboard, and typed text
 #         lands in the agent's draft.
@@ -137,7 +138,8 @@ PX=$(python3 -c "print($X0 + $W0 / 2)"); PY=$(python3 -c "print($Y0 + $H0 / 2)")
 post "/pinch?x=$PX&y=$PY&delta=-0.2&phase=start" > "$T/pinch1.json"
 post "/pinch?x=$PX&y=$PY&delta=-0.2&phase=move" > "$T/pinch2.json"
 post "/pinch?x=$PX&y=$PY&delta=-0.2&phase=move" > "$T/pinch3.json"
-post "/pinch?x=$PX&y=$PY&delta=0&phase=end" > "$T/pinch4.json"
+EX=$(python3 -c "print($X0 + $W0 - 5)"); EY=$(python3 -c "print($Y0 + $H0 - 5)")
+post "/pinch?x=$EX&y=$EY&delta=0&phase=end" > "$T/pinch4.json"
 sleep 1
 plugin > /dev/null
 RAISES=$(python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); st=json.loads(s.get("state") or "{}"); print(json.dumps(st.get("raises")), "%.4f" % st.get("zoom", 0))' "$T/plugin.json" 2>&1)
@@ -148,12 +150,12 @@ case "$RAISES" in *'"ended": true'*) pass "1 the end was raised" ;; *) fail "1 n
 grep -c "magnify" "$T/app.out" > /dev/null 2>&1
 for _ in $(seq 1 50); do
   E=$(embed); S=$(echo "$E" | awk '{print $5}')
-  [ "$S" = "0.5120" ] && break
+  [ -n "$S" ] && [ "$S" != "1.0000" ] && break
   sleep 0.2
 done
 read -r X1 Y1 W1 H1 S1 _ <<< "$E"
 echo "embed after the pinch: $E"
-if python3 -c "import sys; x0,y0,w0,x1,y1,w1,s=$X0,$Y0,$W0,$X1,$Y1,$W1,$S1; sys.exit(0 if s == 0.512 and abs(w1 - w0 * s) < 1 else 1)"; then
+if python3 -c "import sys; x0,y0,w0,x1,y1,w1,s=$X0,$Y0,$W0,$X1,$Y1,$W1,$S1; sys.exit(0 if abs(s - 2 ** (-23 / 24)) < 1e-4 and abs(w1 - w0 * s) < 1 else 1)"; then
   pass "1 the AgentChat shows at scale $S1: ${W1}x${H1} at ($X1,$Y1), was ${W0}x${H0} at ($X0,$Y0)"
 else fail "1 the AgentChat after the pinch: $E (before: $X0 $Y0 $W0 $H0)"; fi
 post "/window/snapshot?path=$T/scale-0.51.png" > /dev/null

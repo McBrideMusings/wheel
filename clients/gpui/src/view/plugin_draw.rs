@@ -614,18 +614,16 @@ impl Draw<'_> {
                 None => return Err(el),
             },
             "magnifyGesture" if arg.is_object() => {
-                let key = format!("{}#{i}", n.id);
-                // The pinch shows at once; the script's answer takes over from it (`Magnify::shown`).
-                let mods = n.props.get("modifiers").cloned().unwrap_or(Json::Null);
-                let local = self.host.magnify.get(&key).map_or(1., |m| m.shown(&mods));
+                // The script answers each raise before the next frame, so the view shows the pinch through
+                // the script's own modifiers and the client draws no scale of its own.
                 let (pane, id) = (self.pane.to_owned(), n.id.clone());
-                let on = cx.listener(move |this, e: &gpui::PinchEvent, _, cx| {
-                    this.plugin_magnify(&pane, &id, i, e, &mods, cx);
-                    cx.stop_propagation();
-                    cx.notify();
+                let on = cx.listener(move |this, (e, over): &(gpui::PinchEvent, bool), _, cx| {
+                    if this.plugin_magnify(&pane, &id, i, e, *over, cx) {
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
                 });
-                let pinch = Pinchable { child: Some(wrap().child(el).into_any_element()), on: Rc::new(on) }.into_any_element();
-                if local == 1. { pinch } else { Scaled { child: Some(pinch), scale: local, anchor: (0.5, 0.5) }.into_any_element() }
+                Pinchable { child: Some(wrap().child(el).into_any_element()), on: Rc::new(on) }.into_any_element()
             }
             "lineLimit" => match arg.as_f64().filter(|f| *f >= 1.) { Some(l) => wrap().line_clamp(l as usize).text_ellipsis().child(el).into_any_element(), None => return Err(el) },
             "fixedSize" => wrap().flex_none().whitespace_nowrap().child(el).into_any_element(),
@@ -720,15 +718,17 @@ impl gpui::Element for Scaled {
     }
 }
 
-/// A view that takes a trackpad pinch anywhere over it, its children included (as a SwiftUI
+/// A view that takes a trackpad pinch begun anywhere over it, its children included (as a SwiftUI
 /// `MagnifyGesture` on a container does), unless a child takes it first: a pinch reaches it as a
-/// scroll does, through children that let scrolls by.
+/// scroll does, through children that let scrolls by. Every pinch event goes to `on` with whether
+/// the pointer is over the view, so a pinch keeps going once begun even after the view shrinks from
+/// under the pointer.
 struct Pinchable {
     child: Option<gpui::AnyElement>,
     on: Rc<OnPinch>,
 }
 
-type OnPinch = dyn Fn(&gpui::PinchEvent, &mut Window, &mut App);
+type OnPinch = dyn Fn(&(gpui::PinchEvent, bool), &mut Window, &mut App);
 
 impl gpui::IntoElement for Pinchable {
     type Element = Self;
@@ -758,61 +758,40 @@ impl gpui::Element for Pinchable {
     fn paint(&mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>, _: gpui::Bounds<gpui::Pixels>, _: &mut (), hitbox: &mut gpui::Hitbox, window: &mut Window, cx: &mut App) {
         let (on, hitbox) = (self.on.clone(), hitbox.clone());
         window.on_mouse_event(move |e: &gpui::PinchEvent, phase, window, cx| {
-            if phase == gpui::DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
-                on(e, window, cx);
+            if phase == gpui::DispatchPhase::Bubble {
+                on(&(e.clone(), hitbox.should_handle_scroll(window)), window, cx);
             }
         });
         self.child.as_mut().expect("laid out once").paint(window, cx);
     }
 }
 
-/// One `magnifyGesture`'s pinch: how far it has magnified since it began, and how much of that the
-/// script's view already shows. While a raise is unanswered no other change is raised, so the view
-/// shows the pinch beyond the script's answer and never twice.
+/// One `magnifyGesture`'s pinch: how far it has magnified since it began over the view, and whether
+/// it is still going.
 #[derive(Clone, Debug, Default)]
 pub struct Magnify {
     /// The magnification since the pinch began (SwiftUI's `MagnifyGesture.Value.magnification`).
     now: f32,
-    /// The magnification the last raise sent, and the view's modifiers when it was sent: a new list
-    /// is the script's answer.
-    raised: f32,
-    under: Json,
-    /// The magnification the script's view showed before the raise in flight.
-    answered: f32,
-    pending: bool,
-    ended: bool,
+    active: bool,
 }
 
 impl Magnify {
-    /// The scale the client draws over the script's view, the view's modifiers now being `mods`.
-    pub fn shown(&self, mods: &Json) -> f32 {
-        let answered = if self.pending && *mods != self.under { self.raised } else { self.answered };
-        if self.ended && *mods != self.under { 1. } else { self.now / answered }
-    }
-
-    /// A pinch event: what to raise, if anything, as (magnification, ended).
-    pub fn event(&mut self, phase: gpui::TouchPhase, delta: f32, mods: &Json) -> Option<(f32, bool)> {
-        if matches!(phase, gpui::TouchPhase::Started) || self.ended || self.now == 0. {
-            *self = Magnify { now: 1., raised: 1., answered: 1., under: mods.clone(), ..Default::default() };
-        }
-        if self.pending && *mods != self.under {
-            self.answered = self.raised;
-            self.pending = false;
+    /// A pinch event, `over` the view or not: what to raise, as (magnification, ended). A pinch
+    /// begins only over the view and is followed wherever it goes until it ends.
+    pub fn event(&mut self, phase: gpui::TouchPhase, delta: f32, over: bool) -> Option<(f32, bool)> {
+        match phase {
+            gpui::TouchPhase::Started if over => *self = Magnify { now: 1., active: true },
+            _ if !self.active => return None,
+            _ => {}
         }
         self.now *= 1. + delta;
         let ended = matches!(phase, gpui::TouchPhase::Ended);
-        if self.pending && !ended {
-            return None;
-        }
-        self.ended = ended;
-        self.raised = self.now;
-        self.under = mods.clone();
-        self.pending = true;
+        self.active = !ended;
         Some((self.now, ended))
     }
 
     pub fn json(&self) -> Json {
-        serde_json::json!({"magnification": self.now, "raised": self.raised, "answered": self.answered, "pending": self.pending, "ended": self.ended})
+        serde_json::json!({"magnification": self.now, "active": self.active})
     }
 }
 
@@ -1001,25 +980,33 @@ mod tests {
     }
 
     #[test]
-    fn a_pinch_raises_while_unanswered_only_at_its_end_and_shows_beyond_the_answer() {
+    fn a_scale_draws_at_a_bounded_step() {
+        assert_eq!(gpui::quantize_scale(1.), 1.);
+        assert_eq!(gpui::quantize_scale(0.5), 0.5);
+        assert_eq!(gpui::quantize_scale(1.01), 1.);
+        assert!((gpui::quantize_scale(0.512) - 2f32.powf(-23. / 24.)).abs() < 1e-6);
+        // A pinch from 0.25 to 4 in fine steps draws at no more than 4 octaves of 24 steps.
+        let steps: std::collections::BTreeSet<u32> = (0..=3750).map(|k| gpui::quantize_scale(0.25 + k as f32 * 0.001).to_bits()).collect();
+        assert!(steps.len() <= 97, "{} steps", steps.len());
+    }
+
+    #[test]
+    fn a_pinch_begins_over_the_view_and_is_followed_to_its_end() {
         use gpui::TouchPhase::{Ended, Moved, Started};
-        let (a, b) = (serde_json::json!([{"scaleEffect": 1}]), serde_json::json!([{"scaleEffect": 1.1}]));
         let mut m = Magnify::default();
-        assert_eq!(m.event(Started, 0.1, &a), Some((1.1, false)));
-        // Unanswered: the next change is not raised, and the view shows the whole pinch itself.
-        assert_eq!(m.event(Moved, 0.0, &a), None);
-        assert!((m.shown(&a) - 1.1).abs() < 1e-6);
-        // The script answered with 1.1: the client shows only what is beyond it, and raises again.
-        assert!((m.shown(&b) - 1.).abs() < 1e-6);
-        let r = m.event(Moved, 0.1, &b).unwrap();
+        // Not begun over the view: nothing.
+        assert_eq!(m.event(Started, 0.1, false), None);
+        assert_eq!(m.event(Moved, 0.1, true), None);
+        assert_eq!(m.event(Started, 0.1, true), Some((1.1, false)));
+        // Every change is raised, cumulative since the start, over the view or not.
+        let r = m.event(Moved, 0.1, false).unwrap();
         assert!((r.0 - 1.21).abs() < 1e-5 && !r.1);
-        assert!((m.shown(&b) - 1.1).abs() < 1e-5);
-        // The end is raised even while a change is unanswered, and once answered nothing is drawn over the view.
-        let r = m.event(Ended, 0., &b).unwrap();
-        assert!(r.1);
-        assert_eq!(m.shown(&a), 1.);
+        let r = m.event(Ended, 0., false).unwrap();
+        assert!((r.0 - 1.21).abs() < 1e-5 && r.1);
+        // Ended: later moves are not this pinch's.
+        assert_eq!(m.event(Moved, 0.1, true), None);
         // A new pinch starts from 1.
-        assert_eq!(m.event(Started, 0.5, &a), Some((1.5, false)));
+        assert_eq!(m.event(Started, 0.5, true), Some((1.5, false)));
     }
 
     struct Probe(Rc<RefCell<Vec<(f32, f32)>>>, f32);
