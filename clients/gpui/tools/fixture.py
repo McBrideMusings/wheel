@@ -191,6 +191,12 @@ def fixture():
         (pages / 'one.html').write_text(browser_page('one', 'Fixture page one'))
         (pages / 'two.html').write_text(browser_page('two', 'Fixture page two'))
         (project / 'wheel.toml').write_text(f'[artifacts.fixture-html]\npath="html"\n\n[artifacts.fixture-page]\npath="html"\n\n[runner]\nfixture-echo = "echo FIXTURE-RUNNER"\n' + TITLE_PROJECT)
+        # A repository on a long branch, so the agent footer has a second item: the check's wide pane fits the
+        # directory and the branch whole, and its 335 pt pane keeps the directory and cuts the branch to "…".
+        git = lambda *a: subprocess.run(['git', '-C', str(project), *a], check=True, capture_output=True)  # noqa: E731
+        git('init', '-q', '-b', 'fixture-branch-the-narrow-footer-cuts')
+        git('add', '-A')
+        git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'first')
         (root / 'machine.toml').write_text(machine_file())
         # The Wheelhouse and gallery packages, installed the way a machine installs one: a folder beside the machine file.
         (root / 'plugins').mkdir()
