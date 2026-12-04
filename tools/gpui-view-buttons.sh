@@ -201,6 +201,49 @@ if until_ids "$WANT_N"; then pass "narrow: Spaces: $(ids)"; else fail "narrow: S
 [ "$(field more 5)" = "True" ] && pass "narrow: it carries the pins' badges as a dot" || fail "narrow: no dot: $(row | grep '^more ')"
 shot narrow
 
+# Keys and Settings (wheel-phpd.7): ⌥⌘1 Spaces, ⌥⌘2 to ⌥⌘9 the pins in order, the shown view's key back.
+post "/window/size?w=1200&h=720" > /dev/null
+sleep 0.6
+mode() { api /state | python3 -c 'import json,sys; print(json.load(sys.stdin)["title"]["mode"])'; }
+key() { post "/key?keys=$(printf %s "$1" | sed 's/+/%2B/g')" > /dev/null; sleep 0.3; }
+until_mode() { for _ in $(seq 1 25); do [ "$(mode)" = "$1" ] && return 0; sleep 0.2; done; return 1; }
+key opt+cmd+3; until_mode board/main && pass "keys: ⌥⌘3 shows the second pin, board" || fail "keys: ⌥⌘3 left the mode at $(mode)"
+key opt+cmd+3; until_mode spaces && pass "keys: ⌥⌘3 again returns to Spaces" || fail "keys: the second ⌥⌘3 left the mode at $(mode)"
+key opt+cmd+2; until_mode agents && pass "keys: ⌥⌘2 shows the first pin, Agents" || fail "keys: ⌥⌘2 left the mode at $(mode)"
+key opt+cmd+1; until_mode spaces && pass "keys: ⌥⌘1 shows Spaces" || fail "keys: ⌥⌘1 left the mode at $(mode)"
+post "/views/move?mode=clock/main&to=pinned&index=0" > /dev/null
+PINS=$(api /state | python3 -c 'import json,sys; print(",".join(json.load(sys.stdin)["modes"]["pins"]["pins"]))')
+[ "$PINS" = "clock/main,agents,board/main" ] && pass "settings: a view dropped at the top of Pinned is the first pin ($PINS)" || fail "settings: pins $PINS"
+key opt+cmd+2; until_mode clock/main && pass "keys: ⌥⌘2 now shows clock" || fail "keys: ⌥⌘2 after the move left the mode at $(mode)"
+key opt+cmd+1; until_mode spaces || fail "keys: ⌥⌘1 did not return"
+post "/palette?action=open" > /dev/null
+post "/palette?action=type&text=Show%20Clock" > /dev/null
+ROWS=$(api /state | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)["palette"]["rows"]))')
+case " $ROWS " in *" action:mode-clock/main "*) pass "palette: Show Clock is a row ($ROWS)" ;; *) fail "palette: rows $ROWS" ;; esac
+post "/palette?action=close" > /dev/null
+post "/settings?action=open" > /dev/null
+post "/settings?action=tab&tab=general" > /dev/null
+sleep 0.5
+shot settings-pinned
+post "/views/move?mode=board/main&to=more" > /dev/null
+post "/views/pins?count=0" > /dev/null
+sleep 0.4
+shot settings-count-0
+post "/settings?action=close" > /dev/null
+if until_ids "sidebar host $(row | awk '$1 ~ /^tab-/ {printf "%s ", $1}')new-space more palette"; then pass "count 0: the row holds only More ($(ids))"; else fail "count 0: the row is '$(ids)'"; fi
+key opt+cmd+2; [ "$(mode)" = spaces ] && pass "count 0: ⌥⌘2 does nothing" || fail "count 0: ⌥⌘2 showed $(mode)"
+post "/views/move?mode=clock/main&to=more" > /dev/null
+post "/views/move?mode=agents&to=more" > /dev/null
+post "/views/pins?count=3" > /dev/null
+post "/settings?action=open" > /dev/null
+sleep 0.4
+shot settings-empty
+post "/settings?action=close" > /dev/null
+post "/views/move?mode=agents&to=pinned&index=0" > /dev/null
+post "/views/move?mode=clock/main&to=pinned&index=1" > /dev/null
+PINS=$(api /state | python3 -c 'import json,sys; print(",".join(json.load(sys.stdin)["modes"]["pins"]["pins"]))')
+[ "$PINS" = "agents,clock/main" ] && pass "settings: a view dropped under the last pin is pinned last ($PINS)" || fail "settings: pins $PINS"
+
 grep -E "view badge|view pins" "$T/app.out" | head -4
 echo "pictures: $T/views-*.png"
 echo "$FAILS failed"

@@ -80,4 +80,12 @@ import Testing
         #expect(host.next(after: URL(string: "wss://b/ws"))?.pairing(server: "mac")?.token == "t")
         #expect(SavedHost(server: nil, label: "a", addresses: [address("ssh://me@a")]).next(after: nil) == nil)
     }
+
+    /// Reordering the machines puts the kept list in the new order; a host the order leaves out stays last.
+    @Test func ordersHostsLikeTheGivenList() {
+        let host = { (id: String) in SavedHost(server: id, label: id, addresses: []) }
+        let list = ["mac", "linux", "dev", "spare"].map(host)
+        #expect(list.ordered(like: ["dev", "mac", "linux"].map(host)).map(\.label) == ["dev", "mac", "linux", "spare"])
+        #expect(list.ordered(like: []).map(\.label) == ["mac", "linux", "dev", "spare"])
+    }
 }
