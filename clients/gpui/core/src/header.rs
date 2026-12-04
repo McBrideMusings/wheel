@@ -219,9 +219,6 @@ pub struct Shown {
     pub host_icon: String,
     pub tabs: Vec<Tab>,
     pub agents_mode: bool,
-    /// Whether the shown space offers Agents mode: a `[[mode]]` entry can hide it, and the eye then
-    /// stays in its place disabled.
-    pub agents_offered: bool,
     pub needs_you: bool,
     /// The sidebar shows: it lists the spaces and holds the eye, ⌘ and +, so the row holds nothing.
     pub sidebar: bool,
@@ -247,7 +244,6 @@ pub fn row(width: f32, shown: &Shown) -> Row {
     let mut eye = chip(Hit::Eye, glyph(2.), if shown.agents_mode { "Back to the spaces" } else { "Agents" }, "eye");
     eye.active = shown.agents_mode;
     eye.dot = shown.needs_you;
-    eye.enabled = shown.agents_offered || shown.agents_mode;
     chips.extend([eye, chip(Hit::Palette, glyph(1.), "Command palette", "command"), chip(Hit::NewSpace, glyph(0.), "New space", "plus")]);
     Row { chips }
 }
@@ -288,18 +284,7 @@ mod tests {
         Tab { id: id.into(), name: format!("space {id}"), marks: vec![Tile::Letters("AI"); panes], shown }
     }
     fn shown(tabs: Vec<Tab>, agents_mode: bool, needs_you: bool) -> Shown {
-        Shown { session: "rex-style-header".into(), host: "Studio".into(), host_icon: "laptopcomputer".into(), tabs, agents_mode, agents_offered: true, needs_you, sidebar: false }
-    }
-
-    #[test]
-    fn a_hidden_agents_mode_disables_the_eye_in_its_place() {
-        let open = row(1200., &shown(vec![], false, false));
-        let hidden = row(1200., &Shown { agents_offered: false, ..shown(vec![], false, false) });
-        let eye = |r: &Row| r.chips.iter().find(|c| c.hit == Hit::Eye).cloned().unwrap();
-        assert!(eye(&open).enabled && !eye(&hidden).enabled);
-        assert_eq!(eye(&open).rect, eye(&hidden).rect, "the eye keeps its place");
-        let showing = row(1200., &Shown { agents_offered: false, ..shown(vec![], true, false) });
-        assert!(eye(&showing).enabled, "the eye still leads back out of Agents mode");
+        Shown { session: "rex-style-header".into(), host: "Studio".into(), host_icon: "laptopcomputer".into(), tabs, agents_mode, needs_you, sidebar: false }
     }
 
     #[test]
