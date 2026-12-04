@@ -79,8 +79,14 @@ fn account_home() -> Option<PathBuf> {
 
 fn place() -> Place {
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let exe = std::env::current_exe().unwrap_or_default();
-    place_for(home.as_deref(), account_home().as_deref(), bundled(&exe))
+    let bundled = match std::env::current_exe() {
+        Ok(exe) => bundled(&exe),
+        Err(e) => {
+            eprintln!("wheel-gpui: cannot read this program's path ({e}); keeping paired servers in the unbundled folder");
+            false
+        }
+    };
+    place_for(home.as_deref(), account_home().as_deref(), bundled)
 }
 
 fn store() -> Store {
