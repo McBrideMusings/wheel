@@ -836,7 +836,7 @@ impl Client {
             "/mode" => {
                 let Some(mode) = q("mode") else { return refuse(BAD, "mode= is required") };
                 if !self.mode_offered(&mode) {
-                    return refuse(BAD, "mode is one the window offers: spaces, agents or a plugin mode of the shown space");
+                    return refuse(BAD, "mode is one the window offers: spaces or agents");
                 }
                 self.set_mode(&mode);
                 None

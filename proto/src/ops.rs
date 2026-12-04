@@ -17,6 +17,7 @@ pub const BREAKS: &[(u32, &str)] = &[
     (4, "wheeld holds no orchestrator: the orchestrator_* ops, the Orchestrator space, agent_send's and pane_start's from, and push_send's task are removed"),
     (5, "wheeld runs no MCP artifacts: artifact_tools, artifact_call and artifact_read, their replies tools, tool_result and resource, and mcp_updated are removed"),
     (6, "wheeld runs no app artifacts: artifact_app_status, artifact_app_logs and artifact_app_control and their replies app and app_logs are removed"),
+    (7, "a plugin's [[view]] replaces [[mode]] (ADR-0064): mode_page and its reply, modes_changed and status's modes are removed; status lists views and views_changed sends them"),
 ];
 
 /// This build's compatibility level: the last entry of [`BREAKS`].

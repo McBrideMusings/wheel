@@ -167,6 +167,9 @@ pub struct PluginInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dir: Option<String>,
     pub panes: Vec<PluginPaneInfo>,
+    /// The manifest's `[[view]]` entries (ADR-0064).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub views: Vec<PluginViewInfo>,
     /// The manifest's `[backend]` and the state of its process; None for a package without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<BackendInfo>,
@@ -255,6 +258,24 @@ pub struct PluginPaneInfo {
     pub reads: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<String>,
+}
+
+/// One `[[view]]` of a plugin's manifest: a full-screen view (ADR-0064), run as a pane script is.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PluginViewInfo {
+    pub id: String,
+    pub title: String,
+    /// An SF Symbol name.
+    pub icon: String,
+    /// The script, relative to the package's folder.
+    pub script: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reads: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<String>,
+    /// A feed the view's `reads` match, drawn on its button (see [`ViewInfo::badge`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
 }
 
 /// One artifact as the daemon reads it: the `wheel.toml` entry that defines it, where its page
@@ -1668,18 +1689,6 @@ pub enum ClientMsg {
         space: String,
         id: String,
     },
-    /// The page a window shows in plugin mode `mode` of `space` (`[[mode]]`, an entry naming an
-    /// artifact): wheeld resolves the artifact in the space as `wheel artifact` does (project, then
-    /// machine), keeps a page for it served at `/artifacts/<id>/` as a plugin pane's embed is
-    /// (watched, refreshed, `pane_reload` with `pane` the id), and replies `mode_page` with its id.
-    /// The same space and mode get the same id while the entry names the same artifact. Refused for
-    /// a mode the space does not list, a hidden one, and a built-in.
-    ModePage {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        req: Option<u64>,
-        space: String,
-        mode: String,
-    },
     /// The groups a `[streams]` table names for `space`, project over machine, with each source,
     /// its problems and whether the group runs. Replies `streams`.
     StreamLs {
@@ -1807,6 +1816,10 @@ pub enum ClientMsg {
         space: Option<String>,
     },
     /// The script the plugin pane or agent pane `pane` shows, read off disk now. Replies `plugin_source`.
+    /// `pane` may be a view's address ([`ViewInfo::address`]) in place of a pane id, here and in
+    /// `feed_subscribe`, `feed_unsubscribe`, `plugin_action`, `plugin_stream` and `plugin_embed`,
+    /// checked against the view's own `reads` and `actions`; a view's embedded pages end when its
+    /// space stops listing it.
     /// `PROTOCOL_VERSION` 35.
     PluginSource {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2352,9 +2365,10 @@ pub enum ServerMsg {
         /// draws a space's row whole from its first frame.
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         title_buttons: std::collections::BTreeMap<String, Vec<TitleButtonInfo>>,
-        /// Each space's `[[mode]]` entries by space id, as `modes_changed` sends them.
+        /// Each space's plugin views (`[[view]]`, ADR-0064) by space id, as `views_changed` sends
+        /// them.
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-        modes: std::collections::BTreeMap<String, Vec<ModeInfo>>,
+        views: std::collections::BTreeMap<String, Vec<ViewInfo>>,
         /// Every agent the daemon knows, with whether its program was found, sorted by name.
         #[serde(default)]
         agents: Vec<AgentInfo>,
@@ -2768,7 +2782,8 @@ pub enum ServerMsg {
     Plugins { req: u64, plugins: Vec<PluginInfo> },
     /// A plugin pane's script: the reply to `plugin_source` (with its `req`), and sent unasked to
     /// every connection whenever the script file of a plugin pane some space shows changes on
-    /// disk (`req` absent). `chunk` names the script for error messages (`<plugin>/<script>`).
+    /// disk (`req` absent), a view's script whenever it changes too (with `pane` its address and
+    /// `plugin_pane` the view's id). `chunk` names the script for error messages (`<plugin>/<script>`).
     /// `modules` holds every other `.luau` file of the package, keyed by its path in the package
     /// (`lib/ui.luau`), for the script's `require`; a change to one is sent like a change to the
     /// script. `PROTOCOL_VERSION` 39.
@@ -3014,21 +3029,11 @@ pub enum ServerMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         strip: Option<StripText>,
     },
-    /// A space's `[[mode]]` entries changed (this machine's `wheel.toml` or the space's). Sent to
-    /// every client.
-    ModesChanged {
+    /// The plugin views a space offers changed: a package with a `[[view]]` was added, removed or
+    /// its manifest edited. Sent to every client, and once per space when wheeld first lists it.
+    ViewsChanged {
         space: String,
-        modes: Vec<ModeInfo>,
-    },
-    /// The page plugin mode `mode` shows, in reply to `mode_page`: `id` is the page id to load at
-    /// `/artifacts/<id>/`, `scope` where the artifact resolved.
-    ModePage {
-        req: u64,
-        space: String,
-        mode: String,
-        artifact: String,
-        scope: ArtifactScope,
-        id: String,
+        views: Vec<ViewInfo>,
     },
     /// The groups `StreamLs` asked for, in group name order.
     Streams {
@@ -3251,7 +3256,6 @@ impl ServerMsg {
             | ServerMsg::PluginLogs { req, .. }
             | ServerMsg::PluginAction { req, .. }
             | ServerMsg::PluginEmbed { req, .. }
-            | ServerMsg::ModePage { req, .. }
             | ServerMsg::PluginStream { req, .. }
             | ServerMsg::Builtins { req, .. }
             | ServerMsg::BuiltinEdited { req, .. }
@@ -3290,7 +3294,7 @@ impl ServerMsg {
             | ServerMsg::UsageChanged { .. }
             | ServerMsg::TitleButtonsChanged { .. }
             | ServerMsg::StripChanged { .. }
-            | ServerMsg::ModesChanged { .. }
+            | ServerMsg::ViewsChanged { .. }
             | ServerMsg::DevicesChanged { .. }
             | ServerMsg::TailnetChanged { .. }
             | ServerMsg::Paired { .. }
@@ -4769,23 +4773,40 @@ pub struct TitleButtonInfo {
     pub origin: SettingOrigin,
 }
 
-/// One window mode after the machine's and the project's `[[mode]]` entries are merged by `id`.
-/// An entry with a built-in mode's id (`spaces`, `agents`) only hides it; any other
-/// id adds a mode whose body shows artifact `artifact`, with the `label` and `icon` (an SF Symbol)
-/// the mode menu draws. A hidden entry stays in the list so a project can hide a machine's mode.
+/// One full-screen view a space offers (ADR-0064): a `[[view]]` of a plugin package the space can
+/// use, from the package an id resolves to (project, then machine, then built-in). A client shows
+/// it as a window mode beside Spaces and runs its script as a pane script, asking `plugin_source`
+/// and reading feeds and invoking actions with `pane` set to `address`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ModeInfo {
+pub struct ViewInfo {
+    pub plugin: String,
     pub id: String,
-    #[serde(default)]
-    pub hidden: bool,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub label: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    /// An SF Symbol name.
     pub icon: String,
+    /// The feed (`<plugin>.<name>` or `wheel.<name>`) whose value (`dot`, `count`, `tint`) the
+    /// client draws on the view's button without running its script.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub artifact: Option<String>,
-    /// The file that set it: the project's, or this machine's when the project does not.
-    pub origin: SettingOrigin,
+    pub badge: Option<String>,
+    /// Where the package resolved.
+    pub scope: PluginScope,
+    /// What stands for a pane id in the ops a view's script sends: `view:<space>/<plugin>/<id>`
+    /// ([`view_address`]).
+    pub address: String,
+}
+
+/// The id a view of `space` uses where a pane script uses its pane id (`plugin_source`,
+/// `feed_subscribe`, `plugin_action`).
+pub fn view_address(space: &str, plugin: &str, view: &str) -> String {
+    format!("view:{space}/{plugin}/{view}")
+}
+
+/// The space, plugin and view an address from [`view_address`] names; None for anything else.
+pub fn parse_view_address(address: &str) -> Option<(&str, &str, &str)> {
+    let mut parts = address.strip_prefix("view:")?.split('/');
+    let (space, plugin, view) = (parts.next()?, parts.next()?, parts.next()?);
+    (parts.next().is_none() && !space.is_empty() && !plugin.is_empty() && !view.is_empty())
+        .then_some((space, plugin, view))
 }
 
 /// One `[runner]` entry: a name a person chose and the shell command it runs.
@@ -5527,6 +5548,16 @@ pub fn queued_turns(events: &[StampedEvent]) -> std::collections::HashSet<u64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_view_address_names_its_space_plugin_and_view_and_nothing_else_parses() {
+        let address = super::view_address("s1", "board", "main");
+        assert_eq!(address, "view:s1/board/main");
+        assert_eq!(super::parse_view_address(&address), Some(("s1", "board", "main")));
+        for other in ["p12", "view:s1/board", "view:s1/board/main/x", "view:/board/main", "view:s1//main", "views:s1/b/m"] {
+            assert_eq!(super::parse_view_address(other), None, "{other}");
+        }
+    }
+
     #[test]
     fn an_instance_directory_is_librarys_on_macos_and_xdgs_elsewhere() {
         use std::path::{Path, PathBuf};

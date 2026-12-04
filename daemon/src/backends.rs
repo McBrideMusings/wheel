@@ -2055,6 +2055,8 @@ pub(crate) struct PaneCtx {
     /// Whether the pane is an agent pane, which may also invoke the actions a package's
     /// `[agent] actions` grant (ADR-0045).
     agent: bool,
+    /// Whether `pane` is a view's address, whose grants are its `[[view]]`'s.
+    view: bool,
 }
 
 /// `items` joined by commas, or `none`.
@@ -2090,16 +2092,15 @@ impl AppState {
 
     /// The space, directory, plugin and plugin pane id that `pane` shows (a plugin pane, or an agent pane's view).
     fn plugin_pane_ctx(&self, pane: &str) -> Result<PaneCtx, String> {
-        let spaces = self.spaces.lock().unwrap();
-        let (space, kind) = crate::spaces::shown_in(&spaces, pane).ok_or_else(|| format!("no pane {pane}"))?;
-        let (plugin, plugin_pane) = crate::plugins::shown_plugin(kind)
-            .ok_or_else(|| format!("{pane} is not a plugin or agent pane"))?;
+        use crate::plugins::HostKind;
+        let host = crate::plugins::script_host(&self.spaces.lock().unwrap(), pane)?;
         Ok(PaneCtx {
-            space: space.id.clone(),
-            cwd: space.cwd.clone(),
-            plugin,
-            plugin_pane,
-            agent: matches!(kind, PaneKind::Agent { .. }),
+            space: host.space,
+            cwd: host.cwd,
+            plugin: host.plugin,
+            plugin_pane: host.entry,
+            agent: host.kind == HostKind::Agent,
+            view: host.kind == HostKind::View,
         })
     }
 
@@ -2133,16 +2134,10 @@ impl AppState {
         .map_err(|e| format!("plugin lookup failed: {e}"))?
     }
 
-    /// The `[[pane]]` entry of the calling pane's own package.
+    /// The `[[pane]]` entry of the calling pane's own package, or a view's `[[view]]`.
     async fn pane_entry(&self, ctx: &PaneCtx) -> Result<PluginPaneInfo, String> {
         let package = self.resolve_plugin(&ctx.cwd, &ctx.plugin).await?;
-        package
-            .info
-            .panes
-            .iter()
-            .find(|p| p.id == ctx.plugin_pane)
-            .cloned()
-            .ok_or_else(|| format!("plugin {} has no pane {}", ctx.plugin, ctx.plugin_pane))
+        crate::plugins::find_entry(&package, ctx.view, &ctx.plugin_pane)
     }
 
     /// Whether `pane` is a plugin pane whose package's `reads` match `feed` now, read from the

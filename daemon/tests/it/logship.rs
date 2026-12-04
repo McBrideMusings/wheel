@@ -124,6 +124,7 @@ async fn call(ws: &mut Ws, msg: ClientMsg) -> ServerMsg {
             ServerMsg::Spaces { .. }
             | ServerMsg::StatusChanged { .. }
             | ServerMsg::TitleButtonsChanged { .. }
+            | ServerMsg::ViewsChanged { .. }
             | ServerMsg::Settings { req: None, .. } => {}
             reply => return reply,
         }

@@ -95,6 +95,7 @@ async fn call_json(ws: &mut Ws, msg: serde_json::Value) -> ServerMsg {
             ServerMsg::Spaces { .. }
             | ServerMsg::SpaceFocused { .. }
             | ServerMsg::TitleButtonsChanged { .. }
+            | ServerMsg::ViewsChanged { .. }
             | ServerMsg::PaneReload { .. }
             | ServerMsg::PaneConsoleAppended { .. }
             | ServerMsg::ArtifactGone { .. }
@@ -7757,6 +7758,119 @@ async fn a_plugin_pane_resolves_serves_its_script_and_pushes_a_save() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The next `views_changed` for `space` whose view ids are `ids`, within 10 s.
+async fn next_views(ws: &mut Ws, space: &str, ids: &[&str]) -> Vec<wheel_proto::ViewInfo> {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let ServerMsg::ViewsChanged { space: s, views } = recv(ws).await {
+                if s == space && views.iter().map(|v| v.id.as_str()).eq(ids.iter().copied()) {
+                    return views;
+                }
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no views_changed for {space} listing {ids:?}"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_view_is_listed_per_space_and_runs_as_a_pane_script() {
+    let dir = std::env::temp_dir().join(format!("wheel-view-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (space_a, space_b) = (dir.join("a"), dir.join("b"));
+    std::fs::create_dir_all(&space_a).unwrap();
+    std::fs::create_dir_all(&space_b).unwrap();
+    let inst = dir.join("inst");
+    std::fs::create_dir_all(&inst).unwrap();
+    let (space_a, space_b) = (space_a.canonicalize().unwrap(), space_b.canonicalize().unwrap());
+    let (url, _daemon) = start_daemon(Some(inst.join("spaces.json"))).await;
+    let mut ws = connect(&url).await;
+    created(&mut ws, new_space(space_a.to_str().unwrap())).await;
+    created(&mut ws, new_space(space_b.to_str().unwrap())).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let id_of = |cwd: &std::path::Path| spaces.iter().find(|s| s.cwd == cwd.to_str().unwrap()).unwrap().id.clone();
+    let (a, b) = (id_of(&space_a), id_of(&space_b));
+
+    // A package with a view, added to space a's project while wheeld runs, reaches the client.
+    let package = space_a.join(".wheel/plugins/board");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("main.luau"), "-- one").unwrap();
+    std::fs::write(
+        package.join("wheel-plugin.toml"),
+        "[plugin]\nid = \"board\"\nversion = \"1\"\n\n[[view]]\nid = \"main\"\ntitle = \"Board\"\nicon = \"square.grid.3x3\"\nscript = \"main.luau\"\nreads = [\"wheel.spaces\"]\nbadge = \"wheel.spaces\"\n",
+    )
+    .unwrap();
+    let views = next_views(&mut ws, &a, &["main"]).await;
+    let address = format!("view:{a}/board/main");
+    assert_eq!(
+        (views[0].plugin.as_str(), views[0].title.as_str(), views[0].icon.as_str(), views[0].badge.as_deref(), views[0].address.as_str()),
+        ("board", "Board", "square.grid.3x3", Some("wheel.spaces"), address.as_str())
+    );
+    // `status` carries every space's list: space b offers no view.
+    match call(&mut ws, ClientMsg::Status { req: Some(60) }).await {
+        ServerMsg::Status { views, .. } => {
+            assert_eq!(views.get(&a).map(Vec::len), Some(1), "{views:?}");
+            assert!(views.get(&b).is_some_and(Vec::is_empty), "{views:?}");
+        }
+        other => panic!("expected status, got {other:?}"),
+    }
+
+    // Its script is served by its address, as a pane's by its id; space b has no such view.
+    match call(&mut ws, ClientMsg::PluginSource { req: Some(61), pane: address.clone() }).await {
+        ServerMsg::PluginSource { pane, plugin, plugin_pane, chunk, source, .. } => {
+            assert_eq!((pane.as_str(), plugin.as_str(), plugin_pane.as_str()), (address.as_str(), "board", "main"));
+            assert_eq!((chunk.as_str(), source.as_str()), ("board/main.luau", "-- one"));
+        }
+        other => panic!("expected plugin_source, got {other:?}"),
+    }
+    for (req, pane) in [(62, format!("view:{b}/board/main")), (63, format!("view:{a}/board/nope")), (64, "view:s999/board/main".to_string())] {
+        assert!(matches!(call(&mut ws, ClientMsg::PluginSource { req: Some(req), pane: pane.clone() }).await, ServerMsg::Error { .. }), "{pane}");
+    }
+
+    // Its feeds and actions are checked against the view's own reads and actions.
+    let subscribe = |req, feed: &str| ClientMsg::FeedSubscribe { req: Some(req), pane: address.clone(), feed: feed.into(), params: serde_json::Value::Null };
+    assert!(matches!(call(&mut ws, subscribe(65, "wheel.spaces")).await, ServerMsg::FeedUpdate { value: Some(_), .. }));
+    match call(&mut ws, subscribe(66, "wheel.panes")).await {
+        ServerMsg::Error { message, .. } => assert!(message.contains("may not read wheel.panes"), "{message}"),
+        other => panic!("a feed outside the view's reads was granted: {other:?}"),
+    }
+    let act = ClientMsg::PluginAction { req: Some(67), pane: address.clone(), action: "board.go".into(), args: serde_json::Value::Null };
+    match call(&mut ws, act).await {
+        ServerMsg::Error { message, .. } => assert!(message.contains("may not invoke board.go"), "{message}"),
+        other => panic!("an action outside the view's actions ran: {other:?}"),
+    }
+
+    // A save of its script reaches the connection unasked, under its address.
+    std::fs::write(package.join("main.luau"), "-- two").unwrap();
+    assert_eq!(next_push(&mut ws, &address).await, "-- two");
+    // A script that cannot be read for a moment (moved away), then can again, is sent once it can.
+    std::fs::rename(package.join("main.luau"), package.join("away.luau")).unwrap();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    std::fs::write(package.join("main.luau"), "-- three").unwrap();
+    assert_eq!(next_push(&mut ws, &address).await, "-- three");
+
+    // It embeds an artifact of its space as a pane does; an address its space does not list gets none.
+    std::fs::create_dir_all(space_a.join("notes")).unwrap();
+    std::fs::write(space_a.join("notes/index.html"), "<p>notes</p>").unwrap();
+    std::fs::write(space_a.join("wheel.toml"), "[artifacts.notes]\npath = 'notes'\n").unwrap();
+    let embed = |req, pane: &str| ClientMsg::PluginEmbed { req: Some(req), pane: pane.into(), artifact: "notes".into() };
+    let page = match call(&mut ws, embed(68, &address)).await {
+        ServerMsg::PluginEmbed { id, .. } => id,
+        other => panic!("expected plugin_embed, got {other:?}"),
+    };
+    let addr = url.trim_start_matches("ws://").split('/').next().unwrap().to_string();
+    let (status, _) = http_get(&addr, &format!("/artifacts/{page}/"), &format!("Authorization: Bearer {TOKEN}\r\n")).await;
+    assert_eq!(status, 200, "the view's embed page is served");
+    assert!(matches!(call(&mut ws, embed(69, &format!("view:{a}/board/nope"))).await, ServerMsg::Error { .. }));
+
+    // Removing the package removes the view, and ends its embedded page.
+    std::fs::remove_dir_all(&package).unwrap();
+    next_views(&mut ws, &a, &[]).await;
+    let (status, _) = http_get(&addr, &format!("/artifacts/{page}/"), &format!("Authorization: Bearer {TOKEN}\r\n")).await;
+    assert_eq!(status, 404, "the view's embed page outlived the view");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Send `msg` and read frames until the reply to `req` and an unasked `plugin_source` for `pane`
 /// have both come, in either order; returns (the reply's source, the pushed source).
 async fn reply_and_push(ws: &mut Ws, msg: ClientMsg, req: u64, pane: &str) -> (String, String) {
@@ -7957,7 +8071,7 @@ async fn a_plugin_pane_embeds_an_artifact_served_as_a_web_panes_page() {
 
     // Only a pane that shows a plugin embeds.
     let refused = embed(&mut ws, &pane, "site").await.unwrap_err();
-    assert!(refused.contains("shows no plugin"), "{refused}");
+    assert!(refused.contains("is not a plugin or agent pane"), "{refused}");
     assert_eq!(embed(&mut ws, "p999999", "site").await.unwrap_err(), "no pane p999999");
 
     ok(&mut ws, set_plugin(&pane, Some(("sample", "counter")))).await;

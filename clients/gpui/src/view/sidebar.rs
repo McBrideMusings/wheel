@@ -1368,7 +1368,6 @@ impl Client {
         // The top row: the toggle after the traffic lights, then the eye, ⌘ and + that left the title row.
         let top = sidebar::top(r);
         let agents = self.mode == "agents";
-        let eye_offered = self.mode_offered("agents") || agents;
         let needs_you = self.any_needs_you();
         bar = bar.child(at(top.toggle, "sidebar-toggle", "Hide the sidebar").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
             .children(self.symbol("sidebar.left", 14., racks::TEXT_SECONDARY))
@@ -1378,16 +1377,14 @@ impl Client {
                 cx.notify();
             })));
         let mut eye = at(top.eye, "sidebar-eye", if agents { "Back to the spaces" } else { "Agents" }).relative().when(agents, |d| d.bg(rgb(ACCENT)))
-            .children(self.symbol("eye", 13., if eye_offered { racks::TEXT_PRIMARY } else { racks::TEXT_TERTIARY }))
+            .children(self.symbol("eye", 13., racks::TEXT_PRIMARY))
             .when(needs_you, |d| d.child(div().absolute().top(px(3.)).right(px(3.)).w(px(8.)).h(px(8.)).rounded_full().bg(rgb(racks::NEEDS_YOU))));
-        if eye_offered {
-            eye = eye.cursor_pointer().when(!agents, |d| d.hover(|s| s.bg(rgb(racks::SURFACE_RAISED))))
-                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.press_title(&header::Hit::Eye);
-                    cx.notify();
-                }));
-        }
+        eye = eye.cursor_pointer().when(!agents, |d| d.hover(|s| s.bg(rgb(racks::SURFACE_RAISED))))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.press_title(&header::Hit::Eye);
+                cx.notify();
+            }));
         bar = bar.child(eye);
         bar = bar.child(at(top.palette, "sidebar-palette", "Command palette").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
             .child(div().text_size(px(15.)).line_height(px(15.)).text_color(rgb(racks::TEXT_CODE)).child("⌘"))

@@ -66,7 +66,6 @@ mod skills;
 mod submit;
 mod term_agents;
 mod title_buttons;
-mod modes;
 pub mod usage;
 mod views;
 mod agent_events;

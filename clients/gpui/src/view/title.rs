@@ -167,7 +167,7 @@ impl Client {
         let session = self.sessions.iter().find(|s| Some(&s.id) == self.session_id.as_ref()).map_or(name, |s| s.name.clone());
         let tabs = self.session_spaces().iter().map(|s| header::Tab { id: s.id.clone(), name: s.name.clone(), marks: s.shown().filter(|l| l.kind != "empty").map(header::tile).collect(), shown: Some(&s.id) == self.space_id.as_ref() }).collect();
         let needs_you = self.session_spaces().iter().flat_map(|s| s.shown()).any(|l| matches!(l.status, Some(PaneStatus::NeedsYou { .. })));
-        header::row(self.viewport.0, &header::Shown { session, host, host_icon, tabs, agents_mode: self.mode == "agents", agents_offered: self.mode_offered("agents"), needs_you, sidebar: self.sidebar_shown() })
+        header::row(self.viewport.0, &header::Shown { session, host, host_icon, tabs, agents_mode: self.mode == "agents", needs_you, sidebar: self.sidebar_shown() })
     }
     /// The row's chips: every button, tab and the title, with the rectangle a check presses.
     pub fn header_chips(&self) -> Vec<header::Chip> {
@@ -659,16 +659,6 @@ impl Client {
         Some(card)
     }
 
-    /// A plugin mode's body while its page is not showing: opening, or why not.
-    pub(super) fn mode_element(&self, _cx: &mut Context<Self>) -> gpui::Div {
-        let r = self.grid_area();
-        let (_, title, icon) = self.modes_offered().into_iter().find(|m| m.0 == self.mode).unwrap_or_else(|| (String::new(), self.mode.clone(), "square.grid.2x2".into()));
-        let line = self.mode_page_note().unwrap_or_default();
-        div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).flex().flex_col().items_center().justify_center().gap(px(6.))
-            .children(self.symbol(&icon, 28., crate::racks::TEXT_TERTIARY))
-            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(title))
-            .child(div().text_color(rgb(DIM)).child(line))
-    }
     /// Whether the window shows the Server stopped notice in place of its grid: Stop Server ran
     /// from the menu and Start Server has not since (ContentView's `model.serverStoppedByMenu`).
     pub fn server_stopped_notice(&self) -> bool {
