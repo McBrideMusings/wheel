@@ -3,6 +3,7 @@
 //! Every caller — a client op or the CLI — changes it through the `AppState`
 //! methods here.
 
+use crate::balance;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -307,6 +308,7 @@ pub fn place(
 /// their ratios change. The old splits' ids are reused, and `split_id` covers the one more split
 /// the extra pane needs. Says which side of its neighbour the new pane ended up on.
 fn rebuild(node: &mut Node, strategy: Placement, split_id: &str, new_id: &str) -> Dir {
+    let held = balance::placed_between(node);
     let mut leaves = Vec::new();
     let mut ids = Vec::new();
     collect(node, &mut leaves, &mut ids);
@@ -322,11 +324,12 @@ fn rebuild(node: &mut Node, strategy: Placement, split_id: &str, new_id: &str) -
     });
     let n = leaves.len();
     let mut ids = ids.into_iter();
-    match strategy {
+    let side = match strategy {
         Placement::MainStack => {
             let main = leaves.remove(0);
             let column = chain_nodes(leaves, Axis::Vertical, &mut ids);
             *node = Node::Split {
+                placed: false,
                 id: ids
                     .next()
                     .expect("the old splits and the new one cover the tree"),
@@ -360,7 +363,9 @@ fn rebuild(node: &mut Node, strategy: Placement, split_id: &str, new_id: &str) -
                 Dir::Down
             }
         }
-    }
+    };
+    balance::balance_rebuilt(node, &held);
+    side
 }
 
 /// The leaves of `node` in reading order, and its split ids in pre-order.
@@ -382,6 +387,7 @@ fn chain_nodes(mut nodes: Vec<Node>, axis: Axis, ids: &mut impl Iterator<Item = 
     let total = nodes.len() + 1;
     for (index, (node, id)) in nodes.into_iter().zip(first_ids).enumerate().rev() {
         result = Node::Split {
+            placed: false,
             id,
             axis,
             ratio: 1.0 / (total - index) as f64,
@@ -392,8 +398,8 @@ fn chain_nodes(mut nodes: Vec<Node>, axis: Axis, ids: &mut impl Iterator<Item = 
     result
 }
 
-/// Replace pane `pane` with a split holding it and a new empty pane on the `dir` side, sharing
-/// the area evenly. False when no pane matches.
+/// Replace pane `pane` with a split holding it and a new empty pane on the `dir` side, and
+/// balance the tree. False when no pane matches.
 pub fn split(node: &mut Node, pane: &str, dir: Dir, split_id: &str, new_id: &str) -> bool {
     let new = Node::Pane {
         id: new_id.to_string(),
@@ -407,9 +413,22 @@ pub fn split(node: &mut Node, pane: &str, dir: Dir, split_id: &str, new_id: &str
     insert_beside(node, pane, dir, split_id, new).is_ok()
 }
 
-/// Replace pane `target` with a split holding it and `leaf`, `leaf` on the `dir` side, sharing
-/// the area evenly. Gives `leaf` back when no pane matches.
+/// Replace pane `target` with a split holding it and `leaf`, `leaf` on the `dir` side, and
+/// balance the tree. Gives `leaf` back when no pane matches.
 fn insert_beside(
+    node: &mut Node,
+    target: &str,
+    dir: Dir,
+    split_id: &str,
+    leaf: Node,
+) -> Result<(), Box<Node>> {
+    let held = balance::placed(node);
+    insert_at(node, target, dir, split_id, leaf)?;
+    balance::balance(node, &held);
+    Ok(())
+}
+
+fn insert_at(
     node: &mut Node,
     target: &str,
     dir: Dir,
@@ -429,29 +448,33 @@ fn insert_beside(
                 id: split_id.to_string(),
                 axis,
                 ratio: 0.5,
+                placed: false,
                 a: Box::new(a),
                 b: Box::new(b),
             };
             Ok(())
         }
         Node::Pane { .. } => Err(Box::new(leaf)),
-        Node::Split { a, b, .. } => match insert_beside(a, target, dir, split_id, leaf) {
+        Node::Split { a, b, .. } => match insert_at(a, target, dir, split_id, leaf) {
             Ok(()) => Ok(()),
-            Err(leaf) => insert_beside(b, target, dir, split_id, *leaf),
+            Err(leaf) => insert_at(b, target, dir, split_id, *leaf),
         },
     }
 }
 
 /// Put `leaf` at the end of the tree: a split of the whole area with the old tree on the left.
 fn append_end(node: &mut Node, split_id: &str, leaf: Node) {
+    let held = balance::placed(node);
     let old = std::mem::replace(node, leaf_placeholder());
     *node = Node::Split {
         id: split_id.to_string(),
         axis: Axis::Horizontal,
         ratio: 0.5,
+        placed: false,
         a: Box::new(old),
         b: Box::new(leaf),
     };
+    balance::balance(node, &held);
 }
 
 /// `dir` resolved through symlinks, unchanged when it cannot be: a client finds a space by comparing
@@ -571,7 +594,7 @@ pub fn swap(node: &mut Node, x: &str, y: &str) -> bool {
 }
 
 /// Take pane `pane` out of the tree and put it on the `dir` side of pane `target`, in a new
-/// split `split_id` sharing `target`'s area evenly; the split the pane left collapses. An error
+/// split `split_id`; the split the pane left collapses and the tree is balanced. An error
 /// leaves the tree as it was.
 pub fn move_pane(
     node: &mut Node,
@@ -607,8 +630,20 @@ pub enum Removal {
     Removed { rest: Node, kind: PaneKind },
 }
 
-/// Take pane `pane` out of the tree; its sibling takes the parent split's place.
+/// Take pane `pane` out of the tree; its sibling takes the parent split's place, and what is
+/// left is balanced.
 pub fn remove(node: Node, pane: &str) -> Removal {
+    let held = balance::placed(&node);
+    match detach(node, pane) {
+        Removal::Removed { mut rest, kind } => {
+            balance::balance(&mut rest, &held);
+            Removal::Removed { rest, kind }
+        }
+        other => other,
+    }
+}
+
+fn detach(node: Node, pane: &str) -> Removal {
     match node {
         Node::Pane { id, kind, .. } if id == pane => Removal::Last(kind),
         leaf @ Node::Pane { .. } => Removal::NotFound(leaf),
@@ -616,6 +651,7 @@ pub fn remove(node: Node, pane: &str) -> Removal {
             id,
             axis,
             ratio,
+            placed,
             a,
             b,
         } => {
@@ -623,16 +659,17 @@ pub fn remove(node: Node, pane: &str) -> Removal {
                 id,
                 axis,
                 ratio,
+                placed,
                 a: Box::new(a),
                 b: Box::new(b),
             };
-            match remove(*a, pane) {
+            match detach(*a, pane) {
                 Removal::Last(kind) => Removal::Removed { rest: *b, kind },
                 Removal::Removed { rest, kind } => Removal::Removed {
                     rest: rebuild(rest, *b),
                     kind,
                 },
-                Removal::NotFound(a) => match remove(*b, pane) {
+                Removal::NotFound(a) => match detach(*b, pane) {
                     Removal::Last(kind) => Removal::Removed { rest: a, kind },
                     Removal::Removed { rest, kind } => Removal::Removed {
                         rest: rebuild(a, rest),
@@ -645,15 +682,17 @@ pub fn remove(node: Node, pane: &str) -> Removal {
     }
 }
 
-/// Set split `split`'s ratio. False when no split matches.
+/// Put split `split`'s divider at `value`, where it then stays as panes open and close. False
+/// when no split matches.
 pub fn set_ratio(node: &mut Node, split: &str, value: f64) -> bool {
     match node {
         Node::Pane { .. } => false,
         Node::Split {
-            id, ratio, a, b, ..
+            id, ratio, placed, a, b, ..
         } => {
             if id == split {
                 *ratio = value;
+                *placed = true;
                 true
             } else {
                 set_ratio(a, split, value) || set_ratio(b, split, value)
@@ -2814,6 +2853,16 @@ impl AppState {
         }
         tracing::info!(%pane, client = %by, home = %new, "browser pane home set");
         Ok(new)
+    }
+
+    /// Even every pane of `space`'s grid and popped-out windows, letting go of placed dividers.
+    pub fn space_equalize(&self, space: &str) -> Result<(), String> {
+        let mut spaces = self.spaces.lock().unwrap();
+        let index = spaces.index(space)?;
+        spaces.spaces[index].trees_mut().for_each(balance::equalize);
+        tracing::info!(%space, "panes equalized");
+        self.changed(&mut spaces);
+        Ok(())
     }
 
     pub fn split_ratio(&self, split: &str, ratio: f64) -> Result<(), String> {

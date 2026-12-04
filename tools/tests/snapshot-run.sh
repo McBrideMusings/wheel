@@ -44,6 +44,11 @@ grep -qx landed "$T/out2" || fail "second run did not build HEAD: $(cat "$T/out2
 grep -qx kept "$T/out2" || fail "ignored target files were removed"
 grep -q "(clean)" "$T/out2" || fail "clean tree not reported: $(cat "$T/out2")"
 
+# The kept worktree is locked, so a cleanup's `worktree remove --force` leaves it and its target files.
+git -C "$R" worktree list --porcelain | grep -qx "locked deploy-t build cache (tools/snapshot-run.sh)" || fail "kept worktree is not locked: $(git -C "$R" worktree list --porcelain)"
+if git -C "$R" worktree remove --force "$WHEEL_SNAPSHOT_ROOT/deploy-t" 2>/dev/null; then fail "a forced remove deleted the kept worktree"; fi
+[ -f "$WHEEL_SNAPSHOT_ROOT/deploy-t/target/cache" ] || fail "a forced remove deleted the target files"
+
 # A run that holds the lock refuses a second; the lock goes with the run that held it.
 lockf -s -t 0 "$WHEEL_SNAPSHOT_ROOT/deploy-t.lock" sleep 3 &
 holder=$!

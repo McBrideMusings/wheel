@@ -146,7 +146,7 @@ pub fn panes_in(spaces: &[Space], ids: &[String]) -> Vec<String> {
 impl From<&Node> for Tree {
     fn from(node: &Node) -> Self {
         match node {
-            Node::Split { id, axis, ratio, a, b } => Tree::Split {
+            Node::Split { id, axis, ratio, a, b, .. } => Tree::Split {
                 id: id.clone(),
                 horizontal: *axis == wheel_proto::Axis::Horizontal,
                 ratio: *ratio,
@@ -381,6 +381,14 @@ pub fn leaves_of(tree: &Tree) -> Vec<&Leaf> {
     }
 }
 
+/// The ratio a resize key's `step` asks of a split at `ratio`, within the daemon's 0.1 to 0.9
+/// range. None when that range would move the divider the other way or not at all: balancing
+/// leaves a split of many panes outside it.
+pub fn stepped_ratio(ratio: f64, step: f64) -> Option<f64> {
+    let to = (ratio + step).clamp(0.1, 0.9);
+    ((to - ratio) * step > 0.0).then_some(to)
+}
+
 /// The ratio a pointer at `(x, y)` asks of a split, within the daemon's 0.1 to 0.9 range.
 pub fn drag_ratio(horizontal: bool, parent: Rect, x: f32, y: f32) -> f64 {
     let ratio = if horizontal { (x - parent.x) / (parent.w - GAP) } else { (y - parent.y) / (parent.h - GAP) };
@@ -442,6 +450,14 @@ mod tests {
         let (leaves, _) = scene(&HashMap::new());
         let (a, b) = (leaves[0].rect, leaves[1].rect);
         assert_eq!(a.x + a.w + GAP, b.x);
+    }
+
+    #[test]
+    fn a_resize_key_never_moves_a_divider_the_other_way() {
+        assert_eq!(stepped_ratio(0.5, 0.25), Some(0.75));
+        assert_eq!(stepped_ratio(0.09, -0.05), None);
+        assert!(stepped_ratio(0.09, 0.05).is_some_and(|r| r > 0.09));
+        assert_eq!(stepped_ratio(0.9, 0.05), None);
     }
 
     #[test]

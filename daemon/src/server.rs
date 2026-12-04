@@ -2987,6 +2987,7 @@ async fn handle(
             });
             None
         }
+        ClientMsg::SpaceEqualize { req, space } => done(req, state.space_equalize(&space)),
         ClientMsg::SplitRatio { req, split, ratio } => done(req, state.split_ratio(&split, ratio)),
         ClientMsg::ArtifactNew {
             req,

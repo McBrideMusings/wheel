@@ -777,6 +777,8 @@ enum SessionCommand {
 
 #[derive(Subcommand)]
 enum SpaceCommand {
+    /// Even every pane of a space's grid and popped-out windows, letting go of placed dividers.
+    Equalize { space: String },
     /// Print every space and its pane tree as JSON.
     Ls {
         /// Print a flat JSON array of {id, name, cwd, status, panes} instead, `panes` being the
@@ -1312,7 +1314,8 @@ enum PaneCommand {
     },
     /// Ask every client to show a pane. wheeld keeps no focused pane; each client shows its own.
     Focus { pane: String },
-    /// Set the share of a split its first pane takes (0.1 to 0.9).
+    /// Set the share of a split its first pane takes (0.1 to 0.9); the divider stays there as
+    /// panes open and close, until `space equalize`.
     Ratio { split: String, ratio: f64 },
     /// Name a pane; the name is saved and every client shows it in place of the title its
     /// program set. With no name, clear it. An agent keeps its own pane's name current with
@@ -5782,6 +5785,14 @@ async fn space(conn: &mut Conn, command: SpaceCommand) -> Result<(), Fail> {
                 req: Some(req),
                 space: Some(id),
                 pane: None,
+            })
+            .await
+        }
+        SpaceCommand::Equalize { space } => {
+            let id = resolve_space(conn, &space).await?;
+            simple(conn, |req| ClientMsg::SpaceEqualize {
+                req: Some(req),
+                space: id,
             })
             .await
         }
