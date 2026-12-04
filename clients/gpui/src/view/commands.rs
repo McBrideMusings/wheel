@@ -340,7 +340,7 @@ impl Client {
         }
         let Some((split, ratio)) = self.space().and_then(|s| find(&s.root, &pane, horizontal)) else { return };
         let step = if matches!(dir, Dir::Left | Dir::Up) { -0.05 } else { 0.05 };
-        let ratio = (ratio + step).clamp(0.1, 0.9);
+        let Some(ratio) = wheel_gpui_core::layout::stepped_ratio(ratio, step) else { return };
         self.send(&ClientMsg::SplitRatio { req: None, split, ratio });
     }
     /// ⌃⌘=: give every pane along each split the same share, letting go of placed dividers.

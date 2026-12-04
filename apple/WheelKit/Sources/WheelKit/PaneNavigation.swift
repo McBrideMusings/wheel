@@ -53,25 +53,6 @@ public enum PaneNavigation {
         return abs(moved - ratio) < 0.0001 ? nil : (split, moved)
     }
 
-    /// Every split whose ratio differs from the one that gives each pane along its axis the same
-    /// share: a split's first side takes as many shares as it has panes side by side that way.
-    public static func equalized(_ root: Node) -> [(split: String, ratio: Double)] {
-        guard case let .split(id, axis, ratio, a, b) = root else { return [] }
-        let first = Double(count(a, along: axis))
-        let want = first / (first + Double(count(b, along: axis)))
-        let own: [(split: String, ratio: Double)] = abs(want - ratio) < 0.0001 ? [] : [(id, want)]
-        return own + equalized(a) + equalized(b)
-    }
-
-    /// How many panes `node` puts side by side along `axis`.
-    static func count(_ node: Node, along axis: Axis) -> Int {
-        switch node {
-        case .pane: 1
-        case let .split(_, own, _, a, b):
-            own == axis ? count(a, along: axis) + count(b, along: axis) : max(count(a, along: axis), count(b, along: axis))
-        }
-    }
-
     /// The splits from the root down to `pane`, root first; nil when the tree does not hold it.
     static func path(to pane: String, in node: Node) -> [(id: String, axis: Axis, ratio: Double)]? {
         switch node {
