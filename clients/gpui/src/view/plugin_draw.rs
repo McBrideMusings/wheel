@@ -145,6 +145,8 @@ pub(super) struct Draw<'a> {
     pub symbols: &'a title::Symbols,
     /// The width the page is drawn at: a Table drops its `wide` columns under 640 pt.
     pub width: f32,
+    /// The images wheeld has sent: an Image of a file asks for its bytes here.
+    pub images: &'a super::images::ImageState,
 }
 
 pub(super) fn el_id(pane: &str, id: &str, tag: &str) -> gpui::ElementId {
@@ -169,7 +171,7 @@ pub(super) fn tall(d: gpui::Div, env: Env) -> gpui::Div {
 fn takes_width(tree: &ViewTree, n: &ViewNode) -> bool {
     match n.component.as_str() {
         "Column" => n.parts().into_iter().filter_map(|id| tree.node(id)).any(|k| wide(tree, k)),
-        "Card" | "Canvas" | "Terminal" | "AgentChat" | "WebView" | "Map" | "VideoStream" | "TextField" | "List" | "ViewThatFits" | "Table" | "Form" | "Section" | "LabeledContent" | "Slider" | "Tabs" | "Chart" | "Toolbar" | "NavigationSplitView" | "NavigationStack" | "HSplitView" | "VSplitView" => true,
+        "Card" | "Canvas" | "Image" | "Terminal" | "AgentChat" | "WebView" | "Map" | "VideoStream" | "TextField" | "List" | "ViewThatFits" | "Table" | "Form" | "Section" | "LabeledContent" | "Slider" | "Tabs" | "Chart" | "Toolbar" | "NavigationSplitView" | "NavigationStack" | "HSplitView" | "VSplitView" => true,
         "Gauge" => !matches!(n.string("style"), Some("accessoryCircular" | "accessoryCircularCapacity")),
         "Divider" => n.string("axis") != Some("vertical"),
         "ProgressView" => n.number("value").is_some(),
@@ -202,7 +204,7 @@ impl Client {
         host.drawn.set(w);
         host.viewport.set(h);
         host.drew.frames.set(host.drew.frames.get() + 1);
-        let d = Draw { pane, tree: &host.pane.tree, host, controls: &self.controls, symbols: &self.symbols, width: w };
+        let d = Draw { pane, tree: &host.pane.tree, host, controls: &self.controls, symbols: &self.symbols, width: w, images: &self.images };
         let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false };
         let mut page = div().flex().flex_col().w(px(w)).text_size(px(BODY)).line_height(gpui::relative(1.23)).text_color(rgba(env.color));
         if let Some(error) = host.pane.error() {
@@ -326,6 +328,21 @@ impl Draw<'_> {
             }))
     }
 
+    /// A `Text{markdown = true}`: its inline runs, as WheelUI reads them with
+    /// `.inlineOnlyPreservingWhitespace`; a click on a link opens it.
+    fn markdown_text(&self, n: &ViewNode, raw: &str) -> gpui::AnyElement {
+        let t = crate::markdown::inline(raw);
+        let highlights: Vec<_> = t.runs.iter().map(|r| (r.range.clone(), inline_style(&r.mark))).collect();
+        let styled = StyledText::new(t.text.clone()).with_highlights(highlights);
+        let links: Vec<(Range<usize>, String)> = t.runs.iter().filter_map(|r| Some((r.range.clone(), r.mark.link.clone().filter(|l| has_scheme(l))?))).collect();
+        if links.is_empty() {
+            return div().child(styled).into_any_element();
+        }
+        let (ranges, dests): (Vec<_>, Vec<_>) = links.into_iter().unzip();
+        div().child(gpui::InteractiveText::new(el_id(self.pane, &n.id, "markdown"), styled).on_click(ranges, move |i, _, cx| cx.open_url(&dests[i])))
+            .into_any_element()
+    }
+
     /// The component itself, inside its modifiers: `inner` is what its children inherit and
     /// `outer` where it sits.
     fn component(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
@@ -333,7 +350,11 @@ impl Draw<'_> {
             "Column" | "Row" => self.stack(n, inner, outer, cx),
             "Text" => {
                 let raw = n.props.get("text").map(json_text).unwrap_or_default();
-                div().child(raw).into_any_element()
+                if n.props.get("markdown").and_then(Json::as_bool) == Some(true) {
+                    self.markdown_text(n, &raw)
+                } else {
+                    div().child(raw).into_any_element()
+                }
             }
             "Divider" => {
                 let line = div().bg(rgba(pane_color("separator").unwrap()));
@@ -362,7 +383,21 @@ impl Draw<'_> {
                 // Its size and shape are the page's `frame` and `clipShape`.
                 let Some(url) = n.string("url") else { return div().into_any_element() };
                 let fit = if n.string("fit") == Some("cover") { gpui::ObjectFit::Cover } else { gpui::ObjectFit::Contain };
-                greedy(div().child(gpui::img(url.to_owned()).object_fit(fit).w_full()), outer).into_any_element()
+                let Some(path) = file_url_path(url) else {
+                    return greedy(div().child(gpui::img(url.to_owned()).object_fit(fit).w_full()), outer).into_any_element();
+                };
+                // A file is on wheeld's machine, which may not be this one: wheeld sends its bytes.
+                match self.images.page(&path) {
+                    // The width offered, never past its own, and the height its shape gives that width.
+                    super::images::Load::Loaded { image, width, height, .. } => greedy(div(), outer).child(
+                        // Placed against the box, whose size is known by then: in flow, a percentage height of a box
+                        // sized by its shape resolves to nothing, and an img with no size of its own takes its pixels'.
+                        div().relative().w_full().max_w(px(width as f32)).aspect_ratio(width as f32 / height.max(1) as f32)
+                            .child(gpui::img(gpui::ImageSource::Image(image)).object_fit(fit).absolute().inset_0().size_full()),
+                    ).into_any_element(),
+                    super::images::Load::Failed { error, .. } => div().text_color(rgba(SECONDARY)).child(format!("\u{1F5BC} {error}")).into_any_element(),
+                    super::images::Load::Waiting => div().into_any_element(),
+                }
             }
             "Link" => {
                 let Some(dest) = n.string("destination").filter(|d| has_scheme(d)) else { return div().into_any_element() };
@@ -649,6 +684,35 @@ fn frame(d: &Map<String, Json>, el: gpui::AnyElement, env: Env, in_row: bool, wi
     b.child(el).into_any_element()
 }
 
+/// The style a `Text{markdown = true}` gives an inline mark: a link in the accent colour and
+/// underlined, inline code on a chip as the transcript draws it; the rest keeps the text's colour.
+fn inline_style(mark: &crate::markdown::Mark) -> HighlightStyle {
+    let mut style = HighlightStyle::default();
+    if mark.bold {
+        style.font_weight = Some(FontWeight::BOLD);
+    }
+    if mark.italic {
+        style.font_style = Some(FontStyle::Italic);
+    }
+    if mark.strike {
+        style.strikethrough = Some(StrikethroughStyle { thickness: px(1.), color: None });
+    }
+    if mark.code {
+        style.background_color = Some(rgb(crate::racks::CODE_CHIP_BG).into());
+    }
+    if mark.link.is_some() {
+        style.color = Some(rgb(ACCENT).into());
+        style.underline = Some(UnderlineStyle { thickness: px(1.), color: None, wavy: false });
+    }
+    style
+}
+
+/// The file a page's image `url` names on wheeld's machine: a `file://` URL's path, unescaped;
+/// None for any other address.
+fn file_url_path(url: &str) -> Option<String> {
+    url.strip_prefix("file://").filter(|p| p.starts_with('/')).map(crate::chat_links::unescape)
+}
+
 /// Whether `s` starts with a URL scheme, so the system can open it.
 fn has_scheme(s: &str) -> bool {
     s.split_once(':').is_some_and(|(scheme, rest)| !rest.is_empty() && scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c)))
@@ -657,6 +721,13 @@ fn has_scheme(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_url_is_a_path_on_wheelds_machine_and_a_web_url_is_not() {
+        assert_eq!(file_url_path("file:///tmp/a%20b.png").as_deref(), Some("/tmp/a b.png"));
+        assert_eq!(file_url_path("https://example.com/a.png"), None);
+        assert_eq!(file_url_path("file://host/a.png"), None);
+    }
 
     #[test]
     fn padding_reads_every_shape() {
@@ -722,9 +793,9 @@ mod tests {
     /// but what it means to show marked.
     #[test]
     fn the_gallery_shows_everything_the_client_draws() {
-        // Drawn here and left off the gallery: an Image needs an image URL the gallery has none of,
-        // and AudioPlayer and Unsupported draw only the placeholder for a component the client lacks.
-        const NOT_SHOWN: &[&str] = &["Image", "AudioPlayer", "Unsupported"];
+        // Drawn here and left off the gallery: AudioPlayer and Unsupported draw only the placeholder
+        // for a component the client lacks.
+        const NOT_SHOWN: &[&str] = &["AudioPlayer", "Unsupported"];
         // On the gallery and not drawn here: `frobnicate` shows the marker an unknown modifier
         // draws; dragGesture is WheelUI's alone until wheel-cmbu.20.11.
         const MARKED: &[&str] = &["frobnicate", "dragGesture"];

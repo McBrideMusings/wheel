@@ -10,6 +10,8 @@ start_daemon
 
 CODE="$(w remote pair --address 127.0.0.1)"
 eq "pair prints a pairing code with the listener's address" "$(printf %s "$CODE" | jq -r .url)" "wss://127.0.0.1:$RPORT/ws"
+HOSTCODE="$("$WHEELD" --listen "127.0.0.1:$PORT" --token-file "$INST/token" pair --address 127.0.0.1 | head -1)"
+eq "wheeld pair, for a host with no wheel, prints the same kind of code" "$(printf %s "$HOSTCODE" | jq -r .url)" "wss://127.0.0.1:$RPORT/ws"
 eq "the code carries the certificate fingerprint" "$(printf %s "$CODE" | jq -r '.cert_sha256 | length')" "64"
 eq "the code carries a 64-hex token" "$(printf %s "$CODE" | jq -r '.token | length')" "64"
 check "the token is not the token file's" test "$(printf %s "$CODE" | jq -r .token)" != "$(TOKEN)"

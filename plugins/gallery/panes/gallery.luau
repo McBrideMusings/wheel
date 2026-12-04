@@ -169,7 +169,11 @@ local function content_class()
     end
     table.insert(text_opts, {
         "markdown: true reads inline Markdown (bold, italic, code, links)",
-        txt("A **bold** word, an *italic* one, `code` and a [link](https://example.com).", nil, { markdown = true }),
+        txt("A **bold** word, an *italic* one, ~~struck~~, `code` and a [link](https://example.com).", nil, { markdown = true }),
+    })
+    table.insert(text_opts, {
+        "markdown reads inline runs only: a line that would open a list, a heading or a task box stays as written",
+        txt("- not a list\n# not a heading\n[x] not a task box", nil, { markdown = true }),
     })
     return klass("Content", "Static text and images. Apple's guidelines call read-only text a label: SwiftUI Text, AppKit NSTextField.", {
         { "Text", "Text", text_opts },
@@ -179,7 +183,9 @@ local function content_class()
             { "laptopcomputer draws as Wheel's outline on the Mac, beside server.rack", icons({ "laptopcomputer", "server.rack" }) },
         } },
         { "Image, Video, AudioPlayer", "Image, VideoPlayer", {
-            { "each needs a URL; not shown", secondary("Image takes url and fit (contain, cover); VideoPlayer takes url. Each is as large as the frame it is given: a frame modifier sizes it and clipShape rounds it, the client sets neither.") },
+            { "each needs a URL", secondary("Image takes url and fit (contain, cover); VideoPlayer takes url. Each is as large as the frame it is given: a frame modifier sizes it and clipShape rounds it, the client sets neither.") },
+            { "a file:// url names a file on wheeld's machine, which sends its bytes (PNG, JPEG, GIF, WebP, SVG); this one is a macOS system PNG, 256 px, in a frame of maxWidth 64",
+                put("Image", nil, { url = "file:///System/Library/CoreServices/Dock.app/Contents/Resources/url@2x.png", modifiers = { { frame = { maxWidth = 64 } } } }) },
         } },
     })
 end
@@ -751,7 +757,7 @@ local function own_class(data)
                 put("WebView", nil, { artifact = "gallery-sample", height = 220 }) },
         } },
         { "VideoStream", "VideoStream", {
-            { "stream: <plugin>.<name>, a live H.264 or HEVC stream the plugin's backend serves (ADR-0053), height: points tall, as wide as it is offered, the picture fitted to it; with no height it fills the height the rest of the pane leaves, as a frame-less Table does (put it in a ZStack to float controls over it). input (default true): a click focuses it, and its keys, pointer and game controller events go to the backend; audio plays. The gallery's backend serves gallery.demo, a 320x180 test pattern at 30 fps with a 440 Hz tone. The phone draws a note in its place",
+            { "stream: <plugin>.<name>, a live H.264 or HEVC stream the plugin's backend serves (ADR-0053), height: points tall, as wide as it is offered, the picture fitted to it; with no height it fills the height the rest of the pane leaves, as a frame-less Table does (put it in a ZStack to float controls over it). input (default true): a click focuses it, and its keys, pointer and game controller events go to the backend; audio plays. The gallery's backend serves gallery.demo, a 320x180 test pattern at 30 fps with silent audio. The phone draws a note in its place",
                 put("VideoStream", nil, { stream = "gallery.demo", height = 200 }) },
             { "fit = \"cover\": the picture fills the frame and what overflows is cropped, as Image's fit does; any other value fits the whole picture inside",
                 put("VideoStream", nil, { stream = "gallery.demo", height = 120, fit = "cover" }) },

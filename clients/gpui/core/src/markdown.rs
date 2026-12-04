@@ -410,6 +410,67 @@ pub fn parse(markdown: &str) -> Vec<Block> {
     blocks
 }
 
+/// `markdown` read as inline runs only, as Foundation's `.inlineOnlyPreservingWhitespace` reads a
+/// page's `Text{markdown = true}`: bold, italic, strikethrough, inline code and links take their
+/// marks; a line that would open a heading, list, quote, fence or rule stays as written, and every
+/// line break and leading space is kept.
+pub fn inline(markdown: &str) -> Text {
+    let mut out = Inline::default();
+    for (n, line) in markdown.split('\n').enumerate() {
+        if n > 0 {
+            out.push_str("\n");
+        }
+        let body = line.trim_start();
+        out.push_str(&line[..line.len() - body.len()]);
+        if body.is_empty() {
+            continue;
+        }
+        // A line by itself, its block marker escaped, so it can only be a paragraph.
+        let escaped = escape_block_start(body);
+        for event in Parser::new_ext(&escaped, Options::ENABLE_STRIKETHROUGH) {
+            match event {
+                Event::Start(Tag::Emphasis) => out.begin(Mark { italic: true, ..Mark::default() }),
+                Event::Start(Tag::Strong) => out.begin(Mark { bold: true, ..Mark::default() }),
+                Event::Start(Tag::Strikethrough) => out.begin(Mark { strike: true, ..Mark::default() }),
+                Event::Start(Tag::Link { dest_url, .. }) | Event::Start(Tag::Image { dest_url, .. }) => out.begin(Mark { link: Some(dest_url.to_string()), ..Mark::default() }),
+                Event::End(TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough | TagEnd::Link | TagEnd::Image) => out.end(),
+                Event::Text(s) | Event::Html(s) | Event::InlineHtml(s) => out.push_str(&s),
+                Event::Code(s) => out.code(&s),
+                Event::SoftBreak | Event::HardBreak => out.push_str("\n"),
+                _ => {}
+            }
+        }
+        while !out.open.is_empty() {
+            out.end();
+        }
+    }
+    out.finish()
+}
+
+/// `line` (no leading space) with the character that would open a block escaped: `#`, `>`, a
+/// bullet, an ordered item's `.` or `)`, a fence, a rule, an HTML block's `<`, a link reference
+/// definition's `[` and a table's `|`.
+fn escape_block_start(line: &str) -> String {
+    let first = line.chars().next().unwrap_or(' ');
+    let rest = &line[first.len_utf8()..];
+    let spaced = rest.is_empty() || rest.starts_with([' ', '\t']);
+    let digits = line.chars().take_while(char::is_ascii_digit).count();
+    if (1..=9).contains(&digits) && line[digits..].starts_with(['.', ')']) && (line[digits + 1..].is_empty() || line[digits + 1..].starts_with([' ', '\t'])) {
+        return format!("{}\\{}", &line[..digits], &line[digits..]);
+    }
+    let rule = matches!(first, '-' | '*' | '_') && line.chars().filter(|c| *c == first).count() >= 3 && line.chars().all(|c| c == first || c == ' ' || c == '\t');
+    let block = match first {
+        '#' | '>' | '|' => true,
+        // An autolink or inline HTML opens a paragraph; an HTML block or a definition (which draws nothing) does not.
+        '<' | '[' => !matches!(Parser::new(line).next(), Some(Event::Start(Tag::Paragraph))),
+        '-' | '+' | '*' => spaced || rule,
+        '_' => rule,
+        '`' | '~' => line.starts_with("```") || line.starts_with("~~~"),
+        _ => false,
+    };
+    if block { format!("\\{line}") } else { line.to_owned() }
+}
+
 /// A table while its cells arrive: `cells` is the row being filled.
 #[derive(Default)]
 struct TableBuild {
@@ -536,5 +597,24 @@ mod tests {
         assert!(colours.len() > 1, "one colour only: {colours:?}");
         assert!(highlight(Some("no-such-language"), "x").is_none());
         assert!(highlight(None, "x").is_none());
+    }
+
+    #[test]
+    fn inline_marks_runs_and_keeps_block_syntax_and_whitespace_as_written() {
+        let t = inline("**bold** and *it* `code` ~~gone~~ [link](https://example.com)");
+        assert_eq!(t.text, "bold and it code gone link");
+        let mark = |s: &str| t.runs.iter().find(|r| &t.text[r.range.clone()] == s).map(|r| r.mark.clone()).unwrap();
+        assert!(mark("bold").bold);
+        assert!(mark("it").italic);
+        assert!(mark("code").code);
+        assert!(mark("gone").strike);
+        assert_eq!(mark("link").link.as_deref(), Some("https://example.com"));
+        // Block markers, task boxes, line breaks and leading spaces stay as written.
+        for raw in ["# not a heading", "- not a list", "1. not a list", "> not a quote", "---", "[x] done item", "[WIP]: draft", "<div>", "```", "a\n  b"] {
+            assert_eq!(inline(raw).text, raw);
+        }
+        // An autolink opening a line is a link, as it is mid-line.
+        assert!(inline("<https://example.com> docs").runs.iter().any(|r| r.mark.link.as_deref() == Some("https://example.com")));
+        assert!(inline("- **b**").runs.iter().any(|r| r.mark.bold));
     }
 }

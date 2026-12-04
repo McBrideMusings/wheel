@@ -322,6 +322,7 @@ fn image_mime(path: &Path) -> Option<&'static str> {
         "jpg" | "jpeg" => Some("image/jpeg"),
         "gif" => Some("image/gif"),
         "webp" => Some("image/webp"),
+        "svg" => Some("image/svg+xml"),
         _ => None,
     }
 }
@@ -450,6 +451,8 @@ mod tests {
         std::fs::write(dir.join("a.PNG"), [0x89u8, b'P', b'N', b'G', 9]).unwrap();
         let rewritten = image("a.PNG", Some(&cwd), img.version.as_deref());
         assert!(!rewritten.unchanged && rewritten.bytes.len() == 5, "{rewritten:?}");
+        std::fs::write(dir.join("d.svg"), "<svg/>").unwrap();
+        assert_eq!(image("d.svg", Some(&cwd), None).mime, Some("image/svg+xml"));
         let text = image("notes.txt", Some(&cwd), None);
         assert!(
             !text.found && text.error.as_deref() == Some("not an image file"),
