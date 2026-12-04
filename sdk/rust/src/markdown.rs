@@ -8,7 +8,9 @@
 //! - `{kind: "image", url, alt, width?, height?}`: a relative path is made a `file://` URL in
 //!   `folder`; `width` and `height` are the pixel size of a PNG that could be read.
 //! - `{kind: "code", lang, text}`, `{kind: "rule"}`, `{kind: "html", text}`.
-//! - `{kind: "list", ordered, start, items: [[block]]}` and `{kind: "quote", blocks: [block]}`.
+//! - `{kind: "list", ordered, start, items: [[block]], checked?}` and `{kind: "quote", blocks: [block]}`:
+//!   `checked` is there when an item is a task, one entry per item (`true` for `[x]`, `false` for
+//!   `[ ]`, `null` for a plain item), and the task box is not in the item's text.
 //! - `{kind: "table", align: ["left"|"center"|"right"|"none"], header: [text], rows: [[text]]}`.
 //!
 //! An image inside a paragraph splits it: the text before, the image, the text after.
@@ -97,13 +99,19 @@ fn block_run(md: &str, ev: &[Ev], i: &mut usize, folder: Option<&Path>) -> Vec<V
                     let first = start.unwrap_or(1);
                     *i += 1;
                     let mut items = Vec::new();
+                    let mut checked = Vec::new();
                     while let Some((Event::Start(Tag::Item), _)) = ev.get(*i) {
                         *i += 1;
+                        checked.push(task_marker(ev, *i));
                         items.push(Value::Array(block_run(md, ev, i, folder)));
                         *i += 1; // End(Item)
                     }
                     *i += 1; // End(List)
-                    out.push(json!({ "kind": "list", "ordered": ordered, "start": first, "items": items }));
+                    let mut list = json!({ "kind": "list", "ordered": ordered, "start": first, "items": items });
+                    if checked.iter().any(Option::is_some) {
+                        list["checked"] = json!(checked);
+                    }
+                    out.push(list);
                 }
                 Tag::Table(aligns) => {
                     let align: Vec<&str> = aligns
@@ -192,6 +200,11 @@ fn inline_run(md: &str, ev: &[Ev], i: &mut usize, folder: Option<&Path>) -> Vec<
                 *i += 1;
                 continue;
             }
+            // An item's `[x]` or `[ ]` is the list's `checked`, not the item's text.
+            Event::TaskListMarker(_) => {
+                *i += 1;
+                continue;
+            }
             Event::Start(t) if is_inline(t) => depth += 1,
             Event::End(t) if is_inline_end(t) && depth > 0 => depth -= 1,
             Event::Start(_) | Event::End(_) | Event::Rule => break,
@@ -225,6 +238,16 @@ fn inline_text(md: &str, ev: &[Ev], i: &mut usize) -> String {
         *i += 1;
     }
     span.map(|r| join_lines(&md[r])).unwrap_or_default()
+}
+
+/// The task box opening the item whose content starts at `events[i]`: true for `[x]`, false for
+/// `[ ]`, None for a plain item. A loose item has it inside its first paragraph.
+fn task_marker(ev: &[Ev], i: usize) -> Option<bool> {
+    let at = if matches!(ev.get(i), Some((Event::Start(Tag::Paragraph), _))) { i + 1 } else { i };
+    match ev.get(at) {
+        Some((Event::TaskListMarker(done), _)) => Some(*done),
+        _ => None,
+    }
 }
 
 fn skip(ev: &[Ev], i: &mut usize) {
@@ -371,5 +394,16 @@ mod tests {
         assert_eq!(items[0][0], json!({ "kind": "paragraph", "text": "a" }));
         assert_eq!(items[0][1]["kind"], "list");
         assert_eq!(items[1], json!([{ "kind": "paragraph", "text": "c" }, { "kind": "paragraph", "text": "more" }]));
+    }
+
+    #[test]
+    fn a_task_item_is_checked_and_its_box_leaves_the_text() {
+        let b = blocks("- [x] done item\n- [ ] open `item`\n- plain\n", None);
+        assert_eq!(b[0]["checked"], json!([true, false, null]));
+        assert_eq!(b[0]["items"], json!([[{ "kind": "paragraph", "text": "done item" }], [{ "kind": "paragraph", "text": "open `item`" }], [{ "kind": "paragraph", "text": "plain" }]]));
+        let loose = blocks("- [x] a\n\n- [ ] b\n", None);
+        assert_eq!(loose[0]["checked"], json!([true, false]));
+        assert_eq!(loose[0]["items"][0][0]["text"], "a");
+        assert!(blocks("- a\n", None)[0].get("checked").is_none());
     }
 }

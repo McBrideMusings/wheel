@@ -667,7 +667,7 @@ impl Client {
         let Some(host) = self.plugins.get(pane) else { return vec![] };
         let Some(n) = host.pane.tree.node(id) else { return vec![] };
         let width = host.drawn.get();
-        let d = super::plugin_draw::Draw { pane, tree: &host.pane.tree, host, controls: &self.controls, symbols: &self.symbols, width };
+        let d = super::plugin_draw::Draw { pane, tree: &host.pane.tree, host, controls: &self.controls, symbols: &self.symbols, width, images: &self.images };
         d.table_rows(n, range, cx)
     }
 

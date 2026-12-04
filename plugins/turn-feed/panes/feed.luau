@@ -154,6 +154,9 @@ local function block_view(b)
         local items = {}
         for n, item in b.items or NONE do
             local marker = if b.ordered then tostring((b.start or 1) + n - 1) .. "." else "•"
+            -- A task item's box, from the SDK's `checked`: one entry per item, nil for a plain item.
+            local done = if b.checked then b.checked[n] else nil
+            if done == true then marker = "☑" elseif done == false then marker = "☐" end
             table.insert(items, ui.Row{ spacing = 6, children = {
                 text(marker, { tone = "muted" }),
                 blocks_view(item, 4),

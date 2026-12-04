@@ -58,8 +58,20 @@ fn format_of(mime: Option<&str>) -> Option<gpui::ImageFormat> {
         "image/jpeg" => gpui::ImageFormat::Jpeg,
         "image/gif" => gpui::ImageFormat::Gif,
         "image/webp" => gpui::ImageFormat::Webp,
+        "image/svg+xml" => gpui::ImageFormat::Svg,
         _ => return None,
     })
+}
+
+/// The pixel size of an image's `bytes`: a bitmap's from its header, an SVG's from its viewport.
+fn size_of(format: gpui::ImageFormat, bytes: &[u8]) -> Option<(u32, u32)> {
+    let (width, height) = if format == gpui::ImageFormat::Svg {
+        let size = usvg::Tree::from_data(bytes, &usvg::Options::default()).ok()?.size();
+        (size.width().ceil() as u32, size.height().ceil() as u32)
+    } else {
+        image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok()?
+    };
+    (width > 0 && height > 0).then_some((width, height))
 }
 
 /// The drawn size of a `width` by `height` image: its own, scaled down to `MAX_HEIGHT` tall.
@@ -74,7 +86,16 @@ impl ImageState {
     /// asked about yet is queued for wheeld.
     pub fn shown(&self, agent: &str, row: usize, dir: &str, path: &str) -> Load {
         self.shown.borrow_mut().entry(agent.to_owned()).or_default().insert((row, path.to_owned()), dir.to_owned());
-        let key = (dir.to_owned(), path.to_owned());
+        self.load((dir.to_owned(), path.to_owned()))
+    }
+
+    /// What a plugin page's image of the file at absolute `path` on wheeld's machine shows now;
+    /// one not asked about yet is queued for wheeld.
+    pub fn page(&self, path: &str) -> Load {
+        self.load((String::new(), path.to_owned()))
+    }
+
+    fn load(&self, key: (String, String)) -> Load {
         if let Some(load) = self.loads.borrow().get(&key) {
             return load.clone();
         }
@@ -199,8 +220,8 @@ impl Client {
             failed(error.map(str::to_owned).unwrap_or_else(|| format!("No image at {path}")))
         } else {
             match (format_of(mime), data.map(|d| base64::engine::general_purpose::STANDARD.decode(d))) {
-                (Some(format), Some(Ok(bytes))) => match image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok()) {
-                    Some((width, height)) if width > 0 && height > 0 => {
+                (Some(format), Some(Ok(bytes))) => match size_of(format, &bytes) {
+                    Some((width, height)) => {
                         let size = bytes.len();
                         Load::Loaded { path: path.to_owned(), image: Arc::new(gpui::Image::from_bytes(format, bytes)), width, height, bytes: size, version: version.map(str::to_owned) }
                     }
@@ -213,9 +234,10 @@ impl Client {
         if self.images.loads.borrow().get(&key).is_some_and(|old| same(old, &load)) {
             return true;
         }
+        let kind = if key.0.is_empty() { "page" } else { "chat" };
         match &load {
-            Load::Loaded { bytes, width, height, .. } => self.log(format!("chat image {} in {}: {width}x{height}, {bytes} bytes", key.1, key.0)),
-            Load::Failed { error, .. } => self.log(format!("chat image {} in {}: {error}", key.1, key.0)),
+            Load::Loaded { bytes, width, height, .. } => self.log(format!("{kind} image {} in {}: {width}x{height}, {bytes} bytes", key.1, key.0)),
+            Load::Failed { error, .. } => self.log(format!("{kind} image {} in {}: {error}", key.1, key.0)),
             Load::Waiting => {}
         }
         // The row grows to the picture's height: the columns reading paths from its directory are measured again.
@@ -264,6 +286,17 @@ mod tests {
         assert_eq!(file_of("https://a.b/x.png"), None);
         assert_eq!(file_of("data:image/png;base64,AA"), None);
         assert_eq!(file_of(""), None);
+    }
+
+    #[test]
+    fn an_svg_is_sized_by_its_viewport_and_a_bitmap_by_its_header() {
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="120"><rect width="320" height="120"/></svg>"#;
+        assert_eq!(size_of(gpui::ImageFormat::Svg, svg), Some((320, 120)));
+        let mut png = vec![];
+        image::RgbaImage::new(7, 3).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        assert_eq!(size_of(gpui::ImageFormat::Png, &png), Some((7, 3)));
+        assert_eq!(size_of(gpui::ImageFormat::Png, b"not an image"), None);
+        assert_eq!(format_of(Some("image/svg+xml")), Some(gpui::ImageFormat::Svg));
     }
 
     #[test]

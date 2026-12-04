@@ -169,7 +169,11 @@ local function content_class()
     end
     table.insert(text_opts, {
         "markdown: true reads inline Markdown (bold, italic, code, links)",
-        txt("A **bold** word, an *italic* one, `code` and a [link](https://example.com).", nil, { markdown = true }),
+        txt("A **bold** word, an *italic* one, ~~struck~~, `code` and a [link](https://example.com).", nil, { markdown = true }),
+    })
+    table.insert(text_opts, {
+        "markdown reads inline runs only: a line that would open a list, a heading or a task box stays as written",
+        txt("- not a list\n# not a heading\n[x] not a task box", nil, { markdown = true }),
     })
     return klass("Content", "Static text and images. Apple's guidelines call read-only text a label: SwiftUI Text, AppKit NSTextField.", {
         { "Text", "Text", text_opts },
@@ -179,7 +183,9 @@ local function content_class()
             { "laptopcomputer draws as Wheel's outline on the Mac, beside server.rack", icons({ "laptopcomputer", "server.rack" }) },
         } },
         { "Image, Video, AudioPlayer", "Image, VideoPlayer", {
-            { "each needs a URL; not shown", secondary("Image takes url and fit (contain, cover); VideoPlayer takes url. Each is as large as the frame it is given: a frame modifier sizes it and clipShape rounds it, the client sets neither.") },
+            { "each needs a URL", secondary("Image takes url and fit (contain, cover); VideoPlayer takes url. Each is as large as the frame it is given: a frame modifier sizes it and clipShape rounds it, the client sets neither.") },
+            { "a file:// url names a file on wheeld's machine, which sends its bytes (PNG, JPEG, GIF, WebP, SVG); this one is a macOS system PNG, 256 px, in a frame of maxWidth 64",
+                put("Image", nil, { url = "file:///System/Library/CoreServices/Dock.app/Contents/Resources/url@2x.png", modifiers = { { frame = { maxWidth = 64 } } } }) },
         } },
     })
 end
