@@ -116,18 +116,22 @@ impl MessageAction {
 impl Transcript {
     /// Each finished tool call's id and the text it names files in (title, what it ran on, its
     /// text output and the paths it changed): what may have made or removed a file, so the files
-    /// these texts name are asked about again.
-    pub fn tools_done(&self) -> impl Iterator<Item = (&str, String)> + '_ {
+    /// these texts name are asked about again. The text is built only when called, as this is
+    /// walked on every frame and nearly every call has been taken before.
+    pub fn tools_done(&self) -> impl Iterator<Item = (&str, impl FnOnce() -> String + '_)> + '_ {
         self.rows.iter().filter_map(|r| match &r.kind {
             Kind::Tool { id, title, status, content, detail, .. } if is_final(status) => {
-                let mut text = vec![title.as_str()];
-                text.extend(detail.as_deref());
-                text.extend(content.iter().filter_map(|c| match c {
-                    ToolContent::Text { text } => Some(text.as_str()),
-                    ToolContent::Diff { path, .. } => Some(path.as_str()),
-                    _ => None,
-                }));
-                Some((id.as_str(), text.join("\n")))
+                let text = move || {
+                    let mut text = vec![title.as_str()];
+                    text.extend(detail.as_deref());
+                    text.extend(content.iter().filter_map(|c| match c {
+                        ToolContent::Text { text } => Some(text.as_str()),
+                        ToolContent::Diff { path, .. } => Some(path.as_str()),
+                        _ => None,
+                    }));
+                    text.join("\n")
+                };
+                Some((id.as_str(), text))
             }
             _ => None,
         })
@@ -837,7 +841,7 @@ mod tests {
         ev(&mut t, json!({"kind":"tool_call","id":"c2","title":"ls","tool_kind":"execute","status":"running"}));
         assert_eq!(t.tools_done().count(), 0);
         ev(&mut t, json!({"kind":"tool_update","id":"c1","status":"completed","content":[{"type":"diff","path":"src/b.rs","new_text":"x"},{"type":"text","text":"wrote docs/c.md"}]}));
-        let done: Vec<(&str, String)> = t.tools_done().collect();
+        let done: Vec<(&str, String)> = t.tools_done().map(|(id, text)| (id, text())).collect();
         assert_eq!(done, vec![("c1", "Edit src/a.rs\nsrc/b.rs\nwrote docs/c.md".to_owned())]);
     }
 

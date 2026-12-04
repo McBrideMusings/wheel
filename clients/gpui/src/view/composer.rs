@@ -180,7 +180,9 @@ impl Client {
         let prefix = composer::prefix(harness);
         let none = Picker::default();
         let picker = self.pickers.get(agent).unwrap_or(&none);
-        let rows = picker.matches(draft, prefix, &self.commands_for(agent, harness));
+        // The commands are gathered only for a draft that can open the list: this runs on every draw.
+        let open = prefix.and_then(|p| composer::query(draft, p)).is_some();
+        let rows = if open { picker.matches(draft, prefix, &self.commands_for(agent, harness)) } else { vec![] };
         let at = picker.highlighted(rows.len());
         (rows, at, prefix)
     }

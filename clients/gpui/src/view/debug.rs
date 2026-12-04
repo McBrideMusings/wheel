@@ -1114,6 +1114,8 @@ impl Client {
         out["pane_info"] = self.pane_info_json();
         out["pane_menu"] = json!(self.pane_menu.as_ref().map(|(pane, x, y, level)| json!({"pane": pane, "at": [x, y], "level": level, "items": self.header_menu(pane, *level).iter().map(|i| i.id.clone()).collect::<Vec<_>>()})));
         out["frames"] = json!(self.frames);
+        // The turning arcs the window's layers show, and those the last snapshot drew, `[x, y, w, h]` in device pixels.
+        out["spinners"] = json!({"layers": gpui_macos::shown_spinners(), "snapshot": gpui_macos::imaged_spinners()});
         out["header_layout"] = self.header_layout.borrow().layout.choices_json();
         out["header_settings_kind"] = json!(self.header_settings_kind);
         out["builtins"] = self.builtins_json();

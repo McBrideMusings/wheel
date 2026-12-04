@@ -992,6 +992,17 @@ pub enum ClientMsg {
         req: Option<u64>,
         path: String,
     },
+    /// Whether a file is there, and word when that changes: `path` and `cwd` read as `file_peek`
+    /// reads them. Replies `file_peek` with no lines; while this connection lasts, wheeld then
+    /// sends `file_changed` each time a file that was found goes, comes back or resolves elsewhere.
+    /// A file that is not found is not watched.
+    FileWatch {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
+    },
     /// The lines of a file on the daemon's machine around `line` (the first lines without one),
     /// `context` lines each side of it (5 when absent, 200 at most; 0 with no `line` reads nothing
     /// and only says whether the file is there). Only the first 2 MB of a file are read. `~` starts at the daemon
@@ -2864,6 +2875,15 @@ pub enum ServerMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+    /// A file watched with `file_watch` changed. `path` and `cwd` are the request's own; `resolved`
+    /// and `found` are what a `file_peek` would answer now.
+    FileChanged {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
+        resolved: String,
+        found: bool,
+    },
     /// A file's lines, in reply to `file_peek`. `path` is the absolute path the request named
     /// (symlinks resolved) when the file exists, else the request's path with `~` expanded. `start` is the
     /// number of the first of `lines`. `error` says why a file that exists gave no lines.
@@ -2875,6 +2895,10 @@ pub enum ServerMsg {
         lines: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        /// In reply to `file_watch`: wheeld watches this file and sends `file_changed` when it
+        /// moves. Unset, the client asks again when it needs a newer answer.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        watched: bool,
     },
     /// An image file's bytes, in reply to `file_image`. `path` is the absolute path (symlinks
     /// resolved) when the file exists, else the request's path with `~` expanded. `mime` and
@@ -3283,6 +3307,7 @@ impl ServerMsg {
             | ServerMsg::Toast { .. }
             | ServerMsg::ToastClear { .. }
             | ServerMsg::Stopping
+            | ServerMsg::FileChanged { .. }
             | ServerMsg::AgentTitle { .. }
             | ServerMsg::PermRequested { .. }
             | ServerMsg::Lease { .. }

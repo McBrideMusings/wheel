@@ -9019,6 +9019,7 @@ dependencies = [
  "futures",
  "gpui",
  "gpui-component",
+ "gpui_macos",
  "gpui_platform",
  "image",
  "json-patch",

@@ -35,20 +35,23 @@ Six spaces, each an agent pane of 40 replies (headings, a found path, a missing 
 the reply, a link, code, a table) and a terminal. After launch it reads the app's CPU once a
 second; then, for 36 s, the agent on screen replies every 2 s while `POST /agent/typing` types
 ten characters a second into its composer. wheeld's `status` `requests` (`<client> <op>` counts
-since start) gives the app's own requests.
+since start) gives the app's own requests. Each reply also names a file of its own that exists; after the
+activity, 70 s with no replies and keys typed counts the file lookups (`mac file_peek` and `mac file_watch`), since
+wheeld watches a found file and the app does not ask about it again.
 
 | Measure | Limit | Now (4 spaces of 3 replies) | Target |
 | --- | --- | --- | --- |
 | seconds until CPU under 10% after connecting | 30 | 1 | 10 (wheel-652w) |
 | idle CPU, mean of 10 s | 5% | 0.3% | |
 | CPU while typing and replying, mean of 20 s | 10% | 4.1% (6 spaces of 40 replies: 4.4%) | |
-| app requests per reply, `mac log` left out | 3 | 0.7 (all `file_peek`) | |
+| app requests per reply, `mac log` left out | 3 | 6 spaces of 40 replies: 1.7 (all `file_watch`) | |
+| file lookups in 70 s with no replies | 5 | 6 spaces of 40 replies: 0 (44 when found files are asked about again each sweep) | |
 
 A client that asks again on every redraw shows in requests per reply: the reply-link code
 before its fix read 78.
 
 `--live` takes two readings from the installed app over 60 s while you use it: under 10% of one
-core, and under 120 `file_peek` lines a minute in `~/Library/Logs/wheel/wheeld.log`.
+core, and under 120 file lookups (`mac file_peek` and `mac file_watch` in `wheel status --json` `requests`) a minute.
 
 ## spaces
 
@@ -100,7 +103,10 @@ the rows it shows, and the frame time stays flat as the transcript grows.
 Six spaces, each an agent pane; five hidden ones hold a turn whose tool runs for 300 s, the sixth is on screen and
 idle. A hidden space stays mounted, so whatever animates in it would redraw the window every frame unless it stops.
 The script records 4 s idle with the sidebar rows' working marks turning and 4 s with them off
-(`status.dots` without `working`), and requires that no pane of a hidden space drew its body in either. Then `ROUNDS`
+(`status.dots` without `working`), and requires that no pane of a hidden space drew its body in either. It then shows a
+space with a running turn for 4 s: its arcs turn in Core Animation layers (`gpui_macos`'s `spinner.rs`), so the window
+draws no frames for them, and `/state` `spinners` must list the pane header's arc, and with the sidebar open an arc for
+each hidden running turn. Then `ROUNDS`
 rounds (default 8) each tap a space with the sidebar open (`POST /spacetap`) and show another with it closed (`POST
 /focus`), and require `/state` `.sidebar.rows` to list every space and `.active` to be the space asked for.
 
@@ -109,6 +115,7 @@ rounds (default 8) each tap a space with the sidebar open (`POST /spacetap`) and
 | idle 4 s main-thread CPU, working marks turning | 400 ms | 1 ms, 0 frames |
 | idle 4 s main-thread CPU, working marks off | 250 ms | 3 ms |
 | panes of a hidden space that draw their body, either idle recording | none | none |
+| frames in 4 s idle with a running turn on screen | 12 | 0 (31 before the arcs moved to layers) |
 | switch rounds that lose a sidebar row or show another space | 0 | 0 |
 
 ## layout

@@ -16,6 +16,8 @@ mod screen_capture;
 
 mod metal_atlas;
 pub mod metal_renderer;
+mod spinner;
+pub use spinner::{imaged_spinners, shown_spinners, spinner_mark};
 
 use metal_renderer as renderer;
 

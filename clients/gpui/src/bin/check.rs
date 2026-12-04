@@ -1640,8 +1640,28 @@ async fn chat_links(run: Run, agent_pane: String, agent_name: String, cli_path: 
     // The second turn names only files answered before, so wheeld is asked nothing, unless the
     // minute's sweep fell inside it.
     ensure!(cost["asked"] == 0 || cost["sweeps"].as_u64().unwrap_or(0) > 0, "links asked wheeld again over a turn naming only answered files: {cost}");
+    // wheeld watches the file it answered: deleted, its text stops being a link; written again,
+    // the link returns, with nothing sent to the agent and no sweep waited for.
+    for there in [false, true] {
+        match there {
+            false => std::fs::remove_file(&fixture)?,
+            true => std::fs::write(&fixture, "fn main() {}\nfn two() {}\n")?,
+        }
+        let mut linked = !there;
+        for _ in 0..100 {
+            pump(&mut run.connection, 100, &mut run.layouts, window, cx).await?;
+            window.update(cx, |c, _, _| c.reveal(&agent_name, row))?;
+            draw(window, None, cx)?;
+            linked = window.update(cx, |c, _, _| c.drawn_texts(&agent_name))?.iter().any(|d| d.row == row && d.links.iter().any(|(r, _)| &d.text[r.clone()] == "links-fixture.rs:2"));
+            if linked == there {
+                break;
+            }
+        }
+        ensure!(linked == there, "the file was {} and its link {}", if there { "written again" } else { "deleted" }, if linked { "stayed" } else { "did not return" });
+    }
     let mut report = report;
     report["cost"] = cost;
+    report["watched"] = json!(true);
     Ok((run, report))
 }
 
