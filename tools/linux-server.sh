@@ -10,7 +10,8 @@
 #                             pid and the source hash `wheel status` reports. When the running
 #                             wheeld has the staged one's source and the unit is unchanged, only
 #                             `current` moves: wheeld runs `current/wheel` by path, so the new CLI
-#                             is live at once and no terminal ends
+#                             is live at once and no terminal ends. For the `wheel` instance it
+#                             also links ~/.local/bin/wheeld to `current/wheeld`
 # The host is WHEEL_LINUX_HOST (an ssh destination), read from ~/.claude/.env when not already
 # set; with none, both steps say so and do nothing. An unreachable host never fails the step: it
 # prints the host as behind and exits 0 (a host that answers and then fails a step fails it), so the Mac's deploy and restart that call this still
@@ -114,6 +115,12 @@ old="$(readlink "$root/current" 2>/dev/null || true)"
 new="$(readlink "$root/staged")"
 if [ -n "$old" ] && [ "$old" != "$new" ]; then ln -sfn "$old" "$root/previous.new" && mv -T "$root/previous.new" "$root/previous"; fi
 ln -sfn "$new" "$root/current.new" && mv -T "$root/current.new" "$root/current"
+# The host's own instance puts `wheeld` on the login PATH (Debian's ~/.profile adds ~/.local/bin),
+# so `wheeld pair` and `wheeld tailnet up` work as typed; the link follows `current`.
+if [ "$1" = wheel ]; then
+  mkdir -p "$HOME/.local/bin"
+  ln -sfn "$root/current/wheeld" "$HOME/.local/bin/wheeld.new" && mv -T "$HOME/.local/bin/wheeld.new" "$HOME/.local/bin/wheeld"
+fi
 systemctl --user enable --quiet "$1.service"
 # A version is <source hash>-<cli digest>; one named by the source hash alone predates the digest.
 old_source="$(basename "$old")"; old_source="${old_source%%-*}"
