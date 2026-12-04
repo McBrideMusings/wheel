@@ -198,7 +198,7 @@ const FAILURE_WINDOW: Duration = Duration::from_secs(60);
 use wheel_proto::net::keep_alive;
 
 /// One connection's place under [`MAX_CONNECTIONS`] and [`MAX_PER_PEER`], given back on drop.
-struct Slot {
+pub(crate) struct Slot {
     _permit: OwnedSemaphorePermit,
     peers: Arc<Mutex<HashMap<IpAddr, usize>>>,
     ip: IpAddr,
@@ -215,6 +215,40 @@ impl Drop for Slot {
         }
     }
 }
+
+/// The places a listener's connections take.
+#[derive(Clone)]
+pub(crate) struct Slots {
+    all: Arc<Semaphore>,
+    peers: Arc<Mutex<HashMap<IpAddr, usize>>>,
+}
+
+impl Default for Slots {
+    fn default() -> Self {
+        Slots { all: Arc::new(Semaphore::new(MAX_CONNECTIONS)), peers: Arc::default() }
+    }
+}
+
+impl Slots {
+    /// A place for a connection from `ip`, or None, logged, at either limit.
+    pub(crate) fn take(&self, ip: IpAddr) -> Option<Slot> {
+        let Ok(permit) = self.all.clone().try_acquire_owned() else {
+            tracing::warn!(%ip, max = MAX_CONNECTIONS, "connection refused: at the connection limit");
+            return None;
+        };
+        let mut held = self.peers.lock().unwrap();
+        let count = held.entry(ip).or_default();
+        if *count >= MAX_PER_PEER {
+            tracing::warn!(%ip, max = MAX_PER_PEER, "connection refused: peer at its connection limit");
+            return None;
+        }
+        *count += 1;
+        Some(Slot { _permit: permit, peers: self.peers.clone(), ip })
+    }
+}
+
+/// How long a connection has to finish its TLS handshake.
+pub(crate) const HANDSHAKE_WAIT: Duration = Duration::from_secs(10);
 
 /// A TLS connection that holds its [`Slot`] until it closes.
 struct Held {
@@ -273,8 +307,7 @@ impl TlsListener {
     fn new(listener: TcpListener, acceptor: TlsAcceptor) -> std::io::Result<Self> {
         let local = listener.local_addr()?;
         let (tx, ready) = mpsc::channel(16);
-        let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
-        let peers: Arc<Mutex<HashMap<IpAddr, usize>>> = Arc::default();
+        let slots = Slots::default();
         tokio::spawn(async move {
             loop {
                 let (tcp, peer) = match listener.accept().await {
@@ -292,29 +325,11 @@ impl TlsListener {
                 if let Err(e) = keep_alive(&tcp) {
                     tracing::warn!(%peer, error = %e, "cannot set keepalive on a remote connection; a vanished peer keeps its slot");
                 }
-                let ip = peer.ip();
-                let Ok(permit) = slots.clone().try_acquire_owned() else {
-                    tracing::warn!(%peer, max = MAX_CONNECTIONS, "remote connection refused: at the connection limit");
-                    continue;
-                };
-                {
-                    let mut held = peers.lock().unwrap();
-                    let count = held.entry(ip).or_default();
-                    if *count >= MAX_PER_PEER {
-                        tracing::warn!(%peer, max = MAX_PER_PEER, "remote connection refused: peer at its connection limit");
-                        continue;
-                    }
-                    *count += 1;
-                }
-                let slot = Slot {
-                    _permit: permit,
-                    peers: peers.clone(),
-                    ip,
-                };
+                let Some(slot) = slots.take(peer.ip()) else { continue };
                 let (acceptor, tx) = (acceptor.clone(), tx.clone());
                 tokio::spawn(async move {
                     let handshake =
-                        tokio::time::timeout(Duration::from_secs(10), acceptor.accept(tcp)).await;
+                        tokio::time::timeout(HANDSHAKE_WAIT, acceptor.accept(tcp)).await;
                     match handshake {
                         Ok(Ok(io)) => {
                             tracing::debug!(%peer, "remote connection accepted");
@@ -518,6 +533,7 @@ pub(crate) fn info(state: &AppState, req: u64) -> wheel_proto::ServerMsg {
         fingerprint,
         problem,
         server: state.server_id.clone(),
+        tailnet: state.tailnet.info(),
     }
 }
 

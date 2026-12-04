@@ -12,7 +12,7 @@
 #   - (wheel-2aln.18) relaunched with B's credential gone from the Keychain, the app leaves B's
 #     saved window closed and keeps its record in windows.json; relaunched with B unpaired, it
 #     drops the record.
-#   - the session menu (wheel-2aln.9): with one server today's rows then Add Server… and no mark;
+#   - the session menu (wheel-2aln.9): with one server today's rows then Add Remote Host… and no mark;
 #     with two a heading per server, the session button's mark and Settings naming the server;
 #     pressing B's session moves the window to B (B lists it, A drops it, windows.json names B);
 #     New Session on this Mac from that window makes the session on A and moves the window back.
@@ -95,10 +95,10 @@ launch_app() {
 launch_app "$T/app.out" --space "$SA"
 W1=$(debug GET /state | field "d['window']")
 
-# One server: today's rows plus Add Server…, no heading, the icon-only session button.
+# One server: today's rows plus Add Remote Host…, no heading, the icon-only session button.
 debug POST "/titlemenu?window=$W1&action=open&menu=session" > /dev/null
 M1=$(debug GET "/state?window=$W1")
-[ "$(echo "$M1" | field "[r['id'] for r in d['title']['menu']['rows']][-4:]")" = "['new-session', 'rename-session', 'close-session', 'add-server']" ] && [ "$(echo "$M1" | field "any(r['heading'] for r in d['title']['menu']['rows'])")" = False ] && pass "one server: the session menu reads as before, then Add Server…" || fail "one-server menu: $(echo "$M1" | field "d['title']['menu']")"
+[ "$(echo "$M1" | field "[r['id'] for r in d['title']['menu']['rows']][-4:]")" = "['new-session', 'rename-session', 'close-session', 'add-server']" ] && [ "$(echo "$M1" | field "any(r['heading'] for r in d['title']['menu']['rows'])")" = False ] && pass "one server: the session menu reads as before, then Add Remote Host…" || fail "one-server menu: $(echo "$M1" | field "d['title']['menu']")"
 [ "$(echo "$M1" | field "[c['icon'] for c in d['title']['row'] if c['id'] == 'session']")" = "['rectangle.stack']" ] && pass "one server: the session button has no server mark" || fail "one-server session button: $(echo "$M1" | field "[c for c in d['title']['row'] if c['id'] == 'session']")"
 [ -n "${SHOTS:-}" ] && mkdir -p "$SHOTS" && debug POST "/window/snapshot?window=$W1&path=$SHOTS/menu-one-server.png" > /dev/null
 debug POST "/titlemenu?window=$W1&action=close" > /dev/null
@@ -171,7 +171,7 @@ debug POST "/title?window=$W1&id=settings" > /dev/null
 [ -n "${SHOTS:-}" ] && debug POST "/window/snapshot?window=$W1&path=$SHOTS/settings-two-servers.png" > /dev/null
 debug POST "/title?window=$W1&id=settings" > /dev/null
 debug POST "/rename?window=$W1&kind=server&action=begin" > /dev/null
-[ "$(debug GET "/state?window=$W1" | field "d['window_info']['name_edit']['target']")" = server ] && pass "Add Server… opens its card" || fail "Add Server card: $(debug GET "/state?window=$W1" | field "d['window_info']['name_edit']")"
+[ "$(debug GET "/state?window=$W1" | field "d['window_info']['name_edit']['target']")" = server ] && pass "Add Remote Host… opens its card" || fail "Add Remote Host card: $(debug GET "/state?window=$W1" | field "d['window_info']['name_edit']")"
 [ -n "${SHOTS:-}" ] && debug POST "/window/snapshot?window=$W1&path=$SHOTS/add-server.png" > /dev/null
 debug POST "/rename?window=$W1&kind=server&action=cancel" > /dev/null
 

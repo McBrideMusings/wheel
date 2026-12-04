@@ -350,6 +350,20 @@ impl Client {
                         let Some(id) = q("id") else { return refuse(BAD, "id= is required") };
                         self.select_settings_project(&id);
                     }
+                    // The tailnet line's switch (`on=1|0`). `show=` draws a state no check can reach
+                    // without a tailnet login, until wheeld next reports the node.
+                    Some("tailnet") => match (q("on").as_deref(), q("show")) {
+                        (Some(on @ ("1" | "0")), None) => self.set_tailnet(on == "1"),
+                        (None, Some(show)) => {
+                            let Ok(state) = serde_json::from_value(json!(show)) else { return refuse(BAD, "show= is a tailnet state") };
+                            self.settings.devices.tailnet = wheel_proto::TailnetInfo { state, url: q("url"), login_url: q("login"), problem: q("problem") };
+                        }
+                        _ => return refuse(BAD, "on=1|0 or show=<state>"),
+                    },
+                    Some("allow") => {
+                        let Some(id) = q("id") else { return refuse(BAD, "id= is required") };
+                        self.allow_device(&id);
+                    }
                     // Draws Folder access as when macOS granted the server a folder after it
                     // started and the running server still cannot open it, a state this Mac's
                     // TCC never holds. It lasts until the next status reply or grant look.

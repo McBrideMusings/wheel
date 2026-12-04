@@ -471,6 +471,10 @@ pub(crate) const AGENT_DEFAULT: &str = "agent.default";
 /// The key naming the address the remote (TLS) listener binds.
 pub(crate) const REMOTE_LISTEN: &str = "remote.listen";
 
+/// The keys turning the tailnet route on and widening who it admits.
+pub(crate) const TAILNET_ENABLED: &str = "server.tailnet.enabled";
+pub(crate) const TAILNET_ALLOW: &str = "server.tailnet.allow";
+
 /// The key holding the server's name for people; empty means the hostname.
 pub(crate) const SERVER_NAME: &str = "server.name";
 
@@ -524,7 +528,19 @@ fn machine_only(id: &str) -> bool {
 /// refused, naming the keys that do exist. A key in a `wheel.toml` that is not one of these is a
 /// key wheel never reads, which `wheel config ls` cannot report because it reports settings, not
 /// file contents — so a typo in a hand-written file is silent, and finding it is reading the file.
-const KEYS: [Key; 83] = [
+const KEYS: [Key; 85] = [
+    Key {
+        id: TAILNET_ENABLED,
+        accepts: Accepts::Bool,
+        default: "false",
+        help: "Whether wheeld joins the tailnet as a node of its own and serves clients over https there. It admits the node's owner; `wheel status` shows where it stands and, until it is logged in, the login link. Read from this machine's file only; another instance reads server.<instance>.tailnet.enabled.",
+    },
+    Key {
+        id: TAILNET_ALLOW,
+        accepts: Accepts::List,
+        default: "",
+        help: "Tailnet logins admitted besides the node's owner, comma separated. Read from this machine's file only; another instance reads server.<instance>.tailnet.allow.",
+    },
     Key {
         id: HOMEPAGE,
         accepts: Accepts::Page,
@@ -1524,6 +1540,42 @@ impl AppState {
         self.instance_setting("remote", "listen", Accepts::Listen)
     }
 
+    pub(crate) fn tailnet_enabled(&self) -> bool {
+        self.instance_setting("server", "tailnet.enabled", Accepts::Bool).as_deref() == Some("true")
+    }
+
+    pub(crate) fn tailnet_allow(&self) -> Vec<String> {
+        self.instance_setting("server", "tailnet.allow", Accepts::List)
+            .map(|list| list.split(',').map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect())
+            .unwrap_or_default()
+    }
+
+    /// The machine-file key this instance reads for `<section>.<leaf>`; none for a throwaway.
+    fn instance_key(&self, section: &str, leaf: &str) -> Option<String> {
+        match self.instance.get() {
+            Some(i) if i.throwaway => None,
+            Some(i) if i.name != wheel_proto::DEFAULT_INSTANCE => Some(format!("{section}.{}.{leaf}", i.name)),
+            _ => Some(format!("{section}.{leaf}")),
+        }
+    }
+
+    /// Turn the tailnet node on or off in the key this instance reads, and give back the settings.
+    pub(crate) fn tailnet_set(&self, enabled: bool) -> Result<(Option<String>, Vec<SettingInfo>), String> {
+        let id = self.instance_key("server", "tailnet.enabled").ok_or("a throwaway wheeld has no tailnet node")?;
+        let (path, inside) = self.settings_file(None, true)?;
+        let value = Accepts::Bool.toml(if enabled { "true" } else { "false" });
+        {
+            let _one = self.settings_write.lock().unwrap();
+            rewrite(&path, inside.as_deref(), &id, |table| put(table.as_table_mut(), &id, value).map(|()| true))?;
+        }
+        tracing::info!(key = %id, enabled, path = %path.display(), "setting written");
+        self.settings_ls(None)
+    }
+
+    pub(crate) fn instance_name(&self) -> String {
+        self.instance.get().map_or_else(|| wheel_proto::DEFAULT_INSTANCE.to_string(), |i| i.name.clone())
+    }
+
     /// A setting every instance on a machine reads from the one machine file but must not share:
     /// the default instance reads `<section>.<leaf>`, any other (the dev build, `wheel-dev`) reads
     /// `<section>.<instance>.<leaf>` and never the default's, so two daemons never bind one port
@@ -1535,19 +1587,17 @@ impl AppState {
         leaf: &str,
         accepts: Accepts,
     ) -> Option<String> {
-        let key = match self.instance.get() {
-            Some(i) if i.throwaway => return None,
-            Some(i) if i.name != wheel_proto::DEFAULT_INSTANCE => {
-                format!("{section}.{}.{leaf}", i.name)
-            }
-            _ => format!("{section}.{leaf}"),
-        };
+        let key = self.instance_key(section, leaf)?;
         let text = std::fs::read_to_string(self.machine_file()).ok()?;
         let table: toml::Table = toml::from_str(&text).ok()?;
-        let toml::Value::String(raw) = at(&table, &key)? else {
-            return None;
+        // As `config set` writes them: a switch as a bool, a list as an array of strings.
+        let raw = match at(&table, &key)? {
+            toml::Value::String(raw) => raw.clone(),
+            toml::Value::Boolean(on) => on.to_string(),
+            toml::Value::Array(items) => items.iter().filter_map(toml::Value::as_str).collect::<Vec<_>>().join(","),
+            _ => return None,
         };
-        accepts.take(raw).ok().filter(|v| !v.is_empty())
+        accepts.take(&raw).ok().filter(|v| !v.is_empty())
     }
 
     /// The named agent as `agent_table` lists it, or why it cannot be run: no such agent, or its

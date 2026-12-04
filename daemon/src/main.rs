@@ -292,6 +292,9 @@ async fn start(
     let mut sigterm = signal(SignalKind::terminate())?;
     let mut sigint = signal(SignalKind::interrupt())?;
     let mut sigusr1 = signal(SignalKind::user_defined1())?;
+    // tokio installs this one at the first child process; registered now so the sweep below sees it.
+    let _sigchld = signal(SignalKind::child())?;
+    wheeld::signals::on_alternate_stack();
     let listener = tokio::net::TcpListener::bind(&args.listen).await?;
     let listener_addr = listener.local_addr()?;
     tracing::info!(listen = %args.listen, instance = %args.instance, log = %log_path.display(), token_file = %token_path.display(), "wheeld listening");
@@ -368,6 +371,7 @@ async fn start(
             wheeld::remote::failed(&state, &listen, format!("{e:#}"));
         }
     }
+    wheeld::tailnet::start(&state, &support);
     match &handoff {
         Some(path) => state.set_handoff(path),
         None => wheeld::handoff::remove_stale(&wheeld::handoff::path(&support)),

@@ -16,9 +16,20 @@ pub enum Route {
 }
 
 impl Route {
-    /// Whether the Mac app dials this route; its tailnet route is not built yet.
-    pub fn dialable(self) -> bool {
-        matches!(self, Route::Https | Route::Ssh)
+    /// The WebSocket address of wheeld behind a tailnet `url`.
+    pub fn tailnet_socket(url: &str) -> Option<String> {
+        if Route::of(url) != Some(Route::Tailnet) {
+            return None;
+        }
+        let rest = url.split_once("://")?.1;
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        Some(format!("wss://{authority}/ws"))
+    }
+
+    /// The name a tailnet credential for the server `id` is kept under: its own, since neither
+    /// that nor a paired credential opens the other's listener.
+    pub fn tailnet_credential(id: &str) -> String {
+        format!("{id}-7a11")
     }
 
     /// The route `url` takes, or None for a scheme no route reads.
@@ -198,10 +209,10 @@ impl Host {
         self.addresses[first..].iter().take(1).chain(self.addresses.iter().enumerate().filter(|(i, _)| *i != first).map(|(_, a)| a)).collect()
     }
 
-    /// The address to dial after `current` failed: the next one in `order()` whose route this
-    /// build dials, wrapping; the first such one when `current` is None or no longer listed.
+    /// The address to dial after `current` failed: the next one in `order()`, wrapping; the first
+    /// when `current` is None or no longer listed.
     pub fn next_after(&self, current: Option<&str>) -> Option<&Address> {
-        let order: Vec<&Address> = self.order().into_iter().filter(|a| a.route.dialable()).collect();
+        let order = self.order();
         let at = current.and_then(|url| order.iter().position(|a| a.url == url));
         match at {
             Some(i) => order.get((i + 1) % order.len()).copied(),
@@ -209,11 +220,11 @@ impl Host {
         }
     }
 
-    /// Keep a plain-https pairing's `address` as the one that answered. One wheeld's listener has
-    /// one certificate and this device's newest credential, so every https address takes its pin
-    /// and device; the one at its url is replaced, or added last.
+    /// Keep a pairing's `address` as the one that answered. One wheeld's remote listener has one
+    /// certificate and this device's newest credential, so after a plain-https pairing every https
+    /// address takes its pin and device; the one at its url is replaced, or added last.
     pub fn pair_again(&mut self, address: Address) {
-        for held in self.addresses.iter_mut().filter(|a| a.route == Route::Https) {
+        for held in self.addresses.iter_mut().filter(|a| a.route == Route::Https && address.route == Route::Https) {
             held.fingerprint = address.fingerprint.clone();
             held.device = address.device.clone();
         }
@@ -248,8 +259,33 @@ impl Host {
     }
 }
 
+/// `text` percent-encoded as a URL query value (a pairing token, a device name).
+pub fn query_value(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// Why a wheeld refused a connection, from the body of its HTTP reply, when it gave one.
+pub fn refusal(body: Option<&[u8]>) -> Option<String> {
+    let text = std::str::from_utf8(body?).ok()?.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
+    use super::refusal;
+
+    #[test]
+    fn a_refusal_is_the_reply_text() {
+        assert_eq!(refusal(Some(b" this machine was revoked\n")).as_deref(), Some("this machine was revoked"));
+        assert_eq!(refusal(Some(b"")), None);
+        assert_eq!(refusal(None), None);
+    }
+
     use super::*;
 
     fn host(urls: &[&str], answered: Option<&str>) -> Host {
@@ -261,6 +297,8 @@ mod tests {
     fn an_address_names_its_route() {
         assert_eq!(Route::of("ssh://me@box:2222"), Some(Route::Ssh));
         assert_eq!(Route::of("https://wheel-mac.tail1234.ts.net"), Some(Route::Tailnet));
+        assert_eq!(Route::tailnet_socket("https://wheel-mac.tail1234.ts.net/").as_deref(), Some("wss://wheel-mac.tail1234.ts.net/ws"));
+        assert_eq!(Route::tailnet_socket("https://example.com"), None);
         assert_eq!(Route::of("wss://user@Wheel-Mac.Tail1234.TS.NET:443/ws"), Some(Route::Tailnet));
         assert_eq!(Route::of("wss://10.0.0.2:7430/ws"), Some(Route::Https));
         assert_eq!(Route::of("https://[fd7a::1]:7430"), Some(Route::Https));
@@ -279,14 +317,25 @@ mod tests {
     }
 
     #[test]
-    fn dialling_walks_that_order_wrapping_past_routes_this_build_cannot_dial() {
-        let h = host(&["ssh://me@a", "wss://b/ws", "https://n.t.ts.net", "wss://c/ws"], Some("wss://c/ws"));
-        assert_eq!(h.next_after(None).unwrap().url, "wss://c/ws");
-        assert_eq!(h.next_after(Some("wss://c/ws")).unwrap().url, "ssh://me@a");
-        assert_eq!(h.next_after(Some("ssh://me@a")).unwrap().url, "wss://b/ws");
-        assert_eq!(h.next_after(Some("wss://b/ws")).unwrap().url, "wss://c/ws");
-        assert_eq!(h.next_after(Some("wss://gone/ws")).unwrap().url, "wss://c/ws");
-        assert!(host(&["https://n.t.ts.net"], None).next_after(None).is_none());
+    fn dialling_walks_that_order_wrapping() {
+        let h = host(&["ssh://me@a", "wss://b/ws", "https://n.t.ts.net"], Some("wss://b/ws"));
+        assert_eq!(h.next_after(None).unwrap().url, "wss://b/ws");
+        assert_eq!(h.next_after(Some("wss://b/ws")).unwrap().url, "ssh://me@a");
+        assert_eq!(h.next_after(Some("ssh://me@a")).unwrap().url, "https://n.t.ts.net");
+        assert_eq!(h.next_after(Some("https://n.t.ts.net")).unwrap().url, "wss://b/ws");
+        assert_eq!(h.next_after(Some("wss://gone/ws")).unwrap().url, "wss://b/ws");
+        assert!(host(&[], None).next_after(None).is_none());
+    }
+
+    #[test]
+    fn adding_a_tailnet_address_leaves_the_https_pins_alone() {
+        let mut h = host(&["wss://a/ws"], None);
+        h.addresses[0].fingerprint = "f1".into();
+        h.addresses[0].device = "d1".into();
+        h.pair_again(Address { route: Route::Tailnet, url: "https://n.t.ts.net".into(), fingerprint: String::new(), device: "d2".into() });
+        assert_eq!((h.addresses[0].fingerprint.as_str(), h.addresses[0].device.as_str()), ("f1", "d1"));
+        assert_eq!(h.addresses[1].device, "d2");
+        assert_eq!(h.answered.as_deref(), Some("https://n.t.ts.net"));
     }
 
     #[test]

@@ -13,6 +13,16 @@ pub fn fingerprint(cert: &[u8]) -> String {
     Sha256::digest(cert).iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// A client configuration with ordinary certificate checks against the public roots: what dials a
+/// tailnet address, whose certificate Tailscale had issued (ADR-0062).
+pub fn public() -> Result<rustls::ClientConfig, rustls::Error> {
+    let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    Ok(rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots)
+        .with_no_client_auth())
+}
+
 /// A client configuration that accepts the one certificate whose fingerprint is `pinned` and
 /// nothing else, whatever names it carries.
 pub fn pinned(pinned: &str) -> Result<rustls::ClientConfig, rustls::Error> {

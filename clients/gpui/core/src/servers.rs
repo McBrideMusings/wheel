@@ -8,7 +8,7 @@ use anyhow::{Context as _, Result, bail};
 use serde::Deserialize;
 use std::path::PathBuf;
 use tungstenite::Message;
-use wheel_proto::hosts::{SshTarget, host_of, port_of, port_text};
+use wheel_proto::hosts::{SshTarget, host_of, port_of, port_text, query_value as escape};
 use wheel_proto::{ClientMsg, ServerMsg};
 
 /// The Keychain service each credential is kept under, the account being the server's id.
@@ -165,7 +165,11 @@ pub fn endpoint(server: &Server, current: Option<&str>) -> Result<Endpoint> {
     };
     match address.route {
         Route::Ssh => Ok(Endpoint::ssh(&address.url, &server.id)),
-        _ => {
+        Route::Tailnet => {
+            let credential = credential_get(&store(), &Route::tailnet_credential(&server.id))?;
+            Endpoint::tailnet(&address.url, &server.id, &credential).with_context(|| format!("{} is not a tailnet address", address.url))
+        }
+        Route::Https => {
             let credential = credential_get(&store(), &server.id)?;
             Ok(Endpoint::remote(&address.url, &server.id, &credential, &address.fingerprint))
         }
@@ -195,15 +199,21 @@ pub fn pair(file: &std::path::Path, code: &str, device_name: &str, address: Opti
         bail!("the pairing code's certificate fingerprint is not 64 hex digits");
     }
     let fingerprint = code.cert_sha256.to_ascii_lowercase();
-    let escape = |text: &str| -> String {
-        text.bytes()
-            .map(|b| match b {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
-                _ => format!("%{b:02X}"),
-            })
-            .collect()
-    };
-    let mut ws = socket(&format!("{url}?pair={}&name={}", escape(&code.token), escape(device_name)), Some(&fingerprint))?;
+    let ws = socket(&format!("{url}?pair={}&name={}", escape(&code.token), escape(device_name)), Some(&fingerprint))?;
+    keep_paired(file, ws, Address { route: Route::Https, url, fingerprint, device: String::new() })
+}
+
+/// Add the wheeld at the tailnet address `url` as `device_name`: it asks for no code, since
+/// Tailscale says who this is. Blocks on the network: run it off the main thread.
+fn add_tailnet(file: &std::path::Path, url: &str, device_name: &str) -> Result<Server> {
+    let socket_url = Route::tailnet_socket(url).with_context(|| format!("{url} is not a tailnet address"))?;
+    let ws = socket(&format!("{socket_url}?pair=&name={}", escape(device_name)), None)?;
+    keep_paired(file, ws, Address { route: Route::Tailnet, url: url.to_owned(), fingerprint: String::new(), device: String::new() })
+}
+
+/// Take the credential the pairing connection `ws` is sent and list its server under `address`.
+fn keep_paired(file: &std::path::Path, mut ws: crate::daemon::Socket, mut address: Address) -> Result<Server> {
+    let url = address.url.clone();
     if let Some(stream) = match ws.get_ref() {
         tungstenite::stream::MaybeTlsStream::Rustls(s) => Some(&s.sock),
         tungstenite::stream::MaybeTlsStream::Plain(s) => Some(s),
@@ -228,12 +238,18 @@ pub fn pair(file: &std::path::Path, code: &str, device_name: &str, address: Opti
     let (device, credential, id) = loop {
         match next(&mut ws)? {
             ServerMsg::Paired { device, credential, server } => break (device, credential, server),
-            ServerMsg::Error { message, .. } => bail!("wheeld refused the code: {message}"),
+            ServerMsg::Error { message, .. } => bail!("wheeld refused to pair: {message}"),
             _ => {}
         }
     };
-    // From here the code is spent and the server lists this app: every failure says which device.
-    let orphan = |why: String| anyhow::anyhow!("{why}; the server lists this app as {device}: run `wheel remote revoke {device}` there");
+    // From here the server lists this app: every failure says which device.
+    // A tailnet client that adds again gets the same device, and revoking it would lock this
+    // machine out, so only a code's device is left to clean up.
+    let route = address.route;
+    let orphan = |why: String| match route {
+        Route::Tailnet => anyhow::anyhow!("{why}; add the address again"),
+        _ => anyhow::anyhow!("{why}; the server lists this app as {device}: run `wheel remote revoke {device}` there"),
+    };
     if id.is_empty() {
         return Err(orphan(format!("the wheeld at {url} reports no id; restart it to update, then pair again")));
     }
@@ -249,8 +265,12 @@ pub fn pair(file: &std::path::Path, code: &str, device_name: &str, address: Opti
     }
     let _ = ws.close(None);
     let store = store();
-    credential_set(&store, &id, &credential).map_err(|e| orphan(format!("{e:#}")))?;
-    let address = Address { route: Route::Https, url: url.clone(), fingerprint, device: device.clone() };
+    let key = match address.route {
+        Route::Tailnet => Route::tailnet_credential(&id),
+        _ => id.clone(),
+    };
+    credential_set(&store, &key, &credential).map_err(|e| orphan(format!("{e:#}")))?;
+    address.device = device.clone();
     let mut list = load(file);
     let before = list.clone();
     // Paired again: the label and the other addresses stay, this address is replaced or added.
@@ -268,7 +288,7 @@ pub fn pair(file: &std::path::Path, code: &str, device_name: &str, address: Opti
     };
     if let Err(why) = save(file, &list) {
         if !before.iter().any(|s| s.id == id) {
-            credential_delete(&store, &id);
+            credential_delete(&store, &key);
         }
         return Err(orphan(format!("{why:#}")));
     }
@@ -290,8 +310,8 @@ pub fn listener_url(typed: &str, coded: &str) -> Option<String> {
 /// ssh:// login, or an https:// listener on the same host and, when `url` names one, port.
 fn same_place(address: &Address, route: Route, url: &str) -> bool {
     match route {
-        Route::Https => {
-            address.route == Route::Https
+        Route::Https | Route::Tailnet => {
+            address.route == route
                 && host_of(&address.url).zip(host_of(url)).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
                 && port_of(url).is_none_or(|port| port_of(&address.url) == Some(port))
         }
@@ -306,6 +326,8 @@ pub enum Typed {
     Ssh(String),
     /// An `https://` or `wss://` address: it asks for the code `wheel remote pair` prints there.
     Https(String),
+    /// A tailnet node's address: added at once, with no code.
+    Tailnet(String),
 }
 
 /// Read an address typed into the Add Remote Host panel, or say what is wrong with it; `list` is
@@ -321,10 +343,10 @@ pub fn typed(list: &[Server], text: &str) -> std::result::Result<Typed, String> 
             Some(target) if !target.destination.contains('@') => return Err(format!("Add the login: ssh://you@{}", target.destination)),
             Some(_) => Typed::Ssh(url.to_owned()),
         },
-        // A mistyped port would otherwise be dropped and the pairing code's dialled in its place.
-        Route::Https if port_text(url).is_some() && port_of(url).is_none() => return Err("That port is not a number from 0 to 65535".into()),
+        // A mistyped port would otherwise be dropped and another one dialled in its place.
+        Route::Https | Route::Tailnet if port_text(url).is_some() && port_of(url).is_none() => return Err("That port is not a number from 0 to 65535".into()),
         Route::Https => Typed::Https(url.to_owned()),
-        Route::Tailnet => return Err("This Mac cannot reach a tailnet address yet".into()),
+        Route::Tailnet => Typed::Tailnet(url.to_owned()),
     };
     match list.iter().find(|s| s.addresses.iter().any(|a| same_place(a, route, url))) {
         Some(held) => Err(format!("{} already has this address", held.label)),
@@ -332,10 +354,19 @@ pub fn typed(list: &[Server], text: &str) -> std::result::Result<Typed, String> 
     }
 }
 
+/// Add the host at `url`, an ssh:// login or a tailnet address: neither asks for a code. Blocks
+/// on the network: run it off the main thread.
+pub fn add(file: &std::path::Path, url: &str, device_name: &str) -> Result<Server> {
+    match Route::of(url) {
+        Some(Route::Tailnet) => add_tailnet(file, url, device_name),
+        _ => add_ssh(file, url),
+    }
+}
+
 /// Add the host at the far end of the ssh:// address `url` to `file`: a host listed already (by
 /// its id) gains the address and keeps its label, a new one is named for its wheeld. Blocks on
 /// the network: run it off the main thread.
-pub fn add_ssh(file: &std::path::Path, url: &str) -> Result<Server> {
+fn add_ssh(file: &std::path::Path, url: &str) -> Result<Server> {
     let (_, report) = crate::ssh::report(url)?;
     if report.server.is_empty() {
         bail!("the wheeld at {url} reports no id; restart it to update");
@@ -445,7 +476,7 @@ mod tests {
         assert_eq!(typed(&list, "https://"), Err("Type an ssh:// login or https:// address".into()));
         assert_eq!(typed(&list, "https://other:742l"), Err("That port is not a number from 0 to 65535".into()));
         assert_eq!(typed(&list, "https://[::1]:74210/ws"), Err("That port is not a number from 0 to 65535".into()));
-        assert_eq!(typed(&list, "https://n.tail1.ts.net"), Err("This Mac cannot reach a tailnet address yet".into()));
+        assert_eq!(typed(&list, "https://n.tail1.ts.net"), Ok(Typed::Tailnet("https://n.tail1.ts.net".into())));
     }
 
     #[test]

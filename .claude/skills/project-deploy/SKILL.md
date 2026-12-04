@@ -13,7 +13,7 @@ Two layers run separately (ADR-0020): the **client** (`/Applications/Wheel.app`,
 | --- | --- |
 | `clients/gpui/` only (the Mac app) | 1 |
 | `cli/` | 1 (the running server finds `Helpers/wheel` by path, so it uses the new one at once) |
-| `daemon/`, `proto/`, `Cargo.lock` | 1, then 2 (each also stages and restarts the Linux host) |
+| `daemon/`, `tailnet/`, `proto/`, `Cargo.lock` | 1, then 2 (each also stages and restarts the Linux host) |
 | `daemon/src/wheel.css`, `daemon/src/client.js` | 1, then 2 (compiled into `wheeld`) |
 | `artifacts/<built-in>/` | 1, 2, then 3 |
 | `apple/iOS/`, or WheelKit when the phone needs it | 4 |

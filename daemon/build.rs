@@ -80,7 +80,7 @@ fn main() {
     let dest = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("builtins.rs");
     std::fs::write(dest, out).unwrap();
 
-    for (tree, dir) in [("daemon/src", "src"), ("proto/src", "../proto/src")] {
+    for (tree, dir) in [("daemon/src", "src"), ("proto/src", "../proto/src"), ("tailnet/src", "../tailnet/src")] {
         let dir = manifest.join(dir);
         println!("cargo:rerun-if-changed={}", dir.display());
         let mut files = Vec::new();
@@ -96,6 +96,8 @@ fn main() {
         ("daemon/build.rs", "build.rs"),
         ("daemon/Info.plist.in", "Info.plist.in"),
         ("proto/Cargo.toml", "../proto/Cargo.toml"),
+        ("tailnet/Cargo.toml", "../tailnet/Cargo.toml"),
+        ("tailnet/build.rs", "../tailnet/build.rs"),
         ("Cargo.lock", "../Cargo.lock"),
     ] {
         let file = manifest.join(file);

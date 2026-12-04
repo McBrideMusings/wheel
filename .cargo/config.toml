@@ -1,3 +1,5 @@
 [env]
 # ghostty-vt-sys builds libghostty-vt with Zig 0.16; tools/zig runs it through mise.
 ZIG = { value = "tools/zig", relative = true }
+# wheel-tailnet builds libtailscale with Go; tools/go runs it through mise.
+WHEEL_GO = { value = "tools/go", relative = true }
