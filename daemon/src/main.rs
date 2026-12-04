@@ -3,6 +3,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use clap::Parser;
+use wheel_proto::{ClientMsg, ServerMsg, TailnetInfo};
 use tokio::signal::unix::{signal, SignalKind};
 use tracing_subscriber::{fmt, prelude::*, EnvFilter};
 
@@ -73,6 +74,19 @@ enum Command {
         #[arg(long)]
         address: Option<String>,
     },
+    /// This host's tailnet node (ADR-0062), for a host with no screen and no `wheel`.
+    #[command(subcommand)]
+    Tailnet(TailnetCommand),
+}
+
+#[derive(clap::Subcommand)]
+enum TailnetCommand {
+    /// Turn the node on and wait until it serves: print Tailscale's login link (and a QR) when it
+    /// needs one, then the address a client adds. Without a terminal on stdout, print the node's
+    /// state as one JSON line once it is connected or waits on a person, and exit.
+    Up,
+    /// Turn the node off.
+    Down,
 }
 
 fn home() -> PathBuf {
@@ -112,33 +126,46 @@ fn main() -> anyhow::Result<()> {
     }
     // Before any thread starts: the variable is only for this process.
     let handoff = wheeld::handoff::take_env();
-    let args = Args::parse();
+    let mut args = Args::parse();
     if args.source_hash {
         println!("{}", env!("WHEELD_SOURCE_HASH"));
         return Ok(());
     }
-    if let Some(Command::Pair { address }) = args.command {
-        // Where the setting that turns remote access on lives, for the error when it is off.
-        let setting = format!(
-            "{} in {}",
-            match args.instance == wheel_proto::DEFAULT_INSTANCE {
-                true => "remote.listen".to_string(),
-                false => format!("remote.{}.listen", args.instance),
-            },
-            args.machine_file.unwrap_or_else(|| home().join(".wheel/wheel.toml")).display()
-        );
-        let token_file = match args.token_file {
+    if let Some(command) = args.command.take() {
+        let token_file = match args.token_file.clone() {
             Some(path) => path,
-            None => match args.support_dir {
+            None => match args.support_dir.clone() {
                 Some(dir) => dir,
                 None => wheel_proto::support_dir(&args.instance)?,
             }
             .join("token"),
         };
-        return tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?
-            .block_on(pair(&args.listen, &token_file, address, &setting));
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        return runtime.block_on(async {
+            let mut local = Local::connect(&args.listen, &token_file).await?;
+            match command {
+                Command::Pair { address } => {
+                    // Where the setting that turns remote access on lives, for the error when it is off.
+                    let setting = format!(
+                        "{} in {}",
+                        match args.instance == wheel_proto::DEFAULT_INSTANCE {
+                            true => "remote.listen".to_string(),
+                            false => format!("remote.{}.listen", args.instance),
+                        },
+                        args.machine_file.clone().unwrap_or_else(|| home().join(".wheel/wheel.toml")).display()
+                    );
+                    pair(&mut local, address, &setting).await
+                }
+                Command::Tailnet(TailnetCommand::Up) => {
+                    tailnet_up(&mut local, std::io::IsTerminal::is_terminal(&std::io::stdout())).await
+                }
+                Command::Tailnet(TailnetCommand::Down) => {
+                    local.call(|req| ClientMsg::TailnetSet { req: Some(req), enabled: false }).await?;
+                    println!("the tailnet node is off");
+                    Ok(())
+                }
+            }
+        });
     }
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -170,46 +197,83 @@ fn raise_open_file_limit() -> std::io::Result<(u64, u64)> {
     Ok((from, want))
 }
 
-/// `wheeld pair`: a client of the running wheeld, asking it the two things a pairing code holds.
-async fn pair(
-    listen: &str,
-    token_file: &Path,
-    address: Option<String>,
-    setting: &str,
-) -> anyhow::Result<()> {
-    use futures_util::{SinkExt as _, StreamExt as _};
-    use tokio_tungstenite::tungstenite::Message;
-    use wheel_proto::{ClientMsg, ServerMsg};
-    let token = std::fs::read_to_string(token_file)
-        .map_err(|e| anyhow::anyhow!("read token from {}: {e}", token_file.display()))?;
-    let url = format!("ws://{listen}/ws?token={}", token.trim());
-    let wait = std::time::Duration::from_secs(10);
-    let (mut ws, _) = tokio::time::timeout(wait, tokio_tungstenite::connect_async(url))
-        .await
-        .map_err(|_| anyhow::anyhow!("wheeld at {listen} took no connection within 10s"))?
-        .map_err(|e| anyhow::anyhow!("connect to wheeld at {listen}: {e}"))?;
-    let mut call = async |msg: ClientMsg, req: u64| -> anyhow::Result<ServerMsg> {
-        ws.send(Message::Text(serde_json::to_string(&msg)?.into())).await?;
-        tokio::time::timeout(wait, async {
-            while let Some(frame) = ws.next().await {
-                let Message::Text(text) = frame? else { continue };
-                // Frames this client did not ask for, such as pushed events, are skipped.
-                let Ok(reply) = serde_json::from_str::<ServerMsg>(&text) else { continue };
-                if reply.req() != Some(req) {
-                    continue;
-                }
-                if let ServerMsg::Error { message, .. } = reply {
-                    anyhow::bail!("{message}");
-                }
-                return Ok(reply);
+/// A client of the running wheeld on this host, for the subcommands a host with no `wheel` runs.
+struct Local {
+    ws: tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    next_req: u64,
+    /// Frames that arrived while waiting for a reply, for `event` to hand out.
+    held: std::collections::VecDeque<ServerMsg>,
+}
+
+impl Local {
+    const WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+    async fn connect(listen: &str, token_file: &Path) -> anyhow::Result<Local> {
+        let token = std::fs::read_to_string(token_file)
+            .map_err(|e| anyhow::anyhow!("read token from {}: {e}", token_file.display()))?;
+        let url = format!("ws://{listen}/ws?token={}", token.trim());
+        let (ws, _) = tokio::time::timeout(Self::WAIT, tokio_tungstenite::connect_async(url))
+            .await
+            .map_err(|_| anyhow::anyhow!("wheeld at {listen} took no connection within 10s"))?
+            .map_err(|e| anyhow::anyhow!("connect to wheeld at {listen}: {e}"))?;
+        Ok(Local { ws, next_req: 0, held: Default::default() })
+    }
+
+    /// The next frame, or None when `wait` passes first.
+    async fn frame(&mut self, wait: std::time::Duration) -> anyhow::Result<Option<ServerMsg>> {
+        use futures_util::StreamExt as _;
+        use tokio_tungstenite::tungstenite::Message;
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            let frame = match tokio::time::timeout_at(deadline, self.ws.next()).await {
+                Err(_) => return Ok(None),
+                Ok(None) => anyhow::bail!("wheeld closed the connection"),
+                Ok(Some(frame)) => frame?,
+            };
+            let Message::Text(text) = frame else { continue };
+            if let Ok(msg) = serde_json::from_str::<ServerMsg>(&text) {
+                return Ok(Some(msg));
             }
-            anyhow::bail!("wheeld closed the connection")
-        })
-        .await
-        .map_err(|_| anyhow::anyhow!("no reply from wheeld within 10s"))?
-    };
+        }
+    }
+
+    /// Send the request `msg` makes from its `req` and wait 10s for its reply.
+    async fn call(&mut self, msg: impl FnOnce(u64) -> ClientMsg) -> anyhow::Result<ServerMsg> {
+        use futures_util::SinkExt as _;
+        self.next_req += 1;
+        let req = self.next_req;
+        let text = serde_json::to_string(&msg(req))?;
+        self.ws.send(tokio_tungstenite::tungstenite::Message::Text(text.into())).await?;
+        let deadline = tokio::time::Instant::now() + Self::WAIT;
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let Some(reply) = self.frame(left).await? else {
+                anyhow::bail!("no reply from wheeld within 10s");
+            };
+            if reply.req() != Some(req) {
+                self.held.push_back(reply);
+                continue;
+            }
+            if let ServerMsg::Error { message, .. } = reply {
+                anyhow::bail!("{message}");
+            }
+            return Ok(reply);
+        }
+    }
+
+    /// The next pushed frame, held ones first, or None when `wait` passes first.
+    async fn event(&mut self, wait: std::time::Duration) -> anyhow::Result<Option<ServerMsg>> {
+        match self.held.pop_front() {
+            Some(msg) => Ok(Some(msg)),
+            None => self.frame(wait).await,
+        }
+    }
+}
+
+/// `wheeld pair`: ask the running wheeld the two things a pairing code holds.
+async fn pair(local: &mut Local, address: Option<String>, setting: &str) -> anyhow::Result<()> {
     let ServerMsg::Remote { listen: remote, addresses, port, fingerprint, problem, .. } =
-        call(ClientMsg::RemoteInfo { req: Some(1) }, 1).await?
+        local.call(|req| ClientMsg::RemoteInfo { req: Some(req) }).await?
     else {
         anyhow::bail!("unexpected reply to remote_info");
     };
@@ -219,13 +283,103 @@ async fn pair(
     }
     let address =
         wheel_proto::pairing::choose_address(&addresses, address.as_deref()).map_err(anyhow::Error::msg)?;
-    let ServerMsg::Pairing { token, .. } = call(ClientMsg::PairingIssue { req: Some(2) }, 2).await? else {
+    let ServerMsg::Pairing { token, .. } = local.call(|req| ClientMsg::PairingIssue { req: Some(req) }).await? else {
         anyhow::bail!("unexpected reply to pairing_issue");
     };
     let code = wheel_proto::pairing::code(&fingerprint, &token, &address, port);
     println!("{code}");
     print!("{}", wheel_proto::pairing::qr(&code).map_err(anyhow::Error::msg)?);
     Ok(())
+}
+
+/// The node's state now, from `remote_info`.
+async fn tailnet_now(local: &mut Local) -> anyhow::Result<TailnetInfo> {
+    match local.call(|req| ClientMsg::RemoteInfo { req: Some(req) }).await? {
+        ServerMsg::Remote { tailnet, .. } => Ok(tailnet),
+        _ => anyhow::bail!("unexpected reply to remote_info"),
+    }
+}
+
+/// What `tailnet up` does on seeing the node in `now`, having last seen `before`. `waits` is false
+/// without a terminal: then a state that needs a person ends it too.
+#[derive(Debug, PartialEq)]
+enum UpStep {
+    Wait,
+    Say(String),
+    Login(String),
+    Done(Option<String>),
+}
+
+fn tailnet_step(before: Option<&TailnetInfo>, now: &TailnetInfo, waits: bool) -> UpStep {
+    use wheel_proto::TailnetState as S;
+    let moved = before.is_none_or(|b| b != now);
+    let problem = || now.problem.clone().unwrap_or_else(|| "the tailnet node failed".into());
+    match now.state {
+        S::Running => UpStep::Done(None),
+        S::Failed if !waits => UpStep::Done(Some(problem())),
+        S::NeedsLogin | S::NeedsApproval if !waits => UpStep::Done(None),
+        _ if !moved => UpStep::Wait,
+        // wheeld restarts a failed node on its own, so a person watching keeps waiting for it.
+        S::Failed => UpStep::Say(format!("{}; wheeld tries again shortly…", problem())),
+        S::NeedsLogin => match &now.login_url {
+            Some(url) => UpStep::Login(url.clone()),
+            None => UpStep::Wait,
+        },
+        S::NeedsApproval => UpStep::Say("Logged in; waiting for a tailnet admin to approve the device…".into()),
+        S::Off | S::Starting => UpStep::Wait,
+    }
+}
+
+/// `wheeld tailnet up`: turn the node on and follow it until it serves (ADR-0062).
+async fn tailnet_up(local: &mut Local, terminal: bool) -> anyhow::Result<()> {
+    let mut seen = tailnet_now(local).await?;
+    if seen.state != wheel_proto::TailnetState::Running {
+        local.call(|req| ClientMsg::TailnetSet { req: Some(req), enabled: true }).await?;
+        if terminal {
+            println!("Turning on the tailnet node…");
+        }
+        seen = tailnet_now(local).await?;
+        // Changes pushed before that reply are older than `seen`.
+        local.held.clear();
+    }
+    let mut before: Option<TailnetInfo> = None;
+    // Without a terminal nobody is watching: a node that never reaches a state worth reporting
+    // ends the command rather than hang a script.
+    let deadline = (!terminal).then(|| tokio::time::Instant::now() + std::time::Duration::from_secs(60));
+    loop {
+        match tailnet_step(before.as_ref(), &seen, terminal) {
+            UpStep::Done(problem) => {
+                if !terminal {
+                    println!("{}", serde_json::to_string(&seen)?);
+                } else if let Some(url) = seen.url.as_deref().filter(|_| problem.is_none()) {
+                    println!("Connected.\n\n  {url}\n\nAdd it in the Mac app (Add Remote Host…) or with: wheel server add {url}");
+                }
+                return match problem {
+                    Some(problem) => Err(anyhow::anyhow!(problem)),
+                    None => Ok(()),
+                };
+            }
+            UpStep::Login(url) => {
+                println!("Log it in to your tailnet:\n\n  {url}\n");
+                print!("{}", wheel_proto::pairing::qr(&url).map_err(anyhow::Error::msg)?);
+                println!("Waiting for you to log in… (Ctrl-C stops waiting; the node stays on)");
+            }
+            UpStep::Say(line) => println!("{line}"),
+            UpStep::Wait => {}
+        }
+        before = Some(seen.clone());
+        let wait = match deadline {
+            Some(at) => at.saturating_duration_since(tokio::time::Instant::now()),
+            None => std::time::Duration::from_secs(3600),
+        };
+        if wait.is_zero() {
+            println!("{}", serde_json::to_string(&seen)?);
+            anyhow::bail!("the tailnet node did not connect or ask for a login within 60s");
+        }
+        if let Some(ServerMsg::TailnetChanged { tailnet }) = local.event(wait).await? {
+            seen = tailnet;
+        }
+    }
 }
 
 async fn run(mut args: Args, handoff: Option<PathBuf>) -> anyhow::Result<()> {
@@ -433,5 +587,38 @@ mod tests {
         assert!(to > 256, "raised to {to}");
         assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) }, 0);
         assert_eq!(lim.rlim_cur, to);
+    }
+}
+
+#[cfg(test)]
+mod tailnet_up_tests {
+    use super::{tailnet_step, UpStep};
+    use wheel_proto::{TailnetInfo, TailnetState};
+
+    fn at(state: TailnetState, login: Option<&str>) -> TailnetInfo {
+        TailnetInfo { state, login_url: login.map(str::to_string), ..Default::default() }
+    }
+
+    #[test]
+    fn a_terminal_shows_each_login_link_once_and_waits() {
+        let login = at(TailnetState::NeedsLogin, Some("https://login.tailscale.com/a/1"));
+        assert_eq!(tailnet_step(None, &at(TailnetState::Starting, None), true), UpStep::Wait);
+        assert_eq!(tailnet_step(None, &login, true), UpStep::Login("https://login.tailscale.com/a/1".into()));
+        assert_eq!(tailnet_step(Some(&login), &login, true), UpStep::Wait);
+        let fresh = at(TailnetState::NeedsLogin, Some("https://login.tailscale.com/a/2"));
+        assert_eq!(tailnet_step(Some(&login), &fresh, true), UpStep::Login("https://login.tailscale.com/a/2".into()));
+        assert_eq!(tailnet_step(Some(&fresh), &at(TailnetState::Running, None), true), UpStep::Done(None));
+        let failed = TailnetInfo { state: TailnetState::Failed, problem: Some("no HTTPS".into()), ..Default::default() };
+        assert_eq!(tailnet_step(None, &failed, true), UpStep::Say("no HTTPS; wheeld tries again shortly…".into()));
+        assert_eq!(tailnet_step(Some(&failed), &failed, true), UpStep::Wait);
+    }
+
+    #[test]
+    fn without_a_terminal_a_state_needing_a_person_ends_it() {
+        let login = at(TailnetState::NeedsLogin, Some("https://login.tailscale.com/a/1"));
+        assert_eq!(tailnet_step(None, &login, false), UpStep::Done(None));
+        assert_eq!(tailnet_step(None, &at(TailnetState::Starting, None), false), UpStep::Wait);
+        let failed = TailnetInfo { state: TailnetState::Failed, problem: Some("no HTTPS".into()), ..Default::default() };
+        assert_eq!(tailnet_step(None, &failed, false), UpStep::Done(Some("no HTTPS".into())));
     }
 }

@@ -10,13 +10,14 @@ is() { [ "$(state)" = "$1" ]; }
 
 eq "off by default" "$(state)" off
 check "no node state is made while off" test ! -e "$INST/tailnet"
-up="$(w tailnet up)"
-eq "tailnet up without a terminal: one JSON line once it waits on a login" "$(jq -r '.state' <<<"$up")" needs_login
-check "tailnet up gives the login link" jq -e '.login_url | startswith("https://login.tailscale.com/")' <<<"$up"
+hostcmd() { "$WHEELD" --listen "127.0.0.1:$PORT" --token-file "$INST/token" "$@"; }
+up="$(hostcmd tailnet up)"
+eq "wheeld tailnet up without a terminal: one JSON line once it waits on a login" "$(jq -r '.state' <<<"$up")" needs_login
+check "wheeld tailnet up gives the login link" jq -e '.login_url | startswith("https://login.tailscale.com/")' <<<"$up"
 check "on: the node asks for a login" is needs_login
 check "status gives this machine the login link" sh -c "'$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' status --json | jq -e '.tailnet.login_url | startswith(\"https://login.tailscale.com/\")'"
 check "the login link is in no log" sh -c "! grep -q 'tailscale.com/a/' '$(LOG)' '$SCR/wheeld.out'"
-check "tailnet down" sh -c "'$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' tailnet down | grep -q 'is off'"
+eq "wheeld tailnet down" "$(hostcmd tailnet down)" "the tailnet node is off"
 check "off again closes the node" poll 20 is off
 has_log "tailnet node stopped"
 
