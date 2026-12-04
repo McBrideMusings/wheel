@@ -5,7 +5,7 @@
 #   1. deploy stages a version and leaves the running pid alone
 #   2. restart changes the pid and `wheel status` reports the staged source hash
 #   3. a second deploy of the same build keeps one version and clears a stale staging folder, and
-#      its restart restarts again
+#      its restart only moves `current`, keeping the pid, since wheeld and the unit are unchanged
 #   4. with ssh refused, deploy and restart exit 0 and print the host as behind
 #   bash tools/linux-server-check.sh
 set -euo pipefail
@@ -35,8 +35,8 @@ echo "ok 1: staged $hash, nothing running"
 out="$(bash "$S" restart)"; echo "$out"
 first="$(pid)"
 [ "$first" != 0 ] || fail "2: no wheeld after the restart"
-grep -q "pid 0 -> $first, version $hash, status reports source $hash" <<<"$out" || fail "2: restart report"
-echo "ok 2: pid $first, status reports $hash"
+grep -q "pid 0 -> $first, version $hash, status reports source ${hash%%-*}" <<<"$out" || fail "2: restart report"
+echo "ok 2: pid $first, status reports ${hash%%-*}"
 
 on_host 'mkdir ~/.local/share/wheel-check/server/versions/.staging.stale'
 out="$(bash "$S" deploy)"; echo "$out"
@@ -44,8 +44,9 @@ grep -q "staged $hash, which is running (pid $first)" <<<"$out" || fail "3: seco
 [ "$(pid)" = "$first" ] || fail "3: deploy changed the pid"
 [ "$(on_host 'ls -A ~/.local/share/wheel-check/server/versions | wc -l')" = 1 ] || fail "3: more than one version, or a staging folder left"
 out="$(bash "$S" restart)"; echo "$out"
-[ "$(pid)" != "$first" ] || fail "3: restart kept the pid"
-echo "ok 3: one version, pid $first -> $(pid)"
+[ "$(pid)" = "$first" ] || fail "3: restart changed the pid of an unchanged wheeld"
+grep -q "pid $first kept" <<<"$out" || fail "3: restart report"
+echo "ok 3: one version, pid $first kept"
 
 for step in deploy restart; do
   out="$(WHEEL_LINUX_HOST=ssh://nobody@127.0.0.1:1 bash "$S" "$step")" || fail "4: $step exited $?"
