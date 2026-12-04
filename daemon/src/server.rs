@@ -1517,6 +1517,8 @@ async fn connection(
     });
     // One output stream per terminal and agent on this connection; attaching again replaces it.
     let mut forwards: HashMap<String, JoinHandle<()>> = HashMap::new();
+    // The files this connection has wheeld watching (`file_watch`).
+    let mut watches = crate::files::FileWatches::default();
 
     while !stopped {
         let frame = tokio::select! {
@@ -1546,7 +1548,7 @@ async fn connection(
         match ClientMsg::deserialize(&raw) {
             Ok(msg) => {
                 let started = Instant::now();
-                let reply = handle(&state, msg, &out, &mut forwards, peer, &caller).await;
+                let reply = handle(&state, msg, &out, &mut forwards, &mut watches, peer, &caller).await;
                 // What the journal records: an error reply is a failure, any other reply a
                 // success, and no reply here (one sent later by a task of its own) is neither.
                 let outcome = match &reply {
@@ -1612,6 +1614,8 @@ async fn connection(
     state.release_sizes(peer, None);
     state.leases_gone(peer);
     global_task.abort();
+    // Its watcher's report task holds a sender of `out` until the watcher goes.
+    drop(watches);
     if stopped {
         // Every sender of `out` must be gone for the writer to see the channel close, so that it
         // writes what is queued (`stopping` first among it) and closes the socket.
@@ -1642,6 +1646,7 @@ async fn handle(
     msg: ClientMsg,
     out: &mpsc::Sender<ServerMsg>,
     forwards: &mut HashMap<String, JoinHandle<()>>,
+    watches: &mut crate::files::FileWatches,
     peer: SocketAddr,
     caller: &Caller,
 ) -> Option<ServerMsg> {
@@ -2338,6 +2343,7 @@ async fn handle(
                 error,
             }
         }),
+        ClientMsg::FileWatch { req, path, cwd } => req.map(|req| watches.watch(req, path, cwd, out)),
         ClientMsg::FilePeek {
             req,
             path,

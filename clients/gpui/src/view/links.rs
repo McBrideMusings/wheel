@@ -23,6 +23,9 @@ pub struct LinkState {
     /// Each agent's attach count and the finished tool calls already taken from it
     /// (`Transcript::tools_done`), by call id.
     tools_seen: HashMap<String, (u64, HashSet<String>)>,
+    /// Files found that wheeld does not watch (it has no `file_watch`, or could not watch the
+    /// folder): each sweep asks about them again.
+    unwatched: HashSet<(String, String)>,
     /// Directories where a tool call finished since the last sweep (`SWEEP`).
     dirty: HashSet<String>,
     /// When the last sweep asked again about files answered before.
@@ -82,6 +85,26 @@ pub(super) fn held(m: &gpui::Modifiers) -> Held {
 }
 
 impl LinkState {
+    fn note_watch(&mut self, key: &(String, String), found: bool, watched: bool) {
+        match found && !watched {
+            true => self.unwatched.insert(key.clone()),
+            false => self.unwatched.remove(key),
+        };
+    }
+    /// What a sweep asks about again: the found files nothing watches, and the missing files of
+    /// the directories in `dirty`.
+    fn due(&self, dirty: &HashSet<String>) -> Vec<(String, String)> {
+        let probes = self.probes.borrow();
+        let missing = probes.iter().filter(|((d, _), p)| matches!(p, Probe::Missing) && dirty.contains(d)).map(|(k, _)| k);
+        missing.chain(&self.unwatched).cloned().collect()
+    }
+    /// A new connection: wheeld watches nothing for it and answers nothing asked on the last, so
+    /// every answered file is asked about again.
+    pub(super) fn reconnected(&mut self) {
+        self.reqs.clear();
+        let known: Vec<(String, String)> = self.probes.borrow().keys().cloned().collect();
+        self.asks.borrow_mut().extend(known);
+    }
     pub fn generation(&self) -> u64 {
         self.generation.get()
     }
@@ -180,9 +203,10 @@ impl Client {
         }
     }
     /// Ask wheeld about the files the last frame found. A tool call that finished (it may have
-    /// made or removed a file) asks again about the answered files its row names. Every `SWEEP`
-    /// the files found are asked about again, and so is every answered file of a directory where
-    /// a tool call finished since the last sweep; each answer stays until the new one comes.
+    /// made or removed a file) asks again about the answered files its row names. A file that was
+    /// found is mostly watched by wheeld, which says when it changes; every `SWEEP`, each found
+    /// file it does not watch and each missing file of a directory where a tool call finished since
+    /// the last sweep is asked about again, and each answer stays until the new one comes.
     pub(super) fn ask_probes(&mut self) {
         const SWEEP: std::time::Duration = std::time::Duration::from_secs(60);
         self.read_layout();
@@ -202,7 +226,7 @@ impl Client {
                 *seen = t.tools_done().map(|(id, _)| id.to_owned()).collect();
                 continue;
             }
-            let fresh: Vec<String> = t.tools_done().filter_map(|(id, text)| seen.insert(id.to_owned()).then_some(text)).collect();
+            let fresh: Vec<String> = t.tools_done().filter_map(|(id, text)| (!seen.contains(id)).then(|| { seen.insert(id.to_owned()); text() })).collect();
             if fresh.is_empty() {
                 continue;
             }
@@ -227,7 +251,7 @@ impl Client {
             self.links.swept = Some(now);
             self.links.sweeps += 1;
             let dirty = std::mem::take(&mut self.links.dirty);
-            again.extend(self.links.probes.borrow().iter().filter(|((d, _), p)| matches!(p, Probe::Found(_)) || dirty.contains(d)).map(|(k, _)| k.clone()));
+            again.extend(self.links.due(&dirty));
         }
         let waiting: HashSet<(String, String)> = self.links.reqs.values().cloned().collect();
         let answered = |k: &(String, String)| self.links.probes.borrow().get(k).is_some_and(|p| *p != Probe::Unknown);
@@ -240,21 +264,37 @@ impl Client {
             return;
         }
         self.links.asked += asks.len() as u64;
+        let watching = self.server_has("file_watch");
         for (dir, path) in asks {
             let req = self.req();
             self.links.reqs.insert(req, (dir.clone(), path.clone()));
-            self.send(&ClientMsg::FilePeek { req: Some(req), path, cwd: (!dir.is_empty()).then_some(dir), line: None, context: Some(0) });
+            let cwd = (!dir.is_empty()).then_some(dir);
+            self.send(&match watching {
+                true => ClientMsg::FileWatch { req: Some(req), path, cwd },
+                false => ClientMsg::FilePeek { req: Some(req), path, cwd, line: None, context: Some(0) },
+            });
         }
     }
-    /// wheeld's answer about a file. Returns whether the answer was one of these.
-    pub(super) fn on_file_probe(&mut self, req: u64, resolved: &str, found: bool) -> bool {
-        let Some(key) = self.links.reqs.remove(&req) else { return false };
+    /// wheeld's word that a file it watches changed.
+    pub(super) fn on_file_changed(&mut self, dir: &str, path: &str, resolved: &str, found: bool) {
+        let key = (dir.to_owned(), path.to_owned());
+        if self.links.probes.borrow().contains_key(&key) {
+            self.answer_probe(key, resolved, found);
+        }
+    }
+    fn answer_probe(&mut self, key: (String, String), resolved: &str, found: bool) {
         self.log(format!("link file {} in {}: {}", key.1, key.0, if found { resolved } else { "missing" }));
         let answer = if found { Probe::Found(resolved.to_owned()) } else { Probe::Missing };
         // The same answer again (a re-ask after a row) changes nothing a link shows.
         if self.links.probes.borrow_mut().insert(key.clone(), answer.clone()).as_ref() != Some(&answer) {
             self.links.moved_in(&key.0);
         }
+    }
+    /// wheeld's answer about a file. Returns whether the answer was one of these.
+    pub(super) fn on_file_probe(&mut self, req: u64, resolved: &str, found: bool, watched: bool) -> bool {
+        let Some(key) = self.links.reqs.remove(&req) else { return false };
+        self.links.note_watch(&key, found, watched);
+        self.answer_probe(key, resolved, found);
         true
     }
     /// The link address under `point` in `agent`'s transcript, from the last frame's texts.
@@ -517,5 +557,26 @@ mod tests {
         let b = links.generation_in("/b");
         links.moved();
         assert_ne!(links.generation_in("/b"), b, "a window-wide change moves every directory");
+    }
+}
+
+#[cfg(test)]
+mod sweep_tests {
+    use super::*;
+
+    #[test]
+    fn a_sweep_asks_again_about_unwatched_found_files_and_dirty_missing_ones() {
+        let mut links = LinkState::default();
+        let key = |p: &str| ("/p".to_owned(), p.to_owned());
+        for (path, answer) in [("watched", Probe::Found("/p/watched".into())), ("unwatched", Probe::Found("/p/unwatched".into())), ("gone", Probe::Missing)] {
+            links.note_watch(&key(path), answer != Probe::Missing, path == "watched");
+            links.probes.borrow_mut().insert(key(path), answer);
+        }
+        assert_eq!(links.due(&HashSet::new()), [key("unwatched")]);
+        let mut due = links.due(&HashSet::from(["/p".to_owned()]));
+        due.sort();
+        assert_eq!(due, [key("gone"), key("unwatched")]);
+        links.note_watch(&key("unwatched"), false, false);
+        assert!(links.due(&HashSet::new()).is_empty());
     }
 }

@@ -314,11 +314,6 @@ pub struct Client {
     card_last: Rc<RefCell<HashMap<String, CardPlace>>>,
     /// Each agent pane's body, drawn as a cached view of its own.
     bodies: body::Bodies,
-    /// Each working pane's arc, a view of its own (`status::Spinner`), and the panes this frame drew one for.
-    spinners: HashMap<String, gpui::Entity<status::Spinner>>,
-    spinners_seen: HashSet<String>,
-    /// Steps every working arc while any is drawn (`status::SPIN_STEP_MS`).
-    spin_clock: Option<gpui::Task<()>>,
     /// In a hidden window, the timer that draws the grid motion's next frame.
     motion_clock: Option<gpui::Task<()>>,
     /// What `POST /metrics` records while a check asks.
@@ -640,7 +635,7 @@ impl Client {
             popped_frames, card_drag: None, toast_frames: Rc::default(), tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), header_settings_kind: "terminal", tray_open: None, tray_drag: None, tray_move: None,
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), placed: HashMap::new(), pages: HashMap::new(), viewport: (1200., 720.), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_fonts: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
-            status_dots: status::all_ranks(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, footer_shown: RefCell::default(), zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), spinners: HashMap::new(), spinners_seen: HashSet::new(), spin_clock: None, motion_clock: None, metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
+            status_dots: status::all_ranks(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, footer_shown: RefCell::default(), zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), motion_clock: None, metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: HashMap::new(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_menu: Default::default(), plugin_panels: Default::default(), agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), runners: vec![], runners_space: None, command_palette: None, recent_dirs: vec![], palette_artifacts: vec![], palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, asking: None, after_switch: None, routed: vec![], actions_log: vec![], close_window_requested: false,
@@ -729,8 +724,12 @@ impl Client {
                             self.on_file_image(*req, path, *found, mime.as_deref(), data.as_deref(), error.as_deref(), version.as_deref(), *unchanged);
                             return false;
                         }
-                        ServerMsg::FilePeek { req, path, found, .. } => {
-                            self.on_file_probe(*req, path, *found);
+                        ServerMsg::FileChanged { path, cwd, resolved, found } => {
+                            self.on_file_changed(cwd.as_deref().unwrap_or_default(), path, resolved, *found);
+                            return false;
+                        }
+                        ServerMsg::FilePeek { req, path, found, watched, .. } => {
+                            self.on_file_probe(*req, path, *found, *watched);
                             return false;
                         }
                         ServerMsg::Plugins { req, plugins } => {
@@ -919,6 +918,7 @@ impl Client {
                 self.endpoint = *endpoint;
                 self.link = Link::Up;
                 self.images.reconnected();
+                self.links.reconnected();
                 server::link(&self.endpoint, true);
                 // The notice follows the next `status`; closing it stays closed for the same key
                 // (the bundled hash, else the protocol), as the Swift app keeps `serverBannerDismissed`.
@@ -2747,29 +2747,6 @@ impl Client {
         *self.bodies.draws.entry(pane.to_owned()).or_default() += 1;
         body
     }
-    /// Pane `pane`'s working arc, a view kept while the pane works.
-    fn spinner(&mut self, pane: &str, cx: &mut Context<Self>) -> gpui::AnyView {
-        self.spinners_seen.insert(pane.to_owned());
-        // One clock steps every arc at once, so nine working panes cost one frame a step, not nine.
-        if self.spin_clock.is_none() {
-            self.spin_clock = Some(cx.spawn(async move |this, cx| loop {
-                cx.background_executor().timer(std::time::Duration::from_millis(status::SPIN_STEP_MS)).await;
-                // With no arc drawn the clock wakes and notifies nothing, so no frame is drawn.
-                let open = this.update(cx, |client, cx| {
-                    for spinner in client.spinners.values() {
-                        spinner.update(cx, |_, cx| cx.notify());
-                    }
-                });
-                if open.is_err() {
-                    break;
-                }
-            }));
-        }
-        self.spinners.entry(pane.to_owned()).or_insert_with(|| {
-            let id = gpui::ElementId::Name(format!("pane-dot-{pane}").into());
-            cx.new(|_| status::Spinner { id })
-        }).clone().into()
-    }
     /// Every pane body draws again on the next frame.
     pub fn invalidate_bodies(&self, cx: &mut App) {
         self.bodies.invalidate(cx);
@@ -2778,7 +2755,6 @@ impl Client {
         let r = p.rect;
         let native = self.native_panes.contains(&p.leaf.id);
         crate::crash_guard::mark_pane(&p.leaf.id);
-        let spinner = matches!(p.leaf.status, Some(PaneStatus::Working { .. })).then(|| self.spinner(&p.leaf.id, cx));
         let body = if self.quarantine.isolates_pane(&p.leaf.id) { self.quarantine_card(&p.leaf.id, &p.leaf.kind, cx) } else { match p.leaf.kind.as_str() {
             "browser" if native => {
                 let state = self.browsers.get(&p.leaf.id).cloned().unwrap_or_default();
@@ -2947,7 +2923,7 @@ impl Client {
                         .text_color(rgb(crate::racks::STOPPED)).tooltip(crate::tooltip::tip(&error)).child(error).child(recorded(&p.leaf.id, "plugin-error", &self.controls))
                 }))
                 .child(if self.mode == "agents" { self.card_header_buttons(&p.leaf.id, cx) } else { self.header_buttons(&p.leaf.id, self.header_level_for(&p.leaf, r.w), cx) })
-                .child(div().ml(px(2.)).w(px(12.)).h(px(12.)).flex_none().children(p.leaf.status.as_ref().and_then(|s| status::dot_with(s, &self.status_dots, gpui::ElementId::Name(format!("pane-dot-{}", p.leaf.id).into()), spinner.clone())))
+                .child(div().ml(px(2.)).w(px(12.)).h(px(12.)).flex_none().children(p.leaf.status.as_ref().and_then(|s| status::dot(s, &self.status_dots, gpui::ElementId::Name(format!("pane-dot-{}", p.leaf.id).into()))))
                     .child(recorded(&p.leaf.id, "status-dot", &self.controls))))
             .child(if (p.leaf.kind == "browser" && native) || (p.leaf.kind == "terminal" && p.leaf.term.is_some()) || (p.leaf.kind == "plugin" && self.plugins.contains_key(&p.leaf.id)) || (p.leaf.kind == "agent" && self.agent_view_shown(&p.leaf.id)) { div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) } else { div().p_2().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) })
             .children((p.leaf.kind == "empty" && !self.quarantine.isolates_pane(&p.leaf.id)).then(|| self.picker_element(&p.leaf.id, r.w, r.h - TITLE, cx)))
@@ -3278,8 +3254,6 @@ impl Render for Client {
         }
         crate::crash_guard::clear();
         self.sync_focus(window, cx);
-        let seen = std::mem::take(&mut self.spinners_seen);
-        self.spinners.retain(|pane, _| seen.contains(pane));
         // A pane no longer drawn takes its body and what that body recorded with it.
         let bodies = self.bodies.end_frame();
         let live = |scope: &str| scope == scoped::SHELL || bodies.contains(scope);

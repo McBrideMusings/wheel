@@ -70,6 +70,7 @@ sherpa-rs = { version = "=0.6.8", default-features = false, features = ["downloa
 ureq = "3"
 gpui = { git = "https://github.com/zed-industries/zed.git", branch = "gpui-embedded-in-gpui", default-features = false, features = ["test-support"] }
 gpui-component = { path = "vendor/gpui-component", default-features = false }
+gpui_macos = { path = "vendor/gpui_macos", default-features = false }
 gpui_platform = { git = "https://github.com/zed-industries/zed.git", branch = "gpui-embedded-in-gpui", features = ["font-kit", "test-support"] }
 
 # The same profiles as the daemon's workspace (../../Cargo.toml), which this workspace does not

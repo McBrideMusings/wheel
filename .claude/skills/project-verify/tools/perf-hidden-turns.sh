@@ -56,12 +56,23 @@ hidden_bodies() { jq -r --argjson shown "$SHOWN_PANES" '[.bodies | keys[] | sele
 IDLE_HIDDEN="$(hidden_bodies "$IDLE")"
 MARKS_HIDDEN="$(hidden_bodies "$HIDDEN")"
 
+# A space with a running turn on screen: its arcs turn without the window drawing for them.
+app_post "/focus?space=$FIRST_SPACE&quiet=1" >/dev/null
+sleep 4
+app_post "/metrics?action=start" >/dev/null; sleep 4; TURNING="$(app_post "/metrics?action=stop")"
+app_post "/window/snapshot?frame=1&path=$SHOTS/hidden-turns-arcs.png" >/dev/null
+ARCS="$(st '.spinners.snapshot | length')"
+st -c '{spinners, scale: .window_info.scale, panes: [.spaces[] | select(.id == $s) | .panes[]]}' --arg s "$FIRST_SPACE" >"$SHOTS/hidden-turns-arcs.json"
+app_post "/focus?space=$S&quiet=1" >/dev/null
+sleep 4
+
 app_post "/metrics?action=start" >/dev/null
 for _ in 1 2 3 4; do app_post "/sidebar?open=toggle&quiet=1" >/dev/null; sleep 0.8; done
 SIDEBAR="$(app_post "/metrics?action=stop")"
 app_post "/sidebar?open=true&quiet=1" >/dev/null; sleep 1
 OPEN_ROWS="$(st '.sidebar.rows | length')"
 app_post "/window/snapshot?frame=1&path=$SHOTS/hidden-turns-sidebar-open.png" >/dev/null
+OPEN_ARCS="$(st '.spinners.snapshot | length')"
 app_post "/sidebar?open=false&quiet=1" >/dev/null; sleep 1
 app_post "/window/snapshot?frame=1&path=$SHOTS/hidden-turns-sidebar-closed.png" >/dev/null
 
@@ -93,7 +104,8 @@ TABLE="$(
   done
 )"
 TABLE="$TABLE
-idle 4 s, working marks off: main thread $(field "$HIDDEN" '.main_cpu_ms | floor') ms"
+idle 4 s, working marks off: main thread $(field "$HIDDEN" '.main_cpu_ms | floor') ms
+idle 4 s, a running turn on screen: $(field "$TURNING" '.frames') frames, main thread $(field "$TURNING" '.main_cpu_ms | floor') ms, $ARCS arcs; $OPEN_ARCS with the sidebar open on an idle space"
 echo "$TABLE"
 echo "$TABLE" >"$SHOTS/perf-hidden-turns.txt"
 echo "shots: $SHOTS/hidden-turns-sidebar-open.png $SHOTS/hidden-turns-sidebar-closed.png"
@@ -102,5 +114,8 @@ check "idle 4 s with hidden running turns, their working arcs turning: main thre
 check "idle 4 s with hidden running turns, working marks off: main thread under 250 ms" test "$(field "$HIDDEN" '.main_cpu_ms | floor')" -le 250
 check "idle 4 s: no pane of a hidden space drew its body (${IDLE_HIDDEN:-none} did)" test -z "$IDLE_HIDDEN"
 check "idle 4 s, working marks off: no pane of a hidden space drew its body (${MARKS_HIDDEN:-none} did)" test -z "$MARKS_HIDDEN"
+check "a running turn on screen shows its pane header's arc ($ARCS)" test "${ARCS:-0}" -ge 1
+check "the open sidebar shows an arc for each hidden running turn ($OPEN_ARCS)" test "${OPEN_ARCS:-0}" -ge "$RUNNING"
+check "idle 4 s with a running turn on screen: at most 12 frames ($(field "$TURNING" '.frames'))" test "$(field "$TURNING" '.frames')" -le 12
 check "each of $ROUNDS switch rounds lists every space and shows the space asked for ($WRONG did not)" test "$WRONG" -eq 0
 finish
