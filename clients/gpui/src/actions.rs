@@ -76,13 +76,6 @@ pub fn title_button_actions(buttons: &[(String, String)]) -> Vec<Action> {
     buttons.iter().map(|(id, tip)| Action { id: format!("title-{id}"), title: if tip.is_empty() { id.clone() } else { tip.clone() }, keys: None }).collect()
 }
 
-/// One "Show" row per plugin mode the shown space offers (`[[mode]]`). Only the palette lists
-/// these, so no key is bound to one; the built-in modes keep their fixed rows.
-pub fn plugin_mode_actions(modes: &[(String, String, String)]) -> Vec<Action> {
-    modes.iter().filter(|(id, _, _)| !matches!(id.as_str(), "spaces" | "agents"))
-        .map(|(id, title, _)| Action { id: format!("mode-{id}"), title: format!("Show {title}"), keys: None }).collect()
-}
-
 /// One "Run" row per `[runner]` command of the active space. Only the palette lists these, so
 /// no key is bound to one: which runners there are changes with the space.
 pub fn runner_actions(runners: &[String]) -> Vec<Action> {

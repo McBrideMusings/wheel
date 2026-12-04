@@ -78,9 +78,8 @@ impl Client {
     /// channel) or None when the window does not show it (hidden or faded out).
     pub fn render_native_for_snapshot(&mut self) -> (serde_json::Value, Vec<(String, Option<SnapshotRender>)>) {
         let status = self.native.status();
-        // The artifact cards' page views in agent transcripts, and a plugin mode's page, are pasted as the panes' are.
-        let mode_page = self.embed_slots.contains_key(super::modes::SLOT).then(|| super::modes::SLOT.to_owned());
-        let renders = self.native_panes.clone().into_iter().chain(self.card_views.keys().cloned()).chain(mode_page).map(|pane| {
+        // The artifact cards' page views in agent transcripts are pasted as the panes' are.
+        let renders = self.native_panes.clone().into_iter().chain(self.card_views.keys().cloned()).map(|pane| {
             if !shows_native(self.placed.get(&pane)) {
                 return (pane, None);
             }
