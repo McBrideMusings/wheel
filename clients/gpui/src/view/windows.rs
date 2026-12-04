@@ -40,7 +40,7 @@ impl Client {
 
     /// What this window says about itself to the app's list of windows.
     pub fn record(&self) -> Record {
-        Record { id: self.window_id.clone(), server: self.endpoint.server().to_owned(), name: self.window_name.clone(), session: self.session_id.clone(), active: self.space_id.clone(), sidebar: self.sidebar_open, pinned: self.pinned, mode: self.mode.clone(), zoomed: self.saved_zoom() }
+        Record { id: self.window_id.clone(), server: self.endpoint.server().to_owned(), name: self.window_name.clone(), session: self.session_id.clone(), active: self.space_id.clone(), sidebar: self.sidebar_open, collapsed: self.sidebar_collapsed.iter().cloned().collect(), pinned: self.pinned, mode: self.mode.clone(), zoomed: self.saved_zoom() }
     }
     /// Measure which display this window is on and where, and write it to the app's list, which
     /// saves it (saved.rs); a window off every display keeps its last place.
