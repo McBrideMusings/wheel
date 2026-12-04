@@ -218,9 +218,9 @@ impl Client {
         let (left, top) = if self.sidebar_shown() { (sidebar::WIDTH + sidebar::GAP, (HEADER - TITLE) / 2.) } else { (inset, HEADER) };
         Rect { x: left, y: top, w: (self.viewport.0 - left - inset).max(0.), h: (self.viewport.1 - top - BOTTOM).max(0.) }
     }
-    /// Whether the sidebar draws: the person's choice.
+    /// Whether the sidebar draws: the person's choice, in Spaces mode only (ADR-0064).
     pub fn sidebar_shown(&self) -> bool {
-        self.sidebar_open
+        self.sidebar_open && self.mode == "spaces"
     }
     pub fn set_sidebar(&mut self, open: bool) {
         if self.sidebar_open != open {
@@ -1367,7 +1367,7 @@ impl Client {
 
         // The top row: the toggle after the traffic lights, then the eye, ⌘ and + that left the title row.
         let top = sidebar::top(r);
-        let agents = self.mode == "agents";
+        // The sidebar shows in Spaces mode only, so its eye is never lit.
         let needs_you = self.any_needs_you();
         bar = bar.child(at(top.toggle, "sidebar-toggle", "Hide the sidebar").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
             .children(self.symbol("sidebar.left", 14., racks::TEXT_SECONDARY))
@@ -1376,10 +1376,10 @@ impl Client {
                 this.press_title(&header::Hit::Sidebar);
                 cx.notify();
             })));
-        let mut eye = at(top.eye, "sidebar-eye", if agents { "Back to the spaces" } else { "Agents" }).relative().when(agents, |d| d.bg(rgb(ACCENT)))
+        let mut eye = at(top.eye, "sidebar-eye", "Agents").relative()
             .children(self.symbol("eye", 13., racks::TEXT_PRIMARY))
             .when(needs_you, |d| d.child(div().absolute().top(px(3.)).right(px(3.)).w(px(8.)).h(px(8.)).rounded_full().bg(rgb(racks::NEEDS_YOU))));
-        eye = eye.cursor_pointer().when(!agents, |d| d.hover(|s| s.bg(rgb(racks::SURFACE_RAISED))))
+        eye = eye.cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
                 this.press_title(&header::Hit::Eye);

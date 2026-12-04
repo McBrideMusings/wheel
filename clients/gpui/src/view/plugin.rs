@@ -276,7 +276,12 @@ fn runs_of(leaf: &Leaf, agent_view: bool) -> Option<String> {
 
 impl Client {
     /// What pane `pane` runs ([`runs_of`]) and the directory of its space, None when it runs no script.
+    /// A view's address (`view:<space>/<plugin>/<view>`) runs the view's script while the window shows it.
     fn pane_runs(&self, pane: &str) -> Option<(String, String)> {
+        if let Some(view) = self.shown_view().filter(|v| v.address == pane) {
+            let space = self.spaces.iter().find(|s| Some(&s.id) == self.space_id.as_ref())?;
+            return Some((super::modes::view_mode(view), space.cwd.clone()));
+        }
         self.spaces.iter().find_map(|s| s.all().find(|l| l.id == pane).map(|l| (s, l))).and_then(|(s, l)| Some((runs_of(l, self.agent_views.contains(pane))?, s.cwd.clone())))
     }
 
@@ -294,7 +299,8 @@ impl Client {
     /// `pane` runs no script.
     pub fn preview_plugin(&mut self, pane: &str) -> bool {
         let Some(runs) = self.pane_runs(pane) else { return false };
-        let Some(space) = self.spaces.iter().find(|s| s.all().any(|l| l.id == pane)) else { return false };
+        let space_of = wheel_proto::parse_view_address(pane).map(|(space, _, _)| space);
+        let Some(space) = self.spaces.iter().find(|s| space_of.map_or_else(|| s.all().any(|l| l.id == pane), |id| s.id == id)) else { return false };
         let mut host = PluginHost { runs: runs.clone(), ..Default::default() };
         // The context the script's `view` gets as `data`.
         let mut ids = runs.0.splitn(2, '/');

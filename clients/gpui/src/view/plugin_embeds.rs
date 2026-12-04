@@ -286,9 +286,10 @@ impl Client {
         resolve(&n.component, n.string("pane").unwrap_or(""), self.spaces.iter().flat_map(|s| s.all()), self.embeds_known())
     }
 
-    /// The previewed plugin panes among `leaves`, whose embeds draw this frame.
+    /// The previewed plugin panes among `leaves`, and the view drawn over the grid area, whose embeds draw this frame.
     pub(super) fn embed_hosts<'a>(&self, leaves: impl IntoIterator<Item = &'a Placed>) -> Vec<String> {
-        leaves.into_iter().filter(|p| p.leaf.kind == "plugin" && self.plugins.contains_key(&p.leaf.id)).map(|p| p.leaf.id.clone()).collect()
+        let panes = leaves.into_iter().filter(|p| p.leaf.kind == "plugin" && self.plugins.contains_key(&p.leaf.id)).map(|p| p.leaf.id.clone());
+        panes.chain(self.view_drawn.clone()).collect()
     }
 
     /// Every Terminal embed of `hosts` that resolves and has drawn: its key, its body (window points)
