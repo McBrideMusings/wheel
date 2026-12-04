@@ -165,23 +165,6 @@ enum Command {
     /// The window's title-row buttons: list them or press one.
     #[command(subcommand)]
     Title(TitleCommand),
-    /// Run a command the `[runner]` table of wheel.toml names, in a new terminal pane in the
-    /// space's directory, and print the pane. Without a name, list the commands. The table maps
-    /// any name you choose to a shell command, e.g. `build = "make -j8"`; a project's table
-    /// overrides this machine's, name by name.
-    Run {
-        /// The runner to start.
-        name: Option<String>,
-        /// The space whose directory runs it; the space of the calling pane, else required.
-        #[arg(long)]
-        space: Option<String>,
-        /// Print the list as JSON.
-        #[arg(long)]
-        json: bool,
-        /// Give the new pane the focus and show its space.
-        #[arg(long)]
-        focus: bool,
-    },
 }
 
 #[derive(Subcommand)]
@@ -7565,40 +7548,6 @@ async fn run() -> ExitCode {
                 let req = conn.req();
                 conn.call(ClientMsg::TitleButtonPress { req: Some(req), space, id }, req)
                     .await?;
-                Ok(())
-            }
-            Command::Run { name: None, space, json, .. } => {
-                let space = default_space(&mut conn, space).await?;
-                let req = conn.req();
-                let ServerMsg::Runners { runners, .. } = conn
-                    .call(ClientMsg::RunnerLs { req: Some(req), space }, req)
-                    .await?
-                else {
-                    return Err(Fail::Other("unexpected reply to run".into()));
-                };
-                if json {
-                    println!("{}", serde_json::to_string_pretty(&runners).map_err(other)?);
-                } else {
-                    for r in &runners {
-                        println!("{}\t{}", r.name, r.command);
-                    }
-                }
-                Ok(())
-            }
-            Command::Run { name: Some(name), space, focus, .. } => {
-                let space = default_space(&mut conn, space).await?;
-                let req = conn.req();
-                let ServerMsg::Started { pane, .. } = conn
-                    .call_within(
-                        ClientMsg::Run { req: Some(req), name, space, focus },
-                        req,
-                        Duration::from_secs(70),
-                    )
-                    .await?
-                else {
-                    return Err(Fail::Other("unexpected reply to run".into()));
-                };
-                println!("{pane}");
                 Ok(())
             }
             Command::Guidance(GuidanceCommand::Show { agent }) => {

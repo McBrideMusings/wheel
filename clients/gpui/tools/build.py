@@ -16,8 +16,8 @@ runtime; GPUI's own Rust Luau and ghostty-vt are expected. CARGO_TARGET_DIR is h
 client's own crates.
 
 The server goes in through `tools/embed-wheeld.sh` (CONFIGURATION Release or Debug picks the variant):
-it builds the repo's wheeld, `wheel` and `wheel-runner` (into the repo's own target directory) and
-puts `Contents/Helpers/<server name>.wheelserver`, `Helpers/wheel`, `Helpers/wheel-runner`,
+it builds the repo's wheeld, `wheel` and `wheel-commands` (into the repo's own target directory) and
+puts `Contents/Helpers/<server name>.wheelserver`, `Helpers/wheel`, `Helpers/wheel-commands`,
 `Resources/wheel-server.sh` and `Resources/WheelDaemon.plist` in the bundle (CLAUDE.md,
 "Deploying Wheel from inside Wheel").
 

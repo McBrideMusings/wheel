@@ -6,7 +6,7 @@
 # or keyboard. Everything it starts is killed by pid at the end. Needs `kennel`, `jq` and `git` on PATH and a config to
 # copy. `vault add` moves the skill it adds to the Trash as kennel does; the check deletes that copy from ~/.Trash.
 #
-#   tools/kennel-plugin.sh            # uses target/debug/wheeld, wheel and wheel-runner
+#   tools/kennel-plugin.sh            # uses target/debug/wheeld, wheel and wheel-commands
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 WHEELD=${WHEELD:-$ROOT/target/debug/wheeld}
@@ -66,10 +66,10 @@ echo "space $SPACE pane $PANE profile $PROFILE"
 feed() { w plugin feed "$PANE" "$1" --params "$2" --count "${3:-2}" 2> /dev/null | tail -1; }
 D="{\"dir\":\"$T/routed\"}"
 
-check "the [commands] table gives the package wheel-runner commands" "$(w plugin ls --json --space "$SPACE" | python3 -c '
+check "the [commands] table gives the package wheel-commands" "$(w plugin ls --json --space "$SPACE" | python3 -c '
 import json, sys
 p = next(p for p in json.load(sys.stdin) if p["id"] == "kennel")
-print("ok" if (p.get("backend") or {}).get("command") == "wheel-runner commands" else p)')"
+print("ok" if (p.get("backend") or {}).get("command") == "wheel-commands" else p)')"
 
 feed kennel.routes "$D" > "$T/routes0.json"
 check "routes: kennel route list's lines, no route yet" "$(python3 -c '

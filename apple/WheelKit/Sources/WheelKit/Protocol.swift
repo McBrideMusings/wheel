@@ -77,14 +77,10 @@ public enum ClientMsg: Sendable, Equatable {
     /// The folders `agent` ("claude", "codex" or "pi") could run with as its home, and with `path`
     /// what that one folder holds (empty asks about the agent's default); the daemon answers `agentHomes`.
     case agentHomes(req: UInt64?, agent: String, path: String?)
-    /// The `[runner]` commands of `space`'s wheel.toml over this machine's; the daemon answers `runners`.
-    case runnerLs(req: UInt64?, space: String?)
     /// The title-row buttons of `space` (ADR-0037); the daemon answers `titleButtons`.
     case titleButtonLs(req: UInt64?, space: String)
     /// Press title-row button `id` of `space`: the daemon runs its command in the space's directory.
     case titleButtonPress(req: UInt64?, space: String, id: String)
-    /// Run the `[runner]` command `name` in a new terminal pane of `space`; the daemon answers `started`.
-    case run(req: UInt64?, name: String, space: String?, focus: Bool)
     /// Ask every client to show a space or a pane (`space_focused`). The daemon keeps no view of its
     /// own: a client shows what it likes and reports it with `view`.
     case focus(req: UInt64?, space: String?, pane: String?)
@@ -344,13 +340,6 @@ public enum ClientMsg: Sendable, Equatable {
             o = ["op": "title_button_ls", "space": space]; put(req)
         case let .titleButtonPress(req, space, id):
             o = ["op": "title_button_press", "space": space, "id": id]; put(req)
-        case let .runnerLs(req, space):
-            o = ["op": "runner_ls"]; put(req)
-            if let space { o["space"] = space }
-        case let .run(req, name, space, focus):
-            o = ["op": "run", "name": name]; put(req)
-            if let space { o["space"] = space }
-            if focus { o["focus"] = true }
         case let .spaceClose(req, id, ifEmpty):
             o = ["op": "space_close", "id": id]; put(req)
             if ifEmpty { o["if_empty"] = true }
@@ -1048,19 +1037,6 @@ public struct TitleButtonInfo: Sendable, Equatable, Decodable, Identifiable {
     }
 }
 
-/// One `[runner]` entry: a name a person chose, the shell command it runs, and the file that set it.
-public struct RunnerInfo: Sendable, Equatable, Decodable {
-    public let name: String
-    public let command: String
-    public let origin: SettingOrigin
-
-    public init(name: String, command: String, origin: SettingOrigin) {
-        self.name = name
-        self.command = command
-        self.origin = origin
-    }
-}
-
 /// One conversation an agent holds for a directory, as `agent/list` reports it. The agent's
 /// store belongs to the directory, so this can be one a terminal Claude Code agent started.
 public struct ConversationInfo: Sendable, Equatable, Identifiable, Decodable {
@@ -1496,8 +1472,6 @@ public enum ServerMsg: Sendable {
     case titleButtons(req: UInt64, space: String, buttons: [TitleButtonInfo])
     /// A space's title-row buttons changed: its files did, or a state command printed something new.
     case titleButtonsChanged(space: String, buttons: [TitleButtonInfo])
-    /// The `[runner]` commands, in name order, in reply to `runnerLs`.
-    case runners(req: UInt64, runners: [RunnerInfo])
     /// The fixed brief and the guidance files, the one for every agent first, in reply to `guidanceLs`.
     case guidance(req: UInt64, brief: String, given: String, files: [GuidanceFile])
     /// The path `guidancePath` made.
@@ -1542,7 +1516,7 @@ public enum ServerMsg: Sendable {
 
 extension ServerMsg: Decodable {
     private enum K: String, CodingKey {
-        case ev, buttons, req, stream, socket, notice, title, fields, kind, version, log_path, uptime_secs, `protocol`, compat, ops, terms, perms, id, pid, replay_bytes, data, mime, code, turn, state, events, event, agent, perm, choice, message, spaces, clients, pane, term, config, options, url, space, settings, now, board, conversations, more, commands, artifacts, context, footer, view, conversation, agents, shell_integration, login_path, logs, host, dirs, listen, addresses, port, fingerprint, problem, token, expires_ms, devices, device, credential, tools, result, contents, name, address, paired, command, window, to, status, space_status, sessions, path, error, roots, scope, cwd, builtins, edited, runners, homes, checked, found, start, lines, action, arg, procs, login, full, level, text, brief, given, files, truncated, chunk, source, modules, feed, params, value, patch, stale, plugin, plugin_pane, origin, session, artifact, png, width, height, tasks, key, owner, server, done
+        case ev, buttons, req, stream, socket, notice, title, fields, kind, version, log_path, uptime_secs, `protocol`, compat, ops, terms, perms, id, pid, replay_bytes, data, mime, code, turn, state, events, event, agent, perm, choice, message, spaces, clients, pane, term, config, options, url, space, settings, now, board, conversations, more, commands, artifacts, context, footer, view, conversation, agents, shell_integration, login_path, logs, host, dirs, listen, addresses, port, fingerprint, problem, token, expires_ms, devices, device, credential, tools, result, contents, name, address, paired, command, window, to, status, space_status, sessions, path, error, roots, scope, cwd, builtins, edited, homes, checked, found, start, lines, action, arg, procs, login, full, level, text, brief, given, files, truncated, chunk, source, modules, feed, params, value, patch, stale, plugin, plugin_pane, origin, session, artifact, png, width, height, tasks, key, owner, server, done
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -1724,7 +1698,6 @@ extension ServerMsg: Decodable {
         case "dir_roots": self = .dirRoots(req: try c.decode(UInt64.self, forKey: .req), roots: try c.decode([String].self, forKey: .roots))
         case "guidance": self = .guidance(req: try c.decode(UInt64.self, forKey: .req), brief: try c.decode(String.self, forKey: .brief), given: try c.decode(String.self, forKey: .given), files: try c.decode([GuidanceFile].self, forKey: .files))
         case "guidance_path": self = .guidancePath(req: try c.decode(UInt64.self, forKey: .req), path: try c.decode(String.self, forKey: .path))
-        case "runners": self = .runners(req: try c.decode(UInt64.self, forKey: .req), runners: try c.decode([RunnerInfo].self, forKey: .runners))
         case "started": self = .started(req: try c.decode(UInt64.self, forKey: .req), pane: try c.decode(String.self, forKey: .pane), agent: try c.decodeIfPresent(String.self, forKey: .agent))
         case "pane_view":
             self = .paneView(req: try c.decode(UInt64.self, forKey: .req), pane: try c.decode(String.self, forKey: .pane),

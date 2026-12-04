@@ -288,7 +288,7 @@ pub struct AppState {
     pub(crate) embed_seq: std::sync::atomic::AtomicU64,
     /// The refresh runner of each web pane whose artifact declares a command, keyed by pane id.
     pub(crate) refreshers: Mutex<crate::refresh::Refreshers>,
-    /// The wheel.toml watch of each web pane showing the runner or streams built-in, keyed by pane id.
+    /// The wheel.toml watch of each web pane showing the streams built-in, keyed by pane id.
     pub(crate) builtin_feeds: Mutex<HashMap<String, crate::builtin_feed::Feed>>,
     /// Each space's title-row buttons: the `state` output seen and the list clients were told (ADR-0037).
     pub(crate) title_buttons: Mutex<crate::title_buttons::Buttons>,
@@ -3173,10 +3173,6 @@ async fn handle(
             state.artifact_show(&name, scope, space.as_deref()),
             "artifact show",
         ),
-        ClientMsg::RunnerLs { req, space } => match state.runner_ls(space.as_deref()) {
-            Ok(runners) => req.map(|req| ServerMsg::Runners { req, runners }),
-            Err(message) => Some(failed(req, message)),
-        },
         ClientMsg::TitleButtonLs { req, space } => match state.title_buttons(&space) {
             Ok(buttons) => req.map(|req| ServerMsg::TitleButtons {
                 req,
@@ -3282,40 +3278,6 @@ async fn handle(
             if let Some(old) = forwards.insert(format!("agent-events:{req}"), task) {
                 old.abort();
             }
-            None
-        }
-        ClientMsg::Run {
-            req,
-            name,
-            space,
-            focus,
-        } => {
-            let (state, out) = (state.clone(), out.clone());
-            tokio::spawn(async move {
-                let started = match state.settings_space_id(space.as_deref()) {
-                    Ok(space) => state.run_command(&space, &name).await,
-                    Err(e) => Err(e),
-                };
-                if let (true, Ok(pane)) = (focus, &started) {
-                    state.show_pane(pane);
-                }
-                let reply = match (req, started) {
-                    (Some(req), Ok(pane)) => Some(ServerMsg::Started {
-                        req,
-                        pane,
-                        agent: None,
-                        state: None,
-                    }),
-                    (_, Ok(_)) => None,
-                    (req, Err(message)) => {
-                        tracing::warn!(%name, %message, "run failed");
-                        Some(failed(req, message))
-                    }
-                };
-                if let Some(reply) = reply {
-                    let _ = out.send(reply).await;
-                }
-            });
             None
         }
         ClientMsg::SettingsLs { req, space } => {

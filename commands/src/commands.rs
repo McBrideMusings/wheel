@@ -1,4 +1,4 @@
-//! `wheel-runner commands`: Wheel's command backend. `wheeld` runs it, in the package folder, for a
+//! `wheel-commands`: Wheel's command backend. `wheeld` runs it, in the package folder, for a
 //! plugin package whose `wheel-plugin.toml` has a `[commands]` table, so a tool with a command line
 //! gets a Luau pane with no backend of its own (`docs/plugin-runtime.md`, "Command backend").
 //!
@@ -10,7 +10,7 @@
 //! - An action runs its command and answers `{code, stdout, stderr}`, whatever the exit code; a
 //!   run that was killed at its timeout or could not start is the action's error.
 //!
-//! Commands run with `/bin/sh -c` through [`crate::check::bounded_with`], in `params.dir` /
+//! Commands run with `/bin/sh -c` through [`crate::bounded::bounded_with`], in `params.dir` /
 //! `args.dir` when that is an absolute directory, else the package folder, with the params or args
 //! in the environment (`PARAM_<KEY>` and `WHEEL_PARAMS`, `ARG_<KEY>` and `WHEEL_ARGS`), never in
 //! the command text.
@@ -25,7 +25,7 @@ use tokio::sync::{broadcast, mpsc};
 use wheel_plugin_sdk::commands::{self as manifest, Action, Feed, Output};
 use wheel_plugin_sdk::{ActionError, Backend, Call, Subscription};
 
-use crate::check::{bounded_with, Bounded, Wake, OUTPUT_CAP};
+use crate::bounded::{bounded_with, Bounded, Wake, OUTPUT_CAP};
 
 /// How long watched-path events must stop before the feed runs again.
 const QUIET: Duration = Duration::from_millis(150);
@@ -70,7 +70,7 @@ pub async fn run() -> anyhow::Result<i32> {
         backend.action(&name, move |call| invoke(call, action.clone(), folder.clone(), ran.clone()));
     }
     // The guard ends every command still running once this process is gone, however it went.
-    crate::check::guard().map_err(|e| anyhow::anyhow!(e))?;
+    crate::bounded::guard().map_err(|e| anyhow::anyhow!(e))?;
     Ok(backend.run().await)
 }
 
@@ -261,11 +261,12 @@ async fn serve_feed(sub: Subscription, name: String, feed: Arc<Feed>, folder: Ar
         let now = json!({ "value": good, "error": error });
         match &sent {
             None => sub.value(now.clone()),
-            Some(last) => {
-                if let Some(p) = crate::backend::patch(last, &now) {
+            Some(last) if *last != now => {
+                if let Ok(p) = serde_json::to_value(json_patch::diff(last, &now)) {
                     sub.patch(p);
                 }
             }
+            Some(_) => {}
         }
         sent = Some(now);
         // A watched path the command itself touched (a `git status` refreshing the index under a

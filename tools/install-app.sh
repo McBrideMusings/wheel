@@ -32,11 +32,11 @@ say() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
 say "install-app $VARIANT from $ROOT"
 
 [ "$("$ROOT/tools/signing-identity")" = - ] && say "warning: no Apple Development certificate in the keychain; signing ad hoc"
-# wheeld, wheel and wheel-runner build in the repo's target directory and the client in its own, so
+# wheeld, wheel and wheel-commands build in the repo's target directory and the client in its own, so
 # the two cargo builds run at once; build.py's embed step then finds the server binaries built.
 [ "$VARIANT" = release ] && CONFIGURATION=Release || CONFIGURATION=Debug
 SERVER_LOG="$LOG_DIR/deploy-$VARIANT-server.log"
-say "building wheeld, wheel and wheel-runner ($CONFIGURATION); cargo's output is in $SERVER_LOG"
+say "building wheeld, wheel and wheel-commands ($CONFIGURATION); cargo's output is in $SERVER_LOG"
 bash "$ROOT/tools/build-server.sh" "$CONFIGURATION" >"$SERVER_LOG" 2>&1 &
 server_pid=$!
 GPUI_LOG="$LOG_DIR/deploy-$VARIANT-build.log"

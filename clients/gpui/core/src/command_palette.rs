@@ -25,10 +25,9 @@ pub enum Verb {
     NewPane,
     ChangePaneType,
     ShowArtifact,
-    Run,
 }
 impl Verb {
-    pub const ALL: [Verb; 8] = [Verb::SwitchSpace, Verb::CloseSpace, Verb::GoToPane, Verb::ClosePane, Verb::NewPane, Verb::ChangePaneType, Verb::ShowArtifact, Verb::Run];
+    pub const ALL: [Verb; 7] = [Verb::SwitchSpace, Verb::CloseSpace, Verb::GoToPane, Verb::ClosePane, Verb::NewPane, Verb::ChangePaneType, Verb::ShowArtifact];
     pub fn name(self) -> &'static str {
         match self {
             Verb::SwitchSpace => "switchSpace",
@@ -38,7 +37,6 @@ impl Verb {
             Verb::NewPane => "newPane",
             Verb::ChangePaneType => "changePaneType",
             Verb::ShowArtifact => "showArtifact",
-            Verb::Run => "run",
         }
     }
     pub fn title(self) -> &'static str {
@@ -50,7 +48,6 @@ impl Verb {
             Verb::NewPane => "New Pane…",
             Verb::ChangePaneType => "Change Pane Type…",
             Verb::ShowArtifact => "Show Artifact…",
-            Verb::Run => "Run…",
         }
     }
     /// The search field's hint once the verb is chosen.
@@ -62,7 +59,6 @@ impl Verb {
         match self {
             Verb::NewPane => id == "split-right" || id == "split-down",
             Verb::ChangePaneType => id.starts_with("pane-") || id == "switch-view",
-            Verb::Run => id.starts_with("run-"),
             _ => false,
         }
     }
@@ -417,7 +413,7 @@ fn verb_rows(verb: Option<Verb>, spaces: &[OpenSpace], panes: &[OpenPane], artif
             Verb::GoToPane => panes.iter().map(|p| (Item::Pane { id: p.id.clone(), space: p.space.clone(), name: p.name.clone(), space_name: p.space_name.clone() }, vec![format!("Go to {}", p.name), format!("{} {}", p.space_name, p.name)])).collect(),
             Verb::ClosePane => panes.iter().map(|p| (Item::Target { verb, id: p.id.clone(), title: format!("Close Pane {}", p.name), detail: format!("{} · {}", p.space_name, p.id) }, vec![format!("Close Pane {}", p.name), format!("{} {}", p.space_name, p.name)])).collect(),
             Verb::ShowArtifact => artifacts.iter().map(|a| (Item::Artifact { scope: a.scope, name: a.name.clone(), title: a.title.clone() }, vec![format!("Show {}", a.title), a.name.clone()])).collect(),
-            Verb::NewPane | Verb::ChangePaneType | Verb::Run => actions.iter().filter(|a| verb.claims(&a.id)).map(|a| (action_item(a), vec![a.title.clone()])).collect(),
+            Verb::NewPane | Verb::ChangePaneType => actions.iter().filter(|a| verb.claims(&a.id)).map(|a| (action_item(a), vec![a.title.clone()])).collect(),
         }
     };
     let populated: Vec<Verb> = Verb::ALL.into_iter().filter(|v| !targets(*v).is_empty()).collect();
@@ -518,7 +514,7 @@ mod tests {
             vec![OpenPane { id: "p1".into(), space: "s1".into(), space_name: "wheel".into(), name: "Terminal".into() }],
             vec![],
             vec![RecentDir { dir: "/w/other".into(), opened_ms: 5 }, RecentDir { dir: "/w/wheel".into(), opened_ms: 9 }],
-            vec![action("split-right", "Split Right", "⌘D"), action("close-pane", "Close Pane", "⌘W"), action("run-build", "Run build", ""), action("new-space", "New Space…", "⌘T"), action(OPEN_FOLDER_ID, "Open Folder…", "⌘O")],
+            vec![action("split-right", "Split Right", "⌘D"), action("close-pane", "Close Pane", "⌘W"), action("new-space", "New Space…", "⌘T"), action(OPEN_FOLDER_ID, "Open Folder…", "⌘O")],
         );
         p
     }
@@ -527,20 +523,20 @@ mod tests {
     fn the_root_list_is_verbs_then_unclaimed_actions() {
         let p = palette();
         let ids: Vec<String> = p.rows.iter().map(Row::id).collect();
-        assert_eq!(ids, ["verb:switchSpace", "verb:closeSpace", "verb:goToPane", "verb:closePane", "verb:newPane", "verb:run", "action:new-space", "action:close-pane", "action:open-folder"]);
-        assert_eq!(p.rows[8].item.kind(), "open_folder");
+        assert_eq!(ids, ["verb:switchSpace", "verb:closeSpace", "verb:goToPane", "verb:closePane", "verb:newPane", "action:new-space", "action:close-pane", "action:open-folder"]);
+        assert_eq!(p.rows[7].item.kind(), "open_folder");
     }
 
     #[test]
     fn a_verb_lists_its_targets_and_steps_back() {
         let mut p = palette();
-        p.enter(Verb::Run);
+        p.enter(Verb::NewPane);
         assert!(p.is_staged());
-        assert_eq!(p.placeholder(), "Run — pick one");
-        assert_eq!(p.rows.iter().map(Row::id).collect::<Vec<_>>(), ["action:run-build"]);
+        assert_eq!(p.placeholder(), "New Pane — pick one");
+        assert_eq!(p.rows.iter().map(Row::id).collect::<Vec<_>>(), ["action:split-right"]);
         p.leave_stage();
         assert!(!p.is_staged());
-        assert_eq!(p.rows.len(), 9);
+        assert_eq!(p.rows.len(), 8);
     }
 
     #[test]

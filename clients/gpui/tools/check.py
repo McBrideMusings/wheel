@@ -26,7 +26,7 @@ def bundled_server():
     bundle_id = read(server / 'Contents/Info.plist')['CFBundleIdentifier']
     assert source == info['SourceHash'], f'WheelDaemon.plist says {info["SourceHash"]}, the bundled wheeld says {source}'
     assert signed.returncode == 0, f'codesign --verify: {signed.stderr}'
-    assert (contents / 'Resources/wheel-server.sh').exists() and (contents / 'Helpers/wheel').exists() and (contents / 'Helpers/wheel-runner').exists()
+    assert (contents / 'Resources/wheel-server.sh').exists() and (contents / 'Helpers/wheel').exists() and (contents / 'Helpers/wheel-commands').exists()
     assert bundle_id == info['Label'], f'the server bundle is {bundle_id}, the agent label {info["Label"]}'
     return dict(server=str(server), label=info['Label'], instance=info['Instance'], listen=info['Listen'], source=source, signed=True, icon=(server / 'Contents/Resources/ServerIcon.icns').exists())
 

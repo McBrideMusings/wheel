@@ -11,11 +11,11 @@ REPO = pathlib.Path(__file__).resolve().parents[3]
 # The repository's cargo target directory: the client's own CARGO_TARGET_DIR is another workspace's.
 TARGET = pathlib.Path(os.environ.get('WHEEL_FIXTURE_TARGET', REPO / 'target'))
 # `-p wheeld` builds every binary of that package, `wheel-fake-agent` included.
-BUILD = 'cargo build -p wheeld -p wheel-cli -p wheelhouse -p wheel-runner -p turn-feed --bins'
+BUILD = 'cargo build -p wheeld -p wheel-cli -p wheelhouse -p wheel-commands -p turn-feed --bins'
 # The plugin panes the check opens in the GPUI client, one after another in one pane, as `<plugin>/<pane>`:
-# the Wheelhouse views, the component gallery whole, the runner, the turn feed and kennel's Harness pane.
+# the Wheelhouse views, the component gallery whole, the turn feed and kennel's Harness pane.
 PLUGIN_PANES = ['wheelhouse/beads', 'wheelhouse/issues', 'wheelhouse/repo', 'wheelhouse/graph', 'gallery/gallery', 'wheelhouse/prs',
-                'wheelhouse/diff', 'wheelhouse/project', 'wheelhouse/queue', 'runner/runner', 'turn-feed/feed', 'kennel/kennel']
+                'wheelhouse/diff', 'wheelhouse/project', 'wheelhouse/queue', 'turn-feed/feed', 'kennel/kennel']
 # The rows of the `tall` plugin's one pane.
 TALL_ROWS = 80
 
@@ -126,8 +126,7 @@ def wheelhouse_project(root):
     # The artifact the `embeds/web` plugin pane's WebView names, committed so the Repo pane shows a clean tree.
     (project / 'embedded').mkdir()
     (project / 'embedded/index.html').write_text('<!doctype html><html><meta charset="utf-8"><title>Embedded artifact</title><h1>Embedded artifact</h1></html>')
-    # The Runner pane lists its one `[runner]` command.
-    (project / 'wheel.toml').write_text('[artifacts.embedded]\npath="embedded"\n\n[runner]\nfixture-list = "ls"\n')
+    (project / 'wheel.toml').write_text('[artifacts.embedded]\npath="embedded"\n')
     git = lambda *a: subprocess.run(['git', '-C', str(project), *a], check=True, capture_output=True)  # noqa: E731
     git('init', '-q', '-b', 'main')
     git('remote', 'add', 'origin', 'https://github.com/o/fixture.git')
@@ -189,16 +188,16 @@ def fixture():
         pages.mkdir()
         (pages / 'one.html').write_text(browser_page('one', 'Fixture page one'))
         (pages / 'two.html').write_text(browser_page('two', 'Fixture page two'))
-        (project / 'wheel.toml').write_text(f'[artifacts.fixture-html]\npath="html"\n\n[artifacts.fixture-page]\npath="html"\n\n[runner]\nfixture-echo = "echo FIXTURE-RUNNER"\n' + TITLE_PROJECT)
+        (project / 'wheel.toml').write_text(f'[artifacts.fixture-html]\npath="html"\n\n[artifacts.fixture-page]\npath="html"\n' + TITLE_PROJECT)
         (root / 'machine.toml').write_text(machine_file())
         # The Wheelhouse and gallery packages, installed the way a machine installs one: a folder beside the machine file.
         (root / 'plugins').mkdir()
         (root / 'plugins/wheelhouse').symlink_to(REPO / 'plugins/wheelhouse')
         (root / 'plugins/gallery').symlink_to(REPO / 'plugins/gallery')
-        for name in ['runner', 'turn-feed', 'kennel']:
+        for name in ['turn-feed', 'kennel']:
             (root / f'plugins/{name}').symlink_to(REPO / f'plugins/{name}')
-        # The runner's runs and the turn feed's posts stay in the fixture, never in ~/.wheel.
-        env.update(WHEEL_RUNNER_DIR=str(root / 'runs'), TURN_FEED_DIR=str(root / 'turn-feed'))
+        # The turn feed's posts stay in the fixture, never in ~/.wheel.
+        env.update(TURN_FEED_DIR=str(root / 'turn-feed'))
         # A plugin whose one pane is `TALL_ROWS` Text rows and nothing that fills the pane, so the pane scrolls as a whole.
         (root / 'plugins/tall/panes').mkdir(parents=True)
         (root / 'plugins/tall/wheel-plugin.toml').write_text('[plugin]\nid = "tall"\nversion = "0.1.0"\n\n[[pane]]\nid = "tall"\ntitle = "Tall"\nscript = "panes/tall.luau"\n')
@@ -308,8 +307,8 @@ def fixture():
         (root / 'bin/gh').chmod(0o755)
         (root / 'bin/kennel').write_text(FAKE_KENNEL)
         (root / 'bin/kennel').chmod(0o755)
-        # The runner plugin's backend is `wheel-runner backend` on PATH: this build, not an installed one.
-        (root / 'bin/wheel-runner').symlink_to(built('wheel-runner'))
+        # kennel's backend is `wheel-commands` on PATH: this build, not an installed one.
+        (root / 'bin/wheel-commands').symlink_to(built('wheel-commands'))
         env['PATH'] = f"{root / 'bin'}:{env.get('PATH', '')}"
         with socket.socket() as listener:
             listener.bind(('127.0.0.1', 0))

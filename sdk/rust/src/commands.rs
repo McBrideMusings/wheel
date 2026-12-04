@@ -1,5 +1,5 @@
 //! A package's `[commands]` table: feeds and actions that are shell commands, served by Wheel's
-//! command backend (`wheel-runner commands`) so a package needs no backend of its own
+//! command backend (`wheel-commands`) so a package needs no backend of its own
 //! (`docs/plugin-runtime.md`, "Command backend"). `wheeld` reads the table to refuse a bad one and
 //! to give the package its backend; the backend reads it to run the commands. Both use this parser.
 
@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 /// The program `wheeld` runs, in the package folder, for a package with a `[commands]` table.
-pub const BACKEND_COMMAND: &str = "wheel-runner commands";
+pub const BACKEND_COMMAND: &str = "wheel-commands";
 
 /// How a feed command's standard output becomes the feed's value.
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]

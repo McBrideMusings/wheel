@@ -17,7 +17,7 @@ connects to it, and the script reads, per run:
             time of each `Window::draw`, one per 16 ms step
 
 Each reading carries `uptime`'s load averages. Needs the repo's debug wheeld, `wheel`, wheel-fake-agent,
-and wheel-runner (`cargo build -p wheeld -p wheel-cli -p wheel-runner`) and the
+and wheel-commands (`cargo build -p wheeld -p wheel-cli -p wheel-commands`) and the
 GPUI app (`python3 clients/gpui/tools/build.py`).
 Writes results.json and results.md under --out. Never touches the installed Wheel.app or its wheeld.
 """

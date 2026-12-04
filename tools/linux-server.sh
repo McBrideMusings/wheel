@@ -1,7 +1,7 @@
 #!/bin/bash
 # wheeld on the Linux host, the Mac's second deploy target (ADR-0058), split like the Mac's
 # (ADR-0020):
-#   linux-server.sh deploy    cross-compile wheeld, wheel and wheel-runner and stage them on the
+#   linux-server.sh deploy    cross-compile wheeld, wheel and wheel-commands and stage them on the
 #                             host as ~/.local/share/<instance>/server/versions/<source hash>-<cli>/
 #                             (<cli> is 8 hex of the sha256 of `wheel`, so a CLI-only change
 #                             stages a version of its own), never running them
@@ -56,8 +56,8 @@ reach="$("${SSH[@]}" "$HOST" true 2>&1)" || { say "behind: unreachable ($(printf
 
 if [ "$STEP" = deploy ]; then
   BUILD_LOG="$LOG_DIR/deploy-linux-build.log"
-  say "building wheeld, wheel and wheel-runner for $TARGET; cargo's output is in $BUILD_LOG"
-  if ! (cd "$ROOT" && cargo zigbuild --release --target "$TARGET.2.41" -p wheeld -p wheel-cli -p wheel-runner) >"$BUILD_LOG" 2>&1; then
+  say "building wheeld, wheel and wheel-commands for $TARGET; cargo's output is in $BUILD_LOG"
+  if ! (cd "$ROOT" && cargo zigbuild --release --target "$TARGET.2.41" -p wheeld -p wheel-cli -p wheel-commands) >"$BUILD_LOG" 2>&1; then
     tail -5 "$BUILD_LOG"
     fail "build failed (see $BUILD_LOG); nothing was staged"
   fi
@@ -80,7 +80,7 @@ echo "current=$(basename "$(readlink "$root/current" 2>/dev/null || echo none)")
 echo "pid=$(systemctl --user show -p MainPID --value "$1.service" 2>/dev/null || echo 0)"
 EOF
 )"
-  report="$(tar -C "$ROOT/target/$TARGET/release" -cf - wheeld wheel wheel-runner | remote "$stage")" ||
+  report="$(tar -C "$ROOT/target/$TARGET/release" -cf - wheeld wheel wheel-commands | remote "$stage")" ||
     fail "staging on the host failed; nothing new was staged"
   staged="$(sed -n 's/^staged=//p' <<<"$report")"
   current="$(sed -n 's/^current=//p' <<<"$report")"

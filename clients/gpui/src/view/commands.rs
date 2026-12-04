@@ -40,7 +40,6 @@ pub enum Pending {
 #[derive(Debug, Default)]
 pub struct PaletteReqs {
     pub recent: Option<u64>,
-    pub runners: Option<u64>,
     pub artifacts: Option<u64>,
     pub roots: Option<u64>,
     pub dirs: HashMap<u64, String>,
@@ -142,9 +141,6 @@ impl Client {
                 }
                 if let Some(mode) = other.strip_prefix("mode-") {
                     return self.mode_offered(mode);
-                }
-                if let Some(name) = other.strip_prefix("run-") {
-                    return up && self.runners_space == self.space_id && self.runners.iter().any(|r| r == name);
                 }
                 false
             }
@@ -275,8 +271,6 @@ impl Client {
                     self.press_plugin(id);
                 } else if let Some(mode) = other.strip_prefix("mode-") {
                     self.set_mode(mode);
-                } else if let Some(name) = other.strip_prefix("run-") {
-                    self.start_runner(name);
                 }
             }
         }
@@ -499,7 +493,6 @@ impl Client {
         self.menu = None;
         self.refresh_command_palette();
         self.ask_recent_dirs();
-        self.ask_runners();
         self.ask_palette_artifacts();
         if mode == Mode::NewSpace {
             self.ask_roots();
@@ -542,13 +535,6 @@ impl Client {
         self.palette_reqs.recent = Some(req);
         self.send(&ClientMsg::SpaceRecent { req: Some(req) });
     }
-    /// Ask for the shown space's `[runner]` commands; another space's never stand in while it answers.
-    pub fn ask_runners(&mut self) {
-        let (true, Some(space)) = (self.link == Link::Up, self.space_id.clone()) else { return };
-        let req = self.req();
-        self.palette_reqs.runners = Some(req);
-        self.send(&ClientMsg::RunnerLs { req: Some(req), space: Some(space) });
-    }
     fn ask_palette_artifacts(&mut self) {
         self.palette_artifacts.clear();
         let (true, Some(space)) = (self.link == Link::Up, self.space_id.clone()) else { return };
@@ -575,11 +561,6 @@ impl Client {
         match message {
             ServerMsg::SpaceRecent { req, dirs } if self.palette_reqs.recent == Some(*req) => {
                 self.recent_dirs = dirs.clone();
-                self.refresh_command_palette();
-            }
-            ServerMsg::Runners { req, runners } if self.palette_reqs.runners == Some(*req) => {
-                self.runners = runners.iter().map(|r| r.name.clone()).collect();
-                self.runners_space = self.space_id.clone();
                 self.refresh_command_palette();
             }
             ServerMsg::Artifacts { req, artifacts, .. } if self.palette_reqs.artifacts == Some(*req) => {
@@ -617,7 +598,7 @@ impl Client {
         }
         let spaces: Vec<OpenSpace> = self.spaces.iter().map(|s| OpenSpace { id: s.id.clone(), name: s.name.clone(), dir: s.cwd.clone() }).collect();
         let panes: Vec<OpenPane> = self.spaces.iter().flat_map(|s| leaves_of(&s.root).into_iter().map(|l| OpenPane { id: l.id.clone(), space: s.id.clone(), space_name: s.name.clone(), name: palette_name(l) })).collect();
-        let actions: Vec<PaletteAction> = self.all_actions().into_iter().chain(actions::runner_actions(&self.runners)).chain(actions::title_button_actions(&self.title_button_rows()))
+        let actions: Vec<PaletteAction> = self.all_actions().into_iter().chain(actions::title_button_actions(&self.title_button_rows()))
             .filter(|a| self.action_enabled(&a.id))
             .map(|a| PaletteAction { shortcut: self.keymap.symbol(&a.id), id: a.id, title: a.title })
             .collect();
@@ -730,11 +711,6 @@ impl Client {
     /// Make a space for `dir` in the session shown, and show it.
     pub fn create_space(&mut self, dir: &str) {
         self.send(&ClientMsg::SpaceCreate { req: None, cwd: dir.to_owned(), name: None, focus: true, background: false, pane: None, session: self.session_id.clone() });
-    }
-    /// Run `[runner]` command `name` of the shown space in a new terminal pane, as `wheel run` does.
-    fn start_runner(&mut self, name: &str) {
-        let Some(space) = self.space_id.clone() else { return };
-        self.send(&ClientMsg::Run { req: None, name: name.to_owned(), space: Some(space), focus: false });
     }
     /// Tell the pane host where the window-wide overlay is, so the native views leave it a hole and
     /// the GPUI view takes the keyboard while one is open.

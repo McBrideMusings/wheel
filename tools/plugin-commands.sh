@@ -1,11 +1,11 @@
 #!/bin/bash
 # Check Wheel's command backend (wheel-pmf2.5.3) against a throwaway wheeld: the fixture
 # tools/fixtures/plugins/commands has a manifest and a pane script and no backend; its [commands]
-# table gives it `wheel-runner commands`. Reads its feeds and runs its actions as its pane, through
+# table gives it `wheel-commands`. Reads its feeds and runs its actions as its pane, through
 # `wheel plugin feed` and `wheel plugin action`. Prints PASS or FAIL per check. Uses no GUI, focus,
 # mouse or keyboard. Everything it starts is killed by pid at the end.
 #
-#   tools/plugin-commands.sh            # uses target/debug/wheeld, wheel and wheel-runner
+#   tools/plugin-commands.sh            # uses target/debug/wheeld, wheel and wheel-commands
 #   WHEELD=... WHEEL=... tools/plugin-commands.sh
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -49,11 +49,11 @@ echo "space $SPACE pane $PANE"
 
 # 1 the [commands] table gives the package the command backend.
 w plugin ls --json --space "$SPACE" > "$T/ls.json"
-check "plugin ls names wheel-runner commands as the backend" "$(python3 -c '
+check "plugin ls names wheel-commands as the backend" "$(python3 -c '
 import json, sys
 p = next(p for p in json.load(open(sys.argv[1])) if p["id"] == "cmd")
 b = p.get("backend") or {}
-print("ok" if b.get("command") == "wheel-runner commands" and b.get("watch") == ["wheel-plugin.toml"] else p)
+print("ok" if b.get("command") == "wheel-commands" and b.get("watch") == ["wheel-plugin.toml"] else p)
 ' "$T/ls.json")"
 
 # 2 case 1: a JSON feed on an interval; the value changes and arrives as a patch.

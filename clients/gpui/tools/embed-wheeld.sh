@@ -42,9 +42,9 @@ codesign --force --sign "${SIGN_IDENTITY:--}" "$SERVER"
 mkdir -p "$CONTENTS/Helpers"
 cp -p "$REPO/target/$PROFILE/wheel" "$CONTENTS/Helpers/wheel"
 codesign --force --sign "${SIGN_IDENTITY:--}" "$CONTENTS/Helpers/wheel"
-# The runner process: wheeld links it into the bin directory beside `wheel`, where the runner plugin's backend command (`wheel-runner backend`) finds it.
-cp -p "$REPO/target/$PROFILE/wheel-runner" "$CONTENTS/Helpers/wheel-runner"
-codesign --force --sign "${SIGN_IDENTITY:--}" "$CONTENTS/Helpers/wheel-runner"
+# The command backend: wheeld links it into the bin directory beside `wheel`, where a package's `[commands]` table (`wheel-commands`) finds it.
+cp -p "$REPO/target/$PROFILE/wheel-commands" "$CONTENTS/Helpers/wheel-commands"
+codesign --force --sign "${SIGN_IDENTITY:--}" "$CONTENTS/Helpers/wheel-commands"
 
 cp -p "$HERE/server/wheel-server.sh" "$CONTENTS/Resources/wheel-server.sh"
 

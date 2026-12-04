@@ -76,12 +76,6 @@ pub fn title_button_actions(buttons: &[(String, String)]) -> Vec<Action> {
     buttons.iter().map(|(id, tip)| Action { id: format!("title-{id}"), title: if tip.is_empty() { id.clone() } else { tip.clone() }, keys: None }).collect()
 }
 
-/// One "Run" row per `[runner]` command of the active space. Only the palette lists these, so
-/// no key is bound to one: which runners there are changes with the space.
-pub fn runner_actions(runners: &[String]) -> Vec<Action> {
-    runners.iter().map(|name| Action { id: format!("run-{name}"), title: format!("Run {name}"), keys: None }).collect()
-}
-
 /// Each action with its built-in key: what the `keybind` setting applies over.
 pub fn defaults(all: &[Action]) -> Vec<(&str, Option<&str>)> {
     all.iter().map(|a| (a.id.as_str(), a.keys.as_deref())).collect()

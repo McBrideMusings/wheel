@@ -1,5 +1,7 @@
-//! Per-command status checks: the readout `status = { kind = … }` on a `[runner]` entry names.
-//! Every check is bounded by [`TIMEOUT`], so a hung host or script delays one readout only.
+//! Bounded shell commands: each runs with `/bin/sh -c` in its own process group, is killed at its
+//! limit or when cancelled, and keeps at most [`OUTPUT_CAP`] bytes of each stream. The guard,
+//! `wheel-commands __guard`, ends every command still running once the process that started them
+//! is gone, however it went.
 
 use std::fs::File;
 use std::io::{BufRead, Read};
@@ -7,70 +9,9 @@ use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::OnceLock;
 use std::time::Duration;
-
-use crate::config::StatusCheck;
-
-pub const TIMEOUT: Duration = Duration::from_secs(5);
-
-/// One readout: whether the check succeeded and the text to show.
-#[derive(Clone, Debug, PartialEq, serde::Serialize)]
-pub struct Reading {
-    pub up: bool,
-    pub text: String,
-}
-
-fn down(text: impl ToString) -> Reading {
-    Reading { up: false, text: text.to_string() }
-}
-
-pub fn run(check: &StatusCheck, cwd: &Path) -> Reading {
-    match check {
-        StatusCheck::Http { url } => match get(url) {
-            Ok(_) => Reading { up: true, text: "up".into() },
-            Err(e) => down(e),
-        },
-        StatusCheck::Json { url, pull } => match get(url).and_then(|body| pull_path(&body, pull)) {
-            Ok(text) => Reading { up: true, text },
-            Err(e) => down(e),
-        },
-        StatusCheck::Command { run } => command(run, cwd),
-    }
-}
-
-fn get(url: &str) -> Result<String, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(TIMEOUT))
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .build()
-        .into();
-    let mut resp = agent.get(url).call().map_err(|e| e.to_string())?;
-    let code = resp.status().as_u16();
-    if !(200..400).contains(&code) {
-        return Err(format!("HTTP {code}"));
-    }
-    resp.body_mut().with_config().limit(16 << 20).read_to_string().map_err(|e| e.to_string())
-}
-
-/// The value at a dotted path (`data.0.name`) of a JSON document, as text.
-fn pull_path(body: &str, path: &str) -> Result<String, String> {
-    let doc: serde_json::Value = serde_json::from_str(body).map_err(|e| format!("not JSON: {e}"))?;
-    let mut at = &doc;
-    for key in path.split('.').filter(|k| !k.is_empty()) {
-        at = match at {
-            serde_json::Value::Array(a) => key.parse::<usize>().ok().and_then(|i| a.get(i)),
-            other => other.get(key),
-        }
-        .ok_or_else(|| format!("no {path} in the answer"))?;
-    }
-    Ok(match at {
-        serde_json::Value::String(s) => s.clone(),
-        other => other.to_string(),
-    })
-}
 
 /// The most of each output stream a bounded command keeps; the rest is read and dropped.
 pub const OUTPUT_CAP: usize = 4 << 20;
@@ -86,13 +27,6 @@ pub struct Bounded {
     pub cancelled: bool,
     /// Standard output passed [`OUTPUT_CAP`] and lost its end.
     pub cut: bool,
-}
-
-impl Bounded {
-    /// The first line of standard output.
-    pub fn first_line(&self) -> &str {
-        self.stdout.lines().next().unwrap_or("")
-    }
 }
 
 /// What ends a bounded command's wait: its exit, or a caller that no longer wants it.
@@ -181,15 +115,10 @@ pub fn bounded_with(
     Ok(Bounded { code, stdout, stderr, timed_out, cancelled, cut })
 }
 
-/// [`bounded_with`] with no added environment and no way to cancel.
-pub fn bounded(run: &str, cwd: &Path, limit: Duration) -> Result<Bounded, String> {
-    bounded_with(run, cwd, &[], limit, channel())
-}
-
 /// The write end of the pipe the guard reads, once [`guard`] started it.
 static GUARD: OnceLock<File> = OnceLock::new();
 
-/// Start the guard, `wheel-runner __guard`, for a process that serves bounded commands. Each
+/// Start the guard, `wheel-commands __guard`, for a process that serves bounded commands. Each
 /// command runs in its own process group, outside this process's group, so when `wheeld` kills
 /// that group, or this process dies any other way, nothing here can end the commands. The guard
 /// runs in its own session and reads a pipe only this process writes: it learns each command's
@@ -229,7 +158,7 @@ fn tell(fd: RawFd, sign: u8, group: i32) {
     unsafe { libc::write(fd, line.as_ptr().cast(), 2 + at) };
 }
 
-/// `wheel-runner __guard`: hold the groups standard input names (`+<group>` adds, `-<group>`
+/// `wheel-commands __guard`: hold the groups standard input names (`+<group>` adds, `-<group>`
 /// removes) until it closes, then kill each group still held.
 pub fn hold(from: impl BufRead) {
     let mut groups = std::collections::BTreeSet::new();
@@ -252,39 +181,27 @@ pub fn hold(from: impl BufRead) {
     }
 }
 
-fn command(run: &str, cwd: &Path) -> Reading {
-    match bounded(run, cwd, TIMEOUT) {
-        Err(e) => down(e),
-        Ok(b) if b.timed_out => down(format!("timed out after {}s", TIMEOUT.as_secs())),
-        Ok(b) if b.code == Some(0) => Reading { up: true, text: if b.first_line().is_empty() { "up".into() } else { b.first_line().to_string() } },
-        Ok(b) => down(if b.first_line().is_empty() { format!("exit {}", b.code.map(|c| c.to_string()).unwrap_or_else(|| "signal".into())) } else { b.first_line().to_string() }),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc::channel;
     use std::time::Instant;
 
-    #[test]
-    fn a_dotted_path_reads_objects_and_arrays() {
-        assert_eq!(pull_path(r#"{"a":{"b":[{"c":"x"},2]}}"#, "a.b.0.c").unwrap(), "x");
-        assert_eq!(pull_path(r#"{"a":{"b":[{"c":"x"},2]}}"#, "a.b.1").unwrap(), "2");
-        assert!(pull_path(r#"{"a":1}"#, "a.b").is_err());
-        assert!(pull_path("nope", "a").is_err());
+    fn bounded(run: &str, cwd: &Path, limit: Duration) -> Result<Bounded, String> {
+        bounded_with(run, cwd, &[], limit, channel())
     }
 
     #[test]
-    fn a_command_check_ends_at_the_limit_even_when_a_child_holds_the_pipe() {
+    fn a_bounded_command_ends_at_the_limit_even_when_a_child_holds_the_pipe() {
         let tmp = std::env::temp_dir();
         let b = bounded("sleep 30 & echo up", &tmp, Duration::from_secs(1)).unwrap();
-        assert_eq!((b.code, b.first_line()), (Some(0), "up"));
+        assert_eq!((b.code, b.stdout.as_str()), (Some(0), "up\n"));
         let b = bounded("sleep 30", &tmp, Duration::from_millis(200)).unwrap();
         assert!(b.timed_out);
     }
 
     #[test]
-    fn a_command_check_keeps_output_and_env_and_cuts_at_the_cap() {
+    fn a_bounded_command_keeps_output_and_env_and_cuts_at_the_cap() {
         let tmp = std::env::temp_dir();
         let b = bounded("yes | head -c 300000; echo end", &tmp, Duration::from_secs(5)).unwrap();
         assert!(!b.timed_out && b.code == Some(0));
@@ -295,7 +212,7 @@ mod tests {
     }
 
     #[test]
-    fn a_command_check_ends_when_cancelled() {
+    fn a_bounded_command_ends_when_cancelled() {
         let tmp = std::env::temp_dir();
         let (tx, rx) = channel();
         let cancel = tx.clone();
@@ -325,11 +242,4 @@ mod tests {
         struck.wait().unwrap();
     }
 
-    #[test]
-    fn a_command_check_reads_exit_and_first_line() {
-        let tmp = std::env::temp_dir();
-        assert_eq!(run(&StatusCheck::Command { run: "echo v1.2; echo more".into() }, &tmp), Reading { up: true, text: "v1.2".into() });
-        assert_eq!(run(&StatusCheck::Command { run: "echo broken; exit 3".into() }, &tmp), Reading { up: false, text: "broken".into() });
-        assert_eq!(run(&StatusCheck::Command { run: "exit 4".into() }, &tmp), Reading { up: false, text: "exit 4".into() });
-    }
 }

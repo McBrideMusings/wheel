@@ -1070,77 +1070,6 @@ struct Layer {
     problems: BTreeMap<&'static str, String>,
 }
 
-/// One `[runner]` entry as a file sets it: its command, and what to say before running it.
-#[derive(Debug, PartialEq)]
-struct Runner {
-    command: String,
-    confirm: Option<String>,
-}
-
-/// The `[runner]` table of one `wheel.toml`, keyed by name. A value is a command string, or a table
-/// with a `command` string and an optional `confirm` string; a table with neither a command nor an
-/// entry's own fields is a group, and its entries are named by their dotted path (`walk_runners`). A
-/// file that is missing, unreadable or not TOML has none, and the last two are logged.
-fn runners(path: &Path) -> Vec<(String, Runner)> {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    let table: toml::Table = match toml::from_str(&text) {
-        Ok(table) => table,
-        Err(e) => {
-            tracing::warn!(path = %path.display(), error = %e, "a wheel.toml is not valid TOML; it names no runners");
-            return Vec::new();
-        }
-    };
-    let Some(runner) = table.get("runner").and_then(|r| r.as_table()) else {
-        return Vec::new();
-    };
-    let text = |value: Option<&toml::Value>| {
-        value
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.trim().is_empty())
-            .map(String::from)
-    };
-    let mut found = Vec::new();
-    walk_runners(path, runner, "", &text, &mut found);
-    found
-}
-
-/// The entries of one `[runner]` level, named by their dotted path. A table with a `command` is an
-/// entry; a table holding an entry's own fields (`confirm`, `requires`, `worktree`, `status`, `desc`,
-/// `name`) but no `command` is skipped; any other table is a group whose entries are named
-/// `<group>.<key>`.
-fn walk_runners(
-    path: &Path,
-    table: &toml::Table,
-    prefix: &str,
-    text: &dyn Fn(Option<&toml::Value>) -> Option<String>,
-    found: &mut Vec<(String, Runner)>,
-) {
-    for (key, value) in table {
-        let name = format!("{prefix}{key}");
-        let runner = match value {
-            toml::Value::Table(t) => match text(t.get("command")) {
-                Some(command) => Some(Runner { command, confirm: text(t.get("confirm")) }),
-                None => {
-                    let own = ["confirm", "requires", "worktree", "status", "desc", "name"];
-                    if own.iter().any(|k| t.contains_key(*k)) {
-                        tracing::warn!(path = %path.display(), %name, "a [runner] table has no command; it is ignored");
-                    } else {
-                        walk_runners(path, t, &format!("{name}."), text, found);
-                    }
-                    continue;
-                }
-            },
-            other => text(Some(other)).map(|command| Runner { command, confirm: None }),
-        };
-        match runner {
-            Some(r) => found.push((name, r)),
-            None => tracing::warn!(path = %path.display(), %name, kind = value.type_str(), "a [runner] entry is neither a non-empty command nor a table; it is ignored"),
-        }
-    }
-}
-
 /// What one `wheel.toml` sets. A file that is not there sets nothing, which is not a problem. A
 /// file that cannot be read or parsed, and a value the key does not take, each set nothing and are
 /// reported as a problem on every key they could have set: the layer below is in force, and a
@@ -1282,31 +1211,6 @@ impl AppState {
         self.settings_space(space)?
             .map(|(id, _)| id)
             .ok_or_else(|| "no space to run in; run from a Wheel pane, or name one with --space".into())
-    }
-
-    /// The `[runner]` entries: this machine's file under the space's, name by name, in name
-    /// order. Any key is a name; its value is the shell command, or a table holding `command` and
-    /// an optional `confirm`. Any other entry is skipped and logged.
-    pub fn runner_ls(&self, space: Option<&str>) -> Result<Vec<wheel_proto::RunnerInfo>, String> {
-        let mut found: BTreeMap<String, wheel_proto::RunnerInfo> = BTreeMap::new();
-        let mut read = |path: PathBuf, origin: SettingOrigin| {
-            for (name, runner) in runners(&path) {
-                found.insert(
-                    name.clone(),
-                    wheel_proto::RunnerInfo {
-                        name,
-                        command: runner.command,
-                        confirm: runner.confirm,
-                        origin,
-                    },
-                );
-            }
-        };
-        read(self.machine_file(), SettingOrigin::Machine);
-        if let Some((_, cwd)) = self.settings_space(space)? {
-            read(Path::new(&cwd).join(FILE), SettingOrigin::Project);
-        }
-        Ok(found.into_values().collect())
     }
 
     /// Which space a settings call resolves its project layer against, and that space's directory:
@@ -1887,51 +1791,6 @@ mod tests {
         assert!(super::ordered("branch,branch", &words).unwrap_err().contains("twice"));
     }
 
-    #[test]
-    fn runners_reads_any_string_key_and_skips_the_rest() {
-        let dir = crate::test_support::scratch();
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("wheel.toml");
-        std::fs::write(
-            &path,
-            "[runner]\nship = \"make deploy\"\n\"build:css\" = \"npm run build:css\"\nbad = 3\nblank = \"  \"\nrestart = { command = \"make restart\", confirm = \"Ends every agent.\" }\nnone = { confirm = \"x\" }\n",
-        )
-        .unwrap();
-        let plain = |command: &str| super::Runner {
-            command: command.to_string(),
-            confirm: None,
-        };
-        assert_eq!(
-            super::runners(&path),
-            [
-                ("build:css".to_string(), plain("npm run build:css")),
-                (
-                    "restart".to_string(),
-                    super::Runner {
-                        command: "make restart".to_string(),
-                        confirm: Some("Ends every agent.".to_string())
-                    }
-                ),
-                ("ship".to_string(), plain("make deploy")),
-            ]
-        );
-        assert!(super::runners(&dir.join("missing.toml")).is_empty());
-    }
-
-    #[test]
-    fn runners_names_a_nested_entry_by_its_dotted_path() {
-        let dir = crate::test_support::scratch();
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("wheel.toml");
-        std::fs::write(
-            &path,
-            "[runner.wheel.dev.deploy]\ncommand = \"make deploy-dev\"\nname = \"Deploy\"\n\n[runner.proto.terrarium]\nbuild = \"bun run build\"\n\n[runner.lost]\nconfirm = \"x\"\n",
-        )
-        .unwrap();
-        let names: Vec<String> = super::runners(&path).into_iter().map(|(n, _)| n).collect();
-        assert_eq!(names, ["proto.terrarium.build", "wheel.dev.deploy"]);
-    }
-
     use super::*;
 
     /// The server makes the empty file a client is about to open, and leaves an existing one alone.
@@ -1949,9 +1808,9 @@ mod tests {
         assert!(!machine.exists());
         state.settings_file_ensure(None, true).unwrap();
         assert_eq!(std::fs::read_to_string(&machine).unwrap(), "");
-        std::fs::write(&machine, "[runner]\nship = \"make\"\n").unwrap();
+        std::fs::write(&machine, "[streams]\nship = \"make\"\n").unwrap();
         state.settings_file_ensure(None, true).unwrap();
-        assert_eq!(std::fs::read_to_string(&machine).unwrap(), "[runner]\nship = \"make\"\n");
+        assert_eq!(std::fs::read_to_string(&machine).unwrap(), "[streams]\nship = \"make\"\n");
         assert!(state.settings_file_ensure(None, false).is_err());
     }
 

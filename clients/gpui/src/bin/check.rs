@@ -6676,7 +6676,7 @@ async fn host_plugin(connection: &mut Connection, layouts: &mut usize, window: C
 /// Whether the tree `entries` of plugin pane `what` shows its content rather than a loading line:
 /// Beads, Issues and PRs their Actions button, Graph its count, the gallery its last class's heading,
 /// dialogs its Show alert, the embeds panes their AgentChat or Map, Diff its scope picker, Project its
-/// Edit vision, Queue its first group, Runner the fixture's command, the turn feed its empty line and
+/// Edit vision, Queue its first group, the turn feed its empty line and
 /// kennel this folder's profile.
 fn plugin_drawn(what: &str, entries: &[PluginEntry]) -> bool {
     let text = |want: &dyn Fn(&str) -> bool| entries.iter().any(|(_, _, t)| want(t));
@@ -6686,7 +6686,6 @@ fn plugin_drawn(what: &str, entries: &[PluginEntry]) -> bool {
         "diff" => kind("ChoicePicker"),
         "project" => text(&|t| t == "Edit vision"),
         "queue" => text(&|t| t.starts_with("NEEDS YOU")),
-        "runner" => text(&|t| t.contains("fixture-list")),
         "feed" => text(&|t| t.starts_with("No posts yet")),
         "kennel" => text(&|t| t.contains("profile: fixture")),
         "graph" => text(&|t| t.contains(" open issues")),
@@ -7839,7 +7838,7 @@ async fn dialogs_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     Ok(json!({"components": ours.len(), "dialogs": dialogs, "table": table, "selected": st["selected"], "opened": st["opened"]}))
 }
 
-/// The command palette, key bindings, Run…, the shortcut sheet and ⌘W.
+/// The command palette, key bindings, the shortcut sheet and ⌘W.
 /// Every one-line field the client draws is a text input: each opened as its control opens it,
 /// emptied with ⌘A Backspace, given the pasteboard with ⌘V, and copied back with ⌘A ⌘C; Esc
 /// closes it. Keys go through the window's own dispatch, as typed keys do.
@@ -7935,8 +7934,8 @@ async fn command_palette(run: Run, cli_path: String, terms: Vec<&String>, cx: &m
     let Run { mut connection, mut layouts, window, native, markers, output } = run;
     // The command palette, the key bindings and the shortcut sheet (CommandActions.swift,
     // KeyBindings.swift, ShortcutSheet.swift): a bound key pressed while a terminal holds the
-    // keyboard runs its action; the palette lists the verbs, the actions and the fixture's
-    // `[runner]` entry and runs them; the `keybind` setting moves a key; ⌘/ shows the sheet;
+    // keyboard runs its action; the palette lists the verbs and the actions and runs
+    // them; the `keybind` setting moves a key; ⌘/ shows the sheet;
     // ⌘W on a shell asks first.
     let leaves = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.scene().0.into_iter().map(|p| (p.leaf.id, p.leaf.kind)).collect::<Vec<_>>());
     let post = |native: &Native, ch: char, command: bool| native.call(json!({"op":"post_key","text":ch.to_string(),"code":keycode(ch),"command":command}));
@@ -7965,16 +7964,16 @@ async fn command_palette(run: Run, cli_path: String, terms: Vec<&String>, cx: &m
     }
     let actions_so_far = window.update(cx, |c, _, _| c.actions_log.clone())?;
     let root_rows = root_rows.ok_or_else(|| anyhow::anyhow!("⌘K in a terminal opened no command palette; actions {actions_so_far:?}"))?;
-    // The fixture's runner and the space's artifacts arrive with `runners` and `artifacts`, after the palette opened.
+    // The space's artifacts arrive with `artifacts`, after the palette opened.
     let mut root_rows = root_rows;
     for _ in 0..100 {
         pump(&mut connection, 100, &mut layouts, window, cx).await?;
         root_rows = window.update(cx, |c, _, _| c.command_palette.as_ref().map(|p| p.rows.iter().map(|r| r.id()).collect::<Vec<_>>()).unwrap_or_default())?;
-        if root_rows.iter().any(|r| r == "verb:run") && root_rows.iter().any(|r| r == "verb:showArtifact") {
+        if root_rows.iter().any(|r| r == "verb:showArtifact") {
             break;
         }
     }
-    for want in ["verb:switchSpace", "verb:goToPane", "verb:closePane", "verb:newPane", "verb:changePaneType", "verb:showArtifact", "verb:run", "action:new-space", "action:close-pane", "action:command-palette", "action:shortcuts", "action:focus-next"] {
+    for want in ["verb:switchSpace", "verb:goToPane", "verb:closePane", "verb:newPane", "verb:changePaneType", "verb:showArtifact", "action:new-space", "action:close-pane", "action:command-palette", "action:shortcuts", "action:focus-next"] {
         ensure!(root_rows.iter().any(|r| r == want), "the palette's root list lacks {want}: {root_rows:?}");
     }
     for ch in "split r".chars() {
@@ -7997,37 +7996,6 @@ async fn command_palette(run: Run, cli_path: String, terms: Vec<&String>, cx: &m
     ensure!(after_split.len() == panes_before.len() + 1, "Split Right from the palette made no pane: {panes_before:?} -> {after_split:?}");
     ensure!(window.update(cx, |c, _, _| c.command_palette.is_none())?, "the palette stayed open after running an action");
     let split_pane = after_split.iter().find(|p| !panes_before.iter().any(|b| b.0 == p.0)).map(|p| p.0.clone()).unwrap();
-    // Run… lists the fixture's runner; running it opens a terminal pane that prints its line.
-    post(&native, 'k', true);
-    tick(cx, 200).await;
-    for _ in 0..100 {
-        pump(&mut connection, 100, &mut layouts, window, cx).await?;
-        if window.update(cx, |c, _, _| c.command_palette.as_ref().is_some_and(|p| p.rows.iter().any(|r| r.id() == "verb:run")))? {
-            break;
-        }
-    }
-    for ch in "fixture-echo".chars() {
-        post(&native, ch, false);
-        tick(cx, 30).await;
-    }
-    draw(window, None, cx)?;
-    let runner_rows = window.update(cx, |c, _, _| c.command_palette.as_ref().map(|p| p.rows.iter().map(|r| (r.id(), r.item.title())).collect::<Vec<_>>()).unwrap_or_default())?;
-    ensure!(runner_rows.first().map(|r| r.0.as_str()) == Some("action:run-fixture-echo") && runner_rows[0].1 == "Run fixture-echo", "typing the runner's name listed {runner_rows:?}");
-    native.call(json!({"op":"post_key","text":"\r","code":36}));
-    let mut after_run = after_split.clone();
-    for _ in 0..100 {
-        pump(&mut connection, 100, &mut layouts, window, cx).await?;
-        after_run = leaves(cx)?;
-        if after_run.len() == after_split.len() + 1 {
-            break;
-        }
-    }
-    ensure!(after_run.len() == after_split.len() + 1, "Run fixture-echo made no pane: {after_split:?} -> {after_run:?}");
-    let runner_pane = after_run.iter().find(|p| !after_split.iter().any(|b| b.0 == p.0)).map(|p| p.0.clone()).unwrap();
-    ensure!(after_run.iter().any(|p| p.0 == runner_pane && p.1 == "terminal"), "the runner's pane is not a terminal: {after_run:?}");
-    draw(window, None, cx)?;
-    let ran = until_state(&mut connection, &mut layouts, window, "the runner's terminal printing its line", |s| viewport(s, &runner_pane).lines().any(|l| l.trim() == "FIXTURE-RUNNER"), cx).await?;
-    let runner_viewport = viewport(&ran, &runner_pane);
     // The shortcut sheet: ⌘/ opens it with the keymap's keys, Esc closes it.
     post(&native, '/', true);
     let mut sheet = None;
@@ -8072,15 +8040,15 @@ async fn command_palette(run: Run, cli_path: String, terms: Vec<&String>, cx: &m
     tick(cx, 200).await;
     draw(window, None, cx)?;
     post(&native, 'e', true);
-    let mut after_rebind = after_run.clone();
+    let mut after_rebind = after_split.clone();
     for _ in 0..100 {
         pump(&mut connection, 100, &mut layouts, window, cx).await?;
         after_rebind = leaves(cx)?;
-        if after_rebind.len() == after_run.len() + 1 {
+        if after_rebind.len() == after_split.len() + 1 {
             break;
         }
     }
-    ensure!(after_rebind.len() == after_run.len() + 1, "⌘E after the rebind split nothing: {after_run:?} -> {after_rebind:?}; actions {:?}", window.update(cx, |c, _, _| c.actions_log.clone())?);
+    ensure!(after_rebind.len() == after_split.len() + 1, "⌘E after the rebind split nothing: {after_split:?} -> {after_rebind:?}; actions {:?}", window.update(cx, |c, _, _| c.actions_log.clone())?);
     // The menu bar: the Wheel menu's About, Settings… and Quit, File, Edit, View and Window, and
     // View › Split Right labelled with the key the setting moved it to.
     let mut menu = serde_json::Value::Null;
@@ -8164,9 +8132,9 @@ async fn command_palette(run: Run, cli_path: String, terms: Vec<&String>, cx: &m
     // The later sections want the shell back at its prompt.
     route(window, "/term/type", &[("pane", terms[0].as_str()), ("text", "\u{3}")], "", cx).await?;
     pump(&mut connection, 300, &mut layouts, window, cx).await?;
-    let commands_report = json!({"root_rows": root_rows, "split_query": query, "split_pane": split_pane, "runner_pane": runner_pane, "runner_viewport": runner_viewport,
+    let commands_report = json!({"root_rows": root_rows, "split_query": query, "split_pane": split_pane,
         "sheet_groups": sheet.iter().map(|g| json!({"name": g.0, "rows": g.1.len()})).collect::<Vec<_>>(), "rebound_key": moved_key,
-        "panes": {"before": panes_before.len(), "after_split": after_split.len(), "after_run": after_run.len(), "after_rebind": after_rebind.len(), "after_close": after_close.len()},
+        "panes": {"before": panes_before.len(), "after_split": after_split.len(), "after_rebind": after_rebind.len(), "after_close": after_close.len()},
         "confirmation": {"title": asked.title, "message": asked.message, "button": asked.button}, "actions": window.update(cx, |c, _, _| c.actions_log.clone())?});
     Ok((Run { connection, layouts, window, native, markers, output }, commands_report))
 }

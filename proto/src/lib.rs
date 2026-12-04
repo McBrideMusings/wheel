@@ -1665,14 +1665,6 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<String>,
     },
-    /// The commands a `[runner]` table names, from `space`'s directory over this machine's file —
-    /// the space the caller names. Replies `runners`.
-    RunnerLs {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        req: Option<u64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        space: Option<String>,
-    },
     /// The title-row buttons `[[title.button]]` entries define for `space`, this machine's file
     /// merged with the space's by `id` (ADR-0037), each with the state its `state` command last
     /// printed. Replies `title_buttons`; a change is pushed as `title_buttons_changed`.
@@ -1728,19 +1720,6 @@ pub enum ClientMsg {
         since_ms: Option<u64>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         follow: bool,
-    },
-    /// Run the `[runner]` command `name` in a new terminal pane split right of `space`'s last
-    /// pane, in the space's directory. Replies `started` with the pane; refused when no runner has
-    /// that name.
-    Run {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        req: Option<u64>,
-        name: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        space: Option<String>,
-        /// Ask every client to show the new pane (`space_focused`).
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        focus: bool,
     },
     /// Every one of wheel's own settings, resolved for `space` — the machine-wide view with none.
     /// Replies `settings`.
@@ -3004,11 +2983,6 @@ pub enum ServerMsg {
         req: u64,
         path: String,
     },
-    /// The runner commands `RunnerLs` asked for, in name order.
-    Runners {
-        req: u64,
-        runners: Vec<RunnerInfo>,
-    },
     /// The title-row buttons `TitleButtonLs` asked for.
     TitleButtons {
         req: u64,
@@ -3271,7 +3245,6 @@ impl ServerMsg {
             | ServerMsg::Created { req, .. }
             | ServerMsg::Clients { req, .. }
             | ServerMsg::Started { req, .. }
-            | ServerMsg::Runners { req, .. }
             | ServerMsg::TitleButtons { req, .. }
             | ServerMsg::Guidance { req, .. }
             | ServerMsg::GuidancePath { req, .. }
@@ -4807,19 +4780,6 @@ pub fn parse_view_address(address: &str) -> Option<(&str, &str, &str)> {
     let (space, plugin, view) = (parts.next()?, parts.next()?, parts.next()?);
     (parts.next().is_none() && !space.is_empty() && !plugin.is_empty() && !view.is_empty())
         .then_some((space, plugin, view))
-}
-
-/// One `[runner]` entry: a name a person chose and the shell command it runs.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RunnerInfo {
-    pub name: String,
-    pub command: String,
-    /// What running it costs, said before it runs: a page asks the person first when it is set
-    /// (`name = { command = "…", confirm = "…" }`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub confirm: Option<String>,
-    /// The file that set it: the project's, or this machine's when the project does not.
-    pub origin: SettingOrigin,
 }
 
 /// One line of a merged stream. `arrived` is when wheeld read it and `occurred` the time the line

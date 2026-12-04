@@ -53,7 +53,7 @@ import WheelKit
             Issue.record("cases.json is not a list"); return
         }
         let write = ProcessInfo.processInfo.environment["WHEEL_LUAU_GOLDEN"] == "write"
-        #expect(cases.count >= 17)
+        #expect(cases.count >= 16)
         for case let .object(c) in cases {
             guard case let .string(name)? = c["name"], case let .string(pkg)? = c["package"],
                   case let .string(pane)? = c["pane"] else { Issue.record("a case lacks name, package or pane"); continue }

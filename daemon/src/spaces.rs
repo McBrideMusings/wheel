@@ -2201,35 +2201,8 @@ impl AppState {
         }
     }
 
-    /// Run the `[runner]` command `name` of `space` in a new terminal pane split right of the
-    /// space's last one, and return that pane. The command is typed into the pane's shell, so
-    /// the shell stays open and shows its output after it exits.
-    pub async fn run_command(
-        &self,
-        space: &str,
-        name: &str,
-    ) -> Result<String, String> {
-        let command = self
-            .runner_ls(Some(space))?
-            .into_iter()
-            .find(|r| r.name == name)
-            .map(|r| r.command)
-            .ok_or_else(|| format!("no runner named {name} in space {space}"))?;
-        let started = self
-            .pane_start(
-                space,
-                None,
-                StartKind::Terminal,
-                StartOptions::default(),
-            )
-            .await?;
-        self.start_command(&started.pane, &command, true)?;
-        tracing::info!(%space, pane = %started.pane, %name, %command, "runner started");
-        Ok(started.pane)
-    }
-
     /// Run `command` in a new terminal pane split right of `pane`, in its space's directory, and
-    /// return that pane. Typed into the pane's shell like a runner, so the shell stays open and
+    /// return that pane. Typed into the pane's shell, so the shell stays open and
     /// shows the output; a pane that cannot start a terminal is closed again.
     pub async fn pane_run(
         &self,

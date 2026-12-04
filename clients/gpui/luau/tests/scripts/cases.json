@@ -3,8 +3,6 @@
     "data": { "cwd": "/Users/me/Projects/wheel", "space": "s1", "pane": "p1" } },
   { "name": "kennel", "package": "plugins/kennel", "pane": "panes/kennel.luau", "plugin": "kennel", "plugin_pane": "kennel",
     "data": { "cwd": "/Users/me/Projects/wheel", "space": "s1", "pane": "p1" } },
-  { "name": "runner", "package": "plugins/runner", "pane": "panes/runner.luau", "plugin": "runner", "plugin_pane": "runner",
-    "data": { "cwd": "/Users/me/Projects/wheel", "space": "s1", "pane": "p1" } },
   { "name": "turn-feed", "package": "plugins/turn-feed", "pane": "panes/feed.luau", "plugin": "turn-feed", "plugin_pane": "feed",
     "data": { "cwd": "/Users/me/Projects/wheel", "space": "s1", "pane": "p1" } },
   { "name": "wheelhouse-beads", "package": "plugins/wheelhouse", "pane": "panes/beads.luau", "plugin": "wheelhouse", "plugin_pane": "beads",
