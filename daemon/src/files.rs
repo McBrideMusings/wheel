@@ -151,13 +151,15 @@ struct Asked {
 /// Requests by the real path they found. Ordered, so a folder's files follow it.
 type Watched = Arc<Mutex<BTreeMap<PathBuf, Vec<Asked>>>>;
 
-/// The files one connection asked wheeld to watch (`file_watch`). A file under its request's `cwd`
-/// is covered by one recursive watch of that folder, any other by a watch of its own folder.
+/// The files one connection asked wheeld to watch (`file_watch`). A file is covered by flat watches
+/// of its own folder and, under its request's `cwd`, of each folder above it up to `cwd`, so a
+/// folder on the way renamed is seen; a recursive watch of `cwd` (a home folder) can need more
+/// inotify watches than the machine allows.
 #[derive(Default)]
 pub(crate) struct FileWatches {
     files: Watched,
     watcher: Option<crate::fswatch::Handle>,
-    folders: HashSet<(PathBuf, bool)>,
+    folders: HashSet<PathBuf>,
 }
 
 impl FileWatches {
@@ -173,15 +175,20 @@ impl FileWatches {
         let mut watched = false;
         if p.found {
             let real = PathBuf::from(&p.path);
-            let under = cwd
+            let top = cwd
                 .as_deref()
                 .and_then(|c| std::fs::canonicalize(expand_home(c)).ok())
                 .filter(|c| real.starts_with(c));
-            let folder = match under {
-                Some(c) => Some((c, true)),
-                None => real.parent().map(|d| (d.to_path_buf(), false)),
+            let folders: Vec<PathBuf> = match (&top, real.parent()) {
+                (Some(top), Some(folder)) => folder
+                    .ancestors()
+                    .take_while(|d| d.starts_with(top))
+                    .map(Path::to_path_buf)
+                    .collect(),
+                (None, Some(folder)) => vec![folder.to_path_buf()],
+                (_, None) => Vec::new(),
             };
-            if folder.is_some_and(|folder| self.cover(folder, out)) {
+            if !folders.is_empty() && folders.iter().all(|folder| self.cover(folder, out)) {
                 watched = true;
                 // Looked at again once watched, so a change in between is in this answer.
                 p = peek(&path, cwd.as_deref(), None, Some(0));
@@ -209,8 +216,8 @@ impl FileWatches {
     }
 
     /// Watch `folder` unless it already is. False when it cannot be watched.
-    fn cover(&mut self, folder: (PathBuf, bool), out: &mpsc::Sender<ServerMsg>) -> bool {
-        if self.folders.contains(&folder) || self.folders.contains(&(folder.0.clone(), true)) {
+    fn cover(&mut self, folder: &Path, out: &mpsc::Sender<ServerMsg>) -> bool {
+        if self.folders.contains(folder) {
             return true;
         }
         if self.watcher.is_none() {
@@ -237,15 +244,14 @@ impl FileWatches {
                 }
             }
         }
-        let mode = if folder.1 { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive };
         let Some(watcher) = self.watcher.as_mut() else { return false };
-        match watcher.watch(&folder.0, mode) {
+        match watcher.watch(folder, RecursiveMode::NonRecursive) {
             Ok(()) => {
-                self.folders.insert(folder);
+                self.folders.insert(folder.to_path_buf());
                 true
             }
             Err(e) => {
-                tracing::warn!(dir = %folder.0.display(), error = %e, "cannot watch a file's folder");
+                tracing::warn!(dir = %folder.display(), error = %e, "cannot watch a file's folder");
                 false
             }
         }
@@ -423,11 +429,47 @@ mod tests {
         std::fs::write(dir.path().join("sub/tmp"), "b").unwrap();
         std::fs::rename(dir.path().join("sub/tmp"), dir.path().join("sub/a.rs")).unwrap();
         assert!(tokio::time::timeout(std::time::Duration::from_secs(3), rx.recv()).await.is_err());
-        // Its folder renamed: only the folder is named by the event.
+        // Its folder renamed: the event names the folder, not the file.
         std::fs::rename(dir.path().join("sub"), dir.path().join("moved")).unwrap();
         let gone = tokio::time::timeout(wait, rx.recv()).await.unwrap().unwrap();
         assert!(matches!(gone, wheel_proto::ServerMsg::FileChanged { ref path, found: false, .. } if path == "sub/a.rs"), "{gone:?}");
         std::fs::rename(dir.path().join("moved"), dir.path().join("sub")).unwrap();
+        let back = tokio::time::timeout(wait, rx.recv()).await.unwrap().unwrap();
+        assert!(matches!(back, wheel_proto::ServerMsg::FileChanged { found: true, .. }), "{back:?}");
+    }
+
+    #[tokio::test]
+    async fn a_file_under_the_cwd_watches_its_folders_up_to_the_cwd_and_no_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for sub in ["a/b", "other/deep", "more"] {
+            std::fs::create_dir_all(root.join(sub)).unwrap();
+        }
+        std::fs::write(root.join("a/b/f.rs"), "f").unwrap();
+        let (out, _rx) = tokio::sync::mpsc::channel(8);
+        let mut watches = super::FileWatches::default();
+        let reply = watches.watch(1, "a/b/f.rs".into(), Some(root.display().to_string()), &out);
+        assert!(matches!(reply, wheel_proto::ServerMsg::FilePeek { found: true, watched: true, .. }), "{reply:?}");
+        assert_eq!(
+            watches.folders,
+            std::collections::HashSet::from([root.join("a/b"), root.join("a"), root.clone()])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_watched_file_is_reported_when_a_folder_above_it_is_renamed_away_and_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("a/b")).unwrap();
+        std::fs::write(root.join("a/b/f.rs"), "f").unwrap();
+        let (out, mut rx) = tokio::sync::mpsc::channel(8);
+        let mut watches = super::FileWatches::default();
+        watches.watch(1, "a/b/f.rs".into(), Some(root.display().to_string()), &out);
+        let wait = std::time::Duration::from_secs(10);
+        std::fs::rename(root.join("a"), root.join("x")).unwrap();
+        let gone = tokio::time::timeout(wait, rx.recv()).await.unwrap().unwrap();
+        assert!(matches!(gone, wheel_proto::ServerMsg::FileChanged { ref path, found: false, .. } if path == "a/b/f.rs"), "{gone:?}");
+        std::fs::rename(root.join("x"), root.join("a")).unwrap();
         let back = tokio::time::timeout(wait, rx.recv()).await.unwrap().unwrap();
         assert!(matches!(back, wheel_proto::ServerMsg::FileChanged { found: true, .. }), "{back:?}");
     }
