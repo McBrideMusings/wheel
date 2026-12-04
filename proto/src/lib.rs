@@ -1567,7 +1567,15 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
     },
-    /// Set how much of a split its first child takes, from 0.1 to 0.9.
+    /// Give every pane of a space's grid and popped-out windows an even share, letting go of
+    /// their placed dividers.
+    SpaceEqualize {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        space: String,
+    },
+    /// Set how much of a split its first child takes, from 0.1 to 0.9, and keep its divider
+    /// there as panes open and close.
     SplitRatio {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
@@ -4184,6 +4192,10 @@ pub enum Node {
         axis: Axis,
         /// The share of the split `a` takes.
         ratio: f64,
+        /// Someone put the divider where it is (`split_ratio`): it stays there as panes open
+        /// and close, until `space_equalize`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        placed: bool,
         a: Box<Node>,
         b: Box<Node>,
     },
@@ -4201,7 +4213,7 @@ pub enum Axis {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MoveTarget {
-    /// On the `dir` side of `pane`, which may be in any space, splitting its area evenly.
+    /// On the `dir` side of `pane`, which may be in any space; both trees are balanced.
     Beside { pane: String, dir: Dir },
     /// At the end of `space`: a new split of the whole space, the moved pane on the right.
     End { space: String },
