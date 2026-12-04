@@ -4,7 +4,7 @@
 //! `RunningMark.swift`, `apple/WheelKit/Sources/WheelKit/AgentFooter.swift`'s `RunningTask`).
 //! The tasks come from the footer (`AgentFooter::tasks`); `task_output` reads a shell's output.
 use std::collections::{HashMap, HashSet};
-use wheel_proto::{BackgroundTask, TaskKind};
+use wheel_proto::{BackgroundTask, StepState, TaskKind, TaskStep};
 
 /// Output older than this with the task still running reads as quiet.
 pub const QUIET_AFTER_MS: u64 = 5 * 60 * 1000;
@@ -79,22 +79,46 @@ fn thousands(n: u64) -> String {
     format!("{:.1}k tokens", n as f64 / 1000.)
 }
 
-/// The line the strip shows beside the name: the latest output line, a subagent's progress, or
-/// why there is none.
+/// A workflow's finished agents out of all it has started or queued; none for any other task.
+pub fn progress(task: &BackgroundTask) -> Option<(usize, usize)> {
+    (!task.steps.is_empty()).then(|| (task.steps.iter().filter(|s| matches!(s.state, StepState::Done | StepState::Failed)).count(), task.steps.len()))
+}
+
+/// The step a workflow is on: its first running agent, as `phase: label`.
+fn current_step(task: &BackgroundTask) -> Option<String> {
+    task.steps.iter().find(|s| s.state == StepState::Running).map(step_name)
+}
+
+fn step_name(step: &TaskStep) -> String {
+    match &step.phase {
+        Some(phase) => format!("{phase}: {}", step.label),
+        None => step.label.clone(),
+    }
+}
+
+/// The line the strip shows beside the name: the latest output line, the agent's own status
+/// line, a workflow's or subagent's progress, or why there is none.
 pub fn latest(task: &BackgroundTask) -> String {
     match task.kind {
         TaskKind::Agent => {
+            // A workflow's summary is the line it was started with, so its progress comes first.
+            if let Some(summary) = task.summary.as_ref().filter(|_| task.steps.is_empty()) {
+                return summary.clone();
+            }
             let mut parts = vec![];
-            if let Some(n) = task.tool_uses {
+            if let Some((done, total)) = progress(task) {
+                parts.push(format!("{done}/{total} {}", if total == 1 { "agent" } else { "agents" }));
+                parts.extend(current_step(task));
+            } else if let Some(n) = task.tool_uses {
                 parts.push(if n == 1 { "1 tool call".to_owned() } else { format!("{n} tool calls") });
             }
-            if let Some(tool) = &task.last_tool {
+            if let Some(tool) = task.last_tool.as_ref().filter(|_| task.steps.is_empty()) {
                 parts.push(format!("last: {tool}"));
             }
             if let Some(tokens) = task.tokens {
                 parts.push(thousands(tokens));
             }
-            if parts.is_empty() { "started".into() } else { parts.join(" \u{b7} ") }
+            if parts.is_empty() { task.tail.last().cloned().unwrap_or_else(|| "started".into()) } else { parts.join(" \u{b7} ") }
         }
         TaskKind::Shell => task.output_error.clone().or_else(|| task.tail.last().cloned()).unwrap_or_else(|| "no output yet".into()),
     }
@@ -139,6 +163,9 @@ pub fn time_of_day(ms: u64) -> String {
 /// the facts the task has.
 pub fn facts(task: &BackgroundTask, now: u64) -> String {
     let mut parts = vec![format!("started {}", time_of_day(task.started_ms))];
+    if let Some((done, total)) = progress(task) {
+        parts.push(format!("{done} of {total} agents finished"));
+    }
     match (task.kind, task.last_output_ms, task.tokens) {
         (TaskKind::Agent, _, Some(tokens)) => parts.push(thousands(tokens)),
         (TaskKind::Shell, Some(last), _) => parts.push(format!("last output {} ago", elapsed_words(now.saturating_sub(last) as f64 / 1000.))),
@@ -153,9 +180,29 @@ pub fn facts(task: &BackgroundTask, now: u64) -> String {
     parts.join(" \u{b7} ")
 }
 
-/// A row opened: a shell's last lines (a subagent's brief instead), at most eight.
+/// A workflow's agents, one line each with its state's mark: `✓` done, `●` running, `✗` failed,
+/// `○` queued.
+pub fn step_lines(task: &BackgroundTask) -> Vec<String> {
+    task.steps.iter().map(|step| {
+        let mark = match step.state {
+            StepState::Done => '\u{2713}',
+            StepState::Running => '\u{25cf}',
+            StepState::Failed => '\u{2717}',
+            StepState::Queued => '\u{25cb}',
+        };
+        format!("{mark} {}", step_name(step))
+    }).collect()
+}
+
+/// A row opened: a shell's last lines, a workflow's agents (the running and latest ones when
+/// there are more than eight), a subagent's brief.
 pub fn detail_lines(task: &BackgroundTask) -> Vec<String> {
     let lines: Vec<String> = match task.kind {
+        TaskKind::Agent if !task.steps.is_empty() => {
+            let lines = step_lines(task);
+            let first = task.steps.iter().position(|s| matches!(s.state, StepState::Running | StepState::Queued)).unwrap_or(lines.len()).min(lines.len().saturating_sub(8));
+            lines[first..].to_vec()
+        }
         TaskKind::Agent => task.command.clone().unwrap_or_else(|| latest(task)).split('\n').map(str::to_owned).collect(),
         TaskKind::Shell if task.tail.is_empty() => vec![latest(task)],
         TaskKind::Shell => task.tail.clone(),
@@ -177,6 +224,7 @@ pub fn full_lines(task: &BackgroundTask, read: Option<&(String, bool)>) -> Vec<S
         return vec![error.clone()];
     }
     match task.kind {
+        TaskKind::Agent if !task.steps.is_empty() => step_lines(task),
         TaskKind::Agent => vec![latest(task)],
         TaskKind::Shell if task.tail.is_empty() => vec!["no output yet".into()],
         TaskKind::Shell => task.tail.clone(),
@@ -265,6 +313,34 @@ mod tests {
         assert_eq!(latest(&BackgroundTask { output_error: Some("no output file".into()), ..shell(&["x"]) }), "no output file");
         assert_eq!(latest(&agent()), "2 tool calls \u{b7} last: Bash \u{b7} 26.7k tokens");
         assert_eq!(latest(&BackgroundTask { kind: TaskKind::Agent, ..Default::default() }), "started");
+        assert_eq!(latest(&BackgroundTask { summary: Some("Reading the callers".into()), ..agent() }), "Reading the callers");
+    }
+
+    fn workflow() -> BackgroundTask {
+        let step = |label: &str, phase: Option<&str>, state| TaskStep { label: label.into(), phase: phase.map(String::from), state, tokens: None };
+        BackgroundTask {
+            id: "w1".into(), kind: TaskKind::Agent, name: "wrap-up".into(), summary: Some("Wrap up the branch".into()), tool_uses: Some(40), last_tool: Some("perf".into()), tokens: Some(350_700),
+            steps: vec![step("bugs", Some("Review"), StepState::Done), step("docs", Some("Review"), StepState::Failed), step("perf", Some("Verify"), StepState::Running), step("land", None, StepState::Queued)],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_workflow_shows_its_agents_finished_and_the_one_running() {
+        let w = workflow();
+        assert_eq!(progress(&w), Some((2, 4)));
+        assert_eq!(latest(&w), "2/4 agents \u{b7} Verify: perf \u{b7} 350.7k tokens");
+        assert_eq!(detail_lines(&w), ["\u{2713} Review: bugs", "\u{2717} Review: docs", "\u{25cf} Verify: perf", "\u{25cb} land"]);
+        assert_eq!(full_lines(&w, None), detail_lines(&w));
+        assert!(facts(&w, 0).contains("2 of 4 agents finished"));
+        assert_eq!(quiet_secs(&w, u64::MAX / 2), None);
+        // Past eight agents the open row starts at the first unfinished one, still eight lines.
+        let mut many = w.clone();
+        many.steps = (0..12).map(|i| TaskStep { label: format!("a{i}"), state: if i < 9 { StepState::Done } else { StepState::Running }, ..Default::default() }).collect();
+        let lines = detail_lines(&many);
+        assert_eq!((lines.len(), lines[0].as_str()), (8, "\u{2713} a4"));
+        many.steps[2].state = StepState::Running;
+        assert_eq!(detail_lines(&many)[0], "\u{25cf} a2");
     }
 
     #[test]

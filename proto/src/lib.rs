@@ -4482,6 +4482,13 @@ pub struct BackgroundTask {
     pub last_tool: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens: Option<u64>,
+    /// The agent's one-line status for the task's row, when it sends one (a subagent's progress
+    /// summary, an MCP task's status message).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    /// A workflow's agents in the order it started them, each with its state.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<TaskStep>,
     /// How it ended; none while it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<TaskEnd>,
@@ -4514,13 +4521,37 @@ pub enum TaskStatus {
     Ended,
 }
 
-/// What a background task is: a command, or a subagent.
+/// What a background task is: a command whose output goes to a file, or work an agent reports
+/// progress on (a subagent, a workflow, a remote agent).
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskKind {
     #[default]
     Shell,
     Agent,
+}
+
+/// One agent a workflow runs: its label, the phase it belongs to and how far it got.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TaskStep {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<String>,
+    pub state: StepState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<u64>,
+}
+
+/// How far a workflow's agent got.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum StepState {
+    /// Waiting for a slot to start in.
+    #[default]
+    Queued,
+    Running,
+    Done,
+    Failed,
 }
 
 /// How full an agent's context window is, as the agent last reported it: tokens in the

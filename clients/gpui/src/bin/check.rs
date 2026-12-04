@@ -434,6 +434,7 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
     let (run, message_menu_report, scroll_report) = message_menu_and_scroll(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), old_id.clone(), splits_above.clone(), click.clone(), fork_row.clone(), fork_text.clone(), cx).await?;
     let (run, running_report) = running_strip(run, agent_pane.clone(), agent_name.clone(), cx).await?;
     let (run, running_full_report) = running_full_view(run, agent_pane.clone(), agent_name.clone(), cx).await?;
+    let (run, running_workflow_report) = running_workflow(run, agent_pane.clone(), agent_name.clone(), cx).await?;
     let (run, plus_menu_report) = plus_menu(run, agent_name.clone(), cx)?;
     let conversations_report = json!({"plus_menu": plus_menu_report, "reply_buttons": reply_buttons, "recent": recent_report, "earlier": earlier_report, "listed": listed, "new_id_differs": new_id_differs, "resumed_rows": resumed_rows, "codex_pane_streams": codex_pane_streams, "old_id": old_id, "new_id": new_id, "opened_from": conversations_from, "paging": paging_report});
     let composer_report = json!({"commands_listed": commands_listed, "picked_by_arrows": by_arrows, "co_listed": co_listed, "picked_by_tab": by_tab, "picked_by_click": by_click,
@@ -548,6 +549,7 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
     report["conversations"]["fork"] = fork_report;
     report["running"] = running_report;
     report["running"]["full_view"] = running_full_report;
+    report["running"]["workflow"] = running_workflow_report;
     report["message_menu"] = message_menu_report;
     report["scroll"] = scroll_report;
     // Last: it closes every window.
@@ -1144,6 +1146,29 @@ async fn running_full_view(run: Run, agent_pane: String, agent_name: String, cx:
     draw(window, Some(output.join("client-running-ended.png")), cx)?;
     zoom_pane(&mut run, &agent_pane, false, cx).await?;
     Ok((run, json!({"open": open, "full": full, "escaped": escaped["full_task"], "revealed": revealed, "ended": ended})))
+}
+
+/// A dynamic workflow (`local_workflow`, no output file): its strip row reads its agents finished,
+/// the one running and its tokens, never "no output yet", and draws a progress bar; its open row
+/// lists each agent with its state.
+async fn running_workflow(run: Run, agent_pane: String, agent_name: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
+    let mut run = run;
+    let (window, native, output) = (run.window, run.native.clone(), run.output.clone());
+    agent_send(&agent_pane, "start workflow", cx).await?;
+    let shown = |f: &Value| f["tasks"].as_array().is_some_and(|t| t.len() == 1 && t[0]["progress_bar_drawn"] == true);
+    let footer = wait_pane(&mut run, &agent_pane, "the workflow's row with its progress bar", shown, cx).await?;
+    let wf = &footer["tasks"][0];
+    ensure!(wf["kind"] == "agent" && wf["latest"] == "2/4 agents \u{b7} Review: bugs \u{b7} 350.7k tokens" && wf["progress"] == json!({"done": 2, "total": 4}),
+        "the workflow's strip row: {wf}");
+    draw(window, Some(output.join("client-running-workflow.png")), cx)?;
+    press_named(&native, window, &agent_name, "task-row:wf-1", cx).await?;
+    let open = wait_pane(&mut run, &agent_pane, "the workflow's row open", |f| f["tasks"][0]["expanded"] == true, cx).await?;
+    ensure!(open["tasks"][0]["detail"] == json!(["\u{2713} Review: tracking", "\u{2713} Review: docs", "\u{25cf} Review: bugs", "\u{25cb} Land: commit"]),
+        "the open row's lines: {}", open["tasks"][0]["detail"]);
+    draw(window, Some(output.join("client-running-workflow-open.png")), cx)?;
+    agent_send(&agent_pane, "end background", cx).await?;
+    wait_pane(&mut run, &agent_pane, "the workflow ending", |f| f["tasks"].as_array().is_some_and(Vec::is_empty), cx).await?;
+    Ok((run, json!({"row": wf, "open": open["tasks"][0]["detail"]})))
 }
 
 /// A Markdown reply drawn as blocks, its first line selected with the pointer and copied.
