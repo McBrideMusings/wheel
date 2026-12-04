@@ -133,7 +133,7 @@ def wheelhouse_project(root):
     git('remote', 'add', 'origin', 'https://github.com/o/fixture.git')
     git('add', '-A')
     git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '--allow-empty', '-m', 'first')
-    bd = lambda *a: subprocess.run(['bd', *a], cwd=project, check=True, capture_output=True, text=True).stdout  # noqa: E731
+    bd = lambda *a: subprocess.run(['bd', *a], cwd=project, check=True, stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout  # noqa: E731
     bd('init', '--quiet', '--prefix', 'fx')
     epic = json.loads(bd('create', 'Fixture epic', '--type', 'epic', '--json'))['id']
     slices = [json.loads(bd('create', title, '--parent', epic, '--json'))['id'] for title in ['First slice', 'Second slice']]
