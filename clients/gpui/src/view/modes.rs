@@ -33,6 +33,7 @@ impl Client {
     /// The views a `status` reply carries, by space id.
     pub(super) fn take_status_views(&mut self, views: &std::collections::BTreeMap<String, Vec<ViewInfo>>) {
         self.views = views.clone().into_iter().collect();
+        self.rebuild_keymap();
     }
 
     /// `views_changed`. Returns whether it was one.
@@ -42,6 +43,8 @@ impl Client {
             let listed: Vec<String> = views.iter().map(|v| format!("{}.{}", v.plugin, v.id)).collect();
             self.log(format!("views for {space}: {}", if listed.is_empty() { "none".to_owned() } else { listed.join(", ") }));
             self.views.insert(space.clone(), views.clone());
+            // Each view is an action the `keybind` setting can bind.
+            self.rebuild_keymap();
         }
         true
     }
@@ -131,6 +134,12 @@ impl Client {
 
     pub fn view_pins(&self) -> crate::view_pins::Pins {
         (*self.view_pins.borrow()).clone()
+    }
+
+    /// Moves view `mode` to place `index` of the pins (`pinned`), or to More.
+    pub fn move_view_pin(&mut self, mode: &str, pinned: bool, index: usize) {
+        let pins = self.view_pins().moved(mode, pinned, index);
+        self.set_view_pins(pins);
     }
 
     pub fn set_view_pins(&mut self, pins: crate::view_pins::Pins) {
