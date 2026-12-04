@@ -65,6 +65,7 @@ if step shown; then
   ack shown
 fi
 if step pinched; then
+  plog . || true  # sets PLOG here; check runs plog in a subshell
   last="$(grep "plugin pane $PANE: " "$PLOG" | tail -1)"
   echo "last state: $last"
   check "the pinch raised more than once" grep -Eq '"raises":([2-9]|[1-9][0-9])' <<<"$last"
