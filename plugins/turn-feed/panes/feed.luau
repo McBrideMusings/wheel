@@ -13,14 +13,15 @@
 -- sent again from its Send button. All three answers arrive in `update` as `{action, result | error}` in the order
 -- the calls were made, so each action keeps a queue of the post ids it was called for.
 -- The list draws the newest PAGE cards that match, and a "Show older" button under them adds PAGE more.
+--
+-- The view binds ui.state and ui.computed, so it runs once (docs/plugin-runtime.md, Bound state): the cards are a
+-- ui.each keyed by each post's id and everything the card draws, so a post that changes swaps its one card, and a
+-- reply field's text lives in a state per post that outlives its card.
 local NONE = {}
 
 local COLOUR = { fg = "primary", muted = "secondary", ok = "green", warn = "orange", bad = "red" }
 
 local ANSWER, SEND, DELIVERED, DELETE, FOCUS = "turn-feed.answer", "wheel.agent.send", "turn-feed.delivered", "turn-feed.delete", "turn-feed.focus"
-
--- The last value drawn per space: a read that answers nil draws this meanwhile, so the pane keeps its list.
-local LAST_POSTS, LAST_AGENTS = {}, nil
 
 -- Cards drawn at first and added by each "Show older": a card with its page is about 600 values, and a view
 -- holds at most 100,000, so drawing a space's whole history (up to 200 posts) would fail every render.
@@ -223,11 +224,21 @@ local function status_line(post, gone, superseded)
     return "", "muted"
 end
 
--- `latest` is true for the newest post of its agent pane: only that one can still be answered, since a later post
--- means the conversation moved on.
-local function post_view(state, post, running, latest)
+-- The state holding post `id`'s value in `states` (the drafts or the problems), made the first time it is asked for.
+local function per_post(states, id)
+    local s = states[id]
+    if s == nil then
+        s = ui.state("")
+        states[id] = s
+    end
+    return s
+end
+
+-- `card` is one entry of the list: the post, `latest` (true for the newest post of its agent pane: only that one can
+-- still be answered, since a later post means the conversation moved on), `gone` and `problem`.
+local function post_view(state, card)
+    local post, latest, gone = card.post, card.latest, card.gone
     local answered = type(post.answer) == "table"
-    local gone = running ~= nil and not running[post.agent_pane]
     local locked = answered or gone or not latest
     local options = post.options or NONE
     local asks = post.question ~= nil or #options > 0
@@ -262,12 +273,11 @@ local function post_view(state, post, running, latest)
         for _, o in options do table.insert(c, option_view(post, o, locked, superseded)) end
     end
     local line, tone = status_line(post, gone, superseded)
-    local problem = state.problems[post.post]
-    if problem then line, tone = problem, "bad" end
+    if card.problem ~= "" then line, tone = card.problem, "bad" end
     if answered or (latest and not gone and asks) then
         if not answered then
             table.insert(c, ui.TextField{
-                label = "Reply", value = state.drafts[post.post] or "", variant = "longText",
+                label = "Reply", value = per_post(state.drafts, post.post), variant = "longText",
                 on_change = { type = "draft", post = post.post },
                 modifiers = field_box({
                     { frame = { maxWidth = "infinity", minHeight = 56, alignment = "topLeading" } },
@@ -296,10 +306,56 @@ local function post_view(state, post, running, latest)
     return ui.Column{ spacing = 10, children = c, modifiers = mods }
 end
 
+-- `v` as one string, table keys sorted, so two equal values give the same string.
+local function serialize(v, out)
+    if type(v) ~= "table" then
+        table.insert(out, type(v) .. ":" .. tostring(v) .. ";")
+        return
+    end
+    local keys = {}
+    for k in v do table.insert(keys, k) end
+    table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+    table.insert(out, "{")
+    for _, k in keys do
+        table.insert(out, tostring(k) .. "=")
+        serialize(v[k], out)
+    end
+    table.insert(out, "}")
+end
+
+-- FNV-1a of `s`, as 8 hex digits.
+local function hash(s)
+    local h = 2166136261
+    for i = 1, #s do
+        h = bit32.bxor(h, string.byte(s, i))
+        h = (h * 16777619) % 4294967296
+    end
+    return string.format("%08x", h)
+end
+
+-- The key of a card: the post's id and a hash of everything its card is drawn from (the post as the backend sent it,
+-- its local times and page included, and its place, agent and line), so any change swaps that one card.
+local function card_key(post, latest, gone, problem)
+    local out = {}
+    serialize({ post, latest, gone, problem }, out)
+    return post.post .. "|" .. hash(table.concat(out))
+end
+
 -- ───────────────────────────── the module ─────────────────────────────
 
+local function is_state(v) return type(v) == "table" and v.get ~= nil end
+
 local function init(previous)
-    local s = previous or { drafts = {}, problems = {}, agent = "all", inflight = {} }
+    local s = previous or {}
+    if not is_state(s.query) then s.query = ui.state(if type(s.query) == "string" then s.query else "") end
+    if not is_state(s.agent) then s.agent = ui.state(if type(s.agent) == "string" then s.agent else "all") end
+    if not is_state(s.shown) then s.shown = ui.state(PAGE) end
+    -- A ui.state per post, made on first use: the reply typed into its field, and the last error its actions met.
+    if type(s.drafts) ~= "table" then s.drafts = {} end
+    if type(s.problems) ~= "table" then s.problems = {} end
+    for id, v in s.drafts do if not is_state(v) then s.drafts[id] = ui.state(tostring(v)) end end
+    for id, v in s.problems do if not is_state(v) then s.problems[id] = ui.state(tostring(v)) end end
+    s.inflight = s.inflight or {}
     for _, a in { ANSWER, SEND, DELIVERED, DELETE, FOCUS } do s.inflight[a] = s.inflight[a] or {} end
     return s
 end
@@ -312,161 +368,218 @@ local function pop(state, action)
     return table.remove(state.inflight[action], 1)
 end
 
+-- Sets the line under post `post`'s card; "" clears it.
+local function problem(state, post, line)
+    if post then per_post(state.problems, post):set(line) end
+end
+
 local function update(state, msg)
     if msg.action == ANSWER then
         local post = pop(state, ANSWER)
         if msg.error then
-            if post then state.problems[post] = tostring(msg.error) end
+            problem(state, post, tostring(msg.error))
             return
         end
         local r = msg.result or NONE
         if not r.agent_pane or not r.text then
-            if post then state.problems[post] = "the answer came back without a pane to send it to" end
+            problem(state, post, "the answer came back without a pane to send it to")
             return
         end
         post = r.post or post
-        state.drafts[post] = nil
+        per_post(state.drafts, post):set("")
         push(state, SEND, post)
         wheel.action(SEND, { agent = r.agent_pane, text = r.text })
     elseif msg.action == SEND then
         local post = pop(state, SEND)
         if msg.error then
-            if post then state.problems[post] = "Answer saved, but the agent did not get it: " .. tostring(msg.error) end
+            problem(state, post, "Answer saved, but the agent did not get it: " .. tostring(msg.error))
         elseif post then
             push(state, DELIVERED, post)
             wheel.action(DELIVERED, { post = post })
         end
     elseif msg.action == DELIVERED then
         local post = pop(state, DELIVERED)
-        if msg.error and post then
-            state.problems[post] = "Sent, but the answer could not be marked delivered: " .. tostring(msg.error)
-        end
+        if msg.error then problem(state, post, "Sent, but the answer could not be marked delivered: " .. tostring(msg.error)) end
     elseif msg.action == DELETE then
         local post = pop(state, DELETE)
-        if msg.error and post then state.problems[post] = "Could not delete: " .. tostring(msg.error) end
+        if msg.error then problem(state, post, "Could not delete: " .. tostring(msg.error)) end
     elseif msg.action == FOCUS then
         local post = pop(state, FOCUS)
-        if msg.error and post then state.problems[post] = "Could not show the agent's pane: " .. tostring(msg.error) end
+        if msg.error then problem(state, post, "Could not show the agent's pane: " .. tostring(msg.error)) end
     elseif msg.type == "focus" then
-        state.problems[msg.post] = nil
+        problem(state, msg.post, "")
         push(state, FOCUS, msg.post)
         wheel.action(FOCUS, { post = msg.post })
     elseif msg.type == "query" then
-        state.query = if type(msg.value) == "string" then msg.value else ""
-        state.shown = PAGE
+        state.query:set(if type(msg.value) == "string" then msg.value else "")
+        state.shown:set(PAGE)
     elseif msg.type == "older" then
-        state.shown = (state.shown or PAGE) + PAGE
+        state.shown:set(state.shown:get() + PAGE)
     elseif msg.type == "delete" then
-        state.problems[msg.post] = nil
+        problem(state, msg.post, "")
         push(state, DELETE, msg.post)
         wheel.action(DELETE, { post = msg.post })
     elseif msg.type == "resend" then
-        state.problems[msg.post] = nil
+        problem(state, msg.post, "")
         push(state, SEND, msg.post)
         wheel.action(SEND, { agent = msg.agent, text = msg.text })
     elseif msg.type == "agent" then
         local v = if type(msg.value) == "table" then msg.value[1] else msg.value
-        state.agent = if type(v) == "string" then v else "all"
-        state.shown = PAGE
+        state.agent:set(if type(v) == "string" then v else "all")
+        state.shown:set(PAGE)
     elseif msg.type == "draft" then
-        state.drafts[msg.post] = if type(msg.value) == "string" then msg.value else ""
+        per_post(state.drafts, msg.post):set(if type(msg.value) == "string" then msg.value else "")
     elseif msg.type == "pick" then
-        state.problems[msg.post] = nil
+        problem(state, msg.post, "")
         push(state, ANSWER, msg.post)
         wheel.action(ANSWER, { post = msg.post, pick = msg.option })
     elseif msg.type == "send" then
-        local reply = trimmed(state.drafts[msg.post])
+        local reply = trimmed(per_post(state.drafts, msg.post):get())
         if reply == "" then
-            state.problems[msg.post] = "Write a reply first"
+            problem(state, msg.post, "Write a reply first")
             return
         end
-        state.problems[msg.post] = nil
+        problem(state, msg.post, "")
         push(state, ANSWER, msg.post)
         wheel.action(ANSWER, { post = msg.post, reply = reply })
     end
 end
 
+-- A computed of feed `name`'s value, the last one it had while a read answers nil, so the pane keeps its list.
+local function feed(data, name, params)
+    local last = nil
+    return ui.computed(function()
+        local value = data.feed(name, params)
+        if value ~= nil then last = value end
+        return last
+    end)
+end
+
 local function view(state, data)
-    local fresh = data.feed("turn-feed.posts", { space = data.space })
-    local snap = fresh
-    if fresh ~= nil then LAST_POSTS[data.space] = fresh else snap = LAST_POSTS[data.space] end
-    local agents = data.feed("wheel.agents")
-    if agents ~= nil then LAST_AGENTS = agents else agents = LAST_AGENTS end
-    if snap == nil then
-        return ui.Column{ modifiers = { { padding = 16 } }, ui.Text{ text = "Reading the posts…" } }
-    end
-    local running
-    if agents ~= nil then
-        running = {}
-        for _, a in agents do running[a.pane] = true end
-    end
-    local posts = snap.posts or NONE
-    if #posts == 0 then
-        return ui.Column{
-            modifiers = { { padding = 16 } },
-            children = { text("No posts yet from this space's agents. Agents post with: wheel plugin action \"$WHEEL_PANE\" turn-feed.post --args-file post.json", { tone = "muted", flex = true }) },
-        }
-    end
-    -- One chip per agent pane that posted, in the order of its newest post, then the posts it picks.
-    local counts, order = {}, {}
-    for _, post in posts do
-        local p = tostring(post.agent_pane)
-        if not counts[p] then counts[p] = 0; table.insert(order, p) end
-        counts[p] += 1
-    end
-    local pick = state.agent or "all"
-    if pick ~= "all" and not counts[pick] then pick = "all" end
-    local options = { { label = "All  " .. #posts, value = "all" } }
-    for _, p in order do
-        local label = "Agent " .. p .. "  " .. counts[p]
-        if running ~= nil and not running[p] then label = label .. " · gone" end
-        table.insert(options, { label = label, value = p })
-    end
+    local snap = feed(data, "turn-feed.posts", { space = data.space })
+    local agents = feed(data, "wheel.agents")
+    local posts = ui.computed(function()
+        local s = snap:get()
+        return if s == nil then nil else s.posts or NONE
+    end)
+    -- The panes still running an agent, nil until wheel.agents answers.
+    local running = ui.computed(function()
+        local a = agents:get()
+        if a == nil then return nil end
+        local out = {}
+        for _, x in a do out[x.pane] = true end
+        return out
+    end)
+    -- Each agent pane that posted, in the order of its newest post, with its count.
+    local posters = ui.computed(function()
+        local counts, order = {}, {}
+        for _, post in posts:get() or NONE do
+            local p = tostring(post.agent_pane)
+            if not counts[p] then counts[p] = 0; table.insert(order, p) end
+            counts[p] += 1
+        end
+        return { counts = counts, order = order }
+    end)
+    local pick = ui.computed(function()
+        local p = state.agent:get()
+        if p ~= "all" and not posters:get().counts[p] then return "all" end
+        return p
+    end)
+    local options = ui.computed(function()
+        local ps, run = posters:get(), running:get()
+        local out = { { label = "All  " .. #(posts:get() or NONE), value = "all" } }
+        for _, p in ps.order do
+            local label = "Agent " .. p .. "  " .. ps.counts[p]
+            if run ~= nil and not run[p] then label = label .. " · gone" end
+            table.insert(out, { label = label, value = p })
+        end
+        return out
+    end)
+    local picked = ui.computed(function() return { pick:get() } end)
     local function picker(style, mods)
         return ui.ChoicePicker{
-            variant = "mutuallyExclusive", displayStyle = style, options = options, value = { pick },
+            variant = "mutuallyExclusive", displayStyle = style, options = options, value = picked,
             on_change = { type = "agent" }, modifiers = mods,
         }
     end
-    local chips = ui.ViewThatFits{
-        ["in"] = "horizontal",
-        picker("chips", { { fixedSize = { horizontal = true } } }),
-        picker("menu", { { frame = { maxWidth = "infinity", alignment = "leading" } } }),
-    }
-    local query = state.query or ""
-    local search = ui.TextField{
-        label = "Search posts", value = query, variant = "shortText",
-        on_change = { type = "query" },
-        modifiers = field_box({ { frame = { maxWidth = "infinity" } } }),
-    }
-    local cards, seen, older = {}, {}, 0
-    local shown = state.shown or PAGE
-    for _, post in posts do
-        local p = tostring(post.agent_pane)
-        local latest = not seen[p]
-        seen[p] = true
-        if (pick == "all" or p == pick) and matches(post, query) then
-            if #cards < shown then table.insert(cards, post_view(state, post, running, latest)) else older += 1 end
+    -- The entries the list draws: a card per matching post up to `shown`, then "Show older" or the no-match line.
+    local cards = ui.computed(function()
+        local query, p, shown, run = state.query:get(), pick:get(), state.shown:get(), running:get()
+        local out, seen, older = {}, {}, 0
+        for _, post in posts:get() or NONE do
+            local a = tostring(post.agent_pane)
+            local latest = not seen[a]
+            seen[a] = true
+            if (p == "all" or a == p) and matches(post, query) then
+                if #out < shown then
+                    local gone = run ~= nil and not run[post.agent_pane]
+                    local trouble = per_post(state.problems, post.post):get()
+                    table.insert(out, { key = card_key(post, latest, gone, trouble), post = post, latest = latest, gone = gone, problem = trouble })
+                else
+                    older += 1
+                end
+            end
         end
+        if #out == 0 then
+            table.insert(out, { key = "none|" .. trimmed(query), none = trimmed(query) })
+        elseif older > 0 then
+            table.insert(out, { key = "older|" .. older, older = older })
+        end
+        return out
+    end)
+    local function list()
+        return ui.List{
+            spacing = 12,
+            modifiers = { { padding = { 4, 12, 12, 12 } } },
+            ui.each(cards, "key", function(item)
+                local e = item:get()
+                if e.none then return text("No post holds \"" .. e.none .. "\".", { tone = "muted", flex = true }) end
+                if e.older then
+                    local label = "Show " .. math.min(e.older, PAGE) .. " older"
+                    return button(label, { type = "older" }, label .. " of " .. e.older .. " not shown")
+                end
+                return post_view(state, e)
+            end),
+        }
     end
-    if #cards == 0 then
-        table.insert(cards, text("No post holds \"" .. trimmed(query) .. "\".", { tone = "muted", flex = true }))
-    elseif older > 0 then
-        local label = "Show " .. math.min(older, PAGE) .. " older"
-        table.insert(cards, button(label, { type = "older" }, label .. " of " .. older .. " not shown"))
+    local function header()
+        return ui.Column{ spacing = 8, children = {
+            ui.TextField{
+                label = "Search posts", value = state.query, variant = "shortText",
+                on_change = { type = "query" },
+                modifiers = field_box({ { frame = { maxWidth = "infinity" } } }),
+            },
+            ui.ViewThatFits{
+                ["in"] = "horizontal",
+                picker("chips", { { fixedSize = { horizontal = true } } }),
+                picker("menu", { { frame = { maxWidth = "infinity", alignment = "leading" } } }),
+            },
+        }, modifiers = { { padding = { 10, 12, 10, 12 } }, { frame = { maxWidth = "infinity", alignment = "leading" } } } }
     end
-    cards.spacing = 12
-    cards.modifiers = { { padding = { 4, 12, 12, 12 } } }
-    local list = ui.List(cards)
+    -- The parts the pane shows: they change only when the posts go from unread to none to some.
+    local shows = ui.computed(function()
+        local p = posts:get()
+        if p == nil then return { "reading" } end
+        if #p == 0 then return { "empty" } end
+        return { "header", "divider", "list" }
+    end)
+    local parts = {
+        reading = function() return ui.Column{ modifiers = { { padding = 16 } }, ui.Text{ text = "Reading the posts…" } } end,
+        empty = function()
+            return ui.Column{
+                modifiers = { { padding = 16 } },
+                children = { text("No posts yet from this space's agents. Agents post with: wheel plugin action \"$WHEEL_PANE\" turn-feed.post --args-file post.json", { tone = "muted", flex = true }) },
+            }
+        end,
+        header = header,
+        divider = function() return ui.Divider{} end,
+        list = list,
+    }
     return ui.Column{
         spacing = 0,
-        children = {
-            ui.Column{ spacing = 8, children = { search, chips }, modifiers = { { padding = { 10, 12, 10, 12 } }, { frame = { maxWidth = "infinity", alignment = "leading" } } } },
-            ui.Divider{},
-            list,
-        },
+        children = { ui.each(shows, nil, function(_, key) return parts[key]() end) },
         modifiers = {
-            { frame = { maxWidth = "infinity", maxHeight = "infinity", alignment = "top" } },
+            { frame = { maxWidth = "infinity", maxHeight = "infinity", alignment = "topLeading" } },
         },
     }
 end

@@ -1,7 +1,8 @@
 -- The component gallery pane: one page with a table per class of control. It draws the basic components with every
 -- option, the SwiftUI controls, the Table, the modifiers, then Wheel's own components. Nothing on it is wired to a
 -- backend; every control raises `{ type = "act" }`, which `update` ignores, except the Bound state class's Add and Reverse,
--- which set its two ui.state values. Those bindings mount the page: `view` runs once.
+-- the Modifiers class's dragGesture and onHover rows and the drawn Canvas, which set ui.state values. Those bindings
+-- mount the page: `view` runs once, and each change writes only the properties that read it.
 --
 -- Every change to how the client draws a component, a property or a modifier updates this file in the same change.
 
@@ -157,7 +158,7 @@ end
 
 -- ============================================================ classes
 
-local function content_class()
+local function content_class(data)
     local text_opts = {}
     table.insert(text_opts, { "no font: the page's 13 pt (SwiftUI's body font where a page sets none)", txt("Body") })
     for _, o in ipairs({
@@ -186,6 +187,8 @@ local function content_class()
             { "each needs a URL", secondary("Image takes url and fit (contain, cover); VideoPlayer takes url. Each is as large as the frame it is given: a frame modifier sizes it and clipShape rounds it, the client sets neither.") },
             { "a file:// url names a file on wheeld's machine, which sends its bytes (PNG, JPEG, GIF, WebP, SVG); this one is a macOS system PNG, 256 px, in a frame of maxWidth 64",
                 put("Image", nil, { url = "file:///System/Library/CoreServices/Dock.app/Contents/Resources/url@2x.png", modifiers = { { frame = { maxWidth = 64 } } } }) },
+            { "an animated GIF, PNG or WebP plays at its own frame delays; this one is the gallery's spinner.webp (12 frames, 80 ms each), read from the project's .wheel/plugins/gallery link",
+                put("Image", nil, { url = "file://" .. (data.cwd or "") .. "/.wheel/plugins/gallery/spinner.webp", modifiers = { { frame = { maxWidth = 48 } } } }) },
         } },
     })
 end
@@ -454,11 +457,15 @@ local function modifiers_class(state)
         mrow("offset", "{x, y}: points to move the view from where layout put it", mod("moved 20 right, 4 down", { offset = { x = 20, y = 4 } })),
         mrow("dragGesture", "a table raised on release with x, y (points moved); the view follows the pointer until the script answers",
             mod("drag me", { padding = 8 }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } },
-                { offset = { x = (state.moved or {}).x or 0, y = (state.moved or {}).y or 0 } }, { dragGesture = { type = "moved" } })),
+                { offset = state.moved }, { dragGesture = { type = "moved" } })),
         mrow("onHover, animation", "onHover: a table raised with hovering on enter and leave; animation {curve, duration, delay, value}: animates the modifiers before it when value changes",
-            mod(if state.hovered then "pointer on me" else "fades 2 s after the pointer leaves", { padding = 8 }, { background = "controlBackground" },
-                { clipShape = { cornerRadius = 6 } }, { opacity = if state.hovered then 1 else 0.3 },
-                { animation = { curve = "easeOut", duration = 0.4, delay = if state.hovered then 0 else 2, value = state.hovered == true } },
+            mod(ui.computed(function() return if state.hovered:get() then "pointer on me" else "fades 2 s after the pointer leaves" end),
+                { padding = 8 }, { background = "controlBackground" },
+                { clipShape = { cornerRadius = 6 } }, { opacity = ui.computed(function() return if state.hovered:get() then 1 else 0.3 end) },
+                { animation = ui.computed(function()
+                    local on = state.hovered:get()
+                    return { curve = "easeOut", duration = 0.4, delay = if on then 0 else 2, value = on }
+                end) },
                 { onHover = { type = "hovered" } })),
         mrow("disabled", "true", put("Button", nil, { child = txt("Disabled button"), action = act(), modifiers = { { disabled = true } } })),
         mrow("tint", "a colour name", put("Button", nil, { child = txt("Confirm"), variant = "primary", action = act(), modifiers = { { tint = "green" } } })),
@@ -824,6 +831,13 @@ local function own_class(data, state)
                 put("WebView", nil, { url = "https://example.com", height = 220 }) },
             { "artifact: an artifact's name, resolved in this space as `wheel artifact` does (project, then machine); its page as a web pane shows it, reloading when its files change. \"gallery-sample\" is no artifact in most spaces, so wheeld's refusal shows in place; a space with that artifact shows its page",
                 put("WebView", nil, { artifact = "gallery-sample", height = 220 }) },
+            { "height = \"content\" (artifact only): as tall as the page's document says it is (160 until it says), growing and shrinking with it; the page never scrolls inside it, so a scroll over it scrolls the pane. An embedded artifact's web view draws no background of its own: a page whose CSS sets none shows the pane under it",
+                put("WebView", nil, { artifact = "gallery-sample", height = "content" }) },
+            { "In a ZStack, the layers over a WebView draw over the page and take its clicks: here a Button floats at its top trailing corner",
+                put("ZStack", {
+                    put("WebView", nil, { artifact = "gallery-sample", height = "content" }),
+                    put("Button", nil, { child = txt("Over the page"), action = { type = "noop" }, modifiers = { { padding = 8 } } }),
+                }, { alignment = "topTrailing" }) },
         } },
         { "VideoStream", "VideoStream", {
             { "stream: <plugin>.<name>, a live H.264 or HEVC stream the plugin's backend serves (ADR-0053), height: points tall, as wide as it is offered, the picture fitted to it; with no height it fills the height the rest of the pane leaves, as a frame-less Table does (put it in a ZStack to float controls over it). input (default true): a click focuses it, and its keys, pointer and game controller events go to the backend; audio plays. The gallery's backend serves gallery.demo, a 320x180 test pattern at 30 fps with silent audio. The phone draws a note in its place",
@@ -847,6 +861,8 @@ local function init(previous)
     local s = previous or {}
     if not is_state(s.order) then s.order = ui.state({ "a", "b", "c" }) end
     if not is_state(s.count) then s.count = ui.state(0) end
+    if not is_state(s.hovered) then s.hovered = ui.state(false) end
+    if not is_state(s.moved) then s.moved = ui.state({ x = 0, y = 0 }) end
     if type(s.canvas) ~= "table" then s.canvas = { ox = 0, oy = 0, layout = { box = { x = POINTER_BOX.x, y = POINTER_BOX.y } } } end
     if not is_state(s.canvas_events) then s.canvas_events = ui.state(0) end
     return s
@@ -854,10 +870,10 @@ end
 
 local function update(state, msg)
     if msg.type == "hovered" then
-        state.hovered = msg.hovering
+        state.hovered:set(msg.hovering == true)
     elseif msg.type == "moved" then
-        local m = state.moved or { x = 0, y = 0 }
-        state.moved = { x = m.x + msg.x, y = m.y + msg.y }
+        local m = state.moved:get()
+        state.moved:set({ x = m.x + msg.x, y = m.y + msg.y })
     elseif msg.type == "reverse" then
         local flipped = {}
         local order = state.order:get()
@@ -877,7 +893,7 @@ local function view(state, data)
         txt("Component gallery", "h1"),
         secondary("A table per class of control: the basic components with every option, the SwiftUI controls, modifiers, then Wheel's own component."),
         secondary("Updated with every change to a component or modifier. This page sets 13 pt with a font modifier at its root, so it reads the same on the Mac and the phone; a page that sets no font reads in SwiftUI's body font."),
-        content_class(),
+        content_class(data),
         controls_class(),
         inputs_class(),
         layout_class(),

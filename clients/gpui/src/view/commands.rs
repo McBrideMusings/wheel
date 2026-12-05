@@ -134,6 +134,18 @@ impl Client {
             "switch-view" => self.focused_leaf().is_some_and(|l| self.other_view(&l).is_some()),
             // Voice talks to another agent and the keyboard is in an agent pane (spike voice-away-mac, Moved).
             "voice-here" => self.focused_leaf().and_then(|l| l.agent).is_some_and(|a| self.voice_slot(&a) == crate::voice::Slot::Hidden),
+            other if header_item(other).is_some() => {
+                let Some(leaf) = self.focused_leaf() else { return false };
+                let control = crate::pane_header::Control::ALL.into_iter().find(|c| crate::actions::header_actions(*c).contains(&other));
+                let applies = control.is_some_and(|c| c.applies(crate::pane_header::kind_name(&leaf.kind)));
+                let state = || self.browser_state(&leaf.id);
+                applies && match other {
+                    "pane-conversations" => leaf.agent.is_some(),
+                    "browser-back" => state().is_some_and(|s| s.can_go_back),
+                    "browser-forward" => state().is_some_and(|s| s.can_go_forward),
+                    _ => true,
+                }
+            }
             other => {
                 if let Some(n) = other.strip_prefix("space-").and_then(|n| n.parse::<usize>().ok()) {
                     return spaces() >= n;
@@ -260,6 +272,11 @@ impl Client {
                     self.ask_set_kind(&pane, NewPaneKind::Empty);
                     // An already empty pane whose field gave the keys back takes them again.
                     self.picker_focus_field(&pane);
+                }
+            }
+            other if header_item(other).is_some() => {
+                if let (Some(pane), Some(item)) = (focused, header_item(other)) {
+                    self.run_header_menu(item, &pane);
                 }
             }
             "previous-space" | "next-space" => self.cycle_space(if id == "next-space" { 1 } else { -1 }),
@@ -950,4 +967,22 @@ pub fn confirmation_overlay(c: &Confirmation, marks: Vec<Option<gpui::Div>>, wid
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(card),
     }
+}
+
+/// The pane menu item a header control's action runs on the focused pane, for the actions
+/// `run_action` does not run itself.
+fn header_item(action: &str) -> Option<&'static str> {
+    Some(match action {
+        "duplicate-pane" => "duplicate",
+        "pop-out-pane" => "pop",
+        "background-pane" => "background",
+        "copy-pane-image" => "screenshot",
+        "pane-info" => "info",
+        "pane-conversations" => "conversations",
+        "browser-back" => "browser:back",
+        "browser-forward" => "browser:forward",
+        "browser-reload" => "browser:reload",
+        "browser-home" => "browser:home",
+        _ => return None,
+    })
 }

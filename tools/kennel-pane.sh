@@ -31,7 +31,7 @@ command -v kennel > /dev/null || { echo "FAIL kennel is not on PATH"; exit 1; }
 rm -rf "$T"
 mkdir -p "$T/support" "$T/logs" "$T/kennel" "$T/data" "$T/proj/.wheel/plugins" "$T/proj/.claude/skills/kplug-demo"
 : > "$T/machine.toml"
-cp "${KENNEL_CONFIG_DIR:-$HOME/.config/kennel}/config.toml" "$T/kennel/"
+"$ROOT/tools/kennel-scratch-config.sh" "$T/kennel" || { echo "FAIL the scratch kennel config"; exit 1; }
 : > "$T/kennel/routes"
 export KENNEL_CONFIG_DIR="$T/kennel" XDG_DATA_HOME="$T/data"
 MARK="kennel-pane.sh check skill $$"

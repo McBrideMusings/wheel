@@ -74,6 +74,51 @@ fn size_of(format: gpui::ImageFormat, bytes: &[u8]) -> Option<(u32, u32)> {
     (width > 0 && height > 0).then_some((width, height))
 }
 
+/// The source an `img` draws `image` from. GPUI's own decode of a `gpui::Image` keeps a WebP's
+/// first frame only (a GIF keeps all of them); this one keeps every frame of an animated WebP, so
+/// it plays as GPUI plays a GIF. It decodes off the main thread and keeps the result by image id.
+pub(super) fn source(image: Arc<gpui::Image>) -> gpui::ImageSource {
+    gpui::ImageSource::Custom(Arc::new(move |window, cx| window.use_asset::<Frames>(&image, cx)))
+}
+
+enum Frames {}
+
+impl gpui::Asset for Frames {
+    type Source = Arc<gpui::Image>;
+    type Output = Result<Arc<gpui::RenderImage>, gpui::ImageCacheError>;
+
+    fn load(image: Self::Source, cx: &mut App) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
+        let svg = cx.svg_renderer();
+        async move {
+            if image.format == gpui::ImageFormat::Webp
+                && let Some(frames) = webp_frames(&image.bytes)
+            {
+                return Ok(Arc::new(gpui::RenderImage::new(frames)));
+            }
+            image.to_image_data(svg).map_err(Into::into)
+        }
+    }
+}
+
+/// Every frame of an animated WebP as GPUI draws them (BGRA), or None for a still one.
+fn webp_frames(bytes: &[u8]) -> Option<smallvec::SmallVec<[image::Frame; 1]>> {
+    use image::AnimationDecoder as _;
+    let mut decoder = image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(bytes)).ok()?;
+    if !decoder.has_animation() {
+        return None;
+    }
+    decoder.set_background_color(image::Rgba([0, 0, 0, 0])).ok()?;
+    let frames: smallvec::SmallVec<[image::Frame; 1]> = decoder
+        .into_frames()
+        .filter_map(Result::ok)
+        .map(|mut frame| {
+            frame.buffer_mut().chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
+            frame
+        })
+        .collect();
+    (!frames.is_empty()).then_some(frames)
+}
+
 /// The drawn size of a `width` by `height` image: its own, scaled down to `MAX_HEIGHT` tall.
 pub fn fitted(width: u32, height: u32) -> (f32, f32) {
     let (w, h) = (width as f32, height as f32);
@@ -261,7 +306,7 @@ pub(super) fn image_el(src: &str, alt: &str, texts: &mut Texts, cx: &mut Context
             let (agent, address) = (texts.agent.clone(), Target::File { path: full, line: None }.address());
             div().child(div().id(gpui::ElementId::Name(format!("chat-image-{}-{}-{src}", texts.agent, texts.row).into())).cursor_pointer()
                 .when(!alt.is_empty(), |d| d.tooltip(crate::tooltip::tip(alt)))
-                .child(gpui::img(gpui::ImageSource::Image(image)).w(px(w)).h(px(h)).max_w_full().object_fit(gpui::ObjectFit::Contain))
+                .child(gpui::img(source(image)).w(px(w)).h(px(h)).max_w_full().object_fit(gpui::ObjectFit::Contain))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     this.open_link(&agent, &address, super::links::held(&e.modifiers), cx);
@@ -297,6 +342,19 @@ mod tests {
         assert_eq!(size_of(gpui::ImageFormat::Png, &png), Some((7, 3)));
         assert_eq!(size_of(gpui::ImageFormat::Png, b"not an image"), None);
         assert_eq!(format_of(Some("image/svg+xml")), Some(gpui::ImageFormat::Svg));
+    }
+
+    #[test]
+    fn an_animated_webp_keeps_every_frame_and_a_still_one_none() {
+        let frames = webp_frames(include_bytes!("testdata/two-frames.webp")).expect("frames");
+        assert_eq!(frames.len(), 2);
+        // Red then blue, swapped to BGRA (the encoder may round a channel by one).
+        let bgra = |i: usize| frames[i].buffer().as_raw()[..4].to_vec();
+        assert!(bgra(0)[0] < 2 && bgra(0)[2] > 253, "{:?}", bgra(0));
+        assert!(bgra(1)[0] > 253 && bgra(1)[2] < 2, "{:?}", bgra(1));
+        let mut still = vec![];
+        image::RgbaImage::new(2, 2).write_to(&mut std::io::Cursor::new(&mut still), image::ImageFormat::WebP).unwrap();
+        assert!(webp_frames(&still).is_none());
     }
 
     #[test]

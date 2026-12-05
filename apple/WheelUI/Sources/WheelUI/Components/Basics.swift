@@ -71,13 +71,64 @@ struct PaneText: View {
     }
 }
 
-// MARK: Image — `url`, `fit`; its size and shape are the page's `frame` and `clipShape`
+// MARK: Image — `url`, `fit`; its size and shape are the page's `frame` and `clipShape`. A web address loads from the web;
+// a file (`file://` or a path) is read through wheeld, so a phone draws a file that lives on the Mac.
 struct PaneImage: View {
     let node: ViewNode
+    @Environment(\.chatLinks) private var links
+    @State private var loaded: Loaded?
+
+    /// One source as read: its bytes and how many frames they hold, or why there is no picture.
+    struct Loaded {
+        let source: String
+        var data: Data?
+        var image: PlatformImage?
+        var frames = 0
+        var failure: String?
+    }
+
     var body: some View {
-        AsyncImage(url: node.props["url"]?.stringValue.flatMap(URL.init(string:))) { img in
-            img.resizable().aspectRatio(contentMode: node.props["fit"]?.stringValue == "cover" ? .fill : .fit)
-        } placeholder: { ProgressView().controlSize(.small) }
+        let raw = node.props["url"]?.stringValue ?? ""
+        let mode: ContentMode = node.props["fit"]?.stringValue == "cover" ? .fill : .fit
+        Group {
+            if let l = loaded, l.source == raw, let image = l.image, let data = l.data {
+                #if canImport(UIKit)
+                if l.frames > 1 {
+                    AnimatedImage(source: raw, data: data, fill: mode == .fill).aspectRatio(image.size, contentMode: mode)
+                } else {
+                    Image(platform: image).resizable().aspectRatio(contentMode: mode)
+                }
+                #else
+                Image(platform: image).resizable().aspectRatio(contentMode: mode)
+                #endif
+            } else if let l = loaded, l.source == raw, let failure = l.failure {
+                Text(failure).font(.caption).foregroundStyle(.secondary)
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .task(id: raw) { loaded = await Self.load(raw, links: links) }
+    }
+
+    /// A web image from its server; any other address is a file on wheeld's machine, whose bytes wheeld sends.
+    @MainActor static func load(_ raw: String, links: ChatLinkResolver?) async -> Loaded {
+        let url = URL(string: raw)
+        var data: Data?
+        var failure: String?
+        if let url, url.scheme == "http" || url.scheme == "https" {
+            do { data = try await URLSession.shared.data(from: url).0 } catch { failure = error.localizedDescription }
+        } else {
+            let path = url?.scheme == "file" ? url!.path : raw
+            if let links {
+                let got = await links.fetchImage(path: path, agent: "")
+                data = got.data
+                failure = got.error
+            }
+            failure = data == nil ? (failure ?? "No image at \(path)") : nil
+        }
+        let image = data.flatMap(PlatformImage.init(data:))
+        if data != nil, image == nil { failure = "Cannot read the image at \(raw)" }
+        return Loaded(source: raw, data: data, image: image, frames: data.map(imageFrameCount) ?? 0, failure: image == nil ? failure : nil)
     }
 }
 

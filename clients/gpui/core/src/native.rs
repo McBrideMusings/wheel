@@ -104,8 +104,9 @@ pub enum Embedded {
     /// http, https and about, and a link asking for a new window opens in place.
     Web { url: String },
     /// Artifact `name` (`scope` project or machine) as wheeld's page `id` at `/artifacts/<id>/`,
-    /// fetched from wheeld at `ws`, in the store of that artifact in the space at `cwd`.
-    Artifact { id: String, name: String, scope: String, cwd: String, ws: String },
+    /// fetched from wheeld at `ws`, in the store of that artifact in the space at `cwd`. `fits`: the
+    /// embed is as tall as its document (`height = "content"`), so a scroll over it scrolls the page around it.
+    Artifact { id: String, name: String, scope: String, cwd: String, ws: String, fits: bool },
     /// An MKMapView on the region around `latitude`, `longitude`, `span` degrees across both ways,
     /// with a titled pin per marker: (title, latitude, longitude).
     Map { latitude: f64, longitude: f64, span: f64, markers: Vec<(String, f64, f64)> },
@@ -431,6 +432,8 @@ pub enum BrowserEvent {
     /// A link in `pane`'s page leaves it: a new window, a click outside an artifact's folder, or
     /// a click with a key held. The view decides where `url` opens (`links.open`).
     Link { pane: String, url: String, #[serde(default)] keys: crate::chat_links::Held },
+    /// Embedded artifact `pane`'s document is `height` points tall (WheelUI's `EmbedSize`).
+    EmbedSize { pane: String, height: f32 },
 }
 /// The answer to `render_pane` or `inspect_pane` `id`.
 #[derive(Debug, Deserialize)]

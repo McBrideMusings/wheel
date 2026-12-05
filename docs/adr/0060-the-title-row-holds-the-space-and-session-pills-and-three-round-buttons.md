@@ -13,3 +13,5 @@ Supersedes ADR-0037 for where the client draws the title row's built-in buttons 
 ADR-0061 supersedes this ADR's first paragraph: the title row holds the session pill and a tab per space.
 
 ADR-0064 supersedes the eye and the `[[mode]]` entries: views are a plugin's `[[view]]` tables, chosen by view buttons.
+
+ADR-0065 supersedes "or off": Settings › Pane header shows a control in the bar, in the menu, or hides it, and a hidden control keeps its action and key.

@@ -165,8 +165,8 @@ pub(super) fn tall(d: gpui::Div, env: Env) -> gpui::Div {
     if env.in_row { d.self_stretch().min_h_0() } else { d.flex_1().min_h_0() }
 }
 
-/// Whether node `n` takes the width it is offered, as its SwiftUI view does: a Column or ZStack
-/// holding a child that does, a Card, a Canvas, an embed of a pane, a field, a horizontal Divider, a List, a bar, and a Row
+/// Whether node `n` takes the width it is offered, as its SwiftUI view does: a Column or ZStack holding a
+/// child that does, a Card, a Canvas, an embed of a pane, a field, a horizontal Divider, a List, a bar, and a Row
 /// holding a justify spacer.
 pub(super) fn takes_width(tree: &ViewTree, n: &ViewNode) -> bool {
     match n.component.as_str() {
@@ -185,7 +185,7 @@ pub(super) fn takes_width(tree: &ViewTree, n: &ViewNode) -> bool {
 
 /// Whether node `n` with its modifiers takes the width it is offered: its own greed, then each
 /// frame's (a `width` hugs, a `maxWidth` of infinity takes it), as `Draw::modify` folds them.
-fn wide(tree: &ViewTree, n: &ViewNode) -> bool {
+pub(super) fn wide(tree: &ViewTree, n: &ViewNode) -> bool {
     n.modifiers().filter_map(|m| m.get("frame").and_then(Json::as_object)).fold(takes_width(tree, n), |w, d| {
         if d.get("maxWidth").and_then(Json::as_str) == Some("infinity") { true } else if d.contains_key("width") { false } else { w }
     })
@@ -393,7 +393,7 @@ impl Draw<'_> {
                         // Placed against the box, whose size is known by then: in flow, a percentage height of a box
                         // sized by its shape resolves to nothing, and an img with no size of its own takes its pixels'.
                         div().relative().w_full().max_w(px(width as f32)).aspect_ratio(width as f32 / height.max(1) as f32)
-                            .child(gpui::img(gpui::ImageSource::Image(image)).object_fit(fit).absolute().inset_0().size_full()),
+                            .child(gpui::img(super::images::source(image)).object_fit(fit).absolute().inset_0().size_full()),
                     ).into_any_element(),
                     super::images::Load::Failed { error, .. } => div().text_color(rgba(SECONDARY)).child(format!("\u{1F5BC} {error}")).into_any_element(),
                     super::images::Load::Waiting => div().into_any_element(),

@@ -5,3 +5,5 @@ In Spaces and Agents mode the Mac window's title row is Rex's header, with Wheel
 Supersedes ADR-0060's first paragraph (the host/space pill, the session tab pill, the 48 pt row and the round buttons); the rest of ADR-0060 stands.
 
 ADR-0064 supersedes the eye: the view buttons take its place, and in a view the row holds only the lights, the view buttons and the command palette button.
+
+ADR-0065 says which part of a pane's title line drags the pane.

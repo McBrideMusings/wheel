@@ -19,7 +19,7 @@ pub enum Answer {
     Eval(u64, futures::channel::oneshot::Receiver<Result<String, String>>),
     /// A left click the caller sends through the window's views at a point from the window's top
     /// left, once the view is free (GPUI's own handlers update it), and the pane under that point.
-    Click(Rc<Native>, Option<String>, (f32, f32)),
+    Click(Rc<Native>, Option<String>, (f32, f32), Option<String>, i64),
 }
 
 fn ok(body: Value) -> Answer {
@@ -68,7 +68,8 @@ impl Client {
             "/web/eval" => {
                 let body: Value = serde_json::from_str(&request.body).unwrap_or_default();
                 let (Some(pane), Some(js)) = (body["pane"].as_str(), body["js"].as_str()) else { return refuse(BAD, "the body is {\"pane\": <id>, \"js\": <script>}") };
-                if !self.opened.get(pane).is_some_and(|kind| kind.starts_with("web:") || kind == "browser") {
+                // A plugin page's web embed answers under its key, `<pane>#<node>`.
+                if !self.opened.get(pane).is_some_and(|kind| kind.starts_with("web:") || kind == "browser") && !self.embed_slots.contains_key(pane) {
                     return refuse(MISSING, &format!("pane {pane} shows no artifact page or web page"));
                 }
                 self.log(format!("debug: web eval on {pane}"));
@@ -308,9 +309,15 @@ impl Client {
                         }
                     }
                 };
+                // `kind=down|drag|move|up` posts that one event instead of a click; `clicks=2` makes it a double click.
+                let kind = q("kind");
+                if kind.as_deref().is_some_and(|k| !matches!(k, "down" | "drag" | "move" | "up")) {
+                    return refuse(BAD, "kind is down, drag, move or up");
+                }
                 let under = self.pane_under(point.0, point.1);
-                self.log(format!("pane click {} at {},{}", under.as_deref().unwrap_or("nothing"), point.0, point.1));
-                return Answer::Click(self.native(), under, point);
+                self.log(format!("pane {} {} at {},{}", kind.as_deref().unwrap_or("click"), under.as_deref().unwrap_or("nothing"), point.0, point.1));
+                let clicks = q("clicks").and_then(|c| c.parse::<i64>().ok()).unwrap_or(1);
+                return Answer::Click(self.native(), under, point, kind, clicks);
             }
             "/link" => {
                 let (Some(agent), Some(label)) = (q("agent"), q("label")) else { return refuse(BAD, "agent=, label= and do=hover|click|reveal|open are required") };
@@ -537,7 +544,7 @@ impl Client {
                 None
             }
             // A press on one of the sidebar's own controls: `id` is toggle, views, palette, new,
-            // new-session or fold; `host=&space=` presses another host's tab instead.
+            // new-session, fold, new-tab or fold-session; `host=&space=` presses another host's tab instead.
             "/sidebarpress" => {
                 if !self.sidebar_shown() {
                     return refuse(MISSING, "the sidebar is not showing");
@@ -563,7 +570,13 @@ impl Client {
                             let host = q("host").unwrap_or_else(|| self.server().to_owned());
                             self.fold_host(&host);
                         }
-                        _ => return refuse(BAD, "id is toggle, views, palette, new, new-session or fold, or space= with host="),
+                        // A session divider's New Tab and fold: `session=` names it, on `host=` or this window's host.
+                        Some(id @ ("new-tab" | "fold-session")) => {
+                            let host = q("host").unwrap_or_else(|| self.server().to_owned());
+                            let Some(session) = q("session") else { return refuse(BAD, "session= is required with new-tab and fold-session") };
+                            if id == "new-tab" { self.sidebar_new_tab(&host, &session) } else { self.fold_session(&host, &session) }
+                        }
+                        _ => return refuse(BAD, "id is toggle, views, palette, new, new-session, fold, new-tab or fold-session, or space= with host="),
                     }
                 }
                 None

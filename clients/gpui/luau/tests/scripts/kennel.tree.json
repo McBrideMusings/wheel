@@ -47,6 +47,7 @@
     },
     {
       "component" : "Text",
+      "key" : "routes\/here",
       "modifiers" : [
         {
           "lineLimit" : 2
@@ -148,7 +149,8 @@
           "component" : "Button"
         }
       ],
-      "component" : "Row"
+      "component" : "Row",
+      "key" : "routes\/controls"
     },
     {
       "columns" : [
@@ -172,6 +174,7 @@
       ],
       "component" : "Table",
       "empty" : "No routes.",
+      "key" : "routes\/table",
       "rowAction" : {
         "type" : "noop"
       },

@@ -37,18 +37,30 @@ use std::{
 
 /// The name the console script posts to (`BrowserConsole.handlerName`).
 const CONSOLE: &str = "wheelConsole";
+/// The name an embedded artifact's size script posts to (WheelUI's `EmbedSize.handlerName`).
+const SIZE: &str = "wheelSize";
+
+/// The size script WheelUI's `EmbedSize.script` holds, read out of that Swift raw string, so the
+/// phone's embeds and these run the same text.
+fn size_script() -> String {
+    swift_raw_string(include_str!("../../../../apple/WheelUI/Sources/WheelUI/EmbedSize.swift"), "script = #\"\"\"\n")
+}
 /// The key paths of a browser's view that change its chrome.
 const OBSERVED: [&str; 6] = ["URL", "title", "loading", "estimatedProgress", "canGoBack", "canGoForward"];
 
 /// The console script WheelUI's `BrowserConsole.script` holds, read out of that Swift raw string,
 /// so the phone's browser and this one run the same text.
 fn console_script() -> String {
-    const SOURCE: &str = include_str!("../../../../apple/WheelUI/Sources/WheelUI/BrowserConsole.swift");
-    let start = SOURCE.find("script = #\"\"\"\n").map(|i| i + "script = #\"\"\"\n".len()).expect("BrowserConsole.swift holds the script");
-    let end = start + SOURCE[start..].find("\"\"\"#").expect("the script's closing delimiter");
+    swift_raw_string(include_str!("../../../../apple/WheelUI/Sources/WheelUI/BrowserConsole.swift"), "script = #\"\"\"\n")
+}
+
+/// The text of the multi-line raw string in Swift `source` that opens with `opening`.
+fn swift_raw_string(source: &str, opening: &str) -> String {
+    let start = source.find(opening).map(|i| i + opening.len()).expect("the Swift file holds the script");
+    let end = start + source[start..].find("\"\"\"#").expect("the script's closing delimiter");
     // Swift drops the closing delimiter's indentation from every line, and the newline before it.
-    let body = SOURCE[start..end].trim_end_matches(' ');
-    let indent = SOURCE[start..end].len() - body.len();
+    let body = source[start..end].trim_end_matches(' ');
+    let indent = source[start..end].len() - body.len();
     body.strip_suffix('\n').unwrap_or(body).lines().map(|l| l.get(indent.min(l.len())..).unwrap_or("")).collect::<Vec<_>>().join("\n")
 }
 
@@ -208,8 +220,14 @@ define_class!(
     unsafe impl WKScriptMessageHandler for PageDelegate {
         #[unsafe(method(userContentController:didReceiveScriptMessage:))]
         fn did_receive(&self, _controller: &WKUserContentController, message: &WKScriptMessage) {
-            if let Some(p) = self.pages() {
-                p.console(&self.ivars().pane, &*unsafe { message.body() });
+            let Some(p) = self.pages() else { return };
+            let body = unsafe { message.body() };
+            if unsafe { message.name() }.to_string() == SIZE {
+                if let Some(height) = body.downcast_ref::<NSNumber>().map(NSNumber::as_f64) {
+                    p.emit(json!({"event": "embed_size", "pane": self.ivars().pane, "height": height}));
+                }
+            } else {
+                p.console(&self.ivars().pane, &body);
             }
         }
     }
@@ -617,13 +635,14 @@ impl Pages {
     /// `wheel-page://pages/artifacts/<pane>/`, fetched from wheeld at `ws` (its token in the query).
     /// Opening the same artifact for the same space again keeps the view.
     pub fn open_artifact(&self, pane: &str, slot: &NSView, name: &str, scope: &str, cwd: &str, ws: &str) {
-        self.open_artifact_page(pane, pane, slot, name, scope, cwd, ws);
+        self.open_artifact_page(pane, pane, slot, name, scope, cwd, ws, false);
     }
 
     /// Artifact `name`'s page `id` under `key`: a web pane's own (`id` its pane id), or a plugin page's
     /// `WebView{artifact}` (`id` the page wheeld keeps for it). Another page id is another view.
+    /// An `embedded` page is see-through, and says how tall its document is (`embed_size`).
     #[allow(clippy::too_many_arguments)]
-    pub fn open_artifact_page(&self, key: &str, id: &str, slot: &NSView, name: &str, scope: &str, cwd: &str, ws: &str) {
+    pub fn open_artifact_page(&self, key: &str, id: &str, slot: &NSView, name: &str, scope: &str, cwd: &str, ws: &str, embedded: bool) {
         let pane = key;
         if let Some(daemon) = artifact_page::daemon_of(ws) {
             *self.daemon.borrow_mut() = Some(daemon);
@@ -643,8 +662,24 @@ impl Pages {
         let scheme = PageScheme::new(pane, id, self.me.clone());
         unsafe { configuration.setURLSchemeHandler_forURLScheme(Some(ProtocolObject::from_ref(&*scheme)), &NSString::from_str(artifact_page::SCHEME)) };
         let delegate = PageDelegate::new(pane, self.me.clone());
+        if embedded {
+            let controller = unsafe { configuration.userContentController() };
+            let script = unsafe {
+                WKUserScript::initWithSource_injectionTime_forMainFrameOnly(WKUserScript::alloc(mtm), &NSString::from_str(&size_script()), WKUserScriptInjectionTime::AtDocumentEnd, true)
+            };
+            unsafe {
+                controller.addUserScript(&script);
+                controller.addScriptMessageHandler_name(ProtocolObject::from_ref(&*delegate), &NSString::from_str(SIZE));
+            }
+        }
         let view = pane_view(&configuration);
         unsafe { view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
+        if embedded {
+            // See-through, so a page whose CSS sets no background shows what the plugin page draws under it.
+            let no: Retained<NSNumber> = NSNumber::new_bool(false);
+            unsafe { objc2_foundation::NSObjectNSKeyValueCoding::setValue_forKey(&**view as &objc2_foundation::NSObject, Some(&no), &NSString::from_str("drawsBackground")) };
+            unsafe { view.setUnderPageBackgroundColor(Some(&objc2_app_kit::NSColor::clearColor())) };
+        }
         view.setFrame(slot.bounds());
         slot.addSubview(&view);
         let url = artifact_page::page_url(id);
@@ -680,6 +715,7 @@ impl Pages {
             if let Some(a) = &page.artifact {
                 page.view.stopLoading();
                 a.scheme.close();
+                page.view.configuration().userContentController().removeScriptMessageHandlerForName(&NSString::from_str(SIZE));
             }
         }
         page.view.removeFromSuperview();

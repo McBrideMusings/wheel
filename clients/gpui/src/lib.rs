@@ -247,9 +247,10 @@ pub fn create_window(
                     refresh_windows(cx);
                 })
                 .detach();
-                // Anything that notifies the client may change what a pane body shows, so every body
-                // draws again; a notify that reaches only a body (its working arc, its scroll) does not.
-                cx.observe_self(|client: &mut view::Client, cx| client.invalidate_bodies(cx)).detach();
+                // Anything that notifies the client may change what an agent body shows, so every
+                // agent body draws again, and a plugin page whose own state changed; a notify that
+                // reaches only a body (its working arc, its scroll) redraws that body alone.
+                cx.observe_self(|client: &mut view::Client, cx| client.invalidate_changed_bodies(cx)).detach();
                 // Speech is the app's: every window hears what it does, and redraws when it shows it.
                 if let Some(speech) = &speech {
                     cx.observe(speech, |client: &mut view::Client, speech, cx| {
@@ -446,10 +447,12 @@ pub async fn answer_debug(window: view::ClientWindow, request: &debug::Request, 
                 }
             })
         }
-        view::DebugAnswer::Click(native, pane, (x, y)) => {
+        view::DebugAnswer::Click(native, pane, (x, y), kind, clicks) => {
             let at = [f64::from(x), f64::from(y)];
-            let down = native.call(serde_json::json!({"op": "post_mouse", "kind": "down", "point": at}));
-            native.call(serde_json::json!({"op": "post_mouse", "kind": "up", "point": at}));
+            let down = native.call(serde_json::json!({"op": "post_mouse", "kind": kind.as_deref().unwrap_or("down"), "point": at, "clicks": clicks}));
+            if kind.is_none() {
+                native.call(serde_json::json!({"op": "post_mouse", "kind": "up", "point": at, "clicks": clicks}));
+            }
             window.update(cx, |_, _, cx| cx.notify())?;
             Ok(("200 OK".to_owned(), serde_json::json!({"pane": pane, "x": x, "y": y, "target": down["target"]})))
         }
