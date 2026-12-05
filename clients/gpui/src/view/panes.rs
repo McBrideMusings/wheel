@@ -502,14 +502,19 @@ impl Client {
         let glyph = div().absolute().inset_0().flex().items_center().justify_center().invisible().group_hover(group.clone(), |s| s.visible())
             .children(self.symbol("arrow.up.and.down.and.arrow.left.and.right", 11., crate::racks::PANE_CHROME_ICON));
         let (pane, label) = (pane.to_owned(), label.to_owned());
-        div().id(gpui::ElementId::Name(group.clone())).group(group.clone()).relative().min_w(px(0.)).h(px(BUTTON)).px(px(HANDLE_PAD)).gap(px(7.)).flex().items_center().overflow_hidden()
-            .rounded_full().cursor_grab().hover(|s| s.bg(rgb(crate::racks::SURFACE_CONTROL)))
-            .child(div().relative().flex_none().child(tile.group_hover(group, |s| s.invisible())).child(glyph))
+        // While the title is a rename field the handle drags nothing, so it shows no grab state.
+        let renaming = self.rename.as_ref().is_some_and(|r| r.pane.as_deref() == Some(pane.as_str()));
+        let handle = div().id(gpui::ElementId::Name(group.clone())).group(group.clone()).relative().min_w(px(0.)).h(px(BUTTON)).px(px(HANDLE_PAD)).gap(px(7.)).flex().items_center().overflow_hidden().rounded_full();
+        let (handle, tile) = if renaming { (handle, tile.into_any_element()) } else {
+            (handle.cursor_grab().hover(|s| s.bg(rgb(crate::racks::SURFACE_CONTROL))), div().relative().child(tile.group_hover(group, |s| s.invisible())).child(glyph).into_any_element())
+        };
+        handle
+            .child(div().relative().flex_none().child(tile))
             .child(title)
             .child(recorded(&pane, "pane-handle", &self.controls))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, _| {
                 // The Agents surface, a control-click and a one-pane card take the press at the header.
-                if this.mode == "agents" || e.modifiers.control || this.alone_in_card(&pane) || this.rename.as_ref().is_some_and(|r| r.pane.as_deref() == Some(pane.as_str())) {
+                if this.mode == "agents" || e.modifiers.control || this.alone_in_card(&pane) || renaming {
                     return;
                 }
                 let (x, y) = (f32::from(e.position.x), f32::from(e.position.y));
