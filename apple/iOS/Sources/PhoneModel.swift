@@ -427,6 +427,9 @@ final class PhoneModel {
 
     /// Who this wheeld says it is (`status.host`): its id, name, colour and platform (ADR-0057).
     private(set) var host: HostAccess?
+    /// The `server.name` and `server.color` the last settings list held, so a later one that
+    /// changes them renames this server without a new status.
+    @ObservationIgnored private var identitySeen: [String: String]?
 
     /// The wheeld's id: what it said in `status.host`, else what its pairing code carried; nil until
     /// a pairing from before server ids connects.
@@ -488,6 +491,7 @@ final class PhoneModel {
         pairing = nil
         refusedHost = false
         host = nil
+        identitySeen = nil
         trying = nil
         spaces = []
         sessions = []
@@ -2122,6 +2126,14 @@ final class PhoneModel {
     /// broadcast for a space other than the one shown may still have changed this machine's value,
     /// so the screen asks again for its own.
     private func receivedSettings(_ list: [SettingInfo], for space: String?, req: UInt64?) {
+        if let host {
+            let (renamed, seen) = host.renamed(by: list, seen: identitySeen)
+            identitySeen = seen
+            if renamed != host {
+                Log.info("server renamed by its settings: name \(renamed.name ?? "none") colour \(renamed.color ?? "none")")
+                named(renamed)
+            }
+        }
         if let dots = list.first(where: { $0.key == "status.dots" }) {
             let ranks = StatusRank.listed(dots.value)
             if ranks != statusDots { Log.info("status.dots = \(dots.value)") }

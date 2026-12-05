@@ -2,72 +2,225 @@ import SwiftUI
 import WheelKit
 import WheelUI
 
-enum SettingsTab: String, CaseIterable, Identifiable {
-    case global = "Global"
-    case project = "Project"
-    case speech = "Speech"
-    case machines = "Machines"
-
-    var id: String { rawValue }
-}
-
-/// The phone's Settings: the two `wheel.toml` layers the Mac's Settings window edits, written
-/// through the same `setting_set` and `setting_unset` ops, on the wheeld of the session shown, and
-/// the phone's own speech models, and the order of its paired servers. The title names that server, in its mark with several (ADR-0057).
+/// The gear: this iPhone's own settings (the message field's speech buttons, speech and voice) and
+/// the machines it is paired with, in the order home lists them. Each machine row opens the same
+/// `MachinePage` its ⋯ on home opens; nothing here edits a machine's files.
 struct SettingsView: View {
-    let model: PhoneModel
     let servers: ServerList
-    @Binding var tab: SettingsTab
-    @Binding var project: String?
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(ComposerButtons.dictation) private var showsDictation = true
+    @AppStorage(ComposerButtons.voice) private var showsVoice = true
+    @State private var path: [SettingsRoute]
+    @State private var adding = false
+
+    /// `opening`: a page to show on opening, as a tap on its row does (a check's launch variable).
+    init(servers: ServerList, opening: SettingsRoute? = nil) {
+        self.servers = servers
+        _path = State(initialValue: opening.map { [$0] } ?? [])
+    }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                Picker("Settings", selection: $tab) {
-                    ForEach(SettingsTab.allCases) { Text($0.rawValue).tag($0) }
+        NavigationStack(path: $path) {
+            Form {
+                Section {
+                    Toggle("Dictation button", isOn: $showsDictation)
+                        .accessibilityIdentifier("composer-dictation")
+                    Toggle("Voice mode button", isOn: $showsVoice)
+                        .accessibilityIdentifier("composer-voice")
+                } header: {
+                    Text("Message field")
+                } footer: {
+                    Text("Which speech buttons an agent's message field shows on this iPhone.")
                 }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
-                switch tab {
-                case .global: SettingsList(model: model, layer: .global)
-                case .project: projectTab
-                case .speech: SpeechList()
-                case .machines: MachineList(servers: servers)
+                Section {
+                    NavigationLink("Speech and voice", value: SettingsRoute.speech)
+                        .accessibilityIdentifier("settings speech")
+                }
+                Section {
+                    ForEach(servers.servers) { server in
+                        NavigationLink(value: SettingsRoute.machine(server)) { ServerMark(model: server) }
+                            .accessibilityIdentifier("machine \(server.serverName)")
+                    }
+                    .onMove { servers.move(fromOffsets: $0, toOffset: $1) }
+                    Button("Add Machine…") { adding = true }
+                        .accessibilityIdentifier("settings add machine")
+                } header: {
+                    HStack {
+                        Text("Machines on this iPhone")
+                        Spacer()
+                        if servers.several { EditButton().font(.footnote) }
+                    }
+                } footer: {
+                    Text("Home lists machines in this order.")
                 }
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    VStack(spacing: 0) {
-                        Text("Settings").font(.headline)
-                        Group {
-                            if servers.several { ServerMark(model: model) } else { Text(model.serverName) }
-                        }
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("settings server")
+            .navigationDestination(for: SettingsRoute.self) { route in
+                switch route {
+                case .speech:
+                    SpeechList().navigationTitle("Speech and voice")
+                case .machine(let id):
+                    if let server = servers.servers.first(where: { ObjectIdentifier($0) == id }) {
+                        MachinePage(model: server, servers: servers)
                     }
                 }
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .sheet(isPresented: $adding, onDismiss: { servers.cancelAdding() }) {
+            AddHostView(model: servers.adding, servers: servers, adding: true)
+        }
+        .onChange(of: ObjectIdentifier(servers.adding)) { _, _ in adding = false }
+        .accessibilityIdentifier("settings")
+    }
+}
+
+/// A page the gear's stack pushes: Speech and voice, or one machine's page by its model's identity.
+enum SettingsRoute: Hashable {
+    case speech
+    case machine(ObjectIdentifier)
+    static func machine(_ model: PhoneModel) -> SettingsRoute { .machine(ObjectIdentifier(model)) }
+}
+
+/// One opening of the gear: a new value each time, so the sheet starts fresh on its opening page.
+struct SettingsOpening: Identifiable {
+    let id = UUID()
+    let route: SettingsRoute?
+}
+
+/// One machine: its name, its settings and its projects' settings, all kept on that machine, and
+/// Forget. The gear's machine rows and the machine's ⋯ › Settings on home both open this view.
+struct MachinePage: View {
+    let model: PhoneModel
+    let servers: ServerList
+    @Environment(\.dismiss) private var dismiss
+    @State private var forgetting = false
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Status", value: model.isConnected ? "Connected" : "Not connected")
+                NavigationLink { RenameView(model: model) } label: {
+                    LabeledContent("Name", value: model.serverName)
+                }
+                .disabled(!model.isConnected)
+                .accessibilityIdentifier("machine name")
+            } footer: {
+                Text("The name and settings are kept on \(model.serverName); every Mac and iPhone paired with it shows them.")
+            }
+            Section("This machine") {
+                if model.settingsLoaded {
+                    NavigationLink("Appearance") { AppearanceView(model: model, layer: .global) }
+                    ForEach(SettingSection.grouping(model.settings), id: \.name) { section in
+                        NavigationLink(section.name) { MachineSettings(model: model, section: section.name) }
+                    }
+                } else {
+                    Text(model.isConnected ? "Asking \(model.serverName) for its settings…" : "Not connected to \(model.serverName)")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if !model.spaces.isEmpty {
+                Section("Projects") {
+                    ForEach(model.spaces) { space in
+                        NavigationLink(space.name) { ProjectSettings(model: model, space: space) }
+                    }
+                }
+            }
+            Section {
+                Button("Forget This Machine", role: .destructive) { forgetting = true }
             }
         }
-        .task(id: project) { model.askSettings(for: project) }
+        .navigationTitle(model.serverName)
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            Log.info("machine page \(model.serverName) shown")
+            model.askSettings(for: nil)
+        }
+        .confirmationDialog("Forget \(model.serverName)?", isPresented: $forgetting, titleVisibility: .visible) {
+            Button("Forget", role: .destructive) {
+                servers.remove(model)
+                dismiss()
+            }
+        } message: {
+            Text("Its sessions leave home. Pair it again to bring it back.")
+        }
+        .accessibilityIdentifier("machine page")
+    }
+}
+
+/// One section of a machine's settings, each row editing that machine's `wheel.toml`.
+private struct MachineSettings: View {
+    let model: PhoneModel
+    let section: String
+
+    var body: some View {
+        Form {
+            ForEach(SettingSection.grouping(model.settings).filter { $0.name == section }, id: \.name) { section in
+                Section {
+                    ForEach(section.settings) { setting in
+                        SettingRow(model: model, setting: setting, field: SettingField(layer: .global, key: setting.key))
+                    }
+                }
+            }
+        }
+        .navigationTitle(section)
+    }
+}
+
+/// One project's `wheel.toml` on its machine.
+private struct ProjectSettings: View {
+    let model: PhoneModel
+    let space: SpaceInfo
+
+    var body: some View {
+        SettingsList(model: model, layer: .project)
+            .navigationTitle(space.name)
+            .onAppear { model.askSettings(for: space.id) }
+    }
+}
+
+/// The machine's name, written to its `server.name`, so every client paired with it shows it.
+private struct RenameView: View {
+    let model: PhoneModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft = ""
+    private static let field = SettingField(layer: .global, key: "server.name")
+    /// wheeld counts `chars()`, Unicode scalars, not the grapheme clusters `String.count` counts.
+    private var length: Int { draft.unicodeScalars.count }
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Hostname", text: $draft)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .onSubmit(save)
+                    .accessibilityIdentifier("rename field")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(length)/80 · Leave it empty to use the machine's hostname.")
+                    if let refusal = model.settingRefusals[Self.field] {
+                        Label(refusal, systemImage: "xmark").foregroundStyle(.red)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Name")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save", action: save).disabled(draft == model.serverName || length > 80 || !model.isConnected)
+            }
+        }
+        .onAppear { draft = model.host?.name ?? "" }
     }
 
-    @ViewBuilder private var projectTab: some View {
-        if model.spaces.isEmpty {
-            ContentUnavailableView("No projects yet", systemImage: "folder",
-                                   description: Text("A project's settings live in the wheel.toml at its folder's root."))
-        } else {
-            Picker("Project", selection: $project) {
-                ForEach(model.spaces) { Text($0.name).tag(Optional($0.id)) }
-            }
-            .padding(.horizontal, 16)
-            SettingsList(model: model, layer: .project)
-        }
+    private func save() {
+        guard draft != model.serverName, length <= 80 else { return }
+        model.setSetting(Self.field, to: draft)
+        dismiss()
     }
 }
 
@@ -150,47 +303,18 @@ private struct SettingRow: View {
     }
 }
 
-/// Settings › Machines: every paired server, dragged into the order home lists them in.
-private struct MachineList: View {
-    let servers: ServerList
-
-    var body: some View {
-        List {
-            Section {
-                ForEach(servers.servers) { server in
-                    ServerMark(model: server)
-                        .accessibilityIdentifier("machine \(server.serverName)")
-                }
-                .onMove { servers.move(fromOffsets: $0, toOffset: $1) }
-            } footer: {
-                Text("Home lists machines in this order.")
-            }
-        }
-        .environment(\.editMode, .constant(.active))
-        .accessibilityIdentifier("settings machines")
-    }
-}
-
-/// Settings › Speech: the Parakeet dictation and voice mode use on this phone, and every model with
+/// Settings › Speech and voice: the Parakeet dictation and voice mode use on this phone, and every model with
 /// its size, source, folder and whether it is here, each with Download or Redownload and Remove.
 /// It runs on the phone alone, so it works with the Mac out of reach.
 private struct SpeechList: View {
     @State private var models = SpeechModels.shared
-    @AppStorage(ComposerButtons.dictation) private var showsDictation = true
-    @AppStorage(ComposerButtons.voice) private var showsVoice = true
 
     var body: some View {
+        content.onAppear { Log.info("speech and voice shown") }
+    }
+
+    private var content: some View {
         Form {
-            Section {
-                Toggle("Dictation button", isOn: $showsDictation)
-                    .accessibilityIdentifier("composer-dictation")
-                Toggle("Voice mode button", isOn: $showsVoice)
-                    .accessibilityIdentifier("composer-voice")
-            } header: {
-                Text("Composer")
-            } footer: {
-                Text("Which speech buttons an agent's message field shows on this iPhone.")
-            }
             Section {
                 Button("Hear the voice") { models.hearVoice() }
                     .disabled(Voice.shared.phase != .off)
