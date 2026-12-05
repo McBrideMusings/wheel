@@ -842,6 +842,9 @@ impl Client {
                             input: n.bool("input").unwrap_or(true),
                             fills: n.string("fit") == Some("cover"),
                             gain: stream_gain(n.number("volume"), n.bool("muted")),
+                            relay: self.endpoint.remote.as_ref().map(|r| {
+                                wheel_gpui_core::native::Relay::new(&self.endpoint.ws, Some(r.fingerprint.clone()).filter(|f| !f.is_empty()), h, &a.name)
+                            }),
                         }
                     }
                     "WebView" => match web_choice(n.string("url").unwrap_or(""), n.string("artifact").unwrap_or("")) {

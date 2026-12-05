@@ -114,7 +114,46 @@ pub enum Embedded {
     /// socket `socket` once wheeld has named one. `error` is wheeld's refusal or why the last
     /// connection ended, shown over the picture; `input` sends the keys, pointer and controllers on
     /// it to the backend; `fills` crops the picture to fill the slot; `gain` is the audio's, 0 to 1.
-    Stream { stream: String, socket: Option<String>, error: Option<String>, input: bool, fills: bool, gain: f32 },
+    /// `relay` is set when wheeld runs on another machine, whose socket this one cannot open.
+    Stream { stream: String, socket: Option<String>, error: Option<String>, input: bool, fills: bool, gain: f32, relay: Option<Relay> },
+}
+
+/// wheeld's `/stream` WebSocket carrying a stream socket's bytes both ways, for a wheeld on another
+/// machine: `url` holds the pane, the stream and the token; `pin` is the certificate pinned for it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Relay {
+    pub url: String,
+    pub pin: Option<String>,
+}
+
+impl Relay {
+    /// The relay for stream `stream` of pane `pane` on the wheeld whose `/ws` URL is `ws`.
+    pub fn new(ws: &str, pin: Option<String>, pane: &str, stream: &str) -> Self {
+        let (base, query) = ws.split_once('?').unwrap_or((ws, ""));
+        let base = base.strip_suffix("/ws").unwrap_or(base);
+        let mut url = format!("{base}/stream?pane={}&stream={}", escape(pane), escape(stream));
+        if !query.is_empty() {
+            url = format!("{url}&{query}");
+        }
+        Self { url, pin }
+    }
+}
+
+/// `s` as a URL query value.
+fn escape(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+#[cfg(test)]
+mod relay_tests {
+    use super::Relay;
+
+    #[test]
+    fn a_relay_url_keeps_the_token_and_names_the_pane_and_stream() {
+        let r = Relay::new("wss://agent.example:7171/ws?token=abc", None, "p235", "moonlight.main");
+        assert_eq!(r.url, "wss://agent.example:7171/stream?pane=p235&stream=moonlight.main&token=abc");
+        assert_eq!(Relay::new("ws://h/ws", None, "p 1", "a&b").url, "ws://h/stream?pane=p%201&stream=a%26b");
+    }
 }
 
 /// One synthesized pointer event (the check's and the debug route's `post_mouse`). A context menu

@@ -1381,6 +1381,7 @@ pub async fn serve(listener: TcpListener, state: Arc<AppState>) -> anyhow::Resul
 pub(crate) fn app(state: Arc<AppState>, listener: Listener) -> Router {
     let routes = Router::new()
         .route("/ws", get(upgrade))
+        .route("/stream", get(stream_relay))
         .with_state(state.clone())
         .merge(crate::web::router(state.clone()))
         .merge(crate::uploads::router(state.clone()));
@@ -1452,6 +1453,90 @@ async fn upgrade(
         Err(status) => return status.into_response(),
     };
     ws.on_upgrade(move |socket| connection(socket, state, peer, caller, None))
+}
+
+/// `/stream?pane=&stream=&token=`: plugin pane `pane`'s video stream (ADR-0053) relayed over a WebSocket, for a client
+/// on another machine, which cannot open the backend's unix socket. Binary messages carry the socket's bytes both
+/// ways, unchanged; the token and the pane's grant are checked as `/ws` and `plugin_stream` check them.
+async fn stream_relay(
+    ws: WebSocketUpgrade,
+    State(state): State<Arc<AppState>>,
+    axum::Extension(listener): axum::Extension<Listener>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let via = format!("stream {peer}");
+    if let Err(status) = state.admit(&via, &headers, query.get("token").map(String::as_str), listener) {
+        return status.into_response();
+    }
+    let (Some(pane), Some(stream)) = (query.get("pane"), query.get("stream")) else {
+        return (StatusCode::BAD_REQUEST, "pane= and stream= are required").into_response();
+    };
+    let path = match state.plugin_stream(pane, stream).await {
+        Ok(path) => path,
+        Err(why) => return (StatusCode::FORBIDDEN, why).into_response(),
+    };
+    let stream = stream.clone();
+    ws.on_upgrade(move |socket| relay_stream(socket, path, stream, peer))
+}
+
+/// Copies bytes between `socket` and the backend's stream socket at `path` until either side ends.
+async fn relay_stream(socket: WebSocket, path: PathBuf, stream: String, peer: SocketAddr) {
+    let unix = match tokio::net::UnixStream::connect(&path).await {
+        Ok(unix) => unix,
+        Err(e) => {
+            tracing::warn!(%peer, stream, error = %e, "stream relay: the backend's socket did not open");
+            return;
+        }
+    };
+    tracing::info!(%peer, stream, "stream relay opened");
+    let (sink, from_client) = socket.split();
+    let from_client = from_client.take_while(|m| std::future::ready(m.is_ok())).filter_map(|m| std::future::ready(m.ok()));
+    pump(sink, from_client, unix).await;
+    tracing::info!(%peer, stream, "stream relay closed");
+}
+
+/// The relay's two copies: `unix`'s bytes out as binary messages on `sink`, and binary messages from
+/// `from_client` into `unix`, until a side ends or a close arrives.
+async fn pump<S, R>(mut sink: S, mut from_client: R, unix: tokio::net::UnixStream)
+where
+    S: futures_util::Sink<Message> + Unpin,
+    R: futures_util::Stream<Item = Message> + Unpin,
+{
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (mut from_backend, mut to_backend) = unix.into_split();
+    let up = async {
+        let mut buffer = vec![0u8; 1 << 16];
+        loop {
+            match from_backend.read(&mut buffer).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if sink.send(Message::Binary(buffer[..n].to_vec().into())).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        let _ = sink.close().await;
+    };
+    let down = async {
+        while let Some(message) = from_client.next().await {
+            match message {
+                Message::Binary(bytes) => {
+                    if to_backend.write_all(&bytes).await.is_err() {
+                        break;
+                    }
+                }
+                Message::Close(_) => break,
+                _ => {}
+            }
+        }
+    };
+    tokio::select! {
+        _ = up => {}
+        _ = down => {}
+    }
 }
 
 async fn connection(
@@ -4334,6 +4419,28 @@ mod tests {
 
     /// A feed forward ends with the refusal when the pane that held the grant changes kind. The
     /// state, the plugin folder and the spaces are real; only the connection is a channel.
+    #[tokio::test]
+    async fn the_stream_relay_carries_bytes_both_ways_and_ends_with_the_backend() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (relay_end, mut backend) = tokio::net::UnixStream::pair().unwrap();
+        let (to_client, mut client_reads) = tokio::sync::mpsc::unbounded_channel::<Message>();
+        let (client_writes, from_client) = tokio::sync::mpsc::unbounded_channel::<Message>();
+        let sink = Box::pin(futures_util::sink::unfold(to_client, |to, m: Message| async move {
+            to.send(m).map(|_| to).map_err(|_| ())
+        }));
+        let stream = Box::pin(futures_util::stream::unfold(from_client, |mut from| async move { from.recv().await.map(|m| (m, from)) }));
+        let relay = tokio::spawn(super::pump(sink, stream, relay_end));
+        backend.write_all(b"frame").await.unwrap();
+        assert_eq!(client_reads.recv().await, Some(Message::Binary(b"frame".to_vec().into())));
+        client_writes.send(Message::Binary(b"key".to_vec().into())).unwrap();
+        let mut got = [0u8; 3];
+        backend.read_exact(&mut got).await.unwrap();
+        assert_eq!(&got, b"key");
+        drop(backend);
+        relay.await.unwrap();
+        assert_eq!(client_reads.recv().await, None, "the client's side closes when the backend's does");
+    }
+
     #[tokio::test]
     async fn a_feed_forward_ends_with_an_error_when_its_pane_changes_kind() {
         let base = crate::test_support::scratch();
