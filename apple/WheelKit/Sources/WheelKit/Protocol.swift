@@ -1151,6 +1151,22 @@ public struct HostAccess: Sendable, Equatable, Decodable {
         self.platform = platform
         self.folders = folders
     }
+
+    /// This host as a settings list from its wheeld names it. The first list only records
+    /// `server.name` and `server.color`; a later one that changes either takes its value, and one
+    /// cleared to empty leaves nil, the client's fallback, until the next status says the hostname.
+    public func renamed(by list: [SettingInfo], seen: [String: String]?) -> (host: HostAccess, seen: [String: String]) {
+        var now = seen ?? [:]
+        var host = self
+        for key in ["server.name", "server.color"] {
+            guard let value = list.first(where: { $0.key == key })?.value else { continue }
+            now[key] = value
+            guard let before = seen?[key], before != value else { continue }
+            let taken: String? = value.isEmpty ? nil : value
+            if key == "server.name" { host.name = taken } else { host.color = taken }
+        }
+        return (host, now)
+    }
 }
 
 /// The PATH wheeld runs with and hands every terminal and agent it starts.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Settings › Speech on the phone (wheel-7w13): the tab opens beside Global, Project and Devices,
+# The gear's Speech and voice on the phone (wheel-7w13): it opens from the gear and
 # lists Parakeet v3, Parakeet v2 and Silero VAD with size, source, folder and whether each is on
 # the phone, and the picker shows the choice kept in UserDefaults (`speech.stt`) across a relaunch.
 # Only Silero VAD (1.1 MB) downloads, through a staging folder, and is then removed. Installs the built WheelPhone into a pool
@@ -7,7 +7,7 @@
 # io) go to $WHEEL_SHOTS (default: $SCR/shots).
 #
 # Needs WHEEL_IOS_APP: the built Wheel.app for the simulator (WheelPhone scheme).
-# WHEEL_SPEECH_BEFORE=1 shoots only the Global tab, for a build that has no Speech tab.
+# WHEEL_SPEECH_BEFORE=1 shoots only the gear.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 SIM=~/.claude/tools/sim
 BUNDLE=com.piercemakes.wheel.phone
@@ -34,7 +34,7 @@ xcrun simctl ui "$UDID" appearance dark
 # The choice lives outside the app container, so a reinstall keeps an earlier run's: start from none.
 xcrun simctl spawn "$UDID" defaults delete "$BUNDLE" speech.stt >/dev/null 2>&1
 
-launch() { # launch <settings tab>: (re)start the app paired, on that Settings tab
+launch() { # launch <1|speech>: (re)start the app paired, on the gear or its Speech and voice
   xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
   local code; code="$(w remote pair --address 127.0.0.1)"
   SIMCTL_CHILD_WHEEL_PAIR_JSON="$code" SIMCTL_CHILD_WHEEL_SETTINGS="$1" SIMCTL_CHILD_WHEEL_START_SPACE=a xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
@@ -43,26 +43,26 @@ plog() { grep -q -- "$1" "$PLOG" 2>/dev/null; }
 wait_plog() { poll "${2:-30}" plog "$1"; }
 shoot() { sleep 2; xcrun simctl io "$UDID" screenshot "$SHOTS/$1.png" >/dev/null 2>&1; echo "shot $SHOTS/$1.png"; }
 
-launch global
+launch 1
 check "the phone pairs" wait_plog "paired with wss://127.0.0.1:$RPORT/ws" 40
-check "Settings opens on Global" wait_plog "open settings Global" 30
-shoot settings-global
+check "the gear opens" wait_plog "open settings" 30
+shoot settings-gear
 if [ "${WHEEL_SPEECH_BEFORE:-}" = 1 ]; then finish; fi
 
 launch speech
-check "Settings opens on Speech" wait_plog "open settings Speech" 30
+check "the gear opens on Speech and voice" wait_plog "speech and voice shown" 30
 shoot settings-speech-v3
 check "with no choice saved, v3 is used" sh -c "! xcrun simctl spawn $UDID defaults read $BUNDLE speech.stt 2>/dev/null"
 
 xcrun simctl spawn "$UDID" defaults write "$BUNDLE" speech.stt v2
 launch speech
-check "Settings opens on Speech again" poll 30 sh -c "[ \"\$(grep -c 'open settings Speech' '$PLOG')\" -ge 2 ]"
+check "the gear opens on Speech and voice again" poll 30 sh -c "[ \"\$(grep -c 'speech and voice shown' '$PLOG')\" -ge 2 ]"
 check "the choice is kept in UserDefaults" sh -c "xcrun simctl spawn $UDID defaults read $BUNDLE speech.stt | grep -qx v2"
 shoot settings-speech-v2
 check "no model downloaded before asked" sh -c "! grep -q 'speech settings: downloading' '$PLOG'"
 
 # Silero VAD (1.1 MB) downloads through a staging folder and lands whole; Remove deletes it.
-launch_do() { # launch_do <action>: relaunch on Speech running one Settings › Speech action
+launch_do() { # launch_do <action>: relaunch on Speech and voice running one of its actions
   xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
   local code; code="$(w remote pair --address 127.0.0.1)"
   SIMCTL_CHILD_WHEEL_PAIR_JSON="$code" SIMCTL_CHILD_WHEEL_SETTINGS=speech SIMCTL_CHILD_WHEEL_SPEECH_DO="$1" SIMCTL_CHILD_WHEEL_START_SPACE=a xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
