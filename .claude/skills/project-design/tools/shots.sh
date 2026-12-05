@@ -4,6 +4,7 @@
 #
 # Surfaces and states (DESIGN.md names each):
 #   window : no-spaces, empty-pane, grid (a terminal beside an agent), sidebar-open,
+#            sidebar-sessions (two sessions of two tabs, the second folded to its divider),
 #            add-host (the Add Remote Host panel), add-host-error (it after Return with no address),
 #            add-host-code (it after an https:// address, asking for the pairing code)
 #   chat   : empty, finished, working, request
@@ -17,7 +18,7 @@ source "$VERIFY_TOOLS/lib.sh"
 SHOTS="${WHEEL_SHOTS:-/private/tmp/claude/wheel/shots}"
 mkdir -p "$SHOTS"
 
-ALL="window:no-spaces window:empty-pane window:grid window:sidebar-open window:add-host window:add-host-error window:add-host-code chat:empty chat:finished chat:working chat:request"
+ALL="window:no-spaces window:empty-pane window:grid window:sidebar-open window:sidebar-sessions window:add-host window:add-host-error window:add-host-code chat:empty chat:finished chat:working chat:request"
 want=()
 if [ $# -eq 0 ]; then want=($ALL); else
   for a in "$@"; do
@@ -42,7 +43,7 @@ pane_of() { w space ls | jq -r --arg s "$1" '.spaces[] | select(.id==$s) | [.roo
 setup() {
   local state="$1" d s p p2
   d="$SCR/${state#*:}"; mkdir -p "$d"
-  FOCUS=""
+  FOCUS=""; FOLD_SESSION=""
   case "$state" in
     window:no-spaces) ;;
     window:empty-pane) FOCUS="$(w space new "$d")" ;;
@@ -53,6 +54,11 @@ setup() {
       w pane start "$p" terminal >/dev/null
       w pane start "$p2" agent --message "hello" >/dev/null
       FOCUS="$s" ;;
+    window:sidebar-sessions)
+      s="$(w space new "$d")"; w space new "$d" >/dev/null
+      n2="$(w session new second | tr -d '[:space:]')"
+      for _ in 1 2; do w session move "$(w space new "$d")" "$n2" >/dev/null; done
+      FOLD_SESSION="$n2"; FOCUS="$s" ;;
     chat:empty)    s="$(w space new "$d")"; w pane start "$(pane_of "$s")" agent >/dev/null; FOCUS="$s" ;;
     chat:finished) s="$(w space new "$d")"; w pane start "$(pane_of "$s")" agent --message "hello" >/dev/null; FOCUS="$s" ;;
     chat:working)  s="$(w space new "$d")"; p="$(pane_of "$s")"; w pane start "$p" agent >/dev/null
@@ -66,9 +72,10 @@ for state in "${want[@]}"; do
   setup "$state"
   [ -n "$FOCUS" ] && app_post "/focus?space=$FOCUS" >/dev/null
   case "$state" in
-    window:sidebar-open) app_post "/sidebar?open=true" >/dev/null ;;
+    window:sidebar-open|window:sidebar-sessions) app_post "/sidebar?open=true" >/dev/null ;;
     *) app_post "/sidebar?open=false" >/dev/null ;;
   esac
+  [ -n "$FOLD_SESSION" ] && app_post "/sidebarpress?id=fold-session&session=$FOLD_SESSION" >/dev/null
   case "$state" in
     window:add-host) app_post "/rename?kind=server&action=begin" >/dev/null ;;
     window:add-host-error) app_post "/rename?kind=server&action=commit&name=" >/dev/null ;;
@@ -80,5 +87,6 @@ for state in "${want[@]}"; do
   if [ -s "$out" ]; then echo "$out"; else echo "shots.sh: no snapshot for $state" >&2; FAIL=$((FAIL + 1)); fi
   app_post "/rename?kind=server&action=cancel" >/dev/null 2>&1 || true
   for s in $(w space ls | jq -r '.spaces[].id'); do w space close "$s" >/dev/null 2>&1 || true; done
+  [ -n "$FOLD_SESSION" ] && { w session close "$FOLD_SESSION" >/dev/null 2>&1 || true; }
 done
 exit $(( FAIL > 0 ))

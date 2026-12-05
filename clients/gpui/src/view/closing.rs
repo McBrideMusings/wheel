@@ -158,7 +158,7 @@ impl Client {
         }
     }
 
-    fn run_session_menu(&mut self, id: &str, host: String, session: String) {
+    pub(super) fn run_session_menu(&mut self, id: &str, host: String, session: String) {
         if host != self.server() {
             if matches!(id, "up" | "down") {
                 crate::directory::ask(crate::directory::Ask::Reorder { server: host, session, up: id == "up" });
