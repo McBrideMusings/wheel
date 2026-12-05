@@ -553,7 +553,10 @@ impl Client {
             self.pending_focus = Some((Some(space.to_owned()), pane.map(str::to_owned), super::settings::now_ms()));
             return false;
         }
+        // A request is not the person's choice: a switch to another host still waiting stays.
+        let switching = self.next_pump.take();
         self.show_space_anywhere(space);
+        self.next_pump = switching;
         self.log(format!("space {space} focused by a request{}", pane.map(|p| format!(", pane {p}")).unwrap_or_default()));
         if let Some(pane) = pane.filter(|p| self.space_holding(p).is_some_and(|s| s.id == space)) {
             self.focus_pane(pane);

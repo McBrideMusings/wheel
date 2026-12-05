@@ -15,7 +15,10 @@
 #   - the session menu (wheel-2aln.9): with one server today's rows then Add Remote Host… and no mark;
 #     with two a heading per server, the session button's mark and Settings naming the server;
 #     pressing B's session moves the window to B (B lists it, A drops it, windows.json names B);
-#     New Session on this Mac from that window makes the session on A and moves the window back.
+#     New Session on this Mac from that window makes the session on A and moves the window back;
+#     a press on the other host's tab in the sidebar never draws the window with no session or
+#     space between the two hosts, keeps hearing A while B has not answered, stays on A when
+#     a press on A's tab follows, and still moves to B after a focus request on A (wheel-k25p).
 #   - (ADR-0062, through this Mac's sshd when it needs no prompt) a host whose address is
 #     ssh://127.0.0.1 shows B's space through ssh's forward, which ends when the app is killed.
 #   - the Add Remote Host panel refuses a bare name and an ssh:// address with no login, asks an
@@ -182,13 +185,55 @@ SIDE=$(debug GET "/state?window=$W1")
 [ "$(echo "$SIDE" | field "[h['host'] for h in d['sidebar']['hosts']]")" = "['local', '$B_ID']" ] && pass "the sidebar heads this Mac, then B" || fail "sidebar hosts: $(echo "$SIDE" | field "d['sidebar']['hosts']")"
 [ "$(echo "$SIDE" | field "[(t['host'], t['id']) for t in d['sidebar']['away']]")" = "[('$B_ID', '$SB')]" ] && pass "B's tab is listed under B" || fail "away tabs: $(echo "$SIDE" | field "d['sidebar']['away']")"
 [ -n "${SHOTS:-}" ] && debug POST "/window/snapshot?window=$W1&path=$SHOTS/sidebar-two-servers.png" > /dev/null
-debug POST "/sidebarpress?window=$W1&host=$B_ID&space=$SB" > /dev/null
+# press_sampled <host> <space>: presses a tab and samples the window's state until it shows that
+# host's space; prints the samples in which it held no session or no space (wheel-k25p).
+press_sampled() {
+  python3 - "$DEBUG" "$(cat "$T/a/support/token")" "$W1" "$1" "$2" <<'PY'
+import json, sys, time, urllib.request
+port, token, window, host, space = sys.argv[1:]
+ask = lambda path, method="GET": urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}{path}", method=method, headers={"Authorization": f"Bearer {token}"}))
+ask(f"/sidebarpress?window={window}&host={host}&space={space}", "POST")
+t0, empty = time.monotonic(), []
+while time.monotonic() - t0 < 10:
+    d = json.load(ask(f"/state?window={window}"))
+    if not d["sessions"] or not d["active"]:
+        empty.append(f"{(time.monotonic() - t0) * 1000:.0f} ms on {d['window_server']}")
+    if (d["window_server"], d["active"]) == (host, space):
+        break
+print(", ".join(empty))
+PY
+}
+EMPTY=$(press_sampled "$B_ID" "$SB")
+[ -z "$EMPTY" ] && pass "the move to B never draws an empty window" || fail "the move to B drew an empty window at: $EMPTY"
 for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")" = "('$B_ID', '$SB')" ] && break; sleep 0.2; done
 [ "$(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")" = "('$B_ID', '$SB')" ] && pass "pressing B's tab shows it in $W1" || fail "after B's tab: $(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")"
 for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "any(t['id'] == '$SA' for t in d['sidebar']['away'])")" = True ] && break; sleep 0.2; done
-debug POST "/sidebarpress?window=$W1&host=local&space=$SA" > /dev/null
+EMPTY=$(press_sampled local "$SA")
+[ -z "$EMPTY" ] && pass "the move back never draws an empty window" || fail "the move back drew an empty window at: $EMPTY"
 for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")" = "('local', '$SA')" ] && break; sleep 0.2; done
 [ "$(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")" = "('local', '$SA')" ] && pass "pressing this Mac's tab moves $W1 back" || fail "after A's tab: $(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")"
+# A press on B's tab while B does not answer (stopped) leaves the window live on A, and a press on
+# A's tab then keeps it there after B answers (wheel-k25p).
+B_PID=${PIDS[1]}
+kill -STOP "$B_PID"
+debug POST "/sidebarpress?window=$W1&host=$B_ID&space=$SB" > /dev/null
+SA2=$(on "$T/a" "$AL" space new "$T" --name made-while-waiting)
+for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "'$SA2' in [s['id'] for s in d['spaces']]")" = True ] && break; sleep 0.2; done
+[ "$(debug GET "/state?window=$W1" | field "(d['window_server'], '$SA2' in [s['id'] for s in d['spaces']])")" = "('local', True)" ] && pass "waiting on B, the window still hears A (a new space reached it)" || fail "waiting on B: $(debug GET "/state?window=$W1" | field "(d['window_server'], [s['id'] for s in d['spaces']])")"
+debug POST "/sidebarpress?window=$W1&host=local&space=$SA" > /dev/null
+kill -CONT "$B_PID"
+sleep 2
+[ "$(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")" = "('local', '$SA')" ] && pass "a press on A's tab drops the switch B never answered" || fail "after B answered late: $(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")"
+# A focus request on A while the switch waits is not the person's choice: the switch goes on.
+kill -STOP "$B_PID"
+debug POST "/sidebarpress?window=$W1&host=$B_ID&space=$SB" > /dev/null
+on "$T/a" "$AL" space focus "$SA2" > /dev/null
+sleep 0.5
+kill -CONT "$B_PID"
+for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "d['window_server']")" = "$B_ID" ] && break; sleep 0.2; done
+[ "$(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")" = "('$B_ID', '$SB')" ] && pass "a focus request on A leaves the switch to B in place" || fail "after A's focus request: $(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")"
+debug POST "/sidebarpress?window=$W1&host=local&space=$SA" > /dev/null
+for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")" = "('local', '$SA')" ] && break; sleep 0.2; done
 debug POST "/sidebar?window=$W1&open=false" > /dev/null
 
 # Pressing B's session moves W1 to B.

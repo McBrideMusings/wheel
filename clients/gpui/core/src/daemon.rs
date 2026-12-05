@@ -288,6 +288,24 @@ pub enum Event {
     Refused { op: String },
 }
 
+/// A window's events, held from `Up` until the `status` that follows it (or the link going down)
+/// so the window applies them in one update: no frame draws the empty state between them.
+#[derive(Default)]
+pub struct UpBatch {
+    held: Vec<Event>,
+}
+impl UpBatch {
+    /// Takes `event`; returns the events to deliver now, in order (none while holding).
+    pub fn take(&mut self, event: Event) -> Vec<Event> {
+        if self.held.is_empty() && !matches!(event, Event::Up(_)) {
+            return vec![event];
+        }
+        let ends = matches!(&event, Event::Message(m) if matches!(m.as_ref(), ServerMsg::Status { .. })) || matches!(event, Event::Down(_) | Event::Incompatible { .. });
+        self.held.push(event);
+        if ends { std::mem::take(&mut self.held) } else { vec![] }
+    }
+}
+
 /// Pause between attempts: doubles from the first to the last, then stays.
 const BACKOFF: [Duration; 4] = [Duration::from_millis(250), Duration::from_millis(500), Duration::from_secs(1), Duration::from_secs(2)];
 
@@ -646,6 +664,21 @@ pub(crate) mod tests {
         json!({"ev":"status","req":1,"version":"test","protocol":wheel_proto::PROTOCOL_VERSION,"compat":compat,"ops":wheel_proto::ops(),"uptime_secs":0,"log_path":"/dev/null","terms":[],"perms":[],
             "spaces":[{"id":"s1","name":"wheel","cwd":"/w","root":{"node":"pane","id":"p1","kind":"empty"}}],
             "sessions":[{"id":"n1","name":"Main","spaces":["s1"]}]}).to_string()
+    }
+    #[test]
+    fn a_window_gets_up_and_its_status_in_one_batch() {
+        let msg = |text: &str| Event::Message(Box::new(serde_json::from_str(text).unwrap()));
+        let (at, file) = endpoint(1, "t");
+        let endpoint = || Event::Up(Box::new(at.clone()));
+        let mut batch = UpBatch::default();
+        assert_eq!(batch.take(msg(&marker_frame(1))).len(), 1, "before any Up, each event goes at once");
+        assert!(batch.take(endpoint()).is_empty());
+        assert!(batch.take(msg(&marker_frame(2))).is_empty(), "held after Up");
+        assert_eq!(batch.take(msg(&status_frame(COMPAT))).len(), 3, "the status releases Up, the broadcast and itself");
+        assert_eq!(batch.take(msg(&marker_frame(3))).len(), 1);
+        assert!(batch.take(endpoint()).is_empty());
+        assert_eq!(batch.take(Event::Down("gone".into())).len(), 2, "a link that drops before its status releases what was held");
+        let _ = std::fs::remove_file(file);
     }
     /// A `spaces` broadcast whose session is named `marker`, so a test can tell which
     /// connection's frames it reads.

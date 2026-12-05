@@ -18,7 +18,7 @@ A native macOS and iOS agent development environment: a grid of panes (terminals
 
 ## A page's look and layout are the page's, never the client's
 
-When a request changes how a plugin pane looks or lays out (spacing, widths, which control shows, what fits), question the idea that the client is the place to fix it before reading any client file. The fix is almost always in the page renderer (`plugins/wheelhouse/`, a built-in artifact's server, the daemon's pages); the client only gains a generic SwiftUI-named piece (a modifier, a component) when the page cannot say what it needs. The client holds no default a page cannot undo: no width thresholds, no forced frames, no hidden spacers, no fixed fonts or padding on a control, no fallback from one look to another (ADR-0038). `.claude/hooks/page-client-edit-check.sh` asks the question when an edit touches the client's component views.
+When a request changes how a plugin pane looks or lays out (spacing, widths, which control shows, what fits), question the idea that the client is the place to fix it before reading any client file. The fix is almost always in the page renderer (the plugin's pane script, a built-in artifact's server, the daemon's pages); the client only gains a generic SwiftUI-named piece (a modifier, a component) when the page cannot say what it needs. The client holds no default a page cannot undo: no width thresholds, no forced frames, no hidden spacers, no fixed fonts or padding on a control, no fallback from one look to another (ADR-0038). `.claude/hooks/page-client-edit-check.sh` asks the question when an edit touches the client's component views.
 
 ## Components a page can name
 

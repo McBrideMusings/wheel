@@ -154,6 +154,9 @@ pub struct Client {
     endpoint: Endpoint,
     /// The task feeding this window its subscription's events (`crate::pump`); a new one drops it.
     pump: Option<gpui::Task<()>>,
+    /// A switch's pump on the new wheeld, until that wheeld's state arrives: the old pump keeps
+    /// the window live meanwhile, and the person showing a space or session here drops it.
+    next_pump: Option<gpui::Task<()>>,
     spaces: Vec<Space>,
     /// The space shown: kept across layouts by id.
     space_id: Option<String>,
@@ -648,7 +651,7 @@ impl Client {
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
             sidebar_open: false, sidebar_collapsed: Default::default(), sidebar_scroll: 0., sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
-            window_name: None, name_edit: None, pending_show: None, title_set: String::new(), little: false, pump: None,
+            window_name: None, name_edit: None, pending_show: None, title_set: String::new(), little: false, pump: None, next_pump: None,
         }
     }
     /// Take one thing the connection reported. Returns true when it was a layout.
@@ -1120,6 +1123,7 @@ impl Client {
         self.select_session_at(session, None);
     }
     fn select_session_at(&mut self, session: &str, space: Option<&str>) {
+        self.cancel_switch();
         // A little window shows its one space.
         if self.is_little() || self.session_id.as_deref() == Some(session) || !self.sessions.iter().any(|s| s.id == session) {
             return;
@@ -1134,6 +1138,7 @@ impl Client {
     }
     /// Show `space` of the session shown.
     pub fn select_space(&mut self, space: &str) {
+        self.cancel_switch();
         // A background space asked for (the menu bar, `space_focused`, the palette) becomes a tab.
         if !self.is_little() && self.all_session_spaces().iter().any(|s| s.id == space && s.background) {
             self.place_space(space);

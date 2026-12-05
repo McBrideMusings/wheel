@@ -329,19 +329,32 @@ impl Client {
     pub fn set_pump(&mut self, task: gpui::Task<()>) {
         self.pump = Some(task);
     }
+    /// The pump of a switch to another wheeld, which takes over in `rebind`.
+    pub fn set_next_pump(&mut self, task: gpui::Task<()>) {
+        self.next_pump = Some(task);
+    }
+    /// A switch still waiting for its wheeld is dropped: the person chose something else.
+    pub fn cancel_switch(&mut self) {
+        if self.next_pump.take().is_some() {
+            self.log(format!("window {}: switch dropped before its server answered", self.short_id()));
+        }
+    }
     /// Move this window to `session` of `endpoint`'s wheeld: it tells its old wheeld it shows
     /// nothing and leaves that subscription, forgets what only the old wheeld's answers would
-    /// complete, and the `Up` its new subscription hears resets the rest as a reconnect does.
+    /// complete, and the `Up` its new subscription hears, delivered in the same update, resets the
+    /// rest as a reconnect does.
     pub fn rebind(&mut self, out: crate::daemon::Outbox, endpoint: Endpoint, session: String) {
         self.log(format!("window {}: switch to server {} session {session}", self.short_id(), endpoint.server()));
         let _ = self.out.send(crate::daemon::frame(&ClientMsg::View { req: None, window: self.window_id.clone(), session: None, space: None, pane: None }));
         self.out.leave();
         self.out = out;
         self.endpoint = endpoint;
+        if let Some(task) = self.next_pump.take() {
+            self.pump = Some(task);
+        }
         if self.after_switch.as_ref().is_some_and(|(host, ..)| host != self.endpoint.server()) {
             self.after_switch = None;
         }
-        self.pump = None;
         self.close_title_menu();
         self.session_id = Some(session);
         self.space_id = None;
