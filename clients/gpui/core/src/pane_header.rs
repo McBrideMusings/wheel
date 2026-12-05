@@ -155,7 +155,7 @@ impl Placement {
         match self {
             Placement::Bar => "Top bar",
             Placement::Menu => "⋯ menu",
-            Placement::Off => "Off",
+            Placement::Off => "Hidden",
         }
     }
 }

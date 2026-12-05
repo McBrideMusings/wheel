@@ -19,7 +19,7 @@ pub enum Answer {
     Eval(u64, futures::channel::oneshot::Receiver<Result<String, String>>),
     /// A left click the caller sends through the window's views at a point from the window's top
     /// left, once the view is free (GPUI's own handlers update it), and the pane under that point.
-    Click(Rc<Native>, Option<String>, (f32, f32)),
+    Click(Rc<Native>, Option<String>, (f32, f32), Option<String>, i64),
 }
 
 fn ok(body: Value) -> Answer {
@@ -308,9 +308,15 @@ impl Client {
                         }
                     }
                 };
+                // `kind=down|drag|move|up` posts that one event instead of a click; `clicks=2` makes it a double click.
+                let kind = q("kind");
+                if kind.as_deref().is_some_and(|k| !matches!(k, "down" | "drag" | "move" | "up")) {
+                    return refuse(BAD, "kind is down, drag, move or up");
+                }
                 let under = self.pane_under(point.0, point.1);
-                self.log(format!("pane click {} at {},{}", under.as_deref().unwrap_or("nothing"), point.0, point.1));
-                return Answer::Click(self.native(), under, point);
+                self.log(format!("pane {} {} at {},{}", kind.as_deref().unwrap_or("click"), under.as_deref().unwrap_or("nothing"), point.0, point.1));
+                let clicks = q("clicks").and_then(|c| c.parse::<i64>().ok()).unwrap_or(1);
+                return Answer::Click(self.native(), under, point, kind, clicks);
             }
             "/link" => {
                 let (Some(agent), Some(label)) = (q("agent"), q("label")) else { return refuse(BAD, "agent=, label= and do=hover|click|reveal|open are required") };

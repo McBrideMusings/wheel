@@ -2827,9 +2827,9 @@ impl Client {
                     cx.notify();
                 }
             }))
-            .child(div().h(px(TITLE)).w(px(r.w)).pl(px(panes::HEADER_LEAD)).pr(px(6.)).gap(px(7.)).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(rgb(crate::racks::TEXT_PRIMARY)).flex().items_center().justify_between().overflow_hidden()
+            .child(div().h(px(TITLE)).w(px(r.w)).pl(px(panes::HEADER_LEAD - panes::HANDLE_PAD)).pr(px(6.)).gap(px(7.)).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(rgb(crate::racks::TEXT_PRIMARY)).flex().items_center().justify_between().overflow_hidden()
                 .on_mouse_down(MouseButton::Left, cx.listener({
-                    let (id, label, origin) = (p.leaf.id.clone(), self.pane_label(&p.leaf), (r.x, r.y));
+                    let id = p.leaf.id.clone();
                     move |this, e: &MouseDownEvent, _, cx| {
                         let (x, y) = (f32::from(e.position.x), f32::from(e.position.y));
                         // On the Agents surface the header moves the card.
@@ -2847,20 +2847,10 @@ impl Client {
                             cx.notify();
                             return;
                         }
-                        // A double-click zooms the pane, or puts the grid back (the header's onTapGesture(count: 2)).
-                        if e.click_count == 2 && this.site_of(&id) == Some(wheel_proto::PaneSite::Grid) {
-                            cx.stop_propagation();
-                            this.cancel_pane_drag();
-                            this.toggle_zoom(&id);
-                            cx.notify();
-                            return;
-                        }
-                        // A one-pane card's header moves the card; any other header drags its pane.
+                        // A one-pane card's header moves the card; any other pane moves only by its handle.
                         if this.alone_in_card(&id) {
                             this.card_press(&id, false, x, y);
-                            return;
                         }
-                        this.pane_press_down(&id, &label, x, y, (x - origin.0, y - origin.1));
                     }
                 }))
                 .on_mouse_down(MouseButton::Right, cx.listener({
@@ -2872,13 +2862,11 @@ impl Client {
                         cx.notify();
                     }
                 }))
-                .child(self.pane_tile(header::tile(&p.leaf), crate::racks::desktop::PANE_TILE, 4., 6., cx))
                 .child({
                     // With an error beside it the title keeps its own width and the error gives way first.
                     let failed = self.plugin_error(&p.leaf).is_some();
-                    let title = div().relative().min_w(px(0.)).overflow_hidden().whitespace_nowrap();
-                    // The title hugs its text, so a double-click on the header beside it zooms and one on the text renames.
-                    let title = if failed { title.flex_none().max_w(px(r.w * 0.6)) } else { title.flex_initial() };
+                    let title = div().relative().min_w(px(0.)).overflow_hidden().whitespace_nowrap().flex_initial();
+                    let title = {
                     let named = p.leaf.name.as_ref().or(p.leaf.title.as_ref());
                     if let Some(rn) = self.rename.as_ref().filter(|rn| rn.pane.as_deref() == Some(p.leaf.id.as_str())) {
                         let field = div().h(px(TITLE - 6.)).px(px(4.)).rounded_sm().bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::ACCENT)).overflow_hidden().whitespace_nowrap().flex().items_center()
@@ -2888,7 +2876,7 @@ impl Client {
                     } else {
                     let pane = p.leaf.id.clone();
                     let title = title.id(gpui::ElementId::Name(format!("pane-title-{pane}").into())).on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                        // A double click names the pane; a single press goes on to the header's drag.
+                        // A double click names the pane; a single press goes on to the handle's drag.
                         if e.click_count == 2 && this.server_has("pane_rename") {
                             cx.stop_propagation();
                             this.begin_pane_rename(&pane);
@@ -2905,6 +2893,10 @@ impl Client {
                         _ => format!("{} · {}", p.leaf.kind, p.leaf.id),
                     }).child(recorded(&p.leaf.id, "pane-title", &self.controls)).into_any_element()
                     }
+                    };
+                    let tile = self.pane_tile(header::tile(&p.leaf), crate::racks::desktop::PANE_TILE, 4., 6., cx);
+                    let handle = self.pane_handle(&p.leaf.id, &self.pane_label(&p.leaf), tile, title, (r.x, r.y), cx);
+                    if failed { handle.flex_none().max_w(px(r.w * 0.6)) } else { handle.flex_initial() }
                 })
                 // The `[chat.header]` command's line, right of the title, giving way before the title does.
                 .children(p.leaf.agent.as_deref().filter(|_| p.leaf.kind == "agent").and_then(|a| self.zone_lines(a, true).map(|lines| (a, lines))).map(|(a, lines)| {

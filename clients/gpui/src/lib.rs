@@ -446,10 +446,12 @@ pub async fn answer_debug(window: view::ClientWindow, request: &debug::Request, 
                 }
             })
         }
-        view::DebugAnswer::Click(native, pane, (x, y)) => {
+        view::DebugAnswer::Click(native, pane, (x, y), kind, clicks) => {
             let at = [f64::from(x), f64::from(y)];
-            let down = native.call(serde_json::json!({"op": "post_mouse", "kind": "down", "point": at}));
-            native.call(serde_json::json!({"op": "post_mouse", "kind": "up", "point": at}));
+            let down = native.call(serde_json::json!({"op": "post_mouse", "kind": kind.as_deref().unwrap_or("down"), "point": at, "clicks": clicks}));
+            if kind.is_none() {
+                native.call(serde_json::json!({"op": "post_mouse", "kind": "up", "point": at, "clicks": clicks}));
+            }
             window.update(cx, |_, _, cx| cx.notify())?;
             Ok(("200 OK".to_owned(), serde_json::json!({"pane": pane, "x": x, "y": y, "target": down["target"]})))
         }

@@ -9267,7 +9267,7 @@ async fn zoom(run: Run, mut debug: wheel_gpui::debug::Server, bearer: String, gr
     // Zoom and grid motion (wheel-ynjo.8.2): the header's zoom button grows the first pane over
     // the grid while the others slide out past their nearest edge, slowed ten times by
     // WHEEL_SLOW_ANIMATIONS so a frame mid-way can be read. Its terminal sends no resize until the
-    // motion ends, then one. A double-click on the header puts the grid back, and ⇧⌘↩ zooms again.
+    // motion ends, then one. The zoom button puts the grid back, and ⇧⌘↩ zooms again.
     let zoom_area = four(&json!(window.update(cx, |c, _, _| { let r = c.grid_area(); [r.x, r.y, r.w, r.h] })?));
     let before_zoom = state!();
     let a_from = frame(&before_zoom, &grid_a);
@@ -9305,21 +9305,28 @@ async fn zoom(run: Run, mut debug: wheel_gpui::debug::Server, bearer: String, gr
     let unzoom_button = &zoomed["panes"][grid_a.as_str()]["header_buttons"]["zoom"];
     ensure!(unzoom_button["on"] == true && unzoom_button["label"] == "Restore Pane (⇧⌘↩)", "the zoomed pane's button reads {unzoom_button}");
     draw(window, Some(output.join("client-grid-zoomed.png")), cx)?;
-    // The header beside the title zooms; the title's text renames (wheel-9v76).
+    // Only the zoom button zooms: a double-click on the header beside the title leaves the
+    // zoom alone and starts no drag; the title's text renames (wheel-9v76).
     let beside_title = |cx: &mut AsyncApp| -> Result<[f64; 2]> {
-        let b = window.update(cx, |c, _, _| c.control_bounds(&grid_a, "pane-title"))?.ok_or_else(|| anyhow::anyhow!("{grid_a}'s title was not drawn"))?;
+        let b = window.update(cx, |c, _, _| c.control_bounds(&grid_a, "pane-handle"))?.ok_or_else(|| anyhow::anyhow!("{grid_a}'s handle was not drawn"))?;
         Ok([f64::from(b.0 + b.2) + 20., f64::from(b.1 + b.3 / 2.)])
     };
-    let title_at = beside_title(cx)?;
+    let header_at = beside_title(cx)?;
     for clicks in [1, 2] {
-        native.call(json!({"op":"post_mouse","kind":"down","point":title_at,"clicks":clicks}));
-        native.call(json!({"op":"post_mouse","kind":"up","point":title_at,"clicks":clicks}));
+        native.call(json!({"op":"post_mouse","kind":"down","point":header_at,"clicks":clicks}));
+        native.call(json!({"op":"post_mouse","kind":"up","point":header_at,"clicks":clicks}));
     }
-    let unzoomed = until!("the header's double-click put the grid back", |s: &Value| s["grid_motion"]["zoomed"].is_null() && near(frame(s, &grid_a), a_from));
+    pump(&mut connection, 300, &mut layouts, window, cx).await?;
+    let still_zoomed = state!();
+    ensure!(still_zoomed["grid_motion"]["zoomed"] == grid_a.as_str() && still_zoomed["sidebar"]["pane_drag"].is_null(),
+        "a double-click on the header beside the title read zoomed {} and drag {}", still_zoomed["grid_motion"]["zoomed"], still_zoomed["sidebar"]["pane_drag"]);
+    let unzoom_at = centre(four(&unzoom_button["frame"]));
+    native.call(json!({"op":"post_mouse","kind":"down","point":unzoom_at}));
+    native.call(json!({"op":"post_mouse","kind":"up","point":unzoom_at}));
+    let unzoomed = until!("the zoom button put the grid back", |s: &Value| s["grid_motion"]["zoomed"].is_null() && s["grid_motion"]["moving"] != true && near(frame(s, &grid_a), a_from));
     ensure!(unzoomed["sidebar"]["pane_drag"].is_null() && unzoomed["panes"][grid_c.as_str()]["visible"] == true, "after the unzoom the drag reads {} and the third pane {}", unzoomed["sidebar"]["pane_drag"], unzoomed["panes"][grid_c.as_str()]["visible"]);
     unsafe { std::env::remove_var("WHEEL_SLOW_ANIMATIONS") };
-    // A double-click zooms too, at normal speed; ⇧⌘↩ puts the grid back and zooms again.
-    // A double-click on the title's text names the pane instead, and leaves the grid alone.
+    // A double-click on the title's text names the pane, and leaves the grid alone.
     let text_at = window.update(cx, |c, _, _| c.control_bounds(&grid_a, "pane-title"))?.map(|b| [f64::from(b.0) + 4., f64::from(b.1 + b.3 / 2.)]).ok_or_else(|| anyhow::anyhow!("{grid_a}'s title was not drawn"))?;
     for clicks in [1, 2] {
         native.call(json!({"op":"post_mouse","kind":"down","point":text_at,"clicks":clicks}));
@@ -9328,14 +9335,12 @@ async fn zoom(run: Run, mut debug: wheel_gpui::debug::Server, bearer: String, gr
     let renaming = until!("a double-click on the title's text began a rename", |s: &Value| s["grid_motion"]["zoomed"].is_null() && s["grid_motion"]["moving"] != true);
     ensure!(window.update(cx, |c, _, _| c.rename.as_ref().and_then(|r| r.pane.clone()))?.as_deref() == Some(grid_a.as_str()), "a double-click on {grid_a}'s title text began no rename: zoomed {}", renaming["grid_motion"]["zoomed"]);
     window.update(cx, |c, _, _| c.cancel_rename())?;
-    // Measure the title as drawn after the rename: the field it replaced has the draft's width.
+    // The zoom button again, at normal speed; then ⇧⌘↩ puts the grid back and zooms again.
     draw(window, None, cx)?;
-    let header_at = beside_title(cx)?;
-    for clicks in [1, 2] {
-        native.call(json!({"op":"post_mouse","kind":"down","point":header_at,"clicks":clicks}));
-        native.call(json!({"op":"post_mouse","kind":"up","point":header_at,"clicks":clicks}));
-    }
-    let clicked_zoom = until!("the header's double-click zoomed the pane", |s: &Value| s["grid_motion"]["zoomed"] == grid_a.as_str() && near(frame(s, &grid_a), zoom_area));
+    let zoom_again = centre(four(&state!()["panes"][grid_a.as_str()]["header_buttons"]["zoom"]["frame"]));
+    native.call(json!({"op":"post_mouse","kind":"down","point":zoom_again}));
+    native.call(json!({"op":"post_mouse","kind":"up","point":zoom_again}));
+    let clicked_zoom = until!("the zoom button zoomed the pane", |s: &Value| s["grid_motion"]["zoomed"] == grid_a.as_str() && s["grid_motion"]["moving"] != true && near(frame(s, &grid_a), zoom_area));
     let normal_ms = clicked_zoom["grid_motion"]["length_ms"].clone();
     ensure!(normal_ms == 220, "the motion lasts {normal_ms} ms with WHEEL_SLOW_ANIMATIONS unset");
     for (zoomed_after, what) in [(false, "⇧⌘↩ put the grid back"), (true, "⇧⌘↩ zoomed the focused pane")] {
