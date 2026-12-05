@@ -1,7 +1,8 @@
 -- The component gallery pane: one page with a table per class of control. It draws the basic components with every
 -- option, the SwiftUI controls, the Table, the modifiers, then Wheel's own components. Nothing on it is wired to a
 -- backend; every control raises `{ type = "act" }`, which `update` ignores, except the Bound state class's Add and Reverse,
--- which set its two ui.state values. Those bindings mount the page: `view` runs once.
+-- the Modifiers class's dragGesture and onHover rows and the drawn Canvas, which set ui.state values. Those bindings
+-- mount the page: `view` runs once, and each change writes only the properties that read it.
 --
 -- Every change to how the client draws a component, a property or a modifier updates this file in the same change.
 
@@ -454,11 +455,15 @@ local function modifiers_class(state)
         mrow("offset", "{x, y}: points to move the view from where layout put it", mod("moved 20 right, 4 down", { offset = { x = 20, y = 4 } })),
         mrow("dragGesture", "a table raised on release with x, y (points moved); the view follows the pointer until the script answers",
             mod("drag me", { padding = 8 }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } },
-                { offset = { x = (state.moved or {}).x or 0, y = (state.moved or {}).y or 0 } }, { dragGesture = { type = "moved" } })),
+                { offset = state.moved }, { dragGesture = { type = "moved" } })),
         mrow("onHover, animation", "onHover: a table raised with hovering on enter and leave; animation {curve, duration, delay, value}: animates the modifiers before it when value changes",
-            mod(if state.hovered then "pointer on me" else "fades 2 s after the pointer leaves", { padding = 8 }, { background = "controlBackground" },
-                { clipShape = { cornerRadius = 6 } }, { opacity = if state.hovered then 1 else 0.3 },
-                { animation = { curve = "easeOut", duration = 0.4, delay = if state.hovered then 0 else 2, value = state.hovered == true } },
+            mod(ui.computed(function() return if state.hovered:get() then "pointer on me" else "fades 2 s after the pointer leaves" end),
+                { padding = 8 }, { background = "controlBackground" },
+                { clipShape = { cornerRadius = 6 } }, { opacity = ui.computed(function() return if state.hovered:get() then 1 else 0.3 end) },
+                { animation = ui.computed(function()
+                    local on = state.hovered:get()
+                    return { curve = "easeOut", duration = 0.4, delay = if on then 0 else 2, value = on }
+                end) },
                 { onHover = { type = "hovered" } })),
         mrow("disabled", "true", put("Button", nil, { child = txt("Disabled button"), action = act(), modifiers = { { disabled = true } } })),
         mrow("tint", "a colour name", put("Button", nil, { child = txt("Confirm"), variant = "primary", action = act(), modifiers = { { tint = "green" } } })),
@@ -847,6 +852,8 @@ local function init(previous)
     local s = previous or {}
     if not is_state(s.order) then s.order = ui.state({ "a", "b", "c" }) end
     if not is_state(s.count) then s.count = ui.state(0) end
+    if not is_state(s.hovered) then s.hovered = ui.state(false) end
+    if not is_state(s.moved) then s.moved = ui.state({ x = 0, y = 0 }) end
     if type(s.canvas) ~= "table" then s.canvas = { ox = 0, oy = 0, layout = { box = { x = POINTER_BOX.x, y = POINTER_BOX.y } } } end
     if not is_state(s.canvas_events) then s.canvas_events = ui.state(0) end
     return s
@@ -854,10 +861,10 @@ end
 
 local function update(state, msg)
     if msg.type == "hovered" then
-        state.hovered = msg.hovering
+        state.hovered:set(msg.hovering == true)
     elseif msg.type == "moved" then
-        local m = state.moved or { x = 0, y = 0 }
-        state.moved = { x = m.x + msg.x, y = m.y + msg.y }
+        local m = state.moved:get()
+        state.moved:set({ x = m.x + msg.x, y = m.y + msg.y })
     elseif msg.type == "reverse" then
         local flipped = {}
         local order = state.order:get()

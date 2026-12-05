@@ -146,6 +146,7 @@
         }
       ],
       "component" : "Column",
+      "key" : "header",
       "modifiers" : [
         {
           "padding" : [
@@ -165,7 +166,8 @@
       "spacing" : 8
     },
     {
-      "component" : "Divider"
+      "component" : "Divider",
+      "key" : "divider"
     },
     {
       "children" : [
@@ -340,6 +342,7 @@
             }
           ],
           "component" : "Column",
+          "key" : "t1795830311154b9c3|32a27788",
           "modifiers" : [
             {
               "padding" : 14
@@ -1170,6 +1173,7 @@
             }
           ],
           "component" : "Column",
+          "key" : "t17958239265389ea1|01534518",
           "modifiers" : [
             {
               "padding" : 14
@@ -2102,6 +2106,7 @@
             }
           ],
           "component" : "Column",
+          "key" : "t1795823775531c5c9|32add3e0",
           "modifiers" : [
             {
               "padding" : 14
@@ -2508,6 +2513,7 @@
             }
           ],
           "component" : "Column",
+          "key" : "t1795821434050a2f3|da765a4f",
           "modifiers" : [
             {
               "padding" : 14
@@ -2914,6 +2920,7 @@
             }
           ],
           "component" : "Column",
+          "key" : "t1795821393870cb3b|890c83e0",
           "modifiers" : [
             {
               "padding" : 14
@@ -3246,6 +3253,7 @@
             }
           ],
           "component" : "Column",
+          "key" : "t1795621873161d1f0|b0800ce8",
           "modifiers" : [
             {
               "padding" : 14
@@ -3553,6 +3561,7 @@
             }
           ],
           "component" : "Column",
+          "key" : "t1795621574890b349|068e88c0",
           "modifiers" : [
             {
               "padding" : 14
@@ -4099,6 +4108,7 @@
             }
           ],
           "component" : "Column",
+          "key" : "t17956215196840e41|4cc0a200",
           "modifiers" : [
             {
               "padding" : 14
@@ -4291,6 +4301,7 @@
             }
           ],
           "component" : "Column",
+          "key" : "t1795621388516f8b0|21dea760",
           "modifiers" : [
             {
               "padding" : 14
@@ -4622,6 +4633,7 @@
             }
           ],
           "component" : "Column",
+          "key" : "t179562121565772f8|a9bf4d4c",
           "modifiers" : [
             {
               "padding" : 14
@@ -4827,6 +4839,7 @@
             }
           ],
           "component" : "Column",
+          "key" : "t179562117838786b2|abf031a8",
           "modifiers" : [
             {
               "padding" : 14
@@ -5205,6 +5218,7 @@
             }
           ],
           "component" : "Column",
+          "key" : "t179562113658653e8|8829fa98",
           "modifiers" : [
             {
               "padding" : 14
@@ -5229,6 +5243,7 @@
         }
       ],
       "component" : "List",
+      "key" : "list",
       "modifiers" : [
         {
           "padding" : [
@@ -5246,7 +5261,7 @@
   "modifiers" : [
     {
       "frame" : {
-        "alignment" : "top",
+        "alignment" : "topLeading",
         "maxHeight" : "infinity",
         "maxWidth" : "infinity"
       }

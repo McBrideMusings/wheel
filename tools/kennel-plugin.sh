@@ -32,7 +32,7 @@ rm -rf "$T"
 mkdir -p "$T/support" "$T/logs" "$T/proj/.wheel/plugins" "$T/kennel" "$T/routed" "$T/data" \
   "$T/vproj/.claude/skills/kplug-demo" "$T/vproj2/.claude/skills"
 : > "$T/machine.toml"
-cp "${KENNEL_CONFIG_DIR:-$HOME/.config/kennel}/config.toml" "$T/kennel/"
+"$ROOT/tools/kennel-scratch-config.sh" "$T/kennel" || { echo "FAIL the scratch kennel config"; exit 1; }
 : > "$T/kennel/routes"
 export KENNEL_CONFIG_DIR="$T/kennel" XDG_DATA_HOME="$T/data"
 # Two projects: vproj holds a skill and a committed CLAUDE.md, vproj2 an empty skills folder.

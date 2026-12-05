@@ -198,3 +198,43 @@ fn the_list_draws_thirty_cards_and_show_older_adds_thirty_more() {
     rt.send(&parse(r##"{"type":"query","value":""}"##)).unwrap();
     assert_eq!(post_titles(&rt.view(&data()).unwrap()).len(), 30);
 }
+
+#[test]
+fn the_view_runs_once_and_a_search_or_an_error_redraws_through_a_flush() {
+    let calls = rec();
+    let mut rt = pane(OPEN, AGENTS, calls.clone());
+    rt.view(&data()).unwrap();
+    assert!(rt.mounted());
+    rt.send(&parse(r##"{"type":"query","value":"zzz"}"##)).unwrap();
+    let tree = rt.flush(None).unwrap().expect("the search redraws");
+    assert!(has(&texts_child(&tree), "No post holds \"zzz\"."), "{:?}", texts_child(&tree));
+    rt.send(&parse(r##"{"type":"query","value":""}"##)).unwrap();
+    rt.send(&parse(r##"{"type":"send","post":"t2"}"##)).unwrap();
+    let tree = rt.flush(None).unwrap().expect("the error redraws");
+    assert!(has(&texts_child(&tree), "Write a reply first") && has(&texts_child(&tree), "Which one?"));
+    assert_eq!(rt.view_runs(), 1);
+    assert!(calls.borrow().is_empty());
+}
+
+/// A new feed value whose post keeps its id and `updated_at` but changes what the card draws (an edited markdown page,
+/// a local time the backend formats again) redraws the card.
+#[test]
+fn an_edited_page_redraws_its_card() {
+    let posts = std::rc::Rc::new(std::cell::RefCell::new(parse(&OPEN.replace(
+        r##""question":"1. Which?""##,
+        r##""page":"notes","page_blocks":[{"kind":"paragraph","text":"Page one"}],"question":"1. Which?""##,
+    ))));
+    let p = posts.clone();
+    let a = parse(AGENTS);
+    let h = host(move |name, _| if name == "turn-feed.posts" { p.borrow().clone() } else { a.clone() }, rec());
+    let mut rt = PaneRuntime::new(&read("plugins/turn-feed/panes/feed.luau"), Default::default(), "pane", Limits::default(), h).unwrap();
+    let tree = rt.view(&data()).unwrap();
+    assert!(has(&texts_child(&tree), "Page one"));
+    posts.borrow_mut()["posts"][0]["page_blocks"][0]["text"] = json!("Page two");
+    posts.borrow_mut()["posts"][0]["at_local"] = json!("Nov 16, 4:40pm");
+    let key = wheel_luau::feed_key("turn-feed.posts", &json!({ "space": "s1" }));
+    let tree = rt.flush(Some(&format!("feed:{key}"))).unwrap().expect("the edit redraws");
+    let texts = texts_child(&tree);
+    assert!(has(&texts, "Page two") && !has(&texts, "Page one") && has(&texts, "Nov 16, 4:40pm"), "{texts:?}");
+    assert_eq!(rt.view_runs(), 1);
+}
