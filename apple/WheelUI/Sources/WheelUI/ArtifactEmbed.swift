@@ -94,6 +94,8 @@ final class ArtifactEmbed: NSObject, WKNavigationDelegate {
     private(set) var id: String?
     private(set) var error: String?
     private(set) var web: WKWebView?
+    /// How tall the page's document said it is (`EmbedSize`), kept while the view is closed so it opens at that height.
+    private(set) var contentHeight: Double?
     @ObservationIgnored private(set) var loads = 0
     @ObservationIgnored private(set) var status: Int?
     @ObservationIgnored private let daemon: PageDaemon
@@ -105,8 +107,8 @@ final class ArtifactEmbed: NSObject, WKNavigationDelegate {
         self.daemon = daemon
     }
 
-    /// The view is gone for good (SwiftUI released its state): its page's requests end with it. A view that only
-    /// disappears and comes back keeps its page.
+    /// The view is gone for good (SwiftUI released its state): its page's requests end with it. A view that
+    /// disappears closes its page too (`onDisappear`) and asks for it again when it comes back.
     isolated deinit {
         close()
     }
@@ -121,8 +123,18 @@ final class ArtifactEmbed: NSObject, WKNavigationDelegate {
         let handler = PageSchemeHandler(pane: id, daemon: daemon)
         handler.onDocument = { [weak self] code in self?.status = code }
         config.setURLSchemeHandler(handler, forURLScheme: WebPanes.scheme)
+        config.userContentController.addUserScript(WKUserScript(source: EmbedSize.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        config.userContentController.add(SizeHandler(embed: self), name: EmbedSize.handlerName)
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = self
+        // See-through, so a page whose CSS sets no background shows what the pane draws under it.
+        #if os(macOS)
+        view.setValue(false, forKey: "drawsBackground")
+        #else
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        view.scrollView.backgroundColor = .clear
+        #endif
         web = view
         loads += 1
         view.load(URLRequest(url: page))
@@ -136,8 +148,15 @@ final class ArtifactEmbed: NSObject, WKNavigationDelegate {
 
     /// Drops the web view and ends its page's requests (`PageSchemeHandler.close`); the next `show` opens a new one.
     func close() {
-        if let web { PageSchemeHandler.close(web) }
+        if let web {
+            web.configuration.userContentController.removeScriptMessageHandler(forName: EmbedSize.handlerName)
+            PageSchemeHandler.close(web)
+        }
         web = nil
+    }
+
+    func measured(_ height: Double) {
+        if contentHeight != height { contentHeight = height }
     }
 
     /// A file of the page changed. Opens the address again rather than `WKWebView.reload()`, which does nothing when the
@@ -165,9 +184,31 @@ final class ArtifactEmbed: NSObject, WKNavigationDelegate {
     }
 }
 
+/// Hands the size script's messages to its embed without the web view's controller holding the embed.
+private final class SizeHandler: NSObject, WKScriptMessageHandler {
+    weak var embed: ArtifactEmbed?
+    init(embed: ArtifactEmbed) { self.embed = embed }
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let height = (message.body as? NSNumber)?.doubleValue else { return }
+        MainActor.assumeIsolated { embed?.measured(height) }
+    }
+}
+
+/// The height an embedded artifact's document says it is, for a `WebView{height = "content"}` around it.
+struct EmbedContentHeight: PreferenceKey {
+    static let defaultValue: Double? = nil
+    static func reduce(value: inout Double?, nextValue: () -> Double?) { value = nextValue() ?? value }
+}
+
+extension EnvironmentValues {
+    /// Whether the embed is as tall as its page, so the page never scrolls inside it and a swipe scrolls the pane.
+    @Entry var embedFitsContent = false
+}
+
 private struct ArtifactEmbedView: View {
     let embeds: ArtifactEmbeds
     @State private var embed: ArtifactEmbed
+    @Environment(\.embedFitsContent) private var fits
 
     init(embeds: ArtifactEmbeds, pane: String, name: String, cwd: String) {
         self.embeds = embeds
@@ -177,7 +218,7 @@ private struct ArtifactEmbedView: View {
     var body: some View {
         Group {
             if let web = embed.web {
-                ArtifactWebView(web: web)
+                ArtifactWebView(web: web, scrolls: !fits)
             } else {
                 Text(embed.error ?? "Opening \(embed.name)")
                     .font(.footnote)
@@ -187,21 +228,28 @@ private struct ArtifactEmbedView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .preference(key: EmbedContentHeight.self, value: embed.contentHeight)
         .onAppear { embeds.appear(embed) }
-        .onDisappear { embeds.disappear(embed) }
+        // A page scrolled out of a lazy list lets its web view go; it opens again, at the height it had, when it comes back.
+        .onDisappear {
+            embeds.disappear(embed)
+            embed.close()
+        }
     }
 }
 
 #if os(macOS)
 private struct ArtifactWebView: NSViewRepresentable {
     let web: WKWebView
+    let scrolls: Bool
     func makeNSView(context: Context) -> WKWebView { web }
     func updateNSView(_ view: WKWebView, context: Context) {}
 }
 #else
 private struct ArtifactWebView: UIViewRepresentable {
     let web: WKWebView
+    let scrolls: Bool
     func makeUIView(context: Context) -> WKWebView { web }
-    func updateUIView(_ view: WKWebView, context: Context) {}
+    func updateUIView(_ view: WKWebView, context: Context) { view.scrollView.isScrollEnabled = scrolls }
 }
 #endif

@@ -80,6 +80,8 @@ pub struct SlotIvars {
     holes_top: RefCell<Vec<[f64; 4]>>,
     /// How many rects the mask keeps: 1 with no hole over the slot.
     shown: Cell<usize>,
+    /// The slot's page is as tall as its document, so a scroll over it scrolls the GPUI page around it.
+    passes_scroll: Cell<bool>,
 }
 
 define_class!(
@@ -194,6 +196,7 @@ pub struct PaneHost {
     mouse_target: RefCell<Option<Retained<NSView>>>,
     mouse_number: Cell<isize>,
     press_monitor: RefCell<Option<Retained<AnyObject>>>,
+    scroll_monitor: RefCell<Option<Retained<AnyObject>>>,
     /// The browsers and plain web pages in this window's slots.
     pages: Rc<Pages>,
     /// The maps pages embed, by slot key.
@@ -218,6 +221,7 @@ impl PaneHost {
             mouse_target: RefCell::default(),
             mouse_number: Cell::new(0),
             press_monitor: RefCell::default(),
+            scroll_monitor: RefCell::default(),
             maps: RefCell::default(),
             streams: RefCell::default(),
         });
@@ -235,7 +239,35 @@ impl PaneHost {
         let mask = NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
         // SAFETY: the block returns the event it was given, which AppKit then delivers.
         *host.press_monitor.borrow_mut() = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block) };
+        // A scroll over a page that fits its document goes to GPUI's view, which scrolls the plugin page holding it.
+        let weak = Rc::downgrade(&host);
+        let block = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+            // SAFETY: AppKit hands the monitor a live event for the length of the call.
+            let e = unsafe { event.as_ref() };
+            match weak.upgrade() {
+                Some(host) if host.scroll_passes(e) => {
+                    // SAFETY: NSView's scrollWheel: with the event AppKit is delivering.
+                    let _: () = unsafe { msg_send![&*host.root, scrollWheel: e] };
+                    std::ptr::null_mut()
+                }
+                _ => event.as_ptr(),
+            }
+        });
+        // SAFETY: the block returns the event, or nil once it has handed it to GPUI's view.
+        *host.scroll_monitor.borrow_mut() = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::ScrollWheel, &block) };
         host
+    }
+
+    /// Whether scroll `event` lands on a slot whose page fits its document.
+    fn scroll_passes(&self, event: &NSEvent) -> bool {
+        let mtm = main_thread();
+        let (Some(window), Some(superview)) = (self.root.window(), unsafe { self.root.superview() }) else { return false };
+        if !event.window(mtm).is_some_and(|w| std::ptr::eq(&*w, &*window)) {
+            return false;
+        }
+        let at = superview.convertPoint_fromView(event.locationInWindow(), None);
+        let Some(hit) = self.root.hitTest(at) else { return false };
+        self.slots.borrow().values().any(|s| s.ivars().passes_scroll.get() && s.is_or_holds(&hit))
     }
 
     fn heard_press(&self, event: &NSEvent) {
@@ -354,7 +386,7 @@ impl Host for PaneHost {
 
     fn detach(&self) {
         self.keys.detach();
-        if let Some(monitor) = self.press_monitor.borrow_mut().take() {
+        for monitor in [self.press_monitor.borrow_mut().take(), self.scroll_monitor.borrow_mut().take()].into_iter().flatten() {
             // SAFETY: the monitor `addLocalMonitorForEventsMatchingMask_handler` returned.
             unsafe { NSEvent::removeMonitor(&monitor) };
         }
@@ -480,9 +512,13 @@ impl Host for PaneHost {
         if !matches!(what, Embedded::Stream { .. }) {
             self.streams.borrow_mut().remove(key);
         }
+        slot.ivars().passes_scroll.set(false);
         match what {
             Embedded::Web { url } => self.pages.open_embedded(key, &slot, url),
-            Embedded::Artifact { id, name, scope, cwd, ws } => self.pages.open_artifact_page(key, id, &slot, name, scope, cwd, ws),
+            Embedded::Artifact { id, name, scope, cwd, ws, fits } => {
+                slot.ivars().passes_scroll.set(*fits);
+                self.pages.open_artifact_page(key, id, &slot, name, scope, cwd, ws, true);
+            }
             Embedded::Map { latitude, longitude, span, markers } => {
                 self.pages.close(key);
                 let mut maps = self.maps.borrow_mut();

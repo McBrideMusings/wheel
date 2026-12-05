@@ -629,6 +629,7 @@ private struct PluginPage: View {
     var body: some View {
         PluginPaneView(pane: plugin)
             .environment(\.paneEmbed, { embed in AnyView(PluginEmbed(model: model, host: pane, embed: embed)) })
+            .environment(\.chatLinks, model.links)
             .overlay(alignment: .top) {
                 if let error = plugin.error {
                     Text(error)

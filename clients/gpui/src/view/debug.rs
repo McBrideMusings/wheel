@@ -68,7 +68,8 @@ impl Client {
             "/web/eval" => {
                 let body: Value = serde_json::from_str(&request.body).unwrap_or_default();
                 let (Some(pane), Some(js)) = (body["pane"].as_str(), body["js"].as_str()) else { return refuse(BAD, "the body is {\"pane\": <id>, \"js\": <script>}") };
-                if !self.opened.get(pane).is_some_and(|kind| kind.starts_with("web:") || kind == "browser") {
+                // A plugin page's web embed answers under its key, `<pane>#<node>`.
+                if !self.opened.get(pane).is_some_and(|kind| kind.starts_with("web:") || kind == "browser") && !self.embed_slots.contains_key(pane) {
                     return refuse(MISSING, &format!("pane {pane} shows no artifact page or web page"));
                 }
                 self.log(format!("debug: web eval on {pane}"));

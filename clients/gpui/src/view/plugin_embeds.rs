@@ -19,6 +19,8 @@ use wheel_luau::tree::ViewNode;
 
 /// An embed's height when its node names none.
 const HEIGHT: f32 = 320.;
+/// A `WebView{height = "content"}`'s height until its page says how tall it is (WheelUI's `EmbedSize.unmeasured`).
+const UNMEASURED: f32 = 160.;
 /// A Map's least height (`.frame(minHeight: 160)`).
 const MAP_HEIGHT: f32 = 160.;
 /// A note's dashed border: `.secondary` at half its opacity.
@@ -70,11 +72,13 @@ pub struct Embed {
     pub artifact: Option<ArtifactEmbed>,
     /// A `VideoStream`'s socket, while the node names that stream.
     pub stream: Option<StreamAsk>,
+    /// How tall a `WebView{artifact}`'s document last said it is, kept while its view is closed.
+    pub content_height: Option<f32>,
 }
 
 impl Embed {
     fn new(component: &str) -> Self {
-        Self { component: component.to_owned(), bounds: Rc::new(Cell::new([0.; 4])), drawn: Rc::default(), counted: false, term: None, artifact: None, stream: None }
+        Self { component: component.to_owned(), bounds: Rc::new(Cell::new([0.; 4])), drawn: Rc::default(), counted: false, term: None, artifact: None, stream: None, content_height: None }
     }
 
     /// Whether frame `frame`'s paint drew the embed.
@@ -91,6 +95,30 @@ impl Embed {
     pub fn shown(&self) -> [f32; 4] {
         if self.counted { self.bounds.get() } else { [0.; 4] }
     }
+}
+
+/// A ZStack layer over the first: where it last drew and in which frame.
+#[derive(Default)]
+pub struct Overlay {
+    pub bounds: Rc<Cell<[f32; 4]>>,
+    pub drawn: Rc<Cell<Option<u64>>>,
+}
+
+/// The ids of every ZStack layer drawn over another in `tree`.
+pub(super) fn overlay_layers(tree: &wheel_luau::tree::ViewTree) -> Vec<String> {
+    tree.all().filter(|n| n.component == "ZStack").flat_map(|n| n.parts().into_iter().skip(1).map(str::to_owned).collect::<Vec<_>>()).collect()
+}
+
+/// Whether a web embed drawn at `bounds` lies within one body's height of page body `body` (both
+/// window points): only those hold a page and a web view, so a long feed opens what is near the screen.
+pub(super) fn near_body(bounds: [f32; 4], body: [f64; 4]) -> bool {
+    let (top, h) = (f64::from(bounds[1]), f64::from(bounds[3]));
+    bounds[2] > 0. && top + h > body[1] - body[3] && top < body[1] + 2. * body[3]
+}
+
+/// Whether `n` is a `WebView` as tall as its document.
+pub(super) fn fits_content(n: &ViewNode) -> bool {
+    n.component == "WebView" && n.string("height") == Some("content") && !n.string("artifact").unwrap_or("").is_empty()
 }
 
 /// What an embed's place shows, built before the tree draws and turned into an element by every
@@ -318,7 +346,7 @@ impl Client {
     /// At the start of a frame: each embed counts as drawn only when the frame painted last drew it.
     pub(super) fn count_drawn_embeds(&mut self) {
         let frame = self.frames;
-        for e in self.plugins.values_mut().flat_map(|h| h.embeds.values_mut()) {
+        for e in self.plugins.values_mut_unmarked().flat_map(|h| h.embeds.values_mut()) {
             e.count(frame);
         }
     }
@@ -381,6 +409,13 @@ impl Client {
             }
             let el = match choice {
                 Some(WebChoice::Note(text)) => EmbedBody::Note(text),
+                // Far from the screen it holds no page: wheeld keeps 16 per pane, and it is asked again when it comes near.
+                Some(WebChoice::Artifact(_)) if !self.embed_near(pane, &id) => {
+                    if let Some(e) = self.plugins.get_mut(pane).and_then(|h| h.embeds.get_mut(&id)) {
+                        e.artifact = None;
+                    }
+                    EmbedBody::Empty
+                }
                 Some(WebChoice::Artifact(name)) => match self.ask_artifact_embed(pane, &id, &name) {
                     Some(text) => EmbedBody::Opening(text),
                     None => EmbedBody::Empty,
@@ -419,6 +454,50 @@ impl Client {
             els.insert(id, el);
         }
         self.plugins.get_mut(pane).unwrap().embed_els = els;
+    }
+
+    /// The visible body of plugin page `pane`, in window points: below its title row and inside its padding.
+    fn page_body(&self, pane: &str) -> Option<[f64; 4]> {
+        self.control_bounds(pane, "body").map(|(x, y, w, b)| [f64::from(x), f64::from(y), f64::from(w), f64::from(b)]).or(self.pages.get(pane).map(|p| p.0))
+    }
+
+    /// Whether embed `node` of page `pane` drew near enough the screen to hold its page.
+    fn embed_near(&self, pane: &str, node: &str) -> bool {
+        let Some(bounds) = self.plugins.get(pane).and_then(|h| h.embeds.get(node)).map(Embed::shown) else { return false };
+        self.page_body(pane).is_some_and(|body| near_body(bounds, body))
+    }
+
+    /// A cached page draws again when one of its artifact WebViews came near the screen without a
+    /// page, or went far from it with one, so it asks for or lets go of that page.
+    pub(super) fn restage_near_embeds(&mut self, cx: &mut Context<Self>) {
+        let mut moved = vec![];
+        for (pane, host) in self.plugins.iter() {
+            let Some(body) = self.page_body(pane) else { continue };
+            let stale = host.pane.tree.all().filter(|n| n.component == "WebView" && !n.string("artifact").unwrap_or("").is_empty()).any(|n| {
+                host.embeds.get(&n.id).is_some_and(|e| e.counted && near_body(e.shown(), body) != e.artifact.is_some())
+            });
+            if stale {
+                moved.push(pane.clone());
+            }
+        }
+        for pane in &moved {
+            self.plugins.mark(pane);
+        }
+        if !moved.is_empty() {
+            cx.notify();
+        }
+    }
+
+    /// Embed `key`'s page said its document is `height` points tall: a `WebView{height = "content"}` takes it.
+    pub(super) fn embed_sized(&mut self, key: &str, height: f32, cx: &mut Context<Self>) {
+        let Some((pane, node)) = key.split_once('#') else { return };
+        if self.plugins.get(pane).and_then(|h| h.embeds.get(node)).is_none_or(|e| e.content_height == Some(height)) {
+            return;
+        }
+        if let Some(e) = self.plugins.get_mut(pane).and_then(|h| h.embeds.get_mut(node)) {
+            e.content_height = Some(height);
+        }
+        cx.notify();
     }
 
     /// Previewed pane `pane`'s embeds for a check: each one's component, the pane it names, its note,
@@ -524,7 +603,8 @@ impl Client {
         for n in nodes("WebView") {
             let Some(a) = host.embeds.get(&n.id).and_then(|e| e.artifact.as_ref()) else { continue };
             let f = facts(&n.id);
-            let mut o = json!({"artifact": a.name, "loads": f.get("loads").cloned().unwrap_or(json!(0))});
+            let e = &host.embeds[&n.id];
+            let mut o = json!({"artifact": a.name, "loads": f.get("loads").cloned().unwrap_or(json!(0)), "shown": e.shown(), "content_height": e.content_height});
             if let Some(id) = &a.id { o["id"] = json!(id); }
             if let Some(error) = &a.error { o["error"] = json!(error); }
             if let Some(status) = f.get("status").filter(|s| !s.is_null()) { o["status"] = status.clone(); }
@@ -576,9 +656,13 @@ impl Client {
         let now = Instant::now();
         if let Some(at) = a.retry_at.filter(|at| *at > now && !a.timer) {
             a.timer = true;
+            let pane = pane.to_owned();
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(at - Instant::now().min(at)).await;
-                this.update(cx, |_, cx| cx.notify()).ok();
+                this.update(cx, |c, cx| {
+                    c.plugins.mark(&pane);
+                    cx.notify();
+                }).ok();
             }).detach();
         }
         // wheeld's offer comes with its first status; the socket is asked for then.
@@ -728,11 +812,12 @@ impl Client {
     /// Each previewed page's WebView, Map and VideoStream in its native slot: opened with what it
     /// shows, placed on the rect it drew at in the last frame within its page's body (hidden while
     /// that frame did not draw it, while its host is not drawn, is hidden, or has a sheet or alert
-    /// over its page), and closed once its node, its page or its host is gone. A VideoStream's slot
+    /// over its page), and closed once its node, its page or its host is gone, or, for an artifact page, once it
+    /// is more than a body's height off screen. A VideoStream's slot
     /// is closed too while the frame did not draw it, as its SwiftUI view disappears, so its sound stops. `hosts` are the previewed panes drawn this frame.
     pub(super) fn sync_embed_slots(&mut self, hosts: &[String]) {
         let mut wanted: HashMap<String, (Embedded, Placement)> = HashMap::new();
-        for (h, host) in &self.plugins {
+        for (h, host) in self.plugins.iter() {
             let cwd = host.pane.context.get("cwd").and_then(serde_json::Value::as_str).unwrap_or("");
             let page = self.pages.get(h);
             let hidden = !hosts.contains(h) || page.is_none_or(|p| p.1) || super::plugin_controls::page_overlaid(&host.pane.tree, host);
@@ -763,7 +848,7 @@ impl Client {
                         WebChoice::Url(url) => Embedded::Web { url },
                         WebChoice::Artifact(name) => match host.embeds.get(&n.id).and_then(|e| e.artifact.as_ref()).filter(|a| a.name == name && a.error.is_none()) {
                             Some(ArtifactEmbed { id: Some(id), scope: Some(scope), .. }) => {
-                                Embedded::Artifact { id: id.clone(), name, scope: scope.name().into(), cwd: cwd.into(), ws: self.endpoint.ws.clone() }
+                                Embedded::Artifact { id: id.clone(), name, scope: scope.name().into(), cwd: cwd.into(), ws: self.endpoint.ws.clone(), fits: fits_content(n) }
                             }
                             _ => continue,
                         },
@@ -773,8 +858,14 @@ impl Client {
                 };
                 let bounds = host.embeds.get(&n.id).map_or([0.; 4], Embed::shown);
                 // The page's body as drawn (below the title row and inside the padding), not the pane's slot rect.
-                let body = self.control_bounds(h, "body").map(|(x, y, w, b)| [f64::from(x), f64::from(y), f64::from(w), f64::from(b)]).or(page.map(|p| p.0));
-                let placement = place_embed(bounds, body, page.map_or(&[][..], |p| &p.2), hidden, page.map_or(1., |p| p.3));
+                let body = self.page_body(h);
+                // Only an artifact page is lazy: it reopens as it was, where a url page would lose its navigation and input.
+                if matches!(what, Embedded::Artifact { .. }) && !body.is_some_and(|b| near_body(bounds, b)) {
+                    continue;
+                }
+                // What the page stacks over its embeds (a ZStack's later layers) is cut out of them, so it shows and takes clicks.
+                let holes: Vec<[f64; 4]> = page.map_or(&[][..], |p| &p.2).iter().copied().chain(host.overlays.values().filter(|o| o.drawn.get() == Some(self.frames)).map(|o| o.bounds.get().map(f64::from))).collect();
+                let placement = place_embed(bounds, body, &holes, hidden, page.map_or(1., |p| p.3));
                 wanted.insert(embed_key(h, &n.id), (what, placement));
             }
         }
@@ -803,7 +894,12 @@ impl Draw<'_> {
     /// `height` the height the pane leaves), recording where it drew so the next frame
     /// sizes the terminal or the agent to it, or places the native view on it.
     pub(super) fn embed(&self, n: &ViewNode, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
-        let height = n.number("height").unwrap_or(f64::from(HEIGHT)) as f32;
+        let fits = fits_content(n);
+        let height = if fits {
+            self.host.embeds.get(&n.id).and_then(|e| e.content_height).unwrap_or(UNMEASURED)
+        } else {
+            n.number("height").unwrap_or(f64::from(HEIGHT)) as f32
+        };
         let body = match self.host.embed_els.get(&n.id).cloned().unwrap_or(EmbedBody::Empty) {
             EmbedBody::Empty => div().into_any_element(),
             EmbedBody::Note(text) => note(&text).into_any_element(),
@@ -906,6 +1002,28 @@ mod tests {
         let mut refused = StreamAsk::new("gallery.demo");
         refused.error = Some("plugin gallery serves no stream nope".into());
         assert!(!refused.due(t0 + Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn only_a_web_embed_near_the_screen_holds_a_page() {
+        let body = [0., 100., 400., 600.];
+        assert!(near_body([0., 150., 400., 200.], body), "on screen");
+        assert!(near_body([0., 1200., 400., 200.], body), "within a screen below");
+        assert!(near_body([0., -400., 400., 200.], body), "within a screen above");
+        assert!(!near_body([0., 1400., 400., 200.], body), "past a screen below");
+        assert!(!near_body([0., -800., 400., 200.], body), "past a screen above");
+        assert!(!near_body([0.; 4], body), "never drawn");
+    }
+
+    #[test]
+    fn every_zstack_layer_over_the_first_is_an_overlay() {
+        let mut pane = wheel_luau::pane::PluginPane::default();
+        pane.load(r#"return { view = function() return ui.ZStack{ ui.WebView{ artifact = "a", height = "content" }, ui.Text("x"), ui.Text("y") } end }"#, Default::default(), "t.luau");
+        let ids = overlay_layers(&pane.tree);
+        assert_eq!(ids.len(), 2);
+        assert!(ids.iter().all(|id| pane.tree.node(id).is_some_and(|n| n.component == "Text")));
+        let web = pane.tree.all().find(|n| n.component == "WebView").unwrap();
+        assert!(fits_content(web));
     }
 
     #[test]

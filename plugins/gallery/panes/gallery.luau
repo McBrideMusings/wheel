@@ -158,7 +158,7 @@ end
 
 -- ============================================================ classes
 
-local function content_class()
+local function content_class(data)
     local text_opts = {}
     table.insert(text_opts, { "no font: the page's 13 pt (SwiftUI's body font where a page sets none)", txt("Body") })
     for _, o in ipairs({
@@ -187,6 +187,8 @@ local function content_class()
             { "each needs a URL", secondary("Image takes url and fit (contain, cover); VideoPlayer takes url. Each is as large as the frame it is given: a frame modifier sizes it and clipShape rounds it, the client sets neither.") },
             { "a file:// url names a file on wheeld's machine, which sends its bytes (PNG, JPEG, GIF, WebP, SVG); this one is a macOS system PNG, 256 px, in a frame of maxWidth 64",
                 put("Image", nil, { url = "file:///System/Library/CoreServices/Dock.app/Contents/Resources/url@2x.png", modifiers = { { frame = { maxWidth = 64 } } } }) },
+            { "an animated GIF, PNG or WebP plays at its own frame delays; this one is the gallery's spinner.webp (12 frames, 80 ms each), read from the project's .wheel/plugins/gallery link",
+                put("Image", nil, { url = "file://" .. (data.cwd or "") .. "/.wheel/plugins/gallery/spinner.webp", modifiers = { { frame = { maxWidth = 48 } } } }) },
         } },
     })
 end
@@ -829,6 +831,13 @@ local function own_class(data, state)
                 put("WebView", nil, { url = "https://example.com", height = 220 }) },
             { "artifact: an artifact's name, resolved in this space as `wheel artifact` does (project, then machine); its page as a web pane shows it, reloading when its files change. \"gallery-sample\" is no artifact in most spaces, so wheeld's refusal shows in place; a space with that artifact shows its page",
                 put("WebView", nil, { artifact = "gallery-sample", height = 220 }) },
+            { "height = \"content\" (artifact only): as tall as the page's document says it is (160 until it says), growing and shrinking with it; the page never scrolls inside it, so a scroll over it scrolls the pane. An embedded artifact's web view draws no background of its own: a page whose CSS sets none shows the pane under it",
+                put("WebView", nil, { artifact = "gallery-sample", height = "content" }) },
+            { "In a ZStack, the layers over a WebView draw over the page and take its clicks: here a Button floats at its top trailing corner",
+                put("ZStack", {
+                    put("WebView", nil, { artifact = "gallery-sample", height = "content" }),
+                    put("Button", nil, { child = txt("Over the page"), action = { type = "noop" }, modifiers = { { padding = 8 } } }),
+                }, { alignment = "topTrailing" }) },
         } },
         { "VideoStream", "VideoStream", {
             { "stream: <plugin>.<name>, a live H.264 or HEVC stream the plugin's backend serves (ADR-0053), height: points tall, as wide as it is offered, the picture fitted to it; with no height it fills the height the rest of the pane leaves, as a frame-less Table does (put it in a ZStack to float controls over it). input (default true): a click focuses it, and its keys, pointer and game controller events go to the backend; audio plays. The gallery's backend serves gallery.demo, a 320x180 test pattern at 30 fps with silent audio. The phone draws a note in its place",
@@ -884,7 +893,7 @@ local function view(state, data)
         txt("Component gallery", "h1"),
         secondary("A table per class of control: the basic components with every option, the SwiftUI controls, modifiers, then Wheel's own component."),
         secondary("Updated with every change to a component or modifier. This page sets 13 pt with a font modifier at its root, so it reads the same on the Mac and the phone; a page that sets no font reads in SwiftUI's body font."),
-        content_class(),
+        content_class(data),
         controls_class(),
         inputs_class(),
         layout_class(),

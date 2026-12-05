@@ -195,10 +195,32 @@ impl Draw<'_> {
             "GridRow" => div().flex().flex_row().items_center().gap(px(8.)).children(self.kids(n.parts()).into_iter().map(|k| self.node(k, row(inner), cx))).into_any_element(),
             "ZStack" => {
                 let (h, v) = align(n.string("alignment").unwrap_or("center"));
-                let mut z = div().grid().grid_cols(1).grid_rows(1);
+                // A ZStack holding a layer that takes the width takes it too, as SwiftUI's does.
+                // One implicit row, sized to its tallest layer (a template row of `minmax(0, 1fr)` let a tall layer overflow it).
+                let z = div().grid().grid_cols(1);
+                let mut z = if super::plugin_draw::takes_width(self.tree, n) { greedy(z, outer) } else { z };
                 for k in self.kids(n.parts()) {
                     let cell = div().col_start(1).row_start(1).flex().flex_col();
-                    z = z.child(v(h(cell)).child(self.node(k, col(inner), cx)));
+                    let el = self.node(k, col(inner), cx);
+                    // A layer over the first records where it drew, so the native embeds under it are cut there.
+                    let el = match self.host.overlays.get(&k.id) {
+                        Some(o) => {
+                            let (bounds, drawn) = (o.bounds.clone(), o.drawn.clone());
+                            let client = cx.entity().downgrade();
+                            let mark = gpui::canvas(move |b, _, cx| {
+                                if let Some(c) = client.upgrade() {
+                                    drawn.set(Some(c.read(cx).frames));
+                                }
+                                bounds.set([f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]);
+                            }, |_, _, _, _| ()).absolute().top_0().left_0().size_full();
+                            // The wrapper takes the width its layer would, so a layer that fills the stack's width still does.
+                            let wrap = div().relative().flex().flex_col();
+                            let wrap = if super::plugin_draw::wide(self.tree, k) { wrap.w_full() } else { wrap };
+                            wrap.child(el).child(mark).into_any_element()
+                        }
+                        None => el,
+                    };
+                    z = z.child(v(h(cell)).child(el));
                 }
                 z.into_any_element()
             }

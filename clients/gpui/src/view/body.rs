@@ -1,10 +1,11 @@
-//! An agent pane's body (its transcript, request card, composer and status line) as a view of its
-//! own, drawn cached: a frame that changes nothing it shows (a working arc turning, another pane's
-//! scroll) replays it instead of laying it out again. The window's frame and every pane's header
-//! still draw each frame.
+//! A pane's body as a view of its own, drawn cached: an agent pane's (its transcript, request card,
+//! composer and status line) and a plugin page's (a plugin pane, an agent pane shown as its
+//! `agent/view` page, a plugin's whole-window view). A frame that changes nothing it shows (a
+//! working arc turning, another pane's scroll, a terminal's output) replays it instead of laying it
+//! out again. The window's frame and every pane's header still draw each frame.
 use super::{Client, Placed};
-use gpui::{AnyView, AppContext as _, Context, Entity, IntoElement, Render, StyleRefinement, WeakEntity, Window, px};
-use std::collections::HashMap;
+use gpui::{AnyElement, AnyView, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, StyleRefinement, Styled as _, WeakEntity, Window, px};
+use std::collections::{HashMap, HashSet};
 
 pub struct PaneBody {
     client: WeakEntity<Client>,
@@ -30,42 +31,100 @@ pub struct Bodies {
     pub composer_h: HashMap<String, f32>,
     pub draws: HashMap<String, u64>,
     /// The panes whose bodies this frame drew or replayed.
-    seen: std::collections::HashSet<String>,
+    seen: HashSet<String>,
+    /// The bodies that show a plugin page, with the page's size; every other body is an agent pane's.
+    pub pages: HashMap<String, (f32, f32)>,
+    /// The bodies each body made as it last drew (an AgentChat embed's), which live while it replays.
+    inner: HashMap<String, HashSet<String>>,
+    /// The bodies drawing now, innermost last.
+    drawing: Vec<String>,
+    /// The pages whose own state changed since they drew: each draws uncached on the window's
+    /// next frame. A notify of a cached view alone does not make GPUI draw it again here (a
+    /// cached child notified, then the window drawn, replays it), so a page is not left to one.
+    stale: HashSet<String>,
 }
 
 impl Bodies {
-    /// The cached view for `p`'s body, made on its first frame.
+    /// The cached view for `p`'s agent body, made on its first frame.
     pub fn view(&mut self, p: &Placed, inner: (f32, f32), cx: &mut Context<Client>) -> AnyView {
         self.placed.insert(p.leaf.id.clone(), p.clone());
-        self.seen.insert(p.leaf.id.clone());
+        let (view, style, _) = self.body(&p.leaf.id, None, inner, cx);
+        view.cached(style)
+    }
+    /// The cached view for the plugin page `pane` shows `size` big, made on its first frame.
+    pub fn page(&mut self, pane: &str, size: (f32, f32), cx: &mut Context<Client>) -> AnyElement {
+        let (view, style, fresh) = self.body(pane, Some(size), size, cx);
+        if fresh || self.stale.remove(pane) {
+            return gpui::div().flex_none().w(px(size.0)).h(px(size.1)).child(view).into_any_element();
+        }
+        view.cached(style).into_any_element()
+    }
+    /// `pane`'s body view, uncached, the style its cached view takes, and whether it is new or turned between chat and page.
+    fn body(&mut self, pane: &str, page: Option<(f32, f32)>, inner: (f32, f32), cx: &mut Context<Client>) -> (AnyView, StyleRefinement, bool) {
+        self.seen.insert(pane.to_owned());
+        if let Some(outer) = self.drawing.last() {
+            self.inner.entry(outer.clone()).or_default().insert(pane.to_owned());
+        }
+        // A body replayed draws nothing, so the bodies it holds are kept as it last made them.
+        self.seen.extend(self.inner.get(pane).into_iter().flatten().cloned());
         let client = cx.weak_entity();
-        let entity = self.views.entry(p.leaf.id.clone()).or_insert_with(|| {
-            let pane = p.leaf.id.clone();
+        let entity = self.views.entry(pane.to_owned()).or_insert_with(|| {
+            let pane = pane.to_owned();
             cx.new(|_| PaneBody { client, pane })
         });
+        // A pane that turns between its chat and its page draws again; a page drawn at a new size does too, by its bounds.
+        let same_kind = match page {
+            Some(size) => self.pages.insert(pane.to_owned(), size).is_some(),
+            None => self.pages.remove(pane).is_none(),
+        };
+        if !same_kind {
+            entity.update(cx, |_, cx| cx.notify());
+        }
         let mut style = StyleRefinement::default();
         style.size.width = Some(px(inner.0).into());
         style.size.height = Some(px(inner.1).into());
-        AnyView::from(entity.clone()).cached(style)
+        (AnyView::from(entity.clone()), style, !same_kind)
     }
     /// Every body draws again on the next frame: whatever changed in the window may be in it.
-    pub fn invalidate(&self, cx: &mut gpui::App) {
-        for view in self.views.values() {
-            view.update(cx, |_, cx| cx.notify());
+    pub fn invalidate(&mut self, cx: &mut gpui::App) {
+        self.invalidate_where(|_| true, cx);
+    }
+    /// Every agent body draws again, and each page `changed` names.
+    pub fn invalidate_where(&mut self, changed: impl Fn(&str) -> bool, cx: &mut gpui::App) {
+        for (pane, view) in &self.views {
+            let page = self.pages.contains_key(pane);
+            if page && changed(pane) {
+                self.stale.insert(pane.clone());
+            }
+            if !page || changed(pane) {
+                view.update(cx, |_, cx| cx.notify());
+            }
         }
+    }
+    /// Body `pane` starts drawing: the bodies it makes until `drew` are its own.
+    pub fn drawing(&mut self, pane: &str) {
+        self.inner.remove(pane);
+        self.drawing.push(pane.to_owned());
+    }
+    pub fn drew(&mut self) {
+        self.drawing.pop();
     }
     pub fn begin_frame(&mut self) {
         self.seen.clear();
     }
     /// Drop the bodies of panes this frame no longer draws, and return the panes it does.
-    pub fn end_frame(&mut self) -> std::collections::HashSet<String> {
+    pub fn end_frame(&mut self) -> HashSet<String> {
         let drawn = std::mem::take(&mut self.seen);
         self.keep(&drawn);
         drawn
     }
-    fn keep(&mut self, drawn: &std::collections::HashSet<String>) {
+    fn keep(&mut self, drawn: &HashSet<String>) {
         self.views.retain(|pane, _| drawn.contains(pane));
         self.placed.retain(|pane, _| drawn.contains(pane));
         self.composer_h.retain(|pane, _| drawn.contains(pane));
+        self.pages.retain(|pane, _| drawn.contains(pane));
+        self.inner.retain(|pane, _| drawn.contains(pane));
+        self.stale.retain(|pane| drawn.contains(pane));
     }
 }
+

@@ -247,9 +247,10 @@ pub fn create_window(
                     refresh_windows(cx);
                 })
                 .detach();
-                // Anything that notifies the client may change what a pane body shows, so every body
-                // draws again; a notify that reaches only a body (its working arc, its scroll) does not.
-                cx.observe_self(|client: &mut view::Client, cx| client.invalidate_bodies(cx)).detach();
+                // Anything that notifies the client may change what an agent body shows, so every
+                // agent body draws again, and a plugin page whose own state changed; a notify that
+                // reaches only a body (its working arc, its scroll) redraws that body alone.
+                cx.observe_self(|client: &mut view::Client, cx| client.invalidate_changed_bodies(cx)).detach();
                 // Speech is the app's: every window hears what it does, and redraws when it shows it.
                 if let Some(speech) = &speech {
                     cx.observe(speech, |client: &mut view::Client, speech, cx| {

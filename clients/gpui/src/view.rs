@@ -343,7 +343,7 @@ pub struct Client {
     browsers: HashMap<String, BrowserState>,
     /// The plugin panes and `agent/view` panes whose script this client runs and draws (`plugin.rs`),
     /// each made when its space is first shown and kept until its pane goes.
-    plugins: HashMap<String, plugin::PluginHost>,
+    plugins: plugin::PluginHosts,
     /// The native slots previewed pages' WebView and Map embeds show in, by `<host>#<node>`: what each
     /// shows and where it was last put (`plugin_embeds.rs`).
     embed_slots: HashMap<String, (wheel_gpui_core::native::Embedded, Option<Placement>)>,
@@ -642,7 +642,7 @@ impl Client {
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), placed: HashMap::new(), pages: HashMap::new(), viewport: (1200., 720.), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_fonts: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, footer_shown: RefCell::default(), zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), motion_clock: None, metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
-            browsers: HashMap::new(), plugins: HashMap::new(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_menu: Default::default(), plugin_panels: Default::default(), agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
+            browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_menu: Default::default(), plugin_panels: Default::default(), agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, recent_dirs: vec![], palette_artifacts: vec![], palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, asking: None, after_switch: None, routed: vec![], actions_log: vec![], close_window_requested: false,
             settings_open: false, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), settings_status_poll: false, settings_edit: None, settings_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, running: Default::default(),
@@ -685,6 +685,8 @@ impl Client {
                     // A `status` reply carries every status; a `spaces` broadcast carries none.
                     let fresh = matches!(message.as_ref(), ServerMsg::Status { .. });
                     self.apply(layout, !fresh);
+                    // A page reads the layout (an embed's pane) and wheeld's offer.
+                    self.plugins.mark_all();
                     self.prune_plugins();
                     // A wheeld that carries the lists in `status` needs no asking; an older one is asked.
                     if let ServerMsg::Status { views, .. } = message.as_ref() {
@@ -728,6 +730,7 @@ impl Client {
                         }
                         ServerMsg::FileImage { req, path, found, mime, data, error, version, unchanged } => {
                             self.on_file_image(*req, path, *found, mime.as_deref(), data.as_deref(), error.as_deref(), version.as_deref(), *unchanged);
+                            self.plugins.mark_all();
                             return false;
                         }
                         ServerMsg::FileChanged { path, cwd, resolved, found } => {
@@ -923,6 +926,7 @@ impl Client {
                 }
                 self.endpoint = *endpoint;
                 self.link = Link::Up;
+                self.plugins.mark_all();
                 self.images.reconnected();
                 self.links.reconnected();
                 server::link(&self.endpoint, true);
@@ -1694,6 +1698,7 @@ impl Client {
             }
             Frame::Event(BrowserEvent::StreamEnded { pane, socket, why, shown }) => self.stream_ended(&pane, &socket, &why, shown),
             Frame::Event(BrowserEvent::Link { pane, url, keys }) => self.open_page_link(&pane, &url, keys, cx),
+            Frame::Event(BrowserEvent::EmbedSize { pane, height }) => self.embed_sized(&pane, height, cx),
             Frame::Answer(Answer::Rendered { id, png }) => {
                 if !self.pane_images.answered(id, Ok(png.clone())) {
                     self.send(&ClientMsg::Rendered { id, png });
@@ -2741,24 +2746,41 @@ impl Client {
     /// Draw pane `pane`'s body, for its cached view: what it records while drawing replaces what it
     /// recorded last time it drew.
     pub(super) fn draw_body(&mut self, pane: &str, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
-        let Some(p) = self.bodies.placed.get(pane).cloned() else { return div() };
+        let page = self.bodies.pages.get(pane).copied();
+        let placed = self.bodies.placed.get(pane).cloned();
+        if page.is_none() && placed.is_none() {
+            return div();
+        }
         self.controls.clear(pane);
         self.drawn.clear(pane);
         self.card_slots.clear(pane);
         self.controls.enter(pane);
         self.drawn.enter(pane);
         self.card_slots.enter(pane);
-        let (body, composer_h) = self.agent_body(&p, window, cx);
+        let body = match (page, placed) {
+            (Some((w, h)), _) => self.draw_page(pane, w, h, window, cx),
+            (None, Some(p)) => {
+                let (body, composer_h) = self.agent_body(&p, window, cx);
+                self.bodies.composer_h.insert(pane.to_owned(), composer_h);
+                body
+            }
+            (None, None) => unreachable!(),
+        };
         self.controls.enter(scoped::SHELL);
         self.drawn.enter(scoped::SHELL);
         self.card_slots.enter(scoped::SHELL);
-        self.bodies.composer_h.insert(pane.to_owned(), composer_h);
         *self.bodies.draws.entry(pane.to_owned()).or_default() += 1;
         body
     }
     /// Every pane body draws again on the next frame.
-    pub fn invalidate_bodies(&self, cx: &mut App) {
+    pub fn invalidate_bodies(&mut self, cx: &mut App) {
         self.bodies.invalidate(cx);
+    }
+    /// The window was notified: every agent body draws again, and each plugin page whose own
+    /// state changed since the last notify.
+    pub fn invalidate_changed_bodies(&mut self, cx: &mut App) {
+        let changed = self.plugins.take_changed();
+        self.bodies.invalidate_where(changed, cx);
     }
     fn pane_element(&mut self, p: &Placed, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let r = p.rect;
@@ -2779,12 +2801,12 @@ impl Client {
                 let [_, _, w, h] = terminal::body_of(r);
                 let card_h = self.view_card_height(p.leaf.agent.as_deref(), h);
                 let card = self.view_card(p.leaf.agent.as_deref(), h, cx);
-                div().flex().flex_col().w(px(w)).h(px(h)).children(card).child(self.plugin_body(&p.leaf.id, w, h - card_h, window, cx))
+                div().flex().flex_col().w(px(w)).h(px(h)).children(card).child(self.page_view(&p.leaf.id, (w, h - card_h), cx))
             }
             "terminal" if p.leaf.term.is_some() => self.term_element(&p.leaf.id, terminal::body_of(r)[3], window, cx),
             "plugin" if self.plugins.contains_key(&p.leaf.id) => {
                 let [_, _, w, h] = terminal::body_of(r);
-                self.plugin_body(&p.leaf.id, w, h, window, cx)
+                div().child(self.page_view(&p.leaf.id, (w, h), cx))
             }
             _ if native => div(),
             // The body draws as a cached view of its own (`body.rs`); the frame and header draw here.
@@ -3042,6 +3064,7 @@ impl Render for Client {
         let hosts = self.embed_hosts(&leaves);
         self.sync_agents(self.embed_agents(&hosts));
         self.sync_embed_slots(&hosts);
+        self.restage_near_embeds(cx);
         self.frames += 1;
         self.settle_selection();
         if let Some((agent, address, keys)) = self.links.pending.take() {
@@ -3124,7 +3147,7 @@ impl Render for Client {
                 root = root.child(self.surface_element(&cards, window, cx));
             } else if let Some(address) = self.view_drawn.clone() {
                 let a = self.grid_area();
-                root = root.child(div().absolute().left(px(a.x)).top(px(a.y)).child(self.plugin_body(&address, a.w, a.h, window, cx)));
+                root = root.child(div().absolute().left(px(a.x)).top(px(a.y)).child(self.page_view(&address, (a.w, a.h), cx)));
             }
         }
         // While the grid moves or a pane is zoomed, panes slide past the grid's edge: they draw

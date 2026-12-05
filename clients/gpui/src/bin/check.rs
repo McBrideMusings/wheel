@@ -5023,6 +5023,9 @@ async fn second_window_and_space_drags(run: Run, saved_file: PathBuf, native_pan
     let (first_session, first_space) = shown(window, cx)?;
     let (second_session, second_space) = (std::env::var("WHEEL_CLIENT_SECOND_SESSION")?, std::env::var("WHEEL_CLIENT_SECOND_SPACE")?);
     let id1 = window.update(cx, |c, _, _| c.window_id().to_owned())?;
+    // The row holds nothing while the sidebar shows, and the agents section leaves it shown.
+    window.update(cx, |c, _, _| c.set_sidebar(false))?;
+    draw(window, None, cx)?;
     let chips_first = window.update(cx, |c, _, _| c.header_chips())?;
     ensure!(chips_first.iter().any(|c| c.hit == Hit::Host) && chips_first.iter().any(|c| matches!(c.hit, Hit::Tab(_))), "the title row lacks the session pill or the tabs: {chips_first:?}");
     reported(&id1, "the first session", |w| w.1 == first_session && w.2 == first_space, cx).await?;
