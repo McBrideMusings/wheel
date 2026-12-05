@@ -5,7 +5,7 @@
 //! PasteButton and the Unsupported placeholder, with the defaults `SystemControls.swift`,
 //! `Basics.swift` and `Table.swift` give them. Canvas and the embeds, VideoStream among them, draw elsewhere.
 use super::plugin::{Entry, Fit, Pick};
-use super::plugin_draw::{ACCENT, BODY, Draw, Env, SECONDARY, el_id, greedy, pane_color};
+use super::plugin_draw::{ACCENT, BODY, Draw, Env, SECONDARY, el_id, greedy, pane_color, tall};
 use super::*;
 use gpui::{AvailableSpace, GlobalElementId, InspectorElementId, LayoutId, Size, Style};
 use serde_json::{Value as Json, json};
@@ -195,7 +195,14 @@ impl Draw<'_> {
             "GridRow" => div().flex().flex_row().items_center().gap(px(8.)).children(self.kids(n.parts()).into_iter().map(|k| self.node(k, row(inner), cx))).into_any_element(),
             "ZStack" => {
                 let (h, v) = align(n.string("alignment").unwrap_or("center"));
+                // A ZStack is as big as its biggest child, so a child that takes the width or the height gives it that.
                 let mut z = div().grid().grid_cols(1).grid_rows(1);
+                if super::plugin_draw::takes_width(self.tree, n) {
+                    z = greedy(z, outer);
+                }
+                if self.tree.takes_height(n) {
+                    z = tall(z, outer);
+                }
                 for k in self.kids(n.parts()) {
                     let cell = div().col_start(1).row_start(1).flex().flex_col();
                     z = z.child(v(h(cell)).child(self.node(k, col(inner), cx)));

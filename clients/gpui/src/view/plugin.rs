@@ -40,6 +40,8 @@ pub struct PluginHost {
     /// keep in proportion; and the divider press a drag moves from.
     pub(super) splits: HashMap<String, Vec<f32>>,
     split_press: Option<SplitPress>,
+    /// Each `dragGesture` view's drag, by node id, as WheelUI's `PaneDragMove` keeps it.
+    pub(super) drags: RefCell<HashMap<String, super::plugin_draw::DragMove>>,
     /// The row each Table's last plain or ⌘ click selected, where a shift-click's range starts.
     pub(super) anchors: HashMap<String, String>,
     pub(super) fits: Rc<RefCell<HashMap<String, Fit>>>,

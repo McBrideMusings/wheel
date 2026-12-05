@@ -28,9 +28,9 @@ pub const COMPONENTS: &[&str] = &[
 
 /// Every modifier name `Draw::modifier` applies; any other draws the warning marker.
 pub const MODIFIERS: &[&str] = &[
-    "accessibilityLabel", "animation", "background", "clipShape", "disabled", "fixedSize", "font", "fontWeight", "foregroundStyle", "frame",
+    "accessibilityLabel", "animation", "background", "clipShape", "disabled", "dragGesture", "fixedSize", "font", "fontWeight", "foregroundStyle", "frame",
     "help", "hoverEffect", "layoutPriority", "lineLimit", "monospacedDigit", "multilineTextAlignment", "offset", "onHover", "opacity",
-    "overlay", "padding", "pointerStyle", "textCase", "textSelection", "tint", "tracking", "truncationMode",
+    "overlay", "padding", "pointerStyle", "textCase", "textFieldStyle", "textSelection", "tint", "tracking", "truncationMode",
 ];
 
 /// A colour name a modifier may give (`paneColor`, Modifiers.swift), as RGBA in the dark
@@ -165,12 +165,12 @@ pub(super) fn tall(d: gpui::Div, env: Env) -> gpui::Div {
     if env.in_row { d.self_stretch().min_h_0() } else { d.flex_1().min_h_0() }
 }
 
-/// Whether node `n` takes the width it is offered, as its SwiftUI view does: a Column holding a
-/// child that does, a Card, a Canvas, an embed of a pane, a field, a horizontal Divider, a List, a bar, and a Row
+/// Whether node `n` takes the width it is offered, as its SwiftUI view does: a Column or ZStack
+/// holding a child that does, a Card, a Canvas, an embed of a pane, a field, a horizontal Divider, a List, a bar, and a Row
 /// holding a justify spacer.
-fn takes_width(tree: &ViewTree, n: &ViewNode) -> bool {
+pub(super) fn takes_width(tree: &ViewTree, n: &ViewNode) -> bool {
     match n.component.as_str() {
-        "Column" => n.parts().into_iter().filter_map(|id| tree.node(id)).any(|k| wide(tree, k)),
+        "Column" | "ZStack" => n.parts().into_iter().filter_map(|id| tree.node(id)).any(|k| wide(tree, k)),
         "Card" | "Canvas" | "Image" | "Terminal" | "AgentChat" | "WebView" | "Map" | "VideoStream" | "TextField" | "List" | "ViewThatFits" | "Table" | "Form" | "Section" | "LabeledContent" | "Slider" | "Tabs" | "Chart" | "Toolbar" | "NavigationSplitView" | "NavigationStack" | "HSplitView" | "VSplitView" => true,
         "Gauge" => !matches!(n.string("style"), Some("accessoryCircular" | "accessoryCircularCapacity")),
         "Divider" => n.string("axis") != Some("vertical"),
@@ -609,6 +609,7 @@ impl Draw<'_> {
                 let at = |k: &str| arg.get(k).and_then(Json::as_f64).unwrap_or(0.) as f32;
                 wrap().relative().left(px(at("x"))).top(px(at("y"))).child(el).into_any_element()
             }
+            "dragGesture" if arg.is_object() => self.drag_move(n, i, wrap(), el, cx),
             "lineLimit" => match arg.as_f64().filter(|f| *f >= 1.) { Some(l) => wrap().line_clamp(l as usize).text_ellipsis().child(el).into_any_element(), None => return Err(el) },
             "fixedSize" => wrap().flex_none().whitespace_nowrap().child(el).into_any_element(),
             "help" => match arg.as_str() {
@@ -633,6 +634,104 @@ impl Draw<'_> {
             _ => return Err(el),
         })
     }
+
+    /// Modifier `i` of node `n`, a `dragGesture`, around `el` in wrapper `d`: a drag moves the view with the pointer
+    /// and its release raises `{x, y}`, the points moved, for the script to add to the view's `offset`. The view keeps
+    /// its moved place until the script's modifiers change, so it does not jump back while the answer is on its way.
+    fn drag_move(&self, n: &ViewNode, i: usize, d: gpui::Div, el: gpui::AnyElement, cx: &mut Context<Client>) -> gpui::AnyElement {
+        let mods = n.props.get("modifiers").cloned();
+        let by = {
+            let mut drags = self.host.drags.borrow_mut();
+            match drags.get(&n.id) {
+                Some(m) if m.answered_by(&mods) => {
+                    drags.remove(&n.id);
+                    gpui::Point::default()
+                }
+                Some(m) => m.by,
+                None => gpui::Point::default(),
+            }
+        };
+        let (pane, id) = (self.pane.to_owned(), n.id.clone());
+        let press = (pane.clone(), id.clone());
+        let drag = (pane.clone(), id.clone());
+        // Ends a press: raises the move when the view was dragged, and says whether it did.
+        let end = Rc::new(move |this: &mut Client, cx: &mut Context<Client>| -> bool {
+            let Some(host) = this.plugins.get(&pane) else { return false };
+            let raised = {
+                let mut drags = host.drags.borrow_mut();
+                let Some(m) = drags.get_mut(&id) else { return false };
+                // A press that never dragged (a click on a Button inside) raises nothing, as a DragGesture does.
+                if m.from.take().is_none() || !m.moved {
+                    return false;
+                }
+                m.moved = false;
+                m.answered = mods.clone();
+                serde_json::json!({"x": f32::from(m.by.x), "y": f32::from(m.by.y)})
+            };
+            this.plugin_raise(&pane, &id, &format!("modifiers.{i}.dragGesture"), &raised, cx);
+            cx.notify();
+            true
+        });
+        let up_out = end.clone();
+        d.relative().left(by.x).top(by.y).id(el_id(self.pane, &n.id, &format!("drag{i}"))).child(el)
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, _| {
+                if let Some(host) = this.plugins.get(&press.0) {
+                    host.drags.borrow_mut().insert(press.1.clone(), DragMove { from: Some(e.position), ..Default::default() });
+                }
+            }))
+            // Tracked here rather than with `on_drag`, whose 2 px start cancels a Button's click inside; SwiftUI's
+            // DragGesture starts at 10 pt. A child control's own drag (a Slider's) is active first and keeps it.
+            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+                if e.pressed_button != Some(MouseButton::Left) || cx.has_active_drag() {
+                    return;
+                }
+                let Some(host) = this.plugins.get(&drag.0) else { return };
+                if let Some(m) = host.drags.borrow_mut().get_mut(&drag.1) && let Some(from) = m.from {
+                    let delta = e.position - from;
+                    if m.moved || drag_started(delta) {
+                        m.by = delta;
+                        m.moved = true;
+                        cx.notify();
+                    }
+                }
+            }))
+            // Before the children: a release that ends a drag is not also a click on what lies under the pointer.
+            .capture_any_mouse_up(cx.listener(move |this, e: &MouseUpEvent, _, cx| {
+                if e.button == MouseButton::Left && end(this, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(move |this, _: &MouseUpEvent, _, cx| {
+                up_out(this, cx);
+            }))
+            .into_any_element()
+    }
+}
+
+/// A `dragGesture` view's drag: where the press began while the button is down, how far the view has moved, whether
+/// it has moved since the press, and the modifiers its last release raised under (None until one has).
+#[derive(Default)]
+pub(super) struct DragMove {
+    from: Option<gpui::Point<Pixels>>,
+    by: gpui::Point<Pixels>,
+    moved: bool,
+    answered: Option<Json>,
+}
+
+impl DragMove {
+    /// Whether the script has answered the last release: no press is down, a release was raised, and the node's
+    /// modifiers `mods` now differ from those it was raised under. The view then drops its own move for the script's.
+    fn answered_by(&self, mods: &Option<Json>) -> bool {
+        self.from.is_none() && self.answered.is_some() && self.answered != *mods
+    }
+}
+
+/// SwiftUI's `DragGesture()` minimum distance: a press moves its view only past it.
+const DRAG_START: f32 = 10.;
+
+/// Whether a press that has moved `delta` from where it began is a drag yet.
+fn drag_started(delta: gpui::Point<Pixels>) -> bool {
+    f32::from(delta.x).hypot(f32::from(delta.y)) >= DRAG_START
 }
 
 /// `font`'s argument as a size and a weight: a text style's name, or `{size, weight, design}` /
@@ -789,6 +888,26 @@ mod tests {
         (comps, mods)
     }
 
+    /// A dropped view keeps its move while the script's answer is on its way, and gives it up once the modifiers change.
+    #[test]
+    fn a_dragged_view_keeps_its_move_until_the_script_answers() {
+        let raised_under = Some(serde_json::json!([{"offset": {"x": 0, "y": 0}}]));
+        let m = super::DragMove { by: gpui::point(px(40.), px(12.)), answered: raised_under.clone(), ..Default::default() };
+        assert!(!m.answered_by(&raised_under), "the same modifiers: no answer yet");
+        assert!(m.answered_by(&Some(serde_json::json!([{"offset": {"x": 40, "y": 12}}]))), "a new offset answers");
+        let pressed = super::DragMove { from: Some(gpui::point(px(5.), px(5.))), ..m };
+        assert!(!pressed.answered_by(&None), "a press that is down keeps its move");
+        assert!(!super::DragMove::default().answered_by(&None), "a view never released has nothing to give up");
+    }
+
+    /// A press moves its view only past SwiftUI's 10 pt, so a click that wobbles a few points stays a click.
+    #[test]
+    fn a_press_drags_only_past_ten_points() {
+        assert!(!super::drag_started(gpui::point(px(3.), px(4.))), "5 pt is still a click");
+        assert!(!super::drag_started(gpui::point(px(-7.), px(7.))), "9.9 pt is still a click");
+        assert!(super::drag_started(gpui::point(px(6.), px(8.))), "10 pt starts the drag");
+    }
+
     /// The gallery shows every component and modifier this client draws, and names nothing else
     /// but what it means to show marked.
     #[test]
@@ -796,9 +915,8 @@ mod tests {
         // Drawn here and left off the gallery: AudioPlayer and Unsupported draw only the placeholder
         // for a component the client lacks.
         const NOT_SHOWN: &[&str] = &["AudioPlayer", "Unsupported"];
-        // On the gallery and not drawn here: `frobnicate` shows the marker an unknown modifier
-        // draws; dragGesture is WheelUI's alone until wheel-cmbu.20.11.
-        const MARKED: &[&str] = &["frobnicate", "dragGesture"];
+        // On the gallery and not drawn here: `frobnicate` shows the marker an unknown modifier draws.
+        const MARKED: &[&str] = &["frobnicate"];
         let (comps, mods) = gallery_names();
         let unshown: Vec<&&str> = COMPONENTS.iter().filter(|c| !NOT_SHOWN.contains(c) && !comps.contains(**c)).collect();
         assert!(unshown.is_empty(), "the gallery shows no {unshown:?}");
