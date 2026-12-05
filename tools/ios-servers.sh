@@ -3,7 +3,8 @@
 # ("alpha" teal, "beta" orange) with remote listeners on loopback; one launch pastes both pairing
 # codes; the Keychain keeps both and a relaunch reconnects to both; showing beta's session from home
 # shows it, and wheel client ls lists the phone on beta alone; moving the second machine to the top in
-# Settings › Machines reorders home and survives a relaunch; with beta stopped home dims it.
+# Settings reorders home and survives a relaunch; the gear's machine row and the machine's ⋯ › Settings
+# open one machine page; a rename from the phone or the CLI shows everywhere; with beta stopped home dims it.
 # Keeps screenshots in $SHOTS (default $T/shots). Uses no GUI of the Mac; kills what it starts by pid.
 #
 #   WHEEL_IOS_APP=<built WheelPhone Wheel.app> UDID=<booted simulator> tools/ios-servers.sh
@@ -89,14 +90,14 @@ wait_log "paired again; the new pairing replaces it" && pass "a new code for alp
 launch
 wait_log "servers: 2 paired" && pass "after the re-pair the Keychain holds two pairings" || fail "after the re-pair (log: $(grep 'servers:' "$(LOG)" | tail -1))"
 
-# Settings › Machines: moving the second machine above the first (as its drag does) reorders home and the
+# Settings' machine list: moving the second machine above the first (as its drag does) reorders home and the
 # Keychain list, which a relaunch reads back. Pairing both in one launch keeps them in the order they
 # connected, so the check reads that order first.
 # first_name: the server phone.log lists first in this launch's `servers: … order <ids>` line.
 first_name() { local id; id=$(grep -o 'order [^ ]*' "$(LOG)" | tail -1 | awk '{print $2}')
   wait_log "id $id" && grep -o "server [^ ]* id $id" "$(LOG)" | tail -1 | awk '{print $2}'; }
-launch SIMCTL_CHILD_WHEEL_SETTINGS=Machines
-wait_log "home: open settings Machines" && sleep 2
+launch SIMCTL_CHILD_WHEEL_SETTINGS=1
+wait_log "home: open settings" && sleep 2
 xcrun simctl io "$UDID" screenshot "$SHOTS/machines-before.png" > /dev/null 2>&1
 FIRST=$(first_name); SECOND=$([ "$FIRST" = alpha ] && echo beta || echo alpha)
 launch SIMCTL_CHILD_WHEEL_MOVE_SERVER=1,0
@@ -104,12 +105,34 @@ wait_log "servers reordered: $SECOND, $FIRST" && pass "moving $SECOND above $FIR
   || fail "moving $SECOND above $FIRST (log: $(grep 'reordered' "$(LOG)" | tail -1))"
 sleep 2
 xcrun simctl io "$UDID" screenshot "$SHOTS/home-reordered.png" > /dev/null 2>&1
-launch SIMCTL_CHILD_WHEEL_SETTINGS=Machines
-wait_log "home: open settings Machines" && sleep 2
+launch SIMCTL_CHILD_WHEEL_SETTINGS=1
+wait_log "home: open settings" && sleep 2
 xcrun simctl io "$UDID" screenshot "$SHOTS/machines-after.png" > /dev/null 2>&1
 [ "$(first_name)" = "$SECOND" ] && pass "a relaunch reads $SECOND first from the Keychain" || fail "after the move (log: $(grep 'servers:' "$(LOG)" | tail -1))"
 launch SIMCTL_CHILD_WHEEL_MOVE_SERVER=1,0
 wait_log "servers reordered: $FIRST, $SECOND" && pass "moving $FIRST back restores $FIRST, $SECOND" || fail "moving $FIRST back"
+
+# One machine page, two ways in: the gear's machine row and the machine's ⋯ › Settings on home.
+launch SIMCTL_CHILD_WHEEL_SETTINGS=machine:beta
+wait_log "machine page beta shown" && pass "the gear's beta row opens beta's machine page" || fail "the gear's beta row (log: $(grep 'home:' "$(LOG)" | tail -1))"
+sleep 2
+xcrun simctl io "$UDID" screenshot "$SHOTS/machine-via-settings.png" > /dev/null 2>&1
+launch SIMCTL_CHILD_WHEEL_MACHINE=beta
+wait_log "machine page beta shown" && pass "beta's ⋯ › Settings opens the same machine page" || fail "beta's ⋯ › Settings (log: $(grep 'home:' "$(LOG)" | tail -1))"
+sleep 2
+xcrun simctl io "$UDID" screenshot "$SHOTS/machine-via-menu.png" > /dev/null 2>&1
+
+# A rename from the phone is kept on beta as server.name, which every client reads; one from another
+# client reaches the phone without a reconnect, through the settings broadcast.
+launch SIMCTL_CHILD_WHEEL_RENAME=beta:beta-studio
+wait_log "server renamed by its settings: name beta-studio" && pass "the phone's rename shows on the phone (server.name beta-studio)" \
+  || fail "the phone's rename (log: $(grep 'rename\|renamed' "$(LOG)" | tail -2 | tr '\n' ' '))"
+[ "$(w beta config get server.name)" = beta-studio ] && pass "beta keeps server.name = beta-studio" || fail "beta's server.name is '$(w beta config get server.name)'"
+sleep 1
+xcrun simctl io "$UDID" screenshot "$SHOTS/renamed.png" > /dev/null 2>&1
+w beta config set server.name beta --machine > /dev/null
+wait_log "server renamed by its settings: name beta colour" && pass "a rename from the CLI reaches the phone without a reconnect" \
+  || fail "a rename from the CLI (log: $(grep 'renamed' "$(LOG)" | tail -1))"
 
 kill "$PID_beta"; sleep 4
 xcrun simctl io "$UDID" screenshot "$SHOTS/beta-down.png" > /dev/null 2>&1

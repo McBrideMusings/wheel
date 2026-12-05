@@ -1,0 +1,39 @@
+#!/bin/bash
+# linux-plugins.py stages a machine plugin as its checkout's git-tracked files, links it by id and
+# protects what its .gitignore names. The plugin here has no built backend, so nothing compiles.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+fail() { echo "FAIL: $*"; exit 1; }
+
+mkdir -p "$T/repo/plugins/demo/panes" "$T/repo/plugins/demo/state"
+git -C "$T/repo" init -q
+printf '[plugin]\nid = "demo"\n' > "$T/repo/plugins/demo/wheel-plugin.toml"
+echo 'return {}' > "$T/repo/plugins/demo/panes/demo.luau"
+printf '/state/\n# a comment\n*.log\n!keep.log\n' > "$T/repo/plugins/demo/.gitignore"
+echo 'written by the backend' > "$T/repo/plugins/demo/state/hosts"
+git -C "$T/repo" add -A
+# A plugin that is its own repo: its folder is the checkout's root.
+mkdir -p "$T/solo"
+git -C "$T/solo" init -q
+printf '[plugin]\nid = "solo"\n' > "$T/solo/wheel-plugin.toml"
+printf '/state/\n' > "$T/solo/.gitignore"
+git -C "$T/solo" add -A
+mkdir -p "$T/machine"
+ln -s "$T/repo/plugins/demo" "$T/machine/demo"
+
+out="$(printf '[{"id": "demo", "scope": "machine", "dir": "%s", "backend": {"command": "wheel-commands"}}, {"id": "solo", "scope": "machine", "dir": "%s"}, {"id": "sample", "scope": "builtin"}]' "$T/machine/demo" "$T/solo" |
+  python3 "$ROOT/tools/linux-plugins.py" "$T/stage/out" x86_64-unknown-linux-gnu "$T/build.log")"
+
+[ -f "$T/stage/out/repo/plugins/demo/wheel-plugin.toml" ] || fail "the manifest was not staged"
+[ -f "$T/stage/out/repo/plugins/demo/panes/demo.luau" ] || fail "the pane script was not staged"
+[ ! -e "$T/stage/out/repo/plugins/demo/state" ] || fail "an untracked state folder was staged"
+[ -f "$T/stage/out/solo/wheel-plugin.toml" ] || fail "the repo-root plugin was not staged"
+python3 - "$out" <<'EOF' || fail "plan: $out"
+import json, sys
+plan = json.loads(sys.argv[1])
+assert plan["links"] == {"demo": "repo/plugins/demo", "solo": "solo"}, plan
+assert plan["protect"] == ["/repo/plugins/demo/state/", "/repo/plugins/demo/*.log", "/repo/plugins/demo/**/*.log", "/solo/state/"], plan
+EOF
+echo "ok: linux-plugins stages tracked files, links by id and protects ignored state"

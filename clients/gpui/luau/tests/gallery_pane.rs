@@ -90,3 +90,40 @@ fn every_node_a_property_names_exists() {
         "scrollTo names place {place}, not a Section"
     );
 }
+
+/// The label the pointer Canvas draws, from its `fillText` command.
+fn pointer_label(tree: &PaneNode) -> Option<String> {
+    fn find(v: &Json) -> Option<String> {
+        if let Some(n) = PaneNode::from_json(v.clone()) {
+            return node(&n);
+        }
+        match v {
+            Json::Array(a) => a.iter().find_map(find),
+            Json::Object(o) => o.values().find_map(find),
+            _ => None,
+        }
+    }
+    fn node(n: &PaneNode) -> Option<String> {
+        if n.component == "Canvas" && n.props.get("canvasKey") == Some(&json!("pointer")) {
+            let Some(Json::Array(commands)) = n.props.get("commands") else { return None };
+            return commands.iter().find(|c| c[0] == "fillText").and_then(|c| c[1].as_str().map(str::to_owned));
+        }
+        n.children.iter().find_map(node).or_else(|| n.props.values().find_map(find))
+    }
+    node(tree)
+}
+
+/// The view is mounted, so a click on the pointer Canvas's box must draw the box again, opened.
+#[test]
+fn a_click_on_the_pointer_canvas_draws_it_opened() {
+    let mut rt = new(&read("plugins/gallery/panes/gallery.luau"));
+    let tree = rt.view(&Json::Null).unwrap();
+    assert_eq!(pointer_label(&tree).as_deref(), Some("box"));
+    assert!(rt.set_canvas_size("pointer", 400.0, 160.0));
+    rt.flush(Some("size:pointer")).unwrap();
+    for kind in ["down", "up"] {
+        rt.send(&json!({ "type": "pointer", "kind": kind, "x": 60, "y": 60, "button": 0, "dx": 0, "dy": 0 })).unwrap();
+    }
+    let tree = rt.flush(None).unwrap().expect("the click wrote the canvas");
+    assert_eq!(pointer_label(&tree).as_deref(), Some("box (open)"));
+}

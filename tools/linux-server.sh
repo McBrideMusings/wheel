@@ -12,8 +12,13 @@
 #                             `current` moves: wheeld runs `current/wheel` by path, so the new CLI
 #                             is live at once and no terminal ends. For the `wheel` instance it
 #                             also links ~/.local/bin/wheeld to `current/wheeld`
+#   linux-server.sh plugins   give the host this Mac's machine plugins (~/.wheel/plugins): each is
+#                             built for the host and copied in its checkout's shape to
+#                             ~/.local/share/<instance>/plugins/<repo>/ (tools/linux-plugins.py),
+#                             linked from the host's ~/.wheel/plugins/<id>, and a backend running
+#                             there is restarted; a plugin the Mac no longer has is unlinked
 # The host is WHEEL_LINUX_HOST (an ssh destination), read from ~/.claude/.env when not already
-# set; with none, both steps say so and do nothing. An unreachable host never fails the step: it
+# set; with none, every step says so and does nothing. An unreachable host never fails the step: it
 # prints the host as behind and exits 0 (a host that answers and then fails a step fails it), so the Mac's deploy and restart that call this still
 # succeed. WHEEL_LINUX_INSTANCE (default wheel), WHEEL_LINUX_LISTEN (default 127.0.0.1:7420) and
 # WHEEL_LINUX_ARGS (more wheeld arguments) let a check run a throwaway instance beside the real one.
@@ -22,8 +27,8 @@ set -euo pipefail
 
 STEP="${1:-}"
 case "$STEP" in
-  deploy | restart) ;;
-  *) echo "usage: linux-server.sh deploy|restart" >&2; exit 2 ;;
+  deploy | restart | plugins) ;;
+  *) echo "usage: linux-server.sh deploy|restart|plugins" >&2; exit 2 ;;
 esac
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 if [ -z "${WHEEL_LINUX_HOST+set}" ] && [ -f "$HOME/.claude/.env" ]; then
@@ -90,6 +95,56 @@ EOF
   else
     say "staged $staged; running ${current} (pid $pid), so the host is behind until make restart-server-linux"
   fi
+  exit 0
+fi
+
+if [ "$STEP" = plugins ]; then
+  STAGING="$(mktemp -d)/plugins"
+  trap 'rm -rf "$(dirname "$STAGING")"' EXIT
+  BUILD_LOG="$LOG_DIR/deploy-linux-plugins-build.log"
+  say "building this Mac's machine plugins for $TARGET; the builds' output is in $BUILD_LOG"
+  if ! plan="$(wheel plugin ls --json | python3 "$ROOT/tools/linux-plugins.py" "$STAGING" "$TARGET" "$BUILD_LOG")"; then
+    tail -5 "$BUILD_LOG"
+    fail "building the plugins failed; nothing was copied"
+  fi
+  links="$(python3 -c 'import json,sys; print(" ".join(f"{k}={v}" for k, v in json.load(sys.stdin)["links"].items()))' <<<"$plan")"
+  filters=()
+  while IFS= read -r p; do [ -n "$p" ] && filters+=("--filter=P $p"); done < <(python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["protect"]))' <<<"$plan")
+  "${SSH[@]}" "$HOST" "mkdir -p .local/share/$INSTANCE/plugins" || fail "could not make the plugins folder on the host"
+  rsync -a --delete "${filters[@]}" -e "${SSH[*]}" "$STAGING/" "$HOST:.local/share/$INSTANCE/plugins/" ||
+    fail "copying the plugins to the host failed"
+  link="$(cat <<'EOF'
+set -e
+store="$HOME/.local/share/$1/plugins"
+dir="$HOME/.wheel/plugins"
+mkdir -p "$dir"
+shift 2
+keep=" "
+for pair in "$@"; do
+  id="${pair%%=*}"; keep="$keep$id "
+  # A folder someone installed by hand is theirs: never replaced.
+  if [ -e "$dir/$id" ] && [ ! -L "$dir/$id" ]; then echo "kept=$id"; continue; fi
+  ln -sfn "$store/${pair#*=}" "$dir/$id.new" && mv -T "$dir/$id.new" "$dir/$id"
+done
+for l in "$dir"/*; do
+  [ -L "$l" ] || continue
+  case "$(readlink "$l")" in "$store"/*) ;; *) continue ;; esac
+  case "$keep" in *" $(basename "$l") "*) ;; *) rm "$l"; echo "unlinked=$(basename "$l")" ;; esac
+done
+EOF
+)"
+  # shellcheck disable=SC2086
+  report="$(remote "$link" "$LISTEN" $links </dev/null)" || fail "linking the plugins on the host failed"
+  for u in $(sed -n 's/^unlinked=//p' <<<"$report"); do say "unlinked $u, which this Mac no longer has"; done
+  for k in $(sed -n 's/^kept=//p' <<<"$report"); do say "left $k alone: the host's ~/.wheel/plugins/$k is a folder, not a link this deploy made"; done
+  # A backend already running keeps its old binary until restarted; one never started starts on first use.
+  cli='"$HOME/.local/share/$1/server/current/wheel" --url "ws://$2/ws" --token-file "$HOME/.local/share/$1/token"'
+  listing="$(remote "$cli plugin ls --json" "$LISTEN" </dev/null)" || fail "wheel plugin ls failed on the host"
+  for id in $(python3 -c 'import json,sys; print(" ".join(p["id"] for p in json.load(sys.stdin) if p.get("scope") == "machine" and (p.get("backend") or {}).get("state") in ("running", "starting")))' <<<"$listing"); do
+    remote "$cli plugin restart \"\$3\"" "$LISTEN" "$id" </dev/null >/dev/null || fail "restarting the $id backend on the host failed"
+    say "restarted the $id backend"
+  done
+  say "plugins on the host: ${links:-none}"
   exit 0
 fi
 
