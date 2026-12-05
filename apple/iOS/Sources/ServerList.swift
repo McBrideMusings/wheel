@@ -9,7 +9,7 @@ import WheelKit
 final class ServerList {
     static let shared = ServerList()
 
-    /// One per Keychain pairing, in the Keychain list's order: paired order until Settings › Machines reorders it.
+    /// One per Keychain pairing, in the Keychain list's order: paired order until the gear's machine list reorders it.
     private(set) var servers: [PhoneModel] = []
     /// The server whose session the phone shows.
     private(set) var shown: PhoneModel?
@@ -89,7 +89,7 @@ final class ServerList {
         if shown === model { show(servers.first) }
     }
 
-    /// Settings › Machines dragged servers to a new place: home lists them so, and the Keychain keeps it.
+    /// The gear's machine list dragged servers to a new place: home lists them so, and the Keychain keeps it.
     func move(fromOffsets source: IndexSet, toOffset destination: Int) {
         servers.move(fromOffsets: source, toOffset: destination)
         let status = PairingStore.order(servers.compactMap(\.saved))

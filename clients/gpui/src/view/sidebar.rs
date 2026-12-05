@@ -150,8 +150,10 @@ impl Client {
     fn sidebar_sections(&self) -> Vec<sidebar::Section> {
         let here = self.server().to_owned();
         let groups = crate::directory::groups();
+        let folded = |host: &str, sessions: &mut dyn Iterator<Item = &String>| sessions.filter(|s| self.sidebar_collapsed.contains(&sidebar::session_fold_key(host, s))).cloned().collect();
         crate::windows::with(|r| {
             let mine = sidebar::Section {
+                folded: folded(&here, &mut self.sessions.iter().map(|s| &s.id)),
                 host: here.clone(),
                 here: true,
                 collapsed: self.sidebar_collapsed.contains(&here),
@@ -161,6 +163,7 @@ impl Client {
                 host: g.key.clone(),
                 here: false,
                 collapsed: self.sidebar_collapsed.contains(&g.key),
+                folded: folded(&g.key, &mut g.tabs.iter().map(|(s, _)| s)),
                 sessions: g.tabs.iter().map(|(session, tabs)| (session.clone(), tabs.iter().filter(|t| !t.background || r.is_placed(&g.key, &t.id)).map(|t| t.id.clone()).collect())).collect(),
             };
             let listed = groups.iter().any(|g| g.key == here);
@@ -184,7 +187,7 @@ impl Client {
         }
         self.sidebar_warm = true;
         for (name, size, colour) in [("sidebar.left", 14., crate::racks::TEXT_SECONDARY), ("laptopcomputer", 14., crate::racks::TEXT_SECONDARY), ("laptopcomputer", 14., crate::racks::TEXT_TERTIARY),
-            ("server.rack", 14., crate::racks::TEXT_SECONDARY), ("server.rack", 14., crate::racks::TEXT_TERTIARY), ("plus.rectangle.on.rectangle", 14., crate::racks::TEXT_SECONDARY),
+            ("server.rack", 14., crate::racks::TEXT_SECONDARY), ("server.rack", 14., crate::racks::TEXT_TERTIARY), ("plus.rectangle.on.rectangle", 14., crate::racks::TEXT_SECONDARY), ("plus.circle", 13., crate::racks::TEXT_SECONDARY),
             (header::VIEWS_ICON, 13., crate::racks::TEXT_PRIMARY)] {
             drop(self.symbol(name, size, colour));
         }
@@ -237,6 +240,21 @@ impl Client {
         }
         self.press(format!("sidebar {} {host}", if folded { "fold" } else { "unfold" }));
         self.publish();
+    }
+    /// Fold `session` of `host` to its divider, or unfold it.
+    pub fn fold_session(&mut self, host: &str, session: &str) {
+        let key = sidebar::session_fold_key(host, session);
+        let folded = !self.sidebar_collapsed.remove(&key);
+        if folded {
+            self.sidebar_collapsed.insert(key);
+        }
+        self.press(format!("sidebar {} {host}:{session}", if folded { "fold" } else { "unfold" }));
+        self.publish();
+    }
+    /// The sidebar's New Tab on a session's divider: the session shows and the new-space palette opens.
+    pub fn sidebar_new_tab(&mut self, host: &str, session: &str) {
+        self.press(format!("sidebar new-tab {host}:{session}"));
+        self.run_session_menu("new-tab", host.to_owned(), session.to_owned());
     }
     pub fn toggle_sidebar(&mut self) {
         self.set_sidebar(!self.sidebar_open);
@@ -1334,7 +1352,11 @@ impl Client {
                 let [new, fold] = sidebar::heading_buttons(*f);
                 json!({"host": key, "frame": rect(*f), "collapsed": self.sidebar_collapsed.contains(key), "new": rect(new), "fold": rect(fold)})
             }).collect::<Vec<_>>(),
-            "sessions": placed.labels.iter().map(|l| json!({"host": l.host, "session": l.session, "name": self.sidebar_session_name(&l.host, &l.session), "frame": rect(l.rect)})).collect::<Vec<_>>(),
+            "sessions": placed.labels.iter().map(|l| {
+                let [new, fold] = sidebar::heading_buttons(l.rect);
+                json!({"host": l.host, "session": l.session, "name": self.sidebar_session_name(&l.host, &l.session), "frame": rect(l.rect),
+                    "collapsed": self.sidebar_collapsed.contains(&sidebar::session_fold_key(&l.host, &l.session)), "new": rect(new), "fold": rect(fold)})
+            }).collect::<Vec<_>>(),
             "away": placed.away.iter().map(|t| json!({"host": t.host, "session": t.session, "id": t.id, "name": away_tab(&crate::directory::groups(), &t.host, &t.id).map(|a| a.name.clone()), "frame": rect(t.rect)})).collect::<Vec<_>>(),
             "new_sessions": placed.new_sessions.iter().map(|(host, f)| json!({"host": host, "frame": rect(*f)})).collect::<Vec<_>>(),
             "drag": self.space_drag.as_ref().map(|d| json!({"space": d.space, "target": d.target.as_ref().map(describe_target), "insertion": self.space_drag_insertion().map(|(_, i)| i), "insertion_session": self.space_drag_insertion().map(|(s, _)| s), "hint": self.space_drag_hint(),
@@ -1449,18 +1471,43 @@ impl Client {
                     .children(self.symbol(if folded { "chevron.right" } else { "chevron.down" }, 11., racks::TEXT_SECONDARY))));
         }
 
-        // A session's divider: its name. A right press offers the session's menu.
+        // A session's divider: its name, and while the pointer is over it New Tab and the fold; a
+        // folded session keeps its fold showing. A right press offers the session's menu.
         for label in placed.labels.iter().filter(|l| sidebar::in_list(l.rect, r)) {
             let rect = label.rect;
-            let key = format!("session:{}:{}", label.host, label.session);
-            inner = inner.child(div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).px(px(10.)).flex().items_center()
+            let key = sidebar::session_fold_key(&label.host, &label.session);
+            let folded = self.sidebar_collapsed.contains(&key);
+            let up = groups.iter().find(|g| g.key == label.host).is_none_or(|g| g.up);
+            let hover = gpui::SharedString::from(format!("sidebar-{key}"));
+            let [new, fold] = sidebar::heading_buttons(rect);
+            let button = |id: String, at: Rect, tip: &'static str| div().id(gpui::SharedString::from(id)).tooltip(crate::tooltip::tip(tip)).absolute().left(px(at.x - rect.x)).top(px(at.y - rect.y)).w(px(at.w)).h(px(at.h))
+                .flex().items_center().justify_center().rounded(px(at.w / 2.)).cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)));
+            let (new_at, fold_at) = ((label.host.clone(), label.session.clone()), (label.host.clone(), label.session.clone()));
+            inner = inner.child(div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).group(hover.clone())
                 .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     this.open_space_menu(&key, f32::from(e.position.x), f32::from(e.position.y));
                     cx.notify();
                 }))
-                .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_TERTIARY))
-                    .child(self.sidebar_session_name(&label.host, &label.session))));
+                .child(div().size_full().px(px(10.)).pr(px(2. * sidebar::HEAD_BUTTON + 8.)).flex().items_center()
+                    .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_TERTIARY))
+                        .child(self.sidebar_session_name(&label.host, &label.session))))
+                .when(up, |d| d.child(button(format!("sidebar-session-new-{}-{}", label.host, label.session), new, "New Tab")
+                    .invisible().group_hover(hover.clone(), |s| s.visible())
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.sidebar_new_tab(&new_at.0, &new_at.1);
+                        cx.notify();
+                    }))
+                    .children(self.symbol("plus.circle", 13., racks::TEXT_SECONDARY))))
+                .child(button(format!("sidebar-session-fold-{}-{}", label.host, label.session), fold, if folded { "Show Tabs" } else { "Hide Tabs" })
+                    .when(!folded, |d| d.invisible().group_hover(hover.clone(), |s| s.visible()))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.fold_session(&fold_at.0, &fold_at.1);
+                        cx.notify();
+                    }))
+                    .children(self.symbol(if folded { "chevron.right" } else { "chevron.down" }, 11., racks::TEXT_SECONDARY))));
         }
 
         // A row per tab: this window's host's, then every other host's.

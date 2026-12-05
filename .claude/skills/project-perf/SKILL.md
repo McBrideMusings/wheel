@@ -27,7 +27,7 @@ Wheel; `--live` only reads the running one. Each records with the app's `POST /m
 | build | `bash .claude/skills/project-verify/tools/perf-build.sh` | a test that runs cargo, a change to `Cargo.toml`, `.cargo/config.toml` or a build script |
 | transcript links | `python3 clients/gpui/tools/check.py` (its `chat_links` step; `target/check/links-cost.json`) | `clients/gpui/src/chat_links.rs`, `clients/gpui/src/view/links.rs`, or how the GPUI transcript caches and measures rows |
 | terminal output | `cargo test -p wheeld --release --lib program_status::tests::scan_throughput -- --ignored --nocapture` | `daemon/src/program_status.rs`, or how `daemon/src/pty.rs`'s reader thread handles output |
-| plugin keystroke | `bash .claude/skills/project-verify/tools/perf-plugin.sh` | anything under `apple/WheelUI/Sources/WheelUI/Plugin` or `Components`, `apple/WheelLuau`, `clients/gpui/src/view/plugin*.rs`, or a wheelhouse pane script |
+| plugin keystroke | `bash .claude/skills/project-verify/tools/perf-plugin.sh` | anything under `apple/WheelUI/Sources/WheelUI/Plugin` or `Components`, `apple/WheelLuau`, or `clients/gpui/src/view/plugin*.rs` |
 
 ## chat
 
@@ -142,7 +142,7 @@ then `[78,19]`): 8 resizes for 4 terminals.
 ## build
 
 `perf-build.sh` runs one `wheel-cli` integration test and `cargo build` once each to fill the
-target, then the same test, `cargo build`, `cargo build -p wheelhouse` and `cargo build -p wheeld`,
+target, then the same test, `cargo build`, `cargo build -p turn-feed` and `cargo build -p wheeld`,
 counts the crates those last four compile, and counts the `libwheeld` and `libclap` rlibs the run wrote. The `cli` tests build the fake agent with an inner
 `cargo build` (`fake_agent()` in `cli/tests/cli.rs`); a variable Cargo sets for the test process
 reaching that build makes a build script see a changed environment, and the two builds then
@@ -152,7 +152,7 @@ recompile each other's crates on every run.
 | --- | --- | --- | --- |
 | crates the test run compiles | 0 | 0 | 15 (ring, rustls, rcgen, ureq, wheeld …: `CARGO_MANIFEST_DIR` passed on) |
 | crates the build after it compiles | 0 | 0 | 7 |
-| crates `cargo build -p wheelhouse` then `-p wheeld` compile after it | 0 | 0 and 0 | 42 for `-p wheelhouse` on main (`-p wheeld` alone not measured there) |
+| crates `cargo build -p turn-feed` then `-p wheeld` compile after it | 0 | not yet measured | |
 | `libwheeld` and `libclap` rlibs the run writes | 1 each | 1 and 1 | 5 and 4 in the main checkout's `target/debug/deps` |
 
 Every build compiles each dependency with one set of features because every workspace member
@@ -189,9 +189,9 @@ escapes, and prints MB/s for each.
 
 ## plugin keystroke
 
-`perf-plugin.sh` (needs `clients/gpui/tools/build.py dev` and `cargo build -p wheeld -p wheel-cli -p wheelhouse`) opens the
-wheelhouse Beads pane over this repo's beads (469 rows, 570 components) in the hidden GPUI app against its own wheeld,
-waits one idle second, types "w" to "wheel" into the search field and clears it, then presses a status box five times.
+`perf-plugin.sh` (needs `clients/gpui/tools/build.py dev` and `cargo build -p wheeld -p wheel-cli -p wheel-commands`) opens
+the `rows` fixture plugin's pane (`tools/fixtures/plugins/rows`: 2,500 generated rows, a bound view) in the hidden GPUI
+app against its own wheeld, waits one idle second, types "w" to "wheel" into the search field and clears it, then presses a status box five times.
 Per event it prints the Luau `update` and `view` ms (for a bound pane, `view` is the flush of what the event made
 stale), the reconcile ms, the view-tree nodes written, the whole `view` runs (`perf.renders`), and, in the second
 after it, the frames GPUI drew the pane in and the nodes and Table cells those frames built (the plugin op's
@@ -202,11 +202,11 @@ not.
 
 | Measure | Limit | Now | Broken |
 | --- | --- | --- | --- |
-| whole `view` runs per keystroke or press | 0 | 0 | 1 (a beads pane that builds its whole view per event) |
-| Luau ms per keystroke or press (printed, not a limit) | | 4-7 | 13-15 (the same) |
-| view-tree nodes written per keystroke or press | 20 | 0-9 | 96 (every component rewritten each render) |
-| frames drawn in the second after an event, idle included | 8 | idle 3, keystroke 5-6, press 4 | |
-| nodes built in the second after an event | 400 | idle 150, keystroke 250-300, press 200 | |
+| whole `view` runs per keystroke or press | 0 | 0 | 1 (a pane that builds its whole view per event) |
+| Luau ms per keystroke or press (printed, not a limit) | | 27-57 over 2,500 rows | |
+| view-tree nodes written per keystroke or press, past one per row the event adds (a row that comes back is a new node) | 20 | 0-1 | 96 (every component rewritten each render) |
+| frames drawn in the second after an event, idle included | 8 | idle 3, keystroke 5, press 4-5 | |
+| nodes built in the second after an event | 400 | idle 18, keystroke 30, press 24-30 | |
 
 ## Adding a measure
 

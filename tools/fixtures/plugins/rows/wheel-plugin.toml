@@ -1,0 +1,14 @@
+[plugin]
+id = "rows"
+version = "0.1.0"
+
+# No [backend]: the [commands] table gives the package Wheel's command backend. The one feed is
+# generated rows, over 1 MiB, for the GPUI client's keystroke and large-feed checks.
+[commands.feeds.list]
+run = 'python3 rows.py'
+
+[[pane]]
+id = "rows"
+title = "Rows"
+script = "rows.luau"
+reads = ["rows.*"]

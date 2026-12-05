@@ -17,7 +17,8 @@ pub const SESSION_H: f32 = 26.0;
 pub const SESSION_GAP: f32 = 3.0;
 /// The gap above a host group after the first.
 pub const GROUP_GAP: f32 = 13.0;
-/// A square on a host's heading: New Session and the fold, shown while the pointer is over it.
+/// A square on a host's heading (New Session and the fold) or a session's divider (New Tab and the
+/// fold), shown while the pointer is over it.
 pub const HEAD_BUTTON: f32 = 22.0;
 /// A tab's stacked tiles: each pane behind the first, two at most, peeks this far above the one
 /// before it and is narrower by this much on each side.
@@ -65,6 +66,13 @@ pub struct Section {
     pub sessions: Vec<(String, Vec<String>)>,
     /// Folded: only the heading shows.
     pub collapsed: bool,
+    /// The sessions folded to their divider.
+    pub folded: Vec<String>,
+}
+
+/// The key a folded session goes by among a window's folds, beside the hosts'.
+pub fn session_fold_key(host: &str, session: &str) -> String {
+    format!("session:{host}:{session}")
 }
 
 /// The sidebar as placed: a heading per host, a divider per session, a row per tab, and New
@@ -87,7 +95,8 @@ pub struct Layout {
     pub content: f32,
 }
 
-/// A host heading's buttons at its right end: New Session, then the fold.
+/// The buttons at the right end of a host's heading (New Session, then the fold) or of a session's
+/// divider (New Tab, then the fold).
 pub fn heading_buttons(heading: Rect) -> [Rect; 2] {
     let y = heading.y + (heading.h - HEAD_BUTTON) / 2.0;
     let fold = Rect { x: heading.x + heading.w - HEAD_BUTTON - 2.0, y, w: HEAD_BUTTON, h: HEAD_BUTTON };
@@ -161,6 +170,7 @@ pub fn layout(sections: &[Section], sidebar: Rect, scroll: f32) -> Layout {
             let label = Rect { x, y, w, h: SESSION_H };
             out.labels.push(Label { host: section.host.clone(), session: session.clone(), rect: label });
             y += SESSION_H + SESSION_GAP;
+            let tabs: &[String] = if section.folded.contains(session) { &[] } else { tabs };
             let mut list = DropCard { session: session.clone(), frame: label, rows: vec![], spaces: vec![] };
             for id in tabs {
                 let rect = Rect { x, y, w, h: ROW_H };
@@ -630,7 +640,7 @@ mod tests {
         Rect { x: 0., y: 0., w: WIDTH, h: 600. }
     }
     fn one_host(spaces: &[String]) -> Vec<Section> {
-        vec![Section { host: "local".into(), here: true, sessions: vec![("n1".into(), spaces.to_vec())], collapsed: false }]
+        vec![Section { host: "local".into(), here: true, sessions: vec![("n1".into(), spaces.to_vec())], collapsed: false, folded: vec![] }]
     }
     fn rows(spaces: &[String], sidebar: Rect) -> Vec<Row> {
         layout(&one_host(spaces), sidebar, 0.).rows
@@ -677,7 +687,7 @@ mod tests {
     #[test]
     fn another_host_lists_its_sessions_and_tabs_apart_from_this_ones() {
         let mut sections = one_host(&ids(1));
-        sections.push(Section { host: "mac2".into(), here: false, sessions: vec![("a".into(), vec!["s1".into(), "s9".into()])], collapsed: false });
+        sections.push(Section { host: "mac2".into(), here: false, sessions: vec![("a".into(), vec!["s1".into(), "s9".into()])], collapsed: false, folded: vec![] });
         let placed = layout(&sections, bar(), 0.);
         assert_eq!(placed.hosts.len(), 2);
         assert!(placed.hosts[1].1.y > placed.rows[0].rect.y);
@@ -727,8 +737,8 @@ mod tests {
     #[test]
     fn another_hosts_tabs_take_no_drop() {
         let sections = [
-            Section { host: "local".into(), here: true, sessions: vec![("n1".into(), ids(2))], collapsed: false },
-            Section { host: "b".into(), here: false, sessions: vec![("n1".into(), vec!["r1".into()])], collapsed: false },
+            Section { host: "local".into(), here: true, sessions: vec![("n1".into(), ids(2))], collapsed: false, folded: vec![] },
+            Section { host: "b".into(), here: false, sessions: vec![("n1".into(), vec!["r1".into()])], collapsed: false, folded: vec![] },
         ];
         let placed = layout(&sections, bar(), 0.);
         let mut w = window("w1", 0., true);
@@ -744,7 +754,7 @@ mod tests {
 
     #[test]
     fn new_session_shows_under_an_empty_host_and_a_folded_host_shows_its_heading_alone() {
-        let host = |name: &str, sessions: Vec<(String, Vec<String>)>, collapsed| Section { host: name.into(), here: name == "local", sessions, collapsed };
+        let host = |name: &str, sessions: Vec<(String, Vec<String>)>, collapsed| Section { host: name.into(), here: name == "local", sessions, collapsed, folded: vec![] };
         let sections = [
             host("local", vec![("n1".into(), ids(2))], false),
             host("empty", vec![], false),
@@ -762,6 +772,19 @@ mod tests {
         let [new, fold] = heading_buttons(empty);
         assert!(new.x + new.w <= fold.x && fold.x + fold.w <= empty.x + empty.w);
         assert!(new.y >= empty.y && new.y + new.h <= empty.y + empty.h);
+    }
+
+    #[test]
+    fn a_folded_session_keeps_its_divider_and_drops_its_tabs() {
+        let section = |folded: Vec<String>| Section { host: "local".into(), here: true, sessions: vec![("n1".into(), ids(2)), ("n2".into(), vec!["t1".into()])], collapsed: false, folded };
+        let open = layout(&[section(vec![])], bar(), 0.);
+        let shut = layout(&[section(vec!["n1".into()])], bar(), 0.);
+        assert_eq!(shut.labels.len(), 2);
+        assert_eq!(shut.rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["t1"]);
+        assert_eq!(open.content - shut.content, 2. * (ROW_H + ROW_GAP));
+        assert_eq!(shut.labels[1].rect.y, shut.labels[0].rect.y + SESSION_H + 2. * SESSION_GAP);
+        assert!(shut.lists[0].rows.is_empty());
+        assert_eq!(session_fold_key("local", "n1"), "session:local:n1");
     }
 
     #[test]

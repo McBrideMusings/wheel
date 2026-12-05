@@ -14,9 +14,8 @@ struct SpaceCarousel: View {
     @State private var newSpaceOpen = false
     /// The panes list, in place of the page: the space's panes, then its agents. A page header's title opens it.
     @State private var panesOpen = false
-    @State private var settingsOpen = false
-    @State private var settingsTab: SettingsTab = .global
-    @State private var settingsProject: String?
+    /// The gear's Settings while it is open, a new sheet each time, so its opening page is its own.
+    @State private var settingsShown: SettingsOpening?
     /// The on-screen keyboard is up: the pane pill hides (HANDOFF.md §4.1).
     @State private var keyboardUp = false
     /// The pane pill's + asked for an artifact to open beside the shown pane.
@@ -124,8 +123,8 @@ struct SpaceCarousel: View {
             if let space = model.activeSpace, let new, new != Pages.trayID, new != space.focus { model.focus(space: space.id, pane: new) }
         }
         .task { await driveFromEnvironment() }
-        .sheet(isPresented: $settingsOpen) {
-            SettingsView(model: model, servers: servers, tab: $settingsTab, project: $settingsProject)
+        .sheet(item: $settingsShown) { opening in
+            SettingsView(servers: servers, opening: opening.route)
         }
         .alert("Could not change the pane", isPresented: Binding(get: { model.menuError != nil }, set: { if !$0 { model.menuError = nil } })) {
             Button("OK", role: .cancel) {}
@@ -183,7 +182,7 @@ struct SpaceCarousel: View {
                            kind: pane.kind,
                            back: back(from: pane.id),
                            switcher: openPanes) {
-                    PaneMenu(model: model, pane: pane.id, kind: pane.kind, openSettings: { openSettings(.global) }) {
+                    PaneMenu(model: model, pane: pane.id, kind: pane.kind, openSettings: { settingsShown = SettingsOpening(route: nil) }) {
                         EmptyView()
                     } label: {
                         PageMore()
@@ -211,7 +210,7 @@ struct SpaceCarousel: View {
                 .overlay(SwipeArea.tint.allowsHitTesting(false))
         } else if case let .agent(agent, harness, _) = pane.kind, let chat = model.chats[agent] {
             AgentPane(model: model, pane: pane.id, agent: agent, harness: harness, chat: chat,
-                      back: back(from: pane.id), switcher: openPanes, settings: page ? { openSettings(.global) } : nil)
+                      back: back(from: pane.id), switcher: openPanes, settings: page ? { settingsShown = SettingsOpening(route: nil) } : nil)
                 // Behind the page, so what scrolls sideways on its own fill (a code block) stays untinted.
                 .background(SwipeArea.tint)
         } else if let link = model.pluginPanes[pane.id] {
@@ -360,16 +359,8 @@ struct SpaceCarousel: View {
         model.newPane(beside: beside, kind)
     }
 
-    private func openSettings(_ tab: SettingsTab) {
-        settingsTab = tab
-        if settingsProject == nil || !model.spaces.contains(where: { $0.id == settingsProject }) {
-            settingsProject = model.spaces.first { $0.id == model.view.space }?.id ?? model.spaces.first?.id
-        }
-        settingsOpen = true
-    }
-
     /// Checks drive the app through launch environment: `WHEEL_START_PAGE=<n>` focuses the n-th
-    /// pane (1-based; `tray` for the last page, with `WHEEL_TRAY_OPEN=<pane>` opening that backgrounded pane in it) as a swipe would, `WHEEL_MENU=<item>,…` runs pane-menu items on the current page (`PaneMenu.drive`), `WHEEL_SETTINGS=<global|project|speech|machines>` opens Settings on that tab, `WHEEL_SET=<global|project>:<key>=<value>` writes a setting as a field's Return does (a blank value clears it), `WHEEL_NEW_SPACE=<1|search:<text>|browse:<path>[,<path>]|create:<path>>` opens the New Space sheet and drives it (`NewSpaceSheet.drive`) and `WHEEL_START_ORIENTATION=landscape` rotates (`WHEEL_START_SPACE` is home's); `WHEEL_TYPE`, `WHEEL_SEND` and `WHEEL_ANSWER` are below.
+    /// pane (1-based; `tray` for the last page, with `WHEEL_TRAY_OPEN=<pane>` opening that backgrounded pane in it) as a swipe would, `WHEEL_MENU=<item>,…` runs pane-menu items on the current page (`PaneMenu.drive`), `WHEEL_SETTINGS=1` opens the phone's Settings (`speech` on Speech and voice), `WHEEL_SET=<global|project>:<key>=<value>` writes a setting as a field's Return does (a blank value clears it), `WHEEL_NEW_SPACE=<1|search:<text>|browse:<path>[,<path>]|create:<path>>` opens the New Space sheet and drives it (`NewSpaceSheet.drive`) and `WHEEL_START_ORIENTATION=landscape` rotates (`WHEEL_START_SPACE` is home's); `WHEEL_TYPE`, `WHEEL_SEND` and `WHEEL_ANSWER` are below.
     private func driveFromEnvironment() async {
         #if DEBUG
         let env = ProcessInfo.processInfo.environment
@@ -411,11 +402,11 @@ struct SpaceCarousel: View {
             Log.info("open new space sheet")
             newSpaceOpen = true
         }
-        if let tab = env["WHEEL_SETTINGS"].flatMap({ SettingsTab(rawValue: $0.capitalized) }) {
-            Log.info("open settings \(tab.rawValue)")
-            openSettings(tab)
+        if let spec = env["WHEEL_SETTINGS"] {
+            Log.info("open settings\(spec == "speech" ? " on Speech and voice" : "")")
+            settingsShown = SettingsOpening(route: spec == "speech" ? .speech : nil)
         }
-        // Settings › Speech actions for a check: "download:<id>" or "remove:<id>", ids v3, v2, vad.
+        // The gear's Speech and voice actions for a check: "download:<id>" or "remove:<id>", ids v3, v2, vad.
         if let spec = env["WHEEL_SPEECH_DO"], let colon = spec.firstIndex(of: ":"),
            let model = SpeechModels.all.first(where: { $0.id == String(spec[spec.index(after: colon)...]) }) {
             Log.info("speech do \(spec)")

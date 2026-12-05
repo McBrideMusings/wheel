@@ -543,7 +543,7 @@ impl Client {
                 None
             }
             // A press on one of the sidebar's own controls: `id` is toggle, views, palette, new,
-            // new-session or fold; `host=&space=` presses another host's tab instead.
+            // new-session, fold, new-tab or fold-session; `host=&space=` presses another host's tab instead.
             "/sidebarpress" => {
                 if !self.sidebar_shown() {
                     return refuse(MISSING, "the sidebar is not showing");
@@ -569,7 +569,13 @@ impl Client {
                             let host = q("host").unwrap_or_else(|| self.server().to_owned());
                             self.fold_host(&host);
                         }
-                        _ => return refuse(BAD, "id is toggle, views, palette, new, new-session or fold, or space= with host="),
+                        // A session divider's New Tab and fold: `session=` names it, on `host=` or this window's host.
+                        Some(id @ ("new-tab" | "fold-session")) => {
+                            let host = q("host").unwrap_or_else(|| self.server().to_owned());
+                            let Some(session) = q("session") else { return refuse(BAD, "session= is required with new-tab and fold-session") };
+                            if id == "new-tab" { self.sidebar_new_tab(&host, &session) } else { self.fold_session(&host, &session) }
+                        }
+                        _ => return refuse(BAD, "id is toggle, views, palette, new, new-session, fold, new-tab or fold-session, or space= with host="),
                     }
                 }
                 None

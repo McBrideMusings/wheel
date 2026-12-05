@@ -2232,8 +2232,9 @@ async fn footer(run: Run, agent_pane: String, agent_name: String, cli_path: Stri
             let wide = window.update(cx, |c, _, _| c.scene().0.into_iter().find(|p| p.leaf.id == agent_pane).map(|p| p.rect.w))?.unwrap_or(0.);
             let n = restore.len() as i32;
             let parent = f64::from(wide) / 0.9f64.powi(n);
+            // Narrow enough that the directory, profile and billing cannot all fit, so the row must cut.
             if parent > 0. {
-                narrow_share = (335. / parent).powf(1. / f64::from(n)).clamp(0.1, 0.9);
+                narrow_share = (240. / parent).powf(1. / f64::from(n)).clamp(0.1, 0.9);
             }
         } else {
             // The narrow pane's bottom: the end of its composer and the whole footer row.
@@ -4706,6 +4707,9 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
     window.update(cx, |c, _, cx| c.key(&gpui::KeyDownEvent { keystroke: wheel_gpui::keymap::KeyChord::parse("escape").unwrap().keystroke(), is_held: false, prefer_character_input: false }, cx))?;
     draw(window, None, cx)?;
     ensure!(!window.update(cx, |c, _, _| c.usage_open)?, "Esc did not close the Usage window");
+    // The bottom row needed the sidebar; the sections after this one read the title row, which the sidebar empties.
+    window.update(cx, |c, _, _| c.set_sidebar(false))?;
+    draw(window, None, cx)?;
     let title_report = json!({"order": order, "modes": modes_seen, "switcher": switcher_ids,
         "badge": tabs["connection_badge"], "strip": summary, "meters_after_full": meters, "full_row": full_row});
     Ok((Run { connection, layouts, window, native, markers, output }, title_report))
@@ -5533,7 +5537,13 @@ async fn pane_drag_out_of_window(run: Run, f1: Vec<f32>, f2: Vec<f32>, id1: Stri
         let moved_rect3 = moved_rect3.ok_or_else(|| anyhow::anyhow!("window 2 never showed {pane_space} holding {moved}: it shows {:?}", shown(second, cx).ok()))?;
         let grip3 = [f64::from(moved_rect3.x + 30.), f64::from(moved_rect3.y + 11.)];
         let bar1 = window.update(cx, |c, _, _| c.sidebar_rect())?;
-        let on_room = (f1[0] + bar1.x + 30., f1[1] + bar1.y + bar1.h - 30.);
+        // The room is the list's empty space under its last heading or row; the bottom row under it is on no space.
+        let listed = window.update(cx, |c, _, _| c.sidebar_json())?;
+        let list_end = ["rows", "hosts", "sessions", "away", "new_sessions"].iter()
+            .flat_map(|k| listed[*k].as_array().cloned().unwrap_or_default())
+            .filter_map(|e| e["frame"].as_array().map(|f| f[1].as_f64().unwrap_or(0.) + f[3].as_f64().unwrap_or(0.)))
+            .fold(0f64, f64::max) as f32;
+        let on_room = (f1[0] + bar1.x + 30., f1[1] + list_end + 20.);
         let local_room = [f64::from(on_room.0 - f2[0]), f64::from(on_room.1 - f2[1])];
         native2.call(json!({"op":"post_mouse","kind":"down","point":grip3}));
         pump(&mut connection, 100, &mut layouts, window, cx).await?;
@@ -5604,6 +5614,9 @@ async fn pane_drag_out_of_window(run: Run, f1: Vec<f32>, f2: Vec<f32>, id1: Stri
     ensure!(gone, "wheeld still lists the closed window {id2}: {:?}", reported_views()?);
     ensure!(reported_views()?.iter().any(|w| w.0 == id1), "closing the second window dropped the first's view");
     ensure!(native.status()["panes"].as_object().is_some_and(|p| native_panes.iter().all(|(id, _)| p.contains_key(id))), "the first window lost its views");
+    // The drags needed the sidebar; the sections after these read the title row, which the sidebar empties.
+    window.update(cx, |c, _, _| c.set_sidebar(false))?;
+    draw(window, None, cx)?;
     Ok((Run { connection, layouts, window, native, markers, output }, pane_away))
 }
 
@@ -6011,14 +6024,25 @@ async fn web_panes(run: Run, webs: Vec<&String>, cli_path: String, before: Value
             break;
         }
     }
-    let new_rect = new_rect.ok_or_else(|| anyhow::anyhow!("the split pane {new_pane} never arrived as an empty pane"))?;
+    new_rect.ok_or_else(|| anyhow::anyhow!("the split pane {new_pane} never arrived as an empty pane"))?;
+    // The grid balances on open and the panes animate there; the click goes where the new pane comes to rest.
+    for _ in 0..30 {
+        draw(window, None, cx)?;
+        tick(cx, 50).await;
+        if window.update(cx, |c, _, _| c.state_json()["grid_motion"]["moving"] != true)? {
+            break;
+        }
+    }
     draw(window, None, cx)?;
+    let new_rect = window.update(cx, |c, _, _| c.scene().0.into_iter().find(|p| p.leaf.id == new_pane).map(|p| p.rect))?
+        .ok_or_else(|| anyhow::anyhow!("the split pane {new_pane} left the grid"))?;
     let body = empty_body_point(new_rect);
     native.call(json!({"op":"post_mouse","kind":"down","point":body}));
     native.call(json!({"op":"post_mouse","kind":"up","point":body}));
     tick(cx, 200).await;
     draw(window, None, cx)?;
-    ensure!(window.update(cx, |c, _, _| c.focus.current.clone())?.as_deref() == Some(new_pane.as_str()), "the click did not focus the empty pane");
+    let focused = window.update(cx, |c, _, _| c.focus.current.clone())?;
+    ensure!(focused.as_deref() == Some(new_pane.as_str()), "the click at {body:?} did not focus the empty pane {new_pane} at {new_rect:?}: focus is on {focused:?}, the click hit {}", native.call(json!({"op":"hit","point":body})));
     // The pane picker: the empty pane lists the space's plugin panes and artifacts, its field has
     // the keys from the start, and the button row and the field keep one rect in every state.
     // Zoomed, the picker has the room a person's pane gives it, for the states the shots keep.
@@ -6038,7 +6062,7 @@ async fn web_panes(run: Run, webs: Vec<&String>, cli_path: String, before: Value
     let listed: Vec<String> = picker_ids(&rest).into_iter().filter(|id| id.starts_with("artifact:")).collect();
     // The project's two artifacts; the fixture's machine file names none.
     ensure!(listed == ["artifact:project/fixture-html", "artifact:project/fixture-page"], "the picker listed artifacts {listed:?}");
-    ensure!(picker_ids(&rest).iter().any(|id| id == "plugin:wheelhouse/beads"), "the picker lists no Beads plugin pane: {:?}", picker_ids(&rest));
+    ensure!(picker_ids(&rest).iter().any(|id| id == "plugin:kennel/kennel"), "the picker lists no Harness plugin pane: {:?}", picker_ids(&rest));
     ensure!(rest["field_focused"] == true && rest["query"] == "" && rest["count"] == "↩ Terminal", "the picker at rest: {rest}");
     ensure!(rest["button_row"].is_array() && rest["field"].is_array(), "the picker recorded no rects: {rest}");
     let rects = |v: &Value| (v["button_row"].clone(), v["field"].clone());
@@ -6100,23 +6124,23 @@ async fn web_panes(run: Run, webs: Vec<&String>, cli_path: String, before: Value
     draw(window, None, cx)?;
     window.update(cx, |c, _, _| c.toggle_zoom(&new_pane))?;
     draw(window, None, cx)?;
-    // Each of the other ways out, in a pane of its own split from this one: bead → Return opens the
-    // Beads plugin pane; Return at rest opens Terminal; ⌘N (the last button) opens Browser.
+    // Each of the other ways out, in a pane of its own split from this one: harness → Return opens
+    // kennel's Harness plugin pane; Return at rest opens Terminal; ⌘N (the last button) opens Browser.
     let mut opened_kinds = vec![];
-    for (how, want) in [("bead", "plugin"), ("return", "terminal"), ("cmd", "browser")] {
+    for (how, want) in [("harness", "plugin"), ("return", "terminal"), ("cmd", "browser")] {
         let out = run(&["pane", "split", &new_pane, "down"])?;
         ensure!(out.status.success(), "pane split failed: {}", String::from_utf8_lossy(&out.stderr));
         let other = String::from_utf8_lossy(&out.stdout).lines().last().unwrap_or_default().trim().to_owned();
         let (_, _) = picker_listed(&other, &mut connection, &mut layouts, window, cx).await?;
         window.update(cx, |c, _, _| c.focus_pane(&other))?;
         match how {
-            "bead" => {
-                for ch in "bead".chars() {
+            "harness" => {
+                for ch in "harness".chars() {
                     native.call(json!({"op":"post_key","text":ch.to_string(),"code":keycode(ch)}));
                     tick(cx, 30).await;
                 }
                 let first = picker_ids(&picker_state(window, &other, cx)?).first().cloned();
-                ensure!(first.as_deref() == Some("plugin:wheelhouse/beads"), "bead ranks {first:?} first");
+                ensure!(first.as_deref() == Some("plugin:kennel/kennel"), "harness ranks {first:?} first");
                 native.call(json!({"op":"post_key","text":"\r","code":36}));
             }
             "return" => {
@@ -6419,11 +6443,10 @@ async fn browser_pane(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
     Ok((Run { connection, layouts, window, native, markers, output }, browser_report))
 }
 
-/// The Wheelhouse plugin panes (Luau scripts fed by the wheelhouse backend) and the component gallery
-/// (the `gallery` plugin, every component, option and modifier the client draws), opened one after
-/// another in one pane of a session on the fixture's Wheelhouse project and run by GPUI: each reaches a
-/// drawn state with no error and no unsupported component, shows its own content, and the Beads pane's
-/// Graph view draws a Canvas. The assertions read the pane through the `plugin` op as GPUI answers it
+/// The fixture's plugin panes, the component gallery (every component, option and modifier the client
+/// draws), the turn feed and kennel's Harness, opened one after another in one pane of a session on the
+/// fixture's plugins project and run by GPUI: each reaches a drawn state with no error and no
+/// unsupported component and shows its own content, and the gallery's Canvases take real pointer events. The assertions read the pane through the `plugin` op as GPUI answers it
 /// (`Client::plugin_op`, the debug server's `/plugin?action=state`), and the pictures are GPUI's own draw.
 async fn plugin_panes(run: Run, first_session: Option<String>, first_space: Option<String>, native_panes: Vec<(String, String)>, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
@@ -6460,83 +6483,11 @@ async fn plugin_panes(run: Run, first_session: Option<String>, first_space: Opti
         let mut entry = json!({"components": components(&seen).len(), "texts": texts(&seen).into_iter().take(6).collect::<Vec<_>>(), "png_bytes": bytes});
         entry["gpui_preview"] = plugin_picture(window, &output, &pane, &name, cx)?;
         // The fixture's `gh` and `kennel` name a command they cannot answer: a pane showing that read something the fixture lacks.
-        let unanswered: Vec<String> = texts(&seen).into_iter().filter(|t| t.contains("fake gh:") || t.contains("fake kennel:")).collect();
+        let unanswered: Vec<String> = texts(&seen).into_iter().filter(|t| t.contains("fake kennel:")).collect();
         ensure!(unanswered.is_empty(), "the {name} plugin pane asked the fixture for something it cannot answer: {unanswered:?}");
         eprintln!("wheel-gpui: plugin pane {plugin}/{name}: {} components, texts {:?}", components(&seen).len(), texts(&seen).into_iter().take(4).collect::<Vec<_>>());
-        if name == "beads" {
-            // The Table fills the pane, so the pane has no ScrollView of its own to scroll.
-            ensure!(seen["fills"] == true && seen["scroll"].is_null(), "the Beads Table should fill its pane: fills {} scroll {}", seen["fills"], seen["scroll"]);
-            let refused = op(json!({"action":"scroll","to":"bottom"}), cx)?;
-            ensure!(refused["ok"] == false, "a pane that fills has no ScrollView, so a scroll should answer ok false: {refused}");
-            let picker = components(&seen).iter().find(|c| c["type"] == "ChoicePicker").and_then(|c| c["id"].as_str().map(str::to_owned)).ok_or_else(|| anyhow::anyhow!("the Beads pane has no view picker"))?;
-            let set = op(json!({"action":"set","component":picker,"value":["graph"]}), cx)?;
-            ensure!(set["ok"] == true, "the Beads view picker refused `graph`: {set}");
-            let mut graph = Value::Null;
-            for _ in 0..200 {
-                pump(&mut connection, 100, &mut layouts, window, cx).await?;
-                graph = state(cx)?;
-                if components(&graph).iter().any(|c| c["type"] == "Canvas") && graph["error"].is_null() {
-                    break;
-                }
-            }
-            ensure!(components(&graph).iter().any(|c| c["type"] == "Canvas") && graph["error"].is_null(), "the Beads Graph view drew no Canvas: error {} types {:?}", graph["error"], components(&graph).iter().map(|c| c["type"].clone()).collect::<Vec<_>>());
-            draw(window, Some(output.join("client-plugin-beads-graph.png")), cx)?;
-            entry["graph_canvases"] = json!(components(&graph).iter().filter(|c| c["type"] == "Canvas").count());
-        }
-        if name == "graph" {
-            // The Graph pane's cases, each driven through the pointer events the Canvas stage raises (`pointerAction` with
-            // `{kind, x, y, button, dx, dy}`): 1 the fixture's three open beads and its one edge, 2 hover, 3 click, 4 drag.
-            let parsed = |s: &Value| -> Value { serde_json::from_str(s["state"].as_str().unwrap_or("null")).unwrap_or(Value::Null) };
-            let st = parsed(&seen);
-            ensure!(st["nodes"] == 3 && st["edges"] == 1, "the Graph pane should draw the fixture's 3 open beads and 1 dependency: {st}");
-            let canvas = components(&seen).iter().find(|c| c["type"] == "Canvas").and_then(|c| c["id"].as_str().map(str::to_owned)).ok_or_else(|| anyhow::anyhow!("the Graph pane drew no Canvas"))?;
-            let layout = st["layout"].as_object().cloned().unwrap_or_default();
-            let (id, at) = layout.iter().min_by_key(|(id, _)| (*id).clone()).map(|(id, at)| (id.clone(), at.clone())).ok_or_else(|| anyhow::anyhow!("the Graph pane laid out no node: {st}"))?;
-            let (nx, ny) = (at["x"].as_f64().unwrap_or(0.0), at["y"].as_f64().unwrap_or(0.0));
-            let (hx, hy) = (nx + 20.0, ny + 15.0);
-            macro_rules! point {
-                ($kind:expr, $x:expr, $y:expr, $dx:expr, $dy:expr, $until:expr) => {{
-                    let sent = op(json!({"action":"raise","component":canvas,"key":"pointerAction","context":{"kind":$kind,"x":$x,"y":$y,"button":0,"dx":$dx,"dy":$dy}}), cx)?;
-                    ensure!(sent["ok"] == true, "the Graph canvas refused the {} event: {sent}", $kind);
-                    let mut now = Value::Null;
-                    for _ in 0..50 {
-                        pump(&mut connection, 100, &mut layouts, window, cx).await?;
-                        now = parsed(&state(cx)?);
-                        if $until(&now) {
-                            break;
-                        }
-                    }
-                    now
-                }};
-            }
-            let hovered = point!("move", hx, hy, 0.0, 0.0, |s: &Value| s["hover"] == json!(id));
-            ensure!(hovered["hover"] == json!(id), "moving over {id} at ({hx}, {hy}) should hover it: {hovered}");
-            let png = output.join("client-plugin-graph-hover.png");
-            ensure!(page_picture(&png, cx)? > 0, "GPUI's picture of the hovered Graph pane is empty: {}", png.display());
-            let away = point!("move", 900.0, 480.0, 0.0, 0.0, |s: &Value| s["hover"].is_null());
-            ensure!(away["hover"].is_null(), "moving off every node should clear the hover: {away}");
-            ensure!(away["open"].is_null(), "hovering must not open a bead: {away}");
-            point!("down", hx, hy, 0.0, 0.0, |s: &Value| s["press"].is_object());
-            let clicked = point!("up", hx, hy, 0.0, 0.0, |s: &Value| s["open"] == json!(id));
-            ensure!(clicked["open"] == json!(id), "a click on {id} should open it: {clicked}");
-            let opened = state(cx)?;
-            ensure!(components(&opened).iter().any(|c| c["text"].as_str() == Some("Close")) || texts(&opened).iter().any(|t| t.contains("Blocked by")), "the opened bead's card was not drawn: {:?}", texts(&opened));
-            let (px, py) = (900.0, 480.0);
-            point!("down", px, py, 0.0, 0.0, |s: &Value| s["press"].is_object());
-            point!("drag", px + 40.0, py + 25.0, 40.0, 25.0, |s: &Value| s["ox"].as_f64() == Some(40.0));
-            let panned = point!("up", px + 40.0, py + 25.0, 0.0, 0.0, |s: &Value| s["press"].is_null());
-            ensure!(panned["ox"].as_f64() == Some(40.0) && panned["oy"].as_f64() == Some(25.0), "a drag of (40, 25) should pan by (40, 25): {panned}");
-            ensure!(panned["open"] == json!(id), "a drag on empty space must not change the open bead: {panned}");
-            // The node moved with the pan: where it was, the pointer is no longer over it.
-            let moved = point!("move", hx, hy, 0.0, 0.0, |s: &Value| s["hover"] != json!(id));
-            ensure!(moved["hover"] != json!(id), "after the pan the old interior point ({hx}, {hy}) of {id} should hold no node: {moved}");
-            let there = point!("move", hx + 40.0, hy + 25.0, 0.0, 0.0, |s: &Value| s["hover"] == json!(id));
-            ensure!(there["hover"] == json!(id), "after the pan {id} should be under ({}, {}): {there}", hx + 40.0, hy + 25.0);
-            eprintln!("wheel-gpui: graph pane: {} nodes, {} edges; hover {}, open {}, pan ({}, {})", st["nodes"], st["edges"], hovered["hover"], clicked["open"], panned["ox"], panned["oy"]);
-            entry["graph"] = json!({"node": id, "hover": hovered["hover"], "open": clicked["open"], "pan": [panned["ox"], panned["oy"]], "png": png});
-        }
         // Each of these runs its pane's script afresh and ends it.
-        if name == "graph" || name == "beads" || name == "gallery" {
+        if name == "gallery" {
             entry["gpui_canvas"] = canvas_in_gpui(&mut connection, &mut layouts, window, &output, &pane, &name, cx).await?;
         }
         if name == "gallery" {
@@ -6619,8 +6570,9 @@ async fn plugin_panes(run: Run, first_session: Option<String>, first_space: Opti
         draw(window, Some(output.join(format!("client-plugin-{name}-header.png"))), cx)?;
         headers.push((name, title, shown));
     }
-    // "errlong1/errlong1 · p25" is about 128 points wide whole, so a title under 100 is squeezed.
-    ensure!(headers.iter().all(|h| h.1 .2 >= 100.0), "a title was squeezed by its error: {headers:?}");
+    // The header names the plugin pane by its title: "Sample · p25" is about 77 points wide whole, so a title under 70 is
+    // squeezed, and the short and the long error leave the title one width.
+    ensure!(headers.iter().all(|h| h.1 .2 >= 70.0 && h.1 .2 == headers[0].1 .2), "a title was squeezed by its error: {headers:?}");
     ensure!((headers[0].1 .2 - headers[1].1 .2).abs() < 6.0, "the title's width changed with the error: {:?} vs {:?}", headers[0].1, headers[1].1);
     report.insert("tall".into(), json!({"last_row": last, "content": content, "visible": visible, "offset": offset, "png_bytes": bytes}));
     // `wheel pane reload` runs a plugin pane's script again from the top: the counter's `init`
@@ -6731,21 +6683,14 @@ async fn host_plugin(connection: &mut Connection, layouts: &mut usize, window: C
 }
 
 /// Whether the tree `entries` of plugin pane `what` shows its content rather than a loading line:
-/// Beads, Issues and PRs their Actions button, Graph its count, the gallery its last class's heading,
-/// dialogs its Show alert, the embeds panes their AgentChat or Map, Diff its scope picker, Project its
-/// Edit vision, Queue its first group, the turn feed its empty line and
-/// kennel this folder's profile.
+/// the gallery its last class's heading, dialogs its Show alert, the embeds panes their AgentChat or
+/// Map, the turn feed its empty line and kennel this folder's profile.
 fn plugin_drawn(what: &str, entries: &[PluginEntry]) -> bool {
     let text = |want: &dyn Fn(&str) -> bool| entries.iter().any(|(_, _, t)| want(t));
     let kind = |k: &str| entries.iter().any(|(_, t, _)| t == k);
     let shown = match what {
-        "beads" | "issues" | "prs" => text(&|t| t == "Actions ⌄"),
-        "diff" => kind("ChoicePicker"),
-        "project" => text(&|t| t == "Edit vision"),
-        "queue" => text(&|t| t.starts_with("NEEDS YOU")),
         "feed" => text(&|t| t.starts_with("No posts yet")),
         "kennel" => text(&|t| t.contains("profile: fixture")),
-        "graph" => text(&|t| t.contains(" open issues")),
         "gallery" | "gallery streams" => text(&|t| t == "Wheel's own component"),
         "dialogs" => text(&|t| t == "Show alert"),
         "embeds" => kind("AgentChat"),
@@ -6768,7 +6713,8 @@ async fn plugin_settled(connection: &mut Connection, layouts: &mut usize, window
         let nodes: Vec<(String, String)> = ours.iter().map(|(id, kind, _)| (id.clone(), kind.clone())).collect();
         if p["error"].is_null() && plugin_drawn(what, &ours) && last.as_ref() == Some(&nodes) {
             // A name the client does not list draws nothing; Unsupported and AudioPlayer draw its placeholder.
-            let missing: Vec<&PluginEntry> = ours.iter().filter(|(_, t, _)| matches!(t.as_str(), "Unsupported" | "AudioPlayer") || !PLUGIN_COMPONENTS.contains(&t.as_str())).collect();
+            // A TableRow is the view tree's node for one row of a Table, which draws it.
+            let missing: Vec<&PluginEntry> = ours.iter().filter(|(_, t, _)| matches!(t.as_str(), "Unsupported" | "AudioPlayer") || (t != "TableRow" && !PLUGIN_COMPONENTS.contains(&t.as_str()))).collect();
             ensure!(missing.is_empty(), "GPUI's {what} asked for components the client lacks: {missing:?}");
             return Ok(ours);
         }
@@ -6844,23 +6790,16 @@ fn mouse(kind: &str, at: gpui::Point<gpui::Pixels>, pressed: bool) -> gpui::Plat
     }
 }
 
-/// GPUI's own Canvas (wheel-4d1o.4), on a fresh preview of plugin pane `pane`, through real GPUI
-/// pointer events. Graph (a recorded command list): the script gets the size GPUI drew the Canvas
-/// at; every label's drawn width equals its `measureText` width; moving over a node hovers it, a
-/// click opens it, a drag of (40, 25) pans by (40, 25). Beads' Graph view and the gallery (`ops`
-/// scenes): their labels' widths match the same way, moving over a hit hovers it, a click on a
-/// Beads hit reaches the script, a scroll zooms the camera and Fit fits it again.
+/// GPUI's own Canvas (wheel-4d1o.4), on a fresh preview of the gallery plugin pane `pane`, through
+/// real GPUI pointer events. The `ops` scene: every label's drawn width equals its `measureText`
+/// width, moving over a hit hovers it, a scroll zooms the camera and Fit fits it again. The drawn
+/// Canvas (`ui.Canvas` with `on_pointer`): the script gets the size GPUI drew it at, moving over
+/// its box hovers it, a click opens it, a drag of (40, 25) pans by (40, 25).
 #[allow(clippy::too_many_arguments)]
 async fn canvas_in_gpui(connection: &mut Connection, layouts: &mut usize, window: ClientWindow, output: &std::path::Path, pane: &str, name: &str, cx: &mut AsyncApp) -> Result<Value> {
     ensure!(window.update(cx, |c, _, _| c.preview_plugin(pane))?, "preview_plugin found no plugin pane {pane} for {name}");
     let steps = async {
         plugin_settled(connection, layouts, window, pane, name, cx).await?;
-        if name == "beads" {
-            let seen = plugin_preview(window, pane, cx)?;
-            let picker = seen["components"].as_array().into_iter().flatten().find(|c| c["type"] == "ChoicePicker").and_then(|c| c["id"].as_str().map(str::to_owned))
-                .ok_or_else(|| anyhow::anyhow!("GPUI's Beads drew no view picker"))?;
-            ensure!(window.update(cx, |c, _, cx| c.plugin_set(pane, &picker, json!(["graph"]), cx))?, "GPUI's Beads view picker {picker} took no value");
-        }
         // The Canvas, once its script has drawn it at the size GPUI reported.
         let (mut id, mut seen) = (String::new(), Value::Null);
         let began = std::time::Instant::now();
@@ -6871,7 +6810,7 @@ async fn canvas_in_gpui(connection: &mut Connection, layouts: &mut usize, window
             seen = plugin_preview(window, pane, cx)?;
             // The gallery's scene Canvas is the one with hits; scrolled into the pane so the pointer can reach it.
             let canvases: Vec<String> = seen["components"].as_array().into_iter().flatten().filter(|c| c["type"] == "Canvas").filter_map(|c| c["id"].as_str().map(str::to_owned)).collect();
-            id = canvases.iter().find(|i| name == "graph" || seen["canvases"][i.as_str()]["hits"].as_array().is_some_and(|h| !h.is_empty())).cloned().unwrap_or_else(|| canvases.first().cloned().unwrap_or_default());
+            id = canvases.iter().find(|i| seen["canvases"][i.as_str()]["hits"].as_array().is_some_and(|h| !h.is_empty())).cloned().unwrap_or_else(|| canvases.first().cloned().unwrap_or_default());
             if name == "gallery" && !id.is_empty() {
                 let body = plugin_body(window, pane, cx)?;
                 if let Some(at) = window.update(cx, |c, _, _| c.control_bounds(pane, &id))? && (at.1 < body.1 || at.1 + at.3 > body.1 + body.3) {
@@ -6882,7 +6821,7 @@ async fn canvas_in_gpui(connection: &mut Connection, layouts: &mut usize, window
                 }
             }
             let c = &seen["canvases"][&id];
-            let ready = if name == "graph" { c["paints"].as_u64().unwrap_or(0) > 0 } else { c["hits"].as_array().is_some_and(|h| !h.is_empty()) };
+            let ready = c["hits"].as_array().is_some_and(|h| !h.is_empty());
             if !id.is_empty() && ready && !c["texts"].as_array().is_none_or(Vec::is_empty) {
                 break;
             }
@@ -6902,43 +6841,7 @@ async fn canvas_in_gpui(connection: &mut Connection, layouts: &mut usize, window
         let at = |x: f64, y: f64| gpui::point(gpui::px(bounds.0 + x as f32), gpui::px(bounds.1 + y as f32));
         let hover_png = output.join(format!("gpui-plugin-{name}-canvas.png"));
         let mut out = json!({"canvas_ms": began.elapsed().as_millis() as u64, "canvas": id, "bounds": [bounds.0, bounds.1, bounds.2, bounds.3], "labels": texts.len(), "worst_label_pt": worst, "picture": hover_png});
-        if name == "graph" {
-            let reported = canvas["reported"].clone();
-            ensure!(reported == json!([bounds.2, bounds.3]), "the Graph Canvas reported {reported} but GPUI drew it {}x{}", bounds.2, bounds.3);
-            let st = plugin_preview_state(window, pane, cx)?;
-            let (node, pos) = st["layout"].as_object().and_then(|l| l.iter().min_by_key(|(k, _)| (*k).clone()).map(|(k, v)| (k.clone(), v.clone()))).ok_or_else(|| anyhow::anyhow!("GPUI's Graph laid out no node: {st}"))?;
-            let (hx, hy) = (pos["x"].as_f64().unwrap_or(0.) + 20., pos["y"].as_f64().unwrap_or(0.) + 15.);
-            macro_rules! until {
-                ($what:expr, $ok:expr) => {{
-                    let mut now = Value::Null;
-                    for _ in 0..50 {
-                        draw(window, None, cx)?;
-                        pump(connection, 50, layouts, window, cx).await?;
-                        now = plugin_preview_state(window, pane, cx)?;
-                        if $ok(&now) {
-                            break;
-                        }
-                    }
-                    ensure!($ok(&now), "GPUI's Graph Canvas: {}: {now}", $what);
-                    now
-                }};
-            }
-            gpui_input(window.into(), mouse("move", at(hx, hy), false), cx)?;
-            until!(format!("moving over {node} should hover it"), |s: &Value| s["hover"] == json!(node));
-            let body = plugin_body(window, pane, cx)?;
-            cut_picture(window, body, body, &hover_png, cx)?;
-            gpui_input(window.into(), mouse("down", at(hx, hy), false), cx)?;
-            gpui_input(window.into(), mouse("up", at(hx, hy), false), cx)?;
-            until!(format!("a click on {node} should open it"), |s: &Value| s["open"] == json!(node));
-            let (px, py) = (f64::from(bounds.2) - 60., f64::from(bounds.3) - 60.);
-            gpui_input(window.into(), mouse("move", at(px, py), false), cx)?;
-            draw(window, None, cx)?;
-            gpui_input(window.into(), mouse("down", at(px, py), false), cx)?;
-            gpui_input(window.into(), mouse("move", at(px + 40., py + 25.), true), cx)?;
-            gpui_input(window.into(), mouse("up", at(px + 40., py + 25.), false), cx)?;
-            let panned = until!("a drag of (40, 25) should pan by (40, 25)", |s: &Value| s["ox"].as_f64() == Some(40.) && s["oy"].as_f64() == Some(25.) && s["press"].is_null());
-            out["graph"] = json!({"node": node, "open": panned["open"], "pan": [panned["ox"], panned["oy"]], "reported": reported});
-        } else {
+        {
             let hit = canvas["hits"][0].clone();
             let r: Vec<f64> = hit["rect"].as_array().into_iter().flatten().filter_map(Value::as_f64).collect();
             ensure!(r.len() == 4, "{name}'s scene drew no hit in view: {canvas}");
@@ -6965,24 +6868,78 @@ async fn canvas_in_gpui(connection: &mut Connection, layouts: &mut usize, window
             let fitted = cam(cx)?;
             ensure!(fitted["auto"] == true, "Fit should fit the scene again: {fitted}");
             out["scene"] = json!({"hit": hit["id"], "zoom": [s0["s"], zoomed["s"]], "fit": fitted["auto"]});
-            if name == "beads" {
-                // Last: a click opens the bead's detail card, a Modal whose scrim covers the scene.
-                let before = plugin_preview(window, pane, cx)?["state"].clone();
-                gpui_input(window.into(), mouse("down", at(cx0, cy0), false), cx)?;
-                gpui_input(window.into(), mouse("up", at(cx0, cy0), false), cx)?;
-                let mut after = before.clone();
+        }
+        // The gallery's drawn Canvas (`ui.Canvas` with `on_pointer`): the script draws at the size GPUI
+        // reports, and GPUI's real pointer events reach it as pointerAction: a move over the box hovers it,
+        // a click opens it, and a drag on empty space pans the drawing by the distance dragged.
+        let canvases = plugin_preview(window, pane, cx)?["canvases"].clone();
+        let pid = canvases.as_object().and_then(|m| m.iter().find(|(_, c)| c["texts"].as_array().is_some_and(|t| t.iter().any(|t| t["text"].as_str().is_some_and(|x| x.starts_with("box"))))))
+            .map(|(k, _)| k.clone()).ok_or_else(|| anyhow::anyhow!("the gallery drew no pointer Canvas (a Canvas labelled `box`): {canvases}"))?;
+        let body = plugin_body(window, pane, cx)?;
+        if let Some(r) = window.update(cx, |c, _, _| c.control_bounds(pane, &pid))? && (r.1 < body.1 || r.1 + r.3 > body.1 + body.3) {
+            window.update(cx, |c, _, _| c.plugin_preview_scroll(pane, 0.))?;
+            draw(window, None, cx)?;
+            let top = window.update(cx, |c, _, _| c.control_bounds(pane, &pid))?.map_or(0., |r| r.1 - body.1 - 40.);
+            window.update(cx, |c, _, _| c.plugin_preview_scroll(pane, top))?;
+        }
+        let mut pb = (0., 0., 0., 0.);
+        let mut reported = Value::Null;
+        for _ in 0..50 {
+            draw(window, None, cx)?;
+            pump(connection, 50, layouts, window, cx).await?;
+            pb = window.update(cx, |c, _, _| c.control_bounds(pane, &pid))?.ok_or_else(|| anyhow::anyhow!("GPUI recorded no bounds for the gallery's pointer Canvas {pid}"))?;
+            reported = plugin_preview(window, pane, cx)?["canvases"][&pid]["reported"].clone();
+            if reported == json!([pb.2, pb.3]) {
+                break;
+            }
+        }
+        ensure!(reported == json!([pb.2, pb.3]), "the gallery's pointer Canvas reported {reported} but GPUI drew it {}x{}", pb.2, pb.3);
+        let pat = |x: f64, y: f64| gpui::point(gpui::px(pb.0 + x as f32), gpui::px(pb.1 + y as f32));
+        macro_rules! until {
+            ($what:expr, $ok:expr) => {{
+                let mut now = Value::Null;
                 for _ in 0..50 {
                     draw(window, None, cx)?;
                     pump(connection, 50, layouts, window, cx).await?;
-                    after = plugin_preview(window, pane, cx)?["state"].clone();
-                    if after != before {
+                    now = plugin_preview_state(window, pane, cx)?["canvas"].clone();
+                    if $ok(&now) {
                         break;
                     }
                 }
-                ensure!(after != before, "a click on Beads hit {} reached no script state", hit["id"]);
-                out["beads_click"] = json!({"hit": hit["id"], "detail": after["detail"]});
+                ensure!($ok(&now), "the gallery's pointer Canvas: {}: {now}", $what);
+                now
+            }};
+        }
+        let st = plugin_preview_state(window, pane, cx)?["canvas"].clone();
+        let (bx, by) = (st["layout"]["box"]["x"].as_f64().unwrap_or(0.), st["layout"]["box"]["y"].as_f64().unwrap_or(0.));
+        let (hx, hy) = (bx + 20., by + 15.);
+        gpui_input(window.into(), mouse("move", pat(hx, hy), false), cx)?;
+        until!("moving over the box should hover it", |s: &Value| s["hover"] == "box");
+        let pointer_png = output.join(format!("gpui-plugin-{name}-pointer.png"));
+        cut_picture(window, body, body, &pointer_png, cx)?;
+        gpui_input(window.into(), mouse("down", pat(hx, hy), false), cx)?;
+        gpui_input(window.into(), mouse("up", pat(hx, hy), false), cx)?;
+        until!("a click on the box should open it", |s: &Value| s["open"] == "box");
+        // The drawing follows the state: the opened box draws its label as `box (open)`.
+        let opened = |t: &Value| t.as_array().is_some_and(|t| t.iter().any(|t| t["text"] == "box (open)"));
+        let mut drawn = Value::Null;
+        for _ in 0..50 {
+            draw(window, None, cx)?;
+            pump(connection, 50, layouts, window, cx).await?;
+            drawn = plugin_preview(window, pane, cx)?["canvases"][&pid]["texts"].clone();
+            if opened(&drawn) {
+                break;
             }
         }
+        ensure!(opened(&drawn), "the gallery's pointer Canvas opened the box but drew {drawn}");
+        let (px, py) = (f64::from(pb.2) - 60., f64::from(pb.3) - 40.);
+        gpui_input(window.into(), mouse("move", pat(px, py), false), cx)?;
+        draw(window, None, cx)?;
+        gpui_input(window.into(), mouse("down", pat(px, py), false), cx)?;
+        gpui_input(window.into(), mouse("move", pat(px + 40., py + 25.), true), cx)?;
+        gpui_input(window.into(), mouse("up", pat(px + 40., py + 25.), false), cx)?;
+        let panned = until!("a drag of (40, 25) should pan by (40, 25)", |s: &Value| s["ox"].as_f64() == Some(40.) && s["oy"].as_f64() == Some(25.) && s["press"].is_null());
+        out["pointer"] = json!({"canvas": pid, "open": panned["open"], "pan": [panned["ox"], panned["oy"]], "reported": reported, "picture": pointer_png});
         eprintln!("wheel-gpui: {name}'s Canvas in GPUI: {out}");
         Ok::<Value, anyhow::Error>(out)
     }.await;
@@ -8167,8 +8124,20 @@ async fn command_palette(run: Run, cli_path: String, terms: Vec<&String>, cx: &m
     tick(cx, 200).await;
     draw(window, None, cx)?;
     until_state(&mut connection, &mut layouts, window, "the terminal taking the keyboard again", |s| s["panes"][terms[0].as_str()]["terminal"]["focused"] == true, cx).await?;
-    route(window, "/term/type", &[("pane", terms[0].as_str()), ("text", "sleep 600\r")], "", cx).await?;
-    pump(&mut connection, 1000, &mut layouts, window, cx).await?;
+    // The fixture's terminal runs a `read` loop, which is the shell itself and nothing a close would stop: Ctrl-C
+    // ends it, and the shell, echoing again, starts a real `sleep`. This is the terminal's last use; ⌘W closes it.
+    route(window, "/term/type", &[("pane", terms[0].as_str()), ("text", "\u{3}")], "", cx).await?;
+    pump(&mut connection, 300, &mut layouts, window, cx).await?;
+    route(window, "/term/type", &[("pane", terms[0].as_str()), ("text", "stty echo; sleep 601\r")], "", cx).await?;
+    let mut typed = String::new();
+    for _ in 0..50 {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        typed = viewport(&client_state(window, cx)?, terms[0]);
+        if typed.replace('\n', "").contains("sleep 601") {
+            break;
+        }
+    }
+    pump(&mut connection, 500, &mut layouts, window, cx).await?;
     post(&native, 'w', true);
     for _ in 0..50 {
         pump(&mut connection, 100, &mut layouts, window, cx).await?;
@@ -8178,7 +8147,7 @@ async fn command_palette(run: Run, cli_path: String, terms: Vec<&String>, cx: &m
         }
     }
     let debug = (window.update(cx, |c, _, _| (c.actions_log.clone(), c.focus.current.clone(), c.keymap.symbol("close-pane")))?, client_state(window, cx)?);
-    let asked = window.update(cx, |c, _, _| c.confirmation.clone())?.ok_or_else(|| anyhow::anyhow!("⌘W on a terminal asked nothing: actions {:?}, focus {:?}, close-pane key {:?}, terminal focused {:?}",
+    let asked = window.update(cx, |c, _, _| c.confirmation.clone())?.ok_or_else(|| anyhow::anyhow!("⌘W on a terminal asked nothing: actions {:?}, focus {:?}, close-pane key {:?}, terminal focused {:?}, its screen before ⌘W {typed:?}",
         debug.0.0, debug.0.1, debug.0.2, debug.1["panes"][terms[0].as_str()]["terminal"]["focused"]))?;
     ensure!(asked.title == "Did you mean to close this pane?" && asked.button == "Close Pane" && asked.rows.iter().any(|(_, line)| line.contains("sleep")), "the question reads {asked:?}");
     draw(window, Some(output.join("client-confirm-close.png")), cx)?;
@@ -9505,9 +9474,17 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     };
     let mut narrowed = vec![];
     let mut last_width = frame(&wide, &grid_a)[2];
-    // About 287, 172 and 96 pt of the grid's 957: all six controls, then Zoom and Close, then
-    // only Close.
-    for (share, level) in [(0.3, 0), (0.18, 3), (0.1, 4)] {
+    // Headers about 287, 172 and 96 pt wide: all six controls, then Zoom and Close, then only Close. The share each
+    // side-by-side split above the pane takes comes from the grid's width, which the window and the sidebar set.
+    let grid_w = window.update(cx, |c, _, _| {
+        let leaves = c.scene().0;
+        let x0 = leaves.iter().map(|p| p.rect.x).fold(f32::MAX, f32::min);
+        let x1 = leaves.iter().map(|p| p.rect.x + p.rect.w).fold(0f32, f32::max);
+        f64::from(x1 - x0)
+    })?;
+    let across = splits.iter().filter(|s| s.horizontal).count().max(1) as f64;
+    for (width, level) in [(287., 0), (172., 3), (96., 4)] {
+        let share = (width / grid_w).powf(1. / across).clamp(0.1, 0.9); // wheeld takes ratios from 0.1 to 0.9
         for s in &splits {
             narrow_ratio(&s.id, if s.first { share } else { 1. - share })?;
         }
@@ -10508,7 +10485,26 @@ async fn space_rows_check(menu: &gpui::Entity<wheel_gpui::view::MenuBar>, output
         }
     }
     ensure!(opened_on.as_deref() == Some(session.as_str()), "the card's New Window opened a window on {opened_on:?}, wanted {session}");
-    // The card's Close asks in an alert; Cancel keeps the session.
+    // The card's Close asks in an alert only while something in the session runs, so a terminal beside the row's
+    // space runs `sleep` first; Cancel keeps the session, and the terminal closes after.
+    let wheel = |args: &[&str]| -> Result<String> {
+        let out = std::process::Command::new(std::env::var("WHEEL_CLIENT_CLI")?)
+            .args(["--url", &default_url(), "--token-file", &default_token_file().to_string_lossy()]).args(args).output()?;
+        ensure!(out.status.success(), "wheel {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let beside = wheel(&["pane", "ls"])?.lines().find_map(|l| l.split_whitespace().collect::<Vec<_>>().get(..2).filter(|f| f[0] == space).map(|f| f[1].to_owned()))
+        .ok_or_else(|| anyhow::anyhow!("space {space} lists no pane"))?;
+    let runner = wheel(&["pane", "split", &beside, "right"])?.lines().last().unwrap_or_default().trim().to_owned();
+    wheel(&["pane", "kind", &runner, "terminal"])?;
+    tick(cx, 800).await;
+    wheel(&["term", "send", &runner, "sleep 601", "--enter"])?;
+    for _ in 0..50 {
+        tick(cx, 100).await;
+        if wheel(&["status", "--json"])?.contains("sleep") {
+            break;
+        }
+    }
     let ready = popover_settle(popover, &menu, cx, |s| s["popover"]["controls"][format!("close-session-{session}").as_str()].is_array()).await;
     popover_press(popover, &ready, &format!("close-session-{session}"), cx)?;
     let mut asked = Value::Null;
@@ -10519,7 +10515,7 @@ async fn space_rows_check(menu: &gpui::Entity<wheel_gpui::view::MenuBar>, output
             break;
         }
     }
-    ensure!(asked["id"] == format!("close-session:{session}").as_str() && asked["informative"].as_str().is_some_and(|i| i.ends_with("Every window showing it closes.")),
+    ensure!(asked["id"] == format!("close-session:{session}").as_str() && asked["informative"].as_str().is_some_and(|i| i.contains("sleep is still running")),
         "the card's Close asked {asked}");
     cx.update(|cx| menu.update(cx, |m, _| m.answer_alert(1)));
     let answered_line = format!("alert close-session:{session} answered with button 1");
@@ -10527,6 +10523,7 @@ async fn space_rows_check(menu: &gpui::Entity<wheel_gpui::view::MenuBar>, output
     let kept = cancelled["cards"].as_array().unwrap().iter().any(|c| c["session"] == session.as_str());
     ensure!(kept && cancelled["log"].as_array().is_some_and(|l| l.iter().any(|x| x == answered_line.as_str())), "Cancel in the close question: answered {}, session kept {kept}",
         cancelled["log"].as_array().is_some_and(|l| l.iter().any(|x| x == answered_line.as_str())));
+    wheel(&["pane", "close", &runner])?;
     let picture = output.join("client-menubar-rows.png");
     popover_picture(popover, &picture, cx)?;
     cx.update(|cx| menu.update(cx, |m, cx| m.toggle_popover(None, cx)));

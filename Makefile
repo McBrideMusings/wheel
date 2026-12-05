@@ -6,7 +6,7 @@ ROOT := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 PROJECT_TOOLS := $(ROOT)/.claude/skills/project-verify/tools
 
 .PHONY: help build-server dev test test-rust test-fast test-wheelkit test-wheelui test-wheelluau test-scripts vet fmt kill \
-	deploy-client deploy-dev restart-server restart-server-dev deploy-linux restart-server-linux deploy-phone deploy-phone-ota ios-check \
+	deploy-client deploy-dev restart-server restart-server-dev deploy-linux restart-server-linux deploy-linux-plugins deploy-phone deploy-phone-ota ios-check \
 	grid-motion idle-chat lsregister-prune icon-render \
 	snapshot-deploy-client snapshot-deploy-dev snapshot-deploy-linux
 
@@ -43,6 +43,7 @@ test-wheelluau: ## swift test on WheelLuau (the pane-script VM)
 test-scripts: ## The shell tests that need no daemon or app
 	bash $(ROOT)/artifacts/companion/sessions.test.sh
 	bash $(ROOT)/tools/tests/snapshot-run.sh
+	bash $(ROOT)/tools/tests/linux-plugins.sh
 
 vet: ## Clippy with warnings as errors, and the workspace-hack current (cargo install --locked cargo-hakari)
 	cd $(ROOT) && cargo clippy --all-targets -- -D warnings
@@ -62,6 +63,7 @@ deploy-client: ## Build the GPUI client and install it as /Applications/Wheel.ap
 snapshot-deploy-client:
 	bash $(ROOT)/tools/install-app.sh release
 	bash $(ROOT)/tools/linux-server.sh deploy
+	bash $(ROOT)/tools/linux-server.sh plugins
 
 deploy-dev: ## Build the dev GPUI client (DEV icon, .dev id, its own wheeld) and install it as /Applications/Wheel Dev.app
 	bash $(ROOT)/tools/snapshot-run.sh dev $(MAKE) snapshot-deploy-dev
@@ -75,11 +77,15 @@ restart-server: ## Restart Wheel.app's wheeld from its bundle, then restart-serv
 restart-server-dev: ## Restart Wheel Dev.app's wheeld from its bundle
 	bash $(ROOT)/tools/restart-server.sh dev
 
-deploy-linux: ## Cross-compile wheeld and stage it on the Linux host (WHEEL_LINUX_HOST) without running it
+deploy-linux: ## Cross-compile wheeld and stage it on the Linux host (WHEEL_LINUX_HOST) without running it, then deploy-linux-plugins
 	bash $(ROOT)/tools/snapshot-run.sh release $(MAKE) snapshot-deploy-linux
 
 snapshot-deploy-linux:
 	bash $(ROOT)/tools/linux-server.sh deploy
+	bash $(ROOT)/tools/linux-server.sh plugins
+
+deploy-linux-plugins: ## Build this Mac's machine plugins (~/.wheel/plugins) for the Linux host and install them there
+	bash $(ROOT)/tools/linux-server.sh plugins
 
 restart-server-linux: ## Run the staged wheeld on the Linux host: its systemd --user unit restarts
 	bash $(ROOT)/tools/linux-server.sh restart
