@@ -134,6 +134,12 @@ impl ImageState {
         self.load((dir.to_owned(), path.to_owned()))
     }
 
+    /// How many images have loaded or failed: it grows as each answer arrives, so a layout that
+    /// measured its images can tell one of them may have changed size.
+    pub fn settled(&self) -> usize {
+        self.loads.borrow().values().filter(|l| !matches!(l, Load::Waiting)).count()
+    }
+
     /// What a plugin page's image of the file at absolute `path` on wheeld's machine shows now;
     /// one not asked about yet is queued for wheeld.
     pub fn page(&self, path: &str) -> Load {

@@ -16,6 +16,9 @@ pub(super) const CURSOR_WIDTH: Pixels = px(1.5);
 pub(crate) struct BlinkCursor {
     visible: bool,
     paused: bool,
+    /// Between `start` and `stop`: only a focused input blinks, so a pause elsewhere (an edit
+    /// the app makes to an unfocused input) leaves it still.
+    on: bool,
     epoch: usize,
 
     _task: Task<()>,
@@ -26,6 +29,7 @@ impl BlinkCursor {
         Self {
             visible: false,
             paused: false,
+            on: false,
             epoch: 0,
             _task: Task::ready(()),
         }
@@ -33,11 +37,15 @@ impl BlinkCursor {
 
     /// Start the blinking
     pub fn start(&mut self, cx: &mut Context<Self>) {
+        self.on = true;
         self.blink(self.epoch, cx);
     }
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
+        self.on = false;
+        self.paused = false;
         self.epoch = 0;
+        self._task = Task::ready(());
         cx.notify();
     }
 
@@ -72,6 +80,9 @@ impl BlinkCursor {
 
     /// Pause the blinking, and delay 500ms to resume the blinking.
     pub fn pause(&mut self, cx: &mut Context<Self>) {
+        if !self.on {
+            return;
+        }
         self.paused = true;
         self.visible = true;
         cx.notify();

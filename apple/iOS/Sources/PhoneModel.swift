@@ -1138,7 +1138,7 @@ final class PhoneModel {
     }
 
     /// Keeps one `PluginPaneLink` per plugin pane in the layout. A pane that leaves, or comes to run another plugin pane,
-    /// closes its link; a new one asks wheeld for its script once a connection is up.
+    /// or moves to another space, closes its link; a new one asks wheeld for its script once a connection is up.
     private func syncPluginPanes() {
         var wanted: [String: (plugin: String, pane: String, space: SpaceInfo)] = [:]
         for space in spaces {
@@ -1148,7 +1148,8 @@ final class PhoneModel {
         }
         for (pane, link) in pluginPanes {
             guard let want = wanted[pane], link.plugin.context["plugin"] == .string(want.plugin),
-                  link.plugin.context["plugin_pane"] == .string(want.pane) else {
+                  link.plugin.context["plugin_pane"] == .string(want.pane),
+                  link.plugin.context["space"] == .string(want.space.id) else {
                 link.close()
                 pluginPanes[pane] = nil
                 pluginLogged[pane] = nil

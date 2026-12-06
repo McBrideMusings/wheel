@@ -142,7 +142,7 @@ then `[78,19]`): 8 resizes for 4 terminals.
 ## build
 
 `perf-build.sh` runs one `wheel-cli` integration test and `cargo build` once each to fill the
-target, then the same test, `cargo build`, `cargo build -p turn-feed` and `cargo build -p wheeld`,
+target, then the same test, `cargo build`, `cargo build -p wheel-commands` and `cargo build -p wheeld`,
 counts the crates those last four compile, and counts the `libwheeld` and `libclap` rlibs the run wrote. The `cli` tests build the fake agent with an inner
 `cargo build` (`fake_agent()` in `cli/tests/cli.rs`); a variable Cargo sets for the test process
 reaching that build makes a build script see a changed environment, and the two builds then
@@ -152,7 +152,7 @@ recompile each other's crates on every run.
 | --- | --- | --- | --- |
 | crates the test run compiles | 0 | 0 | 15 (ring, rustls, rcgen, ureq, wheeld …: `CARGO_MANIFEST_DIR` passed on) |
 | crates the build after it compiles | 0 | 0 | 7 |
-| crates `cargo build -p turn-feed` then `-p wheeld` compile after it | 0 | not yet measured | |
+| crates `cargo build -p wheel-commands` then `-p wheeld` compile after it | 0 | not yet measured | |
 | `libwheeld` and `libclap` rlibs the run writes | 1 each | 1 and 1 | 5 and 4 in the main checkout's `target/debug/deps` |
 
 Every build compiles each dependency with one set of features because every workspace member

@@ -8,7 +8,7 @@ import SwiftUI
 // colour name; padding: n | [v, h] | [top, right, bottom, left] | {horizontal|vertical|top|bottom|leading|trailing: n};
 // frame: {width, height, minWidth, idealWidth, maxWidth, minHeight, idealHeight, maxHeight ("infinity" or n), alignment};
 // fixedSize: true | {horizontal, vertical}; overlay: {stroke: colour,
-// cornerRadius}; clipShape: {cornerRadius}; textFieldStyle: automatic, plain or roundedBorder; opacity; lineLimit; truncationMode (head, middle, tail); multilineTextAlignment; textSelection; textCase; tracking; help;
+// cornerRadius}; clipShape: {cornerRadius} or {topLeadingRadius, topTrailingRadius, bottomLeadingRadius, bottomTrailingRadius} (each absent one 0); textFieldStyle: automatic, plain or roundedBorder; opacity; lineLimit; truncationMode (head, middle, tail); multilineTextAlignment; textSelection; textCase; tracking; help;
 // disabled, accessibilityLabel; hoverEffect: "highlight" (a rounded fill while the pointer is over an enabled control: SwiftUI's own
 // effect on iOS, drawn here on macOS, where SwiftUI has none) or "none" (no hover feedback, the default one included: see
 // `paneHover`); pointerStyle: "link" (the pointing-hand cursor, macOS); onHover: a table raised with `hovering` each time the
@@ -196,6 +196,11 @@ struct PaneModifiers: ViewModifier {
             }
         case "clipShape":
             if let r = arg.dictionaryValue?["cornerRadius"]?.numberValue { return AnyView(v.clipShape(RoundedRectangle(cornerRadius: r, style: .continuous))) }
+            let corners = ["topLeadingRadius", "bottomLeadingRadius", "bottomTrailingRadius", "topTrailingRadius"].map { arg.dictionaryValue?[$0]?.numberValue }
+            if corners.contains(where: { $0 != nil }) {
+                let r = corners.map { $0 ?? 0 }
+                return AnyView(v.clipShape(UnevenRoundedRectangle(topLeadingRadius: r[0], bottomLeadingRadius: r[1], bottomTrailingRadius: r[2], topTrailingRadius: r[3], style: .continuous)))
+            }
         case "disabled": if arg.boolValue == true { return AnyView(v.disabled(true)) } else { return v }
         case "opacity": if let n = arg.numberValue { return AnyView(v.opacity(n)) }
         case "animation":

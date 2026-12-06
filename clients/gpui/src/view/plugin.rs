@@ -25,6 +25,7 @@ impl std::ops::Deref for PluginHosts {
     }
 }
 
+
 impl PluginHosts {
     pub fn get_mut(&mut self, pane: &str) -> Option<&mut PluginHost> {
         let host = self.hosts.get_mut(pane)?;
@@ -56,6 +57,11 @@ impl PluginHosts {
     /// `pane`'s page draws again on the next notify: something it shows changed outside its host.
     pub fn mark(&mut self, pane: &str) {
         self.changed.insert(pane.to_owned());
+    }
+    /// Each page whose host `reads` draws again on the next notify.
+    pub fn mark_where(&mut self, reads: impl Fn(&PluginHost) -> bool) {
+        let marked: Vec<String> = self.hosts.iter().filter(|(_, h)| reads(h)).map(|(p, _)| p.clone()).collect();
+        self.changed.extend(marked);
     }
     /// Every page draws again on the next notify.
     pub fn mark_all(&mut self) {
@@ -112,6 +118,8 @@ pub struct PluginHost {
     pub(super) fits: Rc<RefCell<HashMap<String, Fit>>>,
     /// Each Table's list scroll, by node id.
     tables: RefCell<HashMap<String, gpui::UniformListScrollHandle>>,
+    /// Each vertical List's laid-out rows, by node id: only the rows near its viewport lay out.
+    pub(super) lists: RefCell<HashMap<String, super::plugin_draw::LazyList>>,
     /// The width a check draws the page at instead of the pane's.
     pub(super) width: Option<f32>,
     /// The width the page was last drawn at.
@@ -300,8 +308,17 @@ impl PluginHost {
 
     /// Moves the pane's own scroll; false when the view fills the pane, which has none.
     pub fn scroll_to(&self, to: ScrollTo) -> bool {
+        // A page that fills the pane scrolls in its first vertical List.
         if self.pane.fills_pane() {
-            return false;
+            let tree = &self.pane.tree;
+            let lists = self.lists.borrow();
+            let Some(list) = tree.all().filter(|n| n.component == "List").find_map(|n| lists.get(&n.id)) else { return false };
+            match to {
+                ScrollTo::Top => list.state.scroll_to(gpui::ListOffset::default()),
+                ScrollTo::Bottom => list.state.scroll_to_end(),
+                ScrollTo::By(dy) => list.state.scroll_by(px(dy as f32)),
+            }
+            return true;
         }
         let at = self.scroll_metrics().map_or(0., |m| m.offset);
         let y = to.target(at, f64::from(f32::from(self.scroll.max_offset().y)));
@@ -322,6 +339,7 @@ impl PluginHost {
         self.hovered.retain(|id| tree.node(id).is_some());
         self.fits.borrow_mut().retain(|id, _| tree.node(id).is_some());
         self.tables.borrow_mut().retain(|id, _| tree.node(id).is_some());
+        self.lists.borrow_mut().retain(|id, _| tree.node(id).is_some_and(|n| n.component == "List"));
         self.canvases.borrow_mut().retain(|id, _| tree.node(id).is_some_and(|n| n.component == "Canvas"));
         self.embeds.retain(|id, e| tree.node(id).is_some_and(|n| n.component == e.component));
         self.overlays = super::plugin_embeds::overlay_layers(tree).into_iter().map(|id| {
@@ -363,18 +381,25 @@ impl Client {
     /// source and draws the tree in the pane's body. False when `pane` runs no script.
     pub(super) fn host_plugin(&mut self, pane: &str) -> bool {
         let Some(runs) = self.pane_runs(pane) else { return false };
-        if self.plugins.get(pane).is_some_and(|h| h.runs == runs) {
+        // A pane that moved to another space keeps its id, and its script's `data.space` is the space it ran in.
+        let in_space = self.pane_space(pane).map(|s| s.id.as_str());
+        if self.plugins.get(pane).is_some_and(|h| h.runs == runs && h.pane.context.get("space").and_then(Json::as_str) == in_space) {
             return true;
         }
         self.preview_plugin(pane)
+    }
+
+    /// The space `pane` lives in: the one a view's address names, else the one whose layout holds it.
+    fn pane_space(&self, pane: &str) -> Option<&Space> {
+        let space_of = wheel_proto::parse_view_address(pane).map(|(space, _, _)| space);
+        self.spaces.iter().find(|s| space_of.map_or_else(|| s.all().any(|l| l.id == pane), |id| s.id == id))
     }
 
     /// Runs pane `pane`'s script afresh, ending the run it had: a check's clean start. False when
     /// `pane` runs no script.
     pub fn preview_plugin(&mut self, pane: &str) -> bool {
         let Some(runs) = self.pane_runs(pane) else { return false };
-        let space_of = wheel_proto::parse_view_address(pane).map(|(space, _, _)| space);
-        let Some(space) = self.spaces.iter().find(|s| space_of.map_or_else(|| s.all().any(|l| l.id == pane), |id| s.id == id)) else { return false };
+        let Some(space) = self.pane_space(pane) else { return false };
         let mut host = PluginHost { runs: runs.clone(), ..Default::default() };
         // The context the script's `view` gets as `data`.
         let mut ids = runs.0.splitn(2, '/');
@@ -802,6 +827,14 @@ impl Client {
         }
     }
 
+    /// Row `ix` of the lazy List `id` in pane `pane`, built as its list lays it out.
+    pub(super) fn plugin_list_row(&mut self, pane: &str, id: &str, ix: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let Some(host) = self.plugins.get(pane) else { return gpui::div().into_any_element() };
+        let width = host.drawn.get();
+        let d = super::plugin_draw::Draw { pane, tree: &host.pane.tree, host, controls: &self.controls, symbols: &self.symbols, width, images: &self.images };
+        d.list_row(id, ix, cx)
+    }
+
     /// Lines `range` of Table `id` in pane `pane`, for its list.
     pub(super) fn plugin_table_rows(&mut self, pane: &str, id: &str, range: Range<usize>, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let Some(host) = self.plugins.get(pane) else { return vec![] };
@@ -933,7 +966,8 @@ impl Client {
                 (Some(c), Some(k)) => self.plugin_raise(pane, &c, &k, args.get("context").unwrap_or(&Json::Null), cx),
                 _ => false,
             },
-            "scroll" => ScrollTo::from_args(args).is_some_and(|to| self.plugins[pane].scroll_to(to)),
+            // `get_mut` marks the page: a scroll moves what its cached view shows.
+            "scroll" => ScrollTo::from_args(args).is_some_and(|to| self.plugins.get_mut(pane).is_some_and(|h| h.scroll_to(to))),
             "agent_send" => match (component, value) {
                 (Some(c), Some(v)) => self.plugin_agent_send(pane, &c, &v),
                 _ => false,
@@ -1045,6 +1079,11 @@ mod tests {
         assert!(!hosts.take_changed()("p1"), "what a page's own draw changed is drawn");
         hosts.mark_all();
         assert!(hosts.take_changed()("p1"), "a change every page reads marks each");
+        hosts.get_mut("p2").unwrap().width = Some(10.);
+        let _ = hosts.take_changed();
+        hosts.mark_where(|h| h.width.is_some());
+        let changed = hosts.take_changed();
+        assert!(changed("p2") && !changed("p1"), "a change some pages read marks those alone");
     }
 
     #[test]
