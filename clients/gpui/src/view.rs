@@ -91,6 +91,10 @@ impl ClientWindow {
     pub fn open(cx: &mut App, options: gpui::WindowOptions, client: impl FnOnce(&mut Window, &mut App) -> gpui::Entity<Client>) -> anyhow::Result<Self> {
         let handle = cx.open_window(options, |window, cx| {
             let client = client(window, cx);
+            // Anything that notifies the client may change what an agent body shows, so every
+            // agent body draws again, and a plugin page whose own state changed; a notify that
+            // reaches only a body (its working arc, its scroll) redraws that body alone.
+            client.update(cx, |_, cx| cx.observe_self(|client: &mut Client, cx| client.invalidate_changed_bodies(cx)).detach());
             cx.new(|cx| Root::new(client, window, cx))
         })?;
         Ok(Self(handle))
@@ -685,8 +689,13 @@ impl Client {
                     // A `status` reply carries every status; a `spaces` broadcast carries none.
                     let fresh = matches!(message.as_ref(), ServerMsg::Status { .. });
                     self.apply(layout, !fresh);
-                    // A page reads the layout (an embed's pane) and wheeld's offer.
-                    self.plugins.mark_all();
+                    // A page reads the layout only through its pane embeds; a `status` reply also carries
+                    // wheeld's offer, which any page reads. Another agent's broadcast redraws no other page.
+                    if fresh {
+                        self.plugins.mark_all();
+                    } else {
+                        self.plugins.mark_where(|h| h.pane.tree.all().any(|n| plugin_embeds::is_pane_embed(&n.component)));
+                    }
                     self.prune_plugins();
                     // A wheeld that carries the lists in `status` needs no asking; an older one is asked.
                     if let ServerMsg::Status { views, .. } = message.as_ref() {

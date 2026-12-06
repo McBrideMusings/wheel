@@ -512,6 +512,9 @@ impl Draw<'_> {
             Some(Json::Number(v)) => v.as_f64().and_then(|f| parts.get((f as usize).wrapping_sub(1))).map(|s| s.to_string()),
             _ => None,
         };
+        if !horizontal {
+            return self.lazy_list(n, &parts, target, spacing, inner, outer, cx);
+        }
         let (handle, last) = self.host.scrolled.borrow().get(&n.id).cloned().unwrap_or_default();
         if target != last && let Some(ix) = target.as_ref().and_then(|t| parts.iter().position(|p| p == t)) {
             handle.scroll_to_top_of_item(ix);
@@ -526,6 +529,53 @@ impl Draw<'_> {
         // The next draw scrolls only when `scrollTo` changes, and keeps what the person scrolled.
         self.host.scrolled.borrow_mut().insert(n.id.clone(), (handle, target));
         l.into_any_element()
+    }
+
+    /// A vertical List as GPUI's `list`: every row is built, but only the rows within `OVERDRAW` of
+    /// its viewport lay out and paint, each kept at its last measured height while away, so a long
+    /// feed costs what it shows. Rows keep their place by id across draws.
+    #[allow(clippy::too_many_arguments)]
+    fn lazy_list(&self, n: &ViewNode, parts: &[&str], target: Option<String>, spacing: f32, inner: Env, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+        let ids: Vec<String> = self.kids(parts.iter().copied()).iter().map(|k| k.id.clone()).collect();
+        let mut lists = self.host.lists.borrow_mut();
+        let memo = lists.entry(n.id.clone()).or_insert_with(|| LazyList { state: gpui::ListState::new(0, gpui::ListAlignment::Top, px(OVERDRAW)), ids: vec![], target: None, spacing, env: inner, revision: None });
+        if memo.sync(ids, (self.tree.revision(), self.images.settled())) {
+            // A row's file images load as the list is drawn, not as the row nears the screen: a row
+            // whose image came late would show a gap, then grow under the person's scroll.
+            for id in &memo.ids {
+                self.ask_images(id);
+            }
+        }
+        (memo.spacing, memo.env) = (spacing, inner);
+        if target != memo.target && let Some(ix) = target.as_ref().and_then(|t| memo.ids.iter().position(|id| id == t)) {
+            memo.state.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
+        }
+        memo.target = target;
+        // A row is built only when the list lays it out, so a page's cost follows what shows, not its length.
+        let (pane, list) = (self.pane.to_owned(), n.id.clone());
+        let l = gpui::list(memo.state.clone(), cx.processor(move |this: &mut Client, ix: usize, _, cx| this.plugin_list_row(&pane, &list, ix, cx)));
+        tall(greedy(div().flex().flex_col(), outer), outer).id(el_id(self.pane, &n.id, "list")).child(l.size_full()).into_any_element()
+    }
+
+    /// Queue the file image of every Image under node `id` for wheeld.
+    fn ask_images(&self, id: &str) {
+        let Some(n) = self.tree.node(id) else { return };
+        if n.component == "Image" && let Some(path) = n.string("url").and_then(file_url_path) {
+            self.images.page(&path);
+        }
+        for part in n.parts() {
+            self.ask_images(part);
+        }
+    }
+
+    /// Row `ix` of the lazy List `list`, as its last draw left the rows.
+    pub(super) fn list_row(&self, list: &str, ix: usize, cx: &mut Context<Client>) -> gpui::AnyElement {
+        let lists = self.host.lists.borrow();
+        let Some(memo) = lists.get(list) else { return div().into_any_element() };
+        let Some(k) = memo.ids.get(ix).and_then(|id| self.tree.node(id)) else { return div().into_any_element() };
+        let (last, spacing, env) = (ix + 1 == memo.ids.len(), memo.spacing, memo.env);
+        drop(lists);
+        div().w_full().when(!last, |d| d.pb(px(spacing))).child(self.node(k, env, cx)).into_any_element()
     }
 
     /// `body` inside node `n`'s modifiers, in their order: the first is innermost. Also whether the
@@ -551,6 +601,11 @@ impl Draw<'_> {
                 }
                 if d.get("maxHeight").and_then(Json::as_str) == Some("infinity") {
                     fills = true;
+                }
+                // Content that already takes a column's width fills a frame that only takes the
+                // width: its alignment has no room to act, so the wrapper is a layout node for nothing.
+                if inner_wide && !env.in_row && d.get("maxWidth").and_then(Json::as_str) == Some("infinity") && d.keys().all(|k| k == "maxWidth" || k == "alignment") {
+                    continue;
                 }
             }
             el = match self.modifier(n, i, name, arg, el, env, inner_wide, inner_fills, cx) {
@@ -599,9 +654,10 @@ impl Draw<'_> {
                 }
                 None => return Err(el),
             },
-            "clipShape" => match arg.get("cornerRadius").and_then(Json::as_f64) {
-                Some(r) => wrap().rounded(px(r as f32)).overflow_hidden().child(el).into_any_element(),
-                None => return Err(el),
+            "clipShape" => match (arg.get("cornerRadius").and_then(Json::as_f64), corner_radii(arg)) {
+                (Some(r), _) => wrap().rounded(px(r as f32)).overflow_hidden().child(el).into_any_element(),
+                (None, Some([tl, tr, bl, br])) => wrap().rounded_tl(px(tl)).rounded_tr(px(tr)).rounded_bl(px(bl)).rounded_br(px(br)).overflow_hidden().child(el).into_any_element(),
+                (None, None) => return Err(el),
             },
             "disabled" => if arg.as_bool() == Some(true) { wrap().opacity(0.4).child(el).into_any_element() } else { el },
             "opacity" => match arg.as_f64() { Some(o) => wrap().opacity(o as f32).child(el).into_any_element(), None => return Err(el) },
@@ -753,6 +809,13 @@ fn font_of(arg: &Json) -> Option<(f32, f32)> {
 
 /// `frame`'s box around `el`: its sizes, and its content placed by `alignment` (leading when
 /// absent, as WheelUI's frame defaults, not SwiftUI's centre).
+/// A `clipShape`'s corners as SwiftUI's `UnevenRoundedRectangle` names them, top leading, top
+/// trailing, bottom leading, bottom trailing, each absent one 0; None when it names none.
+fn corner_radii(arg: &Json) -> Option<[f32; 4]> {
+    let r = ["topLeadingRadius", "topTrailingRadius", "bottomLeadingRadius", "bottomTrailingRadius"].map(|k| arg.get(k).and_then(Json::as_f64));
+    r.iter().any(Option::is_some).then(|| r.map(|v| v.unwrap_or(0.) as f32))
+}
+
 fn frame(d: &Map<String, Json>, el: gpui::AnyElement, env: Env, in_row: bool, wide: bool, fills: bool) -> gpui::AnyElement {
     let len = |k: &str| d.get(k).and_then(|v| if v.as_str() == Some("infinity") { Some(f32::INFINITY) } else { v.as_f64().map(|f| f as f32) });
     let mut b = div().flex().flex_col();
@@ -820,6 +883,26 @@ fn has_scheme(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clip_shape_names_each_corner_or_none() {
+        assert_eq!(corner_radii(&serde_json::json!({"cornerRadius": 4})), None);
+        assert_eq!(corner_radii(&serde_json::json!({"topLeadingRadius": 10, "bottomTrailingRadius": 2})), Some([10., 0., 0., 2.]));
+    }
+
+    #[test]
+    fn a_lazy_list_keeps_its_rows_by_id_and_splices_the_rest() {
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut l = LazyList { state: gpui::ListState::new(0, gpui::ListAlignment::Top, px(OVERDRAW)), ids: vec![], target: None, spacing: 0., env: Env { color: 0, size: 0., disabled: false, in_row: false, in_form: false, plain_fields: false }, revision: None };
+        l.sync(ids(&["a", "b", "c"]), (1, 0));
+        assert_eq!(l.state.item_count(), 3);
+        l.sync(ids(&["a", "x", "y", "c"]), (2, 0));
+        assert_eq!((l.state.item_count(), l.ids.len()), (4, 4), "one row replaced by two in the middle");
+        l.sync(ids(&["new", "a", "x", "y", "c"]), (3, 0));
+        assert_eq!(l.state.item_count(), 5, "a row on top");
+        l.sync(ids(&[]), (4, 0));
+        assert_eq!(l.state.item_count(), 0);
+    }
 
     #[test]
     fn a_file_url_is_a_path_on_wheelds_machine_and_a_web_url_is_not() {
@@ -926,5 +1009,43 @@ mod tests {
         assert!(unknown.is_empty(), "the gallery names {unknown:?}, which COMPONENTS does not list");
         let unknown: Vec<&String> = mods.iter().filter(|m| !MODIFIERS.contains(&m.as_str()) && !MARKED.contains(&m.as_str())).collect();
         assert!(unknown.is_empty(), "the gallery names modifiers {unknown:?}, which MODIFIERS does not list");
+    }
+}
+
+/// How far past a lazy List's viewport its rows still lay out and paint, in points: a WebView row
+/// counts as near the screen within a viewport of it (`plugin_embeds::near_body`).
+const OVERDRAW: f32 = 800.;
+
+/// A vertical List's GPUI list state, the row ids it holds and the `scrollTo` it last obeyed.
+pub(super) struct LazyList {
+    pub(super) state: gpui::ListState,
+    pub(super) ids: Vec<String>,
+    pub(super) target: Option<String>,
+    /// The gap under every row but the last, and what the rows inherit, as the List last drew.
+    pub(super) spacing: f32,
+    pub(super) env: Env,
+    /// The tree's revision and the count of settled images when the rows were last measured.
+    pub(super) revision: Option<(u64, usize)>,
+}
+
+impl LazyList {
+    /// Rows `ids` for this draw, with `revision` the tree's revision and the count of settled
+    /// images: the rows the last draw also held keep their place, the ones that came or went
+    /// between them are spliced, and when either changed since, every row is measured again
+    /// where it shows. A draw that changed neither (a scroll) measures again only the rows on
+    /// screen, as the list always does. True when either changed.
+    pub(super) fn sync(&mut self, ids: Vec<String>, revision: (u64, usize)) -> bool {
+        if ids != self.ids {
+            let (old, new) = (self.ids.len(), ids.len());
+            let head = self.ids.iter().zip(&ids).take_while(|(a, b)| a == b).count();
+            let tail = self.ids[head..].iter().rev().zip(ids[head..].iter().rev()).take_while(|(a, b)| a == b).count();
+            self.state.splice(head..old - tail, new - head - tail);
+            self.ids = ids;
+        }
+        let written = self.revision.replace(revision) != Some(revision);
+        if written {
+            self.state.remeasure_items(0..self.ids.len());
+        }
+        written
     }
 }

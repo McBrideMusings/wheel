@@ -63,6 +63,9 @@ pub struct Embed {
     pub bounds: Rc<Cell<[f32; 4]>>,
     /// The frame (`Client::frames`) whose paint last drew the embed.
     pub drawn: Rc<Cell<Option<u64>>>,
+    /// The clip it last drew under (its scrolling ancestors' bounds), in window points: the part of
+    /// its native view outside it is cut away, so a scrolled view never covers the page around it.
+    pub clip: Rc<Cell<Option<[f32; 4]>>>,
     /// Whether the latest frame drew the embed, as counted when this frame began (`count`): an
     /// embed the page holds but did not draw (an unpicked tab, a closed sheet) shows nothing.
     pub counted: bool,
@@ -78,7 +81,7 @@ pub struct Embed {
 
 impl Embed {
     fn new(component: &str) -> Self {
-        Self { component: component.to_owned(), bounds: Rc::new(Cell::new([0.; 4])), drawn: Rc::default(), counted: false, term: None, artifact: None, stream: None, content_height: None }
+        Self { component: component.to_owned(), bounds: Rc::new(Cell::new([0.; 4])), drawn: Rc::default(), clip: Rc::new(Cell::new(None)), counted: false, term: None, artifact: None, stream: None, content_height: None }
     }
 
     /// Whether frame `frame`'s paint drew the embed.
@@ -233,6 +236,14 @@ pub(super) fn web_choice(url: &str, artifact: &str) -> WebChoice {
 /// `holes` (the cards and bars over the host pane) cut out of it: the parts the page's scroll has
 /// carried past the body's edges are cut too, and an embed with no part inside the body, or none
 /// drawn yet, hides. No body (the host has no slot) hides it.
+/// Page body `body` cut to clip `clip` (x, y, width, height), when the embed drew under one.
+pub(super) fn clipped(body: [f64; 4], clip: Option<[f32; 4]>) -> [f64; 4] {
+    let Some(c) = clip.map(|c| c.map(f64::from)) else { return body };
+    let (x, y) = (body[0].max(c[0]), body[1].max(c[1]));
+    let (x1, y1) = ((body[0] + body[2]).min(c[0] + c[2]), (body[1] + body[3]).min(c[1] + c[3]));
+    [x, y, (x1 - x).max(0.), (y1 - y).max(0.)]
+}
+
 pub(super) fn place_embed(bounds: [f32; 4], body: Option<[f64; 4]>, holes: &[[f64; 4]], hidden: bool, alpha: f64) -> Placement {
     let b = bounds.map(f64::from);
     let Some(body) = body else { return (b, true, vec![], alpha) };
@@ -604,7 +615,8 @@ impl Client {
             let Some(a) = host.embeds.get(&n.id).and_then(|e| e.artifact.as_ref()) else { continue };
             let f = facts(&n.id);
             let e = &host.embeds[&n.id];
-            let mut o = json!({"artifact": a.name, "loads": f.get("loads").cloned().unwrap_or(json!(0)), "shown": e.shown(), "content_height": e.content_height});
+            let placed = self.embed_slots.get(&embed_key(pane, &n.id)).and_then(|(_, p)| p.as_ref()).map(|p| json!({"rect": p.0, "hidden": p.1, "holes": p.2}));
+            let mut o = json!({"artifact": a.name, "loads": f.get("loads").cloned().unwrap_or(json!(0)), "shown": e.shown(), "content_height": e.content_height, "placed": placed});
             if let Some(id) = &a.id { o["id"] = json!(id); }
             if let Some(error) = &a.error { o["error"] = json!(error); }
             if let Some(status) = f.get("status").filter(|s| !s.is_null()) { o["status"] = status.clone(); }
@@ -865,7 +877,8 @@ impl Client {
                 }
                 // What the page stacks over its embeds (a ZStack's later layers) is cut out of them, so it shows and takes clicks.
                 let holes: Vec<[f64; 4]> = page.map_or(&[][..], |p| &p.2).iter().copied().chain(host.overlays.values().filter(|o| o.drawn.get() == Some(self.frames)).map(|o| o.bounds.get().map(f64::from))).collect();
-                let placement = place_embed(bounds, body, &holes, hidden, page.map_or(1., |p| p.3));
+                let clip = host.embeds.get(&n.id).and_then(|e| e.clip.get());
+                let placement = place_embed(bounds, body.map(|b| clipped(b, clip)), &holes, hidden, page.map_or(1., |p| p.3));
                 wanted.insert(embed_key(h, &n.id), (what, placement));
             }
         }
@@ -915,11 +928,13 @@ impl Draw<'_> {
                 cx.notify();
             })).child(view).into_any_element(),
         };
-        let cells = self.host.embeds.get(&n.id).map(|e| (e.bounds.clone(), e.drawn.clone()));
+        let cells = self.host.embeds.get(&n.id).map(|e| (e.bounds.clone(), e.drawn.clone(), e.clip.clone()));
         let client = cx.entity().downgrade();
         // Only the copy a frame paints gets here: a ViewThatFits' measured copies are laid out, never painted.
-        let mark = canvas(move |b, _, cx| {
-            let Some((cell, drawn)) = cells else { return };
+        let mark = canvas(move |b, window, cx| {
+            let Some((cell, drawn, clip)) = cells else { return };
+            let m = window.content_mask().bounds;
+            clip.set(Some([f32::from(m.origin.x), f32::from(m.origin.y), f32::from(m.size.width), f32::from(m.size.height)]));
             if let Some(c) = client.upgrade() {
                 drawn.set(Some(c.read(cx).frames));
             }
@@ -1013,6 +1028,20 @@ mod tests {
         assert!(!near_body([0., 1400., 400., 200.], body), "past a screen below");
         assert!(!near_body([0., -800., 400., 200.], body), "past a screen above");
         assert!(!near_body([0.; 4], body), "never drawn");
+    }
+
+    #[test]
+    fn an_embed_is_cut_to_the_scroll_it_drew_in() {
+        let body = [0., 100., 400., 600.];
+        assert_eq!(clipped(body, None), body, "no clip");
+        assert_eq!(clipped(body, Some([0., 0., 0., 0.]))[2..], [0., 0.], "an embed drawn under an empty clip keeps no part of the body");
+        // A list below a 90-point header: the body's top 90 points are not the list's.
+        assert_eq!(clipped(body, Some([0., 190., 400., 510.])), [0., 190., 400., 510.]);
+        let (_, hidden, cut, _) = place_embed([0., 150., 400., 300.], Some(clipped(body, Some([0., 190., 400., 510.]))), &[], false, 1.);
+        assert!(!hidden);
+        assert_eq!(cut, vec![[0., 150., 400., 40.]], "the part over the header is cut away");
+        let (_, hidden, _, _) = place_embed([0., -300., 400., 300.], Some(clipped(body, Some([0., 0., 0., 0.]))), &[], false, 1.);
+        assert!(hidden, "an embed whose row is clipped away entirely hides");
     }
 
     #[test]

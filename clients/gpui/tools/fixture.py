@@ -11,10 +11,10 @@ REPO = pathlib.Path(__file__).resolve().parents[3]
 # The repository's cargo target directory: the client's own CARGO_TARGET_DIR is another workspace's.
 TARGET = pathlib.Path(os.environ.get('WHEEL_FIXTURE_TARGET', REPO / 'target'))
 # `-p wheeld` builds every binary of that package, `wheel-fake-agent` included.
-BUILD = 'cargo build -p wheeld -p wheel-cli -p wheel-commands -p turn-feed --bins'
+BUILD = 'cargo build -p wheeld -p wheel-cli -p wheel-commands --bins'
 # The plugin panes the check opens in the GPUI client, one after another in one pane, as `<plugin>/<pane>`:
-# the component gallery whole, the turn feed and kennel's Harness pane.
-PLUGIN_PANES = ['gallery/gallery', 'turn-feed/feed', 'kennel/kennel']
+# the component gallery whole and kennel's Harness pane.
+PLUGIN_PANES = ['gallery/gallery', 'kennel/kennel']
 # The rows of the `tall` plugin's one pane.
 TALL_ROWS = 80
 
@@ -163,10 +163,8 @@ def fixture():
         (root / 'machine.toml').write_text(machine_file())
         # The repo's plugin packages, installed the way a machine installs one: a folder beside the machine file.
         (root / 'plugins').mkdir()
-        for name in ['gallery', 'turn-feed', 'kennel']:
+        for name in ['gallery', 'kennel']:
             (root / f'plugins/{name}').symlink_to(REPO / f'plugins/{name}')
-        # The turn feed's posts stay in the fixture, never in ~/.wheel.
-        env.update(TURN_FEED_DIR=str(root / 'turn-feed'))
         # A plugin whose one pane is `TALL_ROWS` Text rows and nothing that fills the pane, so the pane scrolls as a whole.
         (root / 'plugins/tall/panes').mkdir(parents=True)
         (root / 'plugins/tall/wheel-plugin.toml').write_text('[plugin]\nid = "tall"\nversion = "0.1.0"\n\n[[pane]]\nid = "tall"\ntitle = "Tall"\nscript = "panes/tall.luau"\n')

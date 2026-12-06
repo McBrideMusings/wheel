@@ -6447,7 +6447,7 @@ async fn browser_pane(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
 }
 
 /// The fixture's plugin panes, the component gallery (every component, option and modifier the client
-/// draws), the turn feed and kennel's Harness, opened one after another in one pane of a session on the
+/// draws) and kennel's Harness, opened one after another in one pane of a session on the
 /// fixture's plugins project and run by GPUI: each reaches a drawn state with no error and no
 /// unsupported component and shows its own content, and the gallery's Canvases take real pointer events. The assertions read the pane through the `plugin` op as GPUI answers it
 /// (`Client::plugin_op`, the debug server's `/plugin?action=state`), and the pictures are GPUI's own draw.
@@ -6687,12 +6687,11 @@ async fn host_plugin(connection: &mut Connection, layouts: &mut usize, window: C
 
 /// Whether the tree `entries` of plugin pane `what` shows its content rather than a loading line:
 /// the gallery its last class's heading, dialogs its Show alert, the embeds panes their AgentChat or
-/// Map, the turn feed its empty line and kennel this folder's profile.
+/// Map and kennel this folder's profile.
 fn plugin_drawn(what: &str, entries: &[PluginEntry]) -> bool {
     let text = |want: &dyn Fn(&str) -> bool| entries.iter().any(|(_, _, t)| want(t));
     let kind = |k: &str| entries.iter().any(|(_, t, _)| t == k);
     let shown = match what {
-        "feed" => text(&|t| t.starts_with("No posts yet")),
         "kennel" => text(&|t| t.contains("profile: fixture")),
         "gallery" | "gallery streams" => text(&|t| t == "Wheel's own component"),
         "dialogs" => text(&|t| t == "Show alert"),

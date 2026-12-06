@@ -331,6 +331,12 @@ local function layout_class()
             { "in a Column with a frame height: the List takes the height the Column's other children leave and scrolls, so the footer stays at the bottom",
                 put("Column", { txt("header"), put("List", { txt("row 1"), txt("row 2"), txt("row 3"), txt("row 4"), txt("row 5"), txt("row 6"), txt("row 7"), txt("row 8") }, { spacing = 4, modifiers = { { frame = { maxWidth = "infinity" } } } }), txt("footer", "caption") },
                     { spacing = 4, modifiers = { { frame = { height = 120 } } } }) },
+            { "a long vertical List lays out and draws only the rows near what shows, so 100 rows cost what a screenful does; a row keeps its place by its key when rows are added or removed around it",
+                put("List", (function()
+                    local rows = {}
+                    for i = 1, 100 do rows[i] = txt("row " .. i) end
+                    return rows
+                end)(), { spacing = 4, modifiers = { { frame = { height = 120 } } } }) },
             { "pinnedViews sectionHeaders, scrollTo: each Section's header stays at the top while its rows scroll; scrollTo names the child scrolled to the top when it changes, by its key or its place (here the second section)",
                 pinned_list() },
         } },
@@ -453,6 +459,8 @@ local function modifiers_class(state)
         mrow("textFieldStyle", "automatic, plain, roundedBorder: for every TextField inside", put("TextField", nil, { label = "Plain", value = "", modifiers = { { textFieldStyle = "plain" }, { frame = { width = 180 } } } })),
         mrow("overlay", "{stroke: colour, cornerRadius}", mod("outlined, radius 8", { padding = 10 }, { overlay = { stroke = "separator", cornerRadius = 8 } })),
         mrow("clipShape", "{cornerRadius}", mod("clipped, radius 12", { padding = 10 }, { background = "controlBackground" }, { clipShape = { cornerRadius = 12 } })),
+        mrow("clipShape", "{topLeadingRadius, topTrailingRadius, bottomLeadingRadius, bottomTrailingRadius}: SwiftUI's UnevenRoundedRectangle, each absent corner square",
+            mod("top corners 12", { padding = 10 }, { background = "controlBackground" }, { clipShape = { topLeadingRadius = 12, topTrailingRadius = 12 } })),
         mrow("opacity", "0 to 1", mod("faded", { opacity = 0.4 })),
         mrow("offset", "{x, y}: points to move the view from where layout put it", mod("moved 20 right, 4 down", { offset = { x = 20, y = 4 } })),
         mrow("dragGesture", "a table raised on release with x, y (points moved); the view follows the pointer until the script answers",
@@ -833,6 +841,12 @@ local function own_class(data, state)
                 put("WebView", nil, { artifact = "gallery-sample", height = 220 }) },
             { "height = \"content\" (artifact only): as tall as the page's document says it is (160 until it says), growing and shrinking with it; the page never scrolls inside it, so a scroll over it scrolls the pane. An embedded artifact's web view draws no background of its own: a page whose CSS sets none shows the pane under it",
                 put("WebView", nil, { artifact = "gallery-sample", height = "content" }) },
+            { "In a scrolling List, a WebView is cut to the List: scrolled past the List's top it hides under what is above the List, never over it",
+                put("Column", {
+                    txt("above the List", "caption"),
+                    put("List", { txt("scroll down"), put("WebView", nil, { artifact = "gallery-sample", height = 220 }), txt("end") },
+                        { spacing = 8, modifiers = { { frame = { height = 140 } } } }),
+                }, { spacing = 4 }) },
             { "In a ZStack, the layers over a WebView draw over the page and take its clicks: here a Button floats at its top trailing corner",
                 put("ZStack", {
                     put("WebView", nil, { artifact = "gallery-sample", height = "content" }),
