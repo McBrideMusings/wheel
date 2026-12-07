@@ -5,7 +5,7 @@
 //! The daemon names every key, its help and its default; nothing here knows a key by name except
 //! the few the window singles out (`terminal.shell`, `logs.push_url`, `status.dots`).
 use std::collections::{HashMap, HashSet};
-use wheel_proto::{AgentHome, AgentInfo, BuiltinInfo, DeviceInfo, EditedFile, GuidanceFile, HomeState, HostAccess, LogShipping, LoginPath, SettingInfo, SettingKind, UsageBoard};
+use wheel_proto::{AgentHome, AgentInfo, BuiltinInfo, DeviceInfo, EditedFile, GuidanceFile, HomeState, HostAccess, LogShipping, LoginPath, SettingInfo, SettingKind, TailnetInfo, TailnetState, UsageBoard};
 
 /// Which `wheel.toml` a field writes: this machine's, or the chosen project's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -485,9 +485,71 @@ pub struct Devices {
     pub info: Option<Remote>,
     pub picked: Option<String>,
     pub paired: Vec<DeviceInfo>,
+    /// wheeld's tailnet node, and why it last refused to turn it on or off.
+    pub tailnet: TailnetInfo,
+    pub tailnet_refusal: Option<String>,
     /// The one-time token the code carries, and when it stops working (unix ms).
     pub code: Option<(String, u64)>,
     pub code_problem: Option<String>,
+}
+
+/// What the tailnet line's one button does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TailnetPress {
+    TurnOn,
+    Open(String),
+    Copy(String),
+    /// Nothing yet: the button is drawn disabled.
+    Nothing,
+}
+
+/// The tailnet line of Settings › Devices: the same slots in every state.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TailnetLine {
+    pub state: TailnetState,
+    pub text: String,
+    /// `text` is an address.
+    pub address: bool,
+    /// `text` says what went wrong with the last press.
+    pub refused: bool,
+    pub button: &'static str,
+    pub press: TailnetPress,
+    pub primary: bool,
+    pub turn_off: bool,
+}
+
+/// The line for `info`; `offered` is whether the connected wheeld can turn the node on and off,
+/// `manages` whether it takes that from this connection, `local` whether it runs on this Mac.
+pub fn tailnet_line(info: &TailnetInfo, refusal: Option<&str>, offered: bool, manages: bool, local: bool) -> TailnetLine {
+    const ADMIN: &str = "https://login.tailscale.com/admin";
+    let line = |text: String, button, press, primary| TailnetLine { state: info.state, text, address: false, refused: false, button, press, primary, turn_off: info.state != TailnetState::Off };
+    if !offered {
+        return TailnetLine { turn_off: false, ..line("Restart wheeld to use the tailnet".into(), "Turn On", TailnetPress::Nothing, false) };
+    }
+    let mut shown = match info.state {
+        TailnetState::Off => line("Off".into(), "Turn On", TailnetPress::TurnOn, true),
+        TailnetState::Starting => line("Connecting…".into(), "Open Login Page", TailnetPress::Nothing, false),
+        TailnetState::NeedsLogin => match &info.login_url {
+            Some(url) => line(format!("Log {} in to your tailnet", if local { "this Mac" } else { "this host" }), "Open Login Page", TailnetPress::Open(url.clone()), true),
+            None => line("Log it in from the machine wheeld runs on".into(), "Open Login Page", TailnetPress::Nothing, false),
+        },
+        TailnetState::NeedsApproval => line("A tailnet admin has to approve it".into(), "Open Tailscale", TailnetPress::Open(ADMIN.into()), false),
+        TailnetState::Running => match &info.url {
+            Some(url) => TailnetLine { address: true, ..line(url.clone(), "Copy Address", TailnetPress::Copy(url.clone()), false) },
+            None => line("Connected".into(), "Copy Address", TailnetPress::Nothing, false),
+        },
+        TailnetState::Failed => line(info.problem.clone().unwrap_or_else(|| "Not working".into()), "Open Tailscale", TailnetPress::Open(ADMIN.into()), false),
+    };
+    if let Some(why) = refusal {
+        (shown.text, shown.address, shown.refused) = (why.to_owned(), false, true);
+    }
+    if !manages {
+        shown.turn_off = false;
+        if shown.press == TailnetPress::TurnOn {
+            (shown.text, shown.press, shown.primary) = ("Off · turn it on from the machine wheeld runs on".into(), TailnetPress::Nothing, false);
+        }
+    }
+    shown
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1093,6 +1155,24 @@ mod tests {
         let mut g = Guidance { preview_agent: "pi".into(), ..Guidance::new() };
         g.received("B".into(), "B".into(), vec![GuidanceFile { agent: Some("claude".into()), heading: String::new(), path: String::new(), text: String::new() }]);
         assert_eq!(g.preview_agent, "claude");
+    }
+
+    #[test]
+    fn the_tailnet_line_offers_one_press_per_state() {
+        let at = |state| TailnetInfo { state, url: Some("https://node.example".into()), login_url: Some("https://login.tailscale.com/a/x".into()), problem: Some("no certificates".into()) };
+        let line = |state| tailnet_line(&at(state), None, true, true, true);
+        assert_eq!((line(TailnetState::Off).press, line(TailnetState::Off).turn_off), (TailnetPress::TurnOn, false));
+        assert_eq!(line(TailnetState::NeedsLogin).press, TailnetPress::Open("https://login.tailscale.com/a/x".into()));
+        assert_eq!(line(TailnetState::Running).press, TailnetPress::Copy("https://node.example".into()));
+        assert_eq!(line(TailnetState::Failed).text, "no certificates");
+        assert_eq!(line(TailnetState::Starting).press, TailnetPress::Nothing);
+        let old = tailnet_line(&at(TailnetState::Off), None, false, true, true);
+        assert_eq!((old.press, old.turn_off), (TailnetPress::Nothing, false));
+        let refused = tailnet_line(&at(TailnetState::Off), Some("no"), true, true, true);
+        assert_eq!((refused.text.as_str(), refused.refused), ("no", true));
+        let far = |state| tailnet_line(&at(state), None, true, false, false);
+        assert_eq!((far(TailnetState::Off).press, far(TailnetState::Running).turn_off), (TailnetPress::Nothing, false));
+        assert_eq!(far(TailnetState::Running).press, TailnetPress::Copy("https://node.example".into()));
     }
 
     #[test]

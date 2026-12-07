@@ -140,4 +140,12 @@ extension Array where Element == SavedHost {
         let fresh = SavedHost(pairing)
         return keeping(first { $0.isSame(as: fresh) }?.keeping(pairing) ?? fresh)
     }
+
+    /// The list in `order`'s order of wheelds; a host `order` does not name keeps its place after them.
+    public func ordered(like order: [SavedHost]) -> [SavedHost] {
+        let rank = { (host: SavedHost) in order.firstIndex { $0.isSame(as: host) } ?? order.count }
+        return enumerated()
+            .sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
+            .map(\.element)
+    }
 }

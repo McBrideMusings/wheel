@@ -96,7 +96,7 @@ impl AppState {
     }
 
     /// What the page with id `id` shows and the directory of its space: a web pane's artifact, an
-    /// artifact card's, a plugin pane's embed or a plugin mode's. None for any other id.
+    /// artifact card's, or a plugin pane's embed. None for any other id.
     pub(crate) fn page_artifact(&self, id: &str) -> Option<(ArtifactRef, String)> {
         let pane = self.spaces.lock().unwrap().spaces.iter().find_map(|s| match crate::spaces::space_find(s, id) {
             Some(wheel_proto::PaneKind::Web { artifact, .. }) => Some((artifact.clone(), s.cwd.clone())),
@@ -104,22 +104,21 @@ impl AppState {
         });
         pane.or_else(|| self.card_pages.lock().unwrap().get(id).map(|p| (p.artifact.clone(), p.cwd.clone())))
             .or_else(|| self.embed_pages.lock().unwrap().get(id).map(|p| (p.artifact.clone(), p.cwd.clone())))
-            .or_else(|| self.mode_pages.lock().unwrap().get(id).map(|p| (p.artifact.clone(), p.cwd.clone())))
     }
 
-    /// The page plugin pane `pane` shows artifact `name` in (`plugin_embed`, ADR-0047): the name
+    /// The page plugin pane `pane` (or a view, by its address) shows artifact `name` in (`plugin_embed`, ADR-0047): the name
     /// resolved in the pane's space, project then machine, and a page for it kept and served as an
     /// artifact card's is. The same pane and artifact get the page they already have, which counts
     /// as its newest use; past `EMBEDS_KEPT` the least recently asked for ends.
     pub(crate) fn plugin_embed(&self, pane: &str, name: &str) -> Result<(ArtifactRef, String), String> {
-        let cwd = {
-            let spaces = self.spaces.lock().unwrap();
-            let (space, kind) = crate::spaces::shown_in(&spaces, pane).ok_or_else(|| format!("no pane {pane}"))?;
-            if crate::plugins::shown_plugin(kind).is_none() {
-                return Err(format!("{pane} shows no plugin, so it embeds no artifact"));
-            }
-            space.cwd.clone()
-        };
+        let host = crate::plugins::script_host(&self.spaces.lock().unwrap(), pane)?;
+        // A view's pages end when its space stops listing it (`views_broadcast`), so only a listed one gets any.
+        if host.kind == crate::plugins::HostKind::View
+            && !self.views_told.lock().unwrap().get(&host.space).is_some_and(|l| l.iter().any(|v| v.address == pane))
+        {
+            return Err(format!("space {} offers no view {pane}", host.space));
+        }
+        let cwd = host.cwd;
         let artifact = self.artifact_ref(None, name, &cwd)?;
         let seq = self.embed_seq.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let (id, fresh) = {

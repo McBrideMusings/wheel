@@ -2,7 +2,7 @@ import Foundation
 import Security
 import WheelKit
 
-/// Every wheeld this phone reaches, in the order they were added, kept in the Keychain as one JSON
+/// Every wheeld this phone reaches, in the order home lists them, kept in the Keychain as one JSON
 /// list of hosts, each a label and its addresses with this device's credential (ADR-0057, ADR-0062).
 enum PairingStore {
     private static func query(_ account: String) -> [String: Any] { [
@@ -28,6 +28,12 @@ enum PairingStore {
     @discardableResult
     static func keep(_ host: SavedHost) -> OSStatus {
         write(all().keeping(host))
+    }
+
+    /// Keep every host in `order`'s order, the order home lists them in.
+    @discardableResult
+    static func order(_ order: [SavedHost]) -> OSStatus {
+        write(all().ordered(like: order))
     }
 
     /// Forget `host`.

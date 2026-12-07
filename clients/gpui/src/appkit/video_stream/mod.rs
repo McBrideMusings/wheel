@@ -41,7 +41,7 @@ use std::{
         mpsc,
     },
 };
-use wheel_gpui_core::native::Embedded;
+use wheel_gpui_core::native::{Embedded, Relay};
 
 /// What a stream's reader counts, read on the main thread for the check's state.
 #[derive(Default)]
@@ -106,7 +106,7 @@ struct Link {
 }
 
 impl Link {
-    fn start(embed: u64, path: &str, stats: Arc<Stats>, renderer: Retained<AVSampleBufferVideoRenderer>, gain: f32) -> Self {
+    fn start(embed: u64, path: &str, relay: Option<Relay>, stats: Arc<Stats>, renderer: Retained<AVSampleBufferVideoRenderer>, gain: f32) -> Self {
         let no = NEXT.fetch_add(1, Ordering::Relaxed);
         let shared = Arc::new(Shared {
             stats,
@@ -121,7 +121,7 @@ impl Link {
         let (writes, queue) = mpsc::channel::<Vec<u8>>();
         let (s, p) = (shared.clone(), path.to_owned());
         let _ = std::thread::Builder::new().name("wheel.videostream.read".into()).spawn(move || {
-            let why = read(&s, &p, embed, no);
+            let why = read(&s, &p, relay.as_ref(), embed, no);
             if let Some(socket) = s.socket.get() {
                 let _ = socket.shutdown(std::net::Shutdown::Both);
             }
@@ -163,17 +163,91 @@ fn words(e: &std::io::Error) -> String {
     s.split(" (os error").next().unwrap_or(&s).to_owned()
 }
 
-/// Connects and reads until the stream ends; returns why it ended.
-fn read(s: &Arc<Shared>, path: &str, embed: u64, no: u64) -> String {
-    if path.len() >= 104 {
-        return format!("the stream socket path is too long: {path}");
+/// Opens the stream socket at `path`, or through `relay` when that path is on another machine.
+fn connect(path: &str, relay: Option<&Relay>) -> Result<UnixStream, String> {
+    if let Some(relay) = relay {
+        let ws = crate::daemon::socket(&relay.url, relay.pin.as_deref()).map_err(|e| format!("{e:#}"))?;
+        let (ours, theirs) = UnixStream::pair().map_err(|e| words(&e))?;
+        std::thread::Builder::new().name("wheel.videostream.relay".into()).spawn(move || bridge(ws, theirs)).map_err(|e| words(&e))?;
+        return Ok(ours);
     }
-    let socket = match UnixStream::connect(path) {
-        Ok(socket) => socket,
-        Err(e) => {
-            let name = std::path::Path::new(path).file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            return format!("The backend does not serve {name} yet ({})", words(&e));
+    if path.len() >= 104 {
+        return Err(format!("the stream socket path is too long: {path}"));
+    }
+    UnixStream::connect(path).map_err(|e| {
+        let name = std::path::Path::new(path).file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        format!("The backend does not serve {name} yet ({})", words(&e))
+    })
+}
+
+/// Copies bytes between the relay's WebSocket and `local`, the reader's end of a socket pair, until
+/// either side ends; ending shuts `local`, which the reader sees as the stream's end.
+fn bridge(mut ws: crate::daemon::Socket, mut local: UnixStream) {
+    use std::os::fd::AsRawFd as _;
+    use tungstenite::{Error, Message};
+    let tcp = match ws.get_ref() {
+        tungstenite::stream::MaybeTlsStream::Plain(s) => s.try_clone(),
+        tungstenite::stream::MaybeTlsStream::Rustls(s) => s.sock.try_clone(),
+        _ => return,
+    };
+    let Ok(tcp) = tcp else { return };
+    if tcp.set_nonblocking(true).is_err() || local.set_nonblocking(true).is_err() {
+        return;
+    }
+    let mut buffer = vec![0u8; 1 << 16];
+    'relay: loop {
+        // Every frame that has arrived, those tungstenite already holds included.
+        loop {
+            match ws.read() {
+                Ok(Message::Binary(bytes)) => {
+                    // The reader is a blocking thread: wait for it to drain rather than drop video.
+                    let _ = local.set_nonblocking(false);
+                    let wrote = local.write_all(&bytes);
+                    let _ = local.set_nonblocking(true);
+                    if wrote.is_err() {
+                        break 'relay;
+                    }
+                }
+                Ok(Message::Close(_)) => break 'relay,
+                Ok(_) => {}
+                Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(_) => break 'relay,
+            }
         }
+        loop {
+            match local.read(&mut buffer) {
+                Ok(0) => break 'relay,
+                Ok(n) => {
+                    if let Err(e) = ws.send(Message::Binary(buffer[..n].to_vec().into())) {
+                        if !matches!(&e, Error::Io(e) if e.kind() == std::io::ErrorKind::WouldBlock) {
+                            break 'relay;
+                        }
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(_) => break 'relay,
+            }
+        }
+        let unsent = ws.flush().is_err();
+        let mut fds = [
+            libc::pollfd { fd: tcp.as_raw_fd(), events: libc::POLLIN | if unsent { libc::POLLOUT } else { 0 }, revents: 0 },
+            libc::pollfd { fd: local.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+        ];
+        // SAFETY: two pollfds owned by this frame, for descriptors this thread keeps open.
+        if unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) } < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            break;
+        }
+    }
+    let _ = ws.close(None);
+    let _ = ws.flush();
+    let _ = local.shutdown(std::net::Shutdown::Both);
+}
+
+/// Connects and reads until the stream ends; returns why it ended.
+fn read(s: &Arc<Shared>, path: &str, relay: Option<&Relay>, embed: u64, no: u64) -> String {
+    let socket = match connect(path, relay) {
+        Ok(socket) => socket,
+        Err(why) => return why,
     };
     let _ = s.socket.set(socket);
     if s.closed.load(Ordering::SeqCst) {
@@ -530,7 +604,7 @@ impl StreamEmbed {
     /// Show `what`, a `Embedded::Stream`: another stream starts over, a new socket connects, and
     /// wheeld's refusal or a connection's end shows as the note.
     pub fn open(&self, what: &Embedded) {
-        let Embedded::Stream { stream, socket, error, input, fills, gain } = what else { return };
+        let Embedded::Stream { stream, socket, error, input, fills, gain, relay } = what else { return };
         if *self.stream.borrow() != *stream {
             self.close();
             // SAFETY: the display layer's own renderer, on the main thread.
@@ -559,7 +633,7 @@ impl StreamEmbed {
             let path = socket.clone().unwrap();
             // SAFETY: the display layer's own renderer.
             let renderer = unsafe { self.view.display().sampleBufferRenderer() };
-            *self.link.borrow_mut() = Some(Link::start(self.id, &path, self.stats.borrow().clone(), renderer, *gain));
+            *self.link.borrow_mut() = Some(Link::start(self.id, &path, relay.clone(), self.stats.borrow().clone(), renderer, *gain));
             *self.socket.borrow_mut() = Some(path);
         }
     }
@@ -736,7 +810,7 @@ mod tests {
         let stats = Arc::new(Stats::default());
         // SAFETY: a display layer used only for its renderer.
         let renderer = unsafe { AVSampleBufferDisplayLayer::new().sampleBufferRenderer() };
-        let link = Link::start(0, path.to_str().unwrap(), stats.clone(), renderer, 1.);
+        let link = Link::start(0, path.to_str().unwrap(), None, stats.clone(), renderer, 1.);
         for _ in 0..200 {
             if stats.frames.load(Ordering::Relaxed) >= 60 {
                 break;
@@ -766,7 +840,7 @@ mod tests {
             gain: AtomicU32::new(1f32.to_bits()),
             last: Mutex::new(None),
         });
-        let why = read(&s, "/private/tmp/no-such-wheel-stream/demo.sock", 0, 0);
+        let why = read(&s, "/private/tmp/no-such-wheel-stream/demo.sock", None, 0, 0);
         assert_eq!(why, "The backend does not serve demo yet (No such file or directory)");
     }
 }

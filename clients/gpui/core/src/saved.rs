@@ -56,6 +56,9 @@ pub struct SavedWindow {
     pub active: Option<String>,
     #[serde(default)]
     pub sidebar: bool,
+    /// The hosts folded in its sidebar.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub collapsed: Vec<String>,
     #[serde(default)]
     pub pinned: bool,
     #[serde(default)]
@@ -159,6 +162,7 @@ impl Saved {
             session: w.session.clone(),
             active: w.active.clone(),
             sidebar: w.sidebar,
+            collapsed: w.collapsed.clone(),
             pinned: w.pinned,
             place: registry.places.get(&w.id).cloned(),
             focused: focused.as_deref() == Some(w.id.as_str()),
@@ -319,7 +323,7 @@ mod tests {
     #[test]
     fn the_registry_saves_and_loads_back() {
         let mut registry = Registry::default();
-        registry.put(Record { id: "w1".into(), name: Some("Notes".into()), session: Some("n1".into()), active: Some("s1".into()), sidebar: false, pinned: true, mode: "agents".into(), zoomed: Some("p1".into()), ..Default::default() });
+        registry.put(Record { id: "w1".into(), name: Some("Notes".into()), session: Some("n1".into()), active: Some("s1".into()), sidebar: false, collapsed: vec!["dev".into()], pinned: true, mode: "agents".into(), zoomed: Some("p1".into()), ..Default::default() });
         registry.put(Record { id: "w2".into(), server: "dev".into(), session: Some("n2".into()), active: Some("s2".into()), sidebar: true, ..Default::default() });
         registry.put_little(Little { id: "w3".into(), space: "s3".into(), owner: Some("w1".into()), ..Default::default() });
         let full = Place { fullscreen: true, ..place("left", [0., 32., 1200., 720.]) };
@@ -327,7 +331,7 @@ mod tests {
         registry.set_place("w3", place("main", [50., 60., 480., 330.]));
         registry.focused = Some("w1".into());
         let saved = Saved::of(&registry, false);
-        assert_eq!(saved.windows[0], SavedWindow { server: None, name: Some("Notes".into()), session: Some("n1".into()), active: Some("s1".into()), sidebar: false, pinned: true, place: Some(full), focused: true, mode: Some("agents".into()), zoomed: Some("p1".into()) });
+        assert_eq!(saved.windows[0], SavedWindow { server: None, name: Some("Notes".into()), session: Some("n1".into()), active: Some("s1".into()), sidebar: false, collapsed: vec!["dev".into()], pinned: true, place: Some(full), focused: true, mode: Some("agents".into()), zoomed: Some("p1".into()) });
         assert_eq!((saved.windows[1].server.as_deref(), saved.windows[1].place.clone(), saved.windows[1].focused, saved.windows[1].mode.clone()), (Some("dev"), None, false, None));
         assert_eq!(saved.littles, vec![SavedLittle { server: None, space: "s3".into(), pinned: false, place: Some(place("main", [50., 60., 480., 330.])), zoomed: None }]);
         let file = std::env::temp_dir().join(format!("wheel-gpui-saved-test-{}.json", std::process::id()));

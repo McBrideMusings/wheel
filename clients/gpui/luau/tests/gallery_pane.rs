@@ -90,3 +90,82 @@ fn every_node_a_property_names_exists() {
         "scrollTo names place {place}, not a Section"
     );
 }
+
+/// The label the pointer Canvas draws, from its `fillText` command.
+fn pointer_label(tree: &PaneNode) -> Option<String> {
+    fn find(v: &Json) -> Option<String> {
+        if let Some(n) = PaneNode::from_json(v.clone()) {
+            return node(&n);
+        }
+        match v {
+            Json::Array(a) => a.iter().find_map(find),
+            Json::Object(o) => o.values().find_map(find),
+            _ => None,
+        }
+    }
+    fn node(n: &PaneNode) -> Option<String> {
+        if n.component == "Canvas" && n.props.get("canvasKey") == Some(&json!("pointer")) {
+            let Some(Json::Array(commands)) = n.props.get("commands") else { return None };
+            return commands.iter().find(|c| c[0] == "fillText").and_then(|c| c[1].as_str().map(str::to_owned));
+        }
+        n.children.iter().find_map(node).or_else(|| n.props.values().find_map(find))
+    }
+    node(tree)
+}
+
+/// The view is mounted, so a click on the pointer Canvas's box must draw the box again, opened.
+#[test]
+fn a_click_on_the_pointer_canvas_draws_it_opened() {
+    let mut rt = new(&read("plugins/gallery/panes/gallery.luau"));
+    let tree = rt.view(&Json::Null).unwrap();
+    assert_eq!(pointer_label(&tree).as_deref(), Some("box"));
+    assert!(rt.set_canvas_size("pointer", 400.0, 160.0));
+    rt.flush(Some("size:pointer")).unwrap();
+    for kind in ["down", "up"] {
+        rt.send(&json!({ "type": "pointer", "kind": kind, "x": 60, "y": 60, "button": 0, "dx": 0, "dy": 0 })).unwrap();
+    }
+    let tree = rt.flush(None).unwrap().expect("the click wrote the canvas");
+    assert_eq!(pointer_label(&tree).as_deref(), Some("box (open)"));
+}
+
+/// The modifier `name`'s argument on the first node whose text starts with `text`.
+fn modifier_of(tree: &PaneNode, text: &str, name: &str) -> Option<Json> {
+    fn find(v: &Json) -> Option<PaneNode> {
+        if let Some(n) = PaneNode::from_json(v.clone()) {
+            return node(&n);
+        }
+        match v {
+            Json::Array(a) => a.iter().find_map(find),
+            Json::Object(o) => o.values().find_map(find),
+            _ => None,
+        }
+    }
+    thread_local!(static WANT: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) });
+    fn node(n: &PaneNode) -> Option<PaneNode> {
+        let want = WANT.with(|w| w.borrow().clone());
+        if n.props.get("text").and_then(Json::as_str).is_some_and(|t| t.starts_with(&want)) {
+            return Some(n.clone());
+        }
+        n.children.iter().find_map(node).or_else(|| n.props.values().find_map(find))
+    }
+    WANT.with(|w| *w.borrow_mut() = text.to_owned());
+    let n = node(tree)?;
+    let Some(Json::Array(mods)) = n.props.get("modifiers") else { return None };
+    mods.iter().find_map(|m| m.get(name).cloned())
+}
+
+/// The view is mounted, so a hover and a drag on the Modifiers rows must write those rows.
+#[test]
+fn a_hover_and_a_drag_redraw_their_modifier_rows() {
+    let mut rt = new(&read("plugins/gallery/panes/gallery.luau"));
+    let tree = rt.view(&Json::Null).unwrap();
+    same(&modifier_of(&tree, "fades 2 s", "opacity").unwrap(), json!(0.3));
+    same(&modifier_of(&tree, "drag me", "offset").unwrap(), json!({ "x": 0, "y": 0 }));
+    rt.send(&json!({ "type": "hovered", "hovering": true })).unwrap();
+    rt.send(&json!({ "type": "moved", "x": 12, "y": -3 })).unwrap();
+    let tree = rt.flush(None).unwrap().expect("the hover and the drag wrote");
+    same(&modifier_of(&tree, "pointer on me", "opacity").unwrap(), json!(1));
+    same(&modifier_of(&tree, "pointer on me", "animation").unwrap()["delay"], json!(0));
+    same(&modifier_of(&tree, "drag me", "offset").unwrap(), json!({ "x": 12, "y": -3 }));
+    assert_eq!(rt.view_runs(), 1);
+}

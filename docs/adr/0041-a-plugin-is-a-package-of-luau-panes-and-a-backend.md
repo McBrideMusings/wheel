@@ -13,3 +13,5 @@ Backends speak Wheel's own JSON-RPC 2.0 with Content-Length framing, not MCP, ov
 Artifacts are static pages and posts, and `wheeld` runs no MCP server for them. Every process-backed artifact becomes a plugin.
 
 The agent view is a built-in Luau plugin on the agent feeds (transcript, status, pending permission requests) and actions (send, answer), whose permission prompt is a component the client draws; the native GPUI and Swift agent views stay beside it. The orchestrator stays as ADR-0036 has it. The client ops for script sync, feeds and actions raise `PROTOCOL_VERSION` and `ServerProtocol.current` together (ADR-0020).
+
+ADR-0064 supersedes the native GPUI and Swift agent views: Agents is a plugin view.

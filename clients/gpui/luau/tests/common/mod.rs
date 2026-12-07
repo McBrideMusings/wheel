@@ -159,30 +159,6 @@ pub fn button_mods(props: &Map<String, Json>) -> (String, bool) {
     (help, disabled)
 }
 
-// The wheelhouse harness (WheelhousePaneTests' statics).
-
-pub const WHEELHOUSE: &str = "plugins/wheelhouse";
-
-pub fn wh_data() -> Json {
-    json!({"pane": "p1", "space": "s1", "cwd": "/p"})
-}
-
-/// A pane over `panes/<name>.luau` answering `wheelhouse.<feed>` with `value` and `wheel.panes` with `panes`.
-pub fn wh_pane(name: &str, feed: &str, value: Json, panes: Json, actions: Rec) -> PaneRuntime {
-    let feed_name = format!("wheelhouse.{feed}");
-    let h = host(move |n, _| if n == feed_name { value.clone() } else if n == "wheel.panes" { panes.clone() } else { Json::Null }, actions);
-    PaneRuntime::new(&read(&format!("{WHEELHOUSE}/panes/{name}.luau")), modules_of(WHEELHOUSE), "pane", Limits::default(), h).unwrap()
-}
-
-pub fn wh_msg(kind: &str, fields: Json) -> Json {
-    let mut o = match fields {
-        Json::Object(o) => o,
-        _ => Map::new(),
-    };
-    o.insert("type".into(), json!(kind));
-    Json::Object(o)
-}
-
 /// The tree as JSON: each node an object with its props, its `component` and its `children`.
 pub fn jsonof(n: &PaneNode) -> Json {
     let mut o = n.props.clone();
@@ -252,10 +228,6 @@ pub fn rows(tree: &PaneNode) -> Vec<Row> {
         .collect()
 }
 
-pub fn ids(rt: &mut PaneRuntime) -> Vec<String> {
-    rows(&rt.view(&wh_data()).unwrap()).into_iter().map(|r| r.id).collect()
-}
-
 #[derive(Clone, Debug)]
 pub struct Btn {
     pub text: String,
@@ -278,40 +250,4 @@ pub fn buttons(tree: &PaneNode) -> Vec<Btn> {
 
 pub fn action_type(b: &Btn) -> Option<String> {
     if let Json::Object(o) = &b.action { s(o.get("type")) } else { None }
-}
-
-// The beads fixture.
-
-pub struct Bead<'a> {
-    pub id: &'a str,
-    pub status: &'a str,
-    pub kind: &'a str,
-    pub pri: Option<i64>,
-    pub parent: Option<&'a str>,
-    pub labels: Vec<&'a str>,
-    pub blocked: Vec<&'a str>,
-    pub ready: bool,
-    pub epic: bool,
-    pub desc: String,
-}
-
-pub fn bead_spec(id: &str) -> Bead<'_> {
-    Bead { id, status: "open", kind: "task", pri: Some(2), parent: None, labels: vec![], blocked: vec![], ready: false, epic: false, desc: String::new() }
-}
-
-impl Bead<'_> {
-    pub fn json(&self) -> Json {
-        json!({"id": self.id, "title": format!("Bead {}", self.id), "status": self.status, "kind": self.kind, "priority": self.pri,
-               "parent": self.parent, "labels": self.labels, "owner": "pierce", "updated": "2026-11-01T00:00:00Z",
-               "blocked_by": self.blocked, "description": self.desc, "ready": self.ready, "epic": self.epic})
-    }
-}
-
-pub fn snapshot(beads: Vec<Json>) -> Json {
-    snapshot_with(beads, json!({"task": null, "epic": null, "closed": null}), json!({}), json!([]))
-}
-
-pub fn snapshot_with(beads: Vec<Json>, buttons: Json, records: Json, pressing: Json) -> Json {
-    json!({"now": 1793500000, "name": "wheel", "path": "/p", "has_repo": true, "error": null, "problems": [], "buttons": buttons,
-           "scripts": [], "records": records, "pressing": pressing, "beads": beads})
 }

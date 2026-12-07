@@ -14,7 +14,8 @@ use notify::{EventKind, RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use wheel_proto::{
-    BackendInfo, BackendState, BackendTransport, PluginInfo, PluginPaneInfo, PluginScope, ServerMsg,
+    BackendInfo, BackendState, BackendTransport, PluginInfo, PluginPaneInfo, PluginScope, PluginViewInfo,
+    ServerMsg, ViewInfo,
 };
 
 use crate::server::AppState;
@@ -55,24 +56,7 @@ const BUILTINS: &[Builtin] = &[
             ("lib/style.luau", include_str!("../plugins/agent/lib/style.luau")),
         ],
     ),
-    (
-        RUNNER_PLUGIN,
-        &[
-            (
-                MANIFEST,
-                include_str!("../../plugins/runner/wheel-plugin.toml"),
-            ),
-            (
-                "panes/runner.luau",
-                include_str!("../../plugins/runner/panes/runner.luau"),
-            ),
-        ],
-    ),
 ];
-
-/// The runner plugin: the project's `[runner]` commands and runs as a pane. Its package is
-/// `plugins/runner/`; its backend is `wheel-runner backend`, found on the PATH wheeld gives a backend.
-pub(crate) const RUNNER_PLUGIN: &str = "runner";
 
 /// The plugin an agent pane shows when its person asks for the Luau view, and that plugin's pane.
 pub(crate) const AGENT_VIEW_PLUGIN: &str = "agent";
@@ -127,6 +111,8 @@ struct RawManifest {
     plugin: RawPlugin,
     #[serde(default)]
     pane: Vec<RawPane>,
+    #[serde(default)]
+    view: Vec<RawView>,
     backend: Option<RawBackend>,
     agent: Option<RawAgent>,
     /// Read again by `wheel_plugin_sdk::commands`, which owns the table's shape.
@@ -152,12 +138,13 @@ struct RawBackend {
     needs: Vec<String>,
 }
 
-/// What a manifest says: the package's id, version, panes and `[backend]`.
+/// What a manifest says: the package's id, version, panes, views and `[backend]`.
 #[derive(Debug)]
 pub(crate) struct Manifest {
     pub id: String,
     pub version: String,
     pub panes: Vec<PluginPaneInfo>,
+    pub views: Vec<PluginViewInfo>,
     pub backend: Option<BackendInfo>,
     /// `[agent] actions`: the actions, by their own names, any agent pane may invoke.
     pub agent_actions: Vec<String>,
@@ -178,6 +165,61 @@ struct RawPane {
     reads: Vec<String>,
     #[serde(default)]
     actions: Vec<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct RawView {
+    id: String,
+    title: String,
+    icon: String,
+    script: String,
+    #[serde(default)]
+    reads: Vec<String>,
+    #[serde(default)]
+    actions: Vec<String>,
+    badge: Option<String>,
+}
+
+/// A manifest's `[[view]]` entries, checked: plain unique ids, a title and an icon, a script inside
+/// the package, and a badge the view's own `reads` match, since a client reads it as the view.
+fn parse_views(raw: Vec<RawView>) -> Result<Vec<PluginViewInfo>, String> {
+    let mut seen = BTreeSet::new();
+    let mut views = Vec::new();
+    for view in raw {
+        if !plain_name(&view.id) {
+            return Err(format!("{MANIFEST}: view id {:?} is not one plain name", view.id));
+        }
+        if !seen.insert(view.id.clone()) {
+            return Err(format!("{MANIFEST}: view id {:?} appears twice", view.id));
+        }
+        if view.title.trim().is_empty() || view.icon.trim().is_empty() {
+            return Err(format!("{MANIFEST}: view {:?} needs a title and an icon", view.id));
+        }
+        if !inside_package(&view.script) {
+            return Err(format!(
+                "{MANIFEST}: the script of view {:?}, {:?}, must be a path inside the package folder",
+                view.id, view.script
+            ));
+        }
+        if let Some(badge) = &view.badge {
+            if !view.reads.iter().any(|r| glob_match(r, badge)) {
+                return Err(format!(
+                    "{MANIFEST}: the badge of view {:?}, {badge:?}, is not a feed its reads match",
+                    view.id
+                ));
+            }
+        }
+        views.push(PluginViewInfo {
+            id: view.id,
+            title: view.title,
+            icon: view.icon,
+            script: view.script,
+            reads: view.reads,
+            actions: view.actions,
+            badge: view.badge,
+        });
+    }
+    Ok(views)
 }
 
 /// Whether `name` is one plain name: no separator, no dot-dot, not empty.
@@ -282,6 +324,7 @@ pub(crate) fn parse_manifest(text: &str) -> Result<Manifest, String> {
             actions: pane.actions,
         });
     }
+    let views = parse_views(raw.view)?;
     let backend = match (raw.backend, raw.commands.is_some()) {
         (Some(_), true) => {
             return Err(format!(
@@ -308,6 +351,7 @@ pub(crate) fn parse_manifest(text: &str) -> Result<Manifest, String> {
         id: raw.plugin.id,
         version: raw.plugin.version,
         panes,
+        views,
         backend,
         agent_actions,
     })
@@ -327,6 +371,7 @@ fn package(text: Result<String, String>, fallback_id: &str, scope: PluginScope, 
             scope,
             dir,
             panes: manifest.panes,
+            views: manifest.views,
             backend: manifest.backend,
             agent_actions: manifest.agent_actions,
             error: None,
@@ -337,6 +382,7 @@ fn package(text: Result<String, String>, fallback_id: &str, scope: PluginScope, 
             scope,
             dir,
             panes: Vec::new(),
+            views: Vec::new(),
             backend: None,
             agent_actions: Vec::new(),
             error: Some(error),
@@ -442,6 +488,92 @@ fn find_pane<'a>(package: &'a Package, pane_id: &str) -> Result<&'a PluginPaneIn
         .iter()
         .find(|p| p.id == pane_id)
         .ok_or_else(|| format!("plugin {} has no pane {pane_id}", package.info.id))
+}
+
+/// The entry a script host runs, as a pane entry: its `[[pane]]`, or for a view its `[[view]]`'s
+/// script, reads and actions, which wheeld checks the same way.
+pub(crate) fn find_entry(package: &Package, view: bool, id: &str) -> Result<PluginPaneInfo, String> {
+    if !view {
+        return find_pane(package, id).cloned();
+    }
+    let v = package
+        .info
+        .views
+        .iter()
+        .find(|v| v.id == id)
+        .ok_or_else(|| format!("plugin {} has no view {id}", package.info.id))?;
+    Ok(PluginPaneInfo {
+        id: v.id.clone(),
+        title: v.title.clone(),
+        script: v.script.clone(),
+        reads: v.reads.clone(),
+        actions: v.actions.clone(),
+    })
+}
+
+/// What runs a plugin script: a plugin pane, an agent pane (the agent view), or a view of a space
+/// named by its address ([`wheel_proto::view_address`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HostKind {
+    Pane,
+    Agent,
+    View,
+}
+
+/// A script host resolved: its space, the space's directory, and the plugin and entry it shows.
+#[derive(Debug, Clone)]
+pub(crate) struct Host {
+    pub space: String,
+    pub cwd: String,
+    pub plugin: String,
+    pub entry: String,
+    pub kind: HostKind,
+}
+
+/// The host `pane` names: a pane id, or a view's address. A view's plugin and view are checked
+/// against the manifest when its entry is read.
+pub(crate) fn script_host(spaces: &Spaces, pane: &str) -> Result<Host, String> {
+    if let Some((space, plugin, view)) = wheel_proto::parse_view_address(pane) {
+        let found = spaces.spaces.iter().find(|s| s.id == space).ok_or_else(|| format!("no space {space}"))?;
+        return Ok(Host {
+            space: found.id.clone(),
+            cwd: found.cwd.clone(),
+            plugin: plugin.to_string(),
+            entry: view.to_string(),
+            kind: HostKind::View,
+        });
+    }
+    let (space, kind) = crate::spaces::shown_in(spaces, pane).ok_or_else(|| format!("no pane {pane}"))?;
+    let (plugin, entry) = shown_plugin(kind).ok_or_else(|| format!("{pane} is not a plugin or agent pane"))?;
+    Ok(Host {
+        space: space.id.clone(),
+        cwd: space.cwd.clone(),
+        plugin,
+        entry,
+        kind: if matches!(kind, PaneKind::Agent { .. }) { HostKind::Agent } else { HostKind::Pane },
+    })
+}
+
+/// The views a space offers, given the packages it can use (in [`discover`] order): every
+/// `[[view]]` of the package each id resolves to, packages in that order and views in file order.
+pub(crate) fn views_of(space: &str, packages: &[Package]) -> Vec<ViewInfo> {
+    let mut ids = BTreeSet::new();
+    packages
+        .iter()
+        // The first package carrying an id is the one it resolves to, broken or not.
+        .filter(|p| ids.insert(p.info.id.clone()) && p.info.error.is_none())
+        .flat_map(|p| {
+            p.info.views.iter().map(|v| ViewInfo {
+                plugin: p.info.id.clone(),
+                id: v.id.clone(),
+                title: v.title.clone(),
+                icon: v.icon.clone(),
+                badge: v.badge.clone(),
+                scope: p.info.scope,
+                address: wheel_proto::view_address(space, &p.info.id, &v.id),
+            })
+        })
+        .collect()
 }
 
 /// What a plugin pane runs: its script, and every other `.luau` file of its package keyed by its
@@ -764,6 +896,7 @@ impl AppState {
                     scope: ext.scope,
                     dir: Some(ext.file.display().to_string()),
                     panes: Vec::new(),
+                    views: Vec::new(),
                     backend: Some(self.backends.external_info(ext)),
                     agent_actions: Vec::new(),
                     error: None,
@@ -783,21 +916,103 @@ impl AppState {
     /// The script a plugin pane shows, read now: `(plugin, plugin_pane, script)`. It records
     /// nothing: only the watch decides what clients last had.
     pub fn plugin_source(&self, pane: &str) -> Result<(String, String, Script), String> {
-        let (cwd, plugin, plugin_pane) = {
-            let spaces = self.spaces.lock().unwrap();
-            let (space, kind) = crate::spaces::shown_in(&spaces, pane).ok_or_else(|| format!("no pane {pane}"))?;
-            let (plugin, plugin_pane) = shown_plugin(kind)
-                .ok_or_else(|| format!("{pane} is not a plugin or agent pane"))?;
-            (space.cwd.clone(), plugin, plugin_pane)
-        };
-        let script = self.plugin_script(&cwd, &plugin, &plugin_pane)?;
-        Ok((plugin, plugin_pane, script))
+        let host = script_host(&self.spaces.lock().unwrap(), pane)?;
+        let script = self.plugin_script(&host.cwd, &host.plugin, &host.entry, host.kind == HostKind::View)?;
+        Ok((host.plugin, host.entry, script))
     }
 
-    fn plugin_script(&self, cwd: &str, plugin: &str, plugin_pane: &str) -> Result<Script, String> {
+    fn plugin_script(&self, cwd: &str, plugin: &str, entry: &str, view: bool) -> Result<Script, String> {
         let packages = discover(Some(cwd), &self.machine_plugins());
         let package = resolve(&packages, plugin)?;
-        read_script(package, find_pane(package, plugin_pane)?)
+        read_script(package, &find_entry(package, view, entry)?)
+    }
+
+    /// Every space's views now, by space id, for the `status` reply.
+    pub(crate) async fn view_lists(&self) -> BTreeMap<String, Vec<ViewInfo>> {
+        let spaces: Vec<(String, String)> =
+            self.spaces.lock().unwrap().spaces.iter().map(|s| (s.id.clone(), s.cwd.clone())).collect();
+        let machine = self.machine_plugins();
+        // Reading a project folder can stall on a guarded or synced volume.
+        tokio::task::spawn_blocking(move || {
+            spaces.iter().map(|(id, cwd)| (id.clone(), views_of(id, &discover(Some(cwd), &machine)))).collect()
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    /// Tell every client each space whose views changed (`views_changed`), and send the script of
+    /// each view whose script or modules changed since it was last read. A view read for the first
+    /// time is remembered, not sent: a client asks `plugin_source` when it shows the view. A view
+    /// whose script cannot be read keeps the last one, so the next good read is sent. A view no
+    /// space lists any more ends its embedded pages. Blocking.
+    fn views_broadcast(&self) {
+        let spaces: Vec<(String, String)> =
+            self.spaces.lock().unwrap().spaces.iter().map(|s| (s.id.clone(), s.cwd.clone())).collect();
+        let machine = self.machine_plugins();
+        let mut lists = Vec::new();
+        let mut scripts = Vec::new();
+        for (space, cwd) in &spaces {
+            let packages = discover(Some(cwd), &machine);
+            let views = views_of(space, &packages);
+            for view in &views {
+                let read = resolve(&packages, &view.plugin)
+                    .and_then(|p| read_script(p, &find_entry(p, true, &view.id)?));
+                match read {
+                    Ok(script) => scripts.push((view.clone(), script)),
+                    Err(e) => tracing::warn!(view = %view.address, error = %e, "a view's script cannot be read; clients keep the last source"),
+                }
+            }
+            lists.push((space.clone(), views));
+        }
+        let listed: BTreeSet<String> = lists.iter().flat_map(|(_, views)| views.iter().map(|v| v.address.clone())).collect();
+        let ended: Vec<String> = self
+            .embed_pages
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|p| wheel_proto::parse_view_address(&p.pane).is_some() && !listed.contains(&p.pane))
+            .map(|p| p.pane.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        for address in ended {
+            self.drop_embed_pages(&address, 0);
+        }
+        let changed: Vec<(String, Vec<ViewInfo>)> = {
+            let mut told = self.views_told.lock().unwrap();
+            told.retain(|space, _| spaces.iter().any(|(id, _)| id == space));
+            let changed: Vec<_> = lists.into_iter().filter(|(space, views)| told.get(space) != Some(views)).collect();
+            for (space, views) in &changed {
+                told.insert(space.clone(), views.clone());
+            }
+            changed
+        };
+        for (space, views) in changed {
+            tracing::info!(%space, count = views.len(), "views changed");
+            let _ = self.global.send(ServerMsg::ViewsChanged { space, views });
+        }
+        let mut seen = self.view_seen.lock().unwrap();
+        seen.retain(|address, _| listed.contains(address));
+        for (view, script) in scripts {
+            let first = !seen.contains_key(&view.address);
+            if seen.get(&view.address) == Some(&script) {
+                continue;
+            }
+            seen.insert(view.address.clone(), script.clone());
+            if first {
+                continue;
+            }
+            tracing::info!(view = %view.address, chunk = %script.chunk, bytes = script.source.len(), "view script changed; sent to clients");
+            let _ = self.global.send(ServerMsg::PluginSource {
+                req: None,
+                pane: view.address,
+                plugin: view.plugin,
+                plugin_pane: view.id,
+                chunk: script.chunk,
+                source: script.source,
+                modules: script.modules,
+            });
+        }
     }
 
     /// Bring the plugin watch up to date with the panes that exist now, on a blocking thread
@@ -837,7 +1052,7 @@ impl AppState {
         for p in &panes {
             let known = self.plugin_seen.lock().unwrap().contains_key(&p.pane);
             if !known {
-                if let Ok(script) = self.plugin_script(&p.cwd, &p.plugin, &p.plugin_pane) {
+                if let Ok(script) = self.plugin_script(&p.cwd, &p.plugin, &p.plugin_pane, false) {
                     self.retitle(Some(script.title.clone()), |id, kind| id == p.pane && p.is(kind));
                     self.plugin_seen
                         .lock()
@@ -847,12 +1062,14 @@ impl AppState {
                 }
             }
         }
+        // Every space may offer views, so every space's packages are read and watched.
+        self.views_broadcast();
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return false;
         };
-        let mut wanted: Vec<PathBuf> = Vec::new();
-        if !panes.is_empty() {
-            wanted.extend(panes.iter().map(|p| project_plugins(&p.cwd)));
+        let cwds: Vec<String> = self.spaces.lock().unwrap().spaces.iter().map(|s| s.cwd.clone()).collect();
+        let mut wanted: Vec<PathBuf> = cwds.iter().map(|cwd| project_plugins(cwd)).collect();
+        if !wanted.is_empty() {
             wanted.push(self.machine_plugins());
         }
         // A package that is a symlink is watched where it lives: a file watch does not follow a link.
@@ -912,7 +1129,7 @@ impl AppState {
     fn plugin_broadcast_changes(&self) {
         let panes = plugin_panes_of(&self.spaces.lock().unwrap());
         for p in panes {
-            let script = match self.plugin_script(&p.cwd, &p.plugin, &p.plugin_pane) {
+            let script = match self.plugin_script(&p.cwd, &p.plugin, &p.plugin_pane, false) {
                 Ok(read) => read,
                 Err(e) => {
                     tracing::warn!(pane = %p.pane, error = %e, "a plugin script cannot be read; clients keep the last source");
@@ -1061,7 +1278,7 @@ actions = ["go"]
         let head = "[plugin]\nid=\"x\"\nversion=\"1\"\n";
         let m = parse_manifest(&format!("{head}[commands.feeds.now]\nrun=\"date +%s\"\nevery=1\n")).unwrap();
         let b = m.backend.unwrap();
-        assert_eq!((b.command.as_str(), b.watch.as_slice()), ("wheel-runner commands", &[MANIFEST.to_string()][..]));
+        assert_eq!((b.command.as_str(), b.watch.as_slice()), ("wheel-commands", &[MANIFEST.to_string()][..]));
         let e = parse_manifest(&format!("{head}[commands.feeds.now]\nrun=\"x\"\nevry=1\n")).unwrap_err();
         assert!(e.contains("evry"), "{e}");
         let e = parse_manifest(&format!("{head}[backend]\ncommand=\"a\"\n[commands.actions.go]\nrun=\"x\"\n")).unwrap_err();
@@ -1127,7 +1344,6 @@ actions = ["go"]
                 ("sample", PluginScope::Machine),
                 ("sample", PluginScope::Builtin),
                 ("agent", PluginScope::Builtin),
-                ("runner", PluginScope::Builtin),
             ]
         );
         assert_eq!(resolve(&all, "sample").unwrap().info.scope, PluginScope::Project);
@@ -1135,6 +1351,81 @@ actions = ["go"]
         assert_eq!(read_script(resolve(&all, "demo").unwrap(), pane).unwrap().source, "-- script");
         assert!(find_pane(resolve(&all, "demo").unwrap(), "nope").is_err());
         assert!(resolve(&all, "ghost").is_err());
+    }
+
+    const VIEW: &str = "[plugin]\nid = \"board\"\nversion = \"1\"\n\n[[view]]\nid = \"main\"\ntitle = \"Board\"\nicon = \"square.grid.3x3\"\nscript = \"main.luau\"\nreads = [\"board.*\"]\nactions = [\"board.move\"]\nbadge = \"board.waiting\"\n";
+
+    #[test]
+    fn a_view_parses_with_its_fields() {
+        let m = parse_manifest(VIEW).unwrap();
+        assert!(m.panes.is_empty());
+        assert_eq!(
+            m.views,
+            [PluginViewInfo {
+                id: "main".into(),
+                title: "Board".into(),
+                icon: "square.grid.3x3".into(),
+                script: "main.luau".into(),
+                reads: vec!["board.*".into()],
+                actions: vec!["board.move".into()],
+                badge: Some("board.waiting".into()),
+            }]
+        );
+        let bare = "[plugin]\nid=\"x\"\nversion=\"1\"\n[[view]]\nid=\"v\"\ntitle=\"V\"\nicon=\"eye\"\nscript=\"v.luau\"\n";
+        let v = &parse_manifest(bare).unwrap().views[0];
+        assert!(v.reads.is_empty() && v.actions.is_empty() && v.badge.is_none());
+    }
+
+    #[test]
+    fn a_bad_view_is_refused() {
+        let head = "[plugin]\nid=\"x\"\nversion=\"1\"\n";
+        let view = |body: &str| format!("{head}[[view]]\n{body}\n");
+        let ok = "id=\"v\"\ntitle=\"V\"\nicon=\"eye\"\nscript=\"v.luau\"";
+        for (bad, says) in [
+            (view(&ok.replace("id=\"v\"", "id=\"a/b\"")), "not one plain name"),
+            (format!("{}{}", view(ok), view(ok).trim_start_matches(head)), "appears twice"),
+            (view(&ok.replace("icon=\"eye\"", "icon=\" \"")), "needs a title and an icon"),
+            (view(&ok.replace("title=\"V\"", "title=\"\"")), "needs a title and an icon"),
+            (view(&ok.replace("v.luau", "../v.luau")), "inside the package"),
+            (view(&format!("{ok}\nreads=[\"x.a\"]\nbadge=\"x.b\"")), "is not a feed its reads match"),
+            (view("id=\"v\"\ntitle=\"V\"\nscript=\"v.luau\""), "icon"),
+        ] {
+            let err = parse_manifest(&bad).unwrap_err();
+            assert!(err.contains(says), "{bad}: {err}");
+        }
+        // A view id may repeat a pane id: they are looked up apart.
+        let both = format!("{head}[[pane]]\nid=\"v\"\ntitle=\"P\"\nscript=\"p.luau\"\n[[view]]\n{ok}\n");
+        assert!(parse_manifest(&both).is_ok());
+    }
+
+    #[test]
+    fn a_space_lists_the_views_of_the_package_each_id_resolves_to() {
+        let root = crate::test_support::scratch();
+        let (space, machine) = (root.join("space"), root.join("machine"));
+        let project = project_plugins(space.to_str().unwrap());
+        write_plugin(&project, "board", &VIEW.replace("Board", "Project board"));
+        write_plugin(&machine, "board", VIEW);
+        write_plugin(&machine, "radar", &VIEW.replace("board", "radar").replace("\"main\"", "\"scan\""));
+        // A broken package hides the machine's package of the same id, and lists nothing.
+        write_plugin(&project, "radio", "[plugin]\nid = \"radio\"\n");
+        write_plugin(&machine, "radio", &VIEW.replace("board", "radio"));
+        let packages = discover(space.to_str(), &machine);
+        let views = views_of("s1", &packages);
+        let listed: Vec<_> = views.iter().map(|v| (v.plugin.as_str(), v.id.as_str(), v.title.as_str(), v.scope)).collect();
+        assert_eq!(listed, [("board", "main", "Project board", PluginScope::Project), ("radar", "scan", "Board", PluginScope::Machine)]);
+        assert_eq!(views[0].address, "view:s1/board/main");
+        assert_eq!(views[0].badge.as_deref(), Some("board.waiting"));
+        // A space with no project package of that id gets the machine's.
+        let other = views_of("s2", &discover(root.join("elsewhere").to_str(), &machine));
+        assert_eq!(other.iter().map(|v| v.title.as_str()).collect::<Vec<_>>(), ["Board", "Board", "Board"]);
+
+        // Its entry reads as a pane entry, and its script reads as a pane's.
+        let board = resolve(&packages, "board").unwrap();
+        let entry = find_entry(board, true, "main").unwrap();
+        assert_eq!((entry.reads.as_slice(), entry.actions.as_slice()), (&["board.*".to_string()][..], &["board.move".to_string()][..]));
+        assert_eq!(read_script(board, &entry).unwrap().chunk, "board/main.luau");
+        assert!(find_entry(board, false, "main").is_err(), "a view is not a pane");
+        assert!(find_entry(board, true, "nope").is_err());
     }
 
     #[test]
@@ -1175,20 +1466,6 @@ actions = ["go"]
             names,
             ["lib/composer.luau", "lib/diff.luau", "lib/status_header.luau", "lib/style.luau", "lib/tool_card.luau", "lib/transcript.luau"]
         );
-    }
-
-    #[test]
-    fn the_runner_builtin_has_its_backend_pane_and_embedded_script() {
-        let all = discover(None, Path::new("/nonexistent"));
-        let runner = resolve(&all, RUNNER_PLUGIN).unwrap();
-        let backend = runner.info.backend.as_ref().unwrap();
-        assert_eq!(backend.command, "wheel-runner backend");
-        let pane = find_pane(runner, "runner").unwrap();
-        assert_eq!(pane.reads, ["runner.commands", "runner.log"]);
-        assert_eq!(pane.actions, ["runner.run", "runner.stop"]);
-        let script = read_script(runner, pane).unwrap();
-        assert_eq!(script.chunk, "runner/panes/runner.luau");
-        assert!(script.source.contains("runner.commands") && script.modules.is_empty());
     }
 
     #[test]

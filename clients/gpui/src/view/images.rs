@@ -58,8 +58,65 @@ fn format_of(mime: Option<&str>) -> Option<gpui::ImageFormat> {
         "image/jpeg" => gpui::ImageFormat::Jpeg,
         "image/gif" => gpui::ImageFormat::Gif,
         "image/webp" => gpui::ImageFormat::Webp,
+        "image/svg+xml" => gpui::ImageFormat::Svg,
         _ => return None,
     })
+}
+
+/// The pixel size of an image's `bytes`: a bitmap's from its header, an SVG's from its viewport.
+fn size_of(format: gpui::ImageFormat, bytes: &[u8]) -> Option<(u32, u32)> {
+    let (width, height) = if format == gpui::ImageFormat::Svg {
+        let size = usvg::Tree::from_data(bytes, &usvg::Options::default()).ok()?.size();
+        (size.width().ceil() as u32, size.height().ceil() as u32)
+    } else {
+        image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok()?
+    };
+    (width > 0 && height > 0).then_some((width, height))
+}
+
+/// The source an `img` draws `image` from. GPUI's own decode of a `gpui::Image` keeps a WebP's
+/// first frame only (a GIF keeps all of them); this one keeps every frame of an animated WebP, so
+/// it plays as GPUI plays a GIF. It decodes off the main thread and keeps the result by image id.
+pub(super) fn source(image: Arc<gpui::Image>) -> gpui::ImageSource {
+    gpui::ImageSource::Custom(Arc::new(move |window, cx| window.use_asset::<Frames>(&image, cx)))
+}
+
+enum Frames {}
+
+impl gpui::Asset for Frames {
+    type Source = Arc<gpui::Image>;
+    type Output = Result<Arc<gpui::RenderImage>, gpui::ImageCacheError>;
+
+    fn load(image: Self::Source, cx: &mut App) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
+        let svg = cx.svg_renderer();
+        async move {
+            if image.format == gpui::ImageFormat::Webp
+                && let Some(frames) = webp_frames(&image.bytes)
+            {
+                return Ok(Arc::new(gpui::RenderImage::new(frames)));
+            }
+            image.to_image_data(svg).map_err(Into::into)
+        }
+    }
+}
+
+/// Every frame of an animated WebP as GPUI draws them (BGRA), or None for a still one.
+fn webp_frames(bytes: &[u8]) -> Option<smallvec::SmallVec<[image::Frame; 1]>> {
+    use image::AnimationDecoder as _;
+    let mut decoder = image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(bytes)).ok()?;
+    if !decoder.has_animation() {
+        return None;
+    }
+    decoder.set_background_color(image::Rgba([0, 0, 0, 0])).ok()?;
+    let frames: smallvec::SmallVec<[image::Frame; 1]> = decoder
+        .into_frames()
+        .filter_map(Result::ok)
+        .map(|mut frame| {
+            frame.buffer_mut().chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
+            frame
+        })
+        .collect();
+    (!frames.is_empty()).then_some(frames)
 }
 
 /// The drawn size of a `width` by `height` image: its own, scaled down to `MAX_HEIGHT` tall.
@@ -74,7 +131,22 @@ impl ImageState {
     /// asked about yet is queued for wheeld.
     pub fn shown(&self, agent: &str, row: usize, dir: &str, path: &str) -> Load {
         self.shown.borrow_mut().entry(agent.to_owned()).or_default().insert((row, path.to_owned()), dir.to_owned());
-        let key = (dir.to_owned(), path.to_owned());
+        self.load((dir.to_owned(), path.to_owned()))
+    }
+
+    /// How many images have loaded or failed: it grows as each answer arrives, so a layout that
+    /// measured its images can tell one of them may have changed size.
+    pub fn settled(&self) -> usize {
+        self.loads.borrow().values().filter(|l| !matches!(l, Load::Waiting)).count()
+    }
+
+    /// What a plugin page's image of the file at absolute `path` on wheeld's machine shows now;
+    /// one not asked about yet is queued for wheeld.
+    pub fn page(&self, path: &str) -> Load {
+        self.load((String::new(), path.to_owned()))
+    }
+
+    fn load(&self, key: (String, String)) -> Load {
         if let Some(load) = self.loads.borrow().get(&key) {
             return load.clone();
         }
@@ -199,8 +271,8 @@ impl Client {
             failed(error.map(str::to_owned).unwrap_or_else(|| format!("No image at {path}")))
         } else {
             match (format_of(mime), data.map(|d| base64::engine::general_purpose::STANDARD.decode(d))) {
-                (Some(format), Some(Ok(bytes))) => match image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok()) {
-                    Some((width, height)) if width > 0 && height > 0 => {
+                (Some(format), Some(Ok(bytes))) => match size_of(format, &bytes) {
+                    Some((width, height)) => {
                         let size = bytes.len();
                         Load::Loaded { path: path.to_owned(), image: Arc::new(gpui::Image::from_bytes(format, bytes)), width, height, bytes: size, version: version.map(str::to_owned) }
                     }
@@ -213,9 +285,10 @@ impl Client {
         if self.images.loads.borrow().get(&key).is_some_and(|old| same(old, &load)) {
             return true;
         }
+        let kind = if key.0.is_empty() { "page" } else { "chat" };
         match &load {
-            Load::Loaded { bytes, width, height, .. } => self.log(format!("chat image {} in {}: {width}x{height}, {bytes} bytes", key.1, key.0)),
-            Load::Failed { error, .. } => self.log(format!("chat image {} in {}: {error}", key.1, key.0)),
+            Load::Loaded { bytes, width, height, .. } => self.log(format!("{kind} image {} in {}: {width}x{height}, {bytes} bytes", key.1, key.0)),
+            Load::Failed { error, .. } => self.log(format!("{kind} image {} in {}: {error}", key.1, key.0)),
             Load::Waiting => {}
         }
         // The row grows to the picture's height: the columns reading paths from its directory are measured again.
@@ -239,7 +312,7 @@ pub(super) fn image_el(src: &str, alt: &str, texts: &mut Texts, cx: &mut Context
             let (agent, address) = (texts.agent.clone(), Target::File { path: full, line: None }.address());
             div().child(div().id(gpui::ElementId::Name(format!("chat-image-{}-{}-{src}", texts.agent, texts.row).into())).cursor_pointer()
                 .when(!alt.is_empty(), |d| d.tooltip(crate::tooltip::tip(alt)))
-                .child(gpui::img(gpui::ImageSource::Image(image)).w(px(w)).h(px(h)).max_w_full().object_fit(gpui::ObjectFit::Contain))
+                .child(gpui::img(source(image)).w(px(w)).h(px(h)).max_w_full().object_fit(gpui::ObjectFit::Contain))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     this.open_link(&agent, &address, super::links::held(&e.modifiers), cx);
@@ -264,6 +337,30 @@ mod tests {
         assert_eq!(file_of("https://a.b/x.png"), None);
         assert_eq!(file_of("data:image/png;base64,AA"), None);
         assert_eq!(file_of(""), None);
+    }
+
+    #[test]
+    fn an_svg_is_sized_by_its_viewport_and_a_bitmap_by_its_header() {
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="120"><rect width="320" height="120"/></svg>"#;
+        assert_eq!(size_of(gpui::ImageFormat::Svg, svg), Some((320, 120)));
+        let mut png = vec![];
+        image::RgbaImage::new(7, 3).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        assert_eq!(size_of(gpui::ImageFormat::Png, &png), Some((7, 3)));
+        assert_eq!(size_of(gpui::ImageFormat::Png, b"not an image"), None);
+        assert_eq!(format_of(Some("image/svg+xml")), Some(gpui::ImageFormat::Svg));
+    }
+
+    #[test]
+    fn an_animated_webp_keeps_every_frame_and_a_still_one_none() {
+        let frames = webp_frames(include_bytes!("testdata/two-frames.webp")).expect("frames");
+        assert_eq!(frames.len(), 2);
+        // Red then blue, swapped to BGRA (the encoder may round a channel by one).
+        let bgra = |i: usize| frames[i].buffer().as_raw()[..4].to_vec();
+        assert!(bgra(0)[0] < 2 && bgra(0)[2] > 253, "{:?}", bgra(0));
+        assert!(bgra(1)[0] > 253 && bgra(1)[2] < 2, "{:?}", bgra(1));
+        let mut still = vec![];
+        image::RgbaImage::new(2, 2).write_to(&mut std::io::Cursor::new(&mut still), image::ImageFormat::WebP).unwrap();
+        assert!(webp_frames(&still).is_none());
     }
 
     #[test]

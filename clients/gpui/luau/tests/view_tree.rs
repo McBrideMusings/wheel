@@ -301,9 +301,12 @@ fn a_cells_view_is_its_rows_embedded_node() {
 #[test]
 fn set_writes_one_prop_only_when_it_differs() {
     let mut pane = load(SEARCH);
+    let revision = pane.tree.revision();
     pane.tree.set("root/Text0", "text", Some(json!("Fruit")));
     assert_eq!(pane.tree.written(), 0);
+    assert_eq!(pane.tree.revision(), revision, "an equal write leaves the revision");
     pane.tree.set("root/Text0", "text", Some(json!("Veg")));
     assert_eq!(pane.tree.written(), 1);
+    assert_eq!(pane.tree.revision(), revision + 1);
     assert_eq!(prop(&pane, "root/Text0", "text"), Some(json!("Veg")));
 }

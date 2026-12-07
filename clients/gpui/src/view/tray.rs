@@ -24,7 +24,7 @@ impl Client {
         let area = self.grid_area();
         let (x, y) = match self.tray_drag.as_ref().filter(|d| d.moved) {
             Some(d) => (d.at.0 - tray::SIZE / 2., d.at.1 - tray::SIZE / 2.),
-            None => self.tray_store.borrow().place.origin(area, self.viewport),
+            None => self.tray_store.borrow().origin(area, self.viewport),
         };
         Some(Rect { x, y, w: tray::SIZE, h: tray::SIZE })
     }
@@ -34,7 +34,7 @@ impl Client {
             return None;
         }
         let chip = self.tray_chip_rect()?;
-        Some(tray::list_rect(chip, self.tray_store.borrow().place.edge, self.tray_panes().len(), self.grid_area()))
+        Some(tray::list_rect(chip, self.tray_store.borrow().edge, self.tray_panes().len(), self.grid_area()))
     }
     /// What the chip and its list cover, cut out of every native view so they draw over terminals and pages.
     pub(super) fn tray_holes(&self) -> Vec<Rect> {
@@ -87,7 +87,7 @@ impl Client {
             return;
         }
         let place = Place::nearest(x, y, self.grid_area(), self.viewport);
-        self.tray_store.borrow_mut().set(place);
+        self.tray_store.borrow_mut().update(|p| *p = place);
         self.log(format!("tray chip: {}", place.text()));
     }
     /// A tray row: the pane goes to `site`. The list closes once wheeld has moved it, and stays
@@ -163,7 +163,7 @@ impl Client {
     /// The tray as `/state` reports it: the chip, its badge, its place, the list and each row's rect.
     pub(super) fn tray_json(&self) -> Value {
         let at = |r: Rect| json!([r.x, r.y, r.w, r.h]);
-        let place = self.tray_store.borrow().place;
+        let place = **self.tray_store.borrow();
         let list = self.tray_list_rect();
         let rows: Vec<Value> = self.tray_panes().iter().enumerate().map(|(i, l)| {
             let row = list.map(|r| Rect { x: r.x, y: r.y + tray::PAD + i as f32 * tray::ROW, w: r.w, h: tray::ROW });

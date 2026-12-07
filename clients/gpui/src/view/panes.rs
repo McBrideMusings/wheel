@@ -28,6 +28,8 @@ const GLYPH: f32 = 13.0;
 /// The title line's padding at each end (D-Main: 10 pt before the tile, 6 pt after the last
 /// button), and the status dot with its gap after the buttons.
 pub const HEADER_LEAD: f32 = 10.0;
+/// The handle's padding around the tile and title; the header's lead gives it up, so the tile stays put.
+pub const HANDLE_PAD: f32 = 4.0;
 const HEADER_PAD: f32 = 6.0;
 const DOT: f32 = 14.0;
 /// The title's ideal width: a header that would squeeze it below this drops controls instead.
@@ -214,7 +216,7 @@ impl Client {
         let kind = pane_header::kind_name(&leaf.kind);
         let known = kind != "unknown";
         let store = self.header_layout.borrow();
-        let layout = &store.layout;
+        let layout: &pane_header::Layout = &store;
         let browser_items = |prefix: &str| {
             let state = self.browser_state(pane);
             let can = |f: fn(&crate::native::BrowserState) -> bool| state.is_some_and(f);
@@ -457,7 +459,7 @@ impl Client {
     /// The level of a header `width` points wide over `leaf`.
     pub(super) fn header_level_for(&self, leaf: &Leaf, width: f32) -> u8 {
         let drawn = |control: Control| control != Control::SwitchView || self.other_view(leaf).is_some();
-        self.header_layout.borrow().layout.level(pane_header::kind_name(&leaf.kind), width - 2. * HEADER_PAD - DOT, TITLE_MIN, buttons_width, drawn)
+        self.header_layout.borrow().level(pane_header::kind_name(&leaf.kind), width - 2. * HEADER_PAD - DOT, TITLE_MIN, buttons_width, drawn)
     }
     /// The buttons `pane`'s header draws at `level`, left to right: the controls its kind's layout
     /// puts in the bar, the pane menu, then Close.
@@ -467,7 +469,7 @@ impl Client {
         let (zoom_enabled, zoomed) = self.zoom_button(pane);
         let popped = self.site_of(pane) == Some(PaneSite::Popped);
         let mut out = vec![];
-        for control in self.header_layout.borrow().layout.bar(kind, level) {
+        for control in self.header_layout.borrow().bar(kind, level) {
             // The switch is drawn only for a pane with another view.
             if control == Control::SwitchView && other_view.is_none() {
                 continue;
@@ -492,6 +494,32 @@ impl Client {
             });
         }
         out
+    }
+    /// The handle: the tile and title, the only part of a header that drags its pane. Under the
+    /// pointer it fills as a pill and the tile gives way to a move glyph.
+    pub(super) fn pane_handle(&self, pane: &str, label: &str, tile: gpui::Div, title: gpui::AnyElement, origin: (f32, f32), cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let group = gpui::SharedString::from(format!("pane-handle-{pane}"));
+        let glyph = div().absolute().inset_0().flex().items_center().justify_center().invisible().group_hover(group.clone(), |s| s.visible())
+            .children(self.symbol("arrow.up.and.down.and.arrow.left.and.right", 11., crate::racks::PANE_CHROME_ICON));
+        let (pane, label) = (pane.to_owned(), label.to_owned());
+        // While the title is a rename field the handle drags nothing, so it shows no grab state.
+        let renaming = self.rename.as_ref().is_some_and(|r| r.pane.as_deref() == Some(pane.as_str()));
+        let handle = div().id(gpui::ElementId::Name(group.clone())).group(group.clone()).relative().min_w(px(0.)).h(px(BUTTON)).px(px(HANDLE_PAD)).gap(px(7.)).flex().items_center().overflow_hidden().rounded_full();
+        let (handle, tile) = if renaming { (handle, tile.into_any_element()) } else {
+            (handle.cursor_grab().hover(|s| s.bg(rgb(crate::racks::SURFACE_CONTROL))), div().relative().child(tile.group_hover(group, |s| s.invisible())).child(glyph).into_any_element())
+        };
+        handle
+            .child(div().relative().flex_none().child(tile))
+            .child(title)
+            .child(recorded(&pane, "pane-handle", &self.controls))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, _| {
+                // The Agents surface, a control-click and a one-pane card take the press at the header.
+                if this.mode == "agents" || e.modifiers.control || this.alone_in_card(&pane) || renaming {
+                    return;
+                }
+                let (x, y) = (f32::from(e.position.x), f32::from(e.position.y));
+                this.pane_press_down(&pane, &label, x, y, (x - origin.0, y - origin.1));
+            }))
     }
     /// The buttons on `pane`'s header, right of its title; each press stops before the header's
     /// own press, so a click never starts a drag.
@@ -531,12 +559,12 @@ impl Client {
     }
     /// Settings › General › Pane header, and its debug route: place `control` for `kind`.
     pub fn set_header_placement(&mut self, control: Control, kind: &str, placement: Placement) {
-        self.header_layout.borrow_mut().set(control, kind, placement);
+        self.header_layout.borrow_mut().update(|l| l.set(control, kind, placement));
         self.log(format!("pane header: {kind} {} -> {}", control.name(), placement.name()));
         self.close_pane_menu();
     }
     pub fn reset_header_layout(&mut self, kind: &str) {
-        self.header_layout.borrow_mut().reset(kind);
+        self.header_layout.borrow_mut().update(|l| l.reset(kind));
         self.log(format!("pane header: {kind} reset"));
         self.close_pane_menu();
     }
@@ -553,7 +581,10 @@ impl Client {
             self.pending_focus = Some((Some(space.to_owned()), pane.map(str::to_owned), super::settings::now_ms()));
             return false;
         }
+        // A request is not the person's choice: a switch to another host still waiting stays.
+        let switching = self.next_pump.take();
         self.show_space_anywhere(space);
+        self.next_pump = switching;
         self.log(format!("space {space} focused by a request{}", pane.map(|p| format!(", pane {p}")).unwrap_or_default()));
         if let Some(pane) = pane.filter(|p| self.space_holding(p).is_some_and(|s| s.id == space)) {
             self.focus_pane(pane);

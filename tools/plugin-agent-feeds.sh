@@ -1,7 +1,7 @@
 #!/bin/bash
 # Check wheeld's agent feeds and actions for plugin panes (wheel-pmf2.6.1) against a throwaway
 # wheeld running the fake agent (target/debug/wheel-fake-agent): a plugin pane reads an agent's
-# `wheel.agent.status`, `wheel.agent.transcript` and `wheel.agent.requests`, sends it a message
+# `wheel.agent.status`, `wheel.agent.transcript`, `wheel.agent.requests` and `wheel.needs_you`, sends it a message
 # with `wheel.agent.send` and answers its permission request with `wheel.agent.answer`, through
 # `wheel plugin feed` and `wheel plugin action` as a plugin pane does. Prints PASS or FAIL per
 # check. Uses no GUI, focus, mouse or keyboard. Everything it starts is killed by pid at the end.
@@ -35,7 +35,7 @@ rm -rf "$T"
 mkdir -p "$T/support" "$T/logs" "$T/proj/.wheel/plugins/watcher" "$T/proj/.wheel/plugins/narrow"
 printf '[agent.claude]\ncommand = "%s"\n' "$FAKE" > "$T/machine.toml"
 # watcher: may read and run every agent feed and action. narrow: may read the status only.
-printf '[plugin]\nid = "watcher"\nversion = "0.1.0"\n\n[[pane]]\nid = "main"\ntitle = "Watcher"\nscript = "main.luau"\nreads = ["wheel.agent.*"]\nactions = ["wheel.agent.*"]\n' \
+printf '[plugin]\nid = "watcher"\nversion = "0.1.0"\n\n[[pane]]\nid = "main"\ntitle = "Watcher"\nscript = "main.luau"\nreads = ["wheel.agent.*", "wheel.needs_you"]\nactions = ["wheel.agent.*"]\n' \
   > "$T/proj/.wheel/plugins/watcher/wheel-plugin.toml"
 printf '[plugin]\nid = "narrow"\nversion = "0.1.0"\n\n[[pane]]\nid = "main"\ntitle = "Narrow"\nscript = "main.luau"\nreads = ["wheel.agent.status"]\n' \
   > "$T/proj/.wheel/plugins/narrow/wheel-plugin.toml"
@@ -189,16 +189,25 @@ poll 10 grep -q '"phase":"busy"' "$T/status2.jsonl" && poll 10 bash -c "tail -1 
   && pass "the status feed goes busy for the turn and ready after it" \
   || fail "the status feed goes busy then ready: $(cat "$T/status2.jsonl")"
 
-# 3 a permission request appears in the requests feed and leaves it once answered.
+# 3 a permission request appears in the requests feed and leaves it once answered; the session's
+# needs-you badge counts it while it waits.
 w plugin feed "$PANE" wheel.agent.requests --params "$P" > "$T/requests.jsonl" 2> "$T/requests.err" &
 PIDS+=($!)
+w plugin feed "$PANE" wheel.needs_you > "$T/needs.jsonl" 2> "$T/needs.err" &
+PIDS+=($!)
 poll 5 test -s "$T/requests.jsonl"
+poll 5 test -s "$T/needs.jsonl"
+folds_to "$T/needs.jsonl" "v == {}" && pass "wheel.needs_you starts empty" \
+  || fail "wheel.needs_you starts empty: $(cat "$T/needs.jsonl" "$T/needs.err")"
 folds_to "$T/requests.jsonl" "v['requests'] == []" && pass "the requests feed starts empty" \
   || fail "the requests feed starts empty: $(cat "$T/requests.jsonl" "$T/requests.err")"
 w plugin action "$PANE" wheel.agent.send --args "{\"agent\":\"$AGENT_PANE\",\"text\":\"permission\"}" > /dev/null 2> "$T/send2.err"
 poll 10 folds_to "$T/requests.jsonl" "len(v['requests']) == 1 and v['requests'][0]['options']" \
   && pass "a permission request appears in the requests feed with its options" \
   || fail "a permission request appears in the requests feed: $(cat "$T/requests.jsonl")"
+poll 10 folds_to "$T/needs.jsonl" "v == {'dot': True, 'count': 1}" \
+  && pass "wheel.needs_you reads {dot, count: 1} while the request waits" \
+  || fail "wheel.needs_you counts the waiting agent: $(cat "$T/needs.jsonl")"
 REQ=$(python3 - "$T/requests.jsonl" <<'PYEOF'
 import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip().startswith("{")]
@@ -212,6 +221,8 @@ grep -q "\"request\":\"$REQ\"" "$T/answer.json" && pass "wheel.agent.answer answ
 poll 10 bash -c "tail -1 '$T/requests.jsonl' | grep -q '\"requests\":\[\]'" \
   && pass "the answered request leaves the requests feed" \
   || fail "the answered request leaves the feed: $(cat "$T/requests.jsonl")"
+poll 10 folds_to "$T/needs.jsonl" "v == {}" && pass "wheel.needs_you is empty again once answered" \
+  || fail "wheel.needs_you empties once answered: $(cat "$T/needs.jsonl")"
 poll 10 folds_to "$T/transcript.jsonl" "'permission: allow' in ''.join(e.get('text', '') for e in v['events'] if e['kind'] == 'text')" \
   && pass "the agent goes on with the answer it was given" \
   || fail "the agent goes on with the answer: $(tail -c 600 "$T/transcript.jsonl")"
@@ -247,7 +258,7 @@ grep -q 'wheeld has no action wheel.agent.nope; it has wheel.agent.send, wheel.a
   && pass "an action wheeld lacks is refused with the ones it has" \
   || fail "an action wheeld lacks is refused: $(cat "$T/nope.err")"
 w plugin feed "$PANE" wheel.agent.nope --count 1 > /dev/null 2> "$T/nofeed.err"
-grep -q 'wheeld has no feed wheel.agent.nope; it has wheel.spaces, wheel.panes, wheel.agents, wheel.agent.transcript, wheel.agent.status, wheel.agent.requests' "$T/nofeed.err" \
+grep -q 'wheeld has no feed wheel.agent.nope; it has wheel.spaces, wheel.panes, wheel.agents, wheel.needs_you, wheel.agent.transcript, wheel.agent.status, wheel.agent.requests' "$T/nofeed.err" \
   && pass "a wheel feed wheeld lacks is refused with the ones it has" \
   || fail "a wheel feed wheeld lacks is refused: $(cat "$T/nofeed.err")"
 

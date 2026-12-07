@@ -1799,7 +1799,7 @@
                                   {
                                     "component" : "Text",
                                     "markdown" : true,
-                                    "text" : "A **bold** word, an *italic* one, `code` and a [link](https:\/\/example.com)."
+                                    "text" : "A **bold** word, an *italic* one, ~~struck~~, `code` and a [link](https:\/\/example.com)."
                                   }
                                 ],
                                 "component" : "Column",
@@ -1853,7 +1853,197 @@
                               {
                                 "component" : "Text",
                                 "markdown" : true,
-                                "text" : "A **bold** word, an *italic* one, `code` and a [link](https:\/\/example.com)."
+                                "text" : "A **bold** word, an *italic* one, ~~struck~~, `code` and a [link](https:\/\/example.com)."
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "markdown reads inline runs only: a line that would open a list, a heading or a task box stays as written"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "markdown" : true,
+                                    "text" : "- not a list\n# not a heading\n[x] not a task box"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "markdown reads inline runs only: a line that would open a list, a heading or a task box stays as written"
+                              },
+                              {
+                                "component" : "Text",
+                                "markdown" : true,
+                                "text" : "- not a list\n# not a heading\n[x] not a task box"
                               }
                             ],
                             "component" : "Column",
@@ -2677,7 +2867,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "each needs a URL; not shown"
+                                    "text" : "each needs a URL"
                                   }
                                 ],
                                 "component" : "Column",
@@ -2780,7 +2970,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "each needs a URL; not shown"
+                                "text" : "each needs a URL"
                               },
                               {
                                 "component" : "Text",
@@ -2790,6 +2980,410 @@
                                   }
                                 ],
                                 "text" : "Image takes url and fit (contain, cover); VideoPlayer takes url. Each is as large as the frame it is given: a frame modifier sizes it and clipShape rounds it, the client sets neither."
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "a file:\/\/ url names a file on wheeld's machine, which sends its bytes (PNG, JPEG, GIF, WebP, SVG); this one is a macOS system PNG, 256 px, in a frame of maxWidth 64"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Image",
+                                    "modifiers" : [
+                                      {
+                                        "frame" : {
+                                          "maxWidth" : 64
+                                        }
+                                      }
+                                    ],
+                                    "url" : "file:\/\/\/System\/Library\/CoreServices\/Dock.app\/Contents\/Resources\/url@2x.png"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "a file:\/\/ url names a file on wheeld's machine, which sends its bytes (PNG, JPEG, GIF, WebP, SVG); this one is a macOS system PNG, 256 px, in a frame of maxWidth 64"
+                              },
+                              {
+                                "component" : "Image",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "maxWidth" : 64
+                                    }
+                                  }
+                                ],
+                                "url" : "file:\/\/\/System\/Library\/CoreServices\/Dock.app\/Contents\/Resources\/url@2x.png"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "an animated GIF, PNG or WebP plays at its own frame delays; this one is the gallery's spinner.webp (12 frames, 80 ms each), read from the project's .wheel\/plugins\/gallery link"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Image",
+                                    "modifiers" : [
+                                      {
+                                        "frame" : {
+                                          "maxWidth" : 48
+                                        }
+                                      }
+                                    ],
+                                    "url" : "file:\/\/\/Users\/me\/Projects\/wheel\/.wheel\/plugins\/gallery\/spinner.webp"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "an animated GIF, PNG or WebP plays at its own frame delays; this one is the gallery's spinner.webp (12 frames, 80 ms each), read from the project's .wheel\/plugins\/gallery link"
+                              },
+                              {
+                                "component" : "Image",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "maxWidth" : 48
+                                    }
+                                  }
+                                ],
+                                "url" : "file:\/\/\/Users\/me\/Projects\/wheel\/.wheel\/plugins\/gallery\/spinner.webp"
                               }
                             ],
                             "component" : "Column",
@@ -12925,6 +13519,1012 @@
                                   }
                                 ],
                                 "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "height" : 120
+                                    }
+                                  }
+                                ],
+                                "spacing" : 4
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "a long vertical List lays out and draws only the rows near what shows, so 100 rows cost what a screenful does; a row keeps its place by its key when rows are added or removed around it"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 1"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 2"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 3"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 4"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 5"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 6"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 7"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 8"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 9"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 10"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 11"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 12"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 13"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 14"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 15"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 16"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 17"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 18"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 19"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 20"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 21"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 22"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 23"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 24"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 25"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 26"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 27"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 28"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 29"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 30"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 31"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 32"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 33"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 34"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 35"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 36"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 37"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 38"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 39"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 40"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 41"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 42"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 43"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 44"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 45"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 46"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 47"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 48"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 49"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 50"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 51"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 52"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 53"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 54"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 55"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 56"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 57"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 58"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 59"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 60"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 61"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 62"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 63"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 64"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 65"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 66"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 67"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 68"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 69"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 70"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 71"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 72"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 73"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 74"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 75"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 76"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 77"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 78"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 79"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 80"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 81"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 82"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 83"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 84"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 85"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 86"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 87"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 88"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 89"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 90"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 91"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 92"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 93"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 94"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 95"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 96"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 97"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 98"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 99"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "row 100"
+                                      }
+                                    ],
+                                    "component" : "List",
+                                    "modifiers" : [
+                                      {
+                                        "frame" : {
+                                          "height" : 120
+                                        }
+                                      }
+                                    ],
+                                    "spacing" : 4
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "a long vertical List lays out and draws only the rows near what shows, so 100 rows cost what a screenful does; a row keeps its place by its key when rows are added or removed around it"
+                              },
+                              {
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 1"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 2"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 3"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 4"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 5"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 6"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 7"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 8"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 9"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 10"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 11"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 12"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 13"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 14"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 15"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 16"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 17"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 18"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 19"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 20"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 21"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 22"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 23"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 24"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 25"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 26"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 27"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 28"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 29"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 30"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 31"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 32"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 33"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 34"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 35"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 36"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 37"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 38"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 39"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 40"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 41"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 42"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 43"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 44"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 45"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 46"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 47"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 48"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 49"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 50"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 51"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 52"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 53"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 54"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 55"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 56"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 57"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 58"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 59"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 60"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 61"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 62"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 63"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 64"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 65"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 66"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 67"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 68"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 69"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 70"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 71"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 72"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 73"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 74"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 75"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 76"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 77"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 78"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 79"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 80"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 81"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 82"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 83"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 84"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 85"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 86"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 87"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 88"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 89"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 90"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 91"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 92"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 93"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 94"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 95"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 96"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 97"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 98"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 99"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "row 100"
+                                  }
+                                ],
+                                "component" : "List",
                                 "modifiers" : [
                                   {
                                     "frame" : {
@@ -29107,7 +30707,7 @@
                                         }
                                       }
                                     ],
-                                    "text" : "plugins\/wheelhouse\/panes\/diff.luau"
+                                    "text" : "plugins\/gallery\/panes\/gallery.luau"
                                   }
                                 ],
                                 "component" : "Column",
@@ -29183,7 +30783,7 @@
                                     }
                                   }
                                 ],
-                                "text" : "plugins\/wheelhouse\/panes\/diff.luau"
+                                "text" : "plugins\/gallery\/panes\/gallery.luau"
                               }
                             ],
                             "component" : "Column",
@@ -29758,6 +31358,202 @@
                                   }
                                 ],
                                 "text" : "clipped, radius 12"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "clipShape"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "{topLeadingRadius, topTrailingRadius, bottomLeadingRadius, bottomTrailingRadius}: SwiftUI's UnevenRoundedRectangle, each absent corner square"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "padding" : 10
+                                      },
+                                      {
+                                        "background" : "controlBackground"
+                                      },
+                                      {
+                                        "clipShape" : {
+                                          "topLeadingRadius" : 12,
+                                          "topTrailingRadius" : 12
+                                        }
+                                      }
+                                    ],
+                                    "text" : "top corners 12"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "clipShape"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "{topLeadingRadius, topTrailingRadius, bottomLeadingRadius, bottomTrailingRadius}: SwiftUI's UnevenRoundedRectangle, each absent corner square"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "padding" : 10
+                                  },
+                                  {
+                                    "background" : "controlBackground"
+                                  },
+                                  {
+                                    "clipShape" : {
+                                      "topLeadingRadius" : 12,
+                                      "topTrailingRadius" : 12
+                                    }
+                                  }
+                                ],
+                                "text" : "top corners 12"
                               }
                             ],
                             "component" : "Column",
@@ -32386,7 +34182,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "ops: a display list with a camera (drag to pan, scroll to zoom, Fit + −) and hit regions that outline on hover and show their tip; used by the Beads dependency graph"
+                                    "text" : "ops: a display list with a camera (drag to pan, scroll to zoom, Fit + −) and hit regions that outline on hover and show their tip"
                                   }
                                 ],
                                 "component" : "Column",
@@ -32685,7 +34481,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "ops: a display list with a camera (drag to pan, scroll to zoom, Fit + −) and hit regions that outline on hover and show their tip; used by the Beads dependency graph"
+                                "text" : "ops: a display list with a camera (drag to pan, scroll to zoom, Fit + −) and hit regions that outline on hover and show their tip"
                               },
                               {
                                 "bounds" : [
@@ -33941,6 +35737,312 @@
                                         "fontWeight" : "semibold"
                                       }
                                     ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "draw: ui.Canvas{key, height, draw = function(ctx, w, h), on_pointer = msg}; the script draws at the size the client reports and gets {kind = move|down|drag|up, x, y, button, dx, dy} merged into msg; hover the box, click to open it, drag to pan"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "canvasKey" : "pointer",
+                                    "commands" : [
+                                      [
+                                        "translate",
+                                        0,
+                                        0
+                                      ],
+                                      [
+                                        "set",
+                                        "fillStyle",
+                                        "fill"
+                                      ],
+                                      [
+                                        "set",
+                                        "strokeStyle",
+                                        "muted"
+                                      ],
+                                      [
+                                        "set",
+                                        "lineWidth",
+                                        1.5
+                                      ],
+                                      [
+                                        "beginPath"
+                                      ],
+                                      [
+                                        "roundRect",
+                                        40,
+                                        40,
+                                        120,
+                                        44,
+                                        6
+                                      ],
+                                      [
+                                        "fill"
+                                      ],
+                                      [
+                                        "stroke"
+                                      ],
+                                      [
+                                        "set",
+                                        "fillStyle",
+                                        "fg"
+                                      ],
+                                      [
+                                        "set",
+                                        "font",
+                                        "12px sans-serif"
+                                      ],
+                                      [
+                                        "fillText",
+                                        "box",
+                                        52,
+                                        66
+                                      ]
+                                    ],
+                                    "component" : "Canvas",
+                                    "height" : 160,
+                                    "pointerAction" : {
+                                      "type" : "pointer"
+                                    }
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "draw: ui.Canvas{key, height, draw = function(ctx, w, h), on_pointer = msg}; the script draws at the size the client reports and gets {kind = move|down|drag|up, x, y, button, dx, dy} merged into msg; hover the box, click to open it, drag to pan"
+                              },
+                              {
+                                "canvasKey" : "pointer",
+                                "commands" : [
+                                  [
+                                    "translate",
+                                    0,
+                                    0
+                                  ],
+                                  [
+                                    "set",
+                                    "fillStyle",
+                                    "fill"
+                                  ],
+                                  [
+                                    "set",
+                                    "strokeStyle",
+                                    "muted"
+                                  ],
+                                  [
+                                    "set",
+                                    "lineWidth",
+                                    1.5
+                                  ],
+                                  [
+                                    "beginPath"
+                                  ],
+                                  [
+                                    "roundRect",
+                                    40,
+                                    40,
+                                    120,
+                                    44,
+                                    6
+                                  ],
+                                  [
+                                    "fill"
+                                  ],
+                                  [
+                                    "stroke"
+                                  ],
+                                  [
+                                    "set",
+                                    "fillStyle",
+                                    "fg"
+                                  ],
+                                  [
+                                    "set",
+                                    "font",
+                                    "12px sans-serif"
+                                  ],
+                                  [
+                                    "fillText",
+                                    "box",
+                                    52,
+                                    66
+                                  ]
+                                ],
+                                "component" : "Canvas",
+                                "height" : 160,
+                                "pointerAction" : {
+                                  "type" : "pointer"
+                                }
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
                                     "text" : "Terminal"
                                   }
                                 ],
@@ -34776,6 +36878,700 @@
                                         "fontWeight" : "semibold"
                                       }
                                     ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "height = \"content\" (artifact only): as tall as the page's document says it is (160 until it says), growing and shrinking with it; the page never scrolls inside it, so a scroll over it scrolls the pane. An embedded artifact's web view draws no background of its own: a page whose CSS sets none shows the pane under it"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "artifact" : "gallery-sample",
+                                    "component" : "WebView",
+                                    "height" : "content"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "height = \"content\" (artifact only): as tall as the page's document says it is (160 until it says), growing and shrinking with it; the page never scrolls inside it, so a scroll over it scrolls the pane. An embedded artifact's web view draws no background of its own: a page whose CSS sets none shows the pane under it"
+                              },
+                              {
+                                "artifact" : "gallery-sample",
+                                "component" : "WebView",
+                                "height" : "content"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "In a scrolling List, a WebView is cut to the List: scrolled past the List's top it hides under what is above the List, never over it"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "font" : {
+                                              "size" : 12
+                                            }
+                                          },
+                                          {
+                                            "foregroundStyle" : "secondary"
+                                          }
+                                        ],
+                                        "text" : "above the List"
+                                      },
+                                      {
+                                        "children" : [
+                                          {
+                                            "component" : "Text",
+                                            "text" : "scroll down"
+                                          },
+                                          {
+                                            "artifact" : "gallery-sample",
+                                            "component" : "WebView",
+                                            "height" : 220
+                                          },
+                                          {
+                                            "component" : "Text",
+                                            "text" : "end"
+                                          }
+                                        ],
+                                        "component" : "List",
+                                        "modifiers" : [
+                                          {
+                                            "frame" : {
+                                              "height" : 140
+                                            }
+                                          }
+                                        ],
+                                        "spacing" : 8
+                                      }
+                                    ],
+                                    "component" : "Column",
+                                    "spacing" : 4
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "In a scrolling List, a WebView is cut to the List: scrolled past the List's top it hides under what is above the List, never over it"
+                              },
+                              {
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "above the List"
+                                  },
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "text" : "scroll down"
+                                      },
+                                      {
+                                        "artifact" : "gallery-sample",
+                                        "component" : "WebView",
+                                        "height" : 220
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "end"
+                                      }
+                                    ],
+                                    "component" : "List",
+                                    "modifiers" : [
+                                      {
+                                        "frame" : {
+                                          "height" : 140
+                                        }
+                                      }
+                                    ],
+                                    "spacing" : 8
+                                  }
+                                ],
+                                "component" : "Column",
+                                "spacing" : 4
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "In a ZStack, the layers over a WebView draw over the page and take its clicks: here a Button floats at its top trailing corner"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "alignment" : "topTrailing",
+                                    "children" : [
+                                      {
+                                        "artifact" : "gallery-sample",
+                                        "component" : "WebView",
+                                        "height" : "content"
+                                      },
+                                      {
+                                        "action" : {
+                                          "type" : "noop"
+                                        },
+                                        "child" : {
+                                          "component" : "Text",
+                                          "text" : "Over the page"
+                                        },
+                                        "component" : "Button",
+                                        "modifiers" : [
+                                          {
+                                            "padding" : 8
+                                          }
+                                        ]
+                                      }
+                                    ],
+                                    "component" : "ZStack"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "In a ZStack, the layers over a WebView draw over the page and take its clicks: here a Button floats at its top trailing corner"
+                              },
+                              {
+                                "alignment" : "topTrailing",
+                                "children" : [
+                                  {
+                                    "artifact" : "gallery-sample",
+                                    "component" : "WebView",
+                                    "height" : "content"
+                                  },
+                                  {
+                                    "action" : {
+                                      "type" : "noop"
+                                    },
+                                    "child" : {
+                                      "component" : "Text",
+                                      "text" : "Over the page"
+                                    },
+                                    "component" : "Button",
+                                    "modifiers" : [
+                                      {
+                                        "padding" : 8
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "component" : "ZStack"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
                                     "text" : "VideoStream"
                                   }
                                 ],
@@ -34842,7 +37638,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "stream: <plugin>.<name>, a live H.264 or HEVC stream the plugin's backend serves (ADR-0053), height: points tall, as wide as it is offered, the picture fitted to it; with no height it fills the height the rest of the pane leaves, as a frame-less Table does (put it in a ZStack to float controls over it). input (default true): a click focuses it, and its keys, pointer and game controller events go to the backend; audio plays. The gallery's backend serves gallery.demo, a 320x180 test pattern at 30 fps with a 440 Hz tone. The phone draws a note in its place"
+                                    "text" : "stream: <plugin>.<name>, a live H.264 or HEVC stream the plugin's backend serves (ADR-0053), height: points tall, as wide as it is offered, the picture fitted to it; with no height it fills the height the rest of the pane leaves, as a frame-less Table does (put it in a ZStack to float controls over it). input (default true): a click focuses it, and its keys, pointer and game controller events go to the backend; audio plays. The gallery's backend serves gallery.demo, a 320x180 test pattern at 30 fps with silent audio. The phone draws a note in its place"
                                   }
                                 ],
                                 "component" : "Column",
@@ -34941,7 +37737,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "stream: <plugin>.<name>, a live H.264 or HEVC stream the plugin's backend serves (ADR-0053), height: points tall, as wide as it is offered, the picture fitted to it; with no height it fills the height the rest of the pane leaves, as a frame-less Table does (put it in a ZStack to float controls over it). input (default true): a click focuses it, and its keys, pointer and game controller events go to the backend; audio plays. The gallery's backend serves gallery.demo, a 320x180 test pattern at 30 fps with a 440 Hz tone. The phone draws a note in its place"
+                                "text" : "stream: <plugin>.<name>, a live H.264 or HEVC stream the plugin's backend serves (ADR-0053), height: points tall, as wide as it is offered, the picture fitted to it; with no height it fills the height the rest of the pane leaves, as a frame-less Table does (put it in a ZStack to float controls over it). input (default true): a click focuses it, and its keys, pointer and game controller events go to the backend; audio plays. The gallery's backend serves gallery.demo, a 320x180 test pattern at 30 fps with silent audio. The phone draws a note in its place"
                               },
                               {
                                 "component" : "VideoStream",

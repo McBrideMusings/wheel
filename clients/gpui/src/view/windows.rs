@@ -40,7 +40,7 @@ impl Client {
 
     /// What this window says about itself to the app's list of windows.
     pub fn record(&self) -> Record {
-        Record { id: self.window_id.clone(), server: self.endpoint.server().to_owned(), name: self.window_name.clone(), session: self.session_id.clone(), active: self.space_id.clone(), sidebar: self.sidebar_open, pinned: self.pinned, mode: self.mode.clone(), zoomed: self.saved_zoom() }
+        Record { id: self.window_id.clone(), server: self.endpoint.server().to_owned(), name: self.window_name.clone(), session: self.session_id.clone(), active: self.space_id.clone(), sidebar: self.sidebar_open, collapsed: self.sidebar_collapsed.iter().cloned().collect(), pinned: self.pinned, mode: self.mode.clone(), zoomed: self.saved_zoom() }
     }
     /// Measure which display this window is on and where, and write it to the app's list, which
     /// saves it (saved.rs); a window off every display keeps its last place.
@@ -60,7 +60,7 @@ impl Client {
         self.zoomed_here().map(str::to_owned).or_else(|| self.pending_zoom.clone())
     }
     /// Show what a restored window showed: its body's mode, and its zoomed pane once a layout lists it.
-    /// A plugin mode the space no longer offers is left when its modes arrive (`sync_mode`).
+    /// A mode this client does not offer is left on the next frame (`sync_mode`).
     pub fn restore_view(&mut self, mode: Option<String>, zoomed: Option<String>) {
         if let Some(mode) = mode {
             self.mode = mode;
@@ -156,11 +156,11 @@ impl Client {
                     Ok(crate::servers::Typed::Https(url)) => {
                         self.name_edit = Some(NameEdit { target: NameTarget::Server { attempt: None, error: None, code_for: Some(url) }, draft: String::new() });
                     }
-                    Ok(crate::servers::Typed::Ssh(url)) => {
+                    Ok(crate::servers::Typed::Ssh(url) | crate::servers::Typed::Tailnet(url)) => {
                         self.log(format!("add host: {url}"));
                         let attempt = next_attempt();
                         self.name_edit = Some(NameEdit { target: NameTarget::Server { attempt: Some(attempt), error: None, code_for: None }, draft: edit.draft });
-                        crate::directory::ask(crate::directory::Ask::AddSsh { window: self.window_id.clone(), attempt, url });
+                        crate::directory::ask(crate::directory::Ask::Add { window: self.window_id.clone(), attempt, url });
                     }
                 }
                 return;
@@ -329,19 +329,32 @@ impl Client {
     pub fn set_pump(&mut self, task: gpui::Task<()>) {
         self.pump = Some(task);
     }
+    /// The pump of a switch to another wheeld, which takes over in `rebind`.
+    pub fn set_next_pump(&mut self, task: gpui::Task<()>) {
+        self.next_pump = Some(task);
+    }
+    /// A switch still waiting for its wheeld is dropped: the person chose something else.
+    pub fn cancel_switch(&mut self) {
+        if self.next_pump.take().is_some() {
+            self.log(format!("window {}: switch dropped before its server answered", self.short_id()));
+        }
+    }
     /// Move this window to `session` of `endpoint`'s wheeld: it tells its old wheeld it shows
     /// nothing and leaves that subscription, forgets what only the old wheeld's answers would
-    /// complete, and the `Up` its new subscription hears resets the rest as a reconnect does.
+    /// complete, and the `Up` its new subscription hears, delivered in the same update, resets the
+    /// rest as a reconnect does.
     pub fn rebind(&mut self, out: crate::daemon::Outbox, endpoint: Endpoint, session: String) {
         self.log(format!("window {}: switch to server {} session {session}", self.short_id(), endpoint.server()));
         let _ = self.out.send(crate::daemon::frame(&ClientMsg::View { req: None, window: self.window_id.clone(), session: None, space: None, pane: None }));
         self.out.leave();
         self.out = out;
         self.endpoint = endpoint;
+        if let Some(task) = self.next_pump.take() {
+            self.pump = Some(task);
+        }
         if self.after_switch.as_ref().is_some_and(|(host, ..)| host != self.endpoint.server()) {
             self.after_switch = None;
         }
-        self.pump = None;
         self.close_title_menu();
         self.session_id = Some(session);
         self.space_id = None;

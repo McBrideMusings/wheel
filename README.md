@@ -16,7 +16,7 @@ A native macOS and iOS workspace for running coding agents across projects. Each
 
   Wheel leaves the full resolved sandbox in Codex across ordinary turns, including network settings and writable roots. An explicit sandbox change is resolved by Codex itself. A named permission profile appears as a read-only profile status instead of a legacy sandbox picker, preserving restrictions the legacy sandbox schema cannot represent. Change that profile in Codex configuration. Explicit `untrusted` approval policy selection is retired; configured granular policies remain intact. See [Auto-review](https://learn.chatgpt.com/docs/sandboxing/auto-review) and the [configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference).
 
-- **Artifacts.** A web pane shows an artifact: an HTML page named by an entry in a project's `wheel.toml`. Pages reload when their files change, can keep data, and can ask the daemon to run a command the person approved. Built-in artifacts include a beads issue board, a Markdown renderer and a command runner.
+- **Artifacts.** A web pane shows an artifact: an HTML page named by an entry in a project's `wheel.toml`. Pages reload when their files change, can keep data, and can ask the daemon to run a command the person approved. Built-in artifacts include a beads issue board and a Markdown renderer.
 - **A CLI for everything.** `wheel` drives the daemon over its socket: spaces, panes, terminals, agents, artifacts, settings and permissions. Agents inside Wheel use it to open panes and show their work; `wheel --skill` prints the guide they read.
 - **iPhone.** The iOS app pairs with a Mac through a one-time code and shows the same spaces, terminals and agents over the network.
 

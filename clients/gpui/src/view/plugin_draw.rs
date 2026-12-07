@@ -28,9 +28,9 @@ pub const COMPONENTS: &[&str] = &[
 
 /// Every modifier name `Draw::modifier` applies; any other draws the warning marker.
 pub const MODIFIERS: &[&str] = &[
-    "accessibilityLabel", "animation", "background", "clipShape", "disabled", "fixedSize", "font", "fontWeight", "foregroundStyle", "frame",
+    "accessibilityLabel", "animation", "background", "clipShape", "disabled", "dragGesture", "fixedSize", "font", "fontWeight", "foregroundStyle", "frame",
     "help", "hoverEffect", "layoutPriority", "lineLimit", "monospacedDigit", "multilineTextAlignment", "offset", "onHover", "opacity",
-    "overlay", "padding", "pointerStyle", "textCase", "textSelection", "tint", "tracking", "truncationMode",
+    "overlay", "padding", "pointerStyle", "textCase", "textFieldStyle", "textSelection", "tint", "tracking", "truncationMode",
 ];
 
 /// A colour name a modifier may give (`paneColor`, Modifiers.swift), as RGBA in the dark
@@ -145,6 +145,8 @@ pub(super) struct Draw<'a> {
     pub symbols: &'a title::Symbols,
     /// The width the page is drawn at: a Table drops its `wide` columns under 640 pt.
     pub width: f32,
+    /// The images wheeld has sent: an Image of a file asks for its bytes here.
+    pub images: &'a super::images::ImageState,
 }
 
 pub(super) fn el_id(pane: &str, id: &str, tag: &str) -> gpui::ElementId {
@@ -163,13 +165,13 @@ pub(super) fn tall(d: gpui::Div, env: Env) -> gpui::Div {
     if env.in_row { d.self_stretch().min_h_0() } else { d.flex_1().min_h_0() }
 }
 
-/// Whether node `n` takes the width it is offered, as its SwiftUI view does: a Column holding a
+/// Whether node `n` takes the width it is offered, as its SwiftUI view does: a Column or ZStack holding a
 /// child that does, a Card, a Canvas, an embed of a pane, a field, a horizontal Divider, a List, a bar, and a Row
 /// holding a justify spacer.
-fn takes_width(tree: &ViewTree, n: &ViewNode) -> bool {
+pub(super) fn takes_width(tree: &ViewTree, n: &ViewNode) -> bool {
     match n.component.as_str() {
-        "Column" => n.parts().into_iter().filter_map(|id| tree.node(id)).any(|k| wide(tree, k)),
-        "Card" | "Canvas" | "Terminal" | "AgentChat" | "WebView" | "Map" | "VideoStream" | "TextField" | "List" | "ViewThatFits" | "Table" | "Form" | "Section" | "LabeledContent" | "Slider" | "Tabs" | "Chart" | "Toolbar" | "NavigationSplitView" | "NavigationStack" | "HSplitView" | "VSplitView" => true,
+        "Column" | "ZStack" => n.parts().into_iter().filter_map(|id| tree.node(id)).any(|k| wide(tree, k)),
+        "Card" | "Canvas" | "Image" | "Terminal" | "AgentChat" | "WebView" | "Map" | "VideoStream" | "TextField" | "List" | "ViewThatFits" | "Table" | "Form" | "Section" | "LabeledContent" | "Slider" | "Tabs" | "Chart" | "Toolbar" | "NavigationSplitView" | "NavigationStack" | "HSplitView" | "VSplitView" => true,
         "Gauge" => !matches!(n.string("style"), Some("accessoryCircular" | "accessoryCircularCapacity")),
         "Divider" => n.string("axis") != Some("vertical"),
         "ProgressView" => n.number("value").is_some(),
@@ -183,7 +185,7 @@ fn takes_width(tree: &ViewTree, n: &ViewNode) -> bool {
 
 /// Whether node `n` with its modifiers takes the width it is offered: its own greed, then each
 /// frame's (a `width` hugs, a `maxWidth` of infinity takes it), as `Draw::modify` folds them.
-fn wide(tree: &ViewTree, n: &ViewNode) -> bool {
+pub(super) fn wide(tree: &ViewTree, n: &ViewNode) -> bool {
     n.modifiers().filter_map(|m| m.get("frame").and_then(Json::as_object)).fold(takes_width(tree, n), |w, d| {
         if d.get("maxWidth").and_then(Json::as_str) == Some("infinity") { true } else if d.contains_key("width") { false } else { w }
     })
@@ -202,7 +204,7 @@ impl Client {
         host.drawn.set(w);
         host.viewport.set(h);
         host.drew.frames.set(host.drew.frames.get() + 1);
-        let d = Draw { pane, tree: &host.pane.tree, host, controls: &self.controls, symbols: &self.symbols, width: w };
+        let d = Draw { pane, tree: &host.pane.tree, host, controls: &self.controls, symbols: &self.symbols, width: w, images: &self.images };
         let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false };
         let mut page = div().flex().flex_col().w(px(w)).text_size(px(BODY)).line_height(gpui::relative(1.23)).text_color(rgba(env.color));
         if let Some(error) = host.pane.error() {
@@ -326,6 +328,21 @@ impl Draw<'_> {
             }))
     }
 
+    /// A `Text{markdown = true}`: its inline runs, as WheelUI reads them with
+    /// `.inlineOnlyPreservingWhitespace`; a click on a link opens it.
+    fn markdown_text(&self, n: &ViewNode, raw: &str) -> gpui::AnyElement {
+        let t = crate::markdown::inline(raw);
+        let highlights: Vec<_> = t.runs.iter().map(|r| (r.range.clone(), inline_style(&r.mark))).collect();
+        let styled = StyledText::new(t.text.clone()).with_highlights(highlights);
+        let links: Vec<(Range<usize>, String)> = t.runs.iter().filter_map(|r| Some((r.range.clone(), r.mark.link.clone().filter(|l| has_scheme(l))?))).collect();
+        if links.is_empty() {
+            return div().child(styled).into_any_element();
+        }
+        let (ranges, dests): (Vec<_>, Vec<_>) = links.into_iter().unzip();
+        div().child(gpui::InteractiveText::new(el_id(self.pane, &n.id, "markdown"), styled).on_click(ranges, move |i, _, cx| cx.open_url(&dests[i])))
+            .into_any_element()
+    }
+
     /// The component itself, inside its modifiers: `inner` is what its children inherit and
     /// `outer` where it sits.
     fn component(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
@@ -333,7 +350,11 @@ impl Draw<'_> {
             "Column" | "Row" => self.stack(n, inner, outer, cx),
             "Text" => {
                 let raw = n.props.get("text").map(json_text).unwrap_or_default();
-                div().child(raw).into_any_element()
+                if n.props.get("markdown").and_then(Json::as_bool) == Some(true) {
+                    self.markdown_text(n, &raw)
+                } else {
+                    div().child(raw).into_any_element()
+                }
             }
             "Divider" => {
                 let line = div().bg(rgba(pane_color("separator").unwrap()));
@@ -362,7 +383,21 @@ impl Draw<'_> {
                 // Its size and shape are the page's `frame` and `clipShape`.
                 let Some(url) = n.string("url") else { return div().into_any_element() };
                 let fit = if n.string("fit") == Some("cover") { gpui::ObjectFit::Cover } else { gpui::ObjectFit::Contain };
-                greedy(div().child(gpui::img(url.to_owned()).object_fit(fit).w_full()), outer).into_any_element()
+                let Some(path) = file_url_path(url) else {
+                    return greedy(div().child(gpui::img(url.to_owned()).object_fit(fit).w_full()), outer).into_any_element();
+                };
+                // A file is on wheeld's machine, which may not be this one: wheeld sends its bytes.
+                match self.images.page(&path) {
+                    // The width offered, never past its own, and the height its shape gives that width.
+                    super::images::Load::Loaded { image, width, height, .. } => greedy(div(), outer).child(
+                        // Placed against the box, whose size is known by then: in flow, a percentage height of a box
+                        // sized by its shape resolves to nothing, and an img with no size of its own takes its pixels'.
+                        div().relative().w_full().max_w(px(width as f32)).aspect_ratio(width as f32 / height.max(1) as f32)
+                            .child(gpui::img(super::images::source(image)).object_fit(fit).absolute().inset_0().size_full()),
+                    ).into_any_element(),
+                    super::images::Load::Failed { error, .. } => div().text_color(rgba(SECONDARY)).child(format!("\u{1F5BC} {error}")).into_any_element(),
+                    super::images::Load::Waiting => div().into_any_element(),
+                }
             }
             "Link" => {
                 let Some(dest) = n.string("destination").filter(|d| has_scheme(d)) else { return div().into_any_element() };
@@ -477,6 +512,9 @@ impl Draw<'_> {
             Some(Json::Number(v)) => v.as_f64().and_then(|f| parts.get((f as usize).wrapping_sub(1))).map(|s| s.to_string()),
             _ => None,
         };
+        if !horizontal {
+            return self.lazy_list(n, &parts, target, spacing, inner, outer, cx);
+        }
         let (handle, last) = self.host.scrolled.borrow().get(&n.id).cloned().unwrap_or_default();
         if target != last && let Some(ix) = target.as_ref().and_then(|t| parts.iter().position(|p| p == t)) {
             handle.scroll_to_top_of_item(ix);
@@ -491,6 +529,53 @@ impl Draw<'_> {
         // The next draw scrolls only when `scrollTo` changes, and keeps what the person scrolled.
         self.host.scrolled.borrow_mut().insert(n.id.clone(), (handle, target));
         l.into_any_element()
+    }
+
+    /// A vertical List as GPUI's `list`: every row is built, but only the rows within `OVERDRAW` of
+    /// its viewport lay out and paint, each kept at its last measured height while away, so a long
+    /// feed costs what it shows. Rows keep their place by id across draws.
+    #[allow(clippy::too_many_arguments)]
+    fn lazy_list(&self, n: &ViewNode, parts: &[&str], target: Option<String>, spacing: f32, inner: Env, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+        let ids: Vec<String> = self.kids(parts.iter().copied()).iter().map(|k| k.id.clone()).collect();
+        let mut lists = self.host.lists.borrow_mut();
+        let memo = lists.entry(n.id.clone()).or_insert_with(|| LazyList { state: gpui::ListState::new(0, gpui::ListAlignment::Top, px(OVERDRAW)), ids: vec![], target: None, spacing, env: inner, revision: None });
+        if memo.sync(ids, (self.tree.revision(), self.images.settled())) {
+            // A row's file images load as the list is drawn, not as the row nears the screen: a row
+            // whose image came late would show a gap, then grow under the person's scroll.
+            for id in &memo.ids {
+                self.ask_images(id);
+            }
+        }
+        (memo.spacing, memo.env) = (spacing, inner);
+        if target != memo.target && let Some(ix) = target.as_ref().and_then(|t| memo.ids.iter().position(|id| id == t)) {
+            memo.state.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
+        }
+        memo.target = target;
+        // A row is built only when the list lays it out, so a page's cost follows what shows, not its length.
+        let (pane, list) = (self.pane.to_owned(), n.id.clone());
+        let l = gpui::list(memo.state.clone(), cx.processor(move |this: &mut Client, ix: usize, _, cx| this.plugin_list_row(&pane, &list, ix, cx)));
+        tall(greedy(div().flex().flex_col(), outer), outer).id(el_id(self.pane, &n.id, "list")).child(l.size_full()).into_any_element()
+    }
+
+    /// Queue the file image of every Image under node `id` for wheeld.
+    fn ask_images(&self, id: &str) {
+        let Some(n) = self.tree.node(id) else { return };
+        if n.component == "Image" && let Some(path) = n.string("url").and_then(file_url_path) {
+            self.images.page(&path);
+        }
+        for part in n.parts() {
+            self.ask_images(part);
+        }
+    }
+
+    /// Row `ix` of the lazy List `list`, as its last draw left the rows.
+    pub(super) fn list_row(&self, list: &str, ix: usize, cx: &mut Context<Client>) -> gpui::AnyElement {
+        let lists = self.host.lists.borrow();
+        let Some(memo) = lists.get(list) else { return div().into_any_element() };
+        let Some(k) = memo.ids.get(ix).and_then(|id| self.tree.node(id)) else { return div().into_any_element() };
+        let (last, spacing, env) = (ix + 1 == memo.ids.len(), memo.spacing, memo.env);
+        drop(lists);
+        div().w_full().when(!last, |d| d.pb(px(spacing))).child(self.node(k, env, cx)).into_any_element()
     }
 
     /// `body` inside node `n`'s modifiers, in their order: the first is innermost. Also whether the
@@ -516,6 +601,11 @@ impl Draw<'_> {
                 }
                 if d.get("maxHeight").and_then(Json::as_str) == Some("infinity") {
                     fills = true;
+                }
+                // Content that already takes a column's width fills a frame that only takes the
+                // width: its alignment has no room to act, so the wrapper is a layout node for nothing.
+                if inner_wide && !env.in_row && d.get("maxWidth").and_then(Json::as_str) == Some("infinity") && d.keys().all(|k| k == "maxWidth" || k == "alignment") {
+                    continue;
                 }
             }
             el = match self.modifier(n, i, name, arg, el, env, inner_wide, inner_fills, cx) {
@@ -564,9 +654,10 @@ impl Draw<'_> {
                 }
                 None => return Err(el),
             },
-            "clipShape" => match arg.get("cornerRadius").and_then(Json::as_f64) {
-                Some(r) => wrap().rounded(px(r as f32)).overflow_hidden().child(el).into_any_element(),
-                None => return Err(el),
+            "clipShape" => match (arg.get("cornerRadius").and_then(Json::as_f64), corner_radii(arg)) {
+                (Some(r), _) => wrap().rounded(px(r as f32)).overflow_hidden().child(el).into_any_element(),
+                (None, Some([tl, tr, bl, br])) => wrap().rounded_tl(px(tl)).rounded_tr(px(tr)).rounded_bl(px(bl)).rounded_br(px(br)).overflow_hidden().child(el).into_any_element(),
+                (None, None) => return Err(el),
             },
             "disabled" => if arg.as_bool() == Some(true) { wrap().opacity(0.4).child(el).into_any_element() } else { el },
             "opacity" => match arg.as_f64() { Some(o) => wrap().opacity(o as f32).child(el).into_any_element(), None => return Err(el) },
@@ -574,6 +665,7 @@ impl Draw<'_> {
                 let at = |k: &str| arg.get(k).and_then(Json::as_f64).unwrap_or(0.) as f32;
                 wrap().relative().left(px(at("x"))).top(px(at("y"))).child(el).into_any_element()
             }
+            "dragGesture" if arg.is_object() => self.drag_move(n, i, wrap(), el, cx),
             "lineLimit" => match arg.as_f64().filter(|f| *f >= 1.) { Some(l) => wrap().line_clamp(l as usize).text_ellipsis().child(el).into_any_element(), None => return Err(el) },
             "fixedSize" => wrap().flex_none().whitespace_nowrap().child(el).into_any_element(),
             "help" => match arg.as_str() {
@@ -598,6 +690,104 @@ impl Draw<'_> {
             _ => return Err(el),
         })
     }
+
+    /// Modifier `i` of node `n`, a `dragGesture`, around `el` in wrapper `d`: a drag moves the view with the pointer
+    /// and its release raises `{x, y}`, the points moved, for the script to add to the view's `offset`. The view keeps
+    /// its moved place until the script's modifiers change, so it does not jump back while the answer is on its way.
+    fn drag_move(&self, n: &ViewNode, i: usize, d: gpui::Div, el: gpui::AnyElement, cx: &mut Context<Client>) -> gpui::AnyElement {
+        let mods = n.props.get("modifiers").cloned();
+        let by = {
+            let mut drags = self.host.drags.borrow_mut();
+            match drags.get(&n.id) {
+                Some(m) if m.answered_by(&mods) => {
+                    drags.remove(&n.id);
+                    gpui::Point::default()
+                }
+                Some(m) => m.by,
+                None => gpui::Point::default(),
+            }
+        };
+        let (pane, id) = (self.pane.to_owned(), n.id.clone());
+        let press = (pane.clone(), id.clone());
+        let drag = (pane.clone(), id.clone());
+        // Ends a press: raises the move when the view was dragged, and says whether it did.
+        let end = Rc::new(move |this: &mut Client, cx: &mut Context<Client>| -> bool {
+            let Some(host) = this.plugins.get(&pane) else { return false };
+            let raised = {
+                let mut drags = host.drags.borrow_mut();
+                let Some(m) = drags.get_mut(&id) else { return false };
+                // A press that never dragged (a click on a Button inside) raises nothing, as a DragGesture does.
+                if m.from.take().is_none() || !m.moved {
+                    return false;
+                }
+                m.moved = false;
+                m.answered = mods.clone();
+                serde_json::json!({"x": f32::from(m.by.x), "y": f32::from(m.by.y)})
+            };
+            this.plugin_raise(&pane, &id, &format!("modifiers.{i}.dragGesture"), &raised, cx);
+            cx.notify();
+            true
+        });
+        let up_out = end.clone();
+        d.relative().left(by.x).top(by.y).id(el_id(self.pane, &n.id, &format!("drag{i}"))).child(el)
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, _| {
+                if let Some(host) = this.plugins.get(&press.0) {
+                    host.drags.borrow_mut().insert(press.1.clone(), DragMove { from: Some(e.position), ..Default::default() });
+                }
+            }))
+            // Tracked here rather than with `on_drag`, whose 2 px start cancels a Button's click inside; SwiftUI's
+            // DragGesture starts at 10 pt. A child control's own drag (a Slider's) is active first and keeps it.
+            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+                if e.pressed_button != Some(MouseButton::Left) || cx.has_active_drag() {
+                    return;
+                }
+                let Some(host) = this.plugins.get(&drag.0) else { return };
+                if let Some(m) = host.drags.borrow_mut().get_mut(&drag.1) && let Some(from) = m.from {
+                    let delta = e.position - from;
+                    if m.moved || drag_started(delta) {
+                        m.by = delta;
+                        m.moved = true;
+                        cx.notify();
+                    }
+                }
+            }))
+            // Before the children: a release that ends a drag is not also a click on what lies under the pointer.
+            .capture_any_mouse_up(cx.listener(move |this, e: &MouseUpEvent, _, cx| {
+                if e.button == MouseButton::Left && end(this, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(move |this, _: &MouseUpEvent, _, cx| {
+                up_out(this, cx);
+            }))
+            .into_any_element()
+    }
+}
+
+/// A `dragGesture` view's drag: where the press began while the button is down, how far the view has moved, whether
+/// it has moved since the press, and the modifiers its last release raised under (None until one has).
+#[derive(Default)]
+pub(super) struct DragMove {
+    from: Option<gpui::Point<Pixels>>,
+    by: gpui::Point<Pixels>,
+    moved: bool,
+    answered: Option<Json>,
+}
+
+impl DragMove {
+    /// Whether the script has answered the last release: no press is down, a release was raised, and the node's
+    /// modifiers `mods` now differ from those it was raised under. The view then drops its own move for the script's.
+    fn answered_by(&self, mods: &Option<Json>) -> bool {
+        self.from.is_none() && self.answered.is_some() && self.answered != *mods
+    }
+}
+
+/// SwiftUI's `DragGesture()` minimum distance: a press moves its view only past it.
+const DRAG_START: f32 = 10.;
+
+/// Whether a press that has moved `delta` from where it began is a drag yet.
+fn drag_started(delta: gpui::Point<Pixels>) -> bool {
+    f32::from(delta.x).hypot(f32::from(delta.y)) >= DRAG_START
 }
 
 /// `font`'s argument as a size and a weight: a text style's name, or `{size, weight, design}` /
@@ -619,6 +809,13 @@ fn font_of(arg: &Json) -> Option<(f32, f32)> {
 
 /// `frame`'s box around `el`: its sizes, and its content placed by `alignment` (leading when
 /// absent, as WheelUI's frame defaults, not SwiftUI's centre).
+/// A `clipShape`'s corners as SwiftUI's `UnevenRoundedRectangle` names them, top leading, top
+/// trailing, bottom leading, bottom trailing, each absent one 0; None when it names none.
+fn corner_radii(arg: &Json) -> Option<[f32; 4]> {
+    let r = ["topLeadingRadius", "topTrailingRadius", "bottomLeadingRadius", "bottomTrailingRadius"].map(|k| arg.get(k).and_then(Json::as_f64));
+    r.iter().any(Option::is_some).then(|| r.map(|v| v.unwrap_or(0.) as f32))
+}
+
 fn frame(d: &Map<String, Json>, el: gpui::AnyElement, env: Env, in_row: bool, wide: bool, fills: bool) -> gpui::AnyElement {
     let len = |k: &str| d.get(k).and_then(|v| if v.as_str() == Some("infinity") { Some(f32::INFINITY) } else { v.as_f64().map(|f| f as f32) });
     let mut b = div().flex().flex_col();
@@ -649,6 +846,35 @@ fn frame(d: &Map<String, Json>, el: gpui::AnyElement, env: Env, in_row: bool, wi
     b.child(el).into_any_element()
 }
 
+/// The style a `Text{markdown = true}` gives an inline mark: a link in the accent colour and
+/// underlined, inline code on a chip as the transcript draws it; the rest keeps the text's colour.
+fn inline_style(mark: &crate::markdown::Mark) -> HighlightStyle {
+    let mut style = HighlightStyle::default();
+    if mark.bold {
+        style.font_weight = Some(FontWeight::BOLD);
+    }
+    if mark.italic {
+        style.font_style = Some(FontStyle::Italic);
+    }
+    if mark.strike {
+        style.strikethrough = Some(StrikethroughStyle { thickness: px(1.), color: None });
+    }
+    if mark.code {
+        style.background_color = Some(rgb(crate::racks::CODE_CHIP_BG).into());
+    }
+    if mark.link.is_some() {
+        style.color = Some(rgb(ACCENT).into());
+        style.underline = Some(UnderlineStyle { thickness: px(1.), color: None, wavy: false });
+    }
+    style
+}
+
+/// The file a page's image `url` names on wheeld's machine: a `file://` URL's path, unescaped;
+/// None for any other address.
+fn file_url_path(url: &str) -> Option<String> {
+    url.strip_prefix("file://").filter(|p| p.starts_with('/')).map(crate::chat_links::unescape)
+}
+
 /// Whether `s` starts with a URL scheme, so the system can open it.
 fn has_scheme(s: &str) -> bool {
     s.split_once(':').is_some_and(|(scheme, rest)| !rest.is_empty() && scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c)))
@@ -657,6 +883,33 @@ fn has_scheme(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clip_shape_names_each_corner_or_none() {
+        assert_eq!(corner_radii(&serde_json::json!({"cornerRadius": 4})), None);
+        assert_eq!(corner_radii(&serde_json::json!({"topLeadingRadius": 10, "bottomTrailingRadius": 2})), Some([10., 0., 0., 2.]));
+    }
+
+    #[test]
+    fn a_lazy_list_keeps_its_rows_by_id_and_splices_the_rest() {
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut l = LazyList { state: gpui::ListState::new(0, gpui::ListAlignment::Top, px(OVERDRAW)), ids: vec![], target: None, spacing: 0., env: Env { color: 0, size: 0., disabled: false, in_row: false, in_form: false, plain_fields: false }, revision: None };
+        l.sync(ids(&["a", "b", "c"]), (1, 0));
+        assert_eq!(l.state.item_count(), 3);
+        l.sync(ids(&["a", "x", "y", "c"]), (2, 0));
+        assert_eq!((l.state.item_count(), l.ids.len()), (4, 4), "one row replaced by two in the middle");
+        l.sync(ids(&["new", "a", "x", "y", "c"]), (3, 0));
+        assert_eq!(l.state.item_count(), 5, "a row on top");
+        l.sync(ids(&[]), (4, 0));
+        assert_eq!(l.state.item_count(), 0);
+    }
+
+    #[test]
+    fn a_file_url_is_a_path_on_wheelds_machine_and_a_web_url_is_not() {
+        assert_eq!(file_url_path("file:///tmp/a%20b.png").as_deref(), Some("/tmp/a b.png"));
+        assert_eq!(file_url_path("https://example.com/a.png"), None);
+        assert_eq!(file_url_path("file://host/a.png"), None);
+    }
 
     #[test]
     fn padding_reads_every_shape() {
@@ -718,16 +971,35 @@ mod tests {
         (comps, mods)
     }
 
+    /// A dropped view keeps its move while the script's answer is on its way, and gives it up once the modifiers change.
+    #[test]
+    fn a_dragged_view_keeps_its_move_until_the_script_answers() {
+        let raised_under = Some(serde_json::json!([{"offset": {"x": 0, "y": 0}}]));
+        let m = super::DragMove { by: gpui::point(px(40.), px(12.)), answered: raised_under.clone(), ..Default::default() };
+        assert!(!m.answered_by(&raised_under), "the same modifiers: no answer yet");
+        assert!(m.answered_by(&Some(serde_json::json!([{"offset": {"x": 40, "y": 12}}]))), "a new offset answers");
+        let pressed = super::DragMove { from: Some(gpui::point(px(5.), px(5.))), ..m };
+        assert!(!pressed.answered_by(&None), "a press that is down keeps its move");
+        assert!(!super::DragMove::default().answered_by(&None), "a view never released has nothing to give up");
+    }
+
+    /// A press moves its view only past SwiftUI's 10 pt, so a click that wobbles a few points stays a click.
+    #[test]
+    fn a_press_drags_only_past_ten_points() {
+        assert!(!super::drag_started(gpui::point(px(3.), px(4.))), "5 pt is still a click");
+        assert!(!super::drag_started(gpui::point(px(-7.), px(7.))), "9.9 pt is still a click");
+        assert!(super::drag_started(gpui::point(px(6.), px(8.))), "10 pt starts the drag");
+    }
+
     /// The gallery shows every component and modifier this client draws, and names nothing else
     /// but what it means to show marked.
     #[test]
     fn the_gallery_shows_everything_the_client_draws() {
-        // Drawn here and left off the gallery: an Image needs an image URL the gallery has none of,
-        // and AudioPlayer and Unsupported draw only the placeholder for a component the client lacks.
-        const NOT_SHOWN: &[&str] = &["Image", "AudioPlayer", "Unsupported"];
-        // On the gallery and not drawn here: `frobnicate` shows the marker an unknown modifier
-        // draws; dragGesture is WheelUI's alone until wheel-cmbu.20.11.
-        const MARKED: &[&str] = &["frobnicate", "dragGesture"];
+        // Drawn here and left off the gallery: AudioPlayer and Unsupported draw only the placeholder
+        // for a component the client lacks.
+        const NOT_SHOWN: &[&str] = &["AudioPlayer", "Unsupported"];
+        // On the gallery and not drawn here: `frobnicate` shows the marker an unknown modifier draws.
+        const MARKED: &[&str] = &["frobnicate"];
         let (comps, mods) = gallery_names();
         let unshown: Vec<&&str> = COMPONENTS.iter().filter(|c| !NOT_SHOWN.contains(c) && !comps.contains(**c)).collect();
         assert!(unshown.is_empty(), "the gallery shows no {unshown:?}");
@@ -737,5 +1009,43 @@ mod tests {
         assert!(unknown.is_empty(), "the gallery names {unknown:?}, which COMPONENTS does not list");
         let unknown: Vec<&String> = mods.iter().filter(|m| !MODIFIERS.contains(&m.as_str()) && !MARKED.contains(&m.as_str())).collect();
         assert!(unknown.is_empty(), "the gallery names modifiers {unknown:?}, which MODIFIERS does not list");
+    }
+}
+
+/// How far past a lazy List's viewport its rows still lay out and paint, in points: a WebView row
+/// counts as near the screen within a viewport of it (`plugin_embeds::near_body`).
+const OVERDRAW: f32 = 800.;
+
+/// A vertical List's GPUI list state, the row ids it holds and the `scrollTo` it last obeyed.
+pub(super) struct LazyList {
+    pub(super) state: gpui::ListState,
+    pub(super) ids: Vec<String>,
+    pub(super) target: Option<String>,
+    /// The gap under every row but the last, and what the rows inherit, as the List last drew.
+    pub(super) spacing: f32,
+    pub(super) env: Env,
+    /// The tree's revision and the count of settled images when the rows were last measured.
+    pub(super) revision: Option<(u64, usize)>,
+}
+
+impl LazyList {
+    /// Rows `ids` for this draw, with `revision` the tree's revision and the count of settled
+    /// images: the rows the last draw also held keep their place, the ones that came or went
+    /// between them are spliced, and when either changed since, every row is measured again
+    /// where it shows. A draw that changed neither (a scroll) measures again only the rows on
+    /// screen, as the list always does. True when either changed.
+    pub(super) fn sync(&mut self, ids: Vec<String>, revision: (u64, usize)) -> bool {
+        if ids != self.ids {
+            let (old, new) = (self.ids.len(), ids.len());
+            let head = self.ids.iter().zip(&ids).take_while(|(a, b)| a == b).count();
+            let tail = self.ids[head..].iter().rev().zip(ids[head..].iter().rev()).take_while(|(a, b)| a == b).count();
+            self.state.splice(head..old - tail, new - head - tail);
+            self.ids = ids;
+        }
+        let written = self.revision.replace(revision) != Some(revision);
+        if written {
+            self.state.remeasure_items(0..self.ids.len());
+        }
+        written
     }
 }

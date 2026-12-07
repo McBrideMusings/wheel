@@ -1,179 +1,176 @@
-//! The modes a window offers (wheel-0but.9): the built-in ones (`header::MODES`) less any the
-//! shown space's `[[mode]]` entries hide, then each plugin mode those entries add. A plugin mode's
-//! body is the page wheeld keeps for the mode's artifact (`mode_page`), drawn in a native slot over
-//! the grid's area the way a plugin pane's `WebView{artifact}` is.
+//! The modes a window offers: the built-in ones (`header::MODES`), then the shown space's plugin
+//! views (`[[view]]`, ADR-0064), each a mode whose id is `<plugin>/<view>`. Every space's views are
+//! kept as wheeld lists them, in `status` and `views_changed`.
 use super::*;
-use wheel_gpui_core::native::Embedded;
-use wheel_proto::{ArtifactScope, ModeInfo};
-
-/// The embed slot key the window's mode page goes under.
-pub(super) const SLOT: &str = "mode-page";
-
-/// The page asked for the window's plugin mode: the request in flight, then the page id and where
-/// the artifact resolved, or wheeld's refusal.
-#[derive(Debug, Default)]
-pub struct ModePageAsk {
-    pub space: String,
-    pub mode: String,
-    pub req: Option<u64>,
-    pub artifact: String,
-    pub id: Option<String>,
-    pub scope: Option<ArtifactScope>,
-    pub error: Option<String>,
-}
+use wheel_proto::ViewInfo;
 
 impl Client {
-    /// The modes the menu and the palette list now, as (id, title, icon), in order: the built-in
-    /// ones the shown space's entries do not hide, then its plugin modes.
+    /// The modes the menu and the palette list now, as (id, title, icon), in order.
     pub fn modes_offered(&self) -> Vec<(String, String, String)> {
-        let list: &[ModeInfo] = self.space_id.as_ref().and_then(|s| self.modes.get(s)).map_or(&[], Vec::as_slice);
-        let hidden = |id: &str| list.iter().any(|m| m.id == id && m.hidden);
-        let built_in = header::MODES.iter().filter(|m| !hidden(m.0)).map(|(id, title, icon)| ((*id).to_owned(), (*title).to_owned(), (*icon).to_owned()));
-        let plugins = list.iter()
-            .filter(|m| !m.hidden && m.artifact.is_some() && !header::MODES.iter().any(|b| b.0 == m.id))
-            .map(|m| (m.id.clone(), m.label.clone(), m.icon.clone()));
-        built_in.chain(plugins).collect()
+        let builtin = header::MODES.iter().map(|(id, title, icon)| ((*id).to_owned(), (*title).to_owned(), (*icon).to_owned()));
+        builtin.chain(self.space_views().iter().map(|v| (view_mode(v), v.title.clone(), v.icon.clone()))).collect()
     }
 
     pub fn mode_offered(&self, id: &str) -> bool {
-        self.modes_offered().iter().any(|m| m.0 == id)
+        header::MODES.iter().any(|m| m.0 == id) || self.view_of(id).is_some()
     }
 
-    /// Whether the window shows a plugin mode, whose body is its artifact's page.
-    pub fn in_plugin_mode(&self) -> bool {
-        !header::MODES.iter().any(|m| m.0 == self.mode)
+    /// The shown space's views, as wheeld listed them; none before it has.
+    fn space_views(&self) -> &[ViewInfo] {
+        self.space_id.as_ref().and_then(|s| self.views.get(s)).map_or(&[], Vec::as_slice)
     }
 
-    /// The `[[mode]]` lists a `status` reply carries, by space id.
-    pub(super) fn take_status_modes(&mut self, modes: &std::collections::BTreeMap<String, Vec<ModeInfo>>) {
-        self.modes = modes.clone().into_iter().collect();
+    /// The shown space's view whose mode id is `mode`.
+    fn view_of(&self, mode: &str) -> Option<&ViewInfo> {
+        self.space_views().iter().find(|v| view_mode(v) == mode)
     }
 
-    /// `modes_changed`, and wheeld's answer to a `mode_page`. Returns whether it was one.
-    pub(super) fn on_mode_message(&mut self, message: &ServerMsg) -> bool {
-        match message {
-            ServerMsg::ModesChanged { space, modes } => {
-                // A shown mode's page goes when its entry names another artifact or goes, and a
-                // refusal is asked again once the space's entries change: wheeld drops the page.
-                if self.modes.get(space) != Some(modes)
-                    && let Some(ask) = self.mode_page.as_ref().filter(|a| a.space == *space)
-                {
-                    let names = modes.iter().find(|m| m.id == ask.mode && !m.hidden).and_then(|m| m.artifact.as_deref());
-                    if ask.error.is_some() || (ask.id.is_some() && names != Some(ask.artifact.as_str())) {
-                        self.mode_page = None;
-                    }
-                }
-                if self.modes.get(space) != Some(modes) {
-                    let listed: Vec<String> = modes.iter().map(|m| if m.hidden { format!("{} hidden", m.id) } else { m.id.clone() }).collect();
-                    self.log(format!("modes for {space}: {}", if listed.is_empty() { "none".to_owned() } else { listed.join(", ") }));
-                    self.modes.insert(space.clone(), modes.clone());
-                }
-                true
-            }
-            ServerMsg::ModePage { req, artifact, scope, id, .. } => {
-                let Some(ask) = self.mode_page.as_mut().filter(|a| a.req == Some(*req)) else { return true };
-                ask.req = None;
-                ask.artifact = artifact.clone();
-                ask.id = Some(id.clone());
-                ask.scope = Some(*scope);
-                ask.error = None;
-                true
-            }
-            ServerMsg::Error { req: Some(req), message, .. } => {
-                let Some(ask) = self.mode_page.as_mut().filter(|a| a.req == Some(*req)) else { return false };
-                ask.req = None;
-                ask.id = None;
-                ask.error = Some(message.clone());
-                true
-            }
-            _ => false,
+    /// The view the window's body draws, when its mode is one.
+    pub fn shown_view(&self) -> Option<&ViewInfo> {
+        self.view_of(&self.mode)
+    }
+
+    /// The views a `status` reply carries, by space id.
+    pub(super) fn take_status_views(&mut self, views: &std::collections::BTreeMap<String, Vec<ViewInfo>>) {
+        self.views = views.clone().into_iter().collect();
+        self.rebuild_keymap();
+    }
+
+    /// `views_changed`. Returns whether it was one.
+    pub(super) fn on_views_message(&mut self, message: &ServerMsg) -> bool {
+        let ServerMsg::ViewsChanged { space, views } = message else { return false };
+        if self.views.get(space) != Some(views) {
+            let listed: Vec<String> = views.iter().map(|v| format!("{}.{}", v.plugin, v.id)).collect();
+            self.log(format!("views for {space}: {}", if listed.is_empty() { "none".to_owned() } else { listed.join(", ") }));
+            self.views.insert(space.clone(), views.clone());
+            // Each view is an action the `keybind` setting can bind.
+            self.rebuild_keymap();
         }
+        true
     }
 
-    /// A new connection: wheeld may have restarted and forgotten the page, so it is asked again.
-    pub(super) fn modes_link_up(&mut self) {
-        self.mode_page = None;
-    }
-
-    /// The connection dropped: no answer to a `mode_page` asked on it comes.
-    pub(super) fn modes_link_down(&mut self) {
-        if let Some(ask) = self.mode_page.as_mut() {
-            ask.req = None;
-        }
-    }
-
-    /// Each frame: leave a plugin mode the shown space no longer offers, and ask wheeld for the
-    /// page of the one the window shows (once per space and mode, again after a new connection).
+    /// Each frame: a window whose mode is not offered shows Spaces: a restored window's saved mode
+    /// this client lacks, or a view the shown space does not list. Until wheeld has listed the
+    /// shown space's views, a view's mode waits for the list.
     pub(super) fn sync_mode(&mut self) {
-        let space = self.space_id.clone().unwrap_or_default();
-        // A hidden built-in is left as a plugin mode the space stopped offering is; `spaces` never hides.
-        if self.modes.contains_key(&space) && !self.mode_offered(&self.mode.clone()) {
-            self.log(format!("mode {}: space {space} does not offer it; showing spaces", self.mode));
+        let listed = self.space_id.as_ref().is_some_and(|s| self.views.contains_key(s));
+        if listed && !self.mode_offered(&self.mode.clone()) {
+            self.log(format!("mode {}: not offered; showing spaces", self.mode));
             self.set_mode("spaces");
         }
-        if !self.in_plugin_mode() || space.is_empty() {
-            self.mode_page = None;
+    }
+
+    /// Each frame: the shown view's script runs and a view no longer shown ends its own.
+    /// Returns the shown view's address.
+    pub(super) fn sync_view_host(&mut self) -> Option<String> {
+        let shown = self.shown_view().map(|v| v.address.clone());
+        let stale: Vec<String> = self.plugins.keys().filter(|k| k.starts_with("view:") && Some(*k) != shown.as_ref()).cloned().collect();
+        for address in stale {
+            self.end_plugin(&address);
+        }
+        shown.filter(|a| self.host_plugin(a))
+    }
+
+    /// Each frame: this connection reads the badge feed of every view the shown space offers, and
+    /// lets go of those no view names any more.
+    pub(super) fn sync_view_badges(&mut self) {
+        if self.link != Link::Up {
             return;
         }
-        if self.mode_page.as_ref().is_none_or(|a| a.space != space || a.mode != self.mode) {
-            self.mode_page = Some(ModePageAsk { space: space.clone(), mode: self.mode.clone(), ..Default::default() });
+        let wanted: HashMap<String, String> = self.space_views().iter().filter_map(|v| Some((v.address.clone(), v.badge.clone()?))).collect();
+        let gone: Vec<(String, String)> = self.view_badges.iter().filter(|(a, (f, _))| wanted.get(*a) != Some(f)).map(|(a, (f, _))| (a.clone(), f.clone())).collect();
+        for (address, feed) in gone {
+            self.view_badges.remove(&address);
+            self.release_feed(&address, feed, serde_json::json!({}));
         }
-        let lacking = self.server_offer.as_ref().map(|o| !o.has("mode_page"));
-        let up = self.link == Link::Up;
-        let req = self.next_req;
-        let Some(ask) = self.mode_page.as_mut() else { return };
-        if ask.id.is_some() || ask.req.is_some() || ask.error.is_some() || !up {
-            return;
-        }
-        match lacking {
-            Some(true) => ask.error = Some("This wheeld cannot show a plugin mode".into()),
-            Some(false) => {
-                ask.req = Some(req);
-                self.next_req += 1;
-                let mode = self.mode.clone();
-                self.send(&ClientMsg::ModePage { req: Some(req), space, mode });
+        for (address, feed) in wanted {
+            if self.view_badges.contains_key(&address) {
+                continue;
             }
-            // wheeld's offer comes with its first status; the page is asked for then.
-            None => {}
+            self.log(format!("view badge {address}: reads {feed}"));
+            self.view_badges.insert(address.clone(), (feed.clone(), None));
+            let req = self.req();
+            self.send(&ClientMsg::FeedSubscribe { req: Some(req), pane: address, feed, params: serde_json::json!({}) });
         }
     }
 
-    /// The native slot the mode's page shows in, placed on the grid's area: None while the window
-    /// shows no plugin mode or wheeld has not named a page.
-    pub(super) fn mode_slot(&self) -> Option<(String, Embedded, Placement)> {
-        if !self.in_plugin_mode() || self.is_little() {
-            return None;
-        }
-        let ask = self.mode_page.as_ref()?;
-        let (Some(id), Some(scope), None) = (&ask.id, ask.scope, &ask.error) else { return None };
-        let cwd = self.space().map(|s| s.cwd.clone()).unwrap_or_default();
-        let what = Embedded::Artifact { id: id.clone(), name: ask.artifact.clone(), scope: scope.name().into(), cwd, ws: self.endpoint.ws.clone() };
-        let r = self.grid_area();
-        let over: Vec<[f64; 4]> = self.tray_holes().into_iter().chain(self.edge_bar()).chain(self.toast_frames.borrow().iter().copied())
-            .map(|h| [f64::from(h.x), f64::from(h.y), f64::from(h.w), f64::from(h.h)]).collect();
-        let hidden = self.server_stopped_notice() || !matches!(self.link, Link::Up);
-        Some((SLOT.to_owned(), what, ([f64::from(r.x), f64::from(r.y), f64::from(r.w), f64::from(r.h)], hidden, over, f64::from(self.link_opacity()))))
+    /// Records a `feed_update` for a view's badge. Returns whether it was one.
+    pub(super) fn on_badge_update(&mut self, message: &ServerMsg) -> bool {
+        let ServerMsg::FeedUpdate { pane, feed, params, value, .. } = message else { return false };
+        let Some((_, last)) = self.view_badges.get_mut(pane).filter(|(f, _)| f == feed && badge_params(params)) else { return false };
+        last.clone_from(value);
+        true
     }
 
-    /// What a plugin mode's body says while its page is not showing: opening, or why not.
-    pub(super) fn mode_page_note(&self) -> Option<String> {
-        if !self.in_plugin_mode() {
-            return None;
-        }
-        match self.mode_page.as_ref() {
-            Some(ModePageAsk { error: Some(e), .. }) => Some(e.clone()),
-            Some(ModePageAsk { id: Some(_), .. }) => None,
-            _ => Some(format!("Opening {}", self.mode)),
-        }
+    /// Whether this connection reads `feed` with `params` for view `address`'s badge.
+    pub(super) fn reads_badge(&self, address: &str, feed: &str, params: &serde_json::Value) -> bool {
+        badge_params(params) && self.view_badges.get(address).is_some_and(|(f, _)| f == feed)
     }
 
-    /// The window's modes as `/state` `modes` carries them.
+    /// The badge view `address` shows now.
+    fn view_badge(&self, address: &str) -> header::Badge {
+        self.view_badges.get(address).and_then(|(_, v)| v.as_ref()).map(header::Badge::of).unwrap_or_default()
+    }
+
+    /// Every mode the window offers but Spaces, as a view button with its badge. Agents, drawn
+    /// natively, takes its badge from the session's panes as `wheel.needs_you` counts them.
+    pub fn view_buttons(&self) -> Vec<header::ViewButton> {
+        let needs = self.session_spaces().iter().flat_map(|s| s.shown()).filter(|l| matches!(l.status, Some(PaneStatus::NeedsYou { .. }))).count() as u64;
+        self.modes_offered().into_iter().filter(|(id, _, _)| id != "spaces").map(|(mode, title, icon)| {
+            let badge = match self.view_of(&mode) {
+                Some(v) => self.view_badge(&v.address),
+                None if mode == "agents" => header::Badge { dot: needs > 0, count: (needs > 0).then_some(needs), tint: None },
+                None => header::Badge::default(),
+            };
+            header::ViewButton { mode, title, icon, badge }
+        }).collect()
+    }
+
+    /// The pins the row draws now, in pin order.
+    pub fn pinned_modes(&self) -> Vec<String> {
+        let offered: Vec<String> = self.modes_offered().into_iter().map(|(id, _, _)| id).collect();
+        self.view_pins.borrow().shown(&offered).cloned().collect()
+    }
+
+    pub fn view_pins(&self) -> crate::view_pins::Pins {
+        (*self.view_pins.borrow()).clone()
+    }
+
+    /// Moves view `mode` to place `index` of the pins (`pinned`), or to More.
+    pub fn move_view_pin(&mut self, mode: &str, pinned: bool, index: usize) {
+        let pins = self.view_pins().moved(mode, pinned, index);
+        self.set_view_pins(pins);
+    }
+
+    pub fn set_view_pins(&mut self, pins: crate::view_pins::Pins) {
+        self.log(format!("view pins: {} (count {})", pins.modes.join(", "), pins.count));
+        self.view_pins.borrow_mut().update(|p| *p = crate::view_pins::Pins { count: pins.count.min(crate::view_pins::MAX), ..pins });
+    }
+
+    /// The window's modes as `/state` `modes` carries them, with the shown space's views.
     pub fn modes_json(&self) -> serde_json::Value {
+        let shown = self.shown_view().map(|v| serde_json::json!({
+            "address": v.address,
+            "error": self.plugins.get(&v.address).and_then(|h| h.pane.error()),
+        }));
         serde_json::json!({
             "mode": self.mode,
             "offered": self.modes_offered().iter().map(|(id, title, icon)| serde_json::json!({"id": id, "title": title, "icon": icon})).collect::<Vec<_>>(),
-            "page": self.mode_page.as_ref().map(|a| serde_json::json!({"space": a.space, "mode": a.mode, "id": a.id, "artifact": a.artifact, "error": a.error, "asking": a.req.is_some()})),
-            "slot": self.embed_slots.get(SLOT).map(|(_, p)| p.as_ref().map(|p| serde_json::json!({"rect": p.0, "hidden": p.1}))),
+            "views": self.space_views(),
+            "shown_view": shown,
+            "pins": self.view_pins().json(),
+            "pinned": self.pinned_modes(),
+            "badges": self.view_buttons().iter().map(|b| (b.mode.clone(), serde_json::json!({"dot": b.badge.dot, "count": b.badge.count, "tint": b.badge.tint}))).collect::<serde_json::Map<_, _>>(),
         })
     }
+}
+
+/// A badge reads its feed with no params; a script's read with other params is the script's alone.
+fn badge_params(params: &serde_json::Value) -> bool {
+    wheel_luau::same_params(params, &serde_json::Value::Null)
+}
+
+/// The window mode that shows `view`: `<plugin>/<view>`, which no built-in mode's id can be.
+pub fn view_mode(view: &ViewInfo) -> String {
+    format!("{}/{}", view.plugin, view.id)
 }

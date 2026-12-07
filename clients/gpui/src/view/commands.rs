@@ -40,7 +40,6 @@ pub enum Pending {
 #[derive(Debug, Default)]
 pub struct PaletteReqs {
     pub recent: Option<u64>,
-    pub runners: Option<u64>,
     pub artifacts: Option<u64>,
     pub roots: Option<u64>,
     pub dirs: HashMap<u64, String>,
@@ -74,6 +73,11 @@ impl Client {
         let mut all = actions::fixed();
         let agents: Vec<(String, String)> = self.agents.iter().filter(|a| a.found).map(|a| (a.name.clone(), capitalized(&a.name))).collect();
         all.extend(actions::agent_actions(&agents));
+        // Every space's views, so a binding for one holds in a space that lacks it (it does nothing there).
+        let mut views: Vec<(String, String)> = self.views.values().flatten().map(|v| (super::modes::view_mode(v), v.title.clone())).collect();
+        views.sort();
+        views.dedup_by(|a, b| a.0 == b.0);
+        all.extend(actions::view_actions(&views));
         all
     }
     /// Build the keymap again from the actions there are and the `keybind` setting.
@@ -130,6 +134,18 @@ impl Client {
             "switch-view" => self.focused_leaf().is_some_and(|l| self.other_view(&l).is_some()),
             // Voice talks to another agent and the keyboard is in an agent pane (spike voice-away-mac, Moved).
             "voice-here" => self.focused_leaf().and_then(|l| l.agent).is_some_and(|a| self.voice_slot(&a) == crate::voice::Slot::Hidden),
+            other if header_item(other).is_some() => {
+                let Some(leaf) = self.focused_leaf() else { return false };
+                let control = crate::pane_header::Control::ALL.into_iter().find(|c| crate::actions::header_actions(*c).contains(&other));
+                let applies = control.is_some_and(|c| c.applies(crate::pane_header::kind_name(&leaf.kind)));
+                let state = || self.browser_state(&leaf.id);
+                applies && match other {
+                    "pane-conversations" => leaf.agent.is_some(),
+                    "browser-back" => state().is_some_and(|s| s.can_go_back),
+                    "browser-forward" => state().is_some_and(|s| s.can_go_forward),
+                    _ => true,
+                }
+            }
             other => {
                 if let Some(n) = other.strip_prefix("space-").and_then(|n| n.parse::<usize>().ok()) {
                     return spaces() >= n;
@@ -143,8 +159,8 @@ impl Client {
                 if let Some(mode) = other.strip_prefix("mode-") {
                     return self.mode_offered(mode);
                 }
-                if let Some(name) = other.strip_prefix("run-") {
-                    return up && self.runners_space == self.space_id && self.runners.iter().any(|r| r == name);
+                if let Some(n) = other.strip_prefix("pin-").and_then(|n| n.parse::<usize>().ok()) {
+                    return self.pinned_modes().len() >= n;
                 }
                 false
             }
@@ -258,6 +274,11 @@ impl Client {
                     self.picker_focus_field(&pane);
                 }
             }
+            other if header_item(other).is_some() => {
+                if let (Some(pane), Some(item)) = (focused, header_item(other)) {
+                    self.run_header_menu(item, &pane);
+                }
+            }
             "previous-space" | "next-space" => self.cycle_space(if id == "next-space" { 1 } else { -1 }),
             "last-space" => self.show_space_at(self.session_spaces().len().saturating_sub(1)),
             other => {
@@ -275,8 +296,11 @@ impl Client {
                     self.press_plugin(id);
                 } else if let Some(mode) = other.strip_prefix("mode-") {
                     self.set_mode(mode);
-                } else if let Some(name) = other.strip_prefix("run-") {
-                    self.start_runner(name);
+                } else if let Some(n) = other.strip_prefix("pin-").and_then(|n| n.parse::<usize>().ok()) {
+                    // The showing view's key returns to Spaces.
+                    if let Some(mode) = self.pinned_modes().get(n - 1).cloned() {
+                        self.set_mode(if self.mode == mode { "spaces" } else { &mode });
+                    }
                 }
             }
         }
@@ -495,11 +519,12 @@ impl Client {
         if self.command_palette.is_some() {
             return;
         }
-        self.command_palette = Some(CommandPalette::new(mode));
+        let mut palette = CommandPalette::new(mode);
+        palette.set_finder(self.endpoint.server() == crate::daemon::LOCAL);
+        self.command_palette = Some(palette);
         self.menu = None;
         self.refresh_command_palette();
         self.ask_recent_dirs();
-        self.ask_runners();
         self.ask_palette_artifacts();
         if mode == Mode::NewSpace {
             self.ask_roots();
@@ -542,13 +567,6 @@ impl Client {
         self.palette_reqs.recent = Some(req);
         self.send(&ClientMsg::SpaceRecent { req: Some(req) });
     }
-    /// Ask for the shown space's `[runner]` commands; another space's never stand in while it answers.
-    pub fn ask_runners(&mut self) {
-        let (true, Some(space)) = (self.link == Link::Up, self.space_id.clone()) else { return };
-        let req = self.req();
-        self.palette_reqs.runners = Some(req);
-        self.send(&ClientMsg::RunnerLs { req: Some(req), space: Some(space) });
-    }
     fn ask_palette_artifacts(&mut self) {
         self.palette_artifacts.clear();
         let (true, Some(space)) = (self.link == Link::Up, self.space_id.clone()) else { return };
@@ -575,11 +593,6 @@ impl Client {
         match message {
             ServerMsg::SpaceRecent { req, dirs } if self.palette_reqs.recent == Some(*req) => {
                 self.recent_dirs = dirs.clone();
-                self.refresh_command_palette();
-            }
-            ServerMsg::Runners { req, runners } if self.palette_reqs.runners == Some(*req) => {
-                self.runners = runners.iter().map(|r| r.name.clone()).collect();
-                self.runners_space = self.space_id.clone();
                 self.refresh_command_palette();
             }
             ServerMsg::Artifacts { req, artifacts, .. } if self.palette_reqs.artifacts == Some(*req) => {
@@ -617,7 +630,7 @@ impl Client {
         }
         let spaces: Vec<OpenSpace> = self.spaces.iter().map(|s| OpenSpace { id: s.id.clone(), name: s.name.clone(), dir: s.cwd.clone() }).collect();
         let panes: Vec<OpenPane> = self.spaces.iter().flat_map(|s| leaves_of(&s.root).into_iter().map(|l| OpenPane { id: l.id.clone(), space: s.id.clone(), space_name: s.name.clone(), name: palette_name(l) })).collect();
-        let actions: Vec<PaletteAction> = self.all_actions().into_iter().chain(actions::runner_actions(&self.runners)).chain(actions::title_button_actions(&self.title_button_rows())).chain(actions::plugin_mode_actions(&self.modes_offered()))
+        let actions: Vec<PaletteAction> = self.all_actions().into_iter().chain(actions::title_button_actions(&self.title_button_rows()))
             .filter(|a| self.action_enabled(&a.id))
             .map(|a| PaletteAction { shortcut: self.keymap.symbol(&a.id), id: a.id, title: a.title })
             .collect();
@@ -709,8 +722,15 @@ impl Client {
             Item::Target { .. } | Item::NewSpaceMode | Item::Verb(_) | Item::Missing { .. } => {}
         }
     }
-    /// Open Folder: the system folder picker, and a space for the folder chosen. A hidden app shows no picker.
+    /// Open Folder: the system folder picker, and a space for the folder chosen. The panel shows this
+    /// Mac's folders, so a window on another wheeld browses that machine's in New Space mode
+    /// instead, from its home folder. A hidden app shows no picker.
     fn choose_folder(&mut self, cx: &mut App) {
+        if self.endpoint.server() != crate::daemon::LOCAL {
+            self.open_new_space_palette();
+            self.command_palette_typed("~/");
+            return;
+        }
         if self.hidden {
             self.note_action("open-folder: no folder picker in a hidden app".into());
             return;
@@ -730,11 +750,6 @@ impl Client {
     /// Make a space for `dir` in the session shown, and show it.
     pub fn create_space(&mut self, dir: &str) {
         self.send(&ClientMsg::SpaceCreate { req: None, cwd: dir.to_owned(), name: None, focus: true, background: false, pane: None, session: self.session_id.clone() });
-    }
-    /// Run `[runner]` command `name` of the shown space in a new terminal pane, as `wheel run` does.
-    fn start_runner(&mut self, name: &str) {
-        let Some(space) = self.space_id.clone() else { return };
-        self.send(&ClientMsg::Run { req: None, name: name.to_owned(), space: Some(space), focus: false });
     }
     /// Tell the pane host where the window-wide overlay is, so the native views leave it a hole and
     /// the GPUI view takes the keyboard while one is open.
@@ -952,4 +967,22 @@ pub fn confirmation_overlay(c: &Confirmation, marks: Vec<Option<gpui::Div>>, wid
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(card),
     }
+}
+
+/// The pane menu item a header control's action runs on the focused pane, for the actions
+/// `run_action` does not run itself.
+fn header_item(action: &str) -> Option<&'static str> {
+    Some(match action {
+        "duplicate-pane" => "duplicate",
+        "pop-out-pane" => "pop",
+        "background-pane" => "background",
+        "copy-pane-image" => "screenshot",
+        "pane-info" => "info",
+        "pane-conversations" => "conversations",
+        "browser-back" => "browser:back",
+        "browser-forward" => "browser:forward",
+        "browser-reload" => "browser:reload",
+        "browser-home" => "browser:home",
+        _ => return None,
+    })
 }

@@ -39,6 +39,3 @@ about = "Visual design beyond stock macOS styling."
 
 [labels.human]
 about = "Needs a person: a decision, hardware, an account, a manual check. Autonomous passes skip it."
-
-[labels.wheelhouse]
-about = "Wheelhouse, the plugin binaries (plugins/): the project-work plugin panes and the runner process."

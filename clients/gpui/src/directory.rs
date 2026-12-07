@@ -75,8 +75,8 @@ pub enum Ask {
     /// Pair with the server `wheel remote pair`'s `code` names, dialling `address`, when given, in
     /// place of the code's own; `window` hears how it went.
     Pair { window: String, attempt: u64, code: String, address: Option<String> },
-    /// Add the host at the far end of the ssh:// address `url`; `window` hears how it went.
-    AddSsh { window: String, attempt: u64, url: String },
+    /// Add the host at `url`, an ssh:// login or a tailnet address; `window` hears how it went.
+    Add { window: String, attempt: u64, url: String },
 }
 
 struct Entry {
@@ -264,8 +264,8 @@ fn run(cx: &mut App, ask: Ask) {
             let task = pair(cx, code, device_name(), address);
             added(cx, window, attempt, task);
         }
-        Ask::AddSsh { window, attempt, url } => {
-            let task = add_ssh(cx, url);
+        Ask::Add { window, attempt, url } => {
+            let task = add_host(cx, url, device_name());
             added(cx, window, attempt, task);
         }
     }
@@ -367,9 +367,9 @@ pub fn pair(cx: &mut App, code: String, device: String, address: Option<String>)
     listed(cx, job, "paired with")
 }
 
-/// Add the host at the far end of the ssh:// address `url` and list it.
-pub fn add_ssh(cx: &mut App, url: String) -> Task<Result<servers::Server>> {
-    let job = cx.background_executor().spawn(async move { servers::add_ssh(&servers::default_file(), &url) });
+/// Add the host at `url`, an ssh:// login or a tailnet address, as `device`, and list it.
+pub fn add_host(cx: &mut App, url: String, device: String) -> Task<Result<servers::Server>> {
+    let job = cx.background_executor().spawn(async move { servers::add(&servers::default_file(), &url, &device) });
     listed(cx, job, "added")
 }
 

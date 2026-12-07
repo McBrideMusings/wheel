@@ -24,6 +24,7 @@ pub struct SettingsReqs {
     pub pairing: Option<u64>,
     /// The `remote_info` request whose answer runs the menu bar's pairing ask.
     pub pairing_remote: Option<u64>,
+    pub tailnet: Option<u64>,
 }
 
 /// What the keyboard types into while the window is open.
@@ -155,6 +156,31 @@ impl Client {
         let req = self.settings_req();
         self.settings_reqs.pairing = Some(req);
         self.send(&ClientMsg::DeviceRevoke { req: Some(req), id: id.to_owned() });
+    }
+
+    /// Let a revoked tailnet device back in.
+    pub fn allow_device(&mut self, id: &str) {
+        if self.link != Link::Up {
+            return;
+        }
+        let req = self.settings_req();
+        self.settings_reqs.pairing = Some(req);
+        self.send(&ClientMsg::DeviceAllow { req: Some(req), id: id.to_owned() });
+    }
+
+    pub fn set_tailnet(&mut self, enabled: bool) {
+        if self.link != Link::Up || !self.server_has("tailnet_set") {
+            return;
+        }
+        let req = self.settings_req();
+        self.settings_reqs.tailnet = Some(req);
+        self.settings.devices.tailnet_refusal = None;
+        self.send(&ClientMsg::TailnetSet { req: Some(req), enabled });
+    }
+
+    pub(super) fn tailnet_line(&self) -> model::TailnetLine {
+        let d = &self.settings.devices;
+        model::tailnet_line(&d.tailnet, d.tailnet_refusal.as_deref(), self.server_has("tailnet_set"), self.endpoint.manages(), self.server() == crate::daemon::LOCAL)
     }
 
     pub(super) fn ask_builtins(&mut self) {
@@ -470,6 +496,10 @@ impl Client {
                     self.settings.guidance.error = Some(message.clone());
                 } else if self.settings_reqs.guidance_open.remove(req).is_some() {
                     self.settings.guidance.error = Some(message.clone());
+                } else if Some(*req) == self.settings_reqs.tailnet {
+                    self.settings_reqs.tailnet = None;
+                    self.log(format!("tailnet refused: {message}"));
+                    self.settings.devices.tailnet_refusal = Some(message.clone());
                 } else if Some(*req) == self.settings_reqs.pairing {
                     self.settings_reqs.pairing = None;
                     self.settings.devices.code_problem = Some(message.clone());
@@ -538,7 +568,15 @@ impl Client {
                 }
                 true
             }
-            ServerMsg::Remote { req, listen, addresses, port, fingerprint, problem, .. } => {
+            ServerMsg::TailnetChanged { tailnet } => {
+                self.log(format!("tailnet: {:?}", tailnet.state));
+                self.settings.devices.tailnet = tailnet.clone();
+                self.settings.devices.tailnet_refusal = None;
+                true
+            }
+            ServerMsg::Remote { req, listen, addresses, port, fingerprint, problem, tailnet, .. } => {
+                self.settings.devices.tailnet = tailnet.clone();
+                self.settings.devices.tailnet_refusal = None;
                 self.settings.devices.info = Some(model::Remote { listen: listen.clone(), addresses: addresses.clone(), port: *port, fingerprint: fingerprint.clone(), problem: problem.clone() });
                 if self.settings_reqs.pairing_remote == Some(*req) {
                     self.settings_reqs.pairing_remote = None;
@@ -663,7 +701,10 @@ impl Client {
             "title": model::log_shipping_title(Some(l)), "detail": model::log_shipping_detail(Some(l)),
         }));
         let editing = match &self.settings_edit { Some(SettingsEdit::Field(f)) => Some(f.key.clone()), _ => None };
-        serde_json::json!({"open": self.settings_open, "tab": s.tab.id(), "project": s.project, "title": self.settings_title().0,
+        let line = self.tailnet_line();
+        let tailnet = serde_json::json!({"state": line.state, "text": line.text, "button": line.button, "enabled": line.press != model::TailnetPress::Nothing, "turn_off": line.turn_off, "refused": line.refused});
+        let devices: Vec<serde_json::Value> = s.devices.paired.iter().map(|d| serde_json::json!({"id": d.id, "name": d.name, "refused": d.refused})).collect();
+        serde_json::json!({"tailnet": tailnet, "devices": devices, "open": self.settings_open, "tab": s.tab.id(), "project": s.project, "title": self.settings_title().0,
             "loaded": s.loaded, "space": s.space, "list_error": s.list_error, "editing": editing, "rows": rows, "logs": logs})
     }
 
@@ -693,6 +734,9 @@ impl Client {
         }
         self.settings_reqs = SettingsReqs::default();
         self.settings.forget_requests();
+        // Another connection, maybe to another host: what was refused or reported on the old one is not its.
+        self.settings.devices.tailnet = Default::default();
+        self.settings.devices.tailnet_refusal = None;
         if self.settings_open {
             self.ask_settings();
             self.ask_settings_status();
@@ -841,7 +885,69 @@ impl Client {
         let form = self.settings_form(Layer::Global, topic, cx);
         let content = self.content(Layer::Global, form, cx);
         // The pane header is this client's own drawing, so its box shows whether or not wheeld answers.
-        if topic == Topic::General { div().flex().flex_col().gap_4().child(self.windows_box(cx)).child(self.pane_header_box(cx)).child(content) } else { content }
+        if topic == Topic::General { div().flex().flex_col().gap_4().child(self.windows_box(cx)).child(self.views_box(cx)).child(self.pane_header_box(cx)).child(content) } else { content }
+    }
+
+    /// Settings › General › Views (ADR-0064): how many pins the title row draws, 0 to 8, and the
+    /// Pinned and More lists a view is dragged between; the order of Pinned is the pins' order and
+    /// their ⌥⌘ keys'. One list for every window of this Mac.
+    fn views_box(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let pins = self.view_pins();
+        let offered: Vec<(String, String, String)> = self.modes_offered().into_iter().filter(|(id, _, _)| id != "spaces").collect();
+        let counts: Vec<String> = (0..=crate::view_pins::MAX).map(|n| n.to_string()).collect();
+        let count = segmented(&counts.iter().enumerate().map(|(n, t)| (t.as_str(), n == pins.count)).collect::<Vec<_>>(), false, cx, |this, n| {
+            let pins = this.view_pins();
+            this.set_view_pins(crate::view_pins::Pins { count: n, ..pins });
+        });
+        let mut rows = div().flex().flex_col()
+            .child(div().flex().items_center().justify_between().gap_2().px_3().py_2().child("Pinned views in the title row").child(count));
+        let row = |this: &Self, mode: &str, detail: Option<&str>, pinned: bool, index: usize, cx: &mut Context<Self>| {
+            let (title, icon) = offered.iter().find(|(id, _, _)| id == mode).map_or((mode.to_owned(), "questionmark.square.dashed".to_owned()), |(_, t, i)| (t.clone(), i.clone()));
+            let drag = PinDrag { mode: mode.to_owned(), title: title.clone() };
+            div().id(gpui::SharedString::from(format!("view-row-{mode}"))).flex().items_center().gap_2().px_3().py_2().cursor_grab()
+                .child(div().w(px(20.)).flex().justify_center().children(this.symbol(&icon, 12., TEXT)))
+                .child(div().flex_1().child(title))
+                .children(detail.map(|d| div().text_xs().text_color(rgb(DIM)).child(d.to_owned())))
+                .child(div().text_color(rgb(DIM)).child("≡"))
+                .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
+                .drag_over::<PinDrag>(|style, _, _, _| style.bg(rgb(SELECTED)))
+                .on_drop(cx.listener(move |this, d: &PinDrag, _, cx| {
+                    this.move_view_pin(&d.mode, pinned, index);
+                    cx.notify();
+                }))
+        };
+        // A drop target: a view dropped here goes to place `index` of Pinned, or to More.
+        let target = |id: &'static str, text: &'static str, pinned: bool, index: usize, cx: &mut Context<Self>| {
+            div().id(id).px_3().py_1().text_xs().text_color(rgb(DIM)).child(text)
+                .drag_over::<PinDrag>(|style, _, _, _| style.bg(rgb(SELECTED)))
+                .on_drop(cx.listener(move |this, d: &PinDrag, _, cx| {
+                    this.move_view_pin(&d.mode, pinned, index);
+                    cx.notify();
+                }))
+        };
+        // A drop on a pinned row puts the view before it; the line under the last puts it last.
+        rows = rows.child(divider()).child(target("views-pinned", "Pinned", true, 0, cx));
+        let all: Vec<String> = offered.iter().map(|(id, _, _)| id.clone()).collect();
+        let drawn: Vec<&String> = pins.shown(&all).collect();
+        for (index, mode) in pins.modes.iter().enumerate() {
+            let detail = if !all.contains(mode) {
+                Some("not in this space")
+            } else if !drawn.contains(&mode) {
+                Some("past the count")
+            } else {
+                None
+            };
+            rows = rows.child(row(self, mode, detail, true, index, cx));
+        }
+        let last = if pins.modes.is_empty() { "Drag a view here to pin it." } else { "Drop here to pin it last." };
+        rows = rows.child(target("views-pinned-end", last, true, pins.modes.len(), cx));
+        rows = rows.child(divider()).child(target("views-more", "More", false, 0, cx));
+        for (mode, _, _) in offered.iter().filter(|(id, _, _)| !pins.modes.contains(id)) {
+            rows = rows.child(row(self, mode, None, false, 0, cx));
+        }
+        rows = rows.child(divider()).child(div().px_3().py_2().text_xs().text_color(rgb(DIM))
+            .child("Drag a view between Pinned and More. The first pins take ⌥⌘2 to ⌥⌘9 in order; ⌥⌘1 shows Spaces."));
+        titled("Views", boxed(rows))
     }
 
     /// Settings › General › Pane header (PaneHeaderSettings): a kind picker, Reset, and for each
@@ -854,7 +960,7 @@ impl Client {
         let picker = segmented(&kinds.iter().zip(KINDS).map(|(t, k)| (t.as_str(), k == kind)).collect::<Vec<_>>(), false, cx, |this, index| {
             this.header_settings_kind = KINDS[index];
         });
-        let changed = store.layout.choices.contains_key(kind);
+        let changed = store.choices.contains_key(kind);
         let mut rows = div().flex().flex_col()
             .child(div().flex().items_center().justify_between().gap_2().px_3().py_2().child(picker)
                 .child(button_state("Reset", !changed, click(cx, move |this| {
@@ -863,7 +969,7 @@ impl Client {
                     }
                 }))));
         for control in Control::ALL.into_iter().filter(|c| c.applies(kind)) {
-            let now = store.layout.placement(control, kind);
+            let now = store.placement(control, kind);
             let icon = self.symbol(control.symbol(), 12., TEXT).unwrap_or_else(|| div().into_any_element());
             let places = segmented(&Placement::ALL.iter().map(|p| (p.title(), *p == now)).collect::<Vec<_>>(), false, cx, move |this, index| {
                 this.set_header_placement(control, kind, Placement::ALL[index]);
@@ -1589,10 +1695,59 @@ impl Client {
         if self.link != Link::Up {
             return notice("wheeld unreachable", Some("Devices come from the daemon; they show here once it answers."));
         }
+        if self.settings.devices.info.is_none() {
+            return notice("Asking wheeld how devices reach it…", None);
+        }
+        let tailnet = self.tailnet_block(cx);
+        let pairing = self.pairing_block(cx);
+        let paired = self.paired_block(cx);
+        div().flex().flex_col().gap_4().child(tailnet).child(pairing).child(paired)
+    }
+
+    /// One line whose dot, name, text, button and Turn Off hold their places in every state.
+    fn tailnet_block(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        use wheel_proto::TailnetState as State;
+        let line = self.tailnet_line();
+        let dot = match line.state {
+            State::Off => DIM,
+            State::Starting | State::NeedsLogin | State::NeedsApproval => ORANGE,
+            State::Running => GREEN,
+            State::Failed => RED,
+        };
+        // A long problem takes the line's second row, and hovering shows all of it.
+        let mut text = div().id("tailnet-text").flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().tooltip(crate::tooltip::tip(&line.text)).child(line.text.clone());
+        text = if line.address { text.whitespace_nowrap().font_family("Menlo").text_xs() } else { text.line_clamp(2) };
+        if line.refused {
+            text = text.text_color(rgb(RED));
+        }
+        let press = line.press.clone();
+        let enabled = press != model::TailnetPress::Nothing;
+        let button = slot_button(line.button, line.primary, enabled, cx.listener(move |this, _, _, cx| {
+            match &press {
+                model::TailnetPress::TurnOn => this.set_tailnet(true),
+                model::TailnetPress::Open(url) => cx.open_url(url),
+                model::TailnetPress::Copy(url) => cx.write_to_clipboard(ClipboardItem::new_string(url.clone())),
+                model::TailnetPress::Nothing => {}
+            }
+            cx.stop_propagation();
+            cx.notify();
+        }));
+        let mut off = div().w(px(56.)).flex_none().flex().justify_end().text_xs().text_color(rgb(DIM));
+        if line.turn_off {
+            off = off.cursor_pointer().child("Turn Off").on_mouse_down(MouseButton::Left, click(cx, |this| this.set_tailnet(false)));
+        }
+        boxed(div().h(px(46.)).px_3().flex().items_center().gap_2()
+            .child(div().w(px(8.)).h(px(8.)).flex_none().rounded_full().bg(rgb(dot)))
+            .child(div().w(px(56.)).flex_none().font_weight(FontWeight::SEMIBOLD).child("Tailnet"))
+            .child(text).child(button).child(off)).flex_none()
+    }
+
+    /// The QR code and addresses another device pairs with, or why there are none.
+    fn pairing_block(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         let now = now_ms();
         let qr_rows = self.settings.devices.pairing_json(now).map(|payload| self.qr_rows(&payload));
         let d = &self.settings.devices;
-        let Some(info) = &d.info else { return notice("Asking wheeld how devices reach it…", None) };
+        let Some(info) = &d.info else { return div() };
         if let Some(problem) = &info.problem {
             return notice("Remote access did not start", Some(problem));
         }
@@ -1646,24 +1801,36 @@ impl Client {
             }
             None => div().w(px(220.)).text_xs().text_color(rgb(DIM)).child(format!("No pairing code: {}", d.unavailable())),
         };
+        if live_code_expires.is_some() {
+            self.redraw_in(1000, cx);
+        }
+        div().flex().items_start().gap_4().child(left).child(qr)
+    }
+
+    fn paired_block(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        let now = now_ms();
+        let can_allow = self.server_has("device_allow");
+        let d = &self.settings.devices;
         let mut paired = div().flex().flex_col().gap_1().child(div().font_weight(FontWeight::SEMIBOLD).child("Paired devices"));
         if d.paired.is_empty() {
             paired = paired.child(div().text_xs().text_color(rgb(DIM)).child("None yet. Scan the code from the iPhone app."));
         }
         for device in &d.paired {
             let id = device.id.clone();
-            let seen = if device.connected > 0 { "Connected".to_owned() } else { format!("Last seen {}", ago(now.saturating_sub(device.last_seen_ms))) };
+            let refused = device.refused;
+            let seen = if refused { "Revoked".to_owned() } else if device.connected > 0 { "Connected".to_owned() } else { format!("Last seen {}", ago(now.saturating_sub(device.last_seen_ms))) };
             paired = paired.child(div().flex().items_center().gap_2().py_1().border_b_1().border_color(rgb(LINE))
                 .child(div().flex().flex_col().child(device.name.clone()).child(div().text_xs().text_color(rgb(DIM)).child(seen)))
                 .child(div().flex_1())
-                .child(button("Revoke", click(cx, move |this| {
-                    this.revoke_device(&id);
+                .child(slot_button(if refused { "Allow" } else { "Revoke" }, false, !refused || can_allow, click(cx, move |this| {
+                    if !refused {
+                        this.revoke_device(&id);
+                    } else if can_allow {
+                        this.allow_device(&id);
+                    }
                 }))));
         }
-        if live_code_expires.is_some() {
-            self.redraw_in(1000, cx);
-        }
-        div().flex().flex_col().gap_4().child(div().flex().items_start().gap_4().child(left).child(qr)).child(paired)
+        paired
     }
 }
 
@@ -1735,6 +1902,18 @@ fn write_order(cx: &mut Context<Client>, field: &Field, on: &[String], edit: imp
     })
 }
 
+/// A button of one width, so its label never moves it or its neighbours.
+fn slot_button(label: &str, primary: bool, enabled: bool, on: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static) -> gpui::Div {
+    let mut b = div().w(px(128.)).flex_none().flex().justify_center().py(px(3.)).rounded_sm().text_xs()
+        .bg(rgb(if !enabled { BOX } else if primary { crate::racks::ACCENT } else { SELECTED }))
+        .text_color(rgb(if !enabled { DIM } else if primary { crate::racks::TEXT_PRIMARY } else { TEXT }))
+        .border_1().border_color(rgb(LINE)).child(label.to_owned());
+    if enabled {
+        b = b.cursor_pointer().on_mouse_down(MouseButton::Left, on);
+    }
+    b
+}
+
 pub(super) fn button(label: &str, on: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static) -> gpui::Div {
     button_state(label, false, on)
 }
@@ -1787,5 +1966,18 @@ impl Client {
     fn settings_title_element(&self) -> gpui::Div {
         let (title, color) = self.settings_title();
         div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(super::title::tint(color.as_deref()).unwrap_or(TEXT))).child(title)
+    }
+}
+
+/// A view dragged in Settings › General › Views, and the chip that follows the pointer.
+#[derive(Clone)]
+struct PinDrag {
+    mode: String,
+    title: String,
+}
+
+impl Render for PinDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().px_2().py_1().rounded_md().bg(rgb(SELECTED)).text_sm().text_color(rgb(TEXT)).child(self.title.clone())
     }
 }

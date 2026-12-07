@@ -102,6 +102,9 @@ type SizeRequest = (SocketAddr, u16, u16);
 pub(crate) enum Listener {
     Local,
     Remote,
+    /// wheeld's tailnet node, by connection: a caller WhoIs admitted, holding the credential its
+    /// node was given.
+    Tailnet(u64),
 }
 
 /// Who a request was admitted as.
@@ -136,6 +139,8 @@ pub struct AppState {
     pub(crate) devices: crate::devices::Devices,
     /// The signing token for Apple's push service.
     pub(crate) push: crate::push::Push,
+    /// The tailnet node (`server.tailnet.enabled`).
+    pub(crate) tailnet: crate::tailnet::Tailnet,
     /// Wakes the Live Activity follower when a phone registers a token.
     pub(crate) activity: crate::activity::Activity,
     /// A device id whose pairing was just revoked; its connections close.
@@ -236,6 +241,10 @@ pub struct AppState {
     /// The folders watched for plugin script saves, and the script each plugin pane last sent.
     pub(crate) plugin_watch: Mutex<Option<crate::plugins::Watch>>,
     pub(crate) plugin_seen: Mutex<crate::plugins::Seen>,
+    /// The views each space's clients were last told (`views_changed`), and the script each view
+    /// last sent, by view address.
+    pub(crate) views_told: Mutex<HashMap<String, Vec<wheel_proto::ViewInfo>>>,
+    pub(crate) view_seen: Mutex<HashMap<String, crate::plugins::Script>>,
     /// Fired when a pane closes or changes kind, and when a plugin folder changes: each feed
     /// forward then checks again that its pane may still read its feed.
     pub(crate) grants_changed: broadcast::Sender<()>,
@@ -275,14 +284,11 @@ pub struct AppState {
     /// The page of each artifact a plugin pane embeds (`plugin_embed`), keyed by its page id: the
     /// `cards::EMBEDS_KEPT` each plugin pane used last. Served like a web pane's.
     pub(crate) embed_pages: Mutex<HashMap<String, crate::cards::EmbedPage>>,
-    /// The page each plugin window mode shows (`mode_page`), keyed by its page id: one per space
-    /// and mode. Served like a web pane's.
-    pub(crate) mode_pages: Mutex<HashMap<String, crate::modes::ModePage>>,
     /// Orders the uses of embed pages, so a pane past its limit drops the one it used least lately.
     pub(crate) embed_seq: std::sync::atomic::AtomicU64,
     /// The refresh runner of each web pane whose artifact declares a command, keyed by pane id.
     pub(crate) refreshers: Mutex<crate::refresh::Refreshers>,
-    /// The wheel.toml watch of each web pane showing the runner or streams built-in, keyed by pane id.
+    /// The wheel.toml watch of each web pane showing the streams built-in, keyed by pane id.
     pub(crate) builtin_feeds: Mutex<HashMap<String, crate::builtin_feed::Feed>>,
     /// Each space's title-row buttons: the `state` output seen and the list clients were told (ADR-0037).
     pub(crate) title_buttons: Mutex<crate::title_buttons::Buttons>,
@@ -416,6 +422,7 @@ impl AppState {
             started: Instant::now(),
             server_id,
             devices,
+            tailnet: Default::default(),
             revoked,
             stopping,
             connections: Default::default(),
@@ -458,6 +465,8 @@ impl AppState {
             settings_seen: Mutex::new(Default::default()),
             plugin_watch: Mutex::new(None),
             plugin_seen: Mutex::new(Default::default()),
+            views_told: Mutex::new(HashMap::new()),
+            view_seen: Mutex::new(HashMap::new()),
             grants_changed: broadcast::channel(16).0,
             backends: Default::default(),
             builtins_write: Mutex::new(()),
@@ -477,7 +486,6 @@ impl AppState {
             pages: Mutex::new(HashMap::new()),
             card_pages: Mutex::new(HashMap::new()),
             embed_pages: Mutex::new(HashMap::new()),
-            mode_pages: Mutex::new(HashMap::new()),
             embed_seq: std::sync::atomic::AtomicU64::new(0),
             refreshers: Mutex::new(crate::refresh::Refreshers::new()),
             builtin_feeds: Mutex::new(HashMap::new()),
@@ -1078,7 +1086,12 @@ impl AppState {
                         == 0;
                 matches.then_some(Caller::Local)
             }
-            (Listener::Remote, Some(t)) => self.devices.authenticate(t).map(Caller::Device),
+            (Listener::Remote, Some(t)) => self.devices.authenticate(t, None).map(Caller::Device),
+            (Listener::Tailnet(connection), Some(t)) => self
+                .tailnet
+                .node_of(connection)
+                .and_then(|node| self.devices.authenticate(t, Some(&node)))
+                .map(Caller::Device),
         };
         admitted.ok_or_else(|| {
             tracing::warn!(via, ?listener, "refused: missing or wrong token");
@@ -1230,6 +1243,7 @@ impl AppState {
         };
         ServerMsg::Status {
             req,
+            tailnet: self.tailnet.info(),
             version: env!("CARGO_PKG_VERSION").to_string(),
             protocol: wheel_proto::PROTOCOL_VERSION,
             compat: wheel_proto::COMPAT,
@@ -1249,7 +1263,7 @@ impl AppState {
             refreshes: self.refreshes().await,
             usage_board: Box::new(self.usage_board()),
             title_buttons: self.title_button_lists().await,
-            modes: self.mode_lists().await,
+            views: self.view_lists().await,
             agents,
             shell_integration: self.shell_problem.lock().unwrap().clone(),
             login_path: self.login_path.lock().unwrap().clone(),
@@ -1367,14 +1381,19 @@ pub async fn serve(listener: TcpListener, state: Arc<AppState>) -> anyhow::Resul
 pub(crate) fn app(state: Arc<AppState>, listener: Listener) -> Router {
     let routes = Router::new()
         .route("/ws", get(upgrade))
+        .route("/stream", get(stream_relay))
         .with_state(state.clone())
         .merge(crate::web::router(state.clone()))
         .merge(crate::uploads::router(state.clone()));
     // The rewrite runs before `routes` routes, so a mirror's page requests reach its source's.
-    Router::new()
+    let routed = Router::new()
         .fallback_service(routes)
-        .layer(axum::middleware::map_request_with_state(state, crate::web::mirror_to_source))
-        .layer(axum::Extension(listener))
+        .layer(axum::middleware::map_request_with_state(state, crate::web::mirror_to_source));
+    match listener {
+        // Which connection a request came on is only known to the tailnet's own gate.
+        Listener::Tailnet(_) => routed,
+        _ => routed.layer(axum::Extension(listener)),
+    }
 }
 
 async fn upgrade(
@@ -1384,13 +1403,14 @@ async fn upgrade(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
+    tailnet: Option<axum::Extension<crate::tailnet::Peer>>,
 ) -> Response {
     let via = format!("ws {peer}");
     // A phone with no credential yet presents its pairing token as `pair`, with its own name; the
     // daemon spends the token and sends the credential as the connection's first frame.
     if let Some(pair) = query.get("pair") {
-        if listener != Listener::Remote {
-            tracing::warn!(via, "refused: a pairing token is for the remote listener");
+        if listener == Listener::Local {
+            tracing::warn!(via, "refused: a pairing token is for the remote and tailnet listeners");
             return StatusCode::UNAUTHORIZED.into_response();
         }
         if headers.get("origin").is_some() {
@@ -1398,7 +1418,18 @@ async fn upgrade(
             return StatusCode::FORBIDDEN.into_response();
         }
         let name = query.get("name").map(String::as_str).unwrap_or_default();
-        return match state.devices.redeem(pair, name) {
+        // On the tailnet WhoIs has already said who this is, so the node needs no code.
+        let paired = match (&tailnet, listener) {
+            (Some(peer), Listener::Tailnet(_)) => {
+                let name = match name {
+                    "" => peer.caller.name.as_str(),
+                    name => name,
+                };
+                state.devices.enroll(&peer.caller.node, name)
+            }
+            _ => state.devices.redeem(pair, name),
+        };
+        return match paired {
             Ok((id, credential)) => {
                 tracing::info!(via, device = %id, "paired a device");
                 ws.on_upgrade(move |socket| {
@@ -1406,8 +1437,9 @@ async fn upgrade(
                 })
             }
             Err(why) => {
-                tracing::warn!(via, why, "refused: pairing token");
-                StatusCode::UNAUTHORIZED.into_response()
+                tracing::warn!(via, why, "refused: pairing");
+                // The client shows this text: a pairing refusal says what the person can do.
+                (StatusCode::UNAUTHORIZED, why.to_string()).into_response()
             }
         };
     }
@@ -1421,6 +1453,90 @@ async fn upgrade(
         Err(status) => return status.into_response(),
     };
     ws.on_upgrade(move |socket| connection(socket, state, peer, caller, None))
+}
+
+/// `/stream?pane=&stream=&token=`: plugin pane `pane`'s video stream (ADR-0053) relayed over a WebSocket, for a client
+/// on another machine, which cannot open the backend's unix socket. Binary messages carry the socket's bytes both
+/// ways, unchanged; the token and the pane's grant are checked as `/ws` and `plugin_stream` check them.
+async fn stream_relay(
+    ws: WebSocketUpgrade,
+    State(state): State<Arc<AppState>>,
+    axum::Extension(listener): axum::Extension<Listener>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let via = format!("stream {peer}");
+    if let Err(status) = state.admit(&via, &headers, query.get("token").map(String::as_str), listener) {
+        return status.into_response();
+    }
+    let (Some(pane), Some(stream)) = (query.get("pane"), query.get("stream")) else {
+        return (StatusCode::BAD_REQUEST, "pane= and stream= are required").into_response();
+    };
+    let path = match state.plugin_stream(pane, stream).await {
+        Ok(path) => path,
+        Err(why) => return (StatusCode::FORBIDDEN, why).into_response(),
+    };
+    let stream = stream.clone();
+    ws.on_upgrade(move |socket| relay_stream(socket, path, stream, peer))
+}
+
+/// Copies bytes between `socket` and the backend's stream socket at `path` until either side ends.
+async fn relay_stream(socket: WebSocket, path: PathBuf, stream: String, peer: SocketAddr) {
+    let unix = match tokio::net::UnixStream::connect(&path).await {
+        Ok(unix) => unix,
+        Err(e) => {
+            tracing::warn!(%peer, stream, error = %e, "stream relay: the backend's socket did not open");
+            return;
+        }
+    };
+    tracing::info!(%peer, stream, "stream relay opened");
+    let (sink, from_client) = socket.split();
+    let from_client = from_client.take_while(|m| std::future::ready(m.is_ok())).filter_map(|m| std::future::ready(m.ok()));
+    pump(sink, from_client, unix).await;
+    tracing::info!(%peer, stream, "stream relay closed");
+}
+
+/// The relay's two copies: `unix`'s bytes out as binary messages on `sink`, and binary messages from
+/// `from_client` into `unix`, until a side ends or a close arrives.
+async fn pump<S, R>(mut sink: S, mut from_client: R, unix: tokio::net::UnixStream)
+where
+    S: futures_util::Sink<Message> + Unpin,
+    R: futures_util::Stream<Item = Message> + Unpin,
+{
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (mut from_backend, mut to_backend) = unix.into_split();
+    let up = async {
+        let mut buffer = vec![0u8; 1 << 16];
+        loop {
+            match from_backend.read(&mut buffer).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if sink.send(Message::Binary(buffer[..n].to_vec().into())).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        let _ = sink.close().await;
+    };
+    let down = async {
+        while let Some(message) = from_client.next().await {
+            match message {
+                Message::Binary(bytes) => {
+                    if to_backend.write_all(&bytes).await.is_err() {
+                        break;
+                    }
+                }
+                Message::Close(_) => break,
+                _ => {}
+            }
+        }
+    };
+    tokio::select! {
+        _ = up => {}
+        _ = down => {}
+    }
 }
 
 async fn connection(
@@ -1471,8 +1587,13 @@ async fn connection(
         });
         state.devices_changed();
     }
+    let to_device = device.is_some();
     let writer = tokio::spawn(async move {
-        while let Some(msg) = out_rx.recv().await {
+        while let Some(mut msg) = out_rx.recv().await {
+            // The tailnet login link admits whoever follows it, so only this machine is told it.
+            if let (true, ServerMsg::Status { tailnet, .. } | ServerMsg::Remote { tailnet, .. }) = (to_device, &mut msg) {
+                tailnet.login_url = None;
+            }
             let text = serde_json::to_string(&msg).expect("server messages serialize");
             if sink.send(Message::Text(text.into())).await.is_err() {
                 return;
@@ -1494,7 +1615,7 @@ async fn connection(
         loop {
             match global.recv().await {
                 // Who is paired, and who connected from where, is for the machine's own clients.
-                Ok(ServerMsg::DevicesChanged { .. } | ServerMsg::DeviceConnected { .. })
+                Ok(ServerMsg::DevicesChanged { .. } | ServerMsg::DeviceConnected { .. } | ServerMsg::TailnetChanged { .. })
                     if local_only => {}
                 Ok(msg) => {
                     if global_out.send(msg).await.is_err() {
@@ -1517,6 +1638,8 @@ async fn connection(
     });
     // One output stream per terminal and agent on this connection; attaching again replaces it.
     let mut forwards: HashMap<String, JoinHandle<()>> = HashMap::new();
+    // The files this connection has wheeld watching (`file_watch`).
+    let mut watches = crate::files::FileWatches::default();
 
     while !stopped {
         let frame = tokio::select! {
@@ -1546,7 +1669,7 @@ async fn connection(
         match ClientMsg::deserialize(&raw) {
             Ok(msg) => {
                 let started = Instant::now();
-                let reply = handle(&state, msg, &out, &mut forwards, peer, &caller).await;
+                let reply = handle(&state, msg, &out, &mut forwards, &mut watches, peer, &caller).await;
                 // What the journal records: an error reply is a failure, any other reply a
                 // success, and no reply here (one sent later by a task of its own) is neither.
                 let outcome = match &reply {
@@ -1612,6 +1735,8 @@ async fn connection(
     state.release_sizes(peer, None);
     state.leases_gone(peer);
     global_task.abort();
+    // Its watcher's report task holds a sender of `out` until the watcher goes.
+    drop(watches);
     if stopped {
         // Every sender of `out` must be gone for the writer to see the channel close, so that it
         // writes what is queued (`stopping` first among it) and closes the socket.
@@ -1642,6 +1767,7 @@ async fn handle(
     msg: ClientMsg,
     out: &mpsc::Sender<ServerMsg>,
     forwards: &mut HashMap<String, JoinHandle<()>>,
+    watches: &mut crate::files::FileWatches,
     peer: SocketAddr,
     caller: &Caller,
 ) -> Option<ServerMsg> {
@@ -1660,6 +1786,8 @@ async fn handle(
         | ClientMsg::PairingCancel { .. }
         | ClientMsg::DeviceList { .. }
         | ClientMsg::DeviceRevoke { .. }
+        | ClientMsg::DeviceAllow { .. }
+        | ClientMsg::TailnetSet { .. }
         | ClientMsg::WindowOffer {}
         | ClientMsg::WindowAnswer { .. }
         | ClientMsg::Window { .. }
@@ -1670,6 +1798,8 @@ async fn handle(
                 | ClientMsg::PairingCancel { req, .. }
                 | ClientMsg::DeviceList { req }
                 | ClientMsg::DeviceRevoke { req, .. }
+                | ClientMsg::DeviceAllow { req, .. }
+                | ClientMsg::TailnetSet { req, .. }
                 | ClientMsg::Window { req, .. } => *req,
                 _ => None,
             };
@@ -1699,13 +1829,32 @@ async fn handle(
             devices: state.devices.list(),
         }),
         ClientMsg::DeviceRevoke { req, id } => {
-            if state.devices.revoke(&id) {
-                tracing::info!(%peer, device = %id, "device revoked");
-                let _ = state.revoked.send(id);
+            let gone = state.devices.revoke(&id);
+            if !gone.is_empty() {
+                for id in gone {
+                    tracing::info!(%peer, device = %id, "device revoked");
+                    let _ = state.revoked.send(id);
+                }
                 state.devices_changed();
                 req.map(|req| ServerMsg::Ok { req })
             } else {
                 Some(failed(req, format!("no paired device {id}")))
+            }
+        }
+        ClientMsg::DeviceAllow { req, id } => {
+            if state.devices.allow(&id) {
+                tracing::info!(%peer, device = %id, "revoked tailnet device allowed again");
+                state.devices_changed();
+                req.map(|req| ServerMsg::Ok { req })
+            } else {
+                Some(failed(req, format!("no revoked tailnet device {id}")))
+            }
+        }
+        ClientMsg::TailnetSet { req, enabled } => {
+            let written = state.tailnet_set(enabled);
+            match settings_changed(state, req, written, "server.tailnet.enabled", &format!("tailnet set {enabled}")) {
+                Some(ServerMsg::Settings { .. }) => req.map(|req| ServerMsg::Ok { req }),
+                other => other,
             }
         }
         ClientMsg::PushRegister { req, token } => {
@@ -2338,6 +2487,7 @@ async fn handle(
                 error,
             }
         }),
+        ClientMsg::FileWatch { req, path, cwd } => req.map(|req| watches.watch(req, path, cwd, out)),
         ClientMsg::FilePeek {
             req,
             path,
@@ -3108,10 +3258,6 @@ async fn handle(
             state.artifact_show(&name, scope, space.as_deref()),
             "artifact show",
         ),
-        ClientMsg::RunnerLs { req, space } => match state.runner_ls(space.as_deref()) {
-            Ok(runners) => req.map(|req| ServerMsg::Runners { req, runners }),
-            Err(message) => Some(failed(req, message)),
-        },
         ClientMsg::TitleButtonLs { req, space } => match state.title_buttons(&space) {
             Ok(buttons) => req.map(|req| ServerMsg::TitleButtons {
                 req,
@@ -3219,40 +3365,6 @@ async fn handle(
             }
             None
         }
-        ClientMsg::Run {
-            req,
-            name,
-            space,
-            focus,
-        } => {
-            let (state, out) = (state.clone(), out.clone());
-            tokio::spawn(async move {
-                let started = match state.settings_space_id(space.as_deref()) {
-                    Ok(space) => state.run_command(&space, &name).await,
-                    Err(e) => Err(e),
-                };
-                if let (true, Ok(pane)) = (focus, &started) {
-                    state.show_pane(pane);
-                }
-                let reply = match (req, started) {
-                    (Some(req), Ok(pane)) => Some(ServerMsg::Started {
-                        req,
-                        pane,
-                        agent: None,
-                        state: None,
-                    }),
-                    (_, Ok(_)) => None,
-                    (req, Err(message)) => {
-                        tracing::warn!(%name, %message, "run failed");
-                        Some(failed(req, message))
-                    }
-                };
-                if let Some(reply) = reply {
-                    let _ = out.send(reply).await;
-                }
-            });
-            None
-        }
         ClientMsg::SettingsLs { req, space } => {
             settings_reply(req, state.settings_ls(space.as_deref()), "settings ls")
         }
@@ -3352,16 +3464,6 @@ async fn handle(
             }
             None
         }
-        ClientMsg::ModePage { req, space, mode } => match state.mode_page(&space, &mode) {
-            Ok((found, id)) => {
-                tracing::info!(%peer, %space, %mode, page = %id, "mode page");
-                req.map(|req| ServerMsg::ModePage { req, space, mode, artifact: found.name().to_string(), scope: found.scope(), id })
-            }
-            Err(message) => {
-                tracing::warn!(%peer, %space, %mode, %message, "mode page refused");
-                Some(failed(req, message))
-            }
-        },
         ClientMsg::PluginEmbed { req, pane, artifact } => match state.plugin_embed(&pane, &artifact) {
             Ok((found, id)) => {
                 tracing::info!(%peer, %pane, %artifact, page = %id, "plugin embed");
@@ -4317,6 +4419,28 @@ mod tests {
 
     /// A feed forward ends with the refusal when the pane that held the grant changes kind. The
     /// state, the plugin folder and the spaces are real; only the connection is a channel.
+    #[tokio::test]
+    async fn the_stream_relay_carries_bytes_both_ways_and_ends_with_the_backend() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (relay_end, mut backend) = tokio::net::UnixStream::pair().unwrap();
+        let (to_client, mut client_reads) = tokio::sync::mpsc::unbounded_channel::<Message>();
+        let (client_writes, from_client) = tokio::sync::mpsc::unbounded_channel::<Message>();
+        let sink = Box::pin(futures_util::sink::unfold(to_client, |to, m: Message| async move {
+            to.send(m).map(|_| to).map_err(|_| ())
+        }));
+        let stream = Box::pin(futures_util::stream::unfold(from_client, |mut from| async move { from.recv().await.map(|m| (m, from)) }));
+        let relay = tokio::spawn(super::pump(sink, stream, relay_end));
+        backend.write_all(b"frame").await.unwrap();
+        assert_eq!(client_reads.recv().await, Some(Message::Binary(b"frame".to_vec().into())));
+        client_writes.send(Message::Binary(b"key".to_vec().into())).unwrap();
+        let mut got = [0u8; 3];
+        backend.read_exact(&mut got).await.unwrap();
+        assert_eq!(&got, b"key");
+        drop(backend);
+        relay.await.unwrap();
+        assert_eq!(client_reads.recv().await, None, "the client's side closes when the backend's does");
+    }
+
     #[tokio::test]
     async fn a_feed_forward_ends_with_an_error_when_its_pane_changes_kind() {
         let base = crate::test_support::scratch();

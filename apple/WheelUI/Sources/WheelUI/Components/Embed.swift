@@ -43,15 +43,18 @@ struct PaneEmbedView: View {
 }
 
 /// `WebView{url, height?}`: WebKit's view of an http or https address, `height` points tall (default 320). Links inside it
-/// navigate in place and only to http or https; another `url` loads that address.
+/// navigate in place and only to http or https; another `url` loads that address. An artifact's page with
+/// `height = "content"` is as tall as its document says it is and never scrolls inside itself.
 struct PaneWebViewView: View {
     let node: ViewNode
     @Environment(\.paneEmbed) private var embed
+    @State private var measured: Double?
     var body: some View {
         let p = node.props
         let raw = p["url"]?.stringValue ?? ""
         let artifact = p["artifact"]?.stringValue ?? ""
-        let height = p["height"]?.numberValue ?? 320
+        let fits = !artifact.isEmpty && p["height"]?.stringValue == "content"
+        let height = fits ? (measured ?? EmbedSize.unmeasured) : (p["height"]?.numberValue ?? 320)
         Group {
             if !artifact.isEmpty && !raw.isEmpty {
                 PaneEmbedNote(text: "WebView names both a url and an artifact")
@@ -64,6 +67,8 @@ struct PaneWebViewView: View {
                 PaneEmbedNote(text: raw.isEmpty ? "WebView names no url" : "WebView shows only http and https addresses, not \(raw)")
             }
         }
+        .environment(\.embedFitsContent, fits)
+        .onPreferenceChange(EmbedContentHeight.self) { h in if fits, let h { measured = h } }
         .frame(maxWidth: .infinity)
         .frame(height: height)
         .clipShape(Rectangle())

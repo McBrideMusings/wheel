@@ -35,12 +35,16 @@ pub fn fixed() -> Vec<Action> {
         action("processes", "Processes", None),
         action("pin-on-top", "Pin on Top", None),
         action("mode-spaces", "Show Spaces", Some("opt+cmd+1")),
-        action("mode-agents", "Show Agents", Some("opt+cmd+2")),
+        action("mode-agents", "Show Agents", None),
         action("split-right", "Split Right", Some("cmd+d")),
         action("split-down", "Split Down", Some("shift+cmd+d")),
         action("focus-previous", "Previous Pane", Some("cmd+bracket_left")),
         action("focus-next", "Next Pane", Some("cmd+bracket_right")),
     ];
+    // ⌥⌘2 to ⌥⌘9: the pinned views in pin order (ADR-0064).
+    for n in 1..=crate::view_pins::MAX {
+        list.push(Action { id: format!("pin-{n}"), title: format!("Show Pinned View {n}"), keys: Some(format!("opt+cmd+{}", n + 1)) });
+    }
     for (dir, arrow) in DIRS {
         list.push(Action { id: format!("focus-{dir}"), title: format!("Pane {}", capitalized(dir)), keys: Some(format!("opt+cmd+{arrow}")) });
     }
@@ -51,6 +55,16 @@ pub fn fixed() -> Vec<Action> {
         action("equalize-splits", "Equalize Panes", Some("ctrl+cmd+equal")),
         action("zoom-pane", "Zoom Pane", Some("shift+cmd+enter")),
         action("switch-view", "Switch Agent Pane Between Chat and Terminal", Some("shift+cmd+t")),
+        action("duplicate-pane", "Duplicate Pane", None),
+        action("pop-out-pane", "Pop Out Pane", None),
+        action("background-pane", "Background Pane", None),
+        action("copy-pane-image", "Copy Pane Image", None),
+        action("pane-info", "Pane Info", None),
+        action("pane-conversations", "Conversations…", None),
+        action("browser-back", "Browser Back", None),
+        action("browser-forward", "Browser Forward", None),
+        action("browser-reload", "Browser Reload Page", None),
+        action("browser-home", "Browser Home", None),
         action("voice-here", "Move Voice to This Pane", None),
         action("pane-terminal", "Show a Terminal in This Pane", None),
         action("pane-browser", "Show a Browser in This Pane", None),
@@ -65,6 +79,12 @@ pub fn fixed() -> Vec<Action> {
     list
 }
 
+/// One "Show <title>" action per view in `views` (mode id, title), with no key of its own
+/// (ADR-0064); one a space does not offer is disabled there.
+pub fn view_actions(views: &[(String, String)]) -> Vec<Action> {
+    views.iter().map(|(mode, title)| Action { id: format!("mode-{mode}"), title: format!("Show {title}"), keys: None }).collect()
+}
+
 /// One "show this agent" action per agent whose program was found, in the picker's order.
 pub fn agent_actions(agents: &[(String, String)]) -> Vec<Action> {
     agents.iter().map(|(name, title)| Action { id: format!("pane-agent-{name}"), title: format!("Start {title} in This Pane"), keys: None }).collect()
@@ -74,19 +94,6 @@ pub fn agent_actions(agents: &[(String, String)]) -> Vec<Action> {
 /// palette is where Spaces and Agents mode offer them. `buttons` are (id, tip).
 pub fn title_button_actions(buttons: &[(String, String)]) -> Vec<Action> {
     buttons.iter().map(|(id, tip)| Action { id: format!("title-{id}"), title: if tip.is_empty() { id.clone() } else { tip.clone() }, keys: None }).collect()
-}
-
-/// One "Show" row per plugin mode the shown space offers (`[[mode]]`). Only the palette lists
-/// these, so no key is bound to one; the built-in modes keep their fixed rows.
-pub fn plugin_mode_actions(modes: &[(String, String, String)]) -> Vec<Action> {
-    modes.iter().filter(|(id, _, _)| !matches!(id.as_str(), "spaces" | "agents"))
-        .map(|(id, title, _)| Action { id: format!("mode-{id}"), title: format!("Show {title}"), keys: None }).collect()
-}
-
-/// One "Run" row per `[runner]` command of the active space. Only the palette lists these, so
-/// no key is bound to one: which runners there are changes with the space.
-pub fn runner_actions(runners: &[String]) -> Vec<Action> {
-    runners.iter().map(|name| Action { id: format!("run-{name}"), title: format!("Run {name}"), keys: None }).collect()
 }
 
 /// Each action with its built-in key: what the `keybind` setting applies over.
@@ -101,10 +108,13 @@ pub fn shortcut_groups() -> Vec<(&'static str, Vec<String>)> {
     spaces.push("last-space".into());
     vec![
         ("Panes", ["split-right", "split-down", "close-pane", "focus-previous", "focus-next", "focus-left", "focus-right", "focus-up", "focus-down",
-            "resize-left", "resize-right", "resize-up", "resize-down", "equalize-splits", "zoom-pane"].map(String::from).to_vec()),
+            "resize-left", "resize-right", "resize-up", "resize-down", "equalize-splits", "zoom-pane", "duplicate-pane", "pop-out-pane", "background-pane",
+            "copy-pane-image", "pane-info"].map(String::from).to_vec()),
+        ("Browser", ["browser-back", "browser-forward", "browser-reload", "browser-home"].map(String::from).to_vec()),
         ("Spaces", spaces),
-        ("Windows", ["new-session", "new-window", "close-window", "rename-window", "open-folder", "toggle-sidebar", "processes", "pin-on-top", "mode-spaces", "mode-agents", "settings", "command-palette", "shortcuts"].map(String::from).to_vec()),
-        ("Agent", vec!["switch-view".into(), "voice-here".into()]),
+        ("Windows", ["new-session", "new-window", "close-window", "rename-window", "open-folder", "toggle-sidebar", "processes", "pin-on-top", "settings", "command-palette", "shortcuts"].map(String::from).to_vec()),
+        ("Views", std::iter::once("mode-spaces".to_owned()).chain((1..=crate::view_pins::MAX).map(|n| format!("pin-{n}"))).chain(["mode-agents".to_owned()]).collect()),
+        ("Agent", vec!["switch-view".into(), "pane-conversations".into(), "voice-here".into()]),
     ]
 }
 
@@ -124,6 +134,26 @@ pub fn shortcut_sheet(all: &[Action], keymap: &Keymap) -> Vec<(&'static str, Vec
     }).collect()
 }
 
+/// The actions that run what a pane header `control` runs on the focused pane: every control is
+/// in the palette and takes a key, whether or not the header shows it (ADR-0065).
+pub fn header_actions(control: crate::pane_header::Control) -> &'static [&'static str] {
+    use crate::pane_header::Control;
+    match control {
+        Control::Browser => &["browser-back", "browser-forward", "browser-reload", "browser-home"],
+        Control::SwitchView => &["switch-view"],
+        Control::Conversations => &["pane-conversations"],
+        Control::Info => &["pane-info"],
+        Control::SplitRight => &["split-right"],
+        Control::SplitDown => &["split-down"],
+        Control::Duplicate => &["duplicate-pane"],
+        Control::Pop => &["pop-out-pane"],
+        Control::Background => &["background-pane"],
+        Control::Zoom => &["zoom-pane"],
+        Control::Screenshot => &["copy-pane-image"],
+        Control::Close => &["close-pane"],
+    }
+}
+
 fn capitalized(word: &str) -> String {
     let mut c = word.chars();
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
@@ -131,6 +161,18 @@ fn capitalized(word: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_pane_header_control_has_an_action_on_the_shortcut_sheet() {
+        let listed: Vec<String> = shortcut_groups().into_iter().flat_map(|(_, ids)| ids).collect();
+        for control in crate::pane_header::Control::ALL {
+            let ids = header_actions(control);
+            assert!(!ids.is_empty(), "{} has no action", control.name());
+            for id in ids {
+                assert!(fixed().iter().any(|a| a.id == *id) && listed.iter().any(|l| l == id), "{id} is not an action on the shortcut sheet");
+            }
+        }
+    }
 
     #[test]
     fn every_built_in_key_is_in_wheelds_spelling() {

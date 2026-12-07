@@ -471,6 +471,10 @@ pub(crate) const AGENT_DEFAULT: &str = "agent.default";
 /// The key naming the address the remote (TLS) listener binds.
 pub(crate) const REMOTE_LISTEN: &str = "remote.listen";
 
+/// The keys turning the tailnet route on and widening who it admits.
+pub(crate) const TAILNET_ENABLED: &str = "server.tailnet.enabled";
+pub(crate) const TAILNET_ALLOW: &str = "server.tailnet.allow";
+
 /// The key holding the server's name for people; empty means the hostname.
 pub(crate) const SERVER_NAME: &str = "server.name";
 
@@ -524,7 +528,19 @@ fn machine_only(id: &str) -> bool {
 /// refused, naming the keys that do exist. A key in a `wheel.toml` that is not one of these is a
 /// key wheel never reads, which `wheel config ls` cannot report because it reports settings, not
 /// file contents — so a typo in a hand-written file is silent, and finding it is reading the file.
-const KEYS: [Key; 83] = [
+const KEYS: [Key; 85] = [
+    Key {
+        id: TAILNET_ENABLED,
+        accepts: Accepts::Bool,
+        default: "false",
+        help: "Whether wheeld joins the tailnet as a node of its own and serves clients over https there. It admits the node's owner; `wheel status` shows where it stands and, until it is logged in, the login link. Read from this machine's file only; another instance reads server.<instance>.tailnet.enabled.",
+    },
+    Key {
+        id: TAILNET_ALLOW,
+        accepts: Accepts::List,
+        default: "",
+        help: "Tailnet logins admitted besides the node's owner, comma separated. Read from this machine's file only; another instance reads server.<instance>.tailnet.allow.",
+    },
     Key {
         id: HOMEPAGE,
         accepts: Accepts::Page,
@@ -1054,77 +1070,6 @@ struct Layer {
     problems: BTreeMap<&'static str, String>,
 }
 
-/// One `[runner]` entry as a file sets it: its command, and what to say before running it.
-#[derive(Debug, PartialEq)]
-struct Runner {
-    command: String,
-    confirm: Option<String>,
-}
-
-/// The `[runner]` table of one `wheel.toml`, keyed by name. A value is a command string, or a table
-/// with a `command` string and an optional `confirm` string; a table with neither a command nor an
-/// entry's own fields is a group, and its entries are named by their dotted path (`walk_runners`). A
-/// file that is missing, unreadable or not TOML has none, and the last two are logged.
-fn runners(path: &Path) -> Vec<(String, Runner)> {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    let table: toml::Table = match toml::from_str(&text) {
-        Ok(table) => table,
-        Err(e) => {
-            tracing::warn!(path = %path.display(), error = %e, "a wheel.toml is not valid TOML; it names no runners");
-            return Vec::new();
-        }
-    };
-    let Some(runner) = table.get("runner").and_then(|r| r.as_table()) else {
-        return Vec::new();
-    };
-    let text = |value: Option<&toml::Value>| {
-        value
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.trim().is_empty())
-            .map(String::from)
-    };
-    let mut found = Vec::new();
-    walk_runners(path, runner, "", &text, &mut found);
-    found
-}
-
-/// The entries of one `[runner]` level, named by their dotted path. A table with a `command` is an
-/// entry; a table holding an entry's own fields (`confirm`, `requires`, `worktree`, `status`, `desc`,
-/// `name`) but no `command` is skipped; any other table is a group whose entries are named
-/// `<group>.<key>`.
-fn walk_runners(
-    path: &Path,
-    table: &toml::Table,
-    prefix: &str,
-    text: &dyn Fn(Option<&toml::Value>) -> Option<String>,
-    found: &mut Vec<(String, Runner)>,
-) {
-    for (key, value) in table {
-        let name = format!("{prefix}{key}");
-        let runner = match value {
-            toml::Value::Table(t) => match text(t.get("command")) {
-                Some(command) => Some(Runner { command, confirm: text(t.get("confirm")) }),
-                None => {
-                    let own = ["confirm", "requires", "worktree", "status", "desc", "name"];
-                    if own.iter().any(|k| t.contains_key(*k)) {
-                        tracing::warn!(path = %path.display(), %name, "a [runner] table has no command; it is ignored");
-                    } else {
-                        walk_runners(path, t, &format!("{name}."), text, found);
-                    }
-                    continue;
-                }
-            },
-            other => text(Some(other)).map(|command| Runner { command, confirm: None }),
-        };
-        match runner {
-            Some(r) => found.push((name, r)),
-            None => tracing::warn!(path = %path.display(), %name, kind = value.type_str(), "a [runner] entry is neither a non-empty command nor a table; it is ignored"),
-        }
-    }
-}
-
 /// What one `wheel.toml` sets. A file that is not there sets nothing, which is not a problem. A
 /// file that cannot be read or parsed, and a value the key does not take, each set nothing and are
 /// reported as a problem on every key they could have set: the layer below is in force, and a
@@ -1266,31 +1211,6 @@ impl AppState {
         self.settings_space(space)?
             .map(|(id, _)| id)
             .ok_or_else(|| "no space to run in; run from a Wheel pane, or name one with --space".into())
-    }
-
-    /// The `[runner]` entries: this machine's file under the space's, name by name, in name
-    /// order. Any key is a name; its value is the shell command, or a table holding `command` and
-    /// an optional `confirm`. Any other entry is skipped and logged.
-    pub fn runner_ls(&self, space: Option<&str>) -> Result<Vec<wheel_proto::RunnerInfo>, String> {
-        let mut found: BTreeMap<String, wheel_proto::RunnerInfo> = BTreeMap::new();
-        let mut read = |path: PathBuf, origin: SettingOrigin| {
-            for (name, runner) in runners(&path) {
-                found.insert(
-                    name.clone(),
-                    wheel_proto::RunnerInfo {
-                        name,
-                        command: runner.command,
-                        confirm: runner.confirm,
-                        origin,
-                    },
-                );
-            }
-        };
-        read(self.machine_file(), SettingOrigin::Machine);
-        if let Some((_, cwd)) = self.settings_space(space)? {
-            read(Path::new(&cwd).join(FILE), SettingOrigin::Project);
-        }
-        Ok(found.into_values().collect())
     }
 
     /// Which space a settings call resolves its project layer against, and that space's directory:
@@ -1524,6 +1444,42 @@ impl AppState {
         self.instance_setting("remote", "listen", Accepts::Listen)
     }
 
+    pub(crate) fn tailnet_enabled(&self) -> bool {
+        self.instance_setting("server", "tailnet.enabled", Accepts::Bool).as_deref() == Some("true")
+    }
+
+    pub(crate) fn tailnet_allow(&self) -> Vec<String> {
+        self.instance_setting("server", "tailnet.allow", Accepts::List)
+            .map(|list| list.split(',').map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect())
+            .unwrap_or_default()
+    }
+
+    /// The machine-file key this instance reads for `<section>.<leaf>`; none for a throwaway.
+    fn instance_key(&self, section: &str, leaf: &str) -> Option<String> {
+        match self.instance.get() {
+            Some(i) if i.throwaway => None,
+            Some(i) if i.name != wheel_proto::DEFAULT_INSTANCE => Some(format!("{section}.{}.{leaf}", i.name)),
+            _ => Some(format!("{section}.{leaf}")),
+        }
+    }
+
+    /// Turn the tailnet node on or off in the key this instance reads, and give back the settings.
+    pub(crate) fn tailnet_set(&self, enabled: bool) -> Result<(Option<String>, Vec<SettingInfo>), String> {
+        let id = self.instance_key("server", "tailnet.enabled").ok_or("a throwaway wheeld has no tailnet node")?;
+        let (path, inside) = self.settings_file(None, true)?;
+        let value = Accepts::Bool.toml(if enabled { "true" } else { "false" });
+        {
+            let _one = self.settings_write.lock().unwrap();
+            rewrite(&path, inside.as_deref(), &id, |table| put(table.as_table_mut(), &id, value).map(|()| true))?;
+        }
+        tracing::info!(key = %id, enabled, path = %path.display(), "setting written");
+        self.settings_ls(None)
+    }
+
+    pub(crate) fn instance_name(&self) -> String {
+        self.instance.get().map_or_else(|| wheel_proto::DEFAULT_INSTANCE.to_string(), |i| i.name.clone())
+    }
+
     /// A setting every instance on a machine reads from the one machine file but must not share:
     /// the default instance reads `<section>.<leaf>`, any other (the dev build, `wheel-dev`) reads
     /// `<section>.<instance>.<leaf>` and never the default's, so two daemons never bind one port
@@ -1535,19 +1491,17 @@ impl AppState {
         leaf: &str,
         accepts: Accepts,
     ) -> Option<String> {
-        let key = match self.instance.get() {
-            Some(i) if i.throwaway => return None,
-            Some(i) if i.name != wheel_proto::DEFAULT_INSTANCE => {
-                format!("{section}.{}.{leaf}", i.name)
-            }
-            _ => format!("{section}.{leaf}"),
-        };
+        let key = self.instance_key(section, leaf)?;
         let text = std::fs::read_to_string(self.machine_file()).ok()?;
         let table: toml::Table = toml::from_str(&text).ok()?;
-        let toml::Value::String(raw) = at(&table, &key)? else {
-            return None;
+        // As `config set` writes them: a switch as a bool, a list as an array of strings.
+        let raw = match at(&table, &key)? {
+            toml::Value::String(raw) => raw.clone(),
+            toml::Value::Boolean(on) => on.to_string(),
+            toml::Value::Array(items) => items.iter().filter_map(toml::Value::as_str).collect::<Vec<_>>().join(","),
+            _ => return None,
         };
-        accepts.take(raw).ok().filter(|v| !v.is_empty())
+        accepts.take(&raw).ok().filter(|v| !v.is_empty())
     }
 
     /// The named agent as `agent_table` lists it, or why it cannot be run: no such agent, or its
@@ -1837,51 +1791,6 @@ mod tests {
         assert!(super::ordered("branch,branch", &words).unwrap_err().contains("twice"));
     }
 
-    #[test]
-    fn runners_reads_any_string_key_and_skips_the_rest() {
-        let dir = crate::test_support::scratch();
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("wheel.toml");
-        std::fs::write(
-            &path,
-            "[runner]\nship = \"make deploy\"\n\"build:css\" = \"npm run build:css\"\nbad = 3\nblank = \"  \"\nrestart = { command = \"make restart\", confirm = \"Ends every agent.\" }\nnone = { confirm = \"x\" }\n",
-        )
-        .unwrap();
-        let plain = |command: &str| super::Runner {
-            command: command.to_string(),
-            confirm: None,
-        };
-        assert_eq!(
-            super::runners(&path),
-            [
-                ("build:css".to_string(), plain("npm run build:css")),
-                (
-                    "restart".to_string(),
-                    super::Runner {
-                        command: "make restart".to_string(),
-                        confirm: Some("Ends every agent.".to_string())
-                    }
-                ),
-                ("ship".to_string(), plain("make deploy")),
-            ]
-        );
-        assert!(super::runners(&dir.join("missing.toml")).is_empty());
-    }
-
-    #[test]
-    fn runners_names_a_nested_entry_by_its_dotted_path() {
-        let dir = crate::test_support::scratch();
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("wheel.toml");
-        std::fs::write(
-            &path,
-            "[runner.wheel.dev.deploy]\ncommand = \"make deploy-dev\"\nname = \"Deploy\"\n\n[runner.proto.terrarium]\nbuild = \"bun run build\"\n\n[runner.lost]\nconfirm = \"x\"\n",
-        )
-        .unwrap();
-        let names: Vec<String> = super::runners(&path).into_iter().map(|(n, _)| n).collect();
-        assert_eq!(names, ["proto.terrarium.build", "wheel.dev.deploy"]);
-    }
-
     use super::*;
 
     /// The server makes the empty file a client is about to open, and leaves an existing one alone.
@@ -1899,9 +1808,9 @@ mod tests {
         assert!(!machine.exists());
         state.settings_file_ensure(None, true).unwrap();
         assert_eq!(std::fs::read_to_string(&machine).unwrap(), "");
-        std::fs::write(&machine, "[runner]\nship = \"make\"\n").unwrap();
+        std::fs::write(&machine, "[streams]\nship = \"make\"\n").unwrap();
         state.settings_file_ensure(None, true).unwrap();
-        assert_eq!(std::fs::read_to_string(&machine).unwrap(), "[runner]\nship = \"make\"\n");
+        assert_eq!(std::fs::read_to_string(&machine).unwrap(), "[streams]\nship = \"make\"\n");
         assert!(state.settings_file_ensure(None, false).is_err());
     }
 

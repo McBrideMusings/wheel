@@ -161,7 +161,7 @@ impl AppState {
                 &self.path(),
             ))
             .env("WHEEL_PANE", pane)
-            // The pane's own space, so `wheel run` and the rest act there, not on the active one.
+            // The pane's own space, so the `wheel` commands it runs act there, not on the active one.
             .env("WHEEL_SPACE", &space)
             .env("WHEEL_SPACE_DIR", &space_dir)
             .env("WHEEL_DATA_DIR", &data)

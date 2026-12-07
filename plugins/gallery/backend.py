@@ -4,8 +4,8 @@ shows, and the feed `input`, the last input event a client sent on it.
 It speaks Wheel's JSON-RPC (Content-Length framing) on stdin and stdout, and listens on
 `$WHEEL_PLUGIN_STREAM_DIR/demo.sock`. To each client that connects it sends the parameter sets of
 `demo.h264` (a 2 s, 320x180, 30 fps H.264 clip), then its access units in a loop at 30 fps, each
-followed by 1/30 s of a 440 Hz tone (48 kHz, 2 channels). Each input frame the client sends is
-logged to stderr and published on `input`.
+followed by 1/30 s of silence (48 kHz, 2 channels), so a check or a gallery pane never makes a
+sound. Each input frame the client sends is logged to stderr and published on `input`.
 
 Frames on the socket, both ways: a type byte, a 4-byte big-endian length, the payload.
   1 parameter sets: codec byte (1 H.264, 2 HEVC), then the Annex-B parameter set NAL units
@@ -14,7 +14,6 @@ Frames on the socket, both ways: a type byte, a 4-byte big-endian length, the pa
   16 key, 17 pointer, 18 controller (client to backend): a UTF-8 JSON object
 """
 import json
-import math
 import os
 import socket
 import struct
@@ -77,14 +76,8 @@ def frame(kind, payload):
     return struct.pack(">BI", kind, len(payload)) + payload
 
 
-def tone(start):
-    """1/30 s of a 440 Hz tone from sample `start`, stereo s16 little-endian."""
-    count = RATE // FPS
-    out = bytearray()
-    for i in range(start, start + count):
-        v = int(3000 * math.sin(2 * math.pi * 440 * i / RATE))
-        out += struct.pack("<hh", v, v)
-    return bytes(out)
+# 1/30 s of silence, stereo s16 little-endian.
+SILENCE = bytes(4 * (RATE // FPS))
 
 
 class Input:
@@ -144,7 +137,7 @@ def stream_to(conn, params, frames, feed):
             if wait > 0:
                 time.sleep(wait)
             conn.sendall(frame(2, struct.pack(">Q", int(at * 1_000_000)) + frames[n % len(frames)]))
-            conn.sendall(frame(3, struct.pack(">IB", RATE, 2) + tone(n * (RATE // FPS))))
+            conn.sendall(frame(3, struct.pack(">IB", RATE, 2) + SILENCE))
             n += 1
     except OSError as e:
         log("stream client gone: %s" % e)

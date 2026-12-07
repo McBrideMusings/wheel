@@ -18,15 +18,15 @@ compiled cargo test -p wheel-cli --test cli space_status >/dev/null || exit 2
 compiled cargo build >/dev/null || exit 2
 test_run=$(compiled cargo test -p wheel-cli --test cli space_status) || exit 2
 build_after=$(compiled cargo build) || exit 2
-wheelhouse=$(compiled cargo build -p wheelhouse) || exit 2
+plugin=$(compiled cargo build -p wheel-commands) || exit 2
 wheeld=$(compiled cargo build -p wheeld) || exit 2
 wheeld_copies=$(copies wheeld)
 clap_copies=$(copies clap)
 echo "crates compiled by cargo test -p wheel-cli after cargo build: $test_run (limit 0)"
 echo "crates compiled by cargo build after that test run: $build_after (limit 0)"
-echo "crates compiled by cargo build -p wheelhouse after that: $wheelhouse (limit 0)"
+echo "crates compiled by cargo build -p wheel-commands after that: $plugin (limit 0)"
 echo "crates compiled by cargo build -p wheeld after that: $wheeld (limit 0)"
 echo "libwheeld rlibs this run wrote: $wheeld_copies (limit 1)"
 echo "libclap rlibs this run wrote: $clap_copies (limit 1)"
-[ "$test_run" -eq 0 ] && [ "$build_after" -eq 0 ] && [ "$wheelhouse" -eq 0 ] && [ "$wheeld" -eq 0 ] \
+[ "$test_run" -eq 0 ] && [ "$build_after" -eq 0 ] && [ "$plugin" -eq 0 ] && [ "$wheeld" -eq 0 ] \
   && [ "$wheeld_copies" -le 1 ] && [ "$clap_copies" -le 1 ]

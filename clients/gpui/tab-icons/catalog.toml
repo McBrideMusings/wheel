@@ -3,6 +3,7 @@
 # clients/gpui/core/src/tab_glyphs.rs. Sources: Simple Icons (CC0) where it has the brand, else
 # the vendor's own SVG (or its mark cut out of the vendor's lockup), else a trace of the vendor's
 # own PNG, both kept in local/, else an SF Symbol. `own` is a mark drawn for Wheel, in local/.
+# The generator also updates the matching pane tiles in the iOS asset catalog.
 simple_icons = "16.39.0"
 
 [[glyph]]

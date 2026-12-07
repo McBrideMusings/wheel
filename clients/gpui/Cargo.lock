@@ -9019,6 +9019,7 @@ dependencies = [
  "futures",
  "gpui",
  "gpui-component",
+ "gpui_macos",
  "gpui_platform",
  "image",
  "json-patch",
@@ -9051,6 +9052,7 @@ dependencies = [
  "syntect",
  "tungstenite",
  "ureq 3.5.2",
+ "usvg",
  "uuid",
  "wheel-diagrams",
  "wheel-gpui-core",
@@ -9123,6 +9125,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]

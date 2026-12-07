@@ -2,10 +2,7 @@
 //! kind of pane, the person's choice of top bar, ⋯ menu or off, kept in this client's own file
 //! (the header is this client's drawing, so no server holds it), and the level a narrow header
 //! falls to, where it drops controls group by group and the ⋯ menu offers each one it dropped.
-use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::rc::Rc;
 
 /// A control a pane's header can draw as an icon button, in the order Settings lists them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,7 +155,7 @@ impl Placement {
         match self {
             Placement::Bar => "Top bar",
             Placement::Menu => "⋯ menu",
-            Placement::Off => "Off",
+            Placement::Off => "Hidden",
         }
     }
 }
@@ -240,45 +237,18 @@ impl Layout {
     }
 }
 
-/// The layout, read from `file` and written back on each change; kept in memory only without one.
-pub struct Store {
-    pub layout: Layout,
-    file: Option<PathBuf>,
+impl crate::prefs::Pref for Layout {
+    const FILE: &'static str = "header-layout.json";
+    const WHAT: &'static str = "pane header layout";
+    fn parse(text: &str) -> Option<Self> {
+        Some(Layout::parse(text))
+    }
+    fn text(&self) -> String {
+        self.json().to_string()
+    }
 }
 
-impl Store {
-    pub fn load(file: Option<PathBuf>) -> Self {
-        let layout = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).map(|t| Layout::parse(&t)).unwrap_or_default();
-        Self { layout, file }
-    }
-    pub fn default_file() -> PathBuf {
-        PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Application Support/wheel-gpui/header-layout.json")
-    }
-    /// The one layout every window of this process reads and writes for `file`.
-    pub fn shared(file: Option<PathBuf>) -> Rc<RefCell<Store>> {
-        thread_local! {
-            static SHARED: RefCell<std::collections::HashMap<Option<PathBuf>, Rc<RefCell<Store>>>> = RefCell::default();
-        }
-        SHARED.with(|s| s.borrow_mut().entry(file.clone()).or_insert_with(|| Rc::new(RefCell::new(Store::load(file)))).clone())
-    }
-    pub fn set(&mut self, control: Control, kind: &str, placement: Placement) {
-        self.layout.set(control, kind, placement);
-        self.save();
-    }
-    pub fn reset(&mut self, kind: &str) {
-        self.layout.reset(kind);
-        self.save();
-    }
-    fn save(&self) {
-        let Some(file) = &self.file else { return };
-        if let Some(dir) = file.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Err(error) = std::fs::write(file, self.layout.json().to_string()) {
-            eprintln!("wheel-gpui: the pane header layout was not saved to {}: {error}", file.display());
-        }
-    }
-}
+pub type Store = crate::prefs::Store<Layout>;
 
 #[cfg(test)]
 mod tests {

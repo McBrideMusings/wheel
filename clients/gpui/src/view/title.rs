@@ -13,8 +13,12 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use wheel_proto::{TitleSide, UsageAccount, UsageAgent, UsageMeterLevel};
 
-/// The bottom row's height: 6 pt over the 22 pt row and 8 pt under it.
+/// The bottom row's height: the 28 pt row with 4 pt of ground over and under it.
 pub const BOTTOM: f32 = 36.0;
+/// The row's own height; it starts 4 pt under the grid.
+const ROW_H: f32 = 28.0;
+/// The text size of every entry in the row.
+const ROW_TEXT: f32 = 11.0;
 const CARD_BG: u32 = crate::racks::SURFACE_SHEET;
 const ORANGE: u32 = crate::racks::NEEDS_YOU;
 const BADGE_RED: u32 = crate::racks::STOPPED;
@@ -38,6 +42,10 @@ pub enum TitleMenu {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MenuRow {
     pub id: String,
+    /// An SF Symbol before the title (the views' list).
+    pub icon: Option<String>,
+    /// Dim words at the row's right end (`default`, `pinned`).
+    pub detail: Option<String>,
     pub title: String,
     pub enabled: bool,
     pub checked: bool,
@@ -57,11 +65,11 @@ pub struct Shown<'a> {
 }
 
 /// The session menu's rows (SessionMenu.swift). With one server: its sessions, New Session,
-/// Rename Session…, Close Session…, then Add Server…. With more, each server's heading and
+/// Rename Session…, Close Session…, then Add Remote Host…. With more, each server's heading and
 /// sessions (`session:<server>:<id>`, disabled while it is down), a New Session row per server,
-/// Rename and Close for the session shown, then Add Server….
+/// Rename and Close for the session shown, then Add Remote Host….
 pub fn session_rows(groups: &[crate::directory::Group], shown: &Shown) -> Vec<MenuRow> {
-    let row = |id: String, title: String, enabled: bool, checked: bool, divided: bool| MenuRow { id, title, enabled, checked, divided, heading: None };
+    let row = |id: String, title: String, enabled: bool, checked: bool, divided: bool| MenuRow { id, title, enabled, checked, divided, heading: None, icon: None, detail: None };
     let mut rows = vec![];
     if groups.len() <= 1 {
         rows.extend(shown.sessions.iter().map(|s| row(format!("session:{}", s.id), s.name.clone(), true, Some(s.id.as_str()) == shown.session, false)));
@@ -70,7 +78,7 @@ pub fn session_rows(groups: &[crate::directory::Group], shown: &Shown) -> Vec<Me
         for g in groups {
             let own = g.key == shown.server;
             let up = if own { shown.up } else { g.up };
-            rows.push(MenuRow { id: format!("server:{}", g.key), title: g.name.clone(), enabled: false, checked: false, divided: !rows.is_empty(), heading: Some((g.icon().to_owned(), g.color.clone().filter(|_| up))) });
+            rows.push(MenuRow { id: format!("server:{}", g.key), title: g.name.clone(), enabled: false, checked: false, divided: !rows.is_empty(), heading: Some((g.icon().to_owned(), g.color.clone().filter(|_| up))), icon: None, detail: None });
             let sessions: Vec<(String, String)> = if own { shown.sessions.iter().map(|s| (s.id.clone(), s.name.clone())).collect() } else { g.sessions.clone() };
             rows.extend(sessions.into_iter().map(|(id, name)| row(format!("session:{}:{id}", g.key), name, up, own && Some(id.as_str()) == shown.session, false)));
         }
@@ -81,7 +89,7 @@ pub fn session_rows(groups: &[crate::directory::Group], shown: &Shown) -> Vec<Me
     }
     rows.push(row("rename-session".into(), "Rename Session…".into(), shown.session.is_some() && shown.up, false, false));
     rows.push(row("close-session".into(), "Close Session…".into(), shown.session.is_some(), false, false));
-    rows.push(row("add-server".into(), "Add Server…".into(), true, false, true));
+    rows.push(row("add-server".into(), "Add Remote Host…".into(), true, false, true));
     rows
 }
 
@@ -166,8 +174,12 @@ impl Client {
         // With no session listed (an older wheeld), the pill names the space as the row did before sessions.
         let session = self.sessions.iter().find(|s| Some(&s.id) == self.session_id.as_ref()).map_or(name, |s| s.name.clone());
         let tabs = self.session_spaces().iter().map(|s| header::Tab { id: s.id.clone(), name: s.name.clone(), marks: s.shown().filter(|l| l.kind != "empty").map(header::tile).collect(), shown: Some(&s.id) == self.space_id.as_ref() }).collect();
-        let needs_you = self.session_spaces().iter().flat_map(|s| s.shown()).any(|l| matches!(l.status, Some(PaneStatus::NeedsYou { .. })));
-        header::row(self.viewport.0, &header::Shown { session, host, host_icon, tabs, agents_mode: self.mode == "agents", agents_offered: self.mode_offered("agents"), needs_you, sidebar: self.sidebar_shown() })
+        let buttons = self.view_buttons();
+        let pinned = self.pinned_modes();
+        let pins = pinned.iter().filter_map(|m| buttons.iter().find(|b| b.mode == *m).cloned()).collect();
+        let active = buttons.iter().find(|b| b.mode == self.mode).cloned();
+        let more = header::Badge::any(buttons.iter().filter(|b| b.mode != self.mode && !pinned.contains(&b.mode)).map(|b| &b.badge));
+        header::row(self.viewport.0, &header::Shown { session, host, host_icon, tabs, pins, active, more, sidebar: self.sidebar_shown() })
     }
     /// The row's chips: every button, tab and the title, with the rectangle a check presses.
     pub fn header_chips(&self) -> Vec<header::Chip> {
@@ -233,7 +245,7 @@ impl Client {
             self.cancel_rename();
         }
         // A press on any other control dismisses an open menu, as a press outside a menu does.
-        if !matches!(hit, Hit::SessionMenu | Hit::Mode | Hit::Host) {
+        if !matches!(hit, Hit::SessionMenu | Hit::Mode | Hit::ModeArrow | Hit::Host) {
             self.close_title_menu();
         }
         match hit {
@@ -242,10 +254,13 @@ impl Client {
                 self.metrics.borrow_mut().pressed(space);
                 self.select_space(&space.clone());
             }
-            Hit::Eye => self.set_mode(if self.mode == "agents" { "spaces" } else { "agents" }),
+            Hit::View(mode) => {
+                let mode = if self.mode == *mode { "spaces".to_owned() } else { mode.clone() };
+                self.set_mode(&mode);
+            }
             Hit::Sidebar => self.toggle_sidebar(),
             Hit::SessionMenu => self.toggle_title_menu(TitleMenu::Session),
-            Hit::Mode => self.toggle_title_menu(TitleMenu::Mode),
+            Hit::Mode | Hit::ModeArrow => self.toggle_title_menu(TitleMenu::Mode),
             Hit::Plugin(id) => self.press_plugin(&id.clone()),
             Hit::Title => {}
             Hit::Processes => self.toggle_processes(),
@@ -274,7 +289,7 @@ impl Client {
         self.log(format!("title button {id} pressed in space {space}"));
         self.send(&ClientMsg::TitleButtonPress { req: None, space, id: id.to_owned() });
     }
-    /// What the window's body draws: `spaces` (the grid), or `agents` (`WindowMode`).
+    /// What the window's body draws: `spaces` (the grid), `agents`, or a view's `<plugin>/<view>`.
     pub fn set_mode(&mut self, mode: &str) {
         self.close_title_menu();
         if !self.mode_offered(mode) {
@@ -286,6 +301,8 @@ impl Client {
         }
         self.mode = mode.to_owned();
         self.log(format!("window {}: mode {mode}", &self.window_id[..self.window_id.len().min(12)]));
+        // A view left ends its script.
+        self.prune_plugins();
     }
     /// The pin: the window floats over every other while it is on.
     pub fn set_pinned(&mut self, on: bool) {
@@ -323,10 +340,17 @@ impl Client {
             TitleMenu::Switcher => vec![],
             TitleMenu::Session => session_rows(&crate::directory::groups(), &Shown { server: self.server(), session: self.session_id.as_deref(), up: self.link == Link::Up, sessions: &self.sessions }),
             TitleMenu::Title => vec![
-                MenuRow { id: "rename-space".into(), title: "Rename Space…".into(), enabled: self.space_id.is_some(), checked: false, divided: false, heading: None },
-                MenuRow { id: "rename-window".into(), title: "Rename Window…".into(), enabled: true, checked: false, divided: false, heading: None },
+                MenuRow { id: "rename-space".into(), title: "Rename Space…".into(), enabled: self.space_id.is_some(), checked: false, divided: false, heading: None, icon: None, detail: None },
+                MenuRow { id: "rename-window".into(), title: "Rename Window…".into(), enabled: true, checked: false, divided: false, heading: None, icon: None, detail: None },
             ],
-            TitleMenu::Mode => self.modes_offered().into_iter().map(|(id, title, _)| MenuRow { checked: self.mode == id, id: format!("mode:{id}"), title, enabled: true, divided: false, heading: None }).collect(),
+            // Spaces first, every view after, the pinned ones marked.
+            TitleMenu::Mode => {
+                let pinned = self.pinned_modes();
+                self.modes_offered().into_iter().map(|(id, title, icon)| {
+                    let detail = if id == "spaces" { Some("default".to_owned()) } else { pinned.contains(&id).then(|| "pinned".to_owned()) };
+                    MenuRow { checked: self.mode == id, divided: false, id: format!("mode:{id}"), title, enabled: true, heading: None, icon: Some(icon), detail }
+                }).collect()
+            }
         }
     }
     /// Run a row of the open menu, which closes.
@@ -523,15 +547,28 @@ impl Client {
                         .child(label)
                         .child(close);
                 }
-                Hit::Sidebar | Hit::Eye | Hit::Palette | Hit::NewSpace if r.w == header::GLYPH => {
-                    // A bare 28 pt glyph button, filled only under the pointer; the eye takes the accent in Agents mode and carries the needs-you dot.
-                    let colour = if chip.active { racks::ACCENT } else if chip.enabled { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY };
+                Hit::Sidebar | Hit::View(_) | Hit::Mode | Hit::Palette | Hit::NewSpace if r.w == header::GLYPH => {
+                    // A bare 28 pt glyph button, filled only under the pointer; the shown view's is filled
+                    // in the accent with its glyph on it. A badge is a count pill or a dot at its corner.
+                    let colour = if chip.active { racks::ON_ACCENT } else if chip.enabled { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY };
                     let face: gpui::AnyElement = match &chip.hit {
                         Hit::Palette => div().text_size(px(14.)).line_height(px(14.)).text_color(rgb(colour)).child("⌘").into_any_element(),
                         _ => self.symbol(&chip.icon, 14., colour).unwrap_or_else(|| div().child(chip.icon.clone()).into_any_element()),
                     };
-                    el = el.rounded(px(6.)).cursor_pointer().hover(|s| s.bg(rgb(racks::TITLEBAR_BUTTON))).child(face)
-                        .when(chip.dot, |d| d.child(div().absolute().top(px(2.)).right(px(2.)).w(px(8.)).h(px(8.)).rounded(px(4.)).bg(rgb(racks::NEEDS_YOU))));
+                    let dot = tint(chip.tint.as_deref()).unwrap_or(racks::NEEDS_YOU);
+                    el = el.rounded(px(6.)).cursor_pointer().child(face)
+                        .when(chip.active, |d| d.bg(rgb(racks::ACCENT)))
+                        .when(!chip.active, |d| d.hover(|s| s.bg(rgb(racks::TITLEBAR_BUTTON))));
+                    el = match chip.badge.clone() {
+                        Some(count) => el.child(div().absolute().top(px(-3.)).right(px(-4.)).min_w(px(14.)).h(px(14.)).px(px(3.)).rounded(px(7.)).flex().items_center().justify_center()
+                            .bg(rgb(dot)).text_color(rgb(racks::ON_ACCENT)).font_weight(FontWeight::BOLD).text_size(px(9.)).line_height(px(14.)).child(count)),
+                        None => el.when(chip.dot, |d| d.child(div().absolute().top(px(2.)).right(px(2.)).w(px(8.)).h(px(8.)).rounded(px(4.)).bg(rgb(dot)))),
+                    };
+                }
+                Hit::ModeArrow => {
+                    // The arrow on the lit button's corner: a dark disc holding a small chevron.
+                    el = el.rounded_full().cursor_pointer().bg(rgb(racks::TITLEBAR_BUTTON)).border_1().border_color(rgb(racks::WINDOW_BG))
+                        .children(self.symbol("chevron.down", 7., racks::TEXT_PRIMARY));
                 }
                 Hit::Title => {
                     // A double click names the window; a right press opens the title's menu.
@@ -607,7 +644,13 @@ impl Client {
     /// the element draws and a check presses.
     pub fn title_menu_placed(&self) -> Option<(Rect, Vec<(MenuRow, Rect)>)> {
         let menu = self.title_menu.filter(|m| *m != TitleMenu::Switcher)?;
-        let anchor = self.header_chips().into_iter().find(|c| c.hit == match menu { TitleMenu::Session => Hit::SessionMenu, TitleMenu::Mode => Hit::Mode, TitleMenu::Title => Hit::Title, TitleMenu::Switcher => Hit::Host })?.rect;
+        let chips = self.header_chips();
+        let anchor = match menu {
+            // The list opens under More, the arrow, or the sidebar's views button.
+            TitleMenu::Mode => chips.iter().find(|c| c.hit == Hit::Mode).or_else(|| chips.iter().find(|c| c.hit == Hit::ModeArrow)).map(|c| c.rect)
+                .or_else(|| self.sidebar_shown().then(|| crate::sidebar::top(self.sidebar_rect()).eye))?,
+            _ => chips.into_iter().find(|c| c.hit == match menu { TitleMenu::Session => Hit::SessionMenu, TitleMenu::Title => Hit::Title, TitleMenu::Switcher | TitleMenu::Mode => Hit::Host })?.rect,
+        };
         let width = MENU_W;
         // A menu under a button near the right edge opens leftward to stay inside the window.
         let left = anchor.x.min(self.viewport.0 - width - 8.).max(0.);
@@ -646,7 +689,9 @@ impl Client {
             let id = row.id.clone();
             let mut el = div().absolute().left(px(r.x - card_rect.x)).top(px(r.y - card_rect.y)).w(px(r.w)).h(px(r.h)).px_2().rounded_sm().flex().items_center().gap_2().text_color(rgb(if row.enabled { TEXT } else { crate::racks::TEXT_TERTIARY }))
                 .child(div().w(px(14.)).flex_none().text_xs().child(if row.checked { "✓" } else { "" }))
-                .child(div().flex_1().min_w(px(0.)).whitespace_nowrap().overflow_hidden().text_ellipsis().child(row.title.clone()));
+                .children(row.icon.as_ref().map(|icon| div().w(px(16.)).flex_none().flex().justify_center().children(self.symbol(icon, 13., if row.enabled { TEXT } else { crate::racks::TEXT_TERTIARY }))))
+                .child(div().flex_1().min_w(px(0.)).whitespace_nowrap().overflow_hidden().text_ellipsis().child(row.title.clone()))
+                .children(row.detail.as_ref().map(|d| div().flex_none().text_xs().text_color(rgb(DIM)).child(d.clone())));
             if row.enabled {
                 el = el.cursor_pointer().hover(|s| s.bg(rgb(SELECTED)));
             }
@@ -659,16 +704,6 @@ impl Client {
         Some(card)
     }
 
-    /// A plugin mode's body while its page is not showing: opening, or why not.
-    pub(super) fn mode_element(&self, _cx: &mut Context<Self>) -> gpui::Div {
-        let r = self.grid_area();
-        let (_, title, icon) = self.modes_offered().into_iter().find(|m| m.0 == self.mode).unwrap_or_else(|| (String::new(), self.mode.clone(), "square.grid.2x2".into()));
-        let line = self.mode_page_note().unwrap_or_default();
-        div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).flex().flex_col().items_center().justify_center().gap(px(6.))
-            .children(self.symbol(&icon, 28., crate::racks::TEXT_TERTIARY))
-            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(title))
-            .child(div().text_color(rgb(DIM)).child(line))
-    }
     /// Whether the window shows the Server stopped notice in place of its grid: Stop Server ran
     /// from the menu and Start Server has not since (ContentView's `model.serverStoppedByMenu`).
     pub fn server_stopped_notice(&self) -> bool {
@@ -692,109 +727,130 @@ impl Client {
 
     // MARK: The bottom row
 
-    /// The connection badge's words and symbol (ConnectionBadge).
+    /// The connection mark's symbol and its words, the tooltip (ConnectionMark).
     pub fn connection_badge(&self) -> (&'static str, &'static str) {
         match self.link {
-            Link::Up => ("checkmark.circle", "Connected to wheeld"),
+            Link::Up => ("checkmark", "Connected to wheeld"),
             Link::Connecting => ("arrow.triangle.2.circlepath", "Connecting to wheeld…"),
             Link::Down(_) | Link::Incompatible { .. } => ("exclamationmark.triangle", "Not connected to wheeld"),
         }
     }
-    /// The entries of the strip in order, how many fit the row beside the badge and the gauge,
-    /// and each entry's measured width.
+    /// The oldest reading's age among the shown accounts, in seconds.
+    fn reading_age(&self) -> u64 {
+        strip::items(&self.settings.usage).iter().filter_map(|item| match item {
+            Item::Account { account, .. } => account.usage.age_secs,
+            Item::Note { .. } => None,
+        }).max().unwrap_or(0)
+    }
+    /// An entry's name column: the login's folder (else the agent's name) over its billing and email.
+    fn entry_names(board: &wheel_proto::UsageBoard, agent: &UsageAgent, account: &UsageAccount) -> (String, Option<String>) {
+        let labels = strip::labels(board, agent, account);
+        let folder = labels.iter().find(|(l, _)| *l == "folder").map(|(_, t)| t.clone());
+        let rest: Vec<String> = labels.into_iter().filter(|(l, _)| *l != "folder").map(|(_, t)| t).collect();
+        (folder.unwrap_or_else(|| agent.name.clone()), (!rest.is_empty()).then(|| rest.join(" · ")))
+    }
+    /// The entries of the strip in order, how many fit the row beside the reading's age, refresh and
+    /// the connection mark, and each entry's measured width.
     pub fn strip_fit(&self, window: &Window) -> (Vec<Item>, usize, Vec<f32>) {
         let board = &self.settings.usage;
         let items = strip::items(board);
         let measure = |text: &str, size: f32| text_width(window, text, size);
+        let now = now_unix();
         let widths: Vec<f32> = items.iter().map(|item| match item {
-            Item::Note { agent, note } => 16. + 6. + measure(&format!("{}: {note}", agent.name), 11.),
+            Item::Note { agent, note } => 6. + measure(&format!("{}: {note}", agent.name), ROW_TEXT),
             Item::Account { agent, account } => {
-                let mut w = 16.;
-                for (label, text) in strip::labels(board, agent, account) {
-                    w += 8. + measure(&text, if label == "billing" { 11. } else { 13. }) + if label == "billing" { 12. } else { 0. };
-                }
-                if let Some(note) = strip::account_note(account) {
-                    w += 8. + measure(note.split(':').next().unwrap_or(&note), 13.);
+                let (top, bottom) = Self::entry_names(board, agent, account);
+                let name_w = measure(&top, ROW_TEXT).max(bottom.as_deref().map_or(0., |b| measure(b, ROW_TEXT - 1.)));
+                let body = if let Some(note) = strip::account_note(account) {
+                    measure(&format!("{} · sign in", note.split(':').next().unwrap_or(&note)), ROW_TEXT)
                 } else {
-                    let now = now_unix();
-                    for (win, level) in strip::rows(board, agent, account) {
-                        w += 8. + strip::BAR_W + 6. + strip::PCT_W + 6. + measure(&win.id, 13.);
-                        if level == UsageMeterLevel::Full && let Some(clock) = strip::reset_clock(win.resets_at.as_deref(), now) {
-                            w += 6. + measure(&clock, 13.);
-                        }
-                    }
-                    if strip::is_stale(account) {
-                        w += 8. + measure("stale", 11.);
-                    }
-                }
-                w
+                    let lines: Vec<_> = strip::rows(board, agent, account).into_iter().take(strip::ROW_LINES).collect();
+                    let label_w = lines.iter().map(|(w, _)| measure(&w.id, ROW_TEXT)).fold(0., f32::max);
+                    let reset_w = lines.iter().map(|(w, _)| strip::countdown(w.resets_at.as_deref(), now).map_or(0., |c| measure(&c, ROW_TEXT))).fold(0., f32::max);
+                    label_w + 4. + strip::ROW_BAR_W + 4. + strip::ROW_PCT_W + 4. + strip::ROW_PACE_W + 4. + reset_w
+                };
+                name_w + 8. + body + 1.
             }
         }).collect();
-        let badge_text = self.connection_badge().1;
-        let badge_w = 16. + 4. + measure(badge_text, 11.);
-        let more_w = measure(&format!("+{}", items.len()), 13.);
-        let room = self.viewport.0 - 2. * header::MARGIN - badge_w - 12. - 8.;
-        let shown = strip::fitting(&widths, more_w, 16., room);
+        let more_w = measure(&format!("+{}", items.len()), ROW_TEXT);
+        let right_w = measure(&strip::age_short(self.reading_age()), ROW_TEXT).max(measure("reading…", ROW_TEXT)) + 4. + 16. + 4. + 16.;
+        let room = self.viewport.0 - 2. * header::MARGIN - right_w - 12.;
+        let shown = strip::fitting(&widths, more_w, 0., room);
         (items, shown, widths)
     }
-    /// The row along the bottom edge: the badge, the entries that fit, `+N` and the gauge.
+    /// The row along the bottom edge: the entries that fit and `+N`, then the reading's age,
+    /// refresh and the connection mark.
     pub(super) fn bottom_row(&mut self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let (w, h) = self.viewport;
         let (items, shown, _) = self.strip_fit(window);
-        let (badge_icon, badge_text) = self.connection_badge();
+        let (badge_icon, badge_words) = self.connection_badge();
+        let up = matches!(self.link, Link::Up);
         let board = self.settings.usage.clone();
         let now = now_unix();
-        let mut row = div().absolute().left(px(header::MARGIN)).top(px(h - BOTTOM + 6.)).w(px(w - 2. * header::MARGIN)).h(px(22.)).flex().items_center().gap(px(12.)).overflow_hidden().whitespace_nowrap().text_sm();
-        row = row.child(div().flex().items_center().gap_1().flex_none().text_xs().text_color(rgb(DIM)).children(self.symbol(badge_icon, 11., DIM)).child(badge_text));
+        let stale_any = !up || items.iter().any(|i| matches!(i, Item::Account { account, .. } if strip::is_stale(account)));
+        let mut row = div().absolute().left(px(header::MARGIN)).top(px(h - BOTTOM + 4.)).w(px((w - 2. * header::MARGIN).max(0.))).h(px(ROW_H)).flex().items_center().gap(px(8.)).overflow_hidden().whitespace_nowrap().text_size(px(ROW_TEXT)).text_color(rgb(TEXT));
         // A `[strip] command` fills the row in place of the usage strip (ADR-0034).
         if let Some(runs) = self.strip_line() {
-            return row.child(div().flex_1().min_w_0().overflow_hidden().text_color(rgb(DIM)).child(styled_line(&runs)));
+            row = row.child(div().flex_1().min_w_0().overflow_hidden().text_color(rgb(DIM)).child(styled_line(&runs)));
+        } else {
+            let dim = self.usage_refreshing;
+            let mut entries = div().flex().items_center().flex_none().when(dim, |d| d.opacity(0.55));
+            for (index, item) in items.iter().take(shown).enumerate() {
+                if index > 0 {
+                    entries = entries.child(div().w(px(1.)).h(px(20.)).flex_none().bg(rgb(racks::LINE_DIVIDER)).mx(px(strip::SPACING / 2.)));
+                }
+                entries = entries.child(match item {
+                    Item::Note { agent, note } => div().text_color(rgb(DIM)).child(format!("{}: {note}", agent.name)),
+                    Item::Account { agent, account } => self.strip_account(window, &board, agent, account, now),
+                }.cursor_pointer().on_mouse_down(MouseButton::Left, click(cx, |this| this.open_usage())));
+            }
+            if shown < items.len() {
+                entries = entries.child(div().ml(px(strip::SPACING)).text_color(rgb(DIM)).cursor_pointer().child(format!("+{}", items.len() - shown)).on_mouse_down(MouseButton::Left, click(cx, |this| this.open_usage())));
+            }
+            row = row.child(entries.flex_1().min_w_0().overflow_hidden());
         }
-        let mut strip_el = div().flex().items_center().gap(px(strip::SPACING)).flex_none().px(px(4.));
-        for item in items.iter().take(shown) {
-            strip_el = strip_el.child(match item {
-                Item::Note { agent, note } => div().flex().items_center().gap(px(6.)).children(self.symbol("cpu", 13., DIM)).child(div().text_xs().text_color(rgb(DIM)).child(format!("{}: {note}", agent.name))),
-                Item::Account { agent, account } => self.strip_account(&board, agent, account, now),
-            });
-        }
-        if shown < items.len() {
-            strip_el = strip_el.child(div().text_color(rgb(DIM)).cursor_pointer().child(format!("+{}", items.len() - shown)).on_mouse_down(MouseButton::Left, click(cx, |this| this.open_usage())));
-        }
-        strip_el = strip_el.child(div().w(px(16.)).h(px(16.)).flex().items_center().justify_center().cursor_pointer().children(self.symbol("gauge.with.dots.needle.50percent", 13., DIM)).on_mouse_down(MouseButton::Left, click(cx, |this| this.open_usage())));
-        row.child(strip_el)
+        let age = if self.usage_refreshing { "reading…".to_owned() } else { strip::age_short(self.reading_age()) };
+        let refresh = if self.usage_refreshing { "arrow.triangle.2.circlepath" } else { "arrow.clockwise" };
+        row.child(div().flex().items_center().gap(px(4.)).flex_none()
+            .child(div().text_color(rgb(if stale_any { ORANGE } else { DIM })).child(age))
+            .child(div().id("usage-refresh").tooltip(crate::tooltip::tip("Refresh usage")).w(px(16.)).h(px(16.)).flex().items_center().justify_center().rounded(px(4.)).cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
+                .children(self.symbol(refresh, 12., if self.usage_refreshing { TEXT } else { DIM }))
+                .on_mouse_down(MouseButton::Left, click(cx, |this| this.refresh_usage(false))))
+            .child(div().id("connection").tooltip(crate::tooltip::tip(badge_words)).w(px(16.)).h(px(16.)).flex().items_center().justify_center()
+                .children(self.symbol(badge_icon, 12., if up { DIM } else { ORANGE }))))
     }
-    /// One account in the strip: mark, the labels `usage.labels` names, its metered bars, and
-    /// why when it has none or they are stale (StripAccount).
-    fn strip_account(&self, board: &wheel_proto::UsageBoard, agent: &UsageAgent, account: &UsageAccount, now: i64) -> gpui::Div {
-        let mut el = div().flex().items_center().gap(px(8.)).children(self.symbol("cpu", 13., DIM));
-        for (label, text) in strip::labels(board, agent, account) {
-            el = el.child(if label == "billing" {
-                div().text_xs().px(px(6.)).py(px(1.)).rounded_full().bg(rgb(LINE)).text_color(rgb(TEXT)).child(text)
-            } else {
-                div().text_color(rgb(DIM)).child(text)
-            });
-        }
+    /// One account in the strip: its name over its plan, then its first two metered windows, or why
+    /// it has none (StripAccount).
+    fn strip_account(&self, window: &Window, board: &wheel_proto::UsageBoard, agent: &UsageAgent, account: &UsageAccount, now: i64) -> gpui::Div {
+        let (top, bottom) = Self::entry_names(board, agent, account);
+        let names = div().flex().flex_col().justify_center().flex_none().mr(px(8.))
+            .child(div().h(px(12.)).line_height(px(12.)).text_color(rgb(TEXT)).child(top))
+            .children(bottom.map(|b| div().h(px(12.)).line_height(px(12.)).text_size(px(ROW_TEXT - 1.)).text_color(rgb(DIM)).child(b)));
+        let mut el = div().flex().items_center().child(names);
         if let Some(note) = strip::account_note(account) {
             // The reason's first clause ("signed out", "no login in the Keychain"); the window has the rest.
-            el = el.child(div().text_color(rgb(DIM)).child(note.split(':').next().unwrap_or(&note).to_owned()));
-        } else {
-            let stale = strip::is_stale(account);
-            for (win, level) in strip::rows(board, agent, account) {
-                let full = level == UsageMeterLevel::Full;
-                let pace = full.then(|| strip::pace(win.resets_at.as_deref(), win.length_secs, now)).flatten();
-                let mut bar = div().flex().items_center().gap(px(6.))
-                    .child(usage_bar(win.pct, stale, pace, strip::BAR_W))
-                    .child(div().w(px(strip::PCT_W)).flex_none().text_right().child(strip::percent(win.pct)))
-                    .child(div().text_color(rgb(DIM)).child(win.id.clone()));
-                if full && let Some(clock) = strip::reset_clock(win.resets_at.as_deref(), now) {
-                    bar = bar.child(div().text_color(rgb(DIM)).child(clock));
-                }
-                el = el.child(bar);
-            }
-            if stale {
-                el = el.child(div().text_xs().text_color(rgb(ORANGE)).child("stale"));
-            }
+            return el.child(div().text_color(rgb(ORANGE)).child(format!("{} · sign in", note.split(':').next().unwrap_or(&note))));
         }
+        let stale = strip::is_stale(account) || !matches!(self.link, Link::Up);
+        let lines: Vec<_> = strip::rows(board, agent, account).into_iter().take(strip::ROW_LINES).collect();
+        // One label column per entry, so its lines' bars start at the same x.
+        let label_w = lines.iter().map(|(w, _)| text_width(window, &w.id, ROW_TEXT)).fold(0., f32::max);
+        let mut col = div().flex().flex_col().justify_center();
+        for (win, _) in lines {
+            let elapsed = strip::pace(win.resets_at.as_deref(), win.length_secs, now);
+            let points = strip::pace_points(win.pct, elapsed);
+            let pace = match (stale, points) {
+                (false, Some(p)) => div().text_color(rgb(if p > 0 { ORANGE } else { DIM })).child(if p > 0 { format!("+{p}") } else if p < 0 { format!("−{}", -p) } else { "0".into() }),
+                _ => div().text_color(rgb(DIM)).child("–"),
+            };
+            col = col.child(div().h(px(12.)).flex().items_center().gap(px(4.))
+                .child(div().w(px(label_w)).flex_none().text_color(rgb(DIM)).child(win.id.clone()))
+                .child(usage_bar(win.pct, stale, elapsed, strip::ROW_BAR_W))
+                .child(div().w(px(strip::ROW_PCT_W)).flex_none().text_right().child(format!("{}{}", if stale { "~" } else { "" }, strip::percent(win.pct))))
+                .child(div().w(px(strip::ROW_PACE_W)).flex_none().text_right().child(pace.text_right()))
+                .child(div().text_color(rgb(DIM)).child(strip::countdown(win.resets_at.as_deref(), now).unwrap_or_default())));
+        }
+        el = el.child(col);
         el
     }
 
@@ -895,7 +951,7 @@ impl Client {
             .child(card)
     }
     /// One account's card: its name, agent, billing chip and refresh; its note or its windows,
-    /// each with a bar, the percentage, the reset and the Off / Meter / Full picker that sets the
+    /// each with a bar, the percentage, the reset and the Off / On picker that sets the
     /// strip's meter for this window of every login of the agent (UsageCard).
     fn usage_card(&self, board: &wheel_proto::UsageBoard, agent: &UsageAgent, account: &UsageAccount, now: i64, cx: &mut Context<Self>) -> gpui::Div {
         let mut head = div().flex().items_center().gap_2()
@@ -922,9 +978,9 @@ impl Client {
         for win in &windows {
             let current = strip::level(board, &agent.id, &win.id);
             let pace = strip::pace(win.resets_at.as_deref(), win.length_secs, now);
-            let mut picker = div().flex().w(px(140.)).flex_none().rounded_sm().border_1().border_color(rgb(LINE)).overflow_hidden().text_xs();
-            for (name, level) in [("Off", None), ("Meter", Some(UsageMeterLevel::Meter)), ("Full", Some(UsageMeterLevel::Full))] {
-                let on = current == level;
+            let mut picker = div().flex().w(px(96.)).flex_none().rounded_sm().border_1().border_color(rgb(LINE)).overflow_hidden().text_xs();
+            for (name, level) in [("Off", None), ("On", Some(UsageMeterLevel::Meter))] {
+                let on = current.is_some() == level.is_some();
                 let (a, w) = (agent.id.clone(), win.id.clone());
                 picker = picker.child(div().flex_1().py(px(2.)).text_center().cursor_pointer().bg(rgb(if on { SELECTED } else { PANEL })).text_color(rgb(if on { TEXT } else { DIM })).child(name)
                     .on_mouse_down(MouseButton::Left, click(cx, move |this| this.set_meter(&a, &w, level))));
@@ -961,10 +1017,10 @@ impl Client {
                 "agent": agent.id, "account": account.name, "note": strip::account_note(account), "stale": strip::is_stale(account), "age_secs": account.usage.age_secs,
                 "labels": strip::labels(board, agent, account).into_iter().map(|(_, t)| t).collect::<Vec<_>>(),
                 "rows": strip::rows(board, agent, account).into_iter().map(|(w, level)| {
-                    let full = level == UsageMeterLevel::Full;
+                    let pace = strip::pace(w.resets_at.as_deref(), w.length_secs, now);
                     json!({"id": w.id, "label": w.label, "pct": w.pct, "level": strip::level_name(level),
-                        "pace": full.then(|| strip::pace(w.resets_at.as_deref(), w.length_secs, now)).flatten(),
-                        "resets": full.then(|| strip::reset_clock(w.resets_at.as_deref(), now)).flatten()})
+                        "pace": pace, "pace_points": strip::pace_points(w.pct, pace),
+                        "resets": strip::countdown(w.resets_at.as_deref(), now)})
                 }).collect::<Vec<_>>(),
             })).collect(),
         }).collect();
@@ -999,7 +1055,7 @@ impl Client {
             "strip_line": self.strip_line().map(|runs| runs.iter().map(|r| r.text.as_str()).collect::<String>()),
             "row": row.chips.iter().map(|c| json!({"id": header::frame_id(&c.hit).unwrap_or_else(|| "title".into()), "label": c.label, "icon": c.icon, "marks": c.marks.iter().map(|t| t.name()).collect::<Vec<_>>(), "badge": c.badge, "tint": c.tint, "enabled": c.enabled, "pressable": c.pressable, "active": c.active, "dot": c.dot, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]})).collect::<Vec<_>>(),
             "menu": if self.switcher_open() { self.switcher_json() } else { json!(self.title_menu.map(|m| json!({"kind": match m { TitleMenu::Session => "session", TitleMenu::Mode => "mode", TitleMenu::Title => "title", TitleMenu::Switcher => "switcher" },
-                "rows": self.title_menu_placed().map(|(_, rows)| rows.iter().map(|(r, rect)| json!({"id": r.id, "title": r.title, "enabled": r.enabled, "checked": r.checked, "heading": r.heading.is_some(), "mark": r.heading.as_ref().map(|(icon, color)| json!({"icon": icon, "color": color})), "frame": [rect.x, rect.y, rect.w, rect.h]})).collect::<Vec<_>>()).unwrap_or_default()}))) },
+                "rows": self.title_menu_placed().map(|(_, rows)| rows.iter().map(|(r, rect)| json!({"id": r.id, "title": r.title, "icon": r.icon, "detail": r.detail, "enabled": r.enabled, "checked": r.checked, "heading": r.heading.is_some(), "mark": r.heading.as_ref().map(|(icon, color)| json!({"icon": icon, "color": color})), "frame": [rect.x, rect.y, rect.w, rect.h]})).collect::<Vec<_>>()).unwrap_or_default()}))) },
             "mode": self.mode,
             "pinned": self.pinned,
             "place": crate::windows::with(|r| r.places.get(&self.window_id).cloned()),
@@ -1034,11 +1090,12 @@ pub(super) fn now_unix() -> i64 {
 /// A rounded bar filled to `pct` (UsageBar): neutral, orange from 80%, red from 95%, the track's
 /// colour when stale; `pace` draws a tick at that share of the bar.
 fn usage_bar(pct: f64, stale: bool, pace: Option<f64>, width: f32) -> gpui::Div {
-    let fill = (width as f64 * pct.clamp(0., 100.) / 100.).max(f64::from(strip::BAR_H)) as f32;
-    let mut bar = div().relative().w(px(width)).h(px(strip::BAR_H)).flex_none().rounded_full().bg(rgb(strip::TRACK))
-        .child(div().absolute().left_0().top_0().h(px(strip::BAR_H)).w(px(fill)).rounded_full().bg(rgb(strip::bar_fill(pct, stale))));
+    let h = strip::ROW_BAR_H;
+    let fill = (width as f64 * pct.clamp(0., 100.) / 100.).max(f64::from(h)) as f32;
+    let mut bar = div().relative().w(px(width)).h(px(h)).flex_none().rounded_full().bg(rgb(strip::TRACK))
+        .child(div().absolute().left_0().top_0().h(px(h)).w(px(fill)).rounded_full().bg(rgb(strip::bar_fill(pct, stale))));
     if let Some(pace) = pace {
-        bar = bar.child(div().absolute().top(px(-2.)).left(px((width - 1.5) * pace.clamp(0., 1.) as f32)).w(px(1.5)).h(px(strip::BAR_H + 4.)).bg(rgb(crate::racks::TEXT_PRIMARY)));
+        bar = bar.child(div().absolute().top(px(-2.)).left(px((width - 1.) * pace.clamp(0., 1.) as f32)).w(px(1.)).h(px(h + 4.)).bg(rgb(crate::racks::TEXT_PRIMARY)));
     }
     bar
 }

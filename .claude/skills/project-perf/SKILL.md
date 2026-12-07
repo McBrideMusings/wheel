@@ -27,7 +27,7 @@ Wheel; `--live` only reads the running one. Each records with the app's `POST /m
 | build | `bash .claude/skills/project-verify/tools/perf-build.sh` | a test that runs cargo, a change to `Cargo.toml`, `.cargo/config.toml` or a build script |
 | transcript links | `python3 clients/gpui/tools/check.py` (its `chat_links` step; `target/check/links-cost.json`) | `clients/gpui/src/chat_links.rs`, `clients/gpui/src/view/links.rs`, or how the GPUI transcript caches and measures rows |
 | terminal output | `cargo test -p wheeld --release --lib program_status::tests::scan_throughput -- --ignored --nocapture` | `daemon/src/program_status.rs`, or how `daemon/src/pty.rs`'s reader thread handles output |
-| plugin keystroke | `bash .claude/skills/project-verify/tools/perf-plugin.sh` | anything under `apple/WheelUI/Sources/WheelUI/Plugin` or `Components`, `apple/WheelLuau`, `clients/gpui/src/view/plugin*.rs`, or a wheelhouse pane script |
+| plugin keystroke | `bash .claude/skills/project-verify/tools/perf-plugin.sh` | anything under `apple/WheelUI/Sources/WheelUI/Plugin` or `Components`, `apple/WheelLuau`, or `clients/gpui/src/view/plugin*.rs` |
 
 ## chat
 
@@ -35,20 +35,23 @@ Six spaces, each an agent pane of 40 replies (headings, a found path, a missing 
 the reply, a link, code, a table) and a terminal. After launch it reads the app's CPU once a
 second; then, for 36 s, the agent on screen replies every 2 s while `POST /agent/typing` types
 ten characters a second into its composer. wheeld's `status` `requests` (`<client> <op>` counts
-since start) gives the app's own requests.
+since start) gives the app's own requests. Each reply also names a file of its own that exists; after the
+activity, 70 s with no replies and keys typed counts the file lookups (`mac file_peek` and `mac file_watch`), since
+wheeld watches a found file and the app does not ask about it again.
 
 | Measure | Limit | Now (4 spaces of 3 replies) | Target |
 | --- | --- | --- | --- |
 | seconds until CPU under 10% after connecting | 30 | 1 | 10 (wheel-652w) |
 | idle CPU, mean of 10 s | 5% | 0.3% | |
 | CPU while typing and replying, mean of 20 s | 10% | 4.1% (6 spaces of 40 replies: 4.4%) | |
-| app requests per reply, `mac log` left out | 3 | 0.7 (all `file_peek`) | |
+| app requests per reply, `mac log` left out | 3 | 6 spaces of 40 replies: 1.7 (all `file_watch`) | |
+| file lookups in 70 s with no replies | 5 | 6 spaces of 40 replies: 0 (44 when found files are asked about again each sweep) | |
 
 A client that asks again on every redraw shows in requests per reply: the reply-link code
 before its fix read 78.
 
 `--live` takes two readings from the installed app over 60 s while you use it: under 10% of one
-core, and under 120 `file_peek` lines a minute in `~/Library/Logs/wheel/wheeld.log`.
+core, and under 120 file lookups (`mac file_peek` and `mac file_watch` in `wheel status --json` `requests`) a minute.
 
 ## spaces
 
@@ -100,7 +103,10 @@ the rows it shows, and the frame time stays flat as the transcript grows.
 Six spaces, each an agent pane; five hidden ones hold a turn whose tool runs for 300 s, the sixth is on screen and
 idle. A hidden space stays mounted, so whatever animates in it would redraw the window every frame unless it stops.
 The script records 4 s idle with the sidebar rows' working marks turning and 4 s with them off
-(`status.dots` without `working`), and requires that no pane of a hidden space drew its body in either. Then `ROUNDS`
+(`status.dots` without `working`), and requires that no pane of a hidden space drew its body in either. It then shows a
+space with a running turn for 4 s: its arcs turn in Core Animation layers (`gpui_macos`'s `spinner.rs`), so the window
+draws no frames for them, and `/state` `spinners` must list the pane header's arc, and with the sidebar open an arc for
+each hidden running turn. Then `ROUNDS`
 rounds (default 8) each tap a space with the sidebar open (`POST /spacetap`) and show another with it closed (`POST
 /focus`), and require `/state` `.sidebar.rows` to list every space and `.active` to be the space asked for.
 
@@ -109,6 +115,7 @@ rounds (default 8) each tap a space with the sidebar open (`POST /spacetap`) and
 | idle 4 s main-thread CPU, working marks turning | 400 ms | 1 ms, 0 frames |
 | idle 4 s main-thread CPU, working marks off | 250 ms | 3 ms |
 | panes of a hidden space that draw their body, either idle recording | none | none |
+| frames in 4 s idle with a running turn on screen | 12 | 0 (31 before the arcs moved to layers) |
 | switch rounds that lose a sidebar row or show another space | 0 | 0 |
 
 ## layout
@@ -135,7 +142,7 @@ then `[78,19]`): 8 resizes for 4 terminals.
 ## build
 
 `perf-build.sh` runs one `wheel-cli` integration test and `cargo build` once each to fill the
-target, then the same test, `cargo build`, `cargo build -p wheelhouse` and `cargo build -p wheeld`,
+target, then the same test, `cargo build`, `cargo build -p wheel-commands` and `cargo build -p wheeld`,
 counts the crates those last four compile, and counts the `libwheeld` and `libclap` rlibs the run wrote. The `cli` tests build the fake agent with an inner
 `cargo build` (`fake_agent()` in `cli/tests/cli.rs`); a variable Cargo sets for the test process
 reaching that build makes a build script see a changed environment, and the two builds then
@@ -145,7 +152,7 @@ recompile each other's crates on every run.
 | --- | --- | --- | --- |
 | crates the test run compiles | 0 | 0 | 15 (ring, rustls, rcgen, ureq, wheeld …: `CARGO_MANIFEST_DIR` passed on) |
 | crates the build after it compiles | 0 | 0 | 7 |
-| crates `cargo build -p wheelhouse` then `-p wheeld` compile after it | 0 | 0 and 0 | 42 for `-p wheelhouse` on main (`-p wheeld` alone not measured there) |
+| crates `cargo build -p wheel-commands` then `-p wheeld` compile after it | 0 | not yet measured | |
 | `libwheeld` and `libclap` rlibs the run writes | 1 each | 1 and 1 | 5 and 4 in the main checkout's `target/debug/deps` |
 
 Every build compiles each dependency with one set of features because every workspace member
@@ -182,9 +189,9 @@ escapes, and prints MB/s for each.
 
 ## plugin keystroke
 
-`perf-plugin.sh` (needs `clients/gpui/tools/build.py dev` and `cargo build -p wheeld -p wheel-cli -p wheelhouse`) opens the
-wheelhouse Beads pane over this repo's beads (469 rows, 570 components) in the hidden GPUI app against its own wheeld,
-waits one idle second, types "w" to "wheel" into the search field and clears it, then presses a status box five times.
+`perf-plugin.sh` (needs `clients/gpui/tools/build.py dev` and `cargo build -p wheeld -p wheel-cli -p wheel-commands`) opens
+the `rows` fixture plugin's pane (`tools/fixtures/plugins/rows`: 2,500 generated rows, a bound view) in the hidden GPUI
+app against its own wheeld, waits one idle second, types "w" to "wheel" into the search field and clears it, then presses a status box five times.
 Per event it prints the Luau `update` and `view` ms (for a bound pane, `view` is the flush of what the event made
 stale), the reconcile ms, the view-tree nodes written, the whole `view` runs (`perf.renders`), and, in the second
 after it, the frames GPUI drew the pane in and the nodes and Table cells those frames built (the plugin op's
@@ -195,11 +202,11 @@ not.
 
 | Measure | Limit | Now | Broken |
 | --- | --- | --- | --- |
-| whole `view` runs per keystroke or press | 0 | 0 | 1 (a beads pane that builds its whole view per event) |
-| Luau ms per keystroke or press (printed, not a limit) | | 4-7 | 13-15 (the same) |
-| view-tree nodes written per keystroke or press | 20 | 0-9 | 96 (every component rewritten each render) |
-| frames drawn in the second after an event, idle included | 8 | idle 3, keystroke 5-6, press 4 | |
-| nodes built in the second after an event | 400 | idle 150, keystroke 250-300, press 200 | |
+| whole `view` runs per keystroke or press | 0 | 0 | 1 (a pane that builds its whole view per event) |
+| Luau ms per keystroke or press (printed, not a limit) | | 27-57 over 2,500 rows | |
+| view-tree nodes written per keystroke or press, past one per row the event adds (a row that comes back is a new node) | 20 | 0-1 | 96 (every component rewritten each render) |
+| frames drawn in the second after an event, idle included | 8 | idle 3, keystroke 5, press 4-5 | |
+| nodes built in the second after an event | 400 | idle 18, keystroke 30, press 24-30 | |
 
 ## Adding a measure
 

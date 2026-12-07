@@ -1,8 +1,7 @@
-//! The lists two built-in pages show, kept current. While a web pane shows the machine's `runner`
-//! or `streams` artifact, wheeld watches this machine's `wheel.toml` and the pane's space's, and
-//! pushes the page its list whenever either changes, so an edit by a person, an editor or an agent
-//! shows without a Reload. The runner page gets the `[runner]` list `wheel run --json` prints; the
-//! streams page gets its space's `[streams]` groups and each started group's recent lines, pushed
+//! The list the streams built-in page shows, kept current. While a web pane shows the machine's
+//! `streams` artifact, wheeld watches this machine's `wheel.toml` and the pane's space's, and
+//! pushes the page its space's `[streams]` groups and each started group's recent lines whenever
+//! either file changes, so an edit by a person, an editor or an agent shows without a Reload, and
 //! again whenever a group starts, emits a line or stops (ADR-0030).
 
 use std::path::Path;
@@ -14,19 +13,11 @@ use wheel_proto::{ArtifactRef, ArtifactScope};
 use crate::server::AppState;
 use crate::settings::FILE;
 
-/// The built-in whose page lists the `[runner]` table.
-const RUNNER: &str = "runner";
 /// The built-in whose page lists and runs the `[streams]` groups.
 const STREAMS: &str = "streams";
 
 /// How many of a group's latest lines the streams page is sent.
 pub(crate) const PAGE_LINES: usize = 500;
-
-#[derive(Clone, Copy, PartialEq)]
-enum Page {
-    Runner,
-    Streams,
-}
 
 /// One pane's feed. Dropping it stops the watch.
 pub(crate) struct Feed(JoinHandle<()>);
@@ -40,7 +31,7 @@ impl Drop for Feed {
 
 impl AppState {
     /// Start feeding web pane `pane`, in the space whose directory is `cwd`, when it shows the
-    /// runner or the streams built-in, replacing any earlier feed of that pane; stop it when it
+    /// streams built-in, replacing any earlier feed of that pane; stop it when it
     /// shows anything else. Call from inside the tokio runtime.
     pub(crate) fn start_builtin_feed(&self, pane: &str, artifact: &ArtifactRef, cwd: &str) {
         let mut feeds = self.builtin_feeds.lock().unwrap();
@@ -48,11 +39,9 @@ impl AppState {
         if artifact.scope() != ArtifactScope::Machine {
             return;
         }
-        let page = match artifact.name() {
-            RUNNER => Page::Runner,
-            STREAMS => Page::Streams,
-            _ => return,
-        };
+        if artifact.name() != STREAMS {
+            return;
+        }
         let name = artifact.name().to_string();
         let (machine, project) = (self.machine_file.clone(), Path::new(cwd).join(FILE));
         let (mut watchers, mut rx) = match crate::web::watch_files(&[
@@ -66,7 +55,7 @@ impl AppState {
             }
         };
         tracing::info!(%pane, machine = %machine.display(), project = %project.display(), "{name} feed watching");
-        let mut streams = (page == Page::Streams).then(|| self.streams.subscribe());
+        let mut streams = self.streams.subscribe();
         let (me, id) = (self.me.clone(), pane.to_string());
         let task = tokio::spawn(async move {
             // Held for the task's life: dropping it ends the watch.
@@ -74,37 +63,23 @@ impl AppState {
             // What the streams page was last sent, so a wake that changed nothing in its space
             // (another space's group emitting) pushes nothing.
             let mut sent = String::new();
-            let mut first = page == Page::Streams;
+            let mut first = true;
             loop {
                 if !first {
                     tokio::select! {
                         got = rx.recv() => if got.is_none() { return },
-                        got = async {
-                            match streams.as_mut() {
-                                Some(s) => s.changed().await,
-                                None => std::future::pending().await,
-                            }
-                        } => if got.is_err() { return },
+                        got = streams.changed() => if got.is_err() { return },
                     }
                     // A save is often several writes, and a busy group emits many times a second;
                     // one push covers them.
                     crate::fswatch::settle(&mut rx, crate::web::DEBOUNCE, crate::web::SETTLE_MOST).await;
-                    if let Some(s) = streams.as_mut() {
-                        s.borrow_and_update();
-                    }
+                    streams.borrow_and_update();
                 }
                 first = false;
                 let Some(state) = me.upgrade() else { return };
                 let (pane, last) = (id.clone(), sent.clone());
                 // Two file reads, off the runtime's threads.
-                let pushed = tokio::task::spawn_blocking(move || match page {
-                    Page::Runner => {
-                        state.push_runners(&pane);
-                        None
-                    }
-                    Page::Streams => state.push_streams(&pane, &last),
-                })
-                .await;
+                let pushed = tokio::task::spawn_blocking(move || state.push_streams(&pane, &last)).await;
                 if let Ok(Some(now)) = pushed {
                     sent = now;
                 }
@@ -117,23 +92,6 @@ impl AppState {
     pub(crate) fn stop_builtin_feed(&self, pane: &str) {
         if self.builtin_feeds.lock().unwrap().remove(pane).is_some() {
             tracing::info!(%pane, "builtin feed stopped");
-        }
-    }
-
-    /// Push the `[runner]` list of web pane `pane`'s space to its page.
-    fn push_runners(&self, pane: &str) {
-        let Some((_, _, space)) = self.web_pane_artifact(pane) else {
-            return;
-        };
-        let pushed = self.runner_ls(Some(&space)).and_then(|runners| {
-            let count = runners.len();
-            let value = serde_json::to_value(runners).map_err(|e| e.to_string())?;
-            self.page(pane)?.push(value);
-            Ok(count)
-        });
-        match pushed {
-            Ok(count) => tracing::info!(%pane, %space, count, "runner list pushed"),
-            Err(e) => tracing::warn!(%pane, %space, error = %e, "could not push the runner list"),
         }
     }
 

@@ -11,11 +11,10 @@ REPO = pathlib.Path(__file__).resolve().parents[3]
 # The repository's cargo target directory: the client's own CARGO_TARGET_DIR is another workspace's.
 TARGET = pathlib.Path(os.environ.get('WHEEL_FIXTURE_TARGET', REPO / 'target'))
 # `-p wheeld` builds every binary of that package, `wheel-fake-agent` included.
-BUILD = 'cargo build -p wheeld -p wheel-cli -p wheelhouse -p wheel-runner -p turn-feed --bins'
+BUILD = 'cargo build -p wheeld -p wheel-cli -p wheel-commands --bins'
 # The plugin panes the check opens in the GPUI client, one after another in one pane, as `<plugin>/<pane>`:
-# the Wheelhouse views, the component gallery whole, the runner, the turn feed and kennel's Harness pane.
-PLUGIN_PANES = ['wheelhouse/beads', 'wheelhouse/issues', 'wheelhouse/repo', 'wheelhouse/graph', 'gallery/gallery', 'wheelhouse/prs',
-                'wheelhouse/diff', 'wheelhouse/project', 'wheelhouse/queue', 'runner/runner', 'turn-feed/feed', 'kennel/kennel']
+# the component gallery whole and kennel's Harness pane.
+PLUGIN_PANES = ['gallery/gallery', 'kennel/kennel']
 # The rows of the `tall` plugin's one pane.
 TALL_ROWS = 80
 
@@ -78,36 +77,6 @@ icon = "shippingbox"
 '''
 
 
-# A `gh` for the Issues, PRs and Repo panes: the plugin's backend asks it for the repository, its issues and its open PRs.
-FAKE_GH = '''#!/usr/bin/env python3
-import json, sys
-args = sys.argv[1:]
-def pr(n, title, author, draft):
-    return {"number": n, "title": title, "headRefName": "fx-%d" % n, "isDraft": draft, "mergeable": "MERGEABLE", "updatedAt": "2026-11-01T00:00:00Z",
-            "reviewDecision": None, "url": "https://github.com/o/fixture/pull/%d" % n, "additions": 12, "deletions": 3, "changedFiles": 2, "bodyText": "",
-            "author": {"login": author, "__typename": "User"}, "assignees": {"nodes": []}, "reviewRequests": {"nodes": []}, "labels": {"nodes": []},
-            "reviews": {"nodes": []}, "comments": {"nodes": []}, "reviewThreads": {"nodes": []},
-            "commits": {"totalCount": 1, "nodes": [{"commit": {"committedDate": "2026-11-01T00:00:00Z", "statusCheckRollup": {"state": "SUCCESS"}}}]}}
-if args[:2] == ["api", "graphql"] and any("pullRequests(states:OPEN" in a for a in args):
-    nodes = [pr(31, "Fix the crash on open", "me", False), pr(32, "Dark mode", "ann", True)]
-    print(json.dumps({"data": {"repository": {"pullRequests": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}}))
-elif args[:2] == ["repo", "view"]:
-    print("o/fixture")
-elif args[:2] == ["api", "user"]:
-    print("me")
-elif args[:2] == ["pr", "list"]:
-    # The Repo pane's branch rows: no branch of the fixture has a PR.
-    print("[]")
-elif args[:2] == ["issue", "list"]:
-    print(json.dumps([{"number": n, "title": t, "state": "OPEN", "labels": [{"name": l}], "assignees": [], "author": {"login": "ann"}, "body": "",
-                       "url": "https://github.com/o/fixture/issues/%d" % n, "updatedAt": "2026-11-01T00:00:00Z"}
-                      for n, t, l in [(21, "Crash on open", "bug"), (22, "Add dark mode", "feature")]]))
-else:
-    sys.stderr.write("fake gh: no answer for %s\\n" % " ".join(args))
-    sys.exit(1)
-'''
-
-
 # A `kennel` for kennel's Harness pane, which opens on its Routes view: `kennel route list` and `kennel which`.
 FAKE_KENNEL = '''#!/bin/sh
 case "$1 $2" in
@@ -118,37 +87,32 @@ esac
 '''
 
 
-def wheelhouse_project(root):
-    """The folder the Wheelhouse plugin panes are opened on: a git repository with an origin and a
-    beads database holding a three-bead epic, so Beads, Issues and Repo each have rows to draw."""
-    project = root / 'wheelhouse-project'
+def plugins_project(root):
+    """The folder the plugin panes are opened on: a git repository with an origin, holding the artifact the
+    `embeds/web` plugin pane's WebView names."""
+    project = root / 'plugins-project'
     project.mkdir()
-    # The artifact the `embeds/web` plugin pane's WebView names, committed so the Repo pane shows a clean tree.
+    # The artifact the `embeds/web` plugin pane's WebView names, committed so the tree is clean.
     (project / 'embedded').mkdir()
     (project / 'embedded/index.html').write_text('<!doctype html><html><meta charset="utf-8"><title>Embedded artifact</title><h1>Embedded artifact</h1></html>')
-    # The Runner pane lists its one `[runner]` command.
-    (project / 'wheel.toml').write_text('[artifacts.embedded]\npath="embedded"\n\n[runner]\nfixture-list = "ls"\n')
+    (project / 'wheel.toml').write_text('[artifacts.embedded]\npath="embedded"\n')
     git = lambda *a: subprocess.run(['git', '-C', str(project), *a], check=True, capture_output=True)  # noqa: E731
     git('init', '-q', '-b', 'main')
     git('remote', 'add', 'origin', 'https://github.com/o/fixture.git')
     git('add', '-A')
     git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '--allow-empty', '-m', 'first')
-    bd = lambda *a: subprocess.run(['bd', *a], cwd=project, check=True, capture_output=True, text=True).stdout  # noqa: E731
-    bd('init', '--quiet', '--prefix', 'fx')
-    epic = json.loads(bd('create', 'Fixture epic', '--type', 'epic', '--json'))['id']
-    slices = [json.loads(bd('create', title, '--parent', epic, '--json'))['id'] for title in ['First slice', 'Second slice']]
-    # The Graph pane draws this one edge: the second slice waits on the first.
-    bd('dep', 'add', slices[1], slices[0])
     return project
 
 
-def usage_readings():
-    """What `wheeld --usage-fixture` reads: two Claude logins (one signed out) and a Codex Pro Lite login."""
+def usage_readings(root):
+    """What `wheeld --usage-fixture` reads: two Claude logins (one signed out) and a Codex Pro Lite login. The
+    first login's folder is the stand-in agent's home under `root`, so the agent's footer names it and its billing."""
     now = int(time.time())
     iso = lambda t: time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(t))  # noqa: E731
     return json.dumps({'accounts': [
-        {'name': '.claude', 'five_hour': {'utilization': 3, 'resets_at': iso(now + 7200)}, 'seven_day': {'utilization': 86, 'resets_at': iso(now + 3 * 86400)}},
-        {'name': '.claude-work', 'not_logged_in': 'signed out: open Claude Code with /h/.claude-work to sign in again'},
+        {'name': '.claude', 'dirs': [str(root / '.claude')], 'billing': 'Max 20x',
+         'five_hour': {'utilization': 3, 'resets_at': iso(now + 7200)}, 'seven_day': {'utilization': 86, 'resets_at': iso(now + 3 * 86400)}},
+        {'name': '.claude-work', 'dirs': [str(root / '.claude-work')], 'not_logged_in': 'signed out: open Claude Code with /h/.claude-work to sign in again'},
         {'name': '.codex-work', 'agent': 'codex', 'plan_type': 'prolite',
          'rate_limit': {'primary_window': {'used_percent': 92, 'limit_window_seconds': 604800, 'reset_at': now + 5 * 86400}, 'secondary_window': None}},
     ]})
@@ -189,16 +153,18 @@ def fixture():
         pages.mkdir()
         (pages / 'one.html').write_text(browser_page('one', 'Fixture page one'))
         (pages / 'two.html').write_text(browser_page('two', 'Fixture page two'))
-        (project / 'wheel.toml').write_text(f'[artifacts.fixture-html]\npath="html"\n\n[artifacts.fixture-page]\npath="html"\n\n[runner]\nfixture-echo = "echo FIXTURE-RUNNER"\n' + TITLE_PROJECT)
+        (project / 'wheel.toml').write_text(f'[artifacts.fixture-html]\npath="html"\n\n[artifacts.fixture-page]\npath="html"\n' + TITLE_PROJECT)
+        # A repository on a long branch, so the agent footer has a second item: the check's wide pane fits the
+        # directory and the branch whole, and its 335 pt pane keeps the directory and cuts the branch to "…".
+        git = lambda *a: subprocess.run(['git', '-C', str(project), *a], check=True, capture_output=True)  # noqa: E731
+        git('init', '-q', '-b', 'fixture-branch-the-narrow-footer-cuts')
+        git('add', '-A')
+        git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'first')
         (root / 'machine.toml').write_text(machine_file())
-        # The Wheelhouse and gallery packages, installed the way a machine installs one: a folder beside the machine file.
+        # The repo's plugin packages, installed the way a machine installs one: a folder beside the machine file.
         (root / 'plugins').mkdir()
-        (root / 'plugins/wheelhouse').symlink_to(REPO / 'plugins/wheelhouse')
-        (root / 'plugins/gallery').symlink_to(REPO / 'plugins/gallery')
-        for name in ['runner', 'turn-feed', 'kennel']:
+        for name in ['gallery', 'kennel']:
             (root / f'plugins/{name}').symlink_to(REPO / f'plugins/{name}')
-        # The runner's runs and the turn feed's posts stay in the fixture, never in ~/.wheel.
-        env.update(WHEEL_RUNNER_DIR=str(root / 'runs'), TURN_FEED_DIR=str(root / 'turn-feed'))
         # A plugin whose one pane is `TALL_ROWS` Text rows and nothing that fills the pane, so the pane scrolls as a whole.
         (root / 'plugins/tall/panes').mkdir(parents=True)
         (root / 'plugins/tall/wheel-plugin.toml').write_text('[plugin]\nid = "tall"\nversion = "0.1.0"\n\n[[pane]]\nid = "tall"\ntitle = "Tall"\nscript = "panes/tall.luau"\n')
@@ -222,6 +188,21 @@ def fixture():
             'end\n'
             'local function view(state, data)\n'
             '    return ui.Column({ ui.Text("Count " .. state.count), ui.Button{ child = ui.Text("Add"), action = { type = "add" } } })\n'
+            'end\n'
+            'return { init = init, update = update, view = view }\n')
+        # A plugin whose one view (ADR-0064) counts presses of Add, and whose Break errors in
+        # `update`, so the view keeps its last good render with the error.
+        (root / 'plugins/board/views').mkdir(parents=True)
+        (root / 'plugins/board/wheel-plugin.toml').write_text('[plugin]\nid = "board"\nversion = "0.1.0"\n\n[[view]]\nid = "main"\ntitle = "Board"\nicon = "square.grid.3x3"\nscript = "views/main.luau"\n')
+        (root / 'plugins/board/views/main.luau').write_text(
+            'local function init(previous) return previous or { count = 0 } end\n'
+            'local function update(state, msg)\n'
+            '    if msg.type == "break" then error("board broke") end\n'
+            '    if msg.type == "add" then state.count = state.count + 1 end\n'
+            '    return state\n'
+            'end\n'
+            'local function view(state, data)\n'
+            '    return ui.Column({ ui.Text("Board " .. state.count), ui.Button{ child = ui.Text("Add"), action = { type = "add" } }, ui.Button{ child = ui.Text("Break"), action = { type = "break" } }, ui.Map{ latitude = 51.5, longitude = -0.12, span = 0.2 } })\n'
             'end\n'
             'return { init = init, update = update, view = view }\n')
         # A plugin whose script owns its dialogs and its Table's selection, as SwiftUI leaves them
@@ -298,18 +279,16 @@ def fixture():
             (root / f'plugins/{name}/panes').mkdir(parents=True)
             (root / f'plugins/{name}/wheel-plugin.toml').write_text(f'[plugin]\nid = "{name}"\nversion = "0.1.0"\n\n[[pane]]\nid = "{name}"\ntitle = "Sample"\nscript = "panes/{name}.luau"\n')
             (root / f'plugins/{name}/panes/{name}.luau').write_text(source)
-        wheelhouse = wheelhouse_project(root)
-        (root / 'usage.json').write_text(usage_readings())
+        plugins_dir = plugins_project(root)
+        (root / 'usage.json').write_text(usage_readings(root))
         # `claude` on the daemon's PATH is the stand-in, so a pane shown as a terminal resumes its
         # conversation in it (`claude --resume <id>`) and wheeld finds it there for the switch back.
         (root / 'bin').mkdir()
         (root / 'bin/claude').symlink_to(built('wheel-fake-agent'))
-        (root / 'bin/gh').write_text(FAKE_GH)
-        (root / 'bin/gh').chmod(0o755)
         (root / 'bin/kennel').write_text(FAKE_KENNEL)
         (root / 'bin/kennel').chmod(0o755)
-        # The runner plugin's backend is `wheel-runner backend` on PATH: this build, not an installed one.
-        (root / 'bin/wheel-runner').symlink_to(built('wheel-runner'))
+        # kennel's backend is `wheel-commands` on PATH: this build, not an installed one.
+        (root / 'bin/wheel-commands').symlink_to(built('wheel-commands'))
         env['PATH'] = f"{root / 'bin'}:{env.get('PATH', '')}"
         with socket.socket() as listener:
             listener.bind(('127.0.0.1', 0))
@@ -377,7 +356,7 @@ def fixture():
             cli('config', 'set', 'agent.claude.command', str(built('wheel-fake-agent')), '--machine')
             # The stand-in keeps its conversations where Claude Code would, so it gets a home of its own
             # and nothing the check writes reaches ~/.claude/projects.
-            claude_home = root / 'claude-home'
+            claude_home = root / '.claude'
             claude_home.mkdir()
             cli('config', 'set', 'agent.claude.home', str(claude_home), '--machine')
             cli('config', 'set', 'usage.agents', 'claude,codex', '--machine')
@@ -404,10 +383,10 @@ def fixture():
             second_session = cli('session', 'new', 'Second').splitlines()[-1]
             second_space = cli('space', 'new', str(second_dir), '--name', 'other', '--session', second_session).splitlines()[-1]
             env.update(WHEEL_CLIENT_SECOND_SESSION=second_session, WHEEL_CLIENT_SECOND_SPACE=second_space)
-            # A third session holds one space on the Wheelhouse project with one empty pane, which the check
+            # A third session holds one space on the plugins project with one empty pane, which the check
             # moves through each of `PLUGIN_PANES` as a plugin pane.
             plugins_session = cli('session', 'new', 'Plugins').splitlines()[-1]
-            plugins_space = cli('space', 'new', str(wheelhouse), '--name', 'wheelhouse', '--session', plugins_session).splitlines()[-1]
+            plugins_space = cli('space', 'new', str(plugins_dir), '--name', 'plugins', '--session', plugins_session).splitlines()[-1]
             env.update(WHEEL_CLIENT_PLUGINS_SESSION=plugins_session, WHEEL_CLIENT_PLUGINS_PANE=tree(plugins_space)['root']['id'], WHEEL_CLIENT_PLUGIN_PANES=json.dumps(PLUGIN_PANES), WHEEL_CLIENT_TALL_ROWS=str(TALL_ROWS))
             env.update(WHEEL_URL=url, WHEEL_TOKEN_FILE=str(token), WHEEL_CLIENT_SPACE=space, WHEEL_CLIENT_CLI=str(root / 'wheel'), WHEEL_CLIENT_MARKERS=json.dumps(markers),
                        WHEEL_CLIENT_AGENT_PANE=agent_pane, WHEEL_CLIENT_AGENT=started['agent'], WHEEL_CLIENT_HTML=str(page), WHEEL_CLIENT_PAGES=str(pages))

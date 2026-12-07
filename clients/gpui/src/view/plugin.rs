@@ -5,6 +5,78 @@
 use super::*;
 use serde_json::Value as Json;
 use wheel_luau::pane::{Effect, PluginPane};
+use wheel_luau::same_params;
+
+/// The plugin panes this window runs, by pane, and which changed since their bodies were last
+/// asked to draw: every mutable reach into a host marks its pane, so a cached page body
+/// (`body.rs`) draws again for its own pane's changes and not for every notify of the window.
+#[derive(Default)]
+pub struct PluginHosts {
+    hosts: HashMap<String, PluginHost>,
+    changed: HashSet<String>,
+    /// Something every page reads changed (the layout, an image's bytes).
+    all: bool,
+}
+
+impl std::ops::Deref for PluginHosts {
+    type Target = HashMap<String, PluginHost>;
+    fn deref(&self) -> &Self::Target {
+        &self.hosts
+    }
+}
+
+
+impl PluginHosts {
+    pub fn get_mut(&mut self, pane: &str) -> Option<&mut PluginHost> {
+        let host = self.hosts.get_mut(pane)?;
+        self.changed.insert(pane.to_owned());
+        Some(host)
+    }
+    pub fn insert(&mut self, pane: String, host: PluginHost) -> Option<PluginHost> {
+        self.changed.insert(pane.clone());
+        self.hosts.insert(pane, host)
+    }
+    pub fn remove(&mut self, pane: &str) -> Option<PluginHost> {
+        self.changed.remove(pane);
+        self.hosts.remove(pane)
+    }
+    /// Each host, marking each one it yields.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&String, &mut PluginHost)> {
+        let changed = &mut self.changed;
+        self.hosts.iter_mut().inspect(move |(pane, _)| {
+            changed.insert((*pane).clone());
+        })
+    }
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut PluginHost> {
+        self.iter_mut().map(|(_, host)| host)
+    }
+    /// Each host, unmarked: for the bookkeeping a frame does that changes nothing a page draws.
+    pub(super) fn values_mut_unmarked(&mut self) -> impl Iterator<Item = &mut PluginHost> {
+        self.hosts.values_mut()
+    }
+    /// `pane`'s page draws again on the next notify: something it shows changed outside its host.
+    pub fn mark(&mut self, pane: &str) {
+        self.changed.insert(pane.to_owned());
+    }
+    /// Each page whose host `reads` draws again on the next notify.
+    pub fn mark_where(&mut self, reads: impl Fn(&PluginHost) -> bool) {
+        let marked: Vec<String> = self.hosts.iter().filter(|(_, h)| reads(h)).map(|(p, _)| p.clone()).collect();
+        self.changed.extend(marked);
+    }
+    /// Every page draws again on the next notify.
+    pub fn mark_all(&mut self) {
+        self.all = true;
+    }
+    /// Whether `pane`'s page changed since the last `take_changed`, which forgets every mark.
+    pub fn take_changed(&mut self) -> impl Fn(&str) -> bool + use<> {
+        let (all, changed) = (std::mem::take(&mut self.all), std::mem::take(&mut self.changed));
+        move |pane| all || changed.contains(pane)
+    }
+    /// `pane`'s page just drew: what its draw changed is already drawn.
+    pub fn drew(&mut self, pane: &str) {
+        self.changed.remove(pane);
+    }
+}
 
 /// One plugin pane run here: its script and the requests it waits on.
 #[derive(Default)]
@@ -39,11 +111,15 @@ pub struct PluginHost {
     /// keep in proportion; and the divider press a drag moves from.
     pub(super) splits: HashMap<String, Vec<f32>>,
     split_press: Option<SplitPress>,
+    /// Each `dragGesture` view's drag, by node id, as WheelUI's `PaneDragMove` keeps it.
+    pub(super) drags: RefCell<HashMap<String, super::plugin_draw::DragMove>>,
     /// The row each Table's last plain or ⌘ click selected, where a shift-click's range starts.
     pub(super) anchors: HashMap<String, String>,
     pub(super) fits: Rc<RefCell<HashMap<String, Fit>>>,
     /// Each Table's list scroll, by node id.
     tables: RefCell<HashMap<String, gpui::UniformListScrollHandle>>,
+    /// Each vertical List's laid-out rows, by node id: only the rows near its viewport lay out.
+    pub(super) lists: RefCell<HashMap<String, super::plugin_draw::LazyList>>,
     /// The width a check draws the page at instead of the pane's.
     pub(super) width: Option<f32>,
     /// The width the page was last drawn at.
@@ -56,6 +132,8 @@ pub struct PluginHost {
     /// DateTimeInput holding the keyboard while the pane has it.
     pub(super) embeds: HashMap<String, super::plugin_embeds::Embed>,
     pub(super) focused_embed: Option<String>,
+    /// Where each ZStack layer over the first last drew, by node id: cut out of the native embeds under it.
+    pub(super) overlays: HashMap<String, super::plugin_embeds::Overlay>,
     /// The embeds' bodies built for this frame's draw (`sync_plugin_embeds`), which every build of the node draws.
     pub(super) embed_els: HashMap<String, super::plugin_embeds::EmbedBody>,
     /// The nodes with a hover highlight the pointer is over, and those the last draw lit (by the
@@ -230,8 +308,17 @@ impl PluginHost {
 
     /// Moves the pane's own scroll; false when the view fills the pane, which has none.
     pub fn scroll_to(&self, to: ScrollTo) -> bool {
+        // A page that fills the pane scrolls in its first vertical List.
         if self.pane.fills_pane() {
-            return false;
+            let tree = &self.pane.tree;
+            let lists = self.lists.borrow();
+            let Some(list) = tree.all().filter(|n| n.component == "List").find_map(|n| lists.get(&n.id)) else { return false };
+            match to {
+                ScrollTo::Top => list.state.scroll_to(gpui::ListOffset::default()),
+                ScrollTo::Bottom => list.state.scroll_to_end(),
+                ScrollTo::By(dy) => list.state.scroll_by(px(dy as f32)),
+            }
+            return true;
         }
         let at = self.scroll_metrics().map_or(0., |m| m.offset);
         let y = to.target(at, f64::from(f32::from(self.scroll.max_offset().y)));
@@ -252,8 +339,13 @@ impl PluginHost {
         self.hovered.retain(|id| tree.node(id).is_some());
         self.fits.borrow_mut().retain(|id, _| tree.node(id).is_some());
         self.tables.borrow_mut().retain(|id, _| tree.node(id).is_some());
+        self.lists.borrow_mut().retain(|id, _| tree.node(id).is_some_and(|n| n.component == "List"));
         self.canvases.borrow_mut().retain(|id, _| tree.node(id).is_some_and(|n| n.component == "Canvas"));
         self.embeds.retain(|id, e| tree.node(id).is_some_and(|n| n.component == e.component));
+        self.overlays = super::plugin_embeds::overlay_layers(tree).into_iter().map(|id| {
+            let o = self.overlays.remove(&id).unwrap_or_default();
+            (id, o)
+        }).collect();
         if self.focused_embed.as_ref().is_some_and(|id| !self.embeds.contains_key(id) && !tree.node(id).is_some_and(|n| matches!(n.component.as_str(), "DateTimeInput" | "Table"))) {
             self.focused_embed = None;
         }
@@ -276,7 +368,12 @@ fn runs_of(leaf: &Leaf, agent_view: bool) -> Option<String> {
 
 impl Client {
     /// What pane `pane` runs ([`runs_of`]) and the directory of its space, None when it runs no script.
+    /// A view's address (`view:<space>/<plugin>/<view>`) runs the view's script while the window shows it.
     fn pane_runs(&self, pane: &str) -> Option<(String, String)> {
+        if let Some(view) = self.shown_view().filter(|v| v.address == pane) {
+            let space = self.spaces.iter().find(|s| Some(&s.id) == self.space_id.as_ref())?;
+            return Some((super::modes::view_mode(view), space.cwd.clone()));
+        }
         self.spaces.iter().find_map(|s| s.all().find(|l| l.id == pane).map(|l| (s, l))).and_then(|(s, l)| Some((runs_of(l, self.agent_views.contains(pane))?, s.cwd.clone())))
     }
 
@@ -284,17 +381,25 @@ impl Client {
     /// source and draws the tree in the pane's body. False when `pane` runs no script.
     pub(super) fn host_plugin(&mut self, pane: &str) -> bool {
         let Some(runs) = self.pane_runs(pane) else { return false };
-        if self.plugins.get(pane).is_some_and(|h| h.runs == runs) {
+        // A pane that moved to another space keeps its id, and its script's `data.space` is the space it ran in.
+        let in_space = self.pane_space(pane).map(|s| s.id.as_str());
+        if self.plugins.get(pane).is_some_and(|h| h.runs == runs && h.pane.context.get("space").and_then(Json::as_str) == in_space) {
             return true;
         }
         self.preview_plugin(pane)
+    }
+
+    /// The space `pane` lives in: the one a view's address names, else the one whose layout holds it.
+    fn pane_space(&self, pane: &str) -> Option<&Space> {
+        let space_of = wheel_proto::parse_view_address(pane).map(|(space, _, _)| space);
+        self.spaces.iter().find(|s| space_of.map_or_else(|| s.all().any(|l| l.id == pane), |id| s.id == id))
     }
 
     /// Runs pane `pane`'s script afresh, ending the run it had: a check's clean start. False when
     /// `pane` runs no script.
     pub fn preview_plugin(&mut self, pane: &str) -> bool {
         let Some(runs) = self.pane_runs(pane) else { return false };
-        let Some(space) = self.spaces.iter().find(|s| s.all().any(|l| l.id == pane)) else { return false };
+        let Some(space) = self.pane_space(pane) else { return false };
         let mut host = PluginHost { runs: runs.clone(), ..Default::default() };
         // The context the script's `view` gets as `data`.
         let mut ids = runs.0.splitn(2, '/');
@@ -321,6 +426,51 @@ impl Client {
         (leaf.kind == "plugin").then(|| self.plugins.get(&leaf.id)?.pane.error().map(str::to_owned)).flatten()
     }
 
+    /// Page `pane`'s cached body `size` big. When GPUI replays it, the embeds its last draw
+    /// painted are painted again, though no paint of theirs runs.
+    pub(super) fn page_view(&mut self, pane: &str, size: (f32, f32), cx: &mut Context<Self>) -> gpui::AnyElement {
+        if let Some(host) = self.plugins.get(pane) {
+            let last = Some(self.frames.saturating_sub(1));
+            for e in host.embeds.values().filter(|e| e.drawn.get() == last) {
+                e.drawn.set(Some(self.frames));
+            }
+            for o in host.overlays.values().filter(|o| o.drawn.get() == last) {
+                o.drawn.set(Some(self.frames));
+            }
+        }
+        self.bodies.page(pane, size, cx)
+    }
+
+    /// Page `pane` drawn `w` by `h` for its cached body: an embed counts as painted only when
+    /// this draw paints it, and what the draw itself changed in the host is drawn.
+    pub(super) fn draw_page(&mut self, pane: &str, w: f32, h: f32, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        if let Some(host) = self.plugins.get(pane) {
+            for e in host.embeds.values() {
+                e.drawn.set(None);
+            }
+            for o in host.overlays.values() {
+                o.drawn.set(None);
+            }
+        }
+        self.bodies.drawing(pane);
+        let body = self.plugin_body(pane, w, h, window, cx);
+        self.bodies.drew();
+        self.plugins.drew(pane);
+        // A Button's copy checkmark shows for 1.5 s: the page draws again when the last one ends.
+        let shown = std::time::Duration::from_millis(1500);
+        if let Some(left) = self.plugins.get(pane).and_then(|h| h.copied.values().filter_map(|at| shown.checked_sub(at.elapsed())).max()) {
+            let pane = pane.to_owned();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(left).await;
+                this.update(cx, |c, cx| {
+                    c.plugins.mark(&pane);
+                    cx.notify();
+                }).ok();
+            }).detach();
+        }
+        body
+    }
+
     /// Pane `pane`'s page `w` by `h`, with `body` recording where it lies (the check's pictures and `pane shot`).
     pub(super) fn plugin_body(&mut self, pane: &str, w: f32, h: f32, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let el = self.plugin_element(pane, w, h, window, cx);
@@ -341,10 +491,21 @@ impl Client {
         for effect in host.pane.take_effects() {
             if let Effect::Feeds { unsubscribe, .. } = effect {
                 for (feed, params) in unsubscribe {
-                    self.send(&ClientMsg::FeedUnsubscribe { req: None, pane: pane.into(), feed, params });
+                    self.release_feed(pane, feed, params);
                 }
             }
         }
+    }
+
+    /// Ends wheeld's forward of `feed` with `params` for `pane` once nothing here reads it. The
+    /// pane's script and its view's badge share one forward, which wheeld keys by pane, feed and
+    /// params, so whichever lets go first leaves it to the other.
+    pub(super) fn release_feed(&self, pane: &str, feed: String, params: Json) {
+        let script_reads = self.plugins.get(pane).is_some_and(|h| h.pane.feeds().iter().any(|(f, p)| *f == feed && same_params(p, &params)));
+        if script_reads || self.reads_badge(pane, &feed, &params) {
+            return;
+        }
+        self.send(&ClientMsg::FeedUnsubscribe { req: None, pane: pane.into(), feed, params });
     }
 
     fn request_plugin_source(&mut self, pane: &str) {
@@ -373,7 +534,7 @@ impl Client {
                 match effect {
                     Effect::Feeds { subscribe, unsubscribe } => {
                         for (feed, params) in unsubscribe {
-                            self.send(&ClientMsg::FeedUnsubscribe { req: None, pane: pane.into(), feed, params });
+                            self.release_feed(pane, feed, params);
                         }
                         for (feed, params) in subscribe {
                             // With no connection nothing is sent: the reconnect subscribes every feed the pane holds.
@@ -408,6 +569,8 @@ impl Client {
         if self.on_embed_message(message) {
             return true;
         }
+        // A view's badge reads the same feed as its script may: both take the update.
+        let badge = self.on_badge_update(message);
         let pane = match message {
             ServerMsg::PluginSource { req, pane, chunk, source, modules, .. } => {
                 let Some(host) = self.plugins.get_mut(pane) else { return false };
@@ -420,8 +583,8 @@ impl Client {
             ServerMsg::FeedUpdate { req, pane, feed, params, value, patch, stale } => {
                 // Only a feed the script reads: the same pane may carry another reader's feed (the queue's).
                 let Some(host) = self.plugins.get_mut(pane).filter(|h| {
-                    req.is_some_and(|r| h.feed_reqs.contains_key(&r)) || h.pane.feeds().iter().any(|(f, p)| f == feed && wheel_luau::tree::json_eq(p, params))
-                }) else { return false };
+                    req.is_some_and(|r| h.feed_reqs.contains_key(&r)) || h.pane.feeds().iter().any(|(f, p)| f == feed && same_params(p, params))
+                }) else { return badge };
                 if let Some(req) = req {
                     host.feed_reqs.remove(req);
                 }
@@ -472,6 +635,8 @@ impl Client {
     /// The connection came up again: wheeld forgot every request and subscription with the old one,
     /// so each previewed pane asks for its script again, keeping its state, and subscribes again.
     pub(super) fn plugin_link_up(&mut self) {
+        // wheeld forgot the badges' subscriptions too: the next frame subscribes them again.
+        self.view_badges.clear();
         let panes: Vec<String> = self.plugins.keys().cloned().collect();
         for pane in panes {
             self.request_plugin_source(&pane);
@@ -662,12 +827,20 @@ impl Client {
         }
     }
 
+    /// Row `ix` of the lazy List `id` in pane `pane`, built as its list lays it out.
+    pub(super) fn plugin_list_row(&mut self, pane: &str, id: &str, ix: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let Some(host) = self.plugins.get(pane) else { return gpui::div().into_any_element() };
+        let width = host.drawn.get();
+        let d = super::plugin_draw::Draw { pane, tree: &host.pane.tree, host, controls: &self.controls, symbols: &self.symbols, width, images: &self.images };
+        d.list_row(id, ix, cx)
+    }
+
     /// Lines `range` of Table `id` in pane `pane`, for its list.
     pub(super) fn plugin_table_rows(&mut self, pane: &str, id: &str, range: Range<usize>, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let Some(host) = self.plugins.get(pane) else { return vec![] };
         let Some(n) = host.pane.tree.node(id) else { return vec![] };
         let width = host.drawn.get();
-        let d = super::plugin_draw::Draw { pane, tree: &host.pane.tree, host, controls: &self.controls, symbols: &self.symbols, width };
+        let d = super::plugin_draw::Draw { pane, tree: &host.pane.tree, host, controls: &self.controls, symbols: &self.symbols, width, images: &self.images };
         d.table_rows(n, range, cx)
     }
 
@@ -793,7 +966,8 @@ impl Client {
                 (Some(c), Some(k)) => self.plugin_raise(pane, &c, &k, args.get("context").unwrap_or(&Json::Null), cx),
                 _ => false,
             },
-            "scroll" => ScrollTo::from_args(args).is_some_and(|to| self.plugins[pane].scroll_to(to)),
+            // `get_mut` marks the page: a scroll moves what its cached view shows.
+            "scroll" => ScrollTo::from_args(args).is_some_and(|to| self.plugins.get_mut(pane).is_some_and(|h| h.scroll_to(to))),
             "agent_send" => match (component, value) {
                 (Some(c), Some(v)) => self.plugin_agent_send(pane, &c, &v),
                 _ => false,
@@ -885,6 +1059,32 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_draws_again_only_for_its_own_changes() {
+        let mut hosts = PluginHosts::default();
+        hosts.insert("p1".into(), PluginHost::default());
+        hosts.insert("p2".into(), PluginHost::default());
+        let changed = hosts.take_changed();
+        assert!(changed("p1") && changed("p2"), "a new page draws");
+        assert!(!hosts.take_changed()("p1"), "nothing changed since");
+        let _ = hosts.get(&"p1".to_owned());
+        hosts.values_mut_unmarked().for_each(|_| ());
+        assert!(!hosts.take_changed()("p1"), "a read and the frame's bookkeeping change nothing");
+        hosts.get_mut("p2");
+        let changed = hosts.take_changed();
+        assert!(changed("p2") && !changed("p1"), "a reach into one host marks that page alone");
+        hosts.get_mut("p1");
+        hosts.drew("p1");
+        assert!(!hosts.take_changed()("p1"), "what a page's own draw changed is drawn");
+        hosts.mark_all();
+        assert!(hosts.take_changed()("p1"), "a change every page reads marks each");
+        hosts.get_mut("p2").unwrap().width = Some(10.);
+        let _ = hosts.take_changed();
+        hosts.mark_where(|h| h.width.is_some());
+        let changed = hosts.take_changed();
+        assert!(changed("p2") && !changed("p1"), "a change some pages read marks those alone");
+    }
 
     #[test]
     fn a_scroll_reads_dy_before_to() {

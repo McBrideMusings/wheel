@@ -24,7 +24,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
-use wheel_proto::{BackendInfo, BackendState, BackendTransport, PaneKind, PluginPaneInfo};
+use wheel_proto::{BackendInfo, BackendState, BackendTransport, PaneKind, PaneStatus, PluginPaneInfo};
 
 use crate::external_backends::External;
 use crate::plugins::Package;
@@ -51,7 +51,7 @@ const STABLE_AFTER: Duration = Duration::from_secs(10);
 const WATCH_QUIET: Duration = Duration::from_millis(300);
 
 /// The feeds wheeld itself publishes, named `wheel.<name>`.
-pub(crate) const BUILTIN_FEEDS: [&str; 3] = ["spaces", "panes", "agents"];
+pub(crate) const BUILTIN_FEEDS: [&str; 4] = ["spaces", "panes", "agents", "needs_you"];
 
 /// How long a backend has to answer `action/invoke`.
 const ACTION_TIMEOUT: Duration = Duration::from_secs(30);
@@ -294,18 +294,19 @@ impl Hub {
             .any(|k| k.source == "wheel" && BUILTIN_FEEDS.contains(&k.feed.as_str()))
     }
 
-    /// Publish wheeld's feed `feed` (every params): each reader is sent `value` when it differs
-    /// from the last one.
-    pub(crate) fn publish_builtin(&self, feed: &str, value: &Value) {
+    /// Publish wheeld's feed `feed`: each reader is sent `value(params)` for its params when it
+    /// differs from the last one.
+    pub(crate) fn publish_builtin(&self, feed: &str, value: impl Fn(&Value) -> Value) {
         let cells = self.cells.lock().unwrap();
         for (key, cell) in cells.iter() {
             if key.source != "wheel" || key.feed != feed {
                 continue;
             }
+            let value = value(&serde_json::from_str(&key.params).unwrap_or(Value::Null));
             let mut state = cell.state.lock().unwrap();
-            if state.value != *value {
+            if state.value != value {
                 state.value = value.clone();
-                let _ = state.tx.send(Update::Value(value.clone()));
+                let _ = state.tx.send(Update::Value(value));
             }
         }
     }
@@ -1977,9 +1978,37 @@ fn tail_lines(path: &Path, n: usize) -> std::io::Result<String> {
     Ok(kept)
 }
 
-/// The value of one of wheeld's own feeds.
-fn builtin_value(state: &AppState, spaces: &Spaces, name: &str) -> Value {
+/// `wheel.needs_you`'s value: `{dot: true, count: n}` while `n` panes of the session holding space
+/// `space` need the person, else `{}`. The session is looked up on every call, so a space moved to
+/// another session counts its new one; a space in no session counts every space.
+fn needs_you_value(spaces: &Spaces, space: Option<&str>, status: impl Fn(&str) -> Option<PaneStatus>) -> Value {
+    let session = space.and_then(|space| session_of(spaces, space));
+    let shown = |space: &str| match session {
+        None => true,
+        Some(id) => spaces.sessions.iter().any(|s| s.id == id && s.spaces.iter().any(|sp| sp == space)),
+    };
+    let count = spaces
+        .spaces
+        .iter()
+        .filter(|space| shown(&space.id))
+        .flat_map(space_panes)
+        .filter(|(pane, _)| matches!(status(pane), Some(PaneStatus::NeedsYou { .. })))
+        .count();
+    if count == 0 { json!({}) } else { json!({"dot": true, "count": count}) }
+}
+
+/// The session holding space `space`.
+fn session_of<'a>(spaces: &'a Spaces, space: &str) -> Option<&'a str> {
+    spaces.sessions.iter().find(|s| s.spaces.iter().any(|sp| sp == space)).map(|s| s.id.as_str())
+}
+
+/// The value of one of wheeld's own feeds for a read with `params`.
+fn builtin_value(state: &AppState, spaces: &Spaces, name: &str, params: &Value) -> Value {
     match name {
+        "needs_you" => {
+            let book = state.statuses.lock().unwrap();
+            needs_you_value(spaces, params.get("space").and_then(Value::as_str), |p| book.pane(p).cloned())
+        }
         "spaces" => Value::Array(
             spaces
                 .spaces
@@ -2055,6 +2084,8 @@ pub(crate) struct PaneCtx {
     /// Whether the pane is an agent pane, which may also invoke the actions a package's
     /// `[agent] actions` grant (ADR-0045).
     agent: bool,
+    /// Whether `pane` is a view's address, whose grants are its `[[view]]`'s.
+    view: bool,
 }
 
 /// `items` joined by commas, or `none`.
@@ -2084,22 +2115,21 @@ impl AppState {
             return;
         }
         for name in BUILTIN_FEEDS {
-            hub.publish_builtin(name, &builtin_value(self, spaces, name));
+            hub.publish_builtin(name, |params| builtin_value(self, spaces, name, params));
         }
     }
 
     /// The space, directory, plugin and plugin pane id that `pane` shows (a plugin pane, or an agent pane's view).
     fn plugin_pane_ctx(&self, pane: &str) -> Result<PaneCtx, String> {
-        let spaces = self.spaces.lock().unwrap();
-        let (space, kind) = crate::spaces::shown_in(&spaces, pane).ok_or_else(|| format!("no pane {pane}"))?;
-        let (plugin, plugin_pane) = crate::plugins::shown_plugin(kind)
-            .ok_or_else(|| format!("{pane} is not a plugin or agent pane"))?;
+        use crate::plugins::HostKind;
+        let host = crate::plugins::script_host(&self.spaces.lock().unwrap(), pane)?;
         Ok(PaneCtx {
-            space: space.id.clone(),
-            cwd: space.cwd.clone(),
-            plugin,
-            plugin_pane,
-            agent: matches!(kind, PaneKind::Agent { .. }),
+            space: host.space,
+            cwd: host.cwd,
+            plugin: host.plugin,
+            plugin_pane: host.entry,
+            agent: host.kind == HostKind::Agent,
+            view: host.kind == HostKind::View,
         })
     }
 
@@ -2133,16 +2163,10 @@ impl AppState {
         .map_err(|e| format!("plugin lookup failed: {e}"))?
     }
 
-    /// The `[[pane]]` entry of the calling pane's own package.
+    /// The `[[pane]]` entry of the calling pane's own package, or a view's `[[view]]`.
     async fn pane_entry(&self, ctx: &PaneCtx) -> Result<PluginPaneInfo, String> {
         let package = self.resolve_plugin(&ctx.cwd, &ctx.plugin).await?;
-        package
-            .info
-            .panes
-            .iter()
-            .find(|p| p.id == ctx.plugin_pane)
-            .cloned()
-            .ok_or_else(|| format!("plugin {} has no pane {}", ctx.plugin, ctx.plugin_pane))
+        crate::plugins::find_entry(&package, ctx.view, &ctx.plugin_pane)
     }
 
     /// Whether `pane` is a plugin pane whose package's `reads` match `feed` now, read from the
@@ -2195,8 +2219,14 @@ impl AppState {
             }
             // The spaces lock keeps a publish from slipping between the value read and the join.
             let spaces = self.spaces.lock().unwrap();
-            let value = builtin_value(self, &spaces, name);
-            return Ok(hub.subscribe("wheel", name, params, Some(value)));
+            // needs_you counts the reader's own session: the cell is keyed on its space, never on params.
+            let params = if name == "needs_you" {
+                json!({"space": ctx.space})
+            } else {
+                params.clone()
+            };
+            let value = builtin_value(self, &spaces, name, &params);
+            return Ok(hub.subscribe("wheel", name, &params, Some(value)));
         }
         let source = self.backend_source(Some(&cwd), plugin).await?;
         let backend = self.backends.ensure(self, &source, &cwd).await?;
@@ -2533,15 +2563,62 @@ mod tests {
     }
 
     #[test]
+    fn needs_you_counts_the_session_and_flips_with_a_status() {
+        let pane = |id: &str| -> serde_json::Value {
+            json!({"node": "pane", "id": id, "kind": "agent", "agent": format!("w{id}"), "harness": "claude"})
+        };
+        let spaces: Spaces = serde_json::from_value(json!({
+            "spaces": [
+                {"id": "s1", "name": "wheel", "cwd": "/", "root":
+                    {"node": "split", "id": "x1", "axis": "horizontal", "ratio": 0.5, "a": pane("p1"), "b": pane("p2")}},
+                {"id": "s2", "name": "notes", "cwd": "/", "root": pane("p3")},
+            ],
+            "sessions": [
+                {"id": "n1", "name": "Work", "spaces": ["s1"]},
+                {"id": "n2", "name": "Home", "spaces": ["s2"]},
+            ],
+        }))
+        .unwrap();
+        let waiting = |ids: &'static [&'static str]| {
+            move |p: &str| ids.contains(&p).then_some(PaneStatus::NeedsYou { waiting: 1, reason: None })
+        };
+        assert_eq!(needs_you_value(&spaces, Some("s1"), waiting(&[])), json!({}));
+        assert_eq!(needs_you_value(&spaces, Some("s1"), waiting(&["p2"])), json!({"dot": true, "count": 1}));
+        assert_eq!(needs_you_value(&spaces, Some("s1"), waiting(&["p1", "p2", "p3"])), json!({"dot": true, "count": 2}));
+        assert_eq!(needs_you_value(&spaces, Some("s2"), waiting(&["p1"])), json!({}));
+        assert_eq!(needs_you_value(&spaces, None, waiting(&["p1", "p3"])), json!({"dot": true, "count": 2}));
+        let mut moved = spaces.clone();
+        moved.sessions[0].spaces.clear();
+        moved.sessions[1].spaces.push("s1".into());
+        assert_eq!(
+            needs_you_value(&moved, Some("s2"), waiting(&["p1"])),
+            json!({"dot": true, "count": 1}),
+            "a space moved into s2's session counts there"
+        );
+    }
+
+    #[test]
+    fn a_built_in_feed_is_published_per_params() {
+        let hub = Arc::new(Hub::default());
+        let (_a, _, _, mut a) = hub.subscribe("wheel", "needs_you", &json!({"space": "s1"}), Some(json!({})));
+        let (_b, _, _, mut b) = hub.subscribe("wheel", "needs_you", &json!({"space": "s2"}), Some(json!({})));
+        hub.publish_builtin("needs_you", |p| {
+            if p["space"] == "s1" { json!({"dot": true, "count": 1}) } else { json!({}) }
+        });
+        assert!(matches!(a.try_recv().unwrap(), Update::Value(v) if v["count"] == 1));
+        assert!(b.try_recv().is_err(), "an unchanged session is sent nothing");
+    }
+
+    #[test]
     fn built_in_feeds_publish_only_a_change() {
         let hub = Arc::new(Hub::default());
         assert!(!hub.has_builtin_readers());
         let (_s, value, _, mut rx) = hub.subscribe("wheel", "spaces", &json!({}), Some(json!([1])));
         assert_eq!(value, json!([1]));
         assert!(hub.has_builtin_readers());
-        hub.publish_builtin("spaces", &json!([1]));
+        hub.publish_builtin("spaces", |_| json!([1]));
         assert!(rx.try_recv().is_err(), "the same value is not sent again");
-        hub.publish_builtin("spaces", &json!([1, 2]));
+        hub.publish_builtin("spaces", |_| json!([1, 2]));
         assert!(matches!(rx.try_recv().unwrap(), Update::Value(v) if v == json!([1, 2])));
     }
 

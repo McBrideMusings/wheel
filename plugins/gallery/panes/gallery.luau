@@ -1,7 +1,8 @@
 -- The component gallery pane: one page with a table per class of control. It draws the basic components with every
 -- option, the SwiftUI controls, the Table, the modifiers, then Wheel's own components. Nothing on it is wired to a
 -- backend; every control raises `{ type = "act" }`, which `update` ignores, except the Bound state class's Add and Reverse,
--- which set its two ui.state values. Those bindings mount the page: `view` runs once.
+-- the Modifiers class's dragGesture and onHover rows and the drawn Canvas, which set ui.state values. Those bindings
+-- mount the page: `view` runs once, and each change writes only the properties that read it.
 --
 -- Every change to how the client draws a component, a property or a modifier updates this file in the same change.
 
@@ -157,7 +158,7 @@ end
 
 -- ============================================================ classes
 
-local function content_class()
+local function content_class(data)
     local text_opts = {}
     table.insert(text_opts, { "no font: the page's 13 pt (SwiftUI's body font where a page sets none)", txt("Body") })
     for _, o in ipairs({
@@ -169,7 +170,11 @@ local function content_class()
     end
     table.insert(text_opts, {
         "markdown: true reads inline Markdown (bold, italic, code, links)",
-        txt("A **bold** word, an *italic* one, `code` and a [link](https://example.com).", nil, { markdown = true }),
+        txt("A **bold** word, an *italic* one, ~~struck~~, `code` and a [link](https://example.com).", nil, { markdown = true }),
+    })
+    table.insert(text_opts, {
+        "markdown reads inline runs only: a line that would open a list, a heading or a task box stays as written",
+        txt("- not a list\n# not a heading\n[x] not a task box", nil, { markdown = true }),
     })
     return klass("Content", "Static text and images. Apple's guidelines call read-only text a label: SwiftUI Text, AppKit NSTextField.", {
         { "Text", "Text", text_opts },
@@ -179,7 +184,11 @@ local function content_class()
             { "laptopcomputer draws as Wheel's outline on the Mac, beside server.rack", icons({ "laptopcomputer", "server.rack" }) },
         } },
         { "Image, Video, AudioPlayer", "Image, VideoPlayer", {
-            { "each needs a URL; not shown", secondary("Image takes url and fit (contain, cover); VideoPlayer takes url. Each is as large as the frame it is given: a frame modifier sizes it and clipShape rounds it, the client sets neither.") },
+            { "each needs a URL", secondary("Image takes url and fit (contain, cover); VideoPlayer takes url. Each is as large as the frame it is given: a frame modifier sizes it and clipShape rounds it, the client sets neither.") },
+            { "a file:// url names a file on wheeld's machine, which sends its bytes (PNG, JPEG, GIF, WebP, SVG); this one is a macOS system PNG, 256 px, in a frame of maxWidth 64",
+                put("Image", nil, { url = "file:///System/Library/CoreServices/Dock.app/Contents/Resources/url@2x.png", modifiers = { { frame = { maxWidth = 64 } } } }) },
+            { "an animated GIF, PNG or WebP plays at its own frame delays; this one is the gallery's spinner.webp (12 frames, 80 ms each), read from the project's .wheel/plugins/gallery link",
+                put("Image", nil, { url = "file://" .. (data.cwd or "") .. "/.wheel/plugins/gallery/spinner.webp", modifiers = { { frame = { maxWidth = 48 } } } }) },
         } },
     })
 end
@@ -322,6 +331,12 @@ local function layout_class()
             { "in a Column with a frame height: the List takes the height the Column's other children leave and scrolls, so the footer stays at the bottom",
                 put("Column", { txt("header"), put("List", { txt("row 1"), txt("row 2"), txt("row 3"), txt("row 4"), txt("row 5"), txt("row 6"), txt("row 7"), txt("row 8") }, { spacing = 4, modifiers = { { frame = { maxWidth = "infinity" } } } }), txt("footer", "caption") },
                     { spacing = 4, modifiers = { { frame = { height = 120 } } } }) },
+            { "a long vertical List lays out and draws only the rows near what shows, so 100 rows cost what a screenful does; a row keeps its place by its key when rows are added or removed around it",
+                put("List", (function()
+                    local rows = {}
+                    for i = 1, 100 do rows[i] = txt("row " .. i) end
+                    return rows
+                end)(), { spacing = 4, modifiers = { { frame = { height = 120 } } } }) },
             { "pinnedViews sectionHeaders, scrollTo: each Section's header stays at the top while its rows scroll; scrollTo names the child scrolled to the top when it changes, by its key or its place (here the second section)",
                 pinned_list() },
         } },
@@ -440,19 +455,25 @@ local function modifiers_class(state)
             mod("keeps its whole width", { fixedSize = true }, { overlay = { stroke = "separator" } }),
             mod("squeezed", { lineLimit = 1 }, { frame = { width = 50 } }, { overlay = { stroke = "separator" } }),
         }, { justify = "start" })),
-        mrow("truncationMode", "head, middle, tail (with lineLimit)", mod("plugins/wheelhouse/panes/diff.luau", { lineLimit = 1 }, { truncationMode = "head" }, { frame = { width = 160, alignment = "leading" } })),
+        mrow("truncationMode", "head, middle, tail (with lineLimit)", mod("plugins/gallery/panes/gallery.luau", { lineLimit = 1 }, { truncationMode = "head" }, { frame = { width = 160, alignment = "leading" } })),
         mrow("textFieldStyle", "automatic, plain, roundedBorder: for every TextField inside", put("TextField", nil, { label = "Plain", value = "", modifiers = { { textFieldStyle = "plain" }, { frame = { width = 180 } } } })),
         mrow("overlay", "{stroke: colour, cornerRadius}", mod("outlined, radius 8", { padding = 10 }, { overlay = { stroke = "separator", cornerRadius = 8 } })),
         mrow("clipShape", "{cornerRadius}", mod("clipped, radius 12", { padding = 10 }, { background = "controlBackground" }, { clipShape = { cornerRadius = 12 } })),
+        mrow("clipShape", "{topLeadingRadius, topTrailingRadius, bottomLeadingRadius, bottomTrailingRadius}: SwiftUI's UnevenRoundedRectangle, each absent corner square",
+            mod("top corners 12", { padding = 10 }, { background = "controlBackground" }, { clipShape = { topLeadingRadius = 12, topTrailingRadius = 12 } })),
         mrow("opacity", "0 to 1", mod("faded", { opacity = 0.4 })),
         mrow("offset", "{x, y}: points to move the view from where layout put it", mod("moved 20 right, 4 down", { offset = { x = 20, y = 4 } })),
         mrow("dragGesture", "a table raised on release with x, y (points moved); the view follows the pointer until the script answers",
             mod("drag me", { padding = 8 }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } },
-                { offset = { x = (state.moved or {}).x or 0, y = (state.moved or {}).y or 0 } }, { dragGesture = { type = "moved" } })),
+                { offset = state.moved }, { dragGesture = { type = "moved" } })),
         mrow("onHover, animation", "onHover: a table raised with hovering on enter and leave; animation {curve, duration, delay, value}: animates the modifiers before it when value changes",
-            mod(if state.hovered then "pointer on me" else "fades 2 s after the pointer leaves", { padding = 8 }, { background = "controlBackground" },
-                { clipShape = { cornerRadius = 6 } }, { opacity = if state.hovered then 1 else 0.3 },
-                { animation = { curve = "easeOut", duration = 0.4, delay = if state.hovered then 0 else 2, value = state.hovered == true } },
+            mod(ui.computed(function() return if state.hovered:get() then "pointer on me" else "fades 2 s after the pointer leaves" end),
+                { padding = 8 }, { background = "controlBackground" },
+                { clipShape = { cornerRadius = 6 } }, { opacity = ui.computed(function() return if state.hovered:get() then 1 else 0.3 end) },
+                { animation = ui.computed(function()
+                    local on = state.hovered:get()
+                    return { curve = "easeOut", duration = 0.4, delay = if on then 0 else 2, value = on }
+                end) },
                 { onHover = { type = "hovered" } })),
         mrow("disabled", "true", put("Button", nil, { child = txt("Disabled button"), action = act(), modifiers = { { disabled = true } } })),
         mrow("tint", "a colour name", put("Button", nil, { child = txt("Confirm"), variant = "primary", action = act(), modifiers = { { tint = "green" } } })),
@@ -662,6 +683,70 @@ local CANVAS_SCENE = {
     { op = "text", t = { { 360, 64, "end" } }, size = 10, anchor = "end", fill = "faint" },
 }
 
+-- ---- Canvas: a drawn Canvas a script steers with pointerAction: one box that lights on hover,
+-- opens on a click and pans with a drag past a few points. `state.canvas` holds what the pointer did.
+local POINTER_BOX = { x = 40, y = 40, w = 120, h = 44 }
+local POINTER_SLOP = 3
+
+local function pointer_hit(c, x, y)
+    local bx, by = POINTER_BOX.x + c.ox, POINTER_BOX.y + c.oy
+    if x >= bx and x <= bx + POINTER_BOX.w and y >= by and y <= by + POINTER_BOX.h then return "box" end
+    return nil
+end
+
+local function pointer(c, msg)
+    if msg.kind == "move" then
+        c.hover = pointer_hit(c, msg.x, msg.y)
+    elseif msg.kind == "down" then
+        c.press = { x = msg.x, y = msg.y, moved = false }
+        c.hover = pointer_hit(c, msg.x, msg.y)
+    elseif msg.kind == "drag" then
+        local p = c.press
+        if p then
+            if p.moved then
+                c.ox += msg.dx
+                c.oy += msg.dy
+            elseif math.abs(msg.x - p.x) > POINTER_SLOP or math.abs(msg.y - p.y) > POINTER_SLOP then
+                -- The first event past the slop carries the whole movement since the press.
+                p.moved = true
+                c.ox += msg.x - p.x
+                c.oy += msg.y - p.y
+            end
+            if p.moved then c.hover = nil end
+        end
+    elseif msg.kind == "up" then
+        local p = c.press
+        c.press = nil
+        if p and not p.moved then
+            local id = pointer_hit(c, msg.x, msg.y)
+            if id then c.open = id end
+        end
+        c.hover = pointer_hit(c, msg.x, msg.y)
+    end
+end
+
+local function pointer_canvas(c, events)
+    return ui.Canvas{
+        key = "pointer", height = 160, on_pointer = { type = "pointer" },
+        draw = function(ctx, w, h)
+            -- The view is mounted, so the drawing runs again only when a state it read changes.
+            events:get()
+            ctx:translate(c.ox, c.oy)
+            local lit = c.hover == "box" or c.open == "box"
+            ctx.fillStyle = if lit then "accentFill" else "fill"
+            ctx.strokeStyle = if lit then "accent" else "muted"
+            ctx.lineWidth = 1.5
+            ctx:beginPath()
+            ctx:roundRect(POINTER_BOX.x, POINTER_BOX.y, POINTER_BOX.w, POINTER_BOX.h, 6)
+            ctx:fill()
+            ctx:stroke()
+            ctx.fillStyle = "fg"
+            ctx.font = "12px sans-serif"
+            ctx:fillText(if c.open == "box" then "box (open)" else "box", POINTER_BOX.x + 12, POINTER_BOX.y + 26)
+        end,
+    }
+end
+
 -- ---- Canvas: a 16x16 RGBA gradient, base64 of its bytes
 local ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
@@ -721,13 +806,16 @@ local CANVAS_COMMANDS = {
     { "set", "font", "10px sans-serif" }, { "set", "fillStyle", "faint" }, { "fillText", "drawImage: 16x16 RGBA, 1x and 3x", 110, 214 },
 }
 
-local function own_class(data)
-    local input = data.feed("gallery.input", {})
-    local last = "no input yet"
-    if type(input) == "table" and input.last then last = input.count .. " events; last: " .. input.last end
+local function own_class(data, state)
+    -- The view runs once, so the backend's input feed is read in a computed that follows it.
+    local last = ui.computed(function()
+        local input = data.feed("gallery.input", {})
+        if type(input) == "table" and input.last then return input.count .. " events; last: " .. input.last end
+        return "no input yet"
+    end)
     return klass("Wheel's own component", "Only where neither the library nor SwiftUI has one.", {
         { "Canvas", "Canvas", {
-            { "ops: a display list with a camera (drag to pan, scroll to zoom, Fit + −) and hit regions that outline on hover and show their tip; used by the Beads dependency graph",
+            { "ops: a display list with a camera (drag to pan, scroll to zoom, Fit + −) and hit regions that outline on hover and show their tip",
                 put("Canvas", nil, { height = 220, bounds = { 0, 0, 400, 160 }, ops = CANVAS_SCENE, hits = {
                     { id = "a", rect = { 20, 20, 120, 44 }, tip = { "Node A", { { t = "ready", tone = "ok" }, { t = " · P1", tone = "muted" } } } },
                     { id = "b", rect = { 240, 96, 140, 44 }, tip = { "Node B: a long label cut to its box" } },
@@ -735,6 +823,8 @@ local function own_class(data)
                 } }) },
             { "commands: a Canvas 2D command list a pane script records (paths, curves, arc, rect, roundRect, styles, globalAlpha, save/restore, translate, scale, rotate, fillText, drawImage); no camera, controls, background or border, `height` points tall, as wide as it is offered; reports its size as canvas-size:<canvasKey>; pointerAction raises {kind, x, y, button, dx, dy}",
                 put("Canvas", nil, { commands = CANVAS_COMMANDS, height = 240, canvasKey = "gallery" }) },
+            { "draw: ui.Canvas{key, height, draw = function(ctx, w, h), on_pointer = msg}; the script draws at the size the client reports and gets {kind = move|down|drag|up, x, y, button, dx, dy} merged into msg; hover the box, click to open it, drag to pan",
+                pointer_canvas(state.canvas, state.canvas_events) },
         } },
         { "Terminal", "Terminal", {
             { "pane: a terminal pane's id, height: points tall (default 320), as wide as it is offered; a pane script's host draws that pane's live terminal. Pane \"p1\" is not a terminal pane in most spaces, so the host shows its own note for it; a pane naming a live terminal pane draws it live",
@@ -749,9 +839,22 @@ local function own_class(data)
                 put("WebView", nil, { url = "https://example.com", height = 220 }) },
             { "artifact: an artifact's name, resolved in this space as `wheel artifact` does (project, then machine); its page as a web pane shows it, reloading when its files change. \"gallery-sample\" is no artifact in most spaces, so wheeld's refusal shows in place; a space with that artifact shows its page",
                 put("WebView", nil, { artifact = "gallery-sample", height = 220 }) },
+            { "height = \"content\" (artifact only): as tall as the page's document says it is (160 until it says), growing and shrinking with it; the page never scrolls inside it, so a scroll over it scrolls the pane. An embedded artifact's web view draws no background of its own: a page whose CSS sets none shows the pane under it",
+                put("WebView", nil, { artifact = "gallery-sample", height = "content" }) },
+            { "In a scrolling List, a WebView is cut to the List: scrolled past the List's top it hides under what is above the List, never over it",
+                put("Column", {
+                    txt("above the List", "caption"),
+                    put("List", { txt("scroll down"), put("WebView", nil, { artifact = "gallery-sample", height = 220 }), txt("end") },
+                        { spacing = 8, modifiers = { { frame = { height = 140 } } } }),
+                }, { spacing = 4 }) },
+            { "In a ZStack, the layers over a WebView draw over the page and take its clicks: here a Button floats at its top trailing corner",
+                put("ZStack", {
+                    put("WebView", nil, { artifact = "gallery-sample", height = "content" }),
+                    put("Button", nil, { child = txt("Over the page"), action = { type = "noop" }, modifiers = { { padding = 8 } } }),
+                }, { alignment = "topTrailing" }) },
         } },
         { "VideoStream", "VideoStream", {
-            { "stream: <plugin>.<name>, a live H.264 or HEVC stream the plugin's backend serves (ADR-0053), height: points tall, as wide as it is offered, the picture fitted to it; with no height it fills the height the rest of the pane leaves, as a frame-less Table does (put it in a ZStack to float controls over it). input (default true): a click focuses it, and its keys, pointer and game controller events go to the backend; audio plays. The gallery's backend serves gallery.demo, a 320x180 test pattern at 30 fps with a 440 Hz tone. The phone draws a note in its place",
+            { "stream: <plugin>.<name>, a live H.264 or HEVC stream the plugin's backend serves (ADR-0053), height: points tall, as wide as it is offered, the picture fitted to it; with no height it fills the height the rest of the pane leaves, as a frame-less Table does (put it in a ZStack to float controls over it). input (default true): a click focuses it, and its keys, pointer and game controller events go to the backend; audio plays. The gallery's backend serves gallery.demo, a 320x180 test pattern at 30 fps with silent audio. The phone draws a note in its place",
                 put("VideoStream", nil, { stream = "gallery.demo", height = 200 }) },
             { "fit = \"cover\": the picture fills the frame and what overflows is cropped, as Image's fit does; any other value fits the whole picture inside",
                 put("VideoStream", nil, { stream = "gallery.demo", height = 120, fit = "cover" }) },
@@ -772,15 +875,19 @@ local function init(previous)
     local s = previous or {}
     if not is_state(s.order) then s.order = ui.state({ "a", "b", "c" }) end
     if not is_state(s.count) then s.count = ui.state(0) end
+    if not is_state(s.hovered) then s.hovered = ui.state(false) end
+    if not is_state(s.moved) then s.moved = ui.state({ x = 0, y = 0 }) end
+    if type(s.canvas) ~= "table" then s.canvas = { ox = 0, oy = 0, layout = { box = { x = POINTER_BOX.x, y = POINTER_BOX.y } } } end
+    if not is_state(s.canvas_events) then s.canvas_events = ui.state(0) end
     return s
 end
 
 local function update(state, msg)
     if msg.type == "hovered" then
-        state.hovered = msg.hovering
+        state.hovered:set(msg.hovering == true)
     elseif msg.type == "moved" then
-        local m = state.moved or { x = 0, y = 0 }
-        state.moved = { x = m.x + msg.x, y = m.y + msg.y }
+        local m = state.moved:get()
+        state.moved:set({ x = m.x + msg.x, y = m.y + msg.y })
     elseif msg.type == "reverse" then
         local flipped = {}
         local order = state.order:get()
@@ -788,6 +895,9 @@ local function update(state, msg)
         state.order:set(flipped)
     elseif msg.type == "inc" then
         state.count:set(state.count:get() + 1)
+    elseif msg.type == "pointer" then
+        pointer(state.canvas, msg)
+        state.canvas_events:set(state.canvas_events:get() + 1)
     end
     return state
 end
@@ -797,7 +907,7 @@ local function view(state, data)
         txt("Component gallery", "h1"),
         secondary("A table per class of control: the basic components with every option, the SwiftUI controls, modifiers, then Wheel's own component."),
         secondary("Updated with every change to a component or modifier. This page sets 13 pt with a font modifier at its root, so it reads the same on the Mac and the phone; a page that sets no font reads in SwiftUI's body font."),
-        content_class(),
+        content_class(data),
         controls_class(),
         inputs_class(),
         layout_class(),
@@ -806,7 +916,7 @@ local function view(state, data)
         system_class(),
         table_class(),
         modifiers_class(state),
-        own_class(data),
+        own_class(data, state),
     }, { align = "start", modifiers = { { padding = 28 } } })
     return ui.Column{ align = "stretch", modifiers = { { font = { size = 13 } } }, page }
 end

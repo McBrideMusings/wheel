@@ -15,16 +15,17 @@ pub const HOST_H: f32 = 26.0;
 pub const SESSION_H: f32 = 26.0;
 /// The room between a session's divider and its first tab, and under its last one.
 pub const SESSION_GAP: f32 = 3.0;
-/// The gap above a host group after the first, and above New Session.
+/// The gap above a host group after the first.
 pub const GROUP_GAP: f32 = 13.0;
+/// A square on a host's heading (New Session and the fold) or a session's divider (New Tab and the
+/// fold), shown while the pointer is over it.
+pub const HEAD_BUTTON: f32 = 22.0;
 /// A tab's stacked tiles: each pane behind the first, two at most, peeks this far above the one
 /// before it and is narrower by this much on each side.
 pub const STACK_STEP: f32 = 2.5;
 pub const STACK_INSET: f32 = 2.0;
 pub const STACK_BEHIND: usize = 2;
-/// The bottom row holding settings and add host.
-pub const FOOTER_H: f32 = 44.0;
-/// A square control in the top row or the bottom row.
+/// A square control in the top row.
 pub const BUTTON: f32 = 28.0;
 /// The ••• square at the right of a tab row, which opens the tab's menu.
 pub const MORE_W: f32 = 24.0;
@@ -63,10 +64,19 @@ pub struct Section {
     /// The host this window is connected to: its tabs are dragged, renamed and closed here.
     pub here: bool,
     pub sessions: Vec<(String, Vec<String>)>,
+    /// Folded: only the heading shows.
+    pub collapsed: bool,
+    /// The sessions folded to their divider.
+    pub folded: Vec<String>,
 }
 
-/// The sidebar as placed: a heading per host, a divider per session, a row per tab, New Session
-/// after the last.
+/// The key a folded session goes by among a window's folds, beside the hosts'.
+pub fn session_fold_key(host: &str, session: &str) -> String {
+    format!("session:{host}:{session}")
+}
+
+/// The sidebar as placed: a heading per host, a divider per session, a row per tab, and New
+/// Session under a host that has no session.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layout {
     pub hosts: Vec<(String, Rect)>,
@@ -79,9 +89,24 @@ pub struct Layout {
     pub lists: Vec<DropCard>,
     /// The blocks of the other hosts, heading to last tab: nothing dragged lands there.
     pub elsewhere: Vec<Rect>,
-    pub new_session: Rect,
+    /// New Session under each unfolded host with no session, by host.
+    pub new_sessions: Vec<(String, Rect)>,
     /// The height of everything listed, from the top of the list to the bottom of its last row.
     pub content: f32,
+}
+
+/// The buttons at the right end of a host's heading (New Session, then the fold) or of a session's
+/// divider (New Tab, then the fold).
+pub fn heading_buttons(heading: Rect) -> [Rect; 2] {
+    let y = heading.y + (heading.h - HEAD_BUTTON) / 2.0;
+    let fold = Rect { x: heading.x + heading.w - HEAD_BUTTON - 2.0, y, w: HEAD_BUTTON, h: HEAD_BUTTON };
+    [Rect { x: fold.x - HEAD_BUTTON - 2.0, ..fold }, fold]
+}
+
+/// Add Remote Host on the first host's heading, left of New Session so the two hover buttons keep their places.
+pub fn heading_add_host(heading: Rect) -> Rect {
+    let [new, _] = heading_buttons(heading);
+    Rect { x: new.x - HEAD_BUTTON - 2.0, ..new }
 }
 
 /// The tiles behind a tab's first pane tile, for a tab of `panes` panes with a `tile` point tile:
@@ -93,9 +118,9 @@ pub fn stack(panes: usize, tile: f32) -> Vec<Rect> {
         .collect()
 }
 
-/// The height of the list's window: between the top row and the bottom row.
+/// The height of the list's window: below the top row.
 pub fn list_height(sidebar: Rect) -> f32 {
-    (sidebar.h - TOP_H - FOOTER_H).max(0.0)
+    (sidebar.h - TOP_H).max(0.0)
 }
 
 /// How far the list can scroll.
@@ -116,6 +141,8 @@ pub struct Top {
     pub eye: Rect,
     pub palette: Rect,
     pub new: Rect,
+    /// Settings, at the row's right end, where the bottom row's gear was.
+    pub settings: Rect,
 }
 
 pub fn top(sidebar: Rect) -> Top {
@@ -124,18 +151,11 @@ pub fn top(sidebar: Rect) -> Top {
     let right = sidebar.x + sidebar.w - PAD;
     Top {
         toggle: at(sidebar.x + crate::header::LIGHTS_W + 8.0),
-        new: at(right - BUTTON),
-        palette: at(right - 2.0 * BUTTON - 4.0),
-        eye: at(right - 3.0 * BUTTON - 8.0),
+        settings: at(right - BUTTON),
+        new: at(right - 2.0 * BUTTON - 4.0),
+        palette: at(right - 3.0 * BUTTON - 8.0),
+        eye: at(right - 4.0 * BUTTON - 12.0),
     }
-}
-
-/// The bottom row's buttons: settings at the left, add host at the right.
-pub fn footer(sidebar: Rect) -> [Rect; 2] {
-    let y = sidebar.y + sidebar.h - FOOTER_H + (FOOTER_H - BUTTON) / 2.0;
-    let at = |x: f32| Rect { x, y, w: BUTTON, h: BUTTON };
-    let right = sidebar.x + sidebar.w - PAD;
-    [at(sidebar.x + PAD), at(right - BUTTON)]
 }
 
 /// Place `sections` in a sidebar at `sidebar`, top to bottom under the top row, the list scrolled up by `scroll`.
@@ -143,7 +163,7 @@ pub fn layout(sections: &[Section], sidebar: Rect, scroll: f32) -> Layout {
     let (x, w) = (sidebar.x + PAD, sidebar.w - 2.0 * PAD);
     let top = sidebar.y + TOP_H;
     let mut y = top - scroll;
-    let mut out = Layout { hosts: vec![], labels: vec![], rows: vec![], away: vec![], lists: vec![], elsewhere: vec![], new_session: Rect { x, y, w, h: 0.0 }, content: 0.0 };
+    let mut out = Layout { hosts: vec![], labels: vec![], rows: vec![], away: vec![], lists: vec![], elsewhere: vec![], new_sessions: vec![], content: 0.0 };
     for (i, section) in sections.iter().enumerate() {
         if i > 0 {
             y += GROUP_GAP;
@@ -151,10 +171,15 @@ pub fn layout(sections: &[Section], sidebar: Rect, scroll: f32) -> Layout {
         let head = y;
         out.hosts.push((section.host.clone(), Rect { x, y, w, h: HOST_H }));
         y += HOST_H;
-        for (session, tabs) in &section.sessions {
+        if !section.collapsed && section.sessions.is_empty() {
+            out.new_sessions.push((section.host.clone(), Rect { x, y, w, h: ROW_H }));
+            y += ROW_H + ROW_GAP;
+        }
+        for (session, tabs) in section.sessions.iter().filter(|_| !section.collapsed) {
             let label = Rect { x, y, w, h: SESSION_H };
             out.labels.push(Label { host: section.host.clone(), session: session.clone(), rect: label });
             y += SESSION_H + SESSION_GAP;
+            let tabs: &[String] = if section.folded.contains(session) { &[] } else { tabs };
             let mut list = DropCard { session: session.clone(), frame: label, rows: vec![], spaces: vec![] };
             for id in tabs {
                 let rect = Rect { x, y, w, h: ROW_H };
@@ -179,9 +204,6 @@ pub fn layout(sections: &[Section], sidebar: Rect, scroll: f32) -> Layout {
             out.elsewhere.push(Rect { x: sidebar.x, y: head, w: sidebar.w, h: y - head });
         }
     }
-    y += GROUP_GAP;
-    out.new_session = Rect { x, y, w, h: ROW_H };
-    y += ROW_H + ROW_GAP;
     out.content = y + scroll - top;
     out
 }
@@ -627,7 +649,7 @@ mod tests {
         Rect { x: 0., y: 0., w: WIDTH, h: 600. }
     }
     fn one_host(spaces: &[String]) -> Vec<Section> {
-        vec![Section { host: "local".into(), here: true, sessions: vec![("n1".into(), spaces.to_vec())] }]
+        vec![Section { host: "local".into(), here: true, sessions: vec![("n1".into(), spaces.to_vec())], collapsed: false, folded: vec![] }]
     }
     fn rows(spaces: &[String], sidebar: Rect) -> Vec<Row> {
         layout(&one_host(spaces), sidebar, 0.).rows
@@ -650,7 +672,7 @@ mod tests {
         assert_eq!(rows[1].rect.y, rows[0].rect.y + 30. + ROW_GAP);
         assert!(placed.labels[1].rect.y >= rows[1].rect.y + ROW_H && rows[2].rect.y > placed.labels[1].rect.y);
         assert!(rows[1].more.x + rows[1].more.w <= rows[1].rect.x + rows[1].rect.w);
-        assert!(placed.new_session.y > rows[2].rect.y + ROW_H);
+        assert!(placed.new_sessions.is_empty());
         assert_eq!(space_at(rows, bar(), 20., rows[0].rect.y + 2.).map(|r| r.id.as_str()), Some("s1"));
         assert_eq!(space_at(rows, bar(), 20., placed.labels[1].rect.y + 2.), None);
         assert_eq!(placed.lists.iter().map(|l| (l.session.as_str(), l.spaces.len())).collect::<Vec<_>>(), [("n1", 2), ("n2", 1)]);
@@ -666,15 +688,15 @@ mod tests {
         assert_eq!(max_scroll(still.content, bar()), still.content - list_height(bar()));
         assert_eq!(max_scroll(10., bar()), 0.);
         let end = layout(&sections, bar(), max_scroll(still.content, bar()));
-        let last = end.new_session;
-        assert_eq!(last.y + last.h + ROW_GAP, TOP_H + list_height(bar()));
-        assert!(in_list(last, bar()) && !in_list(still.new_session, bar()));
+        let last = end.rows.last().unwrap().rect;
+        assert_eq!(last.y + last.h + ROW_GAP + SESSION_GAP, TOP_H + list_height(bar()));
+        assert!(in_list(last, bar()) && !in_list(still.rows.last().unwrap().rect, bar()));
     }
 
     #[test]
     fn another_host_lists_its_sessions_and_tabs_apart_from_this_ones() {
         let mut sections = one_host(&ids(1));
-        sections.push(Section { host: "mac2".into(), here: false, sessions: vec![("a".into(), vec!["s1".into(), "s9".into()])] });
+        sections.push(Section { host: "mac2".into(), here: false, sessions: vec![("a".into(), vec!["s1".into(), "s9".into()])], collapsed: false, folded: vec![] });
         let placed = layout(&sections, bar(), 0.);
         assert_eq!(placed.hosts.len(), 2);
         assert!(placed.hosts[1].1.y > placed.rows[0].rect.y);
@@ -692,13 +714,11 @@ mod tests {
     }
 
     #[test]
-    fn the_top_row_holds_the_toggle_and_three_buttons_inside_48pt_and_the_footer_two() {
+    fn the_top_row_holds_the_toggle_and_three_buttons_inside_48pt() {
         let t = top(bar());
         assert!(t.toggle.x >= crate::header::LIGHTS_W && t.toggle.x + t.toggle.w < t.eye.x);
         assert!(t.eye.x + t.eye.w < t.palette.x && t.palette.x + t.palette.w < t.new.x && t.new.x + t.new.w <= WIDTH);
         assert!(t.new.y + t.new.h <= TOP_H);
-        let f = footer(bar());
-        assert!(f[0].x < f[1].x && f[1].y + f[1].h <= 600.);
     }
 
     fn window(id: &str, x: f32, sidebar: bool) -> DropWindow {
@@ -726,8 +746,8 @@ mod tests {
     #[test]
     fn another_hosts_tabs_take_no_drop() {
         let sections = [
-            Section { host: "local".into(), here: true, sessions: vec![("n1".into(), ids(2))] },
-            Section { host: "b".into(), here: false, sessions: vec![("n1".into(), vec!["r1".into()])] },
+            Section { host: "local".into(), here: true, sessions: vec![("n1".into(), ids(2))], collapsed: false, folded: vec![] },
+            Section { host: "b".into(), here: false, sessions: vec![("n1".into(), vec!["r1".into()])], collapsed: false, folded: vec![] },
         ];
         let placed = layout(&sections, bar(), 0.);
         let mut w = window("w1", 0., true);
@@ -737,7 +757,43 @@ mod tests {
         assert_eq!(space_target(20., away.y + 2., &all, None), SpaceDropTarget::Nothing);
         assert_eq!(pane_target(20., away.y + 2., &all, None, "p1", Some("s9")), PaneTarget::Nothing);
         // Under it, no session of this host is reached across it: the window's body takes the space.
-        assert_eq!(space_target(20., placed.new_session.y + 2., &all, None), SpaceDropTarget::Window("w1".into()));
+        let below = placed.elsewhere[0];
+        assert_eq!(space_target(20., below.y + below.h + 2., &all, None), SpaceDropTarget::Window("w1".into()));
+    }
+
+    #[test]
+    fn new_session_shows_under_an_empty_host_and_a_folded_host_shows_its_heading_alone() {
+        let host = |name: &str, sessions: Vec<(String, Vec<String>)>, collapsed| Section { host: name.into(), here: name == "local", sessions, collapsed, folded: vec![] };
+        let sections = [
+            host("local", vec![("n1".into(), ids(2))], false),
+            host("empty", vec![], false),
+            host("folded", vec![("a".into(), vec!["r1".into()])], true),
+            host("folded-empty", vec![], true),
+        ];
+        let placed = layout(&sections, bar(), 0.);
+        assert_eq!(placed.new_sessions.iter().map(|(h, _)| h.as_str()).collect::<Vec<_>>(), ["empty"]);
+        let (empty, folded) = (placed.hosts[1].1, placed.hosts[2].1);
+        assert_eq!(placed.new_sessions[0].1, Rect { x: PAD, y: empty.y + HOST_H, w: WIDTH - 2. * PAD, h: ROW_H });
+        assert_eq!(folded.y, empty.y + HOST_H + ROW_H + ROW_GAP + GROUP_GAP);
+        assert_eq!(placed.hosts[3].1.y, folded.y + HOST_H + GROUP_GAP);
+        assert!(placed.away.is_empty() && placed.labels.iter().all(|l| l.host == "local"));
+        assert_eq!(placed.content, placed.hosts[3].1.y + HOST_H - TOP_H);
+        let [new, fold] = heading_buttons(empty);
+        assert!(new.x + new.w <= fold.x && fold.x + fold.w <= empty.x + empty.w);
+        assert!(new.y >= empty.y && new.y + new.h <= empty.y + empty.h);
+    }
+
+    #[test]
+    fn a_folded_session_keeps_its_divider_and_drops_its_tabs() {
+        let section = |folded: Vec<String>| Section { host: "local".into(), here: true, sessions: vec![("n1".into(), ids(2)), ("n2".into(), vec!["t1".into()])], collapsed: false, folded };
+        let open = layout(&[section(vec![])], bar(), 0.);
+        let shut = layout(&[section(vec!["n1".into()])], bar(), 0.);
+        assert_eq!(shut.labels.len(), 2);
+        assert_eq!(shut.rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["t1"]);
+        assert_eq!(open.content - shut.content, 2. * (ROW_H + ROW_GAP));
+        assert_eq!(shut.labels[1].rect.y, shut.labels[0].rect.y + SESSION_H + 2. * SESSION_GAP);
+        assert!(shut.lists[0].rows.is_empty());
+        assert_eq!(session_fold_key("local", "n1"), "session:local:n1");
     }
 
     #[test]
@@ -785,17 +841,17 @@ mod tests {
     }
 
     #[test]
-    fn the_top_row_and_the_bottom_row_are_on_no_space() {
+    fn the_top_row_is_on_no_space() {
         let (w, placed) = scrolled_window(24, 100.);
         // The first tab is scrolled under the top row.
         assert!(placed.rows[0].rect.y < TOP_H);
         let top_y = placed.rows[0].rect.y + 2.;
         let all = [w];
-        for y in [20., top_y.max(1.).min(TOP_H - 1.), 580.] {
+        for y in [20., top_y.max(1.).min(TOP_H - 1.)] {
             assert_eq!(pane_target(20., y, &all, None, "p1", Some("s23")), PaneTarget::Nothing, "pane at y {y}");
             assert!(matches!(space_target(20., y, &all, None), SpaceDropTarget::Window(_)), "space at y {y}");
         }
-        assert!(space_at(&placed.rows, bar(), 20., 20.).is_none() && space_at(&placed.rows, bar(), 20., 580.).is_none());
+        assert!(space_at(&placed.rows, bar(), 20., 20.).is_none());
         // In the list a drop counts only the rows above it: the ones scrolled out above all count.
         let hidden_above = placed.rows.iter().filter(|r| r.rect.y + r.rect.h <= TOP_H).count();
         assert!(hidden_above > 0);

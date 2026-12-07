@@ -25,8 +25,14 @@ const FILE: &str = "devices.json";
 struct Device {
     id: String,
     name: String,
-    /// SHA-256 of the credential, lowercase hex.
+    /// SHA-256 of the credential, lowercase hex; empty once refused.
     hash: String,
+    /// The Tailscale node this device is, when it came in over the tailnet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    node: Option<String>,
+    /// A revoked tailnet node: kept, so Tailscale still naming its owner does not let it back in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    refused: bool,
     paired_ms: u64,
     last_seen_ms: u64,
     /// The phone's push token, once it has registered one.
@@ -181,6 +187,8 @@ impl Devices {
             id: id.clone(),
             name: name.chars().take(80).collect(),
             hash: hash(&credential),
+            node: None,
+            refused: false,
             paired_ms: at,
             last_seen_ms: at,
             push_token: None,
@@ -197,14 +205,65 @@ impl Devices {
         Ok((id, credential))
     }
 
-    /// The device `credential` belongs to.
-    pub fn authenticate(&self, credential: &str) -> Option<String> {
+    /// Give the client `name` on the tailnet node `node`, which Tailscale has already admitted,
+    /// its device: the id and a fresh credential. One node runs several clients (the Mac app,
+    /// `wheel`), each with its own device; a client seen before keeps its id, and every client of
+    /// a revoked node is refused.
+    pub fn enroll(&self, node: &str, name: &str) -> Result<(String, String), &'static str> {
+        let mut inner = self.inner.lock().unwrap();
+        let credential = random_hex();
+        let at = now_ms();
+        let before = inner.devices.clone();
+        if inner.devices.iter().any(|d| d.refused && d.node.as_deref() == Some(node)) {
+            return Err("this machine was revoked; run `wheel remote allow` on the server to let it back in");
+        }
+        let name: String = match name.trim() {
+            "" => "Device",
+            name => name,
+        }
+        .chars()
+        .take(80)
+        .collect();
+        let id = match inner.devices.iter_mut().find(|d| d.node.as_deref() == Some(node) && d.name == name) {
+            Some(device) => {
+                device.hash = hash(&credential);
+                device.last_seen_ms = at;
+                device.id.clone()
+            }
+            None => {
+                let id = format!("d{}", inner.next);
+                inner.next += 1;
+                inner.devices.push(Device {
+                    id: id.clone(),
+                    name,
+                    hash: hash(&credential),
+                    node: Some(node.to_string()),
+                    refused: false,
+                    paired_ms: at,
+                    last_seen_ms: at,
+                    push_token: None,
+                    activity_start: None,
+                    activities: BTreeMap::new(),
+                });
+                id
+            }
+        };
+        if !self.save(&inner) {
+            inner.devices = before;
+            return Err("the daemon could not save the device; check its instance directory");
+        }
+        Ok((id, credential))
+    }
+
+    /// The device `credential` belongs to: with `node`, the one that tailnet node was given; with
+    /// none, one paired by a code. Neither kind's credential opens the other's listener.
+    pub fn authenticate(&self, credential: &str, node: Option<&str>) -> Option<String> {
         let wanted = hash(credential);
         let inner = self.inner.lock().unwrap();
         inner
             .devices
             .iter()
-            .find(|d| same(&d.hash, &wanted))
+            .find(|d| !d.refused && d.node.as_deref() == node && same(&d.hash, &wanted))
             .map(|d| d.id.clone())
     }
 
@@ -214,7 +273,7 @@ impl Devices {
         inner
             .devices
             .iter()
-            .find(|d| d.id == id)
+            .find(|d| d.id == id && !d.refused)
             .map(|d| d.name.clone())
     }
 
@@ -296,17 +355,49 @@ impl Devices {
         }
     }
 
-    /// Forget `id`; false when no such device is paired.
-    pub fn revoke(&self, id: &str) -> bool {
+    /// Revoke `id`: the ids that stopped working, none when there is no such device. A paired
+    /// device is forgotten. A tailnet device takes every client on its node with it, each kept as
+    /// refused until [`Devices::allow`] lets the node back in.
+    pub fn revoke(&self, id: &str) -> Vec<String> {
         let mut inner = self.inner.lock().unwrap();
-        let before = inner.devices.len();
-        inner.devices.retain(|d| d.id != id);
-        inner.open.remove(id);
-        let removed = inner.devices.len() != before;
-        if removed {
-            self.save(&inner);
+        let Some(node) = inner.devices.iter().find(|d| d.id == id).map(|d| d.node.clone()) else {
+            return Vec::new();
+        };
+        let gone = match node {
+            Some(node) => {
+                let mut gone = Vec::new();
+                for device in inner.devices.iter_mut().filter(|d| d.node.as_deref() == Some(node.as_str())) {
+                    device.refused = true;
+                    device.hash.clear();
+                    device.push_token = None;
+                    device.activity_start = None;
+                    device.activities.clear();
+                    gone.push(device.id.clone());
+                }
+                gone
+            }
+            None => {
+                inner.devices.retain(|d| d.id != id);
+                vec![id.to_string()]
+            }
+        };
+        for id in &gone {
+            inner.open.remove(id);
         }
-        removed
+        self.save(&inner);
+        gone
+    }
+
+    /// Lift the refusal of the node the revoked tailnet device `id` is on, forgetting its rows;
+    /// false when `id` is not one.
+    pub fn allow(&self, id: &str) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        let Some(node) = inner.devices.iter().find(|d| d.id == id && d.refused).and_then(|d| d.node.clone()) else {
+            return false;
+        };
+        inner.devices.retain(|d| !(d.refused && d.node.as_deref() == Some(node.as_str())));
+        self.save(&inner);
+        true
     }
 
     /// Every paired device, newest pairing last.
@@ -318,6 +409,7 @@ impl Devices {
             .map(|d| {
                 let connected = inner.open.get(&d.id).copied().unwrap_or(0);
                 DeviceInfo {
+                    refused: d.refused,
                     id: d.id.clone(),
                     name: d.name.clone(),
                     paired_ms: d.paired_ms,
@@ -338,12 +430,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn two_clients_on_one_node_keep_separate_credentials_and_are_revoked_together() {
+        let dir = crate::test_support::scratch();
+        let devices = Devices::load(&dir);
+        let (app, app_key) = devices.enroll("nABC", "Wheel on mac").unwrap();
+        let (cli, cli_key) = devices.enroll("nABC", "wheel CLI on mac").unwrap();
+        assert_ne!(app, cli);
+        assert_eq!(devices.authenticate(&app_key, Some("nABC")), Some(app.clone()));
+        assert_eq!(devices.authenticate(&cli_key, Some("nABC")), Some(cli.clone()));
+        assert_eq!(devices.revoke(&cli), [app.clone(), cli.clone()]);
+        assert_eq!(devices.authenticate(&app_key, Some("nABC")), None);
+        assert!(devices.enroll("nABC", "a new name").is_err());
+        assert!(devices.allow(&app));
+        assert!(devices.list().is_empty());
+    }
+
+    #[test]
+    fn a_tailnet_node_keeps_its_device_and_a_revoked_one_stays_out_until_allowed() {
+        let dir = crate::test_support::scratch();
+        let devices = Devices::load(&dir);
+        let (id, first) = devices.enroll("nABC", "phone").unwrap();
+        let (again, second) = devices.enroll("nABC", "phone").unwrap();
+        assert_eq!(id, again);
+        assert_eq!(devices.authenticate(&first, Some("nABC")), None);
+        assert_eq!(devices.authenticate(&second, Some("nABC")), Some(id.clone()));
+        assert_eq!(devices.authenticate(&second, Some("nXYZ")), None, "a credential opens only its own node");
+        assert_eq!(devices.authenticate(&second, None), None, "a tailnet credential opens no remote listener");
+        assert_eq!(devices.revoke(&id), [id.clone()]);
+        assert_eq!(devices.authenticate(&second, Some("nABC")), None);
+        assert!(Devices::load(&dir).enroll("nABC", "phone").is_err());
+        assert_eq!(devices.revoke(&id), [id.clone()], "revoking twice");
+        assert!(devices.list()[0].refused, "never lifts the refusal");
+        assert!(devices.allow(&id));
+        assert!(devices.list().is_empty());
+        assert!(devices.enroll("nABC", "phone").is_ok());
+    }
+
+    #[test]
     fn a_token_pairs_one_device_once() {
         let dir = crate::test_support::scratch();
         let devices = Devices::load(&dir);
         let (token, _) = devices.issue();
         let (id, credential) = devices.redeem(&token, "Pierce's iPhone").unwrap();
-        assert_eq!(devices.authenticate(&credential), Some(id.clone()));
+        assert_eq!(devices.authenticate(&credential, None), Some(id.clone()));
         assert!(devices.redeem(&token, "Another phone").is_err());
         assert_eq!(devices.list().len(), 1);
         assert_eq!(devices.name(&id).as_deref(), Some("Pierce's iPhone"));
@@ -404,11 +533,11 @@ mod tests {
         let (first, first_credential) = devices.redeem(&a, "one").unwrap();
         let (_, second_credential) = devices.redeem(&b, "two").unwrap();
         let again = Devices::load(&dir);
-        assert_eq!(again.authenticate(&first_credential), Some(first.clone()));
-        assert!(again.revoke(&first));
-        assert_eq!(again.authenticate(&first_credential), None);
-        assert!(again.authenticate(&second_credential).is_some());
-        assert!(!again.revoke(&first));
+        assert_eq!(again.authenticate(&first_credential, None), Some(first.clone()));
+        assert_eq!(again.revoke(&first), [first.clone()]);
+        assert_eq!(again.authenticate(&first_credential, None), None);
+        assert!(again.authenticate(&second_credential, None).is_some());
+        assert!(again.revoke(&first).is_empty());
         let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
         assert!(
             !text.contains(&second_credential),

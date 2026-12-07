@@ -11,7 +11,7 @@
 command -v jq >/dev/null || { echo "the Mac checks need jq" >&2; exit 2; }
 APP="${WHEEL_MAC_APP:-$REPO/clients/gpui/target/app/Wheel.app}"
 [ -d "$APP" ] || { echo "missing $APP: run python3 clients/gpui/tools/build.py first" >&2; exit 2; }
-APP_BIN="$APP/Contents/MacOS/wheel-gpui"
+APP_BIN="$APP/Contents/MacOS/Wheel"
 DEBUG_PORT=""
 APP_HOME="$SCR/app-home"
 mkdir -p "$APP_HOME"

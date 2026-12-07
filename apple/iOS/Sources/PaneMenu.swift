@@ -38,20 +38,20 @@ struct PaneMenu<Label: View, Extra: View>: View {
                 }
             }
             Menu("Change kind", systemImage: "arrow.triangle.2.circlepath") {
-                Button("Empty", systemImage: "square.dashed") { changeKind { model.setKind(pane, .empty) } }
-                Button("Terminal", systemImage: "terminal") { changeKind { model.setKind(pane, .terminal) } }
+                Button { changeKind { model.setKind(pane, .empty) } } label: { PaneTile(.empty).label("Empty") }
+                Button { changeKind { model.setKind(pane, .terminal) } } label: { PaneTile.terminal.label("Terminal") }
                 ForEach(AgentInfo.pickable(model.agents), id: \.name) { agent in
                     Button {
                         changeKind { model.startPane(pane, .agent, agent: agent.name) }
                     } label: {
-                        AgentLogo.label(agent.name.capitalized, agent: agent.name)
+                        PaneTile.agent(agent.name).label(agent.name.capitalized)
                     }
                 }
-                Button("Artifact…", systemImage: "doc.text") {
+                Button {
                     model.listArtifacts()
                     pickingArtifact = true
-                }
-                Button("Browser…", systemImage: "safari") { askingForAddress = true }
+                } label: { PaneTile.artifact.label("Artifact…") }
+                Button { askingForAddress = true } label: { PaneTile.browser.label("Browser…") }
             }
             // A mirror's pushes are its source's, so only the source offers the switch.
             if !mirrored, model.serverOffer.has("pane_push") {

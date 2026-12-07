@@ -14,9 +14,11 @@ struct HomeView: View {
     @State private var searching = false
     @State private var search = ""
     @State private var agentsOpen = false
-    @State private var settingsOpen = false
-    @State private var settingsTab: SettingsTab = .global
-    @State private var settingsProject: String?
+    /// The gear's Settings while it is open: each opening is a new sheet, so the machine it opens on
+    /// (a check's launch variable) is the one it starts with.
+    @State private var settingsShown: SettingsOpening?
+    /// The machine whose ⋯ › Settings is open.
+    @State private var machineOpen: PhoneModel?
     @State private var newSpaceOn: PhoneModel?
     @State private var addServerOpen = false
     @State private var forgetting: PhoneModel?
@@ -38,7 +40,7 @@ struct HomeView: View {
             // With no host the list is empty and would otherwise take no width, squeezing the empty state.
             .frame(maxWidth: .infinity)
             .padding(.horizontal, Racks.Space.listSide)
-            .padding(.bottom, Self.barHeight + 24)
+            .padding(.bottom, Self.barHeight + Self.barFade)
         }
         .scrollDismissesKeyboard(.immediately)
         .accessibilityIdentifier("home")
@@ -66,8 +68,14 @@ struct HomeView: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
-        .sheet(isPresented: $settingsOpen) {
-            SettingsView(model: model, servers: servers, tab: $settingsTab, project: $settingsProject)
+        .sheet(item: $settingsShown) { opening in
+            SettingsView(servers: servers, opening: opening.route)
+        }
+        .sheet(item: $machineOpen) { server in
+            NavigationStack {
+                MachinePage(model: server, servers: servers)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { machineOpen = nil } } }
+            }
         }
         .sheet(item: $newSpaceOn) { server in NewSpaceSheet(model: server) }
         .sheet(isPresented: $addServerOpen, onDismiss: { servers.cancelAdding() }) {
@@ -156,6 +164,7 @@ struct HomeView: View {
                 newSessionName = ""
                 newSessionOn = server
             }
+            Button("Settings", systemImage: "gearshape") { machineOpen = server }
             Button("Add Remote Host…", systemImage: "plus") { addServerOpen = true }
             Divider()
             Button("Forget Server", systemImage: "xmark", role: .destructive) { forgetting = server }
@@ -308,9 +317,7 @@ struct HomeView: View {
         let waiting = servers.servers.contains { $0.needsYouCount > 0 }
         return HStack(spacing: Racks.Space.gapLarge) {
             barButton("gearshape", label: "Settings", id: "home settings") {
-                settingsTab = .global
-                if settingsProject == nil { settingsProject = model.spaces.first?.id }
-                settingsOpen = true
+                settingsShown = SettingsOpening(route: nil)
             }
             Spacer()
             barButton(searching ? "xmark" : "magnifyingglass", label: searching ? "Close search" : "Search", id: "home search") {
@@ -333,6 +340,20 @@ struct HomeView: View {
         .padding(.horizontal, Racks.Space.listSide + 4)
         .padding(.bottom, 8)
         .frame(height: Self.barHeight, alignment: .bottom)
+        .background { barFade }
+    }
+
+    /// The list fades into the page background above the buttons, which sit on that background.
+    private var barFade: some View {
+        let bg = Racks.Tone.bgList.color
+        return VStack(spacing: 0) {
+            LinearGradient(colors: [bg.opacity(0), bg], startPoint: .top, endPoint: .bottom)
+                .frame(height: Self.barFade)
+            bg
+        }
+        .padding(.top, -Self.barFade)
+        .ignoresSafeArea(edges: .bottom)
+        .allowsHitTesting(false)
     }
 
     private func barButton(_ symbol: String, label: String, id: String, action: @escaping () -> Void) -> some View {
@@ -351,6 +372,7 @@ struct HomeView: View {
 
     private static let barButton: CGFloat = 56
     private static let barHeight: CGFloat = 72
+    private static let barFade: CGFloat = 72
 
     private func connectionText(_ server: PhoneModel) -> String {
         switch server.connection {
@@ -368,8 +390,18 @@ struct HomeView: View {
     }
 
     /// Checks drive home through launch environment: `WHEEL_SHOW_SESSION=<server>/<session>` shows that server's session
-    /// by names, `WHEEL_START_SPACE=<name>` opens that space from home as a row's tap does, and `WHEEL_HOME_AGENTS=1`
-    /// opens the agents sheet.
+    /// by names, `WHEEL_START_SPACE=<name>` opens that space from home as a row's tap does, `WHEEL_HOME_AGENTS=1`
+    /// opens the agents sheet, `WHEEL_SETTINGS=1` opens the gear's Settings and
+    /// `WHEEL_SETTINGS=machine:<name>` that machine's row in it, `WHEEL_MACHINE=<name>` opens that machine's ⋯ › Settings,
+    /// `WHEEL_RENAME=<name>:<new name>` saves a new name as the Name screen's Save does, and `WHEEL_MOVE_SERVER=<from>,<to>`
+    /// moves a server as a drag in the gear's machine list does (`to` as `onMove` gives it).
+    /// Until every paired server is connected, or 30 seconds.
+    private func waitForServers() async {
+        for _ in 0 ..< 30 where servers.servers.contains(where: { !$0.isConnected }) {
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
     private func driveFromEnvironment() async {
         #if DEBUG
         let env = ProcessInfo.processInfo.environment
@@ -396,6 +428,30 @@ struct HomeView: View {
             }
         }
         if env["WHEEL_HOME_AGENTS"] == "1" { agentsOpen = true }
+        if let spec = env["WHEEL_MOVE_SERVER"]?.split(separator: ",").compactMap({ Int($0) }), spec.count == 2 {
+            await waitForServers()
+            servers.move(fromOffsets: IndexSet(integer: spec[0]), toOffset: spec[1])
+        }
+        if let spec = env["WHEEL_SETTINGS"] {
+            await waitForServers()
+            let name = spec.hasPrefix("machine:") ? String(spec.dropFirst("machine:".count)) : nil
+            let machine = name.flatMap { name in servers.servers.first { $0.serverName == name } }
+            Log.info("home: open settings\(machine.map { " on machine \($0.serverName)" } ?? "")")
+            settingsShown = SettingsOpening(route: machine.map { .machine($0) })
+        }
+        if let name = env["WHEEL_MACHINE"] {
+            await waitForServers()
+            machineOpen = servers.servers.first { $0.serverName == name }
+            Log.info("home: \(name) ⋯ › Settings\(machineOpen == nil ? ": no such machine" : "")")
+        }
+        if let spec = env["WHEEL_RENAME"], let colon = spec.firstIndex(of: ":") {
+            await waitForServers()
+            let (name, new) = (String(spec[..<colon]), String(spec[spec.index(after: colon)...]))
+            if let server = servers.servers.first(where: { $0.serverName == name }) {
+                Log.info("home: rename \(name) to \(new)")
+                server.setSetting(SettingField(layer: .global, key: "server.name"), to: new)
+            }
+        }
         #endif
     }
 }
@@ -418,7 +474,7 @@ private struct SpaceTile: View {
             }
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(Racks.Tone.surfaceRaised.color)
-                .overlay { icon(focused?.kind).padding(8) }
+                .overlay { PaneTile(focused?.kind ?? .empty).image(size: Racks.Space.tile - 12) }
                 .frame(width: Racks.Space.tile, height: Racks.Space.tile)
             Circle().fill(Racks.Tone.needsYou.color)
                 .overlay { Circle().strokeBorder(Racks.Tone.surfaceCard.color, lineWidth: 1.5) }
@@ -428,15 +484,6 @@ private struct SpaceTile: View {
         }
         .frame(width: Racks.Space.tile, height: Racks.Space.tile)
         .accessibilityHidden(true)
-    }
-
-    @ViewBuilder private func icon(_ kind: PaneKind?) -> some View {
-        switch kind {
-        case let .agent(_, harness, _)?: AgentLogo(agent: harness)
-        case let .terminal(_, found?)?: AgentLogo(agent: found.name)
-        case let kind?: Image(systemName: paneSymbol(kind)).resizable().scaledToFit().foregroundStyle(Racks.Tone.textSecondary.color)
-        case nil: Image(systemName: "square.dashed").resizable().scaledToFit().foregroundStyle(Racks.Tone.textTertiary.color)
-        }
     }
 }
 
@@ -457,3 +504,4 @@ struct CapsuleField<Field: View>: View {
         .padding(.top, 8)
     }
 }
+

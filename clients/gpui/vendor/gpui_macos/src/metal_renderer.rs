@@ -129,6 +129,7 @@ pub(crate) struct MetalRenderer {
     #[allow(clippy::arc_with_non_send_sync)]
     instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
     sprite_atlas: Arc<MetalAtlas>,
+    spinners: crate::spinner::Spinners,
     core_video_texture_cache: core_video::metal_texture_cache::CVMetalTextureCache,
     path_intermediate_texture: Option<metal::Texture>,
     path_intermediate_msaa_texture: Option<metal::Texture>,
@@ -347,6 +348,7 @@ impl MetalRenderer {
             unit_vertices,
             instance_buffer_pool,
             sprite_atlas,
+            spinners: Default::default(),
             core_video_texture_cache,
             path_intermediate_texture: None,
             path_intermediate_msaa_texture: None,
@@ -458,6 +460,8 @@ impl MetalRenderer {
             (viewport_size.width.ceil() as i32).into(),
             (viewport_size.height.ceil() as i32).into(),
         );
+        // The arcs follow the scene even when no drawable is free to show it.
+        let (_arcs, arcs_moved) = self.spinners.sync(scene, (&*layer as &metal::MetalLayerRef) as *const _ as cocoa::base::id, viewport_size.height.0 as f32);
         let drawable = if let Some(drawable) = layer.next_drawable() {
             drawable
         } else {
@@ -489,10 +493,13 @@ impl MetalRenderer {
                     let block = block.copy();
                     command_buffer.add_completed_handler(&block);
 
-                    if self.presents_with_transaction {
+                    if self.presents_with_transaction || arcs_moved {
+                        // A moved arc layer commits with `_arcs`; this frame joins that transaction.
+                        layer.set_presents_with_transaction(true);
                         command_buffer.commit();
                         command_buffer.wait_until_scheduled();
                         drawable.present();
+                        layer.set_presents_with_transaction(self.presents_with_transaction);
                     } else {
                         command_buffer.present_drawable(drawable);
                         command_buffer.commit();
@@ -595,6 +602,8 @@ impl MetalRenderer {
                     for chunk in pixels.chunks_exact_mut(4) {
                         chunk.swap(0, 2);
                     }
+                    let scale: f64 = unsafe { msg_send![&*layer, contentsScale] };
+                    crate::spinner::composite(scene, &mut pixels, width as usize, scale as f32);
 
                     return RgbaImage::from_raw(width, height, pixels).ok_or_else(|| {
                         anyhow::anyhow!("Failed to create RgbaImage from pixel data")

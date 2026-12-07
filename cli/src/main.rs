@@ -21,6 +21,7 @@ use futures_util::{SinkExt, StreamExt};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
+use wheel_proto::hosts::query_value as escape;
 use wheel_proto::{
     decode_bytes, encode_bytes, ArtifactScope, ClientMsg, ConfigKind, Dir, DirEntry, NewPaneKind,
     PaneView, ServerMsg, AgentEvent, AgentState, SettingInfo, SettingOrigin, StartKind,
@@ -164,23 +165,6 @@ enum Command {
     /// The window's title-row buttons: list them or press one.
     #[command(subcommand)]
     Title(TitleCommand),
-    /// Run a command the `[runner]` table of wheel.toml names, in a new terminal pane in the
-    /// space's directory, and print the pane. Without a name, list the commands. The table maps
-    /// any name you choose to a shell command, e.g. `build = "make -j8"`; a project's table
-    /// overrides this machine's, name by name.
-    Run {
-        /// The runner to start.
-        name: Option<String>,
-        /// The space whose directory runs it; the space of the calling pane, else required.
-        #[arg(long)]
-        space: Option<String>,
-        /// Print the list as JSON.
-        #[arg(long)]
-        json: bool,
-        /// Give the new pane the focus and show its space.
-        #[arg(long)]
-        focus: bool,
-    },
 }
 
 #[derive(Subcommand)]
@@ -323,8 +307,11 @@ enum RemoteCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Forget a paired device: its credential stops working and its connections close.
+    /// Forget a paired device: its credential stops working and its connections close. A tailnet
+    /// device stays listed as revoked and is refused until `remote allow`.
     Revoke { id: String },
+    /// Let a revoked tailnet device back in.
+    Allow { id: String },
     /// Print, as one JSON line, how a client that reached this machine over ssh connects to its
     /// wheeld: `{port, token, server, name}` for the local listener. Starts the installed wheeld
     /// when none answers. Clients run it on the far end of an `ssh://` address (ADR-0062).
@@ -1826,7 +1813,13 @@ async fn handshake(
         .max_frame_size(Some(64 << 20));
     let (ws, _) = tokio_tungstenite::client_async_with_config(request, io, Some(config))
         .await
-        .map_err(|e| Fail::Connect(format!("connect to {shown}: {e}")))?;
+        .map_err(|e| match &e {
+            tokio_tungstenite::tungstenite::Error::Http(reply) => match wheel_proto::hosts::refusal(reply.body().as_deref()) {
+                Some(why) => Fail::Connect(format!("{shown} refused: {why}")),
+                None => Fail::Connect(format!("connect to {shown}: {e}")),
+            },
+            _ => Fail::Connect(format!("connect to {shown}: {e}")),
+        })?;
     Ok(ws)
 }
 
@@ -1846,7 +1839,18 @@ fn read_token(token_file: Option<PathBuf>) -> Result<String, Fail> {
 /// Open a WebSocket to `url` (its query included), over TLS pinning `pin` when given. A wheeld
 /// too busy to take the connection would otherwise hold this command forever: the kernel
 /// completes the TCP handshake whether or not wheeld ever reads, so the whole dial has a deadline.
-async fn dial(url: &str, pin: Option<&str>) -> Result<Ws, Fail> {
+/// How a connection is secured.
+#[derive(Clone, Copy)]
+enum Trust<'a> {
+    /// The local listener: plain TCP.
+    Local,
+    /// A remote listener: TLS trusting only the certificate with this SHA-256.
+    Pinned(&'a str),
+    /// A tailnet node: TLS with ordinary certificate checks.
+    Public,
+}
+
+async fn dial(url: &str, trust: Trust<'_>) -> Result<Ws, Fail> {
     use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
     // Strip the query from what an error names: it carries the token.
     let shown = url.split('?').next().unwrap_or(url).to_string();
@@ -1862,17 +1866,21 @@ async fn dial(url: &str, pin: Option<&str>) -> Result<Ws, Fail> {
     let port = request
         .uri()
         .port_u16()
-        .unwrap_or(if pin.is_some() { 443 } else { 80 });
+        .unwrap_or(if matches!(trust, Trust::Local) { 80 } else { 443 });
     let open = async {
         let tcp = TcpStream::connect((host.as_str(), port))
             .await
             .map_err(|e| Fail::Connect(format!("connect to {shown}: {e}")))?;
         // Requests are small frames each answered before the next: Nagle would only hold them.
         let _ = tcp.set_nodelay(true);
-        let io: Box<dyn Io> = match pin {
+        let config = match trust {
+            Trust::Local => None,
+            Trust::Pinned(pin) => Some(wheel_proto::tls::pinned(pin).map_err(other)?),
+            Trust::Public => Some(wheel_proto::tls::public().map_err(other)?),
+        };
+        let io: Box<dyn Io> = match config {
             None => Box::new(tcp),
-            Some(pin) => {
-                let config = wheel_proto::tls::pinned(pin).map_err(other)?;
+            Some(config) => {
                 let name = tokio_rustls::rustls::pki_types::ServerName::try_from(host.clone())
                     .map_err(|e| Fail::Connect(format!("{shown}: {e}")))?;
                 let tls = tokio_rustls::TlsConnector::from(std::sync::Arc::new(config))
@@ -1907,7 +1915,7 @@ struct Conn {
 impl Conn {
     async fn open(url: &str, token_file: Option<PathBuf>) -> Result<Conn, Fail> {
         let token = read_token(token_file)?;
-        let ws = dial(&format!("{url}?token={token}"), None).await?;
+        let ws = dial(&format!("{url}?token={token}"), Trust::Local).await?;
         Ok(Conn::over(ws))
     }
 
@@ -1925,7 +1933,15 @@ impl Conn {
     /// (`token=<credential>`, or `pair=<token>` while pairing), over TLS that trusts only the
     /// certificate whose SHA-256 is `fingerprint`.
     async fn open_remote(url: &str, fingerprint: &str, query: &str) -> Result<Conn, Fail> {
-        let ws = dial(&format!("{url}?{query}"), Some(fingerprint)).await?;
+        let ws = dial(&format!("{url}?{query}"), Trust::Pinned(fingerprint)).await?;
+        Ok(Conn::over(ws))
+    }
+
+    /// A connection to the tailnet node at `url` presenting `query`.
+    async fn open_tailnet(url: &str, query: &str) -> Result<Conn, Fail> {
+        let socket = servers::Route::tailnet_socket(url)
+            .ok_or_else(|| Fail::Connect(format!("{url} is not a tailnet address")))?;
+        let ws = dial(&format!("{socket}?{query}"), Trust::Public).await?;
         Ok(Conn::over(ws))
     }
 
@@ -2275,8 +2291,12 @@ async fn open_server(
                 Err(why) => Err(Fail::Connect(why)),
             },
             servers::Route::Ssh => ssh::open(&address.url).await.map(|(conn, _)| conn),
-            // This build has no tailnet dial; such an address is passed over.
-            servers::Route::Tailnet => continue,
+            servers::Route::Tailnet => {
+                match servers::credential_get(list, &servers::Route::tailnet_credential(&server.id)) {
+                    Ok(credential) => Conn::open_tailnet(&address.url, &format!("token={credential}")).await,
+                    Err(why) => Err(Fail::Connect(why)),
+                }
+            }
         };
         let mut conn = match opened {
             Ok(conn) => conn,
@@ -2365,6 +2385,9 @@ async fn server_command(
         ServerCommand::Add { code, label } if code.starts_with("ssh://") => {
             server_add_ssh(&path, &mut list, code, label).await
         }
+        ServerCommand::Add { code, label } if servers::Route::of(&code) == Some(servers::Route::Tailnet) => {
+            server_add_tailnet(&path, &mut list, code, label).await
+        }
         ServerCommand::Add { code, label } => server_add(&path, &mut list, code, label).await,
         ServerCommand::Rename { server, label } => {
             let id = server_named(&list, &server)?.id.clone();
@@ -2378,6 +2401,7 @@ async fn server_command(
         ServerCommand::Remove { server } => {
             let gone = server_named(&list, &server)?.clone();
             servers::credential_delete(&path, &gone.id).map_err(Fail::Other)?;
+            servers::credential_delete(&path, &servers::Route::tailnet_credential(&gone.id)).map_err(Fail::Other)?;
             list.retain(|s| s.id != gone.id);
             servers::save(&path, &list).map_err(Fail::Other)?;
             println!("removed {} ({})", gone.label, gone.id);
@@ -2448,19 +2472,50 @@ async fn server_add(
     if let Some(label) = &label {
         servers::check_label(&[], label, "").map_err(Fail::Other)?;
     }
-    let name = format!("wheel CLI on {}", hostname());
-    let escape = |text: &str| -> String {
-        text.bytes()
-            .map(|b| match b {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                    (b as char).to_string()
-                }
-                _ => format!("%{b:02X}"),
-            })
-            .collect()
+    let query = format!("pair={}&name={}", escape(&code.token), escape(&device_name()));
+    let conn = Conn::open_remote(&code.url, &fingerprint, &query).await?;
+    let address = servers::Address {
+        route: servers::Route::Https,
+        url: code.url.clone(),
+        fingerprint,
+        device: String::new(),
     };
-    let query = format!("pair={}&name={}", escape(&code.token), escape(&name));
-    let mut conn = Conn::open_remote(&code.url, &fingerprint, &query).await?;
+    keep_paired(path, list, conn, label, address).await
+}
+
+/// Pair with the wheeld at a tailnet address, which asks for no code: Tailscale says who this is.
+async fn server_add_tailnet(
+    path: &std::path::Path,
+    list: &mut Vec<servers::Server>,
+    url: String,
+    label: Option<String>,
+) -> Result<(), Fail> {
+    if let Some(label) = &label {
+        servers::check_label(&[], label, "").map_err(Fail::Other)?;
+    }
+    let conn = Conn::open_tailnet(&url, &format!("pair=&name={}", escape(&device_name()))).await?;
+    let address = servers::Address {
+        route: servers::Route::Tailnet,
+        url,
+        fingerprint: String::new(),
+        device: String::new(),
+    };
+    keep_paired(path, list, conn, label, address).await
+}
+
+fn device_name() -> String {
+    format!("wheel CLI on {}", hostname())
+}
+
+/// Take the credential a pairing connection is sent and list its server under `address`, or
+/// refresh it when it is listed.
+async fn keep_paired(
+    path: &std::path::Path,
+    list: &mut Vec<servers::Server>,
+    mut conn: Conn,
+    label: Option<String>,
+    mut address: servers::Address,
+) -> Result<(), Fail> {
     // The server spends the token and sends the credential as the connection's first frame.
     let (device, credential, id) = loop {
         match conn.recv(LINK_WAIT).await? {
@@ -2473,16 +2528,22 @@ async fn server_add(
             None => return Err(Fail::Timeout("the server sent no credential".into())),
         }
     };
-    // The code is spent now: from here every failure leaves a device on the server, so says which.
+    // A code is spent now: from here a failure leaves its device on the server, so says which.
+    // A tailnet client that adds again gets the same device, and revoking it would lock this
+    // machine out.
+    let route = address.route;
     let orphan = |why: String| {
-        Fail::Other(format!(
-            "{why}; the server lists this device as {device}: run `wheel remote revoke {device}` there"
-        ))
+        Fail::Other(match route {
+            servers::Route::Tailnet => format!("{why}; add the address again"),
+            _ => format!(
+                "{why}; the server lists this device as {device}: run `wheel remote revoke {device}` there"
+            ),
+        })
     };
     if id.is_empty() {
         return Err(orphan(format!(
             "the wheeld at {} reports no id, so it cannot be told apart from another; restart it to update, then pair again",
-            code.url
+            address.url
         )));
     }
     servers::check_id(&id).map_err(orphan)?;
@@ -2495,13 +2556,13 @@ async fn server_add(
     let listed = list.iter().position(|s| s.id == id);
     let label = label_for(list, label, listed, &host.name, &id);
     servers::check_label(list, &label, &id).map_err(orphan)?;
-    servers::credential_set(path, &id, &credential).map_err(orphan)?;
-    let address = servers::Address {
-        route: servers::Route::Https,
-        url: code.url.clone(),
-        fingerprint,
-        device: device.clone(),
+    let key = match address.route {
+        servers::Route::Tailnet => servers::Route::tailnet_credential(&id),
+        _ => id.clone(),
     };
+    servers::credential_set(path, &key, &credential).map_err(orphan)?;
+    address.device = device.clone();
+    let url = address.url.clone();
     let before = list.clone();
     match listed {
         // Paired again: its other addresses stay, and this one is replaced or added.
@@ -2515,14 +2576,14 @@ async fn server_add(
             label: label.clone(),
             id: id.clone(),
             addresses: vec![address],
-            answered: Some(code.url),
+            answered: Some(url),
             enabled: true,
         }),
     }
     if let Err(why) = servers::save(path, list) {
         // The credential would sit in the Keychain with no entry naming it; a re-pair kept its old one.
         if listed.is_none() {
-            let _ = servers::credential_delete(path, &id);
+            let _ = servers::credential_delete(path, &key);
         }
         *list = before;
         return Err(orphan(why));
@@ -2721,6 +2782,7 @@ async fn remote_info(conn: &mut Conn) -> Result<(), Fail> {
         fingerprint,
         problem,
         server,
+        tailnet,
         ..
     } = conn
         .call(ClientMsg::RemoteInfo { req: Some(req) }, req)
@@ -2730,6 +2792,13 @@ async fn remote_info(conn: &mut Conn) -> Result<(), Fail> {
     };
     if !server.is_empty() {
         println!("server: {server}");
+    }
+    let state = serde_json::to_value(tailnet.state).map_err(other)?;
+    println!("tailnet: {}", state.as_str().unwrap_or_default());
+    for (key, value) in [("tailnet url", &tailnet.url), ("tailnet login", &tailnet.login_url), ("tailnet problem", &tailnet.problem)] {
+        if let Some(value) = value {
+            println!("{key}: {value}");
+        }
     }
     let Some(listen) = listen else {
         println!("remote access is off");
@@ -2808,7 +2877,9 @@ async fn remote_devices(conn: &mut Conn, json: bool) -> Result<(), Fail> {
             d.id,
             d.name,
             d.last_seen_ms,
-            if d.connected > 0 {
+            if d.refused {
+                "revoked: refused until `wheel remote allow`"
+            } else if d.connected > 0 {
                 "connected"
             } else {
                 "not connected"
@@ -5251,6 +5322,9 @@ async fn plugin_ls(conn: &mut Conn, space: Option<String>, json: bool) -> Result
         for pane in &plugin.panes {
             println!("  {}\t{}\t{}", pane.id, pane.title, pane.script);
         }
+        for view in &plugin.views {
+            println!("  view {}\t{}\t{}\t{}", view.id, view.title, view.icon, view.script);
+        }
     }
     Ok(())
 }
@@ -7236,6 +7310,9 @@ async fn run() -> ExitCode {
             Command::Remote(RemoteCommand::Pair { address, qr }) => remote_pair(&mut conn, address, qr).await,
             Command::Remote(RemoteCommand::Devices { json }) => remote_devices(&mut conn, json).await,
             Command::Remote(RemoteCommand::Revoke { id }) => remote_revoke(&mut conn, id).await,
+            Command::Remote(RemoteCommand::Allow { id }) => {
+                simple(&mut conn, |req| ClientMsg::DeviceAllow { req: Some(req), id }).await
+            }
             Command::Push(PushCommand::Test { event }) => push_test(&mut conn, event).await,
             Command::Push(PushCommand::Send { title, body, pane }) => {
                 simple(&mut conn, |req| ClientMsg::PushSend { req: Some(req), title, body, pane }).await
@@ -7471,40 +7548,6 @@ async fn run() -> ExitCode {
                 let req = conn.req();
                 conn.call(ClientMsg::TitleButtonPress { req: Some(req), space, id }, req)
                     .await?;
-                Ok(())
-            }
-            Command::Run { name: None, space, json, .. } => {
-                let space = default_space(&mut conn, space).await?;
-                let req = conn.req();
-                let ServerMsg::Runners { runners, .. } = conn
-                    .call(ClientMsg::RunnerLs { req: Some(req), space }, req)
-                    .await?
-                else {
-                    return Err(Fail::Other("unexpected reply to run".into()));
-                };
-                if json {
-                    println!("{}", serde_json::to_string_pretty(&runners).map_err(other)?);
-                } else {
-                    for r in &runners {
-                        println!("{}\t{}", r.name, r.command);
-                    }
-                }
-                Ok(())
-            }
-            Command::Run { name: Some(name), space, focus, .. } => {
-                let space = default_space(&mut conn, space).await?;
-                let req = conn.req();
-                let ServerMsg::Started { pane, .. } = conn
-                    .call_within(
-                        ClientMsg::Run { req: Some(req), name, space, focus },
-                        req,
-                        Duration::from_secs(70),
-                    )
-                    .await?
-                else {
-                    return Err(Fail::Other("unexpected reply to run".into()));
-                };
-                println!("{pane}");
                 Ok(())
             }
             Command::Guidance(GuidanceCommand::Show { agent }) => {

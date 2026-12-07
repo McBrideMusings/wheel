@@ -1,14 +1,24 @@
 #!/bin/bash
 # wheeld on the Linux host, the Mac's second deploy target (ADR-0058), split like the Mac's
 # (ADR-0020):
-#   linux-server.sh deploy    cross-compile wheeld, wheel and wheel-runner and stage them on the
-#                             host as ~/.local/share/<instance>/server/versions/<source hash>/,
-#                             never running them
+#   linux-server.sh deploy    cross-compile wheeld, wheel and wheel-commands and stage them on the
+#                             host as ~/.local/share/<instance>/server/versions/<source hash>-<cli>/
+#                             (<cli> is 8 hex of the sha256 of `wheel`, so a CLI-only change
+#                             stages a version of its own), never running them
 #   linux-server.sh restart   point `current` at the staged version, install the systemd --user
 #                             unit when it is missing or changed, restart it, and confirm the new
-#                             pid and the source hash `wheel status` reports
+#                             pid and the source hash `wheel status` reports. When the running
+#                             wheeld has the staged one's source and the unit is unchanged, only
+#                             `current` moves: wheeld runs `current/wheel` by path, so the new CLI
+#                             is live at once and no terminal ends. For the `wheel` instance it
+#                             also links ~/.local/bin/wheeld to `current/wheeld`
+#   linux-server.sh plugins   give the host this Mac's machine plugins (~/.wheel/plugins): each is
+#                             built for the host and copied in its checkout's shape to
+#                             ~/.local/share/<instance>/plugins/<repo>/ (tools/linux-plugins.py),
+#                             linked from the host's ~/.wheel/plugins/<id>, and a backend running
+#                             there is restarted; a plugin the Mac no longer has is unlinked
 # The host is WHEEL_LINUX_HOST (an ssh destination), read from ~/.claude/.env when not already
-# set; with none, both steps say so and do nothing. An unreachable host never fails the step: it
+# set; with none, every step says so and does nothing. An unreachable host never fails the step: it
 # prints the host as behind and exits 0 (a host that answers and then fails a step fails it), so the Mac's deploy and restart that call this still
 # succeed. WHEEL_LINUX_INSTANCE (default wheel), WHEEL_LINUX_LISTEN (default 127.0.0.1:7420) and
 # WHEEL_LINUX_ARGS (more wheeld arguments) let a check run a throwaway instance beside the real one.
@@ -17,8 +27,8 @@ set -euo pipefail
 
 STEP="${1:-}"
 case "$STEP" in
-  deploy | restart) ;;
-  *) echo "usage: linux-server.sh deploy|restart" >&2; exit 2 ;;
+  deploy | restart | plugins) ;;
+  *) echo "usage: linux-server.sh deploy|restart|plugins" >&2; exit 2 ;;
 esac
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 if [ -z "${WHEEL_LINUX_HOST+set}" ] && [ -f "$HOME/.claude/.env" ]; then
@@ -51,13 +61,14 @@ reach="$("${SSH[@]}" "$HOST" true 2>&1)" || { say "behind: unreachable ($(printf
 
 if [ "$STEP" = deploy ]; then
   BUILD_LOG="$LOG_DIR/deploy-linux-build.log"
-  say "building wheeld, wheel and wheel-runner for $TARGET; cargo's output is in $BUILD_LOG"
-  if ! (cd "$ROOT" && cargo zigbuild --release --target "$TARGET.2.41" -p wheeld -p wheel-cli -p wheel-runner) >"$BUILD_LOG" 2>&1; then
+  say "building wheeld, wheel and wheel-commands for $TARGET; cargo's output is in $BUILD_LOG"
+  if ! (cd "$ROOT" && cargo zigbuild --release --target "$TARGET.2.41" -p wheeld -p wheel-cli -p wheel-commands) >"$BUILD_LOG" 2>&1; then
     tail -5 "$BUILD_LOG"
     fail "build failed (see $BUILD_LOG); nothing was staged"
   fi
   # The files arrive as a tar on the same ssh, in a staging folder removed unless it becomes the
-  # version. The hash comes from the copied wheeld itself; a version that exists is never touched.
+  # version. Its name is the copied wheeld's own source hash and a digest of `wheel`, which that
+  # hash does not cover; a version that exists is never touched.
   stage="$(cat <<'EOF'
 set -e
 root="$HOME/.local/share/$1/server"
@@ -66,7 +77,7 @@ rm -rf "$root"/versions/.staging.*
 staging="$(mktemp -d "$root/versions/.staging.XXXXXX")"
 trap 'rm -rf "$staging"' EXIT
 tar -xf - -C "$staging"
-hash="$("$staging/wheeld" --source-hash)"
+hash="$("$staging/wheeld" --source-hash)-$(sha256sum "$staging/wheel" | cut -c1-8)"
 [ -e "$root/versions/$hash" ] || mv -T "$staging" "$root/versions/$hash"
 ln -sfn "versions/$hash" "$root/staged.new" && mv -T "$root/staged.new" "$root/staged"
 echo "staged=$hash"
@@ -74,7 +85,7 @@ echo "current=$(basename "$(readlink "$root/current" 2>/dev/null || echo none)")
 echo "pid=$(systemctl --user show -p MainPID --value "$1.service" 2>/dev/null || echo 0)"
 EOF
 )"
-  report="$(tar -C "$ROOT/target/$TARGET/release" -cf - wheeld wheel wheel-runner | remote "$stage")" ||
+  report="$(tar -C "$ROOT/target/$TARGET/release" -cf - wheeld wheel wheel-commands | remote "$stage")" ||
     fail "staging on the host failed; nothing new was staged"
   staged="$(sed -n 's/^staged=//p' <<<"$report")"
   current="$(sed -n 's/^current=//p' <<<"$report")"
@@ -84,6 +95,56 @@ EOF
   else
     say "staged $staged; running ${current} (pid $pid), so the host is behind until make restart-server-linux"
   fi
+  exit 0
+fi
+
+if [ "$STEP" = plugins ]; then
+  STAGING="$(mktemp -d)/plugins"
+  trap 'rm -rf "$(dirname "$STAGING")"' EXIT
+  BUILD_LOG="$LOG_DIR/deploy-linux-plugins-build.log"
+  say "building this Mac's machine plugins for $TARGET; the builds' output is in $BUILD_LOG"
+  if ! plan="$(wheel plugin ls --json | python3 "$ROOT/tools/linux-plugins.py" "$STAGING" "$TARGET" "$BUILD_LOG")"; then
+    tail -5 "$BUILD_LOG"
+    fail "building the plugins failed; nothing was copied"
+  fi
+  links="$(python3 -c 'import json,sys; print(" ".join(f"{k}={v}" for k, v in json.load(sys.stdin)["links"].items()))' <<<"$plan")"
+  filters=()
+  while IFS= read -r p; do [ -n "$p" ] && filters+=("--filter=P $p"); done < <(python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["protect"]))' <<<"$plan")
+  "${SSH[@]}" "$HOST" "mkdir -p .local/share/$INSTANCE/plugins" || fail "could not make the plugins folder on the host"
+  rsync -a --delete "${filters[@]}" -e "${SSH[*]}" "$STAGING/" "$HOST:.local/share/$INSTANCE/plugins/" ||
+    fail "copying the plugins to the host failed"
+  link="$(cat <<'EOF'
+set -e
+store="$HOME/.local/share/$1/plugins"
+dir="$HOME/.wheel/plugins"
+mkdir -p "$dir"
+shift 2
+keep=" "
+for pair in "$@"; do
+  id="${pair%%=*}"; keep="$keep$id "
+  # A folder someone installed by hand is theirs: never replaced.
+  if [ -e "$dir/$id" ] && [ ! -L "$dir/$id" ]; then echo "kept=$id"; continue; fi
+  ln -sfn "$store/${pair#*=}" "$dir/$id.new" && mv -T "$dir/$id.new" "$dir/$id"
+done
+for l in "$dir"/*; do
+  [ -L "$l" ] || continue
+  case "$(readlink "$l")" in "$store"/*) ;; *) continue ;; esac
+  case "$keep" in *" $(basename "$l") "*) ;; *) rm "$l"; echo "unlinked=$(basename "$l")" ;; esac
+done
+EOF
+)"
+  # shellcheck disable=SC2086
+  report="$(remote "$link" "$LISTEN" $links </dev/null)" || fail "linking the plugins on the host failed"
+  for u in $(sed -n 's/^unlinked=//p' <<<"$report"); do say "unlinked $u, which this Mac no longer has"; done
+  for k in $(sed -n 's/^kept=//p' <<<"$report"); do say "left $k alone: the host's ~/.wheel/plugins/$k is a folder, not a link this deploy made"; done
+  # A backend already running keeps its old binary until restarted; one never started starts on first use.
+  cli='"$HOME/.local/share/$1/server/current/wheel" --url "ws://$2/ws" --token-file "$HOME/.local/share/$1/token"'
+  listing="$(remote "$cli plugin ls --json" "$LISTEN" </dev/null)" || fail "wheel plugin ls failed on the host"
+  for id in $(python3 -c 'import json,sys; print(" ".join(p["id"] for p in json.load(sys.stdin) if p.get("scope") == "machine" and (p.get("backend") or {}).get("state") in ("running", "starting")))' <<<"$listing"); do
+    remote "$cli plugin restart \"\$3\"" "$LISTEN" "$id" </dev/null >/dev/null || fail "restarting the $id backend on the host failed"
+    say "restarted the $id backend"
+  done
+  say "plugins on the host: ${links:-none}"
   exit 0
 fi
 
@@ -97,7 +158,9 @@ if [ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null)" != yes ]; the
   echo "warning=lingering is off for $USER, so wheeld stops when the last session ends (loginctl enable-linger)"
 fi
 mkdir -p "$(dirname "$unit")"
+unit_changed=
 if [ "$(cat "$unit" 2>/dev/null)" != "$3" ]; then
+  unit_changed=1
   printf '%s\n' "$3" >"$unit.new" && mv -T "$unit.new" "$unit"
   systemctl --user daemon-reload
   echo "unit=installed $unit"
@@ -107,8 +170,21 @@ old="$(readlink "$root/current" 2>/dev/null || true)"
 new="$(readlink "$root/staged")"
 if [ -n "$old" ] && [ "$old" != "$new" ]; then ln -sfn "$old" "$root/previous.new" && mv -T "$root/previous.new" "$root/previous"; fi
 ln -sfn "$new" "$root/current.new" && mv -T "$root/current.new" "$root/current"
+# The host's own instance puts `wheeld` on the login PATH (Debian's ~/.profile adds ~/.local/bin),
+# so `wheeld pair` and `wheeld tailnet up` work as typed; the link follows `current`.
+if [ "$1" = wheel ]; then
+  mkdir -p "$HOME/.local/bin"
+  ln -sfn "$root/current/wheeld" "$HOME/.local/bin/wheeld.new" && mv -T "$HOME/.local/bin/wheeld.new" "$HOME/.local/bin/wheeld"
+fi
 systemctl --user enable --quiet "$1.service"
-systemctl --user restart "$1.service"
+# A version is <source hash>-<cli digest>; one named by the source hash alone predates the digest.
+old_source="$(basename "$old")"; old_source="${old_source%%-*}"
+new_source="$(basename "$new")"; new_source="${new_source%%-*}"
+if [ "$before" != 0 ] && [ -z "$unit_changed" ] && [ "$old_source" = "$new_source" ]; then
+  echo "kept=1"
+else
+  systemctl --user restart "$1.service"
+fi
 echo "before=$before"
 echo "version=$(basename "$new")"
 # wheeld is up once `wheel status` answers on its listener.
@@ -130,5 +206,10 @@ field() { sed -n "s/^$1=//p" <<<"$report"; }
 [ -z "$(field unit)" ] || say "$(field unit)"
 [ -z "$(field error)" ] || fail "$(field error)"
 source="$(field status | plutil -extract host.source raw -o - - 2>/dev/null || echo none)"
-say "restarted $INSTANCE.service: pid $(field before) -> $(field after), version $(field version), status reports source $source"
-[ "$source" = "$(field version)" ] || fail "the running wheeld reports source $source, not the version current names"
+version="$(field version)"
+if [ -n "$(field kept)" ]; then
+  say "moved current to $version; wheeld $source unchanged, pid $(field before) kept, so the new wheel is live and no terminal ended"
+else
+  say "restarted $INSTANCE.service: pid $(field before) -> $(field after), version $version, status reports source $source"
+fi
+[ "$source" = "${version%%-*}" ] || fail "the running wheeld reports source $source, not the version current names"

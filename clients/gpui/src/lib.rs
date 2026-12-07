@@ -1,5 +1,5 @@
 //! Wheel's GPUI client: a window over wheeld, drawn in Rust.
-pub use wheel_gpui_core::{artifact_page, cards, chat_links, command_palette, composer, conversations, crash_guard, daemon, debug, dictation, earlier, focus, footer, grid_drop, header, layout, link_menu, markdown, menubar, motion, native, pairing, pane_header, pane_picker, perms, popped, procs, racks, running, server, servers, settings, sidebar, speech_models, speech_settings, spoken, strip, switcher, tab_icons, toasts, transcript, tray, voice, windows};
+pub use wheel_gpui_core::{artifact_page, cards, chat_links, command_palette, composer, conversations, crash_guard, daemon, debug, dictation, earlier, focus, footer, grid_drop, header, layout, link_menu, markdown, menubar, motion, native, pairing, pane_header, pane_picker, perms, popped, procs, racks, running, server, servers, settings, sidebar, speech_models, speech_settings, spoken, strip, switcher, tab_icons, toasts, transcript, tray, view_pins, voice, windows};
 pub mod actions;
 pub mod appkit;
 pub mod browser;
@@ -247,9 +247,6 @@ pub fn create_window(
                     refresh_windows(cx);
                 })
                 .detach();
-                // Anything that notifies the client may change what a pane body shows, so every body
-                // draws again; a notify that reaches only a body (its working arc, its scroll) does not.
-                cx.observe_self(|client: &mut view::Client, cx| client.invalidate_bodies(cx)).detach();
                 // Speech is the app's: every window hears what it does, and redraws when it shows it.
                 if let Some(speech) = &speech {
                     cx.observe(speech, |client: &mut view::Client, speech, cx| {
@@ -446,10 +443,12 @@ pub async fn answer_debug(window: view::ClientWindow, request: &debug::Request, 
                 }
             })
         }
-        view::DebugAnswer::Click(native, pane, (x, y)) => {
+        view::DebugAnswer::Click(native, pane, (x, y), kind, clicks) => {
             let at = [f64::from(x), f64::from(y)];
-            let down = native.call(serde_json::json!({"op": "post_mouse", "kind": "down", "point": at}));
-            native.call(serde_json::json!({"op": "post_mouse", "kind": "up", "point": at}));
+            let down = native.call(serde_json::json!({"op": "post_mouse", "kind": kind.as_deref().unwrap_or("down"), "point": at, "clicks": clicks}));
+            if kind.is_none() {
+                native.call(serde_json::json!({"op": "post_mouse", "kind": "up", "point": at, "clicks": clicks}));
+            }
             window.update(cx, |_, _, cx| cx.notify())?;
             Ok(("200 OK".to_owned(), serde_json::json!({"pane": pane, "x": x, "y": y, "target": down["target"]})))
         }
@@ -694,35 +693,44 @@ pub fn open_window_as(
         windows::with(|r| r.place(endpoint.server(), space));
     }
     let window = create_window(cx, send, endpoint, prefer_session, prefer_space, hidden, opening, place)?;
-    pump(cx, window, incoming);
+    pump(cx, window, incoming, None);
     Ok(window)
 }
 
-/// Feed `window` its subscription's events. The window holds the task, so a new pump (a switch
-/// to another server) drops the old one and nothing the old connection buffered arrives after.
-fn pump(cx: &mut App, window: view::ClientWindow, mut incoming: daemon::Events) {
+/// Feed `window` its subscription's events. The window holds the task; a switch's pump waits
+/// beside the old one until `rebind` makes it the window's, so the old connection keeps the window
+/// live until then and nothing it buffered arrives after.
+/// The events from an `Up` through its `status` are delivered in one update, and a switch's
+/// `rebind` with them, so no frame draws the window between one wheeld's state and the next.
+fn pump(cx: &mut App, window: view::ClientWindow, mut incoming: daemon::Events, mut switch: Option<(daemon::Outbox, daemon::Endpoint, String)>) {
+    let switching = switch.is_some();
     let task = cx.spawn(async move |cx| {
+        let mut batch = daemon::UpBatch::default();
         while let Some(event) = incoming.next().await {
-            if cx.update(|cx| deliver(cx, window, event)).is_err() {
+            let ready = batch.take(event);
+            if ready.is_empty() {
+                continue;
+            }
+            let delivered = cx.update(|cx| {
+                if let Some((send, endpoint, session)) = switch.take() {
+                    window.update(cx, |client, _, _| client.rebind(send, endpoint, session))?;
+                    refresh_windows(cx);
+                }
+                ready.into_iter().try_for_each(|event| deliver(cx, window, event).map(drop))
+            });
+            if delivered.is_err() {
                 return;
             }
         }
     });
-    let _ = window.update(cx, |client, _, _| client.set_pump(task));
+    let _ = window.update(cx, |client, _, _| if switching { client.set_next_pump(task) } else { client.set_pump(task) });
 }
 
-/// Show `session` of `endpoint`'s wheeld in `window`: the window leaves its connection's
-/// subscription and subscribes to `endpoint`'s, as a window opened there would.
+/// Show `session` of `endpoint`'s wheeld in `window`: the window subscribes to `endpoint`'s
+/// connection, as a window opened there would, and moves there once that wheeld's state arrives.
 pub fn switch_server(cx: &mut App, window: view::ClientWindow, endpoint: daemon::Endpoint, session: String) {
     let (send, incoming) = connection(&endpoint).subscribe();
-    if window.update(cx, |client, _, cx| {
-        client.rebind(send, endpoint, session);
-        cx.notify();
-    }).is_err() {
-        return;
-    }
-    pump(cx, window, incoming);
-    refresh_windows(cx);
+    pump(cx, window, incoming, Some((send, endpoint, session)));
 }
 
 /// Hand `window` one thing its connection reported. A window command acts on other windows
@@ -957,6 +965,7 @@ pub fn open_saved(cx: &mut App, endpoint: daemon::Endpoint, space: Option<String
                 let handle = open_window_as(cx, endpoint, w.session, shown, hidden, Opening::Main, w.place)?;
                 let _ = handle.update(cx, |client, _, cx| {
                     client.set_sidebar(w.sidebar);
+                    client.sidebar_collapsed = w.collapsed.into_iter().collect();
                     client.set_window_name(w.name);
                     client.set_pinned(w.pinned);
                     client.restore_view(w.mode, w.zoomed);

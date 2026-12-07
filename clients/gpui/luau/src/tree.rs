@@ -9,7 +9,7 @@
 //! section.row>`. A node whose component changes is built again. A node keeps its `serial` while
 //! its identity survives, so two reads of a node are the same node when id and serial match.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde_json::{Map, Value as Json};
 
@@ -133,6 +133,11 @@ pub struct ViewTree {
     duplicate: Option<String>,
     next_serial: u64,
     touched: BTreeSet<String>,
+    /// Goes up with every reconcile or `set` that wrote a node.
+    revision: u64,
+    /// The nodes whose content takes the height its stack offers ([`Self::takes_height`]),
+    /// found once per write: a draw asks it of every node, and each answer walks the subtree.
+    tall: HashSet<String>,
 }
 
 /// One reconcile's working state: the nodes it may reuse and the ones it reached.
@@ -172,6 +177,11 @@ impl ViewTree {
         self.written
     }
 
+    /// Changes whenever a reconcile or `set` writes a node: equal revisions hold the same content.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub fn duplicate(&self) -> Option<&str> {
         self.duplicate.as_deref()
     }
@@ -194,6 +204,10 @@ impl ViewTree {
         }
         self.fills_pane = self.root().is_some_and(|r| self.fills(r));
         self.written = self.touched.len();
+        if self.written > 0 {
+            self.revision += 1;
+            self.find_tall();
+        }
     }
 
     fn serial(&mut self) -> u64 {
@@ -392,17 +406,18 @@ impl ViewTree {
     /// holding a child that stretches. Unlike [`Self::fills`], any frame on a List leaves it
     /// taking the height unless the frame gives one.
     pub fn takes_height(&self, n: &ViewNode) -> bool {
-        let scrolls = n.component == "Table"
-            || (n.component == "List" && n.string("direction") != Some("horizontal"))
-            || (n.component == "VideoStream" && !n.props.contains_key("height"));
-        scrolls || n.parts().iter().filter_map(|id| self.nodes.get(*id)).any(|c| self.stretches(c))
+        self.tall.contains(&n.id)
     }
 
     /// Whether node `n`, with its frames, takes the height its stack offers: its content's
     /// [`Self::takes_height`], then each frame in order, innermost first; a height or a numeric
     /// maxHeight stops it and a maxHeight of infinity starts it.
     pub fn stretches(&self, n: &ViewNode) -> bool {
-        let mut on = self.takes_height(n);
+        Self::framed_height(self.takes_height(n), n)
+    }
+
+    fn framed_height(content: bool, n: &ViewNode) -> bool {
+        let mut on = content;
         for f in n.modifiers().filter_map(|m| m.get("frame").and_then(Json::as_object)) {
             if f.contains_key("height") || f.get("maxHeight").is_some_and(Json::is_number) {
                 on = false;
@@ -412,6 +427,30 @@ impl ViewTree {
             }
         }
         on
+    }
+
+    /// Finds [`Self::takes_height`] for every node, children before parents.
+    fn find_tall(&mut self) {
+        fn visit<'a>(nodes: &'a HashMap<String, ViewNode>, n: &'a ViewNode, memo: &mut HashMap<&'a str, bool>) -> bool {
+            if let Some(&t) = memo.get(n.id.as_str()) {
+                return t;
+            }
+            let scrolls = n.component == "Table"
+                || (n.component == "List" && n.string("direction") != Some("horizontal"))
+                || (n.component == "VideoStream" && !n.props.contains_key("height"));
+            let mut tall = scrolls;
+            for c in n.parts().iter().filter_map(|id| nodes.get(*id)) {
+                // Every child is visited, so each node's answer is found whatever its parent's is.
+                tall |= ViewTree::framed_height(visit(nodes, c, memo), c);
+            }
+            memo.insert(&n.id, tall);
+            tall
+        }
+        let mut memo = HashMap::new();
+        for n in self.nodes.values() {
+            visit(&self.nodes, n, &mut memo);
+        }
+        self.tall = memo.into_iter().filter(|&(_, t)| t).map(|(id, _)| id.to_owned()).collect();
     }
 
     /// The script restarted: its next render's values all count as new, so each replaces what
@@ -446,6 +485,10 @@ impl ViewTree {
         }
         self.nodes.insert(id.to_owned(), node);
         self.written = self.touched.len();
+        if self.written > 0 {
+            self.revision += 1;
+            self.find_tall();
+        }
         true
     }
 

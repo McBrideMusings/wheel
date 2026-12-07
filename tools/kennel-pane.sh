@@ -5,7 +5,7 @@
 # file at that commit, and the Vault view offers install, copy and remove. Drives the pane through the app's debug
 # /plugin route (set, raise, state) and draws each state with `wheel pane shot`. Needs `kennel`, `jq` and `git` on PATH.
 #
-#   tools/kennel-pane.sh [path to a Wheel*.app holding wheel-gpui]
+#   tools/kennel-pane.sh [path to a Wheel*.app holding Contents/MacOS/Wheel]
 #   default: clients/gpui/target/app/Wheel.app
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -31,7 +31,7 @@ command -v kennel > /dev/null || { echo "FAIL kennel is not on PATH"; exit 1; }
 rm -rf "$T"
 mkdir -p "$T/support" "$T/logs" "$T/kennel" "$T/data" "$T/proj/.wheel/plugins" "$T/proj/.claude/skills/kplug-demo"
 : > "$T/machine.toml"
-cp "${KENNEL_CONFIG_DIR:-$HOME/.config/kennel}/config.toml" "$T/kennel/"
+"$ROOT/tools/kennel-scratch-config.sh" "$T/kennel" || { echo "FAIL the scratch kennel config"; exit 1; }
 : > "$T/kennel/routes"
 export KENNEL_CONFIG_DIR="$T/kennel" XDG_DATA_HOME="$T/data"
 MARK="kennel-pane.sh check skill $$"
@@ -58,7 +58,7 @@ w pane kind "$PANE" plugin --plugin kennel --plugin-pane kennel > /dev/null
 
 env -u WHEEL_SPACE -u WHEEL_PANE WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$PORT/ws" \
   WHEEL_TOKEN_FILE="$T/support/token" WHEEL_CLIENT_SPACE="$SPACE" \
-  "$APP/Contents/MacOS/wheel-gpui" --space "$SPACE" > "$T/app.out" 2>&1 &
+  "$APP/Contents/MacOS/Wheel" --space "$SPACE" > "$T/app.out" 2>&1 &
 PIDS+=($!)
 
 # q <python expression over d (the pane's /plugin answer), texts, comp, state and rows>: prints the expression's value, or "no state".

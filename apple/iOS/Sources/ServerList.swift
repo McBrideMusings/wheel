@@ -9,7 +9,7 @@ import WheelKit
 final class ServerList {
     static let shared = ServerList()
 
-    /// One per Keychain pairing, in the order they were paired.
+    /// One per Keychain pairing, in the Keychain list's order: paired order until the gear's machine list reorders it.
     private(set) var servers: [PhoneModel] = []
     /// The server whose session the phone shows.
     private(set) var shown: PhoneModel?
@@ -61,7 +61,7 @@ final class ServerList {
         }
         let saved = UserDefaults.standard.string(forKey: Self.shownKey)
         show(servers.first { $0.saved?.key == saved } ?? servers.first)
-        Log.info("servers: \(servers.count) paired, showing \(shown?.saved?.label ?? "none")")
+        Log.info("servers: \(servers.count) paired, showing \(shown?.saved?.label ?? "none"), order \(servers.map { $0.saved?.key ?? "?" }.joined(separator: " "))")
         #if DEBUG
         // `WHEEL_PAIR_JSON` is pasted pairing codes: one code's JSON, or a JSON array of them, each
         // added as Add Remote Host adds it.
@@ -87,6 +87,13 @@ final class ServerList {
         model.unpair()
         servers.removeAll { $0 === model }
         if shown === model { show(servers.first) }
+    }
+
+    /// The gear's machine list dragged servers to a new place: home lists them so, and the Keychain keeps it.
+    func move(fromOffsets source: IndexSet, toOffset destination: Int) {
+        servers.move(fromOffsets: source, toOffset: destination)
+        let status = PairingStore.order(servers.compactMap(\.saved))
+        Log.info("servers reordered: \(servers.map(\.serverName).joined(separator: ", ")) (keychain \(status))")
     }
 
     /// Show `session` of `model`'s server; the server shown before stops streaming.

@@ -19,7 +19,7 @@ pub enum Answer {
     Eval(u64, futures::channel::oneshot::Receiver<Result<String, String>>),
     /// A left click the caller sends through the window's views at a point from the window's top
     /// left, once the view is free (GPUI's own handlers update it), and the pane under that point.
-    Click(Rc<Native>, Option<String>, (f32, f32)),
+    Click(Rc<Native>, Option<String>, (f32, f32), Option<String>, i64),
 }
 
 fn ok(body: Value) -> Answer {
@@ -68,7 +68,8 @@ impl Client {
             "/web/eval" => {
                 let body: Value = serde_json::from_str(&request.body).unwrap_or_default();
                 let (Some(pane), Some(js)) = (body["pane"].as_str(), body["js"].as_str()) else { return refuse(BAD, "the body is {\"pane\": <id>, \"js\": <script>}") };
-                if !self.opened.get(pane).is_some_and(|kind| kind.starts_with("web:") || kind == "browser") {
+                // A plugin page's web embed answers under its key, `<pane>#<node>`.
+                if !self.opened.get(pane).is_some_and(|kind| kind.starts_with("web:") || kind == "browser") && !self.embed_slots.contains_key(pane) {
                     return refuse(MISSING, &format!("pane {pane} shows no artifact page or web page"));
                 }
                 self.log(format!("debug: web eval on {pane}"));
@@ -308,9 +309,15 @@ impl Client {
                         }
                     }
                 };
+                // `kind=down|drag|move|up` posts that one event instead of a click; `clicks=2` makes it a double click.
+                let kind = q("kind");
+                if kind.as_deref().is_some_and(|k| !matches!(k, "down" | "drag" | "move" | "up")) {
+                    return refuse(BAD, "kind is down, drag, move or up");
+                }
                 let under = self.pane_under(point.0, point.1);
-                self.log(format!("pane click {} at {},{}", under.as_deref().unwrap_or("nothing"), point.0, point.1));
-                return Answer::Click(self.native(), under, point);
+                self.log(format!("pane {} {} at {},{}", kind.as_deref().unwrap_or("click"), under.as_deref().unwrap_or("nothing"), point.0, point.1));
+                let clicks = q("clicks").and_then(|c| c.parse::<i64>().ok()).unwrap_or(1);
+                return Answer::Click(self.native(), under, point, kind, clicks);
             }
             "/link" => {
                 let (Some(agent), Some(label)) = (q("agent"), q("label")) else { return refuse(BAD, "agent=, label= and do=hover|click|reveal|open are required") };
@@ -349,6 +356,20 @@ impl Client {
                     Some("project") => {
                         let Some(id) = q("id") else { return refuse(BAD, "id= is required") };
                         self.select_settings_project(&id);
+                    }
+                    // The tailnet line's switch (`on=1|0`). `show=` draws a state no check can reach
+                    // without a tailnet login, until wheeld next reports the node.
+                    Some("tailnet") => match (q("on").as_deref(), q("show")) {
+                        (Some(on @ ("1" | "0")), None) => self.set_tailnet(on == "1"),
+                        (None, Some(show)) => {
+                            let Ok(state) = serde_json::from_value(json!(show)) else { return refuse(BAD, "show= is a tailnet state") };
+                            self.settings.devices.tailnet = wheel_proto::TailnetInfo { state, url: q("url"), login_url: q("login"), problem: q("problem") };
+                        }
+                        _ => return refuse(BAD, "on=1|0 or show=<state>"),
+                    },
+                    Some("allow") => {
+                        let Some(id) = q("id") else { return refuse(BAD, "id= is required") };
+                        self.allow_device(&id);
                     }
                     // Draws Folder access as when macOS granted the server a folder after it
                     // started and the running server still cannot open it, a state this Mac's
@@ -522,8 +543,8 @@ impl Client {
                 self.scroll_sidebar(to - self.sidebar_scroll);
                 None
             }
-            // A press on one of the sidebar's own controls: `id` is toggle, eye, palette, new,
-            // new-session, settings or add-host; `host=&space=` presses another host's tab instead.
+            // A press on one of the sidebar's own controls: `id` is toggle, views, palette, new, settings, add-host,
+            // new-session, fold, new-tab or fold-session; `host=&space=` presses another host's tab instead.
             "/sidebarpress" => {
                 if !self.sidebar_shown() {
                     return refuse(MISSING, "the sidebar is not showing");
@@ -537,13 +558,27 @@ impl Client {
                 } else {
                     match q("id").as_deref() {
                         Some("toggle") => self.press_title(&header::Hit::Sidebar),
-                        Some("eye") => self.press_title(&header::Hit::Eye),
+                        Some("views") => self.press_title(&header::Hit::Mode),
                         Some("palette") => self.press_title(&header::Hit::Palette),
                         Some("new") => self.press_title(&header::Hit::NewSpace),
-                        Some("new-session") => self.sidebar_new_session(),
                         Some("settings") => self.press_title(&header::Hit::Settings),
                         Some("add-host") => self.begin_add_server(),
-                        _ => return refuse(BAD, "id is toggle, eye, palette, new, new-session, settings or add-host, or space= with host="),
+                        // A host's New Session and fold: `host=` names it, this window's host when absent.
+                        Some("new-session") => {
+                            let host = q("host").unwrap_or_else(|| self.server().to_owned());
+                            self.sidebar_new_session(&host);
+                        }
+                        Some("fold") => {
+                            let host = q("host").unwrap_or_else(|| self.server().to_owned());
+                            self.fold_host(&host);
+                        }
+                        // A session divider's New Tab and fold: `session=` names it, on `host=` or this window's host.
+                        Some(id @ ("new-tab" | "fold-session")) => {
+                            let host = q("host").unwrap_or_else(|| self.server().to_owned());
+                            let Some(session) = q("session") else { return refuse(BAD, "session= is required with new-tab and fold-session") };
+                            if id == "new-tab" { self.sidebar_new_tab(&host, &session) } else { self.fold_session(&host, &session) }
+                        }
+                        _ => return refuse(BAD, "id is toggle, views, palette, new, settings, add-host, new-session, fold, new-tab or fold-session, or space= with host="),
                     }
                 }
                 None
@@ -773,6 +808,29 @@ impl Client {
                 self.press_title(&chip.hit);
                 None
             }
+            // The views pinned to the title row (ADR-0064): `modes=` a comma list of mode ids, first
+            // leftmost, and `count=` how many the row draws; what is absent keeps its value.
+            "/views/pins" => {
+                let mut pins = self.view_pins();
+                if let Some(modes) = q("modes") {
+                    pins.modes = modes.split(',').map(str::trim).filter(|m| !m.is_empty()).map(str::to_owned).collect();
+                }
+                if let Some(count) = q("count") {
+                    let Ok(n) = count.parse::<usize>() else { return refuse(BAD, "count is a number") };
+                    pins.count = n;
+                }
+                self.set_view_pins(pins);
+                None
+            }
+            // Settings › General › Views' drop: view `mode=` to place `index=` of the pins
+            // (`to=pinned`), or to More (`to=more`).
+            "/views/move" => {
+                let Some(mode) = q("mode") else { return refuse(BAD, "mode= is required") };
+                let pinned = match q("to").as_deref() { Some("pinned") => true, Some("more") => false, _ => return refuse(BAD, "to is pinned or more") };
+                let index = q("index").and_then(|i| i.parse().ok()).unwrap_or(usize::MAX);
+                self.move_view_pin(&mode, pinned, index);
+                None
+            }
             // The session or mode menu: open (`menu=session|mode`), close, or select a row (`item=`).
             "/titlemenu" => {
                 match q("action").as_deref() {
@@ -822,7 +880,7 @@ impl Client {
             "/mode" => {
                 let Some(mode) = q("mode") else { return refuse(BAD, "mode= is required") };
                 if !self.mode_offered(&mode) {
-                    return refuse(BAD, "mode is one the window offers: spaces, agents or a plugin mode of the shown space");
+                    return refuse(BAD, "mode is one the window offers: spaces or agents");
                 }
                 self.set_mode(&mode);
                 None
@@ -1100,7 +1158,9 @@ impl Client {
         out["pane_info"] = self.pane_info_json();
         out["pane_menu"] = json!(self.pane_menu.as_ref().map(|(pane, x, y, level)| json!({"pane": pane, "at": [x, y], "level": level, "items": self.header_menu(pane, *level).iter().map(|i| i.id.clone()).collect::<Vec<_>>()})));
         out["frames"] = json!(self.frames);
-        out["header_layout"] = self.header_layout.borrow().layout.choices_json();
+        // The turning arcs the window's layers show, and those the last snapshot drew, `[x, y, w, h]` in device pixels.
+        out["spinners"] = json!({"layers": gpui_macos::shown_spinners(), "snapshot": gpui_macos::imaged_spinners()});
+        out["header_layout"] = self.header_layout.borrow().choices_json();
         out["header_settings_kind"] = json!(self.header_settings_kind);
         out["builtins"] = self.builtins_json();
         out["grid_motion"] = self.motion_json();

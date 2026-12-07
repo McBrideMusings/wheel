@@ -1039,7 +1039,7 @@ fn install_wake_handler() {
         let mut action: libc::sigaction = std::mem::zeroed();
         action.sa_sigaction = wake as *const () as usize;
         libc::sigemptyset(&mut action.sa_mask);
-        action.sa_flags = 0;
+        action.sa_flags = libc::SA_ONSTACK;
         libc::sigaction(WAKE_SIGNAL, &action, std::ptr::null_mut());
     });
 }

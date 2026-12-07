@@ -52,11 +52,11 @@ eq ".codex-work has one weekly window, so the codex:5h meter draws nothing for i
 eq ".codex meters both of its windows" "$(strip_rows codex .codex)" '["5h","weekly"]'
 eq "two Claude logins: the folder and the billing print" "$(strip_labels claude .claude)" '[".claude","Max 20x"]'
 eq "two Codex logins: the folder and the plan print" "$(strip_labels codex .codex-work)" '[".codex-work","Prolite"]'
-eq "a meter row carries no pace or reset" "$(st -c '[.usage.strip[0].rows[0] | .level, .pace, .resets]')" '["meter",null,null]'
+check "a meter row carries its pace share, pace points and time to reset" wait_st '.usage.strip[0].rows[0] | (.pace | type) == "number" and (.pace_points | type) == "number" and (.resets | type) == "string"' 10
 shot "two"
 
 app_post "/usage?action=meter&row=claude:weekly&level=full" >/dev/null
-check "Full gives the weekly row a pace share and a reset clock" wait_st '[.usage.strip[] | select(.agent=="claude" and .account==".claude") | .rows[] | select(.id=="weekly")][0] | .level == "full" and (.pace | type) == "number" and (.resets | type) == "string"' 10
+check "Full still stores its level and keeps the row's pace and countdown" wait_st '[.usage.strip[] | select(.agent=="claude" and .account==".claude") | .rows[] | select(.id=="weekly")][0] | .level == "full" and (.pace | type) == "number" and (.resets | type) == "string"' 10
 echo "     $(st -c '[.usage.strip[] | select(.agent=="claude" and .account==".claude") | .rows[] | select(.id=="weekly")][0]')"
 eq "usage.meters holds the change in strip order" "$(w config get usage.meters)" "claude:5h:meter,claude:weekly:full,codex:5h:meter,codex:weekly:meter"
 shot "two-full"
