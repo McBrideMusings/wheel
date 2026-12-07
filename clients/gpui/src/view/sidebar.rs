@@ -214,8 +214,8 @@ impl Client {
         }
     }
     /// Escape closes the ••• menu or the filter being typed in; Return keeps what it filters.
-    pub(super) fn sidebar_key(&mut self, key: &str) -> bool {
-        if self.sidebar_more && key == "escape" {
+    pub(super) fn sidebar_key(&mut self, key: &str, command: bool) -> bool {
+        if key == "escape" && self.sidebar_more_rect().is_some() {
             self.sidebar_more = false;
             return true;
         }
@@ -225,7 +225,8 @@ impl Client {
         match key {
             "escape" => self.close_sidebar_filter(),
             "enter" => self.leave_sidebar_filter(),
-            _ => return false,
+            // Up, Down and Tab never reach the focused pane under the field.
+            _ => return !command,
         }
         true
     }
@@ -517,7 +518,8 @@ impl Client {
             frame: Rect { x: origin.0, y: origin.1, w: f32::MAX, h: f32::MAX },
             sidebar: self.sidebar_shown().then(|| at(self.sidebar_rect())),
             rows: placed.as_ref().map_or_else(Vec::new, |p| p.rows.iter().map(|r| at(r.rect)).collect()),
-            lists: placed.as_ref().map_or_else(Vec::new, |p| p.lists.iter().map(|l| DropCard { frame: at(l.frame), rows: l.rows.iter().map(|r| at(*r)).collect(), ..l.clone() }).collect()),
+            // A filtered list has no true position to insert at: a drop there only moves the tab to the window.
+            lists: placed.as_ref().filter(|_| self.sidebar_query().is_empty()).map_or_else(Vec::new, |p| p.lists.iter().map(|l| DropCard { frame: at(l.frame), rows: l.rows.iter().map(|r| at(*r)).collect(), ..l.clone() }).collect()),
             elsewhere: placed.as_ref().map_or_else(Vec::new, |p| p.elsewhere.iter().map(|r| at(*r)).collect()),
             list: at(sidebar::list_rect(self.sidebar_rect())),
         }
@@ -1203,6 +1205,7 @@ impl Client {
         self.close_space_menu();
         // One name field at a time: the window's or a session's goes.
         self.cancel_name_edit();
+        self.leave_sidebar_filter();
         self.rename = Some(Rename { space: space.to_owned(), pane: None, draft: name, error: None, req: None });
     }
     /// Edit `pane`'s name in its header, starting from the name it shows.
@@ -1211,6 +1214,7 @@ impl Client {
         let Some(leaf) = self.leaf(pane) else { return };
         self.close_pane_menu();
         self.cancel_name_edit();
+        self.leave_sidebar_filter();
         let draft = leaf.name.clone().or(leaf.title.clone()).unwrap_or_default();
         self.rename = Some(Rename { space, pane: Some(pane.to_owned()), draft, error: None, req: None });
     }
@@ -1456,11 +1460,11 @@ impl Client {
         let placed = self.sidebar_layout();
         let top = sidebar::top(r, self.fullscreen);
         let rect = |r: Rect| json!([r.x, r.y, r.w, r.h]);
+        let foot = sidebar::foot(r, self.sidebar_filter.is_some());
         json!({
             "open": self.sidebar_open, "shown": self.sidebar_shown(), "frame": [r.x, r.y, r.w, r.h], "rows": rows,
             "top": {"toggle": rect(top.toggle), "eye": rect(top.eye), "palette": rect(top.palette), "new": rect(top.new)},
-            "foot": {"filter": rect(sidebar::foot(r, self.sidebar_filter.is_some()).filter), "new_session": rect(sidebar::foot(r, self.sidebar_filter.is_some()).new_session),
-                "add_host": sidebar::foot(r, self.sidebar_filter.is_some()).add_host.map(rect), "settings": sidebar::foot(r, self.sidebar_filter.is_some()).settings.map(rect)},
+            "foot": {"filter": rect(foot.filter), "new_session": rect(foot.new_session), "add_host": foot.add_host.map(rect), "settings": foot.settings.map(rect)},
             "filter": self.sidebar_filter.as_ref().map(|f| json!({"query": f.query, "typing": f.typing})),
             "collapsed_top": top.collapsed, "more_open": self.sidebar_more, "width": self.sidebar_width,
             "scroll": self.sidebar_scroll, "content": placed.content, "list": [r.x, sidebar::TOP_H, r.w, sidebar::list_height(r)],
@@ -1979,7 +1983,6 @@ fn describe_away(away: &PaneAway) -> String {
     }
 }
 
-/// A tab row's name, cut with an ellipsis so it never moves the ••• beside it.
 /// The filter's field while it is open: what it holds, and whether it has the keyboard.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SidebarFilter {
@@ -2007,6 +2010,7 @@ fn lit(name: &str, query: &str) -> gpui::StyledText {
     gpui::StyledText::new(name.to_owned()).with_highlights(found)
 }
 
+/// A tab row's name, cut with an ellipsis so it never moves the ••• beside it.
 fn sidebar_name(name: &str, query: &str, colour: u32) -> gpui::AnyElement {
     div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).text_color(rgb(colour)).child(lit(name, query)).into_any_element()
 }

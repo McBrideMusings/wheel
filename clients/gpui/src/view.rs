@@ -1633,7 +1633,7 @@ impl Client {
     /// it closes the space, title and pane menus and the tray list, and ends a rename outside its
     /// row, as a click away does. True when something closed.
     fn press_away(&mut self, x: f32, y: f32) -> bool {
-        let mut closed = false;
+        let mut closed = self.sidebar_press_outside(x, y);
         if self.space_menu.is_some() {
             self.close_space_menu();
             closed = true;
@@ -2128,9 +2128,6 @@ impl Client {
                 return self.settings_key(&k.key);
             }
         }
-        if self.sidebar_key(&k.key) {
-            return true;
-        }
         // The sheet's own chord closes it, as the Swift app's toggle does.
         if self.shortcuts_open && let Some(chord) = crate::keymap::KeyChord::from_keystroke(k) && self.keymap.action(&chord) == Some("shortcuts") {
             self.close_shortcuts();
@@ -2167,6 +2164,9 @@ impl Client {
             return true;
         }
         if self.overlay_key(&k.key) {
+            return true;
+        }
+        if self.sidebar_key(&k.key, k.modifiers.platform || k.modifiers.control) {
             return true;
         }
         if k.modifiers.platform && k.key == "c" && self.copy_selection(cx) {

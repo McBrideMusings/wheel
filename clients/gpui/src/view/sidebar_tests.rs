@@ -60,6 +60,9 @@ fn a_narrow_sidebar_folds_its_buttons_and_the_filter_takes_typing(cx: &mut TestA
     rig.cx.run_until_parked();
     let held = rig.window.update(&mut rig.cx, |c, _, _| c.sidebar_filter.clone()).unwrap().expect("the filter is open");
     assert_eq!((held.query.as_str(), held.typing), ("zq", true));
+    let taken = rig.window.update(&mut rig.cx, |c, _, _| (c.sidebar_key("up", false), c.sidebar_key("tab", false), c.sidebar_key("k", true))).unwrap();
+    assert_eq!(taken, (true, true, false), "the field keeps Up and Tab and lets chords through");
+    assert!(rig.window.update(&mut rig.cx, |c, _, _| c.drop_window((0., 0.)).lists.is_empty()).unwrap(), "a filtered list takes no insert");
     click(&mut rig, 600., 300.);
     assert!(!rig.window.update(&mut rig.cx, |c, _, _| c.sidebar_filter.as_ref().unwrap().typing).unwrap(), "a press in the grid takes the keyboard back");
     click(&mut rig, filter.x + 30., filter.y + 10.);
