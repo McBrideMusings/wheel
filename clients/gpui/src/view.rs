@@ -13,6 +13,8 @@ mod commands;
 mod composer;
 #[cfg(test)]
 mod composer_tests;
+#[cfg(test)]
+mod sidebar_tests;
 mod charts;
 mod conversations;
 mod debug;
@@ -494,6 +496,12 @@ pub struct Client {
     pub sidebar_open: bool,
     /// The hosts folded in the sidebar, by `Endpoint::server` key.
     pub sidebar_collapsed: std::collections::BTreeSet<String>,
+    /// The sidebar's width, set by dragging its right edge.
+    pub sidebar_width: f32,
+    /// The window is full screen (read each frame): the traffic lights are hidden.
+    pub fullscreen: bool,
+    /// Set while the sidebar's edge is held.
+    sidebar_resizing: bool,
     /// How far the sidebar's list is scrolled up, in points.
     pub sidebar_scroll: f32,
     /// The sidebar's symbols are in the cache.
@@ -654,7 +662,7 @@ impl Client {
             session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
-            sidebar_open: false, sidebar_collapsed: Default::default(), sidebar_scroll: 0., sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
+            sidebar_open: false, sidebar_width: crate::sidebar::WIDTH, fullscreen: false, sidebar_resizing: false, sidebar_collapsed: Default::default(), sidebar_scroll: 0., sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
             window_name: None, name_edit: None, pending_show: None, title_set: String::new(), little: false, pump: None, next_pump: None,
         }
     }
@@ -2598,6 +2606,15 @@ impl Client {
             self.move_drag(x, y);
             cx.notify();
         }
+        if self.sidebar_resizing {
+            // A release GPUI never saw ends the drag where it is.
+            if e.pressed_button.is_none() {
+                self.end_sidebar_edge();
+            } else {
+                self.move_sidebar_edge(x);
+            }
+            cx.notify();
+        }
         if self.tray_drag.is_some() {
             if e.pressed_button.is_none() {
                 self.tray_release(x, y);
@@ -2632,6 +2649,7 @@ impl Client {
     /// The button came up anywhere in the window.
     pub(super) fn window_mouse_up(&mut self, e: &MouseUpEvent, cx: &mut Context<Self>) {
         self.end_drag();
+        self.end_sidebar_edge();
         self.end_card_drag();
         self.surface_release();
         self.tray_release(f32::from(e.position.x), f32::from(e.position.y));
@@ -3006,6 +3024,7 @@ impl Render for Client {
         let frame_began = std::time::Instant::now();
         let v = window.viewport_size();
         self.viewport = (f32::from(v.width), f32::from(v.height));
+        self.fullscreen = window.is_fullscreen();
         self.sync_tasks();
         if self.any_task_running() {
             self.redraw_in(1000, cx);
@@ -3218,17 +3237,17 @@ impl Render for Client {
             root = root.children(self.tray_elements(cx));
         }
         if !little && self.sidebar_shown() && self.session_id.is_some() && !matches!(self.link, Link::Incompatible { .. }) {
-            root = root.child(self.sidebar_element(cx));
+            root = root.child(self.sidebar_element(cx)).child(self.sidebar_resize_strip(cx));
         }
         root = root.children(self.preview_card()).children(self.pane_menu_overlay(cx)).children(self.message_menu_overlay(cx)).children(self.link_menu_overlay(cx)).children(self.title_overlays(cx)).children(self.space_menu_overlay(cx)).children(self.space_drop_outline()).children(self.drag_chip()).children(self.space_drag_capture(cx));
         // While a card, a divider or a pane is dragged, a layer over the whole window takes the
         // pointer: a card's backdrop occludes the root, whose listeners hear only a pointer over nothing else.
-        if self.card_drag.is_some() || self.drag.is_some() || self.pane_drag.is_some() || self.tray_drag.is_some() || self.surface_holds_pointer() {
+        if self.card_drag.is_some() || self.drag.is_some() || self.sidebar_resizing || self.pane_drag.is_some() || self.tray_drag.is_some() || self.surface_holds_pointer() {
             let resize = self.card_drag.as_ref().is_some_and(|d| d.resize);
             let layer = div().absolute().left_0().top_0().size_full().occlude()
                 .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.window_mouse_move(e, cx)))
                 .on_mouse_up(MouseButton::Left, cx.listener(|this, e: &MouseUpEvent, _, cx| this.window_mouse_up(e, cx)));
-            root = root.child(if resize { layer.cursor_crosshair() } else { layer });
+            root = root.child(if resize { layer.cursor_crosshair() } else if self.sidebar_resizing { layer.cursor_col_resize() } else { layer });
         }
         let (w, h) = self.viewport;
         if space_held && let Some(space) = self.space_id.clone() {

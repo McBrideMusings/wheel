@@ -2,7 +2,17 @@
 //! pane would land, what a space's menu offers. The view draws it and the hidden check reads it.
 use crate::layout::Rect;
 
+/// The sidebar's width until the person drags its edge.
 pub const WIDTH: f32 = crate::racks::desktop::SIDEBAR_WIDTH;
+/// The narrowest and widest a dragged sidebar goes.
+pub const MIN_WIDTH: f32 = 260.0;
+pub const MAX_WIDTH: f32 = 480.0;
+/// The width a drag to window x `x` gives, kept inside the limits.
+pub fn width_at(x: f32) -> f32 {
+    x.clamp(MIN_WIDTH, MAX_WIDTH)
+}
+/// The width of the strip centred on the sidebar's right edge that a press drags.
+pub const EDGE_GRAB: f32 = 8.0;
 /// A tab row's height: one space of a session.
 pub const ROW_H: f32 = crate::racks::desktop::SIDEBAR_ROW;
 pub const ROW_GAP: f32 = 2.0;
@@ -10,6 +20,8 @@ pub const ROW_GAP: f32 = 2.0;
 pub const PAD: f32 = 10.0;
 /// The top row's height: the traffic lights, the toggle, the eye, the ⌘ and the +.
 pub const TOP_H: f32 = crate::header::HEIGHT;
+/// The bottom row's height: Add Remote Host and Settings.
+pub const FOOT_H: f32 = TOP_H;
 /// A host's heading, and a session's divider under it.
 pub const HOST_H: f32 = 26.0;
 pub const SESSION_H: f32 = 26.0;
@@ -103,12 +115,6 @@ pub fn heading_buttons(heading: Rect) -> [Rect; 2] {
     [Rect { x: fold.x - HEAD_BUTTON - 2.0, ..fold }, fold]
 }
 
-/// Add Remote Host on the first host's heading, left of New Session so the two hover buttons keep their places.
-pub fn heading_add_host(heading: Rect) -> Rect {
-    let [new, _] = heading_buttons(heading);
-    Rect { x: new.x - HEAD_BUTTON - 2.0, ..new }
-}
-
 /// The tiles behind a tab's first pane tile, for a tab of `panes` panes with a `tile` point tile:
 /// back first, each relative to the front tile's top left.
 pub fn stack(panes: usize, tile: f32) -> Vec<Rect> {
@@ -118,9 +124,9 @@ pub fn stack(panes: usize, tile: f32) -> Vec<Rect> {
         .collect()
 }
 
-/// The height of the list's window: below the top row.
+/// The height of the list's window: between the top row and the bottom row.
 pub fn list_height(sidebar: Rect) -> f32 {
-    (sidebar.h - TOP_H).max(0.0)
+    (sidebar.h - TOP_H - FOOT_H).max(0.0)
 }
 
 /// How far the list can scroll.
@@ -141,20 +147,30 @@ pub struct Top {
     pub eye: Rect,
     pub palette: Rect,
     pub new: Rect,
-    /// Settings, at the row's right end, where the bottom row's gear was.
+}
+
+/// The bottom row's controls: Add Remote Host at the left edge, Settings at the right.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Foot {
+    pub add_host: Rect,
     pub settings: Rect,
 }
 
-pub fn top(sidebar: Rect) -> Top {
+pub fn foot(sidebar: Rect) -> Foot {
+    let y = sidebar.y + sidebar.h - FOOT_H + (FOOT_H - BUTTON) / 2.0;
+    let at = |x: f32| Rect { x, y, w: BUTTON, h: BUTTON };
+    Foot { add_host: at(sidebar.x + PAD), settings: at(sidebar.x + sidebar.w - PAD - BUTTON) }
+}
+
+pub fn top(sidebar: Rect, fullscreen: bool) -> Top {
     let y = sidebar.y + (TOP_H - BUTTON) / 2.0;
     let at = |x: f32| Rect { x, y, w: BUTTON, h: BUTTON };
     let right = sidebar.x + sidebar.w - PAD;
     Top {
-        toggle: at(sidebar.x + crate::header::LIGHTS_W + 8.0),
-        settings: at(right - BUTTON),
-        new: at(right - 2.0 * BUTTON - 4.0),
-        palette: at(right - 3.0 * BUTTON - 8.0),
-        eye: at(right - 4.0 * BUTTON - 12.0),
+        toggle: at(sidebar.x + crate::header::toggle_x(fullscreen)),
+        new: at(right - BUTTON),
+        palette: at(right - 2.0 * BUTTON - 4.0),
+        eye: at(right - 3.0 * BUTTON - 8.0),
     }
 }
 
@@ -626,6 +642,13 @@ mod tests {
         (1..=n).map(|i| format!("s{i}")).collect()
     }
     #[test]
+    fn a_dragged_width_stays_between_the_limits() {
+        assert_eq!(width_at(10.), MIN_WIDTH);
+        assert_eq!(width_at(320.), 320.);
+        assert_eq!(width_at(2000.), MAX_WIDTH);
+    }
+
+    #[test]
     fn a_tab_menu_offers_only_the_moves_and_marks_that_apply() {
         let held = ids(2);
         let items = tab_menu("s1", &held, false, false, true);
@@ -715,10 +738,18 @@ mod tests {
 
     #[test]
     fn the_top_row_holds_the_toggle_and_three_buttons_inside_48pt() {
-        let t = top(bar());
+        let t = top(bar(), false);
         assert!(t.toggle.x >= crate::header::LIGHTS_W && t.toggle.x + t.toggle.w < t.eye.x);
+        let full = top(bar(), true);
+        assert_eq!(full.toggle.x, crate::header::MARGIN, "in full screen the toggle sits at the left edge");
+        let narrow = top(Rect { x: 0., y: 0., w: MIN_WIDTH, h: 600. }, false);
+        assert!(narrow.toggle.x + narrow.toggle.w < narrow.eye.x, "the narrowest sidebar keeps its buttons apart");
         assert!(t.eye.x + t.eye.w < t.palette.x && t.palette.x + t.palette.w < t.new.x && t.new.x + t.new.w <= WIDTH);
         assert!(t.new.y + t.new.h <= TOP_H);
+        let f = foot(bar());
+        let list = list_rect(bar());
+        assert!(f.add_host.y >= list.y + list.h && f.settings.y + f.settings.h <= bar().y + bar().h, "the bottom row sits under the list");
+        assert!(f.add_host.x + f.add_host.w < f.settings.x);
     }
 
     fn window(id: &str, x: f32, sidebar: bool) -> DropWindow {

@@ -20,6 +20,8 @@ pub struct Record {
     /// The space shown.
     pub active: Option<String>,
     pub sidebar: bool,
+    /// The sidebar's width in points.
+    pub sidebar_width: f32,
     /// The hosts folded in its sidebar, by `Endpoint::server` key.
     pub collapsed: Vec<String>,
     /// The pin: the window floats over every other.
@@ -31,7 +33,7 @@ pub struct Record {
 }
 impl Default for Record {
     fn default() -> Self {
-        Self { id: String::new(), server: crate::daemon::LOCAL.into(), name: None, session: None, active: None, sidebar: false, collapsed: vec![], pinned: false, mode: "spaces".into(), zoomed: None }
+        Self { id: String::new(), server: crate::daemon::LOCAL.into(), name: None, session: None, active: None, sidebar: false, sidebar_width: crate::sidebar::WIDTH, collapsed: vec![], pinned: false, mode: "spaces".into(), zoomed: None }
     }
 }
 

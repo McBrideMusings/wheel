@@ -118,8 +118,8 @@ else fail "spaces: the buttons' x: $X_NEW $X_AG $X_BO $X_MO $X_PA $X_SE"; fi
 SPACES_VIEWS="$(frame view-agents) $(frame view-board/main) $(frame more) $(frame palette) $(frame settings)"
 shot spaces
 
-# Settings and Add Remote Host are out of the bottom row: the gear is the title row's last button in every
-# mode, the sidebar's top row holds its own gear after +, and Add Remote Host is the first host heading's globe.
+# Settings and Add Remote Host are out of the window's bottom row: the gear is the title row's last button
+# in every mode, and the open sidebar's own bottom row holds Add Remote Host and a gear.
 state_is() { for _ in $(seq 1 50); do api /state > "$T/state.json"; python3 -c "import json,sys; s=json.load(open(sys.argv[1])); sys.exit(0 if ($1) else 1)" "$T/state.json" && return 0; sleep 0.2; done; return 1; }
 api /geometry | python3 -c 'import json,sys; g=json.load(sys.stdin); sys.exit(0 if "bottom_buttons" not in g and "settings" in g["title_buttons"] else 1)' \
   && pass "bottom: no Settings or Add Remote Host square in the bottom row; the title row has the gear" || fail "bottom: geometry $(api /geometry | head -c 300)"
@@ -128,7 +128,7 @@ state_is 's["settings"]["open"]' && pass "title row: the gear opens Settings" ||
 post "/settings?action=close" > /dev/null 2>&1
 state_is 'not s["settings"]["open"]' || fail "title row: Settings would not close"
 post "/sidebar?open=true&quiet=1" > /dev/null
-state_is 's["sidebar"]["shown"] and s["sidebar"]["top"]["settings"][0] > s["sidebar"]["top"]["new"][0]' && pass "sidebar: the gear sits after + in the top row" || fail "sidebar: top row $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sidebar"].get("top"))' "$T/state.json")"
+state_is 's["sidebar"]["shown"] and s["sidebar"]["foot"]["settings"][1] > s["sidebar"]["top"]["new"][1]' && pass "sidebar: the gear sits in the bottom row" || fail "sidebar: bottom row $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sidebar"].get("foot"))' "$T/state.json")"
 post "/sidebarpress?id=settings" > /dev/null
 state_is 's["settings"]["open"]' && pass "sidebar: the gear opens Settings" || fail "sidebar: the gear did not open Settings"
 post "/settings?action=close" > /dev/null 2>&1
