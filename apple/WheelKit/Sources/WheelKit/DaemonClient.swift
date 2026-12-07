@@ -120,9 +120,10 @@ public final class DaemonClient {
     private let pingWait: @MainActor (Duration) async -> Void
     private let now: @MainActor () -> ContinuousClock.Instant
     private var pongs = 0
-    /// Bytes sent within one `pongTimeout` that count as an upload making progress; a ping and its
-    /// framing stay far under it.
-    private static let uploading = 16 << 10
+    /// Bytes sent on the socket within one `pongTimeout` that show a large frame (a long message) still
+    /// going out ahead of the ping; a ping and its framing stay far under it. File uploads go over
+    /// their own HTTP connection and are not counted.
+    private static let sending = 16 << 10
 
     /// `makeSocket` opens the socket for a URL (not yet resumed); `retryDelay` is how long a failed
     /// connection waits before the next attempt; `logTimeout` is how long a `log` request waits for
@@ -257,8 +258,8 @@ public final class DaemonClient {
                     let moved = await traffic(of: socket)
                     guard gen == generation else { return }
                     if pongs != before { break }
-                    // A reply too big to have finished arriving, or an upload, holds the pong back.
-                    if moved.received > 0 || moved.sent >= Self.uploading { continue }
+                    // A reply too big to have finished arriving, or a large frame still going out, holds the pong back.
+                    if moved.received > 0 || moved.sent >= Self.sending { continue }
                     // The app was suspended through the wait: the answer had no chance to be read.
                     if now() - start > pongTimeout * 2 { ping(socket); continue }
                     log?("no pong in \(pongTimeout), received \(moved.received) and sent \(moved.sent) bytes meanwhile")

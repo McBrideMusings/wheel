@@ -19,7 +19,7 @@ public final class PluginPaneLink {
     }
     private var pending: [UInt64: Step] = [:]
     /// False between `dropped` and the next `start`: a `wheel.action` then fails at once instead of waiting on a reply
-    /// that cannot come.
+    /// that cannot come, and feed changes wait for `start`.
     private var live = true
 
     /// `context` is what the script's `view` gets beside its feeds: `pane`, `space`, `cwd`, `plugin` and `plugin_pane`.
@@ -29,7 +29,8 @@ public final class PluginPaneLink {
         self.nextReq = nextReq
         plugin.context = context
         plugin.onFeeds = { [weak self] subscribe, unsubscribe in
-            guard let self else { return }
+            // Offline, the pane keeps its feeds' last values; `start` subscribes what it reads by then.
+            guard let self, self.live else { return }
             for (feed, params) in unsubscribe {
                 let req = self.nextReq()
                 self.pending[req] = .unsubscribe

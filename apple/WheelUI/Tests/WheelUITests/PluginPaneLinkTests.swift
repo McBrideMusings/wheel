@@ -141,6 +141,22 @@ import WheelKit
         #expect(texts(link).first == "Count 2")
     }
 
+    @Test func aFeedChangeWhileDroppedWaitsForTheNextConnection() async throws {
+        let wire = Wire()
+        let link = make(wire)
+        let keyed = Self.script.replacingOccurrences(of: "{ k = 1 }", with: "{ k = state.count }")
+        link.handle(try source(keyed, req: 1))
+        #expect(link.handle(try msg(#"{"ev":"feed_update","req":2,"pane":"p1","feed":"p.f","params":{"k":0},"value":{"n":5}}"#)))
+        link.dropped()
+        wire.sent = []
+        // The press renders with a new feed key: nothing goes out, so no instant "not connected" error clears the pane.
+        link.plugin.press(component: "root/Button0")
+        try await Task.sleep(nanoseconds: 50_000_000)
+        #expect(wire.sent.isEmpty)
+        link.start()
+        #expect(wire.sent.last == .feedSubscribe(req: 4, pane: "p1", feed: "p.f", params: .object(["k": .number(1)])))
+    }
+
     @Test func thePhoneReadsAPluginPaneFromTheLayout() throws {
         let text = #"{"ev":"spaces","spaces":[{"id":"s1","name":"a","cwd":"/a","focus":"p1","root":{"node":"pane","id":"p1","kind":"plugin","plugin":"sample","pane":"counter"}}]}"#
         guard case let .spaces(spaces, _) = try msg(text) else { Issue.record("wrong case"); return }

@@ -327,6 +327,9 @@ struct ProtocolTests {
                   #"{"ev":"agent_state_changed","agent":"w1","state":{"phase":"busy","queued":1}}"#)
         else { Issue.record("wrong case"); return }
         #expect(req == 3 && queued == "w5" && turn == 2)
+        guard case let .agentTyped(typedReq, typed) = try ServerMsg.decode(#"{"ev":"agent_typed","req":4,"pane":"p2","agent":"codex","queued":false}"#)
+        else { Issue.record("wrong case"); return }
+        #expect(typedReq == 4 && typed == "codex")
         #expect(changed == "w1" && busy == .busy(queued: 1))
         guard case let .agentStateChanged(_, gaveUp) = try ServerMsg.decode(
             #"{"ev":"agent_state_changed","agent":"w5","state":{"phase":"gave_up","tries":5,"message":"x is not a directory"}}"#)

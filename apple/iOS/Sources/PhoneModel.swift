@@ -820,7 +820,7 @@ final class PhoneModel {
             voice.lease(key: key, owner: owner)
         case let .voiceSaid(agent, turn, text, done):
             voice.voiceSaid(agent: agent, turn: turn, text: text, done: done)
-        case let .agentQueued(req, _, _):
+        case let .agentQueued(req, _, _), let .agentTyped(req, _):
             agentReqs[req] = nil
             unqueued[req] = nil
         case let .permRequested(perm):

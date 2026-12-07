@@ -1360,6 +1360,8 @@ public enum ServerMsg: Sendable {
     case termOutput(id: String, data: Data)
     case termExited(id: String, code: UInt32?)
     case agentQueued(req: UInt64, agent: String, turn: UInt64)
+    /// `agent_send` to a terminal pane's agent was pasted into its composer and submitted.
+    case agentTyped(req: UInt64, agent: String)
     case agentAttached(req: UInt64?, agent: String, state: AgentState, events: [StampedEvent], config: [ConfigOption], context: ContextUse?, now: Date)
     case agent(agent: String, event: StampedEvent)
     case agentStateChanged(agent: String, state: AgentState)
@@ -1565,6 +1567,8 @@ extension ServerMsg: Decodable {
         case "agent_queued":
             self = .agentQueued(req: try c.decode(UInt64.self, forKey: .req), agent: try c.decode(String.self, forKey: .agent),
                                   turn: try c.decode(UInt64.self, forKey: .turn))
+        case "agent_typed":
+            self = .agentTyped(req: try c.decode(UInt64.self, forKey: .req), agent: try c.decode(String.self, forKey: .agent))
         case "agent_attached":
             self = .agentAttached(req: req, agent: try c.decode(String.self, forKey: .agent), state: try c.decode(AgentState.self, forKey: .state),
                                     events: try c.decode([StampedEvent].self, forKey: .events),

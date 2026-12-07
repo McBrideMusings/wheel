@@ -110,10 +110,15 @@ struct AgentHeader: View {
 
     @ViewBuilder private var chatItems: some View {
         if let switcher { Button("Panes", systemImage: "rectangle.on.rectangle", action: switcher) }
-        if let voice { Button("Voice mode", systemImage: "waveform", action: voice) }
+        if let voice { Button("Voice mode", systemImage: "waveform", action: voice).disabled(!model.isConnected) }
         if let mode = chat.config.first(where: { $0.category == "mode" }), case let .select(current, choices) = mode.kind {
-            Picker(mode.name, selection: Binding(get: { current }, set: { model.setConfig(chat, mode, to: $0) })) {
-                ForEach(choices) { Text($0.name).tag($0.value) }
+            // A picker in a menu is a submenu, which ignores `disabled`, so with no server it gives way to a button that is off.
+            if model.isConnected {
+                Picker(mode.name, selection: Binding(get: { current }, set: { model.setConfig(chat, mode, to: $0) })) {
+                    ForEach(choices) { Text($0.name).tag($0.value) }
+                }
+            } else {
+                Button(mode.name) {}.disabled(true)
             }
         }
     }
