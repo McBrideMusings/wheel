@@ -1,17 +1,24 @@
-//! Reading a few lines of a file for a client: the answer to whether a file path in a chat reply
-//! names a file on the daemon's machine. Every client reads the same answer here.
+//! The files of the daemon's machine a client reads: a few lines of one, to say whether a file path
+//! in a chat reply names a file, and a picture's or video's bytes over HTTP (`GET /file`).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use axum::extract::{Query, State};
+use axum::http::{HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::Router;
 use notify::{RecursiveMode, Watcher};
 use tokio::sync::mpsc;
+use wheel_proto::hosts::{query_value, FILE_PATH_HEADER};
 use wheel_proto::ServerMsg;
 
 use crate::dirs::expand_home;
+use crate::server::{AppState, Listener};
 
 /// How many bytes of a file are looked at, so a log of gigabytes costs the same as a note.
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
@@ -304,112 +311,62 @@ fn changes(files: &Watched, paths: &HashSet<PathBuf>) -> Vec<ServerMsg> {
     out
 }
 
-/// The largest image file sent whole.
-const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
+/// The extensions `GET /file` serves: the pictures and videos a client draws.
+const MEDIA: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "svg", "mp4", "m4v", "mov"];
 
-/// An image file read for a client: its MIME type and bytes, or why there are none.
-#[derive(Debug, PartialEq)]
-pub(crate) struct Image {
-    pub path: String,
-    pub found: bool,
-    pub mime: Option<&'static str>,
-    pub bytes: Vec<u8>,
-    pub error: Option<String>,
-    /// The file's size and modification time, when found.
-    pub version: Option<String>,
-    /// The file is still at the version the client holds, so `bytes` is empty.
-    pub unchanged: bool,
-}
-
-/// The MIME type of an image file by its extension, for the five types a reply may show.
-fn image_mime(path: &Path) -> Option<&'static str> {
-    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-        "png" => Some("image/png"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "gif" => Some("image/gif"),
-        "webp" => Some("image/webp"),
-        "svg" => Some("image/svg+xml"),
-        _ => None,
-    }
-}
-
-/// The bytes of the image at `path`, unless it is still at version `unless`. A relative path is
-/// read against `cwd`.
-pub(crate) fn image(path: &str, cwd: Option<&str>, unless: Option<&str>) -> Image {
+/// `path` as a media file on this machine, a relative one read against `cwd`: the file with its
+/// symlinks followed, or why it is not served.
+pub(crate) fn media(path: &str, cwd: Option<&str>) -> Result<PathBuf, (StatusCode, String)> {
     let expanded = expand_home(path.trim());
-    let missing = |path: String, error: Option<String>| Image {
-        path,
-        found: false,
-        mime: None,
-        bytes: Vec::new(),
-        error,
-        version: None,
-        unchanged: false,
-    };
+    let missing = || (StatusCode::NOT_FOUND, format!("no file at {expanded}"));
     let joined = if Path::new(&expanded).is_absolute() {
         expanded.clone()
-    } else if let Some(cwd) = cwd.filter(|c| Path::new(&expand_home(c)).is_absolute()) {
-        format!("{}/{expanded}", expand_home(cwd).trim_end_matches('/'))
     } else {
-        return missing(expanded, None);
+        let cwd = cwd.map(expand_home).filter(|c| Path::new(c).is_absolute()).ok_or_else(missing)?;
+        format!("{}/{expanded}", cwd.trim_end_matches('/'))
     };
-    let Ok(real) = std::fs::canonicalize(&joined) else {
-        return missing(expanded, None);
-    };
-    let real_str = real.to_string_lossy().into_owned();
-    let Ok(meta) = std::fs::metadata(&real) else {
-        return missing(real_str, None);
-    };
-    if !meta.is_file() {
-        return missing(real_str, None);
+    let real = std::fs::canonicalize(joined).map_err(|_| missing())?;
+    if !real.is_file() {
+        return Err(missing());
     }
-    let Some(mime) = image_mime(&real) else {
-        return missing(real_str, Some("not an image file".into()));
-    };
-    if meta.len() > MAX_IMAGE_BYTES {
-        return missing(
-            real_str,
-            Some(format!("image over {} MB", MAX_IMAGE_BYTES >> 20)),
-        );
+    let extension = real.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
+    if !extension.is_some_and(|e| MEDIA.contains(&e.as_str())) {
+        return Err((StatusCode::UNSUPPORTED_MEDIA_TYPE, "not an image or video file".into()));
     }
-    let modified = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
-    let version = format!("{}-{modified}", meta.len());
-    if unless == Some(version.as_str()) {
-        return Image { path: real_str, found: true, mime: Some(mime), bytes: Vec::new(), error: None, version: Some(version), unchanged: true };
-    }
-    match std::fs::read(&real) {
-        Ok(bytes) => Image {
-            path: real_str,
-            found: true,
-            mime: Some(mime),
-            bytes,
-            error: None,
-            version: Some(version),
-            unchanged: false,
-        },
-        Err(e) => missing(real_str, Some(format!("cannot read: {e}"))),
-    }
+    Ok(real)
 }
 
-/// Answer `file_image` and log what was asked and how many bytes went back.
-pub(crate) fn file_image(req: u64, path: &str, cwd: Option<&str>, unless: Option<&str>) -> ServerMsg {
-    use base64::Engine;
-    let img = image(path, cwd, unless);
-    tracing::info!(
-        path, ?cwd, resolved = %img.path, found = img.found, mime = ?img.mime,
-        bytes = img.bytes.len(), unchanged = img.unchanged, error = ?img.error, "file_image"
-    );
-    ServerMsg::FileImage {
-        req,
-        path: img.path,
-        found: img.found,
-        mime: img.mime.map(str::to_string),
-        data: (img.found && !img.unchanged)
-            .then(|| base64::engine::general_purpose::STANDARD.encode(&img.bytes)),
-        error: img.error,
-        version: img.version,
-        unchanged: img.unchanged,
+/// `GET /file?path=…&cwd=…`: an image or video file's bytes, with the token of the socket as a
+/// bearer token. Ranges and `If-None-Match` work as for any file.
+pub(crate) fn router(state: Arc<AppState>) -> Router {
+    Router::new().route("/file", get(get_file)).with_state(state)
+}
+
+async fn get_file(
+    State(state): State<Arc<AppState>>,
+    axum::Extension(listener): axum::Extension<Listener>,
+    Query(query): Query<HashMap<String, String>>,
+    req: axum::extract::Request,
+) -> Response {
+    let headers = req.headers().clone();
+    if let Err(status) = state.admit("file", &headers, crate::uploads::bearer(&headers), listener) {
+        return status.into_response();
     }
+    let asked = query.get("path").map(String::as_str).unwrap_or_default();
+    let cwd = query.get("cwd").map(String::as_str);
+    let file = match media(asked, cwd) {
+        Ok(file) => file,
+        Err((status, why)) => {
+            tracing::info!(path = asked, ?cwd, status = status.as_u16(), %why, "file refused");
+            return (status, why).into_response();
+        }
+    };
+    tracing::info!(path = asked, ?cwd, resolved = %file.display(), "file asked");
+    let mut response = crate::web::serve_file("file", &file, &headers, req).await;
+    if let Ok(path) = HeaderValue::from_str(&query_value(&file.to_string_lossy())) {
+        response.headers_mut().insert(FILE_PATH_HEADER, path);
+    }
+    response
 }
 
 #[cfg(test)]
@@ -476,36 +433,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_image_file_comes_back_whole_and_other_files_do_not() {
+    fn media_names_pictures_and_videos_and_nothing_else() {
         let dir = crate::test_support::scratch();
-        let png = [0x89u8, b'P', b'N', b'G', 1, 2, 3];
-        std::fs::write(dir.join("a.PNG"), png).unwrap();
+        std::fs::write(dir.join("a.PNG"), "x").unwrap();
+        std::fs::write(dir.join("b.mp4"), "x").unwrap();
         std::fs::write(dir.join("notes.txt"), "hi").unwrap();
         let cwd = dir.to_string_lossy().into_owned();
-        let img = image("a.PNG", Some(&cwd), None);
-        assert!(img.found, "{img:?}");
-        assert_eq!(
-            (img.mime, img.bytes.as_slice()),
-            (Some("image/png"), png.as_slice())
-        );
-        let again = image("a.PNG", Some(&cwd), img.version.as_deref());
-        assert!(again.found && again.unchanged && again.bytes.is_empty(), "{again:?}");
-        std::fs::write(dir.join("a.PNG"), [0x89u8, b'P', b'N', b'G', 9]).unwrap();
-        let rewritten = image("a.PNG", Some(&cwd), img.version.as_deref());
-        assert!(!rewritten.unchanged && rewritten.bytes.len() == 5, "{rewritten:?}");
-        std::fs::write(dir.join("d.svg"), "<svg/>").unwrap();
-        assert_eq!(image("d.svg", Some(&cwd), None).mime, Some("image/svg+xml"));
-        let text = image("notes.txt", Some(&cwd), None);
-        assert!(
-            !text.found && text.error.as_deref() == Some("not an image file"),
-            "{text:?}"
-        );
-        let none = image("none.png", Some(&cwd), None);
-        assert!(!none.found && none.error.is_none());
-        assert!(
-            !image("a.PNG", None, None).found,
-            "a relative path with no cwd is not found"
-        );
+        assert!(media("a.PNG", Some(&cwd)).is_ok_and(|p| p.ends_with("a.PNG")));
+        assert!(media("b.mp4", Some(&cwd)).is_ok());
+        let status = |path: &str, cwd: Option<&str>| media(path, cwd).unwrap_err().0;
+        assert_eq!(status("notes.txt", Some(&cwd)), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(status("none.png", Some(&cwd)), StatusCode::NOT_FOUND);
+        assert_eq!(status("a.PNG", None), StatusCode::NOT_FOUND, "a relative path with no cwd");
     }
 
     #[test]

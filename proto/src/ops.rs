@@ -18,6 +18,7 @@ pub const BREAKS: &[(u32, &str)] = &[
     (5, "wheeld runs no MCP artifacts: artifact_tools, artifact_call and artifact_read, their replies tools, tool_result and resource, and mcp_updated are removed"),
     (6, "wheeld runs no app artifacts: artifact_app_status, artifact_app_logs and artifact_app_control and their replies app and app_logs are removed"),
     (7, "a plugin's [[view]] replaces [[mode]] (ADR-0064): mode_page and its reply, modes_changed and status's modes are removed; status lists views and views_changed sends them"),
+    (8, "file bytes go over HTTP: file_image and its reply are removed, and GET /file serves a picture or video"),
 ];
 
 /// This build's compatibility level: the last entry of [`BREAKS`].

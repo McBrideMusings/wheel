@@ -1792,9 +1792,7 @@ fn lost(e: impl std::fmt::Display) -> Fail {
     Fail::Lost(e.to_string())
 }
 
-/// The socket under a connection: plain TCP to the local wheeld, TLS to a paired server's.
-trait Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
-impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> Io for T {}
+use wheel_proto::fetch::Io;
 
 type Ws = WebSocketStream<Box<dyn Io>>;
 
@@ -1839,17 +1837,53 @@ fn read_token(token_file: Option<PathBuf>) -> Result<String, Fail> {
 /// too busy to take the connection would otherwise hold this command forever: the kernel
 /// completes the TCP handshake whether or not wheeld ever reads, so the whole dial has a deadline.
 /// How a connection is secured.
-#[derive(Clone, Copy)]
-enum Trust<'a> {
+#[derive(Clone)]
+enum Trust {
     /// The local listener: plain TCP.
     Local,
     /// A remote listener: TLS trusting only the certificate with this SHA-256.
-    Pinned(&'a str),
+    Pinned(String),
     /// A tailnet node: TLS with ordinary certificate checks.
     Public,
+    /// An ssh forwarding's local end: plain bytes over this Unix socket.
+    Socket(PathBuf),
 }
 
-async fn dial(url: &str, trust: Trust<'_>) -> Result<Ws, Fail> {
+async fn dial(url: &str, trust: &Trust) -> Result<Ws, Fail> {
+    let open = async {
+        let (shown, request, io) = transport(url, trust).await?;
+        handshake(&shown, request, io).await
+    };
+    within_link_wait(url, open).await
+}
+
+/// `open`, or a timeout naming `url` without its query.
+async fn within_link_wait<T>(
+    url: &str,
+    open: impl std::future::Future<Output = Result<T, Fail>>,
+) -> Result<T, Fail> {
+    let shown = url.split('?').next().unwrap_or(url);
+    tokio::time::timeout(LINK_WAIT, open).await.map_err(|_| {
+        Fail::Timeout(format!(
+            "wheeld at {shown} took no connection within {}s",
+            LINK_WAIT.as_secs()
+        ))
+    })?
+}
+
+/// The stream to the wheeld at `url`, with the address an error names and the request the URL
+/// makes.
+async fn transport(
+    url: &str,
+    trust: &Trust,
+) -> Result<
+    (
+        String,
+        tokio_tungstenite::tungstenite::handshake::client::Request,
+        Box<dyn Io>,
+    ),
+    Fail,
+> {
     use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
     // Strip the query from what an error names: it carries the token.
     let shown = url.split('?').next().unwrap_or(url).to_string();
@@ -1866,42 +1900,42 @@ async fn dial(url: &str, trust: Trust<'_>) -> Result<Ws, Fail> {
         .uri()
         .port_u16()
         .unwrap_or(if matches!(trust, Trust::Local) { 80 } else { 443 });
-    let open = async {
-        let tcp = TcpStream::connect((host.as_str(), port))
+    if let Trust::Socket(socket) = trust {
+        let stream = tokio::net::UnixStream::connect(socket)
             .await
             .map_err(|e| Fail::Connect(format!("connect to {shown}: {e}")))?;
-        // Requests are small frames each answered before the next: Nagle would only hold them.
-        let _ = tcp.set_nodelay(true);
-        let config = match trust {
-            Trust::Local => None,
-            Trust::Pinned(pin) => Some(wheel_proto::tls::pinned(pin).map_err(other)?),
-            Trust::Public => Some(wheel_proto::tls::public().map_err(other)?),
-        };
-        let io: Box<dyn Io> = match config {
-            None => Box::new(tcp),
-            Some(config) => {
-                let name = tokio_rustls::rustls::pki_types::ServerName::try_from(host.clone())
-                    .map_err(|e| Fail::Connect(format!("{shown}: {e}")))?;
-                let tls = tokio_rustls::TlsConnector::from(std::sync::Arc::new(config))
-                    .connect(name, tcp)
-                    .await
-                    .map_err(|e| Fail::Connect(format!("connect to {shown}: {e}")))?;
-                Box::new(tls)
-            }
-        };
-        handshake(&shown, request, io).await
+        return Ok((shown, request, Box::new(stream)));
+    }
+    let tcp = TcpStream::connect((host.as_str(), port))
+        .await
+        .map_err(|e| Fail::Connect(format!("connect to {shown}: {e}")))?;
+    // Requests are small frames each answered before the next: Nagle would only hold them.
+    let _ = tcp.set_nodelay(true);
+    let config = match trust {
+        Trust::Local | Trust::Socket(_) => None,
+        Trust::Pinned(pin) => Some(wheel_proto::tls::pinned(pin).map_err(other)?),
+        Trust::Public => Some(wheel_proto::tls::public().map_err(other)?),
     };
-    tokio::time::timeout(LINK_WAIT, open).await.map_err(|_| {
-        Fail::Timeout(format!(
-            "wheeld at {shown} took no connection within {}s",
-            LINK_WAIT.as_secs()
-        ))
-    })?
+    let io: Box<dyn Io> = match config {
+        None => Box::new(tcp),
+        Some(config) => {
+            let name = tokio_rustls::rustls::pki_types::ServerName::try_from(host.clone())
+                .map_err(|e| Fail::Connect(format!("{shown}: {e}")))?;
+            let tls = tokio_rustls::TlsConnector::from(std::sync::Arc::new(config))
+                .connect(name, tcp)
+                .await
+                .map_err(|e| Fail::Connect(format!("connect to {shown}: {e}")))?;
+            Box::new(tls)
+        }
+    };
+    Ok((shown, request, io))
 }
 
 struct Conn {
     ws: Ws,
     next_req: u64,
+    /// The URL dialed, its query included, and how it was secured: where `GET /file` goes.
+    address: (String, Trust),
     /// Pushed events that arrived while waiting for a reply, delivered by the next `recv`.
     events: std::collections::VecDeque<ServerMsg>,
     /// What the running wheeld offers, once `require_compatible_server` read it: `send` refuses
@@ -1914,13 +1948,18 @@ struct Conn {
 impl Conn {
     async fn open(url: &str, token_file: Option<PathBuf>) -> Result<Conn, Fail> {
         let token = read_token(token_file)?;
-        let ws = dial(&format!("{url}?token={token}"), Trust::Local).await?;
-        Ok(Conn::over(ws))
+        Conn::dial(format!("{url}?token={token}"), Trust::Local).await
     }
 
-    fn over(ws: Ws) -> Conn {
+    async fn dial(url: String, trust: Trust) -> Result<Conn, Fail> {
+        let ws = dial(&url, &trust).await?;
+        Ok(Conn::over(ws, (url, trust)))
+    }
+
+    fn over(ws: Ws, address: (String, Trust)) -> Conn {
         Conn {
             ws,
+            address,
             next_req: 0,
             events: Default::default(),
             offer: None,
@@ -1932,16 +1971,14 @@ impl Conn {
     /// (`token=<credential>`, or `pair=<token>` while pairing), over TLS that trusts only the
     /// certificate whose SHA-256 is `fingerprint`.
     async fn open_remote(url: &str, fingerprint: &str, query: &str) -> Result<Conn, Fail> {
-        let ws = dial(&format!("{url}?{query}"), Trust::Pinned(fingerprint)).await?;
-        Ok(Conn::over(ws))
+        Conn::dial(format!("{url}?{query}"), Trust::Pinned(fingerprint.to_string())).await
     }
 
     /// A connection to the tailnet node at `url` presenting `query`.
     async fn open_tailnet(url: &str, query: &str) -> Result<Conn, Fail> {
         let socket = servers::Route::tailnet_socket(url)
             .ok_or_else(|| Fail::Connect(format!("{url} is not a tailnet address")))?;
-        let ws = dial(&format!("{socket}?{query}"), Trust::Public).await?;
-        Ok(Conn::over(ws))
+        Conn::dial(format!("{socket}?{query}"), Trust::Public).await
     }
 
     fn req(&mut self) -> u64 {
@@ -6360,9 +6397,9 @@ enum FileCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Fetch an image file (png, jpg, jpeg, gif or webp, up to 20 MB) from the daemon's machine, the
-    /// way a phone does to draw it in a reply. Prints its path, type and size; `--out` writes the
-    /// bytes to a file. Exits 6 when the file is not there or not a small image.
+    /// Fetch a picture or video file from the daemon's machine over `GET /file`, the way a phone
+    /// does to draw it in a reply. Prints its path, type and size; `--out` writes the
+    /// bytes to a file. Exits 6 when the file is not there or not a picture or video.
     Image {
         path: String,
         /// Directory a relative path is read against.
@@ -6431,6 +6468,18 @@ async fn file(conn: &mut Conn, command: FileCommand) -> Result<(), Fail> {
     Ok(())
 }
 
+/// `GET /file` on the wheeld `conn` is connected to, with its token.
+async fn get_file(conn: &Conn, ask: wheel_proto::fetch::Ask) -> Result<wheel_proto::fetch::Reply, Fail> {
+    let (url, trust) = &conn.address;
+    let token = url
+        .split_once("?token=")
+        .map(|(_, token)| token)
+        .ok_or_else(|| Fail::Other("this connection has no token to fetch a file with".into()))?;
+    let (_, upgrade, io) = within_link_wait(url, transport(url, trust)).await?;
+    let authority = upgrade.uri().authority().map(|a| a.to_string()).unwrap_or_default();
+    wheel_proto::fetch::get(io, &authority, token, &ask).await.map_err(Fail::Lost)
+}
+
 async fn file_image(
     conn: &mut Conn,
     path: String,
@@ -6438,31 +6487,13 @@ async fn file_image(
     out: Option<String>,
     json: bool,
 ) -> Result<(), Fail> {
-    use base64::Engine;
-    let req = conn.req();
-    let msg = ClientMsg::FileImage {
-        req: Some(req),
-        path: path.clone(),
-        cwd,
-        unless: None,
-    };
-    let ServerMsg::FileImage {
-        path: resolved,
-        found,
-        mime,
-        data,
-        error,
-        ..
-    } = conn.call(msg, req).await?
-    else {
-        return Err(Fail::Other("unexpected reply to file_image".into()));
-    };
-    let bytes = match data {
-        Some(data) => base64::engine::general_purpose::STANDARD
-            .decode(data)
-            .map_err(other)?,
-        None => Vec::new(),
-    };
+    let ask = wheel_proto::fetch::Ask { path: path.clone(), cwd, ..Default::default() };
+    let reply = get_file(conn, ask).await?;
+    let found = reply.status == 200;
+    let error = (!found).then(|| reply.error());
+    let resolved = reply.path.unwrap_or_else(|| path.clone());
+    let mime = reply.mime.filter(|_| found);
+    let bytes = if found { reply.body } else { Vec::new() };
     if let (true, Some(out)) = (found, &out) {
         std::fs::write(out, &bytes).map_err(other)?;
     }
@@ -6478,12 +6509,10 @@ async fn file_image(
             bytes.len()
         );
     }
-    if !found {
-        return Err(Fail::Daemon(
-            error.unwrap_or_else(|| format!("no file at {path}")),
-        ));
+    match error {
+        Some(error) => Err(Fail::Daemon(error)),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// The site `--pop` or `--background` asks for; clap refuses both together.

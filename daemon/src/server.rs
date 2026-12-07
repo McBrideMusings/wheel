@@ -1385,7 +1385,8 @@ pub(crate) fn app(state: Arc<AppState>, listener: Listener) -> Router {
         .route("/stream", get(stream_relay))
         .with_state(state.clone())
         .merge(crate::web::router(state.clone()))
-        .merge(crate::uploads::router(state.clone()));
+        .merge(crate::uploads::router(state.clone()))
+        .merge(crate::files::router(state.clone()));
     // The rewrite runs before `routes` routes, so a mirror's page requests reach its source's.
     let routed = Router::new()
         .fallback_service(routes)
@@ -2508,15 +2509,6 @@ async fn handle(
             line,
             context,
         } => req.map(|req| crate::files::file_peek(req, &path, cwd.as_deref(), line, context)),
-        ClientMsg::FileImage { req, path, cwd, unless } => match req {
-            // Up to 20 MB is read and encoded: off the async threads.
-            Some(req) => tokio::task::spawn_blocking(move || {
-                crate::files::file_image(req, &path, cwd.as_deref(), unless.as_deref())
-            })
-            .await
-            .ok(),
-            None => None,
-        },
         ClientMsg::Diagram { req, source, palette, scale } => match req {
             // Laying out measures every label against the system fonts: off the async threads.
             Some(req) => tokio::task::spawn_blocking(move || diagram(req, &source, palette, scale)).await.ok(),

@@ -9,7 +9,7 @@ use std::time::Duration;
 use wheel_proto::hosts::{last_line, SshReport, SshTarget, FORWARD_WAIT};
 use wheel_proto::{ClientMsg, ServerMsg};
 
-use crate::{handshake, read_token, Conn, Fail, LINK_WAIT};
+use crate::{handshake, read_token, Conn, Fail, Trust, LINK_WAIT};
 
 /// ssh with the options every call for `target` takes.
 fn ssh(target: &SshTarget) -> tokio::process::Command {
@@ -96,12 +96,13 @@ pub async fn open(url: &str) -> Result<(Conn, SshReport), Fail> {
     };
     use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
     let shown = format!("{url} (wheeld on its port {})", report.port);
-    let request = format!("ws://127.0.0.1:{}/ws?token={}", report.port, report.token).into_client_request().map_err(|e| Fail::Connect(format!("{shown}: {e}")))?;
+    let address = format!("ws://127.0.0.1:{}/ws?token={}", report.port, report.token);
+    let request = address.as_str().into_client_request().map_err(|e| Fail::Connect(format!("{shown}: {e}")))?;
     // A wheeld too busy to answer the upgrade fails the command as `dial` does, never holds it.
     let ws = tokio::time::timeout(LINK_WAIT, handshake(&shown, request, Box::new(stream)))
         .await
         .map_err(|_| Fail::Timeout(format!("wheeld at {shown} took no connection within {}s", LINK_WAIT.as_secs())))??;
-    let mut conn = Conn::over(ws);
+    let mut conn = Conn::over(ws, (address, Trust::Socket(socket)));
     conn.tunnel = Some(Tunnel { _child: child, _dir: dir });
     Ok((conn, report))
 }

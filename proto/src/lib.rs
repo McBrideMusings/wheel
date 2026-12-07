@@ -8,6 +8,8 @@
 //! `req` id, which the daemon copies onto the reply so a client can match them.
 //! Terminal bytes travel base64-encoded.
 
+#[cfg(feature = "fetch")]
+pub mod fetch;
 mod finder;
 #[cfg(feature = "hosts")]
 pub mod hosts;
@@ -1039,21 +1041,6 @@ pub enum ClientMsg {
         line: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         context: Option<u32>,
-    },
-    /// The bytes of an image file on the daemon's machine, for a client that cannot read it (a
-    /// phone) to draw in a reply. Only `.png`, `.jpg`, `.jpeg`, `.gif` and `.webp` files of at
-    /// most 20 MB are sent. `~` starts at the daemon user's home; a relative `path` is read against
-    /// `cwd`. Replies `file_image`; a file that is not there or not a small image is
-    /// `found: false` with `error` saying why when it exists. `unless` is the `version` of the file
-    /// the client already holds: a file still at it replies `unchanged` with no `data`.
-    FileImage {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        req: Option<u64>,
-        path: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cwd: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        unless: Option<String>,
     },
     /// A Mermaid diagram laid out in `palette` and drawn as PNG at `scale` pixels per point (1 to
     /// 4), for a client that cannot lay one out itself (a phone: the layout measures labels with
@@ -2894,26 +2881,6 @@ pub enum ServerMsg {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         watched: bool,
     },
-    /// An image file's bytes, in reply to `file_image`. `path` is the absolute path (symlinks
-    /// resolved) when the file exists, else the request's path with `~` expanded. `mime` and
-    /// `data` (base64) are set when `found`; `error` says why a file that exists was not sent.
-    /// `version` names the file's size and modification time when `found`; `unchanged` says the
-    /// file is still at the request's `unless`, and then no `data` is sent.
-    FileImage {
-        req: u64,
-        path: String,
-        found: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        mime: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        data: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        version: Option<String>,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        unchanged: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        error: Option<String>,
-    },
     /// A picture as PNG (base64) with its natural size in points, in reply to `diagram` or
     /// `svg_image`; `error` (and no `png`) when the source did not lay out or draw.
     Diagram {
@@ -3239,7 +3206,6 @@ impl ServerMsg {
             | ServerMsg::DirList { req, .. }
             | ServerMsg::DirRoots { req, .. }
             | ServerMsg::FilePeek { req, .. }
-            | ServerMsg::FileImage { req, .. }
             | ServerMsg::Diagram { req, .. }
             | ServerMsg::AgentHomes { req, .. }
             | ServerMsg::Created { req, .. }

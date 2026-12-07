@@ -5247,47 +5247,46 @@ async fn dir_list_names_subfolders_marks_open_spaces_and_says_why_it_cannot() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn file_image_sends_an_image_files_bytes_and_refuses_other_files() {
-    use base64::Engine;
-    let base = std::env::temp_dir().join(format!("wheel-fileimage-test-{}", std::process::id()));
+async fn get_file_serves_media_bytes_by_range_and_version_and_refuses_the_rest() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let base = std::env::temp_dir().join(format!("wheel-getfile-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
     let png = [0x89u8, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 9, 8, 7];
-    std::fs::write(base.join("shot.png"), png).unwrap();
+    std::fs::write(base.join("a shot.png"), png).unwrap();
     std::fs::write(base.join("notes.txt"), "hello").unwrap();
     let cwd = base.to_string_lossy().into_owned();
 
     let (url, _) = start_daemon(None).await;
-    let mut ws = connect(&url).await;
-    let fetch = |path: &str| ClientMsg::FileImage {
-        req: Some(9),
-        path: path.into(),
-        cwd: Some(cwd.clone()),
-        unless: None,
+    let (address, token) = url.trim_start_matches("ws://").split_once("/ws?token=").unwrap();
+    let get = |name: &str, token: &str, extra: &str| {
+        let request = format!(
+            "GET /file?path={name}&cwd={cwd} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {token}\r\n{extra}Connection: close\r\n\r\n"
+        );
+        let address = address.to_string();
+        async move {
+            let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let mut reply = Vec::new();
+            stream.read_to_end(&mut reply).await.unwrap();
+            let split = reply.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+            let head = String::from_utf8_lossy(&reply[..split]).to_ascii_lowercase();
+            (head, reply[split + 4..].to_vec())
+        }
     };
-    let reply = |msg: ServerMsg| match msg {
-        ServerMsg::FileImage {
-            path,
-            found,
-            mime,
-            data,
-            error,
-            ..
-        } => (path, found, mime, data, error),
-        other => panic!("expected file_image, got {other:?}"),
-    };
-    let (path, found, mime, data, _) = reply(call(&mut ws, fetch("shot.png")).await);
-    assert!(found && path.ends_with("/shot.png"), "{path}");
-    assert_eq!(mime.as_deref(), Some("image/png"));
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(data.unwrap())
-        .unwrap();
-    assert_eq!(bytes, png);
-    let (_, found, _, data, error) = reply(call(&mut ws, fetch("notes.txt")).await);
-    assert!(!found && data.is_none());
-    assert_eq!(error.as_deref(), Some("not an image file"));
-    let (_, found, _, _, error) = reply(call(&mut ws, fetch("gone.png")).await);
-    assert!(!found && error.is_none());
+    let (head, body) = get("a%20shot.png", token, "").await;
+    assert!(head.starts_with("http/1.1 200"), "{head}");
+    assert!(head.contains("content-type: image/png") && head.contains("a%20shot.png"), "{head}");
+    assert_eq!(body, png);
+    let tag = head.lines().find_map(|l| l.strip_prefix("etag: ")).unwrap().to_string();
+    let (head, body) = get("a%20shot.png", token, &format!("If-None-Match: {tag}\r\n")).await;
+    assert!(head.starts_with("http/1.1 304") && body.is_empty(), "{head}");
+    let (head, body) = get("a%20shot.png", token, "Range: bytes=1-3\r\n").await;
+    assert!(head.starts_with("http/1.1 206"), "{head}");
+    assert_eq!(body, b"PNG");
+    assert!(get("notes.txt", token, "").await.0.starts_with("http/1.1 415"));
+    assert!(get("gone.png", token, "").await.0.starts_with("http/1.1 404"));
+    assert!(get("a%20shot.png", "wrong", "").await.0.starts_with("http/1.1 401"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -1618,12 +1618,22 @@ async fn artifact(
         )
             .into_response();
     }
-    // A reload asks again for every file the page names; one whose version is the one the web
-    // view holds is answered 304 with no body, so an unchanged image is not sent again.
-    let tag = std::fs::metadata(&file).ok().map(|m| etag(&m));
+    serve_file(&via, &file, &headers, req).await
+}
+
+/// The bytes of `file`, whole or the `Range` asked for, tagged with its version. A request whose
+/// `If-None-Match` names that version is answered 304 with no body, so an unchanged file is not
+/// sent again.
+pub(crate) async fn serve_file(
+    via: &str,
+    file: &std::path::Path,
+    headers: &HeaderMap,
+    req: axum::extract::Request,
+) -> Response {
+    let tag = std::fs::metadata(file).ok().map(|m| etag(&m));
     if let Some(tag) = &tag {
-        if matches_none(&headers, tag) {
-            tracing::debug!(via, file = %file.display(), "artifact unchanged: 304");
+        if matches_none(headers, tag) {
+            tracing::debug!(via, file = %file.display(), "file unchanged: 304");
             return (
                 StatusCode::NOT_MODIFIED,
                 [
@@ -1638,19 +1648,19 @@ async fn artifact(
     validate_by_tag(req.headers_mut(), tag.as_ref());
     // ServeFile answers a `Range` with 206 and only those bytes: a video player loads its file in
     // ranges, and a whole file for each range has it fetch the file over and over.
-    let served = match ServeFile::new(&file).try_call(req).await {
+    let served = match ServeFile::new(file).try_call(req).await {
         Ok(served) => served,
         Err(e) => {
-            tracing::warn!(via, file = %file.display(), error = %e, "artifact read failed");
+            tracing::warn!(via, file = %file.display(), error = %e, "file read failed");
             return (StatusCode::NOT_FOUND, "not found").into_response();
         }
     };
     let status = served.status();
     if status == StatusCode::NOT_FOUND {
-        tracing::warn!(via, file = %file.display(), "artifact read failed: not found");
+        tracing::warn!(via, file = %file.display(), "file read failed: not found");
     }
     let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
-    tracing::debug!(via, file = %file.display(), status = status.as_u16(), range, "artifact served");
+    tracing::debug!(via, file = %file.display(), status = status.as_u16(), range, "file served");
     let mut response = served.map(axum::body::Body::new);
     let out = response.headers_mut();
     // `no-cache` keeps a copy but asks again on every use, so a changed file is never shown stale.

@@ -269,6 +269,32 @@ pub fn query_value(text: &str) -> String {
         .collect()
 }
 
+/// The request target of `GET /file` for `path`, a relative one read against `cwd`.
+pub fn file_target(path: &str, cwd: Option<&str>) -> String {
+    let cwd = cwd.map(|c| format!("&cwd={}", query_value(c))).unwrap_or_default();
+    format!("/file?path={}{cwd}", query_value(path))
+}
+
+/// The header of `GET /file`'s reply naming the file read, encoded as [`query_value`] does.
+pub const FILE_PATH_HEADER: &str = "wheel-path";
+
+/// What [`query_value`] encoded.
+pub fn from_query_value(text: &str) -> String {
+    let mut out = Vec::with_capacity(text.len());
+    let mut bytes = text.bytes();
+    while let Some(b) = bytes.next() {
+        if b != b'%' {
+            out.push(b);
+            continue;
+        }
+        let hex = [bytes.next(), bytes.next()].map(|b| b.and_then(|b| (b as char).to_digit(16)));
+        if let [Some(high), Some(low)] = hex {
+            out.push((high * 16 + low) as u8);
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// Why a wheeld refused a connection, from the body of its HTTP reply, when it gave one.
 pub fn refusal(body: Option<&[u8]>) -> Option<String> {
     let text = std::str::from_utf8(body?).ok()?.trim();
@@ -277,7 +303,14 @@ pub fn refusal(body: Option<&[u8]>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::refusal;
+    use super::{file_target, from_query_value, query_value, refusal};
+
+    #[test]
+    fn a_file_target_encodes_what_a_query_would_split_on() {
+        assert_eq!(file_target("a b&c+d.png", Some("/x")), "/file?path=a%20b%26c%2Bd.png&cwd=%2Fx");
+        assert_eq!(file_target("/a.png", None), "/file?path=%2Fa.png");
+        assert_eq!(from_query_value(&query_value("/é b%.png")), "/é b%.png");
+    }
 
     #[test]
     fn a_refusal_is_the_reply_text() {
