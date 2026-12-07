@@ -1386,6 +1386,7 @@ impl Client {
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
                 this.sidebar_resizing = true;
+                this.log(format!("sidebar edge: pressed at width {}", this.sidebar_width));
                 this.close_preview();
                 cx.notify();
             }))
@@ -1397,6 +1398,7 @@ impl Client {
     /// The edge is let go: the width is saved with the window.
     pub(super) fn end_sidebar_edge(&mut self) {
         if std::mem::take(&mut self.sidebar_resizing) {
+            self.log(format!("sidebar edge: released at width {}", self.sidebar_width));
             self.publish();
         }
     }
