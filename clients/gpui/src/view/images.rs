@@ -1,11 +1,10 @@
 //! A reply's inline images, the port of WheelUI's `ChatImageLoader`: a Markdown image of a file
-//! is asked of wheeld (`file_image`, read against the agent's directory, so the file is the one on
-//! the daemon's machine) and drawn at its own size up to 220 points tall; a click opens the file
+//! is fetched from wheeld (`GET /file`, read against the agent's directory, so the file is the one
+//! on the daemon's machine) and drawn at its own size up to 220 points tall; a click opens the file
 //! beside the chat as a click on a link to it does. A web image stays a link to its page. `/state`
 //! lists every image a reply drew under `chat_images`, by agent.
 use super::*;
 use crate::chat_links::{self, Target};
-use base64::Engine;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -19,8 +18,8 @@ pub const MAX_HEIGHT: f32 = 220.;
 #[derive(Clone)]
 pub enum Load {
     Waiting,
-    /// `version` is wheeld's name for the file as read, sent back so an unchanged file comes
-    /// back without its bytes.
+    /// `version` is wheeld's entity tag for the file as read, sent back so an unchanged file
+    /// comes back without its bytes.
     Loaded { path: String, image: Arc<gpui::Image>, width: u32, height: u32, bytes: usize, version: Option<String> },
     Failed { path: String, error: String },
 }
@@ -33,7 +32,10 @@ pub enum Load {
 pub struct ImageState {
     loads: RefCell<HashMap<(String, String), Load>>,
     asks: RefCell<Vec<(String, String)>>,
-    reqs: HashMap<u64, (String, String)>,
+    /// The images being fetched now.
+    fetching: HashSet<(String, String)>,
+    /// Counts reconnects, so an answer from a connection since dropped is ignored.
+    connection: u64,
     /// Each agent's row count when its images were last asked about.
     rows_seen: HashMap<String, usize>,
     /// Per agent, each (row, source) a reply drew and the directory it was read against.
@@ -188,14 +190,15 @@ impl ImageState {
 impl ImageState {
     /// Forget the asks a dropped connection will never answer, so the next frame asks again.
     pub fn reconnected(&mut self) {
-        self.reqs.clear();
+        self.fetching.clear();
+        self.connection += 1;
         self.loads.get_mut().retain(|_, l| !matches!(l, Load::Waiting));
     }
 
     /// Queue again every answered image `agent`'s replies drew whose answer is not being waited for.
     fn ask_again(&mut self, agent: &str) {
         let Some(shown) = self.shown.get_mut().get(agent) else { return };
-        let waiting: HashSet<&(String, String)> = self.reqs.values().collect();
+        let waiting = &self.fetching;
         let loads = self.loads.get_mut();
         let asks = self.asks.get_mut();
         for ((_, source), dir) in shown {
@@ -217,8 +220,8 @@ fn same(old: &Load, new: &Load) -> bool {
 }
 
 impl Client {
-    /// Ask wheeld for the images the last frame found.
-    pub(super) fn ask_images(&mut self) {
+    /// Fetch from wheeld the images the last frame found.
+    pub(super) fn ask_images(&mut self, cx: &mut Context<Self>) {
         if self.link != Link::Up {
             // Asked again once the link is up.
             let asks: Vec<(String, String)> = self.images.asks.borrow_mut().drain(..).collect();
@@ -226,10 +229,6 @@ impl Client {
             for key in asks {
                 loads.remove(&key);
             }
-            return;
-        }
-        // Asked once wheeld's `status` says what it handles.
-        if self.server_offer.is_none() {
             return;
         }
         let grown: Vec<(String, usize)> = self.transcripts.iter()
@@ -240,50 +239,40 @@ impl Client {
             self.images.ask_again(&agent);
         }
         let asks: Vec<(String, String)> = self.images.asks.borrow_mut().drain(..).collect();
-        if !self.server_has("file_image") {
-            let mut loads = self.images.loads.borrow_mut();
-            for key in asks {
-                loads.insert(key, Load::Failed { path: String::new(), error: "This wheeld cannot send images".into() });
-            }
-            return;
-        }
-        for (dir, path) in asks {
-            let req = self.req();
-            let unless = match self.images.loads.borrow().get(&(dir.clone(), path.clone())) {
+        for key in asks {
+            let unless = match self.images.loads.borrow().get(&key) {
                 Some(Load::Loaded { version, .. }) => version.clone(),
                 _ => None,
             };
-            self.images.reqs.insert(req, (dir.clone(), path.clone()));
-            self.send(&ClientMsg::FileImage { req: Some(req), path, cwd: (!dir.is_empty()).then_some(dir), unless });
+            let ask = wheel_proto::fetch::Ask { path: key.1.clone(), cwd: (!key.0.is_empty()).then(|| key.0.clone()), unless, range: None };
+            self.images.fetching.insert(key.clone());
+            let (endpoint, connection) = (self.endpoint.clone(), self.images.connection);
+            let (done, answer) = futures::channel::oneshot::channel();
+            std::thread::spawn(move || done.send(endpoint.fetch(&ask)));
+            cx.spawn(async move |this, cx| {
+                let Ok(answer) = answer.await else { return };
+                let _ = this.update(cx, |this, cx| {
+                    if this.images.connection == connection {
+                        this.on_image(key, answer);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
         }
     }
 
-    /// wheeld's answer to an image asked here; false for any other `file_image`.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn on_file_image(&mut self, req: u64, path: &str, found: bool, mime: Option<&str>, data: Option<&str>, error: Option<&str>, version: Option<&str>, unchanged: bool) -> bool {
-        let Some(key) = self.images.reqs.remove(&req) else { return false };
+    /// wheeld's answer to the image `key`.
+    fn on_image(&mut self, key: (String, String), answer: Result<wheel_proto::fetch::Reply, String>) {
+        self.images.fetching.remove(&key);
         // The file is still the one drawn: nothing was sent and nothing changes.
-        if unchanged && matches!(self.images.loads.borrow().get(&key), Some(Load::Loaded { .. })) {
-            return true;
+        if matches!(&answer, Ok(reply) if reply.status == 304) {
+            return;
         }
-        let failed = |error: String| Load::Failed { path: path.to_owned(), error };
-        let load = if !found {
-            failed(error.map(str::to_owned).unwrap_or_else(|| format!("No image at {path}")))
-        } else {
-            match (format_of(mime), data.map(|d| base64::engine::general_purpose::STANDARD.decode(d))) {
-                (Some(format), Some(Ok(bytes))) => match size_of(format, &bytes) {
-                    Some((width, height)) => {
-                        let size = bytes.len();
-                        Load::Loaded { path: path.to_owned(), image: Arc::new(gpui::Image::from_bytes(format, bytes)), width, height, bytes: size, version: version.map(str::to_owned) }
-                    }
-                    _ => failed("Cannot read the image".into()),
-                },
-                _ => failed("Cannot read the image".into()),
-            }
-        };
+        let load = loaded(&key.1, answer);
         // The same answer again (a re-ask after a row) changes nothing a reply draws.
         if self.images.loads.borrow().get(&key).is_some_and(|old| same(old, &load)) {
-            return true;
+            return;
         }
         let kind = if key.0.is_empty() { "page" } else { "chat" };
         match &load {
@@ -294,8 +283,28 @@ impl Client {
         // The row grows to the picture's height: the columns reading paths from its directory are measured again.
         self.links.moved_in(&key.0);
         self.images.loads.borrow_mut().insert(key, load);
-        true
+        // A plugin page drawing the file lays out again.
+        self.plugins.mark_all();
     }
+}
+
+/// What the image asked for as `asked` shows after `answer`.
+fn loaded(asked: &str, answer: Result<wheel_proto::fetch::Reply, String>) -> Load {
+    let failed = |path: String, error: String| Load::Failed { path, error };
+    let reply = match answer {
+        Ok(reply) => reply,
+        Err(error) => return failed(asked.to_owned(), error),
+    };
+    let path = reply.path.clone().unwrap_or_else(|| asked.to_owned());
+    if reply.status != 200 {
+        return failed(path, reply.error());
+    }
+    let read = format_of(reply.mime.as_deref()).and_then(|format| size_of(format, &reply.body).map(|size| (format, size)));
+    let Some((format, (width, height))) = read else {
+        return failed(path, "Cannot read the image".into());
+    };
+    let bytes = reply.body.len();
+    Load::Loaded { path, image: Arc::new(gpui::Image::from_bytes(format, reply.body)), width, height, bytes, version: reply.etag }
 }
 
 /// The element a reply's image draws: the picture, a click on it opening the file beside the
@@ -391,7 +400,7 @@ mod tests {
         state.asks.get_mut().clear();
         state.loads.get_mut().insert(("/d".into(), "x.png".into()), loaded(b"x"));
         state.loads.get_mut().insert(("/d".into(), "y.png".into()), Load::Failed { path: "/d/y.png".into(), error: "No image".into() });
-        state.reqs.insert(7, ("/d".into(), "y.png".into()));
+        state.fetching.insert(("/d".into(), "y.png".into()));
         state.ask_again("a");
         state.ask_again("a");
         assert_eq!(*state.asks.get_mut(), vec![("/d".to_owned(), "x.png".to_owned())]);

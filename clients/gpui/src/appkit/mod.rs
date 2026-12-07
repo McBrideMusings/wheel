@@ -12,6 +12,7 @@ pub mod pane_host;
 pub mod panels;
 pub mod reopen;
 pub mod status_item;
+pub mod video;
 pub mod video_stream;
 pub mod web;
 pub mod window;

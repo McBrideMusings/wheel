@@ -6,6 +6,7 @@
 //! their own too, keyed `<host pane>#<node>`: a web page or artifact page from `web.rs`, an
 //! MKMapView made here, or a `VideoStream`'s view (`video_stream`). A press that lands in a slot reaches the GPUI
 //! view as a `pressed` frame, since GPUI never sees it.
+use super::video::VideoEmbed;
 use super::{main_thread, video_stream::StreamEmbed, web::Pages};
 use block2::RcBlock;
 use futures::channel::mpsc::UnboundedSender;
@@ -199,6 +200,8 @@ pub struct PaneHost {
     scroll_monitor: RefCell<Option<Retained<AnyObject>>>,
     /// The browsers and plain web pages in this window's slots.
     pages: Rc<Pages>,
+    /// The videos pages embed, by slot key.
+    videos: RefCell<HashMap<String, VideoEmbed>>,
     /// The maps pages embed, by slot key.
     maps: RefCell<HashMap<String, MapEmbed>>,
     /// The video streams pages embed, by slot key.
@@ -222,6 +225,7 @@ impl PaneHost {
             mouse_number: Cell::new(0),
             press_monitor: RefCell::default(),
             scroll_monitor: RefCell::default(),
+            videos: RefCell::default(),
             maps: RefCell::default(),
             streams: RefCell::default(),
         });
@@ -373,6 +377,7 @@ impl Host for PaneHost {
 
     fn close(&self, pane: &str) {
         self.pages.close(pane);
+        self.videos.borrow_mut().remove(pane);
         self.maps.borrow_mut().remove(pane);
         self.streams.borrow_mut().remove(pane);
         if let Some(slot) = self.slots.borrow_mut().remove(pane) {
@@ -405,6 +410,7 @@ impl Host for PaneHost {
             unsafe { NSEvent::removeMonitor(&monitor) };
         }
         self.pages.close_all();
+        self.videos.borrow_mut().clear();
         self.maps.borrow_mut().clear();
         self.streams.borrow_mut().clear();
         for (_, slot) in self.slots.borrow_mut().drain() {
@@ -472,6 +478,7 @@ impl Host for PaneHost {
         let height = self.root.bounds().size.height;
         let maps = self.maps.borrow();
         let streams = self.streams.borrow();
+        let videos = self.videos.borrow();
         let responder = self.root.window().and_then(|w| w.firstResponder()).and_then(|r| r.downcast::<NSView>().ok());
         let top = |r: NSRect| [r.origin.x, if self.root.isFlipped() { r.origin.y } else { height - r.origin.y - r.size.height }, r.size.width, r.size.height];
         let panes = self
@@ -487,6 +494,10 @@ impl Host for PaneHost {
                 if let Some(map) = maps.get(id) {
                     facts["map"] = map.facts();
                     // A map is no page, so `pages` says nothing of its keyboard; it holds it as a page does.
+                    facts["focused"] = json!(responder.as_deref().is_some_and(|r| s.is_or_holds(r)));
+                }
+                if let Some(video) = videos.get(id) {
+                    facts["video"] = video.facts();
                     facts["focused"] = json!(responder.as_deref().is_some_and(|r| s.is_or_holds(r)));
                 }
                 if let Some(stream) = streams.get(id) {
@@ -526,6 +537,9 @@ impl Host for PaneHost {
         if !matches!(what, Embedded::Stream { .. }) {
             self.streams.borrow_mut().remove(key);
         }
+        if !matches!(what, Embedded::Video { .. }) {
+            self.videos.borrow_mut().remove(key);
+        }
         slot.ivars().passes_scroll.set(false);
         match what {
             Embedded::Web { url } => self.pages.open_embedded(key, &slot, url),
@@ -544,6 +558,18 @@ impl Host for PaneHost {
                 });
                 map.mark(markers);
                 map.look();
+            }
+            Embedded::Video { url, media } => {
+                self.pages.close(key);
+                let mut videos = self.videos.borrow_mut();
+                if videos.get(key).is_some_and(|v| v.shows(url, media.as_ref())) {
+                    return;
+                }
+                videos.remove(key);
+                if let Some(video) = VideoEmbed::new(url, media.as_ref(), slot.bounds(), main_thread()) {
+                    slot.addSubview(&video.view);
+                    videos.insert(key.to_owned(), video);
+                }
             }
             Embedded::Stream { .. } => {
                 self.pages.close(key);

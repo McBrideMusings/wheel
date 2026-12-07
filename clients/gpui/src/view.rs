@@ -825,11 +825,6 @@ impl Client {
                             self.reload_plugin(pane);
                             return false;
                         }
-                        ServerMsg::FileImage { req, path, found, mime, data, error, version, unchanged } => {
-                            self.on_file_image(*req, path, *found, mime.as_deref(), data.as_deref(), error.as_deref(), version.as_deref(), *unchanged);
-                            self.plugins.mark_all();
-                            return false;
-                        }
                         ServerMsg::FileChanged { path, cwd, resolved, found } => {
                             self.on_file_changed(cwd.as_deref().unwrap_or_default(), path, resolved, *found);
                             return false;
@@ -3201,7 +3196,7 @@ impl Render for Client {
             self.open_link(&agent, &address, keys, cx);
         }
         self.ask_probes();
-        self.ask_images();
+        self.ask_images(cx);
         self.sync_columns();
         self.fill_selection_texts(cx);
         // Taken before this frame clears what the last one drew: the card goes where its link was.

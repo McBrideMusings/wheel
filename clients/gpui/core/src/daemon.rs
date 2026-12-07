@@ -94,6 +94,15 @@ impl Endpoint {
     pub fn server(&self) -> &str {
         self.remote.as_ref().map_or(LOCAL, |r| r.id.as_str())
     }
+    /// A picture or video from this wheeld's machine, over HTTP with the socket's token and
+    /// certificate trust. Blocks until answered, so it runs off the window's thread.
+    pub fn fetch(&self, ask: &wheel_proto::fetch::Ask) -> Result<wheel_proto::fetch::Reply, String> {
+        fetch(&self.ws, self.pin(), &self.token, ask)
+    }
+    /// The certificate pinned for this wheeld, when it has one.
+    pub fn pin(&self) -> Option<&str> {
+        self.remote.as_ref().map(|r| r.fingerprint.as_str()).filter(|f| !f.is_empty())
+    }
     /// The address without the token, for a log line.
     pub fn url(&self) -> &str {
         &self.url
@@ -140,6 +149,22 @@ pub type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 /// each.
 const REMOTE_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// How a connection to wheeld is secured: `pin` replaces the certificate checks; a secure address
+/// without one gets the ordinary ones.
+fn tls(pin: Option<&str>, secure: bool) -> Result<Option<rustls::ClientConfig>> {
+    Ok(match pin {
+        Some(pin) => Some(wheel_proto::tls::pinned(pin).context("the pinned TLS configuration")?),
+        None if secure => Some(wheel_proto::tls::public().context("the TLS configuration")?),
+        None => None,
+    })
+}
+
+/// `GET /file` on the wheeld whose `/ws` URL is `ws`, secured as its socket is.
+pub fn fetch(ws: &str, pin: Option<&str>, token: &str, ask: &wheel_proto::fetch::Ask) -> Result<wheel_proto::fetch::Reply, String> {
+    let config = tls(pin, ws.starts_with("wss://")).map_err(|e| e.to_string())?;
+    wheel_proto::fetch::get_blocking(ws, config, token, ask)
+}
+
 /// The socket, connected and blocking (the connection thread makes it non-blocking and sleeps in
 /// `poll` on it and its wake pipe). `pin` reaches a remote wheeld over
 /// TLS that trusts only that certificate.
@@ -170,11 +195,7 @@ pub fn socket(url: &str, pin: Option<&str>) -> Result<Socket> {
     wheel_proto::net::keep_alive(&stream).with_context(|| format!("keepalive on {shown}"))?;
     // A pin replaces the certificate checks; a wss:// address without one (a tailnet node) gets
     // the ordinary ones.
-    let config = match pin {
-        Some(pin) => Some(wheel_proto::tls::pinned(pin).context("the pinned TLS configuration")?),
-        None if secure => Some(wheel_proto::tls::public().context("the TLS configuration")?),
-        None => None,
-    };
+    let config = tls(pin, secure)?;
     let failed = |e: tungstenite::HandshakeError<_>| match &e {
         tungstenite::HandshakeError::Failure(tungstenite::Error::Http(reply)) => match wheel_proto::hosts::refusal(reply.body().as_deref()) {
             Some(why) => anyhow::anyhow!("wheeld at {shown} refused: {why}"),

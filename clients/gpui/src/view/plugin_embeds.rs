@@ -38,7 +38,7 @@ pub(super) fn is_pane_embed(component: &str) -> bool {
 
 /// Whether `component` shows in a native slot of its own.
 fn is_native_embed(component: &str) -> bool {
-    matches!(component, "WebView" | "Map" | "VideoStream")
+    matches!(component, "WebView" | "Map" | "VideoStream" | "Video")
 }
 
 /// The gain a `VideoStream`'s audio plays at, as `PaneVideoStreamView.gain`: `volume` held to 0...1
@@ -537,6 +537,10 @@ impl Client {
                 }
                 return (n.id.clone(), e);
             }
+            if n.component == "Video" {
+                e["url"] = n.string("url").into();
+                return (n.id.clone(), e);
+            }
             if n.component == "Map" {
                 e["asked"] = serde_json::json!({"latitude": n.number("latitude").unwrap_or(0.), "longitude": n.number("longitude").unwrap_or(0.), "span": n.number("span").unwrap_or(10.), "markers": markers(n).len()});
                 return (n.id.clone(), e);
@@ -611,6 +615,7 @@ impl Client {
             })
         }));
         let facts = |id: &str| self.native.embed_facts(&embed_key(pane, id));
+        out.extend(nodes("Video").map(|n| json!({"url": n.string("url"), "video": facts(&n.id)["video"]})));
         for n in nodes("WebView") {
             let Some(a) = host.embeds.get(&n.id).and_then(|e| e.artifact.as_ref()) else { continue };
             let f = facts(&n.id);
@@ -841,6 +846,17 @@ impl Client {
                         span: n.number("span").unwrap_or(10.),
                         markers: markers(n),
                     },
+                    "Video" => {
+                        let url = n.string("url").unwrap_or("");
+                        if let Some(path) = super::plugin_draw::file_url_path(url) {
+                            let media = wheel_gpui_core::native::Media { ws: self.endpoint.ws.clone(), token: self.endpoint.token.clone(), pin: self.endpoint.pin().map(str::to_owned) };
+                            Embedded::Video { url: path, media: Some(media) }
+                        } else if url.starts_with("http://") || url.starts_with("https://") {
+                            Embedded::Video { url: url.to_owned(), media: None }
+                        } else {
+                            continue;
+                        }
+                    }
                     "VideoStream" => {
                         let embed = host.embeds.get(&n.id);
                         let Some(a) = embed.filter(|e| e.counted).and_then(|e| e.stream.as_ref()) else { continue };

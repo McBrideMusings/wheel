@@ -100,7 +100,7 @@ pub enum StreamTouch {
     Click,
 }
 
-/// What a plugin page's `WebView`, `Map` or `VideoStream` shows in a slot of its own (wheel-4d1o.5, wheel-4d1o.6).
+/// What a plugin page's `WebView`, `Map`, `Video` or `VideoStream` shows in a slot of its own (wheel-4d1o.5, wheel-4d1o.6).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Embedded {
     /// An http or https address in a WKWebView with the default data store. It navigates only to
@@ -119,6 +119,25 @@ pub enum Embedded {
     /// it to the backend; `fills` crops the picture to fill the slot; `gain` is the audio's, 0 to 1.
     /// `relay` is set when wheeld runs on another machine, whose socket this one cannot open.
     Stream { stream: String, socket: Option<String>, error: Option<String>, input: bool, fills: bool, gain: f32, relay: Option<Relay> },
+    /// A video with player controls: `url` is an http or https address, or with `media` the path
+    /// of a file on that wheeld's machine.
+    Video { url: String, media: Option<Media> },
+}
+
+/// The wheeld a file is read from: its `/ws` URL, the token it takes and the certificate pinned
+/// for it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Media {
+    pub ws: String,
+    pub token: String,
+    pub pin: Option<String>,
+}
+
+impl Media {
+    /// `GET /file` there. Blocks until answered.
+    pub fn fetch(&self, ask: &wheel_proto::fetch::Ask) -> Result<wheel_proto::fetch::Reply, String> {
+        crate::daemon::fetch(&self.ws, self.pin.as_deref(), &self.token, ask)
+    }
 }
 
 /// wheeld's `/stream` WebSocket carrying a stream socket's bytes both ways, for a wheeld on another

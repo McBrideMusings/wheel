@@ -185,10 +185,12 @@ local function content_class(data)
         } },
         { "Image, Video, AudioPlayer", "Image, VideoPlayer", {
             { "each needs a URL", secondary("Image takes url and fit (contain, cover); VideoPlayer takes url. Each is as large as the frame it is given: a frame modifier sizes it and clipShape rounds it, the client sets neither.") },
-            { "a file:// url names a file on wheeld's machine, which sends its bytes (PNG, JPEG, GIF, WebP, SVG); this one is a macOS system PNG, 256 px, in a frame of maxWidth 64",
+            { "a file:// url names a file on wheeld's machine, which serves its bytes over HTTP (PNG, JPEG, GIF, WebP, SVG); this one is a macOS system PNG, 256 px, in a frame of maxWidth 64",
                 put("Image", nil, { url = "file:///System/Library/CoreServices/Dock.app/Contents/Resources/url@2x.png", modifiers = { { frame = { maxWidth = 64 } } } }) },
             { "an animated GIF, PNG or WebP plays at its own frame delays; this one is the gallery's spinner.webp (12 frames, 80 ms each), read from the project's .wheel/plugins/gallery link",
                 put("Image", nil, { url = "file://" .. (data.cwd or "") .. "/.wheel/plugins/gallery/spinner.webp", modifiers = { { frame = { maxWidth = 48 } } } }) },
+            { "Video plays an http(s) url, or a file:// MP4 or MOV on wheeld's machine, fetched in byte ranges as it plays, with the player's own controls; this one is the gallery's demo.mp4 (3 s), `height` points tall",
+                put("Video", nil, { url = "file://" .. (data.cwd or "") .. "/.wheel/plugins/gallery/demo.mp4", height = 180 }) },
         } },
     })
 end

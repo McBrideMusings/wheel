@@ -3158,6 +3158,9 @@ name = "wheel-proto"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "jiff",
  "libc",
  "qrcode",
@@ -3165,6 +3168,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tokio",
+ "tokio-rustls",
  "webpki-roots",
 ]
 
@@ -3381,9 +3386,10 @@ dependencies = [
  "clap_builder",
  "form_urlencoded",
  "futures-channel",
- "futures-core",
  "futures-sink",
  "futures-util",
+ "hyper",
+ "hyper-util",
  "jiff",
  "libc",
  "log",

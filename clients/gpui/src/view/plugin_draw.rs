@@ -23,7 +23,7 @@ pub const COMPONENTS: &[&str] = &[
     "ConfirmationDialog", "DateTimeInput", "Divider", "Form", "Gauge", "Grid", "GridRow", "HSplitView", "Icon", "Image", "LabeledContent",
     "Link", "List", "Map", "Menu", "Modal", "NavigationSplitView", "NavigationStack", "PasteButton", "Popover", "ProgressView", "Row",
     "Section", "ShareLink", "Slider", "Stepper", "Table", "Tabs", "Terminal", "Text", "TextField", "Toolbar", "Unsupported", "VSplitView",
-    "VideoStream", "ViewThatFits", "WebView", "ZStack",
+    "Video", "VideoStream", "ViewThatFits", "WebView", "ZStack",
 ];
 
 /// Every modifier name `Draw::modifier` applies; any other draws the warning marker.
@@ -171,7 +171,7 @@ pub(super) fn tall(d: gpui::Div, env: Env) -> gpui::Div {
 pub(super) fn takes_width(tree: &ViewTree, n: &ViewNode) -> bool {
     match n.component.as_str() {
         "Column" | "ZStack" => n.parts().into_iter().filter_map(|id| tree.node(id)).any(|k| wide(tree, k)),
-        "Card" | "Canvas" | "Image" | "Terminal" | "AgentChat" | "WebView" | "Map" | "VideoStream" | "TextField" | "List" | "ViewThatFits" | "Table" | "Form" | "Section" | "LabeledContent" | "Slider" | "Tabs" | "Chart" | "Toolbar" | "NavigationSplitView" | "NavigationStack" | "HSplitView" | "VSplitView" => true,
+        "Card" | "Canvas" | "Image" | "Terminal" | "AgentChat" | "WebView" | "Map" | "Video" | "VideoStream" | "TextField" | "List" | "ViewThatFits" | "Table" | "Form" | "Section" | "LabeledContent" | "Slider" | "Tabs" | "Chart" | "Toolbar" | "NavigationSplitView" | "NavigationStack" | "HSplitView" | "VSplitView" => true,
         "Gauge" => !matches!(n.string("style"), Some("accessoryCircular" | "accessoryCircularCapacity")),
         "Divider" => n.string("axis") != Some("vertical"),
         "ProgressView" => n.number("value").is_some(),
@@ -374,7 +374,7 @@ impl Draw<'_> {
                 greedy(boxed, outer).into_any_element()
             }
             "List" => self.list(n, inner, outer, cx),
-            "Terminal" | "AgentChat" | "WebView" | "Map" | "VideoStream" => self.embed(n, outer, cx),
+            "Terminal" | "AgentChat" | "WebView" | "Map" | "Video" | "VideoStream" => self.embed(n, outer, cx),
             "Icon" => {
                 let name = symbol_name(n.string("name").unwrap_or(""));
                 title::symbol(self.symbols, name, inner.size, inner.color >> 8).unwrap_or_else(|| div().into_any_element())
@@ -871,7 +871,7 @@ fn inline_style(mark: &crate::markdown::Mark) -> HighlightStyle {
 
 /// The file a page's image `url` names on wheeld's machine: a `file://` URL's path, unescaped;
 /// None for any other address.
-fn file_url_path(url: &str) -> Option<String> {
+pub(super) fn file_url_path(url: &str) -> Option<String> {
     url.strip_prefix("file://").filter(|p| p.starts_with('/')).map(crate::chat_links::unescape)
 }
 

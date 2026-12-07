@@ -18,7 +18,8 @@ json-patch = "5.0.0"
 futures = "0.3"
 security-framework = "3"
 tungstenite = { version = "0.30", features = ["__rustls-tls"] }
-wheel-proto = { path = "../../../proto", features = ["tls", "hosts"] }
+wheel-proto = { path = "../../../proto", features = ["tls", "hosts", "fetch"] }
+rustls = { version = "0.23", default-features = false }
 regex = "1"
 unicode-segmentation = "1.13"
 sha2 = "0.10"
