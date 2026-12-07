@@ -485,8 +485,7 @@ impl Client {
         let row = self.title_row();
         // While the sidebar shows, the grid rises into the row's place, and only the sidebar's top row is title bar.
         let w = if self.sidebar_shown() { self.sidebar_rect().w } else { self.win.viewport.0 };
-        let mut bar = div().absolute().left_0().top_0().w(px(w)).h(px(header::HEIGHT)).bg(rgb(racks::WINDOW_BG))
-;
+        let mut bar = div().absolute().left_0().top_0().w(px(w)).h(px(header::HEIGHT)).bg(rgb(racks::WINDOW_BG));
         // A hairline between two tabs neither of which is shown, as Rex separates its tabs.
         let mut prev_tab: Option<bool> = None;
         for chip in row.chips {
