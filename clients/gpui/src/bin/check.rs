@@ -5640,11 +5640,11 @@ async fn window_commands(run: Run, first_session: Option<String>, id1: String, c
     ensure!(listed["background"].as_array().is_some_and(|b| !b.is_empty()), "the second session's spaces are not the background: {listed}");
     // Rename by id, then by the new name; an empty name clears it.
     let (ok, _, err) = run_pumped(&["window", "rename", &id1, "Notes"], &mut connection, &mut layouts, window, cx).await?;
-    ensure!(ok && window.update(cx, |c, _, _| c.window_name.clone())?.as_deref() == Some("Notes"), "wheel window rename left the name {:?}: {err}", window.update(cx, |c, _, _| c.window_name.clone())?);
+    ensure!(ok && window.update(cx, |c, _, _| c.win.window_name.clone())?.as_deref() == Some("Notes"), "wheel window rename left the name {:?}: {err}", window.update(cx, |c, _, _| c.win.window_name.clone())?);
     let (_, out, _) = run_pumped(&["window", "ls"], &mut connection, &mut layouts, window, cx).await?;
     ensure!(out.contains(&format!("{id1}  Notes  ")), "wheel window ls prints {out:?}");
     let (ok, _, err) = run_pumped(&["window", "rename", "Notes", ""], &mut connection, &mut layouts, window, cx).await?;
-    ensure!(ok && window.update(cx, |c, _, _| c.window_name.is_none())?, "an empty name kept the name: {err}");
+    ensure!(ok && window.update(cx, |c, _, _| c.win.window_name.is_none())?, "an empty name kept the name: {err}");
     let (ok, _, err) = run_pumped(&["window", "rename", "Nowhere", "x"], &mut connection, &mut layouts, window, cx).await?;
     ensure!(!ok && err.contains("no window Nowhere; the windows are"), "renaming a window that is not there said {err:?}");
     // A new window, named, on the session the focused window shows.
@@ -5660,7 +5660,7 @@ async fn window_commands(run: Run, first_session: Option<String>, id1: String, c
         }
         tick(cx, 100).await;
     }
-    ensure!(made.update(cx, |c, _, _| (c.window_name.clone(), c.session_id().map(str::to_owned)))? == (Some("Second".into()), first_session.clone()), "the new window is {:?}", made.update(cx, |c, _, _| (c.window_name.clone(), c.session_id().map(str::to_owned)))?);
+    ensure!(made.update(cx, |c, _, _| (c.win.window_name.clone(), c.session_id().map(str::to_owned)))? == (Some("Second".into()), first_session.clone()), "the new window is {:?}", made.update(cx, |c, _, _| (c.win.window_name.clone(), c.session_id().map(str::to_owned)))?);
     // `wheel space move` puts a new space in the named window's session and shows it there.
     let dir = std::env::temp_dir().join(format!("wheel-gpui-window-move-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
@@ -5768,7 +5768,7 @@ async fn window_commands(run: Run, first_session: Option<String>, id1: String, c
     draw(window, Some(output.join("client-window-rename.png")), cx)?;
     let enter = wheel_gpui::keymap::KeyChord::parse("enter").unwrap().keystroke();
     window.update(cx, |c, _, cx| c.key(&gpui::KeyDownEvent { keystroke: enter.clone(), is_held: false, prefer_character_input: false }, cx))?;
-    ensure!(window.update(cx, |c, _, _| (c.window_name.clone(), c.window_title()))? == (Some("Desk".into()), "Desk".into()), "Rename Window named it {:?}", window.update(cx, |c, _, _| c.window_name.clone())?);
+    ensure!(window.update(cx, |c, _, _| (c.win.window_name.clone(), c.window_title()))? == (Some("Desk".into()), "Desk".into()), "Rename Window named it {:?}", window.update(cx, |c, _, _| c.win.window_name.clone())?);
     draw(window, Some(output.join("client-window-named.png")), cx)?;
     window.update(cx, |c, _, _| c.set_window_name(None))?;
     // Rename Session… from the session menu: a card with the name in a field; Return sends it.
@@ -10040,7 +10040,7 @@ async fn restore_check(file: &std::path::Path, frames: (&[f32], &[f32]), session
         views.clear();
         for handle in &opened {
             draw(*handle, None, cx)?;
-            views.push(handle.update(cx, |c, _, _| (c.mode.clone(), c.state_json()["grid_motion"]["zoomed"].clone()))?);
+            views.push(handle.update(cx, |c, _, _| (c.win.mode.clone(), c.state_json()["grid_motion"]["zoomed"].clone()))?);
         }
         if views.iter().any(|v| v.0 == "agents") && views.iter().any(|v| v.1 == json!(zoom_pane)) {
             break;

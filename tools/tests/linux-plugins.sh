@@ -20,10 +20,13 @@ git -C "$T/solo" init -q
 printf '[plugin]\nid = "solo"\n' > "$T/solo/wheel-plugin.toml"
 printf '/state/\n' > "$T/solo/.gitignore"
 git -C "$T/solo" add -A
+# A plugin another tool installed, outside any checkout: left out, and the others still stage.
+mkdir -p "$T/installed"
+printf '[plugin]\nid = "installed"\n' > "$T/installed/wheel-plugin.toml"
 mkdir -p "$T/machine"
 ln -s "$T/repo/plugins/demo" "$T/machine/demo"
 
-out="$(printf '[{"id": "demo", "scope": "machine", "dir": "%s", "backend": {"command": "wheel-commands"}}, {"id": "solo", "scope": "machine", "dir": "%s"}, {"id": "sample", "scope": "builtin"}]' "$T/machine/demo" "$T/solo" |
+out="$(printf '[{"id": "demo", "scope": "machine", "dir": "%s", "backend": {"command": "wheel-commands"}}, {"id": "solo", "scope": "machine", "dir": "%s"}, {"id": "sample", "scope": "builtin"}, {"id": "installed", "scope": "machine", "dir": "%s"}]' "$T/machine/demo" "$T/solo" "$T/installed" |
   python3 "$ROOT/tools/linux-plugins.py" "$T/stage/out" x86_64-unknown-linux-gnu "$T/build.log")"
 
 [ -f "$T/stage/out/repo/plugins/demo/wheel-plugin.toml" ] || fail "the manifest was not staged"

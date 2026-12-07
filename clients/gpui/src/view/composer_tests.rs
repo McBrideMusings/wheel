@@ -238,3 +238,26 @@ fn the_box_is_tall_enough_at_every_length_a_draft_wraps(cx: &mut TestAppContext)
     }
     assert!(short.is_empty(), "{} lengths wrap past the draft box (length, caret bottom, box height): {short:?}", short.len());
 }
+
+#[gpui::test]
+fn a_client_the_window_leaves_closes_its_cards_and_takes_only_its_own(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.window.update(&mut rig.cx, |c, window, cx| {
+        c.open_processes("s1");
+        let mut state = c.park(cx);
+        assert!(c.procs.open.is_none(), "the processes card stayed open");
+        // A session menu item waiting on this wheeld, which dropped while it was not shown.
+        state.after_switch = Some((c.server().to_owned(), "n1".into(), "close".into()));
+        c.link = Link::Down("gone".into());
+        c.unpark(state, window, cx);
+        assert!(c.win.after_switch.is_none(), "the item still waits on a host that could not be reached");
+        // Another wheeld's client of this window dictated into its own agent `a1`.
+        let mut dictation = crate::dictation::Dictation::default();
+        dictation.heard = Some(crate::dictation::Heard { owner: "a1".into(), window: "test@elsewhere".into(), text: "not ours".into(), id: 1 });
+        c.on_speech(&dictation, &Default::default(), &Default::default());
+        assert_eq!(c.draft("a1"), "");
+        dictation.heard = Some(crate::dictation::Heard { owner: "a1".into(), window: c.dictation_key(), text: "ours".into(), id: 2 });
+        c.on_speech(&dictation, &Default::default(), &Default::default());
+        assert!(c.draft("a1").to_lowercase().contains("ours"), "this client's own dictation was dropped");
+    }).unwrap();
+}

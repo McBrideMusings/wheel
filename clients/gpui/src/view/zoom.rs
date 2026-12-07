@@ -183,7 +183,7 @@ impl Client {
         if zoomed.is_none() && self.motion.is_none() {
             return vec![];
         }
-        let mut cuts: Vec<Rect> = motion::outside(area, self.viewport.0, self.viewport.1).into_iter().filter(|r| r.w > 0. && r.h > 0.).collect();
+        let mut cuts: Vec<Rect> = motion::outside(area, self.win.viewport.0, self.win.viewport.1).into_iter().filter(|r| r.w > 0. && r.h > 0.).collect();
         if let Some(z) = zoomed.filter(|z| *z != pane)
             && let Some(top) = grid.iter().find(|p| p.leaf.id == z)
         {

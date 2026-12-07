@@ -418,7 +418,7 @@ impl Client {
     /// Whether agent pane `pane` draws its `agent/view` page here: the person chose it and the
     /// script runs (the Agents surface draws the chat).
     pub(super) fn agent_view_shown(&self, pane: &str) -> bool {
-        self.mode != "agents" && self.agent_views.contains(pane) && self.plugins.contains_key(pane)
+        self.win.mode != "agents" && self.agent_views.contains(pane) && self.plugins.contains_key(pane)
     }
 
     /// Plugin pane `leaf`'s script error, shown beside its title; None for any other pane.

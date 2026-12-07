@@ -417,6 +417,11 @@ impl AppState {
             tracing::error!(dir = %instance_dir.display(), error = %e, "cannot write server-id");
             String::new()
         });
+        let login_path = Arc::new(Mutex::new(wheel_proto::LoginPath {
+            path: std::env::var("PATH").unwrap_or_default(),
+            how: "the PATH wheeld was started with".into(),
+            problem: None,
+        }));
         Arc::new_cyclic(|me| AppState {
             logship,
             started: Instant::now(),
@@ -479,7 +484,7 @@ impl AppState {
             instance_dir,
             machine_file,
             instance: std::sync::OnceLock::new(),
-            usage: crate::usage::Usage::default(),
+            usage: crate::usage::Usage::claude(login_path.clone()),
             codex_usage: crate::usage::Usage::codex(),
             warden,
             watchers: Mutex::new(HashMap::new()),
@@ -498,11 +503,7 @@ impl AppState {
             term_sizes: Mutex::new(HashMap::new()),
             control: Mutex::new(None),
             shell_problem: Mutex::new(None),
-            login_path: Arc::new(Mutex::new(wheel_proto::LoginPath {
-                path: std::env::var("PATH").unwrap_or_default(),
-                how: "the PATH wheeld was started with".into(),
-                problem: None,
-            })),
+            login_path,
             kept_agents: Mutex::new(Default::default()),
             turn_ended: Mutex::new(Default::default()),
             saved_mid_turn: Mutex::new(Vec::new()),

@@ -143,26 +143,26 @@ const RED: u32 = crate::racks::STOPPED;
 impl Client {
     /// The sidebar's rectangle: the window's left edge, from the top over the title row's height down to the bottom row.
     pub fn sidebar_rect(&self) -> Rect {
-        Rect { x: 0., y: 0., w: self.sidebar_width, h: (self.viewport.1 - BOTTOM).max(0.) }
+        Rect { x: 0., y: 0., w: self.win.sidebar_width, h: (self.win.viewport.1 - BOTTOM).max(0.) }
     }
     /// What the sidebar lists: every connected host, in the order the app knows them, each with its
     /// sessions and their tabs. This window's host is read from the window's own layout.
     fn sidebar_sections(&self) -> Vec<sidebar::Section> {
         let here = self.server().to_owned();
         let groups = crate::directory::groups();
-        let folded = |host: &str, sessions: &mut dyn Iterator<Item = &String>| sessions.filter(|s| self.sidebar_collapsed.contains(&sidebar::session_fold_key(host, s))).cloned().collect();
+        let folded = |host: &str, sessions: &mut dyn Iterator<Item = &String>| sessions.filter(|s| self.win.sidebar_collapsed.contains(&sidebar::session_fold_key(host, s))).cloned().collect();
         crate::windows::with(|r| {
             let mine = sidebar::Section {
                 folded: folded(&here, &mut self.sessions.iter().map(|s| &s.id)),
                 host: here.clone(),
                 here: true,
-                collapsed: self.sidebar_collapsed.contains(&here),
+                collapsed: self.win.sidebar_collapsed.contains(&here),
                 sessions: self.sessions.iter().map(|s| (s.id.clone(), s.spaces.iter().filter(|id| self.spaces.iter().any(|sp| &sp.id == *id && !r.unplaced(&here, sp))).cloned().collect())).collect(),
             };
             let other = |g: &crate::directory::Group| sidebar::Section {
                 host: g.key.clone(),
                 here: false,
-                collapsed: self.sidebar_collapsed.contains(&g.key),
+                collapsed: self.win.sidebar_collapsed.contains(&g.key),
                 folded: folded(&g.key, &mut g.tabs.iter().map(|(s, _)| s)),
                 sessions: g.tabs.iter().map(|(session, tabs)| (session.clone(), tabs.iter().filter(|t| !t.background || r.is_placed(&g.key, &t.id)).map(|t| t.id.clone()).collect())).collect(),
             };
@@ -175,7 +175,7 @@ impl Client {
     }
     /// What the filter holds; empty while it is closed.
     fn sidebar_query(&self) -> &str {
-        self.sidebar_filter.as_ref().map_or("", |f| f.query.as_str())
+        self.win.sidebar_filter.as_ref().map_or("", |f| f.query.as_str())
     }
     /// The sections the filter leaves.
     fn shown_sections(&self) -> Vec<sidebar::Section> {
@@ -192,23 +192,23 @@ impl Client {
     pub fn open_sidebar_filter(&mut self) {
         self.press("sidebar filter".into());
         self.cancel_rename();
-        self.sidebar_filter.get_or_insert_with(Default::default).typing = true;
+        self.win.sidebar_filter.get_or_insert_with(Default::default).typing = true;
     }
     /// The filter's ✕.
     pub fn close_sidebar_filter(&mut self) {
-        self.sidebar_filter = None;
-        self.sidebar_scroll = 0.;
+        self.win.sidebar_filter = None;
+        self.win.sidebar_scroll = 0.;
     }
     pub(super) fn filter_sidebar(&mut self, query: String) {
-        if let Some(f) = self.sidebar_filter.as_mut() {
+        if let Some(f) = self.win.sidebar_filter.as_mut() {
             f.query = query;
-            self.sidebar_scroll = 0.;
+            self.win.sidebar_scroll = 0.;
         }
     }
     /// The keyboard leaves the filter: an empty one closes, any other keeps filtering.
     pub(super) fn leave_sidebar_filter(&mut self) {
-        match self.sidebar_filter.as_mut() {
-            Some(f) if f.query.is_empty() => self.sidebar_filter = None,
+        match self.win.sidebar_filter.as_mut() {
+            Some(f) if f.query.is_empty() => self.win.sidebar_filter = None,
             Some(f) => f.typing = false,
             None => {}
         }
@@ -219,7 +219,7 @@ impl Client {
             self.sidebar_more = false;
             return true;
         }
-        if !self.sidebar_shown() || !self.sidebar_filter.as_ref().is_some_and(|f| f.typing) {
+        if !self.sidebar_shown() || !self.win.sidebar_filter.as_ref().is_some_and(|f| f.typing) {
             return false;
         }
         match key {
@@ -233,12 +233,12 @@ impl Client {
     /// A press outside the ••• menu closes it, and one outside the filter's row takes the keyboard from it.
     pub(super) fn sidebar_press_outside(&mut self, x: f32, y: f32) -> bool {
         let mut changed = false;
-        let on_more = sidebar::top(self.sidebar_rect(), self.fullscreen).more;
+        let on_more = sidebar::top(self.sidebar_rect(), self.win.fullscreen).more;
         if self.sidebar_more_rect().is_some_and(|r| !sidebar::contains(r, x, y) && !sidebar::contains(on_more, x, y)) {
             self.sidebar_more = false;
             changed = true;
         }
-        if self.sidebar_filter.as_ref().is_some_and(|f| f.typing) && !sidebar::contains(sidebar::foot(self.sidebar_rect(), true).filter, x, y) {
+        if self.win.sidebar_filter.as_ref().is_some_and(|f| f.typing) && !sidebar::contains(sidebar::foot(self.sidebar_rect(), true).filter, x, y) {
             self.leave_sidebar_filter();
             changed = true;
         }
@@ -260,7 +260,7 @@ impl Client {
     /// Where the open ••• menu is.
     pub(super) fn sidebar_more_rect(&self) -> Option<Rect> {
         let r = self.sidebar_rect();
-        (self.sidebar_more && self.sidebar_shown() && sidebar::top(r, self.fullscreen).collapsed).then(|| sidebar::more_menu(r, self.fullscreen))
+        (self.sidebar_more && self.sidebar_shown() && sidebar::top(r, self.win.fullscreen).collapsed).then(|| sidebar::more_menu(r, self.win.fullscreen))
     }
     pub(super) fn sidebar_more_menu(&mut self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let at = self.sidebar_more_rect()?;
@@ -287,7 +287,7 @@ impl Client {
         let sections = self.shown_sections();
         let r = self.sidebar_rect();
         let content = sidebar::layout(&sections, r, 0.).content;
-        sidebar::layout(&sections, r, self.sidebar_scroll.clamp(0., sidebar::max_scroll(content, r)))
+        sidebar::layout(&sections, r, self.win.sidebar_scroll.clamp(0., sidebar::max_scroll(content, r)))
     }
     /// Draw the sidebar's symbols into the cache once, with the window's first frame: AppKit draws
     /// each the first time it is asked for, which cost the frame that first showed the sidebar 50 ms.
@@ -306,7 +306,7 @@ impl Client {
     pub fn scroll_sidebar(&mut self, dy: f32) {
         let r = self.sidebar_rect();
         let content = sidebar::layout(&self.shown_sections(), r, 0.).content;
-        self.sidebar_scroll = (self.sidebar_scroll + dy).clamp(0., sidebar::max_scroll(content, r));
+        self.win.sidebar_scroll = (self.win.sidebar_scroll + dy).clamp(0., sidebar::max_scroll(content, r));
     }
     /// The tab rows of this window's host, as drawn.
     pub fn sidebar_rows(&self) -> Vec<Row> {
@@ -325,17 +325,17 @@ impl Client {
         // The panes sit a pane gap in from the window's edges (D-Main).
         let inset = crate::racks::desktop::PANE_GAP;
         // With the sidebar, each pane's title line centres on the row the traffic lights sit in, as Rex's do.
-        let (left, top) = if self.sidebar_shown() { (self.sidebar_width + sidebar::GAP, (HEADER - TITLE) / 2.) } else { (inset, HEADER) };
-        Rect { x: left, y: top, w: (self.viewport.0 - left - inset).max(0.), h: (self.viewport.1 - top - BOTTOM).max(0.) }
+        let (left, top) = if self.sidebar_shown() { (self.win.sidebar_width + sidebar::GAP, (HEADER - TITLE) / 2.) } else { (inset, HEADER) };
+        Rect { x: left, y: top, w: (self.win.viewport.0 - left - inset).max(0.), h: (self.win.viewport.1 - top - BOTTOM).max(0.) }
     }
     /// Whether the sidebar draws: the person's choice, in Spaces mode only (ADR-0064).
     pub fn sidebar_shown(&self) -> bool {
-        self.sidebar_open && self.mode == "spaces"
+        self.win.sidebar_open && self.win.mode == "spaces"
     }
     pub fn set_sidebar(&mut self, open: bool) {
-        if self.sidebar_open != open {
-            self.sidebar_open = open;
-            self.sidebar_filter = None;
+        if self.win.sidebar_open != open {
+            self.win.sidebar_open = open;
+            self.win.sidebar_filter = None;
             self.sidebar_more = false;
             self.log(format!("sidebar: {}", if open { "shown" } else { "hidden" }));
             self.cancel_space_drag(false);
@@ -346,9 +346,9 @@ impl Client {
     }
     /// Fold `host`'s sessions under its heading, or unfold them.
     pub fn fold_host(&mut self, host: &str) {
-        let folded = !self.sidebar_collapsed.remove(host);
+        let folded = !self.win.sidebar_collapsed.remove(host);
         if folded {
-            self.sidebar_collapsed.insert(host.to_owned());
+            self.win.sidebar_collapsed.insert(host.to_owned());
         }
         self.press(format!("sidebar {} {host}", if folded { "fold" } else { "unfold" }));
         self.publish();
@@ -356,9 +356,9 @@ impl Client {
     /// Fold `session` of `host` to its divider, or unfold it.
     pub fn fold_session(&mut self, host: &str, session: &str) {
         let key = sidebar::session_fold_key(host, session);
-        let folded = !self.sidebar_collapsed.remove(&key);
+        let folded = !self.win.sidebar_collapsed.remove(&key);
         if folded {
-            self.sidebar_collapsed.insert(key);
+            self.win.sidebar_collapsed.insert(key);
         }
         self.press(format!("sidebar {} {host}:{session}", if folded { "fold" } else { "unfold" }));
         self.publish();
@@ -369,7 +369,7 @@ impl Client {
         self.run_session_menu("new-tab", host.to_owned(), session.to_owned());
     }
     pub fn toggle_sidebar(&mut self) {
-        self.set_sidebar(!self.sidebar_open);
+        self.set_sidebar(!self.win.sidebar_open);
     }
     pub fn space_name(&self, id: &str) -> Option<String> {
         self.spaces.iter().find(|s| s.id == id).map(|s| s.name.clone())
@@ -411,7 +411,7 @@ impl Client {
         }
         if let Some((space, px0, py0)) = self.space_press.clone()
             && self.space_drag.is_none()
-            && self.sidebar_filter.is_none()
+            && self.win.sidebar_filter.is_none()
             && ((x - px0).powi(2) + (y - py0).powi(2)).sqrt() >= sidebar::DRAG_DISTANCE
         {
             self.begin_space_drag(&space, true, (x, y));
@@ -476,7 +476,7 @@ impl Client {
         };
         let drop_window = |c: &Client, origin: (f32, f32)| {
             let mut w = c.drop_window(origin);
-            w.frame = Rect { x: origin.0, y: origin.1, w: c.viewport.0, h: c.viewport.1 };
+            w.frame = Rect { x: origin.0, y: origin.1, w: c.win.viewport.0, h: c.win.viewport.1 };
             w
         };
         let newest = |id: &str| id.rsplit('-').next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
@@ -1106,7 +1106,7 @@ impl Client {
         self.close_preview();
         // The menu stays inside the window: it is moved up when it would run off the bottom.
         let h = self.menu_height(space);
-        let y = y.min(self.viewport.1 - h - 4.).max(0.);
+        let y = y.min(self.win.viewport.1 - h - 4.).max(0.);
         self.pane_menu = None;
         self.message_menu = None;
         self.link_menu = None;
@@ -1380,8 +1380,8 @@ impl Client {
         let procs = self.procs.by_space.get(space).map(Vec::len).unwrap_or(0);
         let lines = procs.clamp(1, 4) + usize::from(procs > 4);
         let h = 28. + sidebar::PREVIEW_GRID_H + 20. + lines as f32 * 18. + 30.;
-        let y = row.rect.y.min(self.viewport.1 - BOTTOM - h).max(HEADER);
-        Some(Rect { x: self.sidebar_width + sidebar::GAP, y, w: sidebar::PREVIEW_W, h })
+        let y = row.rect.y.min(self.win.viewport.1 - BOTTOM - h).max(HEADER);
+        Some(Rect { x: self.win.sidebar_width + sidebar::GAP, y, w: sidebar::PREVIEW_W, h })
     }
     /// The last thing a pane shows, as one line (AppModel.lastLine): an agent's last reply, message
     /// or tool call, the last line of a terminal, a browser's address, a web pane's artifact.
@@ -1432,7 +1432,7 @@ impl Client {
         } else if let Some(m) = self.message_menu.as_ref() {
             Some(Rect { x: m.x, y: m.y, w: super::messages::MENU_W, h: Self::message_menu_height() })
         } else if let Some(m) = self.link_menu.as_ref() {
-            Some(m.bounds(self.viewport))
+            Some(m.bounds(self.win.viewport))
         } else if let Some(r) = self.footer_menu_rect() {
             Some(r)
         } else if let Some(h) = self.grid_drop_highlight() {
@@ -1458,24 +1458,24 @@ impl Client {
         }).collect();
         let r = self.sidebar_rect();
         let placed = self.sidebar_layout();
-        let top = sidebar::top(r, self.fullscreen);
+        let top = sidebar::top(r, self.win.fullscreen);
         let rect = |r: Rect| json!([r.x, r.y, r.w, r.h]);
-        let foot = sidebar::foot(r, self.sidebar_filter.is_some());
+        let foot = sidebar::foot(r, self.win.sidebar_filter.is_some());
         json!({
-            "open": self.sidebar_open, "shown": self.sidebar_shown(), "frame": [r.x, r.y, r.w, r.h], "rows": rows,
+            "open": self.win.sidebar_open, "shown": self.sidebar_shown(), "frame": [r.x, r.y, r.w, r.h], "rows": rows,
             "top": {"toggle": rect(top.toggle), "eye": rect(top.eye), "palette": rect(top.palette), "new": rect(top.new)},
             "foot": {"filter": rect(foot.filter), "new_session": rect(foot.new_session), "add_host": foot.add_host.map(rect), "settings": foot.settings.map(rect)},
-            "filter": self.sidebar_filter.as_ref().map(|f| json!({"query": f.query, "typing": f.typing})),
-            "collapsed_top": top.collapsed, "more_open": self.sidebar_more, "width": self.sidebar_width,
-            "scroll": self.sidebar_scroll, "content": placed.content, "list": [r.x, sidebar::TOP_H, r.w, sidebar::list_height(r)],
+            "filter": self.win.sidebar_filter.as_ref().map(|f| json!({"query": f.query, "typing": f.typing})),
+            "collapsed_top": top.collapsed, "more_open": self.sidebar_more, "width": self.win.sidebar_width,
+            "scroll": self.win.sidebar_scroll, "content": placed.content, "list": [r.x, sidebar::TOP_H, r.w, sidebar::list_height(r)],
             "hosts": placed.hosts.iter().map(|(key, f)| {
                 let [new, fold] = sidebar::heading_buttons(*f);
-                json!({"host": key, "frame": rect(*f), "collapsed": self.sidebar_collapsed.contains(key), "new": rect(new), "fold": rect(fold)})
+                json!({"host": key, "frame": rect(*f), "collapsed": self.win.sidebar_collapsed.contains(key), "new": rect(new), "fold": rect(fold)})
             }).collect::<Vec<_>>(),
             "sessions": placed.labels.iter().map(|l| {
                 let [new, fold] = sidebar::heading_buttons(l.rect);
                 json!({"host": l.host, "session": l.session, "name": self.sidebar_session_name(&l.host, &l.session), "frame": rect(l.rect),
-                    "collapsed": self.sidebar_collapsed.contains(&sidebar::session_fold_key(&l.host, &l.session)), "new": rect(new), "fold": rect(fold)})
+                    "collapsed": self.win.sidebar_collapsed.contains(&sidebar::session_fold_key(&l.host, &l.session)), "new": rect(new), "fold": rect(fold)})
             }).collect::<Vec<_>>(),
             "away": placed.away.iter().map(|t| json!({"host": t.host, "session": t.session, "id": t.id, "name": away_tab(&crate::directory::groups(), &t.host, &t.id).map(|a| a.name.clone()), "frame": rect(t.rect)})).collect::<Vec<_>>(),
             "new_sessions": placed.new_sessions.iter().map(|(host, f)| json!({"host": host, "frame": rect(*f)})).collect::<Vec<_>>(),
@@ -1512,7 +1512,7 @@ impl Client {
     }
     /// Also appended to a file: the installed app keeps its log lines only in memory.
     fn log_sidebar_edge(&mut self, what: &str) {
-        let line = format!("sidebar edge: {what} at width {}", self.sidebar_width);
+        let line = format!("sidebar edge: {what} at width {}", self.win.sidebar_width);
         if !cfg!(test) && let Some(home) = std::env::var_os("HOME") {
             use std::io::Write;
             let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -1524,7 +1524,7 @@ impl Client {
     }
     /// The edge is dragged to window x `x`.
     pub(super) fn move_sidebar_edge(&mut self, x: f32) {
-        self.sidebar_width = sidebar::width_at(x);
+        self.win.sidebar_width = sidebar::width_at(x);
     }
     /// The edge is let go: the width is saved with the window.
     pub(super) fn end_sidebar_edge(&mut self) {
@@ -1551,7 +1551,7 @@ impl Client {
             .flex().items_center().justify_center().rounded(px(rect.w / 2.));
 
         // The top row: the toggle after the traffic lights, then the views button, ⌘ and + that left the title row.
-        let top = sidebar::top(r, self.fullscreen);
+        let top = sidebar::top(r, self.win.fullscreen);
         // The sidebar shows in Spaces mode only: its views button opens the list of every view,
         // with a dot while any view's badge shows.
         let badge = header::Badge::any(self.view_buttons().iter().map(|b| &b.badge));
@@ -1580,9 +1580,9 @@ impl Client {
             bar = bar.child(button(top.new, "sidebar-new", "New space", |c| c.press_title(&header::Hit::NewSpace), cx).children(self.symbol("plus", 13., racks::TEXT_PRIMARY)));
         }
 
-        let foot = sidebar::foot(r, self.sidebar_filter.is_some());
+        let foot = sidebar::foot(r, self.win.sidebar_filter.is_some());
         let query = self.sidebar_query().to_owned();
-        if self.sidebar_filter.is_some() {
+        if self.win.sidebar_filter.is_some() {
             let f = foot.filter;
             bar = bar.child(div().id("sidebar-filter-field").absolute().left(px(f.x - r.x)).top(px(f.y - r.y)).w(px(f.w)).h(px(f.h)).rounded_full().bg(rgb(racks::SURFACE_RAISED))
                 .px(px(7.)).flex().items_center().gap(px(5.)).text_size(px(13.)).cursor_text()
@@ -1624,7 +1624,7 @@ impl Client {
             let up = group.is_none_or(|g| g.up);
             let colour = if up { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY };
             let name = host_name(&groups, key);
-            let folded = self.sidebar_collapsed.contains(key);
+            let folded = self.win.sidebar_collapsed.contains(key);
             let hover = gpui::SharedString::from(format!("sidebar-host-{key}"));
             let [new, fold] = sidebar::heading_buttons(*rect);
             let button = |id: String, at: Rect, tip: &'static str| div().id(gpui::SharedString::from(id)).tooltip(crate::tooltip::tip(tip)).absolute().left(px(at.x - rect.x)).top(px(at.y - rect.y)).w(px(at.w)).h(px(at.h))
@@ -1657,7 +1657,7 @@ impl Client {
         for label in placed.labels.iter().filter(|l| sidebar::in_list(l.rect, r)) {
             let rect = label.rect;
             let key = sidebar::session_fold_key(&label.host, &label.session);
-            let folded = self.sidebar_collapsed.contains(&key);
+            let folded = self.win.sidebar_collapsed.contains(&key);
             let up = groups.iter().find(|g| g.key == label.host).is_none_or(|g| g.up);
             let hover = gpui::SharedString::from(format!("sidebar-{key}"));
             let [new, fold] = sidebar::heading_buttons(rect);

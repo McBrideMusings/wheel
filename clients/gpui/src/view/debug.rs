@@ -516,7 +516,7 @@ impl Client {
                     None => None,
                     Some("true") => Some(true),
                     Some("false") => Some(false),
-                    Some("toggle") => Some(!self.sidebar_open),
+                    Some("toggle") => Some(!self.win.sidebar_open),
                     Some(_) => return refuse(BAD, "open is true, false or toggle"),
                 };
                 if let Some(space) = q("space") && !self.spaces.iter().any(|s| s.id == space) {
@@ -529,7 +529,7 @@ impl Client {
                     self.show_space_anywhere(&space);
                 }
                 if let Some(width) = q("width").and_then(|w| w.parse::<f32>().ok()) {
-                    self.sidebar_width = crate::sidebar::width_at(width);
+                    self.win.sidebar_width = crate::sidebar::width_at(width);
                 }
                 None
             }
@@ -543,7 +543,7 @@ impl Client {
                     Some(y) => match y.parse::<f32>() { Ok(y) => y, Err(_) => return refuse(BAD, "y is a number or end") },
                     None => return refuse(BAD, "y= is required"),
                 };
-                self.scroll_sidebar(to - self.sidebar_scroll);
+                self.scroll_sidebar(to - self.win.sidebar_scroll);
                 None
             }
             // A press on one of the sidebar's own controls: `id` is toggle, views, palette, new, settings, add-host,
@@ -1008,7 +1008,7 @@ impl Client {
     /// `title_buttons` by their ids, and the title.
     fn geometry_json(&self) -> Value {
         let row = self.title_row();
-        json!({"viewport": [self.viewport.0, self.viewport.1], "title_buttons": self.title_button_frames(),
+        json!({"viewport": [self.win.viewport.0, self.win.viewport.1], "title_buttons": self.title_button_frames(),
             "title": row.chips.iter().find(|c| c.hit == Hit::Title).map(|c| json!({"label": c.label, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]}))})
     }
 
@@ -1022,6 +1022,17 @@ impl Client {
         self.scene().0.into_iter().rev().find(|p| crate::sidebar::contains(p.rect, x, y)).map(|p| p.leaf.id)
     }
 
+    /// What this client holds of its wheeld, for `/state`'s `loaded_servers`.
+    pub fn loaded_json(&self) -> Value {
+        let native = self.native.status();
+        let loads: serde_json::Map<String, Value> = self.opened.keys().map(|pane| (pane.clone(), native["panes"][pane.as_str()]["loads"].clone())).collect();
+        json!({
+            "server": self.server(), "shown": !self.is_parked(), "link": format!("{:?}", self.link),
+            "resets": self.resets, "attaches": self.attaches, "loads": loads,
+            "transcripts": self.transcripts.iter().map(|(agent, t)| (agent.clone(), json!(t.rows.len()))).collect::<serde_json::Map<_, _>>(),
+            "terminals": self.terms.models.len(), "plugins": self.plugins.keys().collect::<Vec<_>>(),
+        })
+    }
     /// The client as JSON: what the Swift app's `/state` carries where the GPUI client has it.
     pub fn state_json(&self) -> Value {
         let native = self.native.status();

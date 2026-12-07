@@ -318,7 +318,7 @@ impl Client {
     /// coordinates inside a layer clipped to the grid area.
     pub(super) fn surface_element(&mut self, cards: &[AgentCard], window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let a = self.grid_area();
-        let (w, h) = self.viewport;
+        let (w, h) = self.win.viewport;
         let mut layer = div().absolute().left(px(-a.x)).top(px(-a.y)).w(px(w)).h(px(h));
         // The empty surface: a press pans it, a two-finger scroll off a card pans it, ⌘-scroll and a pinch zoom it.
         layer = layer.child(div().absolute().left(px(a.x)).top(px(a.y)).w(px(a.w)).h(px(a.h))

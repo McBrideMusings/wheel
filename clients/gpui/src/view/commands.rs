@@ -232,7 +232,7 @@ impl Client {
             "rename-window" => self.begin_window_rename(),
             "toggle-sidebar" => self.toggle_sidebar(),
             "processes" => self.toggle_processes(),
-            "pin-on-top" => self.set_pinned(!self.pinned),
+            "pin-on-top" => self.set_pinned(!self.win.pinned),
             "usage" => self.toggle_usage(),
             "command-palette" => self.open_command_palette(Mode::Root),
             "shortcuts" => self.toggle_shortcuts(),
@@ -299,7 +299,7 @@ impl Client {
                 } else if let Some(n) = other.strip_prefix("pin-").and_then(|n| n.parse::<usize>().ok()) {
                     // The showing view's key returns to Spaces.
                     if let Some(mode) = self.pinned_modes().get(n - 1).cloned() {
-                        self.set_mode(if self.mode == mode { "spaces" } else { &mode });
+                        self.set_mode(if self.win.mode == mode { "spaces" } else { &mode });
                     }
                 }
             }
@@ -756,7 +756,7 @@ impl Client {
     pub(super) fn sync_overlay(&mut self) {
         let open = self.name_edit.is_some() || self.command_palette.is_some() || self.shortcuts_open || self.settings_open || self.confirmation.is_some() || self.pairing.open || self.procs.open.is_some() || self.conversations.open.is_some() || self.pane_info.is_some() || self.usage_open || self.title_menu.is_some();
         if open {
-            let (w, h) = self.viewport;
+            let (w, h) = self.win.viewport;
             self.native.overlay(Some([0., 0., f64::from(w), f64::from(h)]));
         } else {
             self.native.overlay(None);

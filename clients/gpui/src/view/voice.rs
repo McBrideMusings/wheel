@@ -35,7 +35,7 @@ impl Client {
         let window = self.window_id().to_owned();
         if let Some(heard) = &dictation.heard
             && self.speech.dictation.heard.as_ref().map(|h| h.id) != Some(heard.id)
-            && heard.window == window
+            && heard.window == self.dictation_key()
         {
             let draft = self.draft(&heard.owner);
             self.log(format!("dictation: {} chars into {}", heard.text.chars().count(), heard.owner));
@@ -86,7 +86,13 @@ impl Client {
     /// The microphone in `agent`'s composer.
     pub(super) fn toggle_dictation(&mut self, agent: &str) {
         self.press(format!("dictate {agent}"));
-        speech::send(Cmd::DictationToggle { agent: agent.to_owned(), window: self.window_id().to_owned() });
+        speech::send(Cmd::DictationToggle { agent: agent.to_owned(), window: self.dictation_key() });
+    }
+
+    /// What dictation knows this client by: a window holds a client per wheeld, and their agent
+    /// names repeat.
+    pub(super) fn dictation_key(&self) -> String {
+        format!("{}@{}", self.window_id(), self.server())
     }
 
     /// The modifiers changed: holding ⌥ alone in a composer dictates into it until let go
@@ -128,10 +134,11 @@ impl Client {
         speech::send(Cmd::DictationCancel);
     }
 
-    /// The window is closing: a recording it started stops, since nothing would show it.
+    /// The window is closing or leaving this wheeld: a recording started here stops, since
+    /// nothing would show it.
     pub(super) fn drop_dictation(&mut self) {
         let d = &self.speech.dictation;
-        if d.window.as_deref() == Some(self.window_id()) && d.phase == crate::dictation::Phase::Recording {
+        if d.window.as_deref() == Some(self.dictation_key().as_str()) &&d.phase == crate::dictation::Phase::Recording {
             speech::send(Cmd::DictationCancel);
         }
     }
