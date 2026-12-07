@@ -179,7 +179,7 @@ impl Client {
         let pins = pinned.iter().filter_map(|m| buttons.iter().find(|b| b.mode == *m).cloned()).collect();
         let active = buttons.iter().find(|b| b.mode == self.mode).cloned();
         let more = header::Badge::any(buttons.iter().filter(|b| b.mode != self.mode && !pinned.contains(&b.mode)).map(|b| &b.badge));
-        header::row(self.viewport.0, &header::Shown { session, host, host_icon, tabs, pins, active, more, sidebar: self.sidebar_shown() })
+        header::row(self.viewport.0, &header::Shown { session, host, host_icon, tabs, pins, active, more, sidebar: self.sidebar_shown(), fullscreen: self.fullscreen })
     }
     /// The row's chips: every button, tab and the title, with the rectangle a check presses.
     pub fn header_chips(&self) -> Vec<header::Chip> {
@@ -648,7 +648,7 @@ impl Client {
         let anchor = match menu {
             // The list opens under More, the arrow, or the sidebar's views button.
             TitleMenu::Mode => chips.iter().find(|c| c.hit == Hit::Mode).or_else(|| chips.iter().find(|c| c.hit == Hit::ModeArrow)).map(|c| c.rect)
-                .or_else(|| self.sidebar_shown().then(|| crate::sidebar::top(self.sidebar_rect()).eye))?,
+                .or_else(|| self.sidebar_shown().then(|| crate::sidebar::top(self.sidebar_rect(), self.fullscreen).eye))?,
             _ => chips.into_iter().find(|c| c.hit == match menu { TitleMenu::Session => Hit::SessionMenu, TitleMenu::Title => Hit::Title, TitleMenu::Switcher | TitleMenu::Mode => Hit::Host })?.rect,
         };
         let width = MENU_W;
