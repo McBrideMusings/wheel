@@ -109,32 +109,34 @@ until_ids() { for _ in $(seq 1 75); do [ "$(ids)" = "$1" ] && return 0; sleep 0.
 for _ in $(seq 1 100); do api /state > /dev/null 2>&1 && break; sleep 0.2; done
 post "/views/pins?modes=agents,board/main&count=3" > /dev/null
 TABS=$(row | awk '$1 ~ /^tab-/ {printf "%s ", $1}')
-WANT="sidebar host ${TABS}new-space view-agents view-board/main more palette"
+WANT="sidebar host ${TABS}new-space view-agents view-board/main more palette settings"
 if until_ids "$WANT"; then pass "spaces: the row is $(ids)"; else fail "spaces: the row is '$(ids)', wanted '$WANT'"; fi
-X_NEW=$(field new-space 2); X_AG=$(field view-agents 2); X_BO=$(field view-board/main 2); X_MO=$(field more 2); X_PA=$(field palette 2)
-if [ "$((X_AG - X_NEW))-$((X_BO - X_AG))-$((X_MO - X_BO))-$((X_PA - X_MO))" = "34-34-34-34" ]; then pass "spaces: +, Agents, board, More, ⌘ sit 34 pt apart (x $X_NEW $X_AG $X_BO $X_MO $X_PA)"
-else fail "spaces: the buttons' x: $X_NEW $X_AG $X_BO $X_MO $X_PA"; fi
+X_NEW=$(field new-space 2); X_AG=$(field view-agents 2); X_BO=$(field view-board/main 2); X_MO=$(field more 2); X_PA=$(field palette 2); X_SE=$(field settings 2)
+if [ "$((X_AG - X_NEW))-$((X_BO - X_AG))-$((X_MO - X_BO))-$((X_PA - X_MO))-$((X_SE - X_PA))" = "34-34-34-34-34" ]; then pass "spaces: +, Agents, board, More, ⌘, the gear sit 34 pt apart (x $X_NEW $X_AG $X_BO $X_MO $X_PA $X_SE)"
+else fail "spaces: the buttons' x: $X_NEW $X_AG $X_BO $X_MO $X_PA $X_SE"; fi
 [ "$(field more 7)" = "chevron.down" ] && pass "spaces: More is a chevron" || fail "spaces: More's icon is $(field more 7)"
-SPACES_VIEWS="$(frame view-agents) $(frame view-board/main) $(frame more) $(frame palette)"
+SPACES_VIEWS="$(frame view-agents) $(frame view-board/main) $(frame more) $(frame palette) $(frame settings)"
 shot spaces
 
-# The bottom row: Settings and Add Remote Host at its left in every mode (wheel-phpd.8).
-bottom() { api /geometry | python3 -c 'import json,sys; b=json.load(sys.stdin)["bottom_buttons"]; print(" ".join("%s:%d,%d,%d" % (k, *[int(v) for v in b[k][:3]]) for k in ("settings", "add-host")))'; }
-BOTTOM_SPACES=$(bottom)
-case "$BOTTOM_SPACES" in settings:*" add-host:"*) pass "bottom: Settings and Add Remote Host at the left of the bottom row ($BOTTOM_SPACES)" ;; *) fail "bottom: $BOTTOM_SPACES" ;; esac
-post "/sidebar?open=true&quiet=1" > /dev/null
-api /state > "$T/state.json"
-python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))["sidebar"]; sys.exit(0 if s["shown"] and "footer" not in s else 1)' "$T/state.json" \
-  && pass "bottom: the open sidebar holds no Settings or Add Remote Host" || fail "bottom: the sidebar: $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sidebar"].get("footer"))' "$T/state.json")"
-post "/sidebar?open=false&quiet=1" > /dev/null
+# Settings and Add Remote Host are out of the bottom row: the gear is the title row's last button in every
+# mode, the sidebar's top row holds its own gear after +, and Add Remote Host is the first host heading's globe.
 state_is() { for _ in $(seq 1 50); do api /state > "$T/state.json"; python3 -c "import json,sys; s=json.load(open(sys.argv[1])); sys.exit(0 if ($1) else 1)" "$T/state.json" && return 0; sleep 0.2; done; return 1; }
-post "/bottompress?id=settings" > /dev/null
-state_is 's["settings"]["open"]' && pass "bottom: Settings opens Settings" || fail "bottom: Settings did not open"
+api /geometry | python3 -c 'import json,sys; g=json.load(sys.stdin); sys.exit(0 if "bottom_buttons" not in g and "settings" in g["title_buttons"] else 1)' \
+  && pass "bottom: no Settings or Add Remote Host square in the bottom row; the title row has the gear" || fail "bottom: geometry $(api /geometry | head -c 300)"
+post "/title?id=settings" > /dev/null
+state_is 's["settings"]["open"]' && pass "title row: the gear opens Settings" || fail "title row: the gear did not open Settings"
 post "/settings?action=close" > /dev/null 2>&1
-state_is 'not s["settings"]["open"]' || fail "bottom: Settings would not close"
-post "/bottompress?id=add-host" > /dev/null
-state_is '(s["window_info"]["name_edit"] or {}).get("target") == "server"' && pass "bottom: Add Remote Host opens its panel" || fail "bottom: the panel: $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["window_info"]["name_edit"])' "$T/state.json")"
+state_is 'not s["settings"]["open"]' || fail "title row: Settings would not close"
+post "/sidebar?open=true&quiet=1" > /dev/null
+state_is 's["sidebar"]["shown"] and s["sidebar"]["top"]["settings"][0] > s["sidebar"]["top"]["new"][0]' && pass "sidebar: the gear sits after + in the top row" || fail "sidebar: top row $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sidebar"].get("top"))' "$T/state.json")"
+post "/sidebarpress?id=settings" > /dev/null
+state_is 's["settings"]["open"]' && pass "sidebar: the gear opens Settings" || fail "sidebar: the gear did not open Settings"
+post "/settings?action=close" > /dev/null 2>&1
+state_is 'not s["settings"]["open"]' || fail "sidebar: Settings would not close"
+post "/sidebarpress?id=add-host" > /dev/null
+state_is '(s["window_info"]["name_edit"] or {}).get("target") == "server"' && pass "sidebar: Add Remote Host opens its panel" || fail "sidebar: the panel: $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["window_info"]["name_edit"])' "$T/state.json")"
 post "/rename?kind=server&action=cancel" > /dev/null
+post "/sidebar?open=false&quiet=1" > /dev/null
 
 # badge: the agent asks for a permission. `agent send` waits for the turn, which waits on the answer.
 w agent send "$AGENT" permission > /dev/null 2>&1 &
@@ -144,15 +146,15 @@ if [ "$(field view-agents 6)" = "1" ] && [ "$(field view-agents 5)" = "True" ]; 
 else fail "badge: Agents' button: $(row | grep '^view-agents')"; fi
 if [ "$(field view-board/main 5)" = "True" ]; then pass "badge: board carries its wheel.needs_you badge ($(row | grep '^view-board'))"
 else fail "badge: board's button: $(row | grep '^view-board'); app log: $(grep -i 'badge' "$T/app.out" | tail -3)"; fi
-[ "$SPACES_VIEWS" = "$(frame view-agents) $(frame view-board/main) $(frame more) $(frame palette)" ] && pass "badge: no button moved" || fail "badge: the buttons moved"
+[ "$SPACES_VIEWS" = "$(frame view-agents) $(frame view-board/main) $(frame more) $(frame palette) $(frame settings)" ] && pass "badge: no button moved" || fail "badge: the buttons moved"
 shot badge
 
 # pinned-active.
 post "/title?id=view-board/main" > /dev/null
-if until_ids "view-agents view-board/main more palette"; then pass "pinned-active: the row is $(ids)"; else fail "pinned-active: the row is '$(ids)'"; fi
+if until_ids "view-agents view-board/main more palette settings"; then pass "pinned-active: the row is $(ids)"; else fail "pinned-active: the row is '$(ids)'"; fi
 [ "$(field view-board/main 4)" = "True" ] && [ "$(field view-agents 4)" = "False" ] && pass "pinned-active: board is lit, Agents is not" || fail "pinned-active: $(row)"
-[ "$SPACES_VIEWS" = "$(frame view-agents) $(frame view-board/main) $(frame more) $(frame palette)" ] && pass "pinned-active: every view button and ⌘ kept its frame" \
-  || fail "pinned-active: frames $(frame view-agents) $(frame view-board/main) $(frame more) $(frame palette), were $SPACES_VIEWS"
+[ "$SPACES_VIEWS" = "$(frame view-agents) $(frame view-board/main) $(frame more) $(frame palette) $(frame settings)" ] && pass "pinned-active: every view button and ⌘ kept its frame" \
+  || fail "pinned-active: frames $(frame view-agents) $(frame view-board/main) $(frame more) $(frame palette) $(frame settings), were $SPACES_VIEWS"
 [ "$(bottom)" = "$BOTTOM_SPACES" ] && pass "pinned-active: Settings and Add Remote Host keep their frames in a view" || fail "pinned-active: bottom $(bottom), were $BOTTOM_SPACES"
 shot pinned-active
 post "/title?id=view-board/main" > /dev/null
@@ -171,7 +173,7 @@ for _ in $(seq 1 75); do [ "$(field view-board/main 5)" = "True" ] && break; sle
 # unpinned-active, chosen from the list.
 post "/title?id=more" > /dev/null
 post "/titlemenu?action=select&item=mode:clock/main" > /dev/null
-if until_ids "view-agents view-board/main view-clock/main more-arrow palette"; then pass "unpinned-active: the row is $(ids)"; else fail "unpinned-active: the row is '$(ids)'"; fi
+if until_ids "view-agents view-board/main view-clock/main more-arrow palette settings"; then pass "unpinned-active: the row is $(ids)"; else fail "unpinned-active: the row is '$(ids)'"; fi
 [ "$(frame view-clock/main)" = "$(echo "$SPACES_VIEWS" | awk '{print $3}')" ] && pass "unpinned-active: clock shows lit in More's frame ($(frame view-clock/main))" || fail "unpinned-active: clock at $(frame view-clock/main)"
 MX=$(echo "$SPACES_VIEWS" | awk '{split($3, a, "+"); print a[1] + 28 - 11 "+11"}')
 [ "$(frame more-arrow)" = "$MX" ] && pass "unpinned-active: the arrow sits on the corner ($(frame more-arrow))" || fail "unpinned-active: the arrow at $(frame more-arrow), wanted $MX"
@@ -191,11 +193,11 @@ post "/titlemenu?action=close" > /dev/null
 # narrow.
 post "/window/size?w=520&h=600" > /dev/null
 sleep 0.6
-if until_ids "view-clock/main more-arrow palette"; then pass "narrow: a shown view: $(ids)"; else fail "narrow: a shown view: '$(ids)'"; fi
+if until_ids "view-clock/main more-arrow palette settings"; then pass "narrow: a shown view: $(ids)"; else fail "narrow: a shown view: '$(ids)'"; fi
 NARROW_ONE=$(frame view-clock/main)
 shot narrow-view
 post "/title?id=view-clock/main" > /dev/null
-WANT_N="sidebar host $(row | awk '$1 ~ /^tab-/ {printf "%s ", $1}')new-space more more-arrow palette"
+WANT_N="sidebar host $(row | awk '$1 ~ /^tab-/ {printf "%s ", $1}')new-space more more-arrow palette settings"
 if until_ids "$WANT_N"; then pass "narrow: Spaces: $(ids)"; else fail "narrow: Spaces: '$(ids)'"; fi
 [ "$(field more 7)" = "square.grid.2x2" ] && pass "narrow: the one button holds the views glyph" || fail "narrow: its icon is $(field more 7)"
 [ "$(frame more)" = "$NARROW_ONE" ] && pass "narrow: the one button keeps its frame across modes ($NARROW_ONE)" || fail "narrow: $(frame more) in Spaces, $NARROW_ONE in the view"
@@ -231,7 +233,7 @@ post "/views/pins?count=0" > /dev/null
 sleep 0.4
 shot settings-count-0
 post "/settings?action=close" > /dev/null
-if until_ids "sidebar host $(row | awk '$1 ~ /^tab-/ {printf "%s ", $1}')new-space more palette"; then pass "count 0: the row holds only More ($(ids))"; else fail "count 0: the row is '$(ids)'"; fi
+if until_ids "sidebar host $(row | awk '$1 ~ /^tab-/ {printf "%s ", $1}')new-space more palette settings"; then pass "count 0: the row holds only More ($(ids))"; else fail "count 0: the row is '$(ids)'"; fi
 key opt+cmd+2; [ "$(mode)" = spaces ] && pass "count 0: ⌥⌘2 does nothing" || fail "count 0: ⌥⌘2 showed $(mode)"
 post "/views/move?mode=clock/main&to=more" > /dev/null
 post "/views/move?mode=agents&to=more" > /dev/null

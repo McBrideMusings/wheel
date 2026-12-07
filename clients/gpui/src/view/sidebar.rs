@@ -1346,7 +1346,7 @@ impl Client {
         let rect = |r: Rect| json!([r.x, r.y, r.w, r.h]);
         json!({
             "open": self.sidebar_open, "shown": self.sidebar_shown(), "frame": [r.x, r.y, r.w, r.h], "rows": rows,
-            "top": {"toggle": rect(top.toggle), "eye": rect(top.eye), "palette": rect(top.palette), "new": rect(top.new)},
+            "top": {"toggle": rect(top.toggle), "eye": rect(top.eye), "palette": rect(top.palette), "new": rect(top.new), "settings": rect(top.settings)},
             "scroll": self.sidebar_scroll, "content": placed.content, "list": [r.x, sidebar::TOP_H, r.w, sidebar::list_height(r)],
             "hosts": placed.hosts.iter().map(|(key, f)| {
                 let [new, fold] = sidebar::heading_buttons(*f);
@@ -1425,6 +1425,13 @@ impl Client {
                 this.press_title(&header::Hit::Palette);
                 cx.notify();
             })));
+        bar = bar.child(at(top.settings, "sidebar-settings", "Settings").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
+            .children(self.symbol("gearshape", 13., racks::TEXT_SECONDARY))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.press_title(&header::Hit::Settings);
+                cx.notify();
+            })));
         bar = bar.child(at(top.new, "sidebar-new", "New space").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
             .children(self.symbol("plus", 13., racks::TEXT_PRIMARY))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
@@ -1438,7 +1445,7 @@ impl Client {
         let mut inner = div().absolute().left_0().top(px(-sidebar::TOP_H)).w(px(r.w)).h(px(r.h));
         // A host's heading: its machine glyph and name, and while the pointer is over it New Session
         // and the fold; a folded host keeps its fold showing.
-        for (key, rect) in placed.hosts.iter().filter(|(_, rect)| sidebar::in_list(*rect, r)) {
+        for (index, (key, rect)) in placed.hosts.iter().enumerate().filter(|(_, (_, rect))| sidebar::in_list(*rect, r)) {
             let group = groups.iter().find(|g| &g.key == key);
             let up = group.is_none_or(|g| g.up);
             let colour = if up { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY };
@@ -1450,9 +1457,16 @@ impl Client {
                 .flex().items_center().justify_center().rounded(px(at.w / 2.)).cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)));
             let (new_host, fold_host) = (key.clone(), key.clone());
             inner = inner.child(div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).group(hover.clone())
-                .child(div().size_full().px(px(10.)).pr(px(2. * sidebar::HEAD_BUTTON + 8.)).flex().items_center().gap(px(8.))
+                .child(div().size_full().px(px(10.)).pr(px(3. * sidebar::HEAD_BUTTON + 8.)).flex().items_center().gap(px(8.))
                     .child(div().w(px(racks::desktop::SIDEBAR_TILE)).flex_none().flex().justify_center().children(self.symbol(group.map_or("laptopcomputer", |g| g.icon()), 14., colour)))
                     .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(colour)).child(name)))
+                .when(index == 0, |d| d.child(button("sidebar-add-host".into(), sidebar::heading_add_host(*rect), "Add Remote Host")
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.begin_add_server();
+                        cx.notify();
+                    }))
+                    .children(self.symbol("globe", 13., racks::TEXT_SECONDARY))))
                 .when(up, |d| d.child(button(format!("sidebar-host-new-{key}"), new, "New Session")
                     .invisible().group_hover(hover.clone(), |s| s.visible())
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {

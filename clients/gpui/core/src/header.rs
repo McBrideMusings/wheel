@@ -295,7 +295,8 @@ pub fn row(width: f32, shown: &Shown) -> Row {
     if shown.sidebar {
         return Row { chips: vec![] };
     }
-    let glyph = |i: f32| Rect { x: width - GLYPH_TRAILING - GLYPH - i * (GLYPH + GLYPH_GAP), y: GLYPH_Y, w: GLYPH, h: GLYPH };
+    // Slot 0 is ⌘, as every view's row has it; Settings takes the slot at the window's edge, one before it.
+    let glyph = |i: f32| Rect { x: width - GLYPH_TRAILING - GLYPH - (i + 1.) * (GLYPH + GLYPH_GAP), y: GLYPH_Y, w: GLYPH, h: GLYPH };
     // The sidebar button sits where the sidebar's own toggle does, so it never moves as the sidebar opens.
     let toggle = Rect { x: LIGHTS_W + 8., y: GLYPH_Y, w: GLYPH, h: GLYPH };
     let host_x = toggle.x + GLYPH + GLYPH_GAP;
@@ -315,6 +316,7 @@ pub fn row(width: f32, shown: &Shown) -> Row {
     }
     chips.extend(view_buttons(shown, narrow, glyph(1.), |i| glyph(1. + n - i as f32)));
     chips.push(chip(Hit::Palette, glyph(0.), "Command palette", "command"));
+    chips.push(chip(Hit::Settings, glyph(-1.), "Settings", "gearshape"));
     Row { chips }
 }
 
@@ -422,7 +424,7 @@ mod tests {
     fn the_row_holds_the_session_pill_a_tab_per_space_then_new_space_the_pins_more_and_the_palette() {
         assert_eq!(LIGHTS_X + 3. * 14. + 2. * 6. <= LIGHTS_W, true, "the lights end before the pill");
         let r = row(1400., &shown(vec![tab("a", 3, false), tab("b", 1, true)], false, false));
-        assert_eq!(ids(&r), ["sidebar", "host", "tab-a", "tab-b", "new-space", "view-agents", "more", "palette"]);
+        assert_eq!(ids(&r), ["sidebar", "host", "tab-a", "tab-b", "new-space", "view-agents", "more", "palette", "settings"]);
         assert_eq!(r.chips[0].rect, Rect { x: 88., y: 6., w: 28., h: 28. });
         assert_eq!(r.chips[0].rect, crate::sidebar::top(Rect { x: 0., y: 0., w: crate::sidebar::WIDTH, h: 600. }).toggle, "the button sits where the sidebar's toggle does");
         assert_eq!(r.chips[1].rect, Rect { x: 122., y: 5., w: 150., h: 30. });
@@ -431,10 +433,11 @@ mod tests {
         assert_eq!(r.chips[3].rect.x, 526.);
         assert_eq!((r.chips[2].label.as_str(), r.chips[2].marks.len(), r.chips[2].active), ("space a", 3, false));
         assert!(r.chips[3].active, "the shown space's tab is marked");
-        assert_eq!(r.chips[7].rect, Rect { x: 1362., y: 6., w: 28., h: 28. });
-        assert_eq!(r.chips[6].rect.x, 1328.);
-        assert_eq!(r.chips[5].rect.x, 1294.);
-        assert_eq!(r.chips[4].rect.x, 1260.);
+        assert_eq!((r.chips[8].rect, r.chips[8].icon.as_str()), (Rect { x: 1362., y: 6., w: 28., h: 28. }, "gearshape"));
+        assert_eq!(r.chips[7].rect.x, 1328.);
+        assert_eq!(r.chips[6].rect.x, 1294.);
+        assert_eq!(r.chips[5].rect.x, 1260.);
+        assert_eq!(r.chips[4].rect.x, 1226.);
         assert_eq!(r.chips[6].icon, "chevron.down");
     }
 
@@ -445,8 +448,8 @@ mod tests {
         let mut lit = spaces.clone();
         lit.active = Some(button("board/main"));
         let (s, v) = (row(1400., &spaces), row(1400., &lit));
-        assert_eq!(ids(&s), ["sidebar", "host", "tab-a", "new-space", "view-agents", "view-board/main", "more", "palette"]);
-        assert_eq!(ids(&v), ["view-agents", "view-board/main", "more", "palette"]);
+        assert_eq!(ids(&s), ["sidebar", "host", "tab-a", "new-space", "view-agents", "view-board/main", "more", "palette", "settings"]);
+        assert_eq!(ids(&v), ["view-agents", "view-board/main", "more", "palette", "settings"]);
         for id in ["view-agents", "view-board/main", "more", "palette"] {
             assert_eq!(at(&v, id), at(&s, id), "{id} stays put as + hides");
         }
@@ -461,7 +464,7 @@ mod tests {
         v.active = Some(button("clock/main"));
         let spaces = row(1400., &shown(vec![tab("a", 1, true)], false, false));
         let r = row(1400., &v);
-        assert_eq!(ids(&r), ["view-agents", "view-clock/main", "more-arrow", "palette"]);
+        assert_eq!(ids(&r), ["view-agents", "view-clock/main", "more-arrow", "palette", "settings"]);
         assert_eq!(at(&r, "view-clock/main"), at(&spaces, "more"));
         assert_eq!(at(&r, "view-agents"), at(&spaces, "view-agents"));
         let slot = at(&spaces, "more");
@@ -476,12 +479,12 @@ mod tests {
         let wide = row(1400., &spaces);
         assert_eq!(wide.chips.iter().filter(|c| matches!(c.hit, Hit::View(_))).count(), 8);
         let narrow = row(700., &spaces);
-        assert_eq!(ids(&narrow), ["sidebar", "host", "tab-a", "new-space", "more", "more-arrow", "palette"]);
+        assert_eq!(ids(&narrow), ["sidebar", "host", "tab-a", "new-space", "more", "more-arrow", "palette", "settings"]);
         assert_eq!(narrow.chips[4].icon, VIEWS_ICON);
         let mut lit = spaces.clone();
         lit.active = Some(button("p/3"));
         let v = row(700., &lit);
-        assert_eq!(ids(&v), ["view-p/3", "more-arrow", "palette"]);
+        assert_eq!(ids(&v), ["view-p/3", "more-arrow", "palette", "settings"]);
         assert_eq!(at(&v, "view-p/3"), at(&narrow, "more"), "the lit view takes the one button's slot");
         assert_eq!(at(&v, "more-arrow"), at(&narrow, "more-arrow"));
         // Narrow or not is decided by the Spaces layout, so a mode change never moves a slot.

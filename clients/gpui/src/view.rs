@@ -3144,9 +3144,9 @@ impl Render for Client {
             root = root.child(self.little_strip(cx));
         } else {
             root = root.child(self.title_element(cx));
-            // The row along the bottom edge: Settings, Add Remote Host, the connection badge and
-            // the usage strip (ADR-0034, ADR-0064).
-            root = root.children(self.bottom_buttons(cx)).child(self.bottom_row(window, cx));
+            // The row along the bottom edge: the usage strip, the reading's age, refresh and the
+            // connection mark (ADR-0034, ADR-0064).
+            root = root.child(self.bottom_row(window, cx));
         }
         root = root.children(self.little_placeholder(cx));
         if server_stopped {

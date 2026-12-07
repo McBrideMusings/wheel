@@ -103,6 +103,12 @@ pub fn heading_buttons(heading: Rect) -> [Rect; 2] {
     [Rect { x: fold.x - HEAD_BUTTON - 2.0, ..fold }, fold]
 }
 
+/// Add Remote Host on the first host's heading, left of New Session so the two hover buttons keep their places.
+pub fn heading_add_host(heading: Rect) -> Rect {
+    let [new, _] = heading_buttons(heading);
+    Rect { x: new.x - HEAD_BUTTON - 2.0, ..new }
+}
+
 /// The tiles behind a tab's first pane tile, for a tab of `panes` panes with a `tile` point tile:
 /// back first, each relative to the front tile's top left.
 pub fn stack(panes: usize, tile: f32) -> Vec<Rect> {
@@ -135,6 +141,8 @@ pub struct Top {
     pub eye: Rect,
     pub palette: Rect,
     pub new: Rect,
+    /// Settings, at the row's right end, where the bottom row's gear was.
+    pub settings: Rect,
 }
 
 pub fn top(sidebar: Rect) -> Top {
@@ -143,9 +151,10 @@ pub fn top(sidebar: Rect) -> Top {
     let right = sidebar.x + sidebar.w - PAD;
     Top {
         toggle: at(sidebar.x + crate::header::LIGHTS_W + 8.0),
-        new: at(right - BUTTON),
-        palette: at(right - 2.0 * BUTTON - 4.0),
-        eye: at(right - 3.0 * BUTTON - 8.0),
+        settings: at(right - BUTTON),
+        new: at(right - 2.0 * BUTTON - 4.0),
+        palette: at(right - 3.0 * BUTTON - 8.0),
+        eye: at(right - 4.0 * BUTTON - 12.0),
     }
 }
 

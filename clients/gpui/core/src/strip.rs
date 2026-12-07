@@ -1,16 +1,20 @@
-//! The usage strip along the window's bottom edge, as the Swift client builds it
-//! (`UsageViews.swift`, WheelKit `Usage.swift`, ADR-0034): per shown agent its note or one entry
-//! per account (the agent's mark, the labels `usage.labels` names, the metered windows' bars),
-//! the entries that fit the width, a `+N` for the rest and the gauge that opens the Usage
-//! window. The words and times are written the way the Swift views write them.
+//! The usage strip along the window's bottom edge (ADR-0034): per shown agent its note or one
+//! entry per account (its name over its plan, then its first two metered windows as lines of
+//! label, bar, percentage, pace and time to reset), the entries that fit the width and a `+N`
+//! for the rest, then the reading's age, refresh and the connection mark.
 use wheel_proto::{UsageAccount, UsageAgent, UsageBoard, UsageKind, UsageMeter, UsageMeterLevel, UsageWindow};
 
 /// The space between entries, and the bar's size.
 pub const SPACING: f32 = 18.0;
-pub const BAR_W: f32 = 104.0;
 pub const BAR_H: f32 = 7.0;
-/// The width the percentage takes beside a bar, right-aligned.
-pub const PCT_W: f32 = 36.0;
+/// The strip's bars are thinner and shorter than the Usage window's: two lines share 28 pt.
+pub const ROW_BAR_W: f32 = 36.0;
+pub const ROW_BAR_H: f32 = 4.0;
+/// The widths the percentage, the pace number and the time to reset take in a strip line, right-aligned.
+pub const ROW_PCT_W: f32 = 30.0;
+pub const ROW_PACE_W: f32 = 26.0;
+/// How many metered windows an entry draws: one per line of the 28 pt row.
+pub const ROW_LINES: usize = 2;
 
 /// The labels `usage.labels` may name, in the order Settings lists them.
 pub const LABELS: [&str; 3] = ["billing", "folder", "email"];
@@ -188,6 +192,40 @@ pub fn pace(resets_at: Option<&str>, length_secs: Option<u64>, now: i64) -> Opti
     Some((elapsed / length).clamp(0., 1.))
 }
 
+/// How far the percentage is past the share of the window that has gone by, in points: positive
+/// while the window is being used faster than time passes. None without a pace.
+pub fn pace_points(pct: f64, elapsed: Option<f64>) -> Option<i64> {
+    elapsed.map(|e| (pct - e * 100.).round() as i64)
+}
+
+/// Time to reset as two units at most, no spaces: "31m", "5h12m", "2d9h"; "now" once it has passed;
+/// None when the time is absent or unreadable.
+pub fn countdown(iso: Option<&str>, now: i64) -> Option<String> {
+    let secs = parse_rfc3339(iso?)? - now;
+    Some(if secs <= 0 {
+        "now".into()
+    } else if secs < 3600 {
+        format!("{}m", (secs / 60).max(1))
+    } else if secs < 86_400 {
+        format!("{}h{}m", secs / 3600, secs % 3600 / 60)
+    } else {
+        format!("{}d{}h", secs / 86_400, secs % 86_400 / 3600)
+    })
+}
+
+/// How old a reading is, in one unit: "0s", "14m", "3h", "2d".
+pub fn age_short(secs: u64) -> String {
+    if secs < 60 {
+        format!("{secs}s")
+    } else if secs < 3600 {
+        format!("{}m", secs / 60)
+    } else if secs < 86_400 {
+        format!("{}h", secs / 3600)
+    } else {
+        format!("{}d", secs / 86_400)
+    }
+}
+
 /// The reset time as a clock in this Mac's time zone: "7:00 PM" within the next day, else
 /// "Tue 7:00 PM"; None when absent or unreadable.
 pub fn reset_clock(iso: Option<&str>, now: i64) -> Option<String> {
@@ -330,6 +368,15 @@ mod tests {
         assert_eq!(pace(Some("2026-10-17T20:00:00Z"), None, now), None);
         assert_eq!(pace(Some("2026-10-17T20:00:00Z"), Some(100), now), Some(0.));
         assert_eq!(percent(73.5), "74%");
+        assert_eq!(pace_points(78., Some(0.66)), Some(12));
+        assert_eq!(pace_points(0., Some(0.66)), Some(-66));
+        assert_eq!(pace_points(78., None), None);
+        assert_eq!(countdown(Some("2026-10-17T20:00:00Z"), now).as_deref(), Some("4h30m"));
+        assert_eq!(countdown(Some("2026-10-17T20:00:00Z"), now + 4 * 3600 + 29 * 60).as_deref(), Some("1m"));
+        assert_eq!(countdown(Some("2026-10-17T20:00:00Z"), now - 2 * 86_400).as_deref(), Some("2d4h"));
+        assert_eq!(countdown(Some("2026-10-17T20:00:00Z"), now + 86_400).as_deref(), Some("now"));
+        assert_eq!(countdown(None, now), None);
+        assert_eq!((age_short(59), age_short(840), age_short(10_800), age_short(172_800)), ("59s".to_owned(), "14m".to_owned(), "3h".to_owned(), "2d".to_owned()));
         assert_eq!(age(59), "59 s");
         assert_eq!(age(3_599), "59 min");
         assert_eq!(age(90_000), "1 d");
