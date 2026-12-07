@@ -64,6 +64,8 @@ window, say the window used in UTC beside their local time, and filter on the pr
   read with `WHEEL_DEBUG_PORT` set from `GET /state`'s `log` arrays (the window's, its `server`
   block's and the menu bar's); the menu bar's also go to stderr (`wheel-gpui: <line>`), which an
   app opened from Finder loses.
+- **File:** `~/Library/Logs/wheel/sidebar-edge.log`, one line per press and release of the sidebar's
+  resize edge: Unix seconds, then the width in points.
 
 ## Deploys and server restarts — this Mac
 
