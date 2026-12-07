@@ -173,8 +173,6 @@ pub fn create_window(
     view::server::ensure(cx, endpoint.service.clone(), hidden);
     view::ensure_pairing_copy(cx);
     main_menu::install(cx);
-    let native = native::Native::new();
-    let n = native.clone();
     let window_id = format!("gpui-{}-{}", std::process::id(), WINDOWS.fetch_add(1, Ordering::Relaxed));
     let registered = window_id.clone();
     let little = opening == Opening::Little;
@@ -210,7 +208,6 @@ pub fn create_window(
         };
         eprintln!("wheel-gpui: window {window_id}: saved display {} {outcome}: {x} {y} {w} {h}", place.display);
     }
-    let speech = speech::entity(cx);
     // Reduce Motion is the app's, read and followed from the first window on.
     if !cx.has_global::<appkit::motion::ReduceMotion>() {
         appkit::motion::watch(cx);
@@ -235,58 +232,18 @@ pub fn create_window(
             titlebar: Some(gpui::TitlebarOptions { title: None, appears_transparent: true, traffic_light_position: Some(point(px(wheel_gpui_core::header::LIGHTS_X), px(wheel_gpui_core::header::LIGHTS_Y))) }),
             ..Default::default()
         },
-        |_, cx| {
-            // The window's content is released when it closes: its native views go with it, and
-            // the other windows redraw (a little window's owner shows its space's grid again).
-            cx.new(|cx| {
-                cx.on_release(|client: &mut view::Client, cx| {
-                    view::float::release(client.window_id());
-                    let closed = client.window_id().to_owned();
-                    client.shutdown();
-                    view::pane_window_closed(&closed, cx);
-                    refresh_windows(cx);
-                })
-                .detach();
-                // Speech is the app's: every window hears what it does, and redraws when it shows it.
-                if let Some(speech) = &speech {
-                    cx.observe(speech, |client: &mut view::Client, speech, cx| {
-                        let s = speech.read(cx);
-                        if client.on_speech(&s.dictation, &s.voice, &s.manage) {
-                            cx.notify();
-                        }
-                    })
-                    .detach();
-                }
-                cx.observe_global::<appkit::motion::ReduceMotion>(|client: &mut view::Client, cx| client.set_reduce_motion(appkit::motion::on(cx))).detach();
-                cx.observe_global::<appkit::live_resize::LiveResize>(|client: &mut view::Client, cx| {
-                    client.set_live_resize(appkit::live_resize::on(cx));
-                    cx.notify();
-                })
-                .detach();
-                let mut client = view::Client::new(n, hidden, window_id, connection_out, endpoint, prefer_session, prefer_space, cx.focus_handle());
-                client.little = little;
-                client.set_reduce_motion(appkit::motion::on(cx));
-                // A window opened after a choice in Settings › Speech starts with that choice.
-                if let Some(speech) = &speech {
-                    let s = speech.read(cx);
-                    client.on_speech(&s.dictation, &s.voice, &s.manage);
-                }
-                client.publish();
-                client
-            })
-        },
+        |_, cx| new_client(cx, window_id, connection_out, endpoint, prefer_session, prefer_space, hidden, |client| client.win.little = little),
     )?;
-    // The pane host speaks first for a browser pane (its state, its reports) and when it answers a
-    // daemon request the view relayed: those frames come through this channel.
-    let (frames, mut incoming) = futures::channel::mpsc::unbounded::<String>();
     HANDLES.with(|h| h.borrow_mut().insert(registered.clone(), window));
     // The newest main window is the focused one until another is key (AppModel.newWindow brings it
     // front); a little window is never the one CLI commands act on.
     if opening == Opening::Main {
         windows::with(|r| r.focused = Some(registered.clone()));
     }
-    window.update(cx, |_, window, cx| -> Result<()> {
+    let client = window.shown(cx)?;
+    window.update(cx, |_, window, cx| {
         // The focused window is the one that became key last (NSApp.keyWindow in the Swift app).
+        // The window's first client lives as long as the window does.
         let id = registered.clone();
         cx.observe_window_activation(window, move |_, window, _| {
             if window.is_window_active() {
@@ -300,22 +257,80 @@ pub fn create_window(
         })
         .detach();
         window.on_window_should_close(cx, red_light);
-        let RawWindowHandle::AppKit(handle) = window.window_handle().map_err(|e| anyhow::anyhow!("{e:?}"))?.as_raw() else {
-            anyhow::bail!("not an AppKit window")
-        };
-        native.set_host(appkit::pane_host::PaneHost::new(handle.ns_view.as_ptr(), frames, hidden), handle.ns_view.as_ptr());
-        // Every move and resize is saved with the window (saved.rs).
-        cx.observe_window_bounds(window, |client: &mut view::Client, window, cx| client.measure_place(window, cx)).detach();
-        Ok(())
-    })??;
+    })?;
+    attach_host(cx, window, client, hidden)?;
     let _ = window.update(cx, |client, window, cx| {
         // What AppKit gave the window, beside the place asked for above.
         eprintln!("wheel-gpui: window {registered}: opened at {:?}", window.bounds());
         client.measure_place(window, cx)
     });
+    Ok(window)
+}
+
+/// A client of `endpoint`'s wheeld for the window `window_id`, with no pane host yet. `setup` runs
+/// before the client first records its window, so a little or parked one never records a main window.
+fn new_client(
+    cx: &mut App,
+    window_id: String,
+    connection_out: crate::daemon::Outbox,
+    endpoint: daemon::Endpoint,
+    prefer_session: Option<String>,
+    prefer_space: Option<String>,
+    hidden: bool,
+    setup: impl FnOnce(&mut view::Client),
+) -> gpui::Entity<view::Client> {
+    let speech = speech::entity(cx);
+    cx.new(|cx| {
+        cx.on_release(|client: &mut view::Client, _| client.shutdown()).detach();
+        // Speech is the app's: every window hears what it does, and redraws when it shows it.
+        if let Some(speech) = &speech {
+            cx.observe(speech, |client: &mut view::Client, speech, cx| {
+                let s = speech.read(cx);
+                if client.on_speech(&s.dictation, &s.voice, &s.manage) {
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
+        cx.observe_global::<appkit::motion::ReduceMotion>(|client: &mut view::Client, cx| client.set_reduce_motion(appkit::motion::on(cx))).detach();
+        cx.observe_global::<appkit::live_resize::LiveResize>(|client: &mut view::Client, cx| {
+            client.set_live_resize(appkit::live_resize::on(cx));
+            cx.notify();
+        })
+        .detach();
+        let mut client = view::Client::new(native::Native::new(), hidden, window_id, connection_out, endpoint, prefer_session, prefer_space, cx.focus_handle());
+        client.set_reduce_motion(appkit::motion::on(cx));
+        // A window opened after a choice in Settings › Speech starts with that choice.
+        if let Some(speech) = &speech {
+            let s = speech.read(cx);
+            client.on_speech(&s.dictation, &s.voice, &s.manage);
+        }
+        setup(&mut client);
+        client.publish();
+        client
+    })
+}
+
+/// Give `client` its own pane host on `window`'s content view, and hear what the host says.
+fn attach_host(cx: &mut App, window: view::ClientWindow, client: gpui::Entity<view::Client>, hidden: bool) -> Result<()> {
+    // The pane host speaks first for a browser pane (its state, its reports) and when it answers a
+    // daemon request the view relayed: those frames come through this channel.
+    let (frames, mut incoming) = futures::channel::mpsc::unbounded::<String>();
+    gpui::AnyWindowHandle::from(window).update(cx, |_, window, cx| -> Result<()> {
+        let RawWindowHandle::AppKit(handle) = window.window_handle().map_err(|e| anyhow::anyhow!("{e:?}"))?.as_raw() else {
+            anyhow::bail!("not an AppKit window")
+        };
+        client.update(cx, |client, cx| {
+            client.native().set_host(appkit::pane_host::PaneHost::new(handle.ns_view.as_ptr(), frames, hidden), handle.ns_view.as_ptr());
+            // Every move and resize is saved with the window (saved.rs).
+            cx.observe_window_bounds(window, |client: &mut view::Client, window, cx| client.measure_place(window, cx)).detach();
+        });
+        Ok(())
+    })??;
+    let client = client.downgrade();
     cx.spawn(async move |cx| {
         while let Some(frame) = incoming.next().await {
-            if window.update(cx, |client, _, cx| {
+            if client.update(cx, |client, cx| {
                 client.on_native(&frame, cx);
                 cx.notify();
             }).is_err() {
@@ -324,7 +339,7 @@ pub fn create_window(
         }
     })
     .detach();
-    Ok(window)
+    Ok(())
 }
 
 /// How long the snapshot waits for the pane host to draw every native pane it asked for.
@@ -415,7 +430,15 @@ pub async fn answer_debug(window: view::ClientWindow, request: &debug::Request, 
         None => window,
     };
     match window.update(cx, |client, _, cx| client.debug_request(request, cx))? {
-        view::DebugAnswer::Done(status, body) => Ok((status, body)),
+        view::DebugAnswer::Done(status, mut body) => {
+            if request.path == "/state" {
+                body["loaded_servers"] = cx.update(|cx| {
+                    let clients = window.shown(cx).into_iter().chain(window.others(cx));
+                    serde_json::Value::Array(clients.map(|c| c.read(cx).loaded_json()).collect())
+                });
+            }
+            Ok((status, body))
+        }
         view::DebugAnswer::Keys(keys) => {
             let any: gpui::AnyWindowHandle = window.into();
             let taken = any.update(cx, |_, window, cx| keys.into_iter().map(|k| window.dispatch_keystroke(k, cx)).fold(false, |a, b| a | b))?;
@@ -697,17 +720,16 @@ pub fn open_window_as(
         windows::with(|r| r.place(endpoint.server(), space));
     }
     let window = create_window(cx, send, endpoint, prefer_session, prefer_space, hidden, opening, place)?;
-    pump(cx, window, incoming, None);
+    pump(cx, window, window.shown(cx)?, incoming);
     Ok(window)
 }
 
-/// Feed `window` its subscription's events. The window holds the task; a switch's pump waits
-/// beside the old one until `rebind` makes it the window's, so the old connection keeps the window
-/// live until then and nothing it buffered arrives after.
-/// The events from an `Up` through its `status` are delivered in one update, and a switch's
-/// `rebind` with them, so no frame draws the window between one wheeld's state and the next.
-fn pump(cx: &mut App, window: view::ClientWindow, mut incoming: daemon::Events, mut switch: Option<(daemon::Outbox, daemon::Endpoint, String)>) {
-    let switching = switch.is_some();
+/// Feed `client` its subscription's events for as long as it lives, shown or not: a parked
+/// client stays current, so showing it again asks wheeld for nothing.
+/// The events from an `Up` through its `status` are delivered in one update, and a switch waiting
+/// for this wheeld shows it after them, so no frame draws the window between two states.
+fn pump(cx: &mut App, window: view::ClientWindow, client: gpui::Entity<view::Client>, mut incoming: daemon::Events) {
+    let weak = client.downgrade();
     let task = cx.spawn(async move |cx| {
         let mut batch = daemon::UpBatch::default();
         while let Some(event) = incoming.next().await {
@@ -716,37 +738,78 @@ fn pump(cx: &mut App, window: view::ClientWindow, mut incoming: daemon::Events, 
                 continue;
             }
             let delivered = cx.update(|cx| {
-                if let Some((send, endpoint, session)) = switch.take() {
-                    window.update(cx, |client, _, _| client.rebind(send, endpoint, session))?;
+                let client = weak.upgrade().ok_or_else(|| anyhow::anyhow!("the window is gone"))?;
+                ready.into_iter().try_for_each(|event| deliver_to(cx, window, &client, event).map(drop))?;
+                let server = client.read(cx).server().to_owned();
+                if window.read(cx)?.awaits(&server) {
+                    window.show(cx, &server)?;
                     refresh_windows(cx);
                 }
-                ready.into_iter().try_for_each(|event| deliver(cx, window, event).map(drop))
+                anyhow::Ok(())
             });
             if delivered.is_err() {
                 return;
             }
         }
     });
-    let _ = window.update(cx, |client, _, _| if switching { client.set_next_pump(task) } else { client.set_pump(task) });
+    client.update(cx, |client, _| client.set_pump(task));
 }
 
-/// Show `session` of `endpoint`'s wheeld in `window`: the window subscribes to `endpoint`'s
-/// connection, as a window opened there would, and moves there once that wheeld's state arrives.
+/// Show `session` of `endpoint`'s wheeld in `window`. A wheeld the window has shown before is
+/// shown as it was left. A new one gets a client of its own, which the window moves to once that
+/// wheeld's state arrives.
 pub fn switch_server(cx: &mut App, window: view::ClientWindow, endpoint: daemon::Endpoint, session: String) {
+    let server = endpoint.server().to_owned();
+    if let Some(client) = window.loaded(cx, &server) {
+        // One still waiting for its first answer is waited for again, never shown empty.
+        let heard = client.read(cx).heard();
+        client.update(cx, |client, _| client.prefer_session(&session));
+        let shown = if heard {
+            window.show(cx, &server).map(|()| refresh_windows(cx))
+        } else {
+            window.update(cx, |current, _, _| current.await_switch(&server))
+        };
+        if let Err(e) = shown {
+            eprintln!("wheel-gpui: switch to {server}: {e:#}");
+        }
+        return;
+    }
+    let Ok((window_id, hidden)) = window.read(cx).map(|c| (c.window_id().to_owned(), c.is_hidden())) else { return };
     let (send, incoming) = connection(&endpoint).subscribe();
-    pump(cx, window, incoming, Some((send, endpoint, session)));
+    let client = new_client(cx, window_id, send, endpoint, Some(session), None, hidden, view::Client::start_parked);
+    view::Client::observe_bodies(&client, cx);
+    let made = attach_host(cx, window, client.clone(), hidden)
+        .and_then(|()| window.hold(cx, client.clone()))
+        .and_then(|()| window.update(cx, |current, _, _| current.await_switch(&server)));
+    match made {
+        Ok(()) => pump(cx, window, client, incoming),
+        Err(e) => eprintln!("wheel-gpui: switch to {server}: {e:#}"),
+    }
 }
 
-/// Hand `window` one thing its connection reported. A window command acts on other windows
-/// too, so it runs with the app rather than inside the window. Ok(true) for a layout; Err when the
-/// window is gone, and then a window command it carried goes unanswered: there is no connection
-/// left to answer on, and wheeld gives up on it after its wait.
+/// Hand `window` one thing the connection of the client it shows reported.
 pub fn deliver(cx: &mut App, window: view::ClientWindow, event: daemon::Event) -> Result<bool> {
+    let client = window.shown(cx)?;
+    deliver_to(cx, window, &client, event)
+}
+
+/// Hand `client` of `window` one thing its connection reported. A window command acts on other
+/// windows too, so it runs with the app rather than inside the window. Ok(true) for a layout; Err
+/// when the window is gone, and then a window command it carried goes unanswered: there is no
+/// connection left to answer on, and wheeld gives up on it after its wait.
+fn deliver_to(cx: &mut App, window: view::ClientWindow, via: &gpui::Entity<view::Client>, event: daemon::Event) -> Result<bool> {
     if let daemon::Event::Message(message) = &event
         && let ServerMsg::WindowRequest { id, command } = message.as_ref()
     {
         window.read(cx)?;
-        answer_window_command(cx, window, *id, command.clone());
+        answer_window_command(cx, window, via, *id, command.clone());
+        return Ok(false);
+    }
+    // A parked client is not what its window shows: a focus request for it names no window.
+    if let daemon::Event::Message(message) = &event
+        && matches!(message.as_ref(), ServerMsg::SpaceFocused { .. })
+        && via.read(cx).is_parked()
+    {
         return Ok(false);
     }
     // Every window hears a focus request on its own connection; the one it names acts on it.
@@ -795,16 +858,18 @@ pub fn deliver(cx: &mut App, window: view::ClientWindow, event: daemon::Event) -
         }
         return Ok(false);
     }
-    let (layout, plugins_due) = window.update(cx, |client, _, cx| {
+    window.read(cx)?;
+    let (layout, plugins_due) = via.update(cx, |client, cx| {
         let layout = client.on_event(event);
         cx.notify();
         (layout, client.take_plugins_due())
-    })?;
+    });
     // A `plugin_ls` the throttle held back goes out when its window ends.
     if let Some(wait) = plugins_due {
+        let client = via.downgrade();
         cx.spawn(async move |cx| {
             cx.background_executor().timer(wait).await;
-            let _ = window.update(cx, |client, _, cx| {
+            let _ = client.update(cx, |client, cx| {
                 client.plugins_timer_fired();
                 cx.notify();
             });
@@ -816,19 +881,20 @@ pub fn deliver(cx: &mut App, window: view::ClientWindow, event: daemon::Event) -
 
 /// Answer a window command wheeld forwarded to `via` (AppModel.answerWindowCommand): run it on
 /// the app's windows and send what it came to back through `via`'s connection.
-pub fn answer_window_command(cx: &mut App, via: view::ClientWindow, id: u64, command: WindowCommand) {
-    let result = run_window_command(cx, via, &command);
-    let _ = via.update(cx, |client, _, cx| {
+pub fn answer_window_command(cx: &mut App, window: view::ClientWindow, via: &gpui::Entity<view::Client>, id: u64, command: WindowCommand) {
+    let result = run_window_command(cx, window, via, &command);
+    via.update(cx, |client, cx| {
         client.window_answer(id, &command, result);
         cx.notify();
     });
 }
 
-fn run_window_command(cx: &mut App, via: view::ClientWindow, command: &WindowCommand) -> Result<serde_json::Value, String> {
+fn run_window_command(cx: &mut App, window: view::ClientWindow, via: &gpui::Entity<view::Client>, command: &WindowCommand) -> Result<serde_json::Value, String> {
     let gone = |_| "the window wheeld asked has closed".to_owned();
-    let (sessions, spaces) = via.read(cx).map(|c| c.layout_lists()).map_err(gone)?;
+    let (sessions, spaces) = via.read(cx).layout_lists();
     // The command came through one wheeld: it names that wheeld's windows, sessions and spaces.
-    let server = via.read(cx).map(|c| c.server().to_owned()).map_err(gone)?;
+    let server = via.read(cx).server().to_owned();
+    window.read(cx).map_err(gone)?;
     let target = |text: &str| -> Result<(String, view::ClientWindow), String> {
         let id = windows::with(|r| windows::window_id(r, &server, text, &spaces))?;
         window_handle(&id).map(|h| (id.clone(), h)).ok_or_else(|| format!("window {id} has closed"))
@@ -839,7 +905,7 @@ fn run_window_command(cx: &mut App, via: view::ClientWindow, command: &WindowCom
             let held = space.as_deref().map(|s| windows::space_id(s, &spaces)).transpose()?;
             // The session holding the space, else the one the focused window shows.
             let session = held.as_deref().and_then(|space| windows::session_holding(&sessions, space)).map(|s| s.id.clone());
-            let (endpoint, hidden) = via.read(cx).map(|c| c.opener()).map_err(gone)?;
+            let (endpoint, hidden) = via.read(cx).opener();
             let handle = new_window(cx, endpoint, hidden, session, held, name.clone()).map_err(|e| format!("{e:#}"))?;
             let new_id = handle.read(cx).map(|c| c.window_id().to_owned()).map_err(gone)?;
             Ok(serde_json::json!({"window": new_id}))
@@ -969,8 +1035,8 @@ pub fn open_saved(cx: &mut App, endpoint: daemon::Endpoint, space: Option<String
                 let handle = open_window_as(cx, endpoint, w.session, shown, hidden, Opening::Main, w.place)?;
                 let _ = handle.update(cx, |client, _, cx| {
                     client.set_sidebar(w.sidebar);
-                    client.sidebar_width = crate::sidebar::width_at(w.sidebar_width.unwrap_or(crate::sidebar::WIDTH));
-                    client.sidebar_collapsed = w.collapsed.into_iter().collect();
+                    client.win.sidebar_width = crate::sidebar::width_at(w.sidebar_width.unwrap_or(crate::sidebar::WIDTH));
+                    client.win.sidebar_collapsed = w.collapsed.into_iter().collect();
                     client.set_window_name(w.name);
                     client.set_pinned(w.pinned);
                     client.restore_view(w.mode, w.zoomed);

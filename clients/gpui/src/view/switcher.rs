@@ -71,7 +71,7 @@ impl Client {
         }
         let anchor = self.header_chips().into_iter().find(|c| c.hit == Hit::Host)?.rect;
         let rows = self.switcher_rows();
-        let placed = rows_of::place(&rows, anchor, self.viewport);
+        let placed = rows_of::place(&rows, anchor, self.win.viewport);
         Some((rows, placed))
     }
 

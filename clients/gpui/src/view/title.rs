@@ -177,9 +177,9 @@ impl Client {
         let buttons = self.view_buttons();
         let pinned = self.pinned_modes();
         let pins = pinned.iter().filter_map(|m| buttons.iter().find(|b| b.mode == *m).cloned()).collect();
-        let active = buttons.iter().find(|b| b.mode == self.mode).cloned();
-        let more = header::Badge::any(buttons.iter().filter(|b| b.mode != self.mode && !pinned.contains(&b.mode)).map(|b| &b.badge));
-        header::row(self.viewport.0, &header::Shown { session, host, host_icon, tabs, pins, active, more, sidebar: self.sidebar_shown(), fullscreen: self.fullscreen })
+        let active = buttons.iter().find(|b| b.mode == self.win.mode).cloned();
+        let more = header::Badge::any(buttons.iter().filter(|b| b.mode != self.win.mode && !pinned.contains(&b.mode)).map(|b| &b.badge));
+        header::row(self.win.viewport.0, &header::Shown { session, host, host_icon, tabs, pins, active, more, sidebar: self.sidebar_shown(), fullscreen: self.win.fullscreen })
     }
     /// The row's chips: every button, tab and the title, with the rectangle a check presses.
     pub fn header_chips(&self) -> Vec<header::Chip> {
@@ -255,7 +255,7 @@ impl Client {
                 self.select_space(&space.clone());
             }
             Hit::View(mode) => {
-                let mode = if self.mode == *mode { "spaces".to_owned() } else { mode.clone() };
+                let mode = if self.win.mode == *mode { "spaces".to_owned() } else { mode.clone() };
                 self.set_mode(&mode);
             }
             Hit::Sidebar => self.toggle_sidebar(),
@@ -265,7 +265,7 @@ impl Client {
             Hit::Title => {}
             Hit::Processes => self.toggle_processes(),
             Hit::Palette => self.open_command_palette(crate::command_palette::Mode::Root),
-            Hit::Pin => self.set_pinned(!self.pinned),
+            Hit::Pin => self.set_pinned(!self.win.pinned),
             Hit::NewSpace => self.open_new_space_palette(),
             Hit::Settings => self.open_settings(),
         }
@@ -296,20 +296,20 @@ impl Client {
             self.log(format!("window mode {mode}: no such mode"));
             return;
         }
-        if self.mode == mode {
+        if self.win.mode == mode {
             return;
         }
-        self.mode = mode.to_owned();
+        self.win.mode = mode.to_owned();
         self.log(format!("window {}: mode {mode}", &self.window_id[..self.window_id.len().min(12)]));
         // A view left ends its script.
         self.prune_plugins();
     }
     /// The pin: the window floats over every other while it is on.
     pub fn set_pinned(&mut self, on: bool) {
-        if self.pinned == on {
+        if self.win.pinned == on {
             return;
         }
-        self.pinned = on;
+        self.win.pinned = on;
         self.publish();
         crate::appkit::window::pin(self.native.ns_view(), on);
         self.log(format!("window {} {}", &self.window_id[..self.window_id.len().min(12)], if on { "pinned" } else { "unpinned" }));
@@ -348,7 +348,7 @@ impl Client {
                 let pinned = self.pinned_modes();
                 self.modes_offered().into_iter().map(|(id, title, icon)| {
                     let detail = if id == "spaces" { Some("default".to_owned()) } else { pinned.contains(&id).then(|| "pinned".to_owned()) };
-                    MenuRow { checked: self.mode == id, divided: false, id: format!("mode:{id}"), title, enabled: true, heading: None, icon: Some(icon), detail }
+                    MenuRow { checked: self.win.mode == id, divided: false, id: format!("mode:{id}"), title, enabled: true, heading: None, icon: Some(icon), detail }
                 }).collect()
             }
         }
@@ -457,7 +457,7 @@ impl Client {
         self.warm_sidebar_symbols();
         let row = self.title_row();
         // While the sidebar shows, the grid rises into the row's place, and only the sidebar's top row is title bar.
-        let w = if self.sidebar_shown() { self.sidebar_rect().w } else { self.viewport.0 };
+        let w = if self.sidebar_shown() { self.sidebar_rect().w } else { self.win.viewport.0 };
         // The row is the window's title bar: a press on its empty part drags the window, a double press zooms it.
         let mut bar = div().absolute().left_0().top_0().w(px(w)).h(px(header::HEIGHT)).bg(rgb(racks::WINDOW_BG))
             .on_mouse_down(MouseButton::Left, |e: &MouseDownEvent, window, _| if e.click_count >= 2 { window.titlebar_double_click() } else { window.start_window_move() });
@@ -649,14 +649,14 @@ impl Client {
             // The list opens under More, the arrow, or the sidebar's views button.
             TitleMenu::Mode => chips.iter().find(|c| c.hit == Hit::Mode).or_else(|| chips.iter().find(|c| c.hit == Hit::ModeArrow)).map(|c| c.rect)
                 .or_else(|| self.sidebar_shown().then(|| {
-                    let top = crate::sidebar::top(self.sidebar_rect(), self.fullscreen);
+                    let top = crate::sidebar::top(self.sidebar_rect(), self.win.fullscreen);
                     if top.collapsed { top.more } else { top.eye }
                 }))?,
             _ => chips.into_iter().find(|c| c.hit == match menu { TitleMenu::Session => Hit::SessionMenu, TitleMenu::Title => Hit::Title, TitleMenu::Switcher | TitleMenu::Mode => Hit::Host })?.rect,
         };
         let width = MENU_W;
         // A menu under a button near the right edge opens leftward to stay inside the window.
-        let left = anchor.x.min(self.viewport.0 - width - 8.).max(0.);
+        let left = anchor.x.min(self.win.viewport.0 - width - 8.).max(0.);
         let top = anchor.y + anchor.h + 2.;
         let mut y = top + 4.;
         let mut placed = vec![];
@@ -777,14 +777,14 @@ impl Client {
         }).collect();
         let more_w = measure(&format!("+{}", items.len()), ROW_TEXT);
         let right_w = measure(&strip::age_short(self.reading_age()), ROW_TEXT).max(measure("reading…", ROW_TEXT)) + 4. + 16. + 4. + 16.;
-        let room = self.viewport.0 - 2. * header::MARGIN - right_w - 12.;
+        let room = self.win.viewport.0 - 2. * header::MARGIN - right_w - 12.;
         let shown = strip::fitting(&widths, more_w, 0., room);
         (items, shown, widths)
     }
     /// The row along the bottom edge: the entries that fit and `+N`, then the reading's age,
     /// refresh and the connection mark.
     pub(super) fn bottom_row(&mut self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
-        let (w, h) = self.viewport;
+        let (w, h) = self.win.viewport;
         let (items, shown, _) = self.strip_fit(window);
         let (badge_icon, badge_words) = self.connection_badge();
         let up = matches!(self.link, Link::Up);
@@ -1059,8 +1059,8 @@ impl Client {
             "row": row.chips.iter().map(|c| json!({"id": header::frame_id(&c.hit).unwrap_or_else(|| "title".into()), "label": c.label, "icon": c.icon, "marks": c.marks.iter().map(|t| t.name()).collect::<Vec<_>>(), "badge": c.badge, "tint": c.tint, "enabled": c.enabled, "pressable": c.pressable, "active": c.active, "dot": c.dot, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]})).collect::<Vec<_>>(),
             "menu": if self.switcher_open() { self.switcher_json() } else { json!(self.title_menu.map(|m| json!({"kind": match m { TitleMenu::Session => "session", TitleMenu::Mode => "mode", TitleMenu::Title => "title", TitleMenu::Switcher => "switcher" },
                 "rows": self.title_menu_placed().map(|(_, rows)| rows.iter().map(|(r, rect)| json!({"id": r.id, "title": r.title, "icon": r.icon, "detail": r.detail, "enabled": r.enabled, "checked": r.checked, "heading": r.heading.is_some(), "mark": r.heading.as_ref().map(|(icon, color)| json!({"icon": icon, "color": color})), "frame": [rect.x, rect.y, rect.w, rect.h]})).collect::<Vec<_>>()).unwrap_or_default()}))) },
-            "mode": self.mode,
-            "pinned": self.pinned,
+            "mode": self.win.mode,
+            "pinned": self.win.pinned,
             "place": crate::windows::with(|r| r.places.get(&self.window_id).cloned()),
             "connection_badge": self.connection_badge().1,
         })

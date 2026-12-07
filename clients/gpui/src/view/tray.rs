@@ -24,7 +24,7 @@ impl Client {
         let area = self.grid_area();
         let (x, y) = match self.tray_drag.as_ref().filter(|d| d.moved) {
             Some(d) => (d.at.0 - tray::SIZE / 2., d.at.1 - tray::SIZE / 2.),
-            None => self.tray_store.borrow().origin(area, self.viewport),
+            None => self.tray_store.borrow().origin(area, self.win.viewport),
         };
         Some(Rect { x, y, w: tray::SIZE, h: tray::SIZE })
     }
@@ -86,7 +86,7 @@ impl Client {
         if self.tray_panes().is_empty() {
             return;
         }
-        let place = Place::nearest(x, y, self.grid_area(), self.viewport);
+        let place = Place::nearest(x, y, self.grid_area(), self.win.viewport);
         self.tray_store.borrow_mut().update(|p| *p = place);
         self.log(format!("tray chip: {}", place.text()));
     }

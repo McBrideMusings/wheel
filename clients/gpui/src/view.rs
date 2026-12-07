@@ -93,11 +93,12 @@ impl ClientWindow {
     pub fn open(cx: &mut App, options: gpui::WindowOptions, client: impl FnOnce(&mut Window, &mut App) -> gpui::Entity<Client>) -> anyhow::Result<Self> {
         let handle = cx.open_window(options, |window, cx| {
             let client = client(window, cx);
-            // Anything that notifies the client may change what an agent body shows, so every
-            // agent body draws again, and a plugin page whose own state changed; a notify that
-            // reaches only a body (its working arc, its scroll) redraws that body alone.
-            client.update(cx, |_, cx| cx.observe_self(|client: &mut Client, cx| client.invalidate_changed_bodies(cx)).detach());
-            cx.new(|cx| Root::new(client, window, cx))
+            Client::observe_bodies(&client, cx);
+            let shell = cx.new(|cx| {
+                cx.on_release(|shell: &mut Shell, cx| shell.closed(cx)).detach();
+                Shell { shown: client, others: vec![] }
+            });
+            cx.new(|cx| Root::new(shell, window, cx))
         })?;
         Ok(Self(handle))
     }
@@ -105,21 +106,114 @@ impl ClientWindow {
     pub fn from_any(any: gpui::AnyWindowHandle) -> Option<Self> {
         any.downcast::<Root>().map(Self)
     }
-    fn client(root: &Root) -> gpui::Entity<Client> {
-        root.view().clone().downcast::<Client>().unwrap_or_else(|_| unreachable!("a client window's root wraps a Client"))
+    fn shell(root: &Root) -> gpui::Entity<Shell> {
+        root.view().clone().downcast::<Shell>().unwrap_or_else(|_| unreachable!("a client window's root wraps a Shell"))
     }
     /// The client of the window whose root is `window`'s, if it is a client window.
     pub fn client_of(window: &Window, cx: &App) -> Option<gpui::Entity<Client>> {
-        window.root::<Root>().flatten().and_then(|root| root.read(cx).view().clone().downcast::<Client>().ok())
+        window.root::<Root>().flatten().and_then(|root| root.read(cx).view().clone().downcast::<Shell>().ok()).map(|shell| shell.read(cx).shown.clone())
     }
     pub fn update<C: gpui::AppContext, R>(&self, cx: &mut C, f: impl FnOnce(&mut Client, &mut Window, &mut Context<Client>) -> R) -> anyhow::Result<R> {
-        self.0.update(cx, |root, window, cx| Self::client(root).update(cx, |client, cx| f(client, window, cx)))
+        self.0.update(cx, |root, window, cx| {
+            let client = Self::shell(root).read(cx).shown.clone();
+            client.update(cx, |client, cx| f(client, window, cx))
+        })
     }
     pub fn window_id(&self) -> gpui::WindowId {
         self.0.window_id()
     }
     pub fn read<'a>(&self, cx: &'a App) -> anyhow::Result<&'a Client> {
-        Ok(Self::client(self.0.read(cx)?).read(cx))
+        Ok(Self::shell(self.0.read(cx)?).read(cx).shown.read(cx))
+    }
+    /// The client this window shows.
+    pub fn shown(&self, cx: &App) -> anyhow::Result<gpui::Entity<Client>> {
+        Ok(Self::shell(self.0.read(cx)?).read(cx).shown.clone())
+    }
+    /// The clients of the wheelds this window has loaded and does not show.
+    pub fn others(&self, cx: &App) -> Vec<gpui::Entity<Client>> {
+        self.0.read(cx).map(|root| Self::shell(root).read(cx).others.clone()).unwrap_or_default()
+    }
+    /// The client this window holds of `server`'s wheeld, shown or not.
+    pub fn loaded(&self, cx: &App, server: &str) -> Option<gpui::Entity<Client>> {
+        self.shown(cx).ok().into_iter().chain(self.others(cx)).find(|c| c.read(cx).server() == server)
+    }
+    /// Keep `client`, parked, beside the one shown.
+    pub fn hold<C: gpui::AppContext>(&self, cx: &mut C, client: gpui::Entity<Client>) -> anyhow::Result<()> {
+        self.0.update(cx, |root, _, cx| Self::shell(root).update(cx, |shell, _| shell.others.push(client)))
+    }
+    /// Show the held client of `server` in place of the one shown, which is parked as it is.
+    pub fn show<C: gpui::AppContext>(&self, cx: &mut C, server: &str) -> anyhow::Result<()> {
+        self.0.update(cx, |root, window, cx| {
+            let shell = Self::shell(root);
+            let Some(at) = shell.read(cx).others.iter().position(|c| c.read(cx).server() == server) else { return };
+            let to = shell.read(cx).others[at].clone();
+            let from = shell.read(cx).shown.clone();
+            let state = from.update(cx, |client, cx| client.park(cx));
+            to.update(cx, |client, cx| client.unpark(state, window, cx));
+            shell.update(cx, |shell, cx| {
+                shell.others[at] = from;
+                shell.shown = to;
+                cx.notify();
+            });
+        })
+    }
+}
+
+/// What a window holds: the client it shows, and one for each other wheeld it has shown, kept
+/// whole and fed by its connection so showing it again loads nothing.
+pub struct Shell {
+    shown: gpui::Entity<Client>,
+    others: Vec<gpui::Entity<Client>>,
+}
+
+impl Shell {
+    /// The window is gone; its clients are released with this and shut themselves down.
+    fn closed(&mut self, cx: &mut App) {
+        let window = self.shown.read(cx).window_id().to_owned();
+        float::release(&window);
+        pane_window_closed(&window, cx);
+        crate::refresh_windows(cx);
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.shown.clone()
+    }
+}
+
+/// What belongs to the window and not to a wheeld: it moves to whichever client the window shows.
+pub struct WindowState {
+    /// The window's name (Rename Window, `wheel window rename`); none shows the space's name.
+    pub window_name: Option<String>,
+    /// The spaces sidebar is shown (SpacesSidebar.swift); the spaces row of chips stands in when it is not.
+    pub sidebar_open: bool,
+    /// The hosts folded in the sidebar, by `Endpoint::server` key.
+    pub sidebar_collapsed: std::collections::BTreeSet<String>,
+    /// How far the sidebar's list is scrolled up, in points.
+    pub sidebar_scroll: f32,
+    /// The sidebar's width, set by dragging its right edge.
+    pub sidebar_width: f32,
+    /// The sidebar's filter, while its field is open.
+    pub sidebar_filter: Option<sidebar::SidebarFilter>,
+    /// The window is full screen (read each frame): the traffic lights are hidden.
+    pub fullscreen: bool,
+    /// What the body draws: one of `header::MODES`' ids (`WindowMode`).
+    pub mode: String,
+    /// The title row's pin: the window floats over every other.
+    pub pinned: bool,
+    /// A little window: one space's grid under a strip, owned by the main window holding it or none.
+    pub little: bool,
+    viewport: (f32, f32),
+    /// The title last given the window, for Mission Control and the Window menu.
+    title_set: String,
+    /// A session menu item to run once the window reaches that session's host: host, session, item.
+    after_switch: Option<(String, String, String)>,
+}
+
+impl Default for WindowState {
+    fn default() -> Self {
+        Self { window_name: None, sidebar_open: false, sidebar_collapsed: Default::default(), sidebar_scroll: 0., sidebar_width: crate::sidebar::WIDTH, sidebar_filter: None, fullscreen: false, mode: "spaces".into(), pinned: false, little: false, viewport: (1200., 720.), title_set: String::new(), after_switch: None }
     }
 }
 
@@ -139,6 +233,16 @@ type Placement = ([f64; 4], bool, Vec<[f64; 4]>, f64);
 pub const HEADER: f32 = header::HEIGHT;
 
 pub struct Client {
+    pub win: WindowState,
+    /// The window holds this client and shows another: it draws nothing, reports no view and
+    /// leaves the keyboard alone.
+    parked: bool,
+    /// The wheeld a switch is waiting on before the window shows it.
+    switching_to: Option<String>,
+    /// How many times a new connection reset what this client held, and how many agent attaches
+    /// it sent (`/state`'s `loaded_servers`).
+    resets: u32,
+    attaches: u32,
     native: Rc<Native>,
     /// The test mode the window was opened in; a window this one opens is opened the same way.
     hidden: bool,
@@ -160,9 +264,6 @@ pub struct Client {
     endpoint: Endpoint,
     /// The task feeding this window its subscription's events (`crate::pump`); a new one drops it.
     pump: Option<gpui::Task<()>>,
-    /// A switch's pump on the new wheeld, until that wheeld's state arrives: the old pump keeps
-    /// the window live meanwhile, and the person showing a space or session here drops it.
-    next_pump: Option<gpui::Task<()>>,
     spaces: Vec<Space>,
     /// The space shown: kept across layouts by id.
     space_id: Option<String>,
@@ -215,7 +316,6 @@ pub struct Client {
     /// Where each plugin page and `agent/view` page this frame draws lies, as `placed` holds a native
     /// view's: the page's embed slots are placed and hidden with it. A page not drawn has no entry.
     pages: HashMap<String, Placement>,
-    viewport: (f32, f32),
     /// The conversation of every agent pane seen, by agent name, and the agents attached to on
     /// this connection.
     pub transcripts: HashMap<String, Transcript>,
@@ -387,8 +487,6 @@ pub struct Client {
     pub confirmation: Option<Confirmation>,
     /// A close waiting on wheeld's answer about what it would stop.
     pub(super) asking: Option<closing::Asking>,
-    /// A session menu item to run once the window reaches that session's host: host, session, item.
-    pub(super) after_switch: Option<(String, String, String)>,
     /// The chords the pane host hands the GPUI view the keyboard for, as last sent.
     routed: Vec<String>,
     /// The last actions run or refused, in order, for a failing check to read.
@@ -448,12 +546,8 @@ pub struct Client {
     pub title_menu: Option<TitleMenu>,
     /// The session switcher's filter and selection while it is the open menu.
     pub switcher: switcher::State,
-    /// What the body draws: one of `header::MODES`' ids (`WindowMode`).
-    pub mode: String,
     /// The Agents mode's surface: its camera, the drag on it and its menu.
     pub surface: agents::Surface,
-    /// The title row's pin: the window floats over every other.
-    pub pinned: bool,
     /// The Usage window is over the grid; a Refresh All is on its way.
     pub usage_open: bool,
     usage_refreshing: bool,
@@ -492,22 +586,10 @@ pub struct Client {
     server_source_logged: Option<String>,
     /// When the connected wheeld started (unix ms), from its `status` uptime.
     pub server_started: Option<u64>,
-    /// The spaces sidebar is shown (SpacesSidebar.swift); the spaces row of chips stands in when it is not.
-    pub sidebar_open: bool,
-    /// The hosts folded in the sidebar, by `Endpoint::server` key.
-    pub sidebar_collapsed: std::collections::BTreeSet<String>,
-    /// The sidebar's width, set by dragging its right edge.
-    pub sidebar_width: f32,
-    /// The window is full screen (read each frame): the traffic lights are hidden.
-    pub fullscreen: bool,
     /// Set while the sidebar's edge is held.
     sidebar_resizing: bool,
-    /// The sidebar's filter, while its field is open.
-    pub sidebar_filter: Option<sidebar::SidebarFilter>,
     /// The narrow sidebar's ••• menu is open.
     pub sidebar_more: bool,
-    /// How far the sidebar's list is scrolled up, in points.
-    pub sidebar_scroll: f32,
     /// The sidebar's symbols are in the cache.
     sidebar_warm: bool,
     /// A space held by its row, and the press that may become one: (space, x, y).
@@ -549,16 +631,10 @@ pub struct Client {
     preview_asked: u64,
     /// The `session_new` sent for Move to New Session, and the space to move into it.
     space_for_new_session: Option<(u64, String)>,
-    /// The window's name (Rename Window, `wheel window rename`); none shows the space's name.
-    pub window_name: Option<String>,
     /// A name field being edited: this window's in the title row, or a session's in its card.
     pub name_edit: Option<NameEdit>,
     /// A space `wheel window space-move` put in this window's session, shown once the layout holds it, and when (unix ms).
     pending_show: Option<(String, u64)>,
-    /// The title last given the window, for Mission Control and the Window menu.
-    title_set: String,
-    /// A little window: one space's grid under a strip, owned by the main window holding it or none.
-    pub little: bool,
 }
 
 /// One footer control as drawn: the context meter (`context`) or a config option by id.
@@ -653,21 +729,21 @@ impl Client {
         let popped_frames = crate::popped::Frames::shared((!hidden).then(|| crate::popped::Frames::default_file(&endpoint.ws)));
         let surface = agents::Surface::new(hidden, &endpoint.ws);
         Self {
-            native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), pending_zoom: None, motion: None, motion_hold: None, grid_drawn: HashMap::new(), terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
+            win: WindowState::default(), parked: false, switching_to: None, resets: 0, attaches: 0, native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), pending_zoom: None, motion: None, motion_hold: None, grid_drawn: HashMap::new(), terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
             popped_frames, card_drag: None, toast_frames: Rc::default(), tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), header_settings_kind: "terminal", tray_open: None, tray_drag: None, tray_move: None,
-            native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), placed: HashMap::new(), pages: HashMap::new(), viewport: (1200., 720.), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
+            native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_fonts: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, footer_shown: RefCell::default(), zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), motion_clock: None, metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_menu: Default::default(), plugin_panels: Default::default(), agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, recent_dirs: vec![], palette_artifacts: vec![], palette_reqs: commands::PaletteReqs::default(),
-            shortcuts_open: false, confirmation: None, asking: None, after_switch: None, routed: vec![], actions_log: vec![], close_window_requested: false,
+            shortcuts_open: false, confirmation: None, asking: None, routed: vec![], actions_log: vec![], close_window_requested: false,
             settings_open: false, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), settings_status_poll: false, settings_edit: None, settings_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, running: Default::default(),
-            posted: vec![], toast_sources, title_buttons: HashMap::new(), views: HashMap::new(), view_pins: crate::view_pins::Store::shared((!hidden).then(crate::view_pins::Store::default_file)), view_badges: HashMap::new(), view_drawn: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), mode: "spaces".into(), surface, pinned: false, usage_open: false, usage_refreshing: false,
+            posted: vec![], toast_sources, title_buttons: HashMap::new(), views: HashMap::new(), view_pins: crate::view_pins::Store::shared((!hidden).then(crate::view_pins::Store::default_file)), view_badges: HashMap::new(), view_drawn: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), surface, usage_open: false, usage_refreshing: false,
             session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
-            sidebar_open: false, sidebar_width: crate::sidebar::WIDTH, fullscreen: false, sidebar_resizing: false, sidebar_filter: None, sidebar_more: false, sidebar_collapsed: Default::default(), sidebar_scroll: 0., sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
-            window_name: None, name_edit: None, pending_show: None, title_set: String::new(), little: false, pump: None, next_pump: None,
+            sidebar_resizing: false, sidebar_more: false, sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
+            name_edit: None, pending_show: None, pump: None,
         }
     }
     /// Take one thing the connection reported. Returns true when it was a layout.
@@ -800,6 +876,11 @@ impl Client {
                             }
                             return false;
                         }
+                        // A parked client shows no pane and draws no frame: wheeld hears so at once.
+                        ServerMsg::RenderPane { id, .. } | ServerMsg::InspectPane { id, .. } if self.parked => {
+                            self.send(&ClientMsg::RenderRefused { id: *id, message: "not shown".into() });
+                            return false;
+                        }
                         // `wheel pane shot`: GPUI's own drawing of a terminal or a plugin page, or a page view's.
                         ServerMsg::RenderPane { id, pane, full } => {
                             if self.terms.panes.contains_key(pane) {
@@ -915,6 +996,8 @@ impl Client {
                 // plugin pane keeps its script's state and asks the new endpoint for its script
                 // (`plugin_link_up`).
                 if self.link != Link::Connecting {
+                    self.resets += 1;
+                    self.log(format!("server {}: new connection, reset", self.endpoint.server()));
                     for id in self.opened.keys().cloned().collect::<Vec<_>>() {
                         self.native.close(&id);
                     }
@@ -979,7 +1062,7 @@ impl Client {
                 self.embeds_link_down();
                 self.link = Link::Down(reason);
                 // A host that could not be reached takes the menu item waiting on it with it.
-                self.after_switch = None;
+                self.win.after_switch = None;
                 server::link(&self.endpoint, false);
                 self.drop_earlier();
                 false
@@ -1040,7 +1123,7 @@ impl Client {
         if self.pane_menu.as_ref().is_some_and(|(pane, _, _, level)| self.header_menu(pane, *level).is_empty()) {
             self.close_pane_menu();
         }
-        if !self.little && !self.session_spaces().iter().any(|s| Some(&s.id) == self.space_id.as_ref()) {
+        if !self.win.little && !self.session_spaces().iter().any(|s| Some(&s.id) == self.space_id.as_ref()) {
             self.space_id = self.session_spaces().first().map(|s| s.id.clone());
         }
         self.ask_space_settings();
@@ -1126,7 +1209,7 @@ impl Client {
     /// Whether the body draws something of its own in place of the shown space's grid: the Agents
     /// surface or a plugin view.
     pub fn grid_off(&self) -> bool {
-        self.mode != "spaces"
+        self.win.mode != "spaces"
     }
     pub fn window_id(&self) -> &str {
         &self.window_id
@@ -1178,7 +1261,7 @@ impl Client {
     }
     /// Tell wheeld what this window shows (ADR-0022) when it differs from the last report.
     fn sync_view(&mut self) {
-        if self.follow_space_focus() {
+        if self.parked || self.follow_space_focus() {
             return;
         }
         self.publish();
@@ -2004,6 +2087,7 @@ impl Client {
         for agent in agents {
             if self.link == Link::Up && self.attached.insert(agent.clone()) {
                 self.transcripts.entry(agent.clone()).or_default();
+                self.attaches += 1;
                 self.send(&ClientMsg::AgentAttach { req: None, agent });
             }
         }
@@ -2807,6 +2891,12 @@ impl Client {
         *self.bodies.draws.entry(pane.to_owned()).or_default() += 1;
         body
     }
+    /// Anything that notifies a client may change what an agent body shows, so every agent body
+    /// draws again, and a plugin page whose own state changed; a notify that reaches only a body
+    /// (its working arc, its scroll) redraws that body alone.
+    pub fn observe_bodies(client: &gpui::Entity<Client>, cx: &mut App) {
+        client.update(cx, |_, cx| cx.observe_self(|client: &mut Client, cx| client.invalidate_changed_bodies(cx)).detach());
+    }
     /// Every pane body draws again on the next frame.
     pub fn invalidate_bodies(&mut self, cx: &mut App) {
         self.bodies.invalidate(cx);
@@ -2890,7 +2980,7 @@ impl Client {
                     move |this, e: &MouseDownEvent, _, cx| {
                         let (x, y) = (f32::from(e.position.x), f32::from(e.position.y));
                         // On the Agents surface the header moves the card.
-                        if this.mode == "agents" && !e.modifiers.control {
+                        if this.win.mode == "agents" && !e.modifiers.control {
                             cx.stop_propagation();
                             this.surface_card_press(&id, false, x, y);
                             cx.notify();
@@ -2945,7 +3035,7 @@ impl Client {
                         _ if named.is_some() => format!("{} · {}", named.unwrap(), p.leaf.id),
                         ("browser", Some(state)) => format!("{} · {}", browser::title(state), p.leaf.id),
                         ("plugin", _) => format!("{} · {}", p.leaf.label, p.leaf.id),
-                        ("agent", _) if self.mode == "agents" => format!("{} · {}", self.pane_label(&p.leaf), self.spaces.iter().find(|s| s.site_of(&p.leaf.id).is_some()).map(|s| s.name.as_str()).unwrap_or_default()),
+                        ("agent", _) if self.win.mode == "agents" => format!("{} · {}", self.pane_label(&p.leaf), self.spaces.iter().find(|s| s.site_of(&p.leaf.id).is_some()).map(|s| s.name.as_str()).unwrap_or_default()),
                         ("empty", _) => format!("{} · {}", crate::tray::NEW_PANE, p.leaf.id),
                         _ => format!("{} · {}", p.leaf.kind, p.leaf.id),
                     }).child(recorded(&p.leaf.id, "pane-title", &self.controls)).into_any_element()
@@ -2980,7 +3070,7 @@ impl Client {
                     div().id(gpui::ElementId::Name(format!("plugin-error-{}", p.leaf.id).into())).relative().ml_2().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis()
                         .text_color(rgb(crate::racks::STOPPED)).tooltip(crate::tooltip::tip(&error)).child(error).child(recorded(&p.leaf.id, "plugin-error", &self.controls))
                 }))
-                .child(if self.mode == "agents" { self.card_header_buttons(&p.leaf.id, cx) } else { self.header_buttons(&p.leaf.id, self.header_level_for(&p.leaf, r.w), cx) })
+                .child(if self.win.mode == "agents" { self.card_header_buttons(&p.leaf.id, cx) } else { self.header_buttons(&p.leaf.id, self.header_level_for(&p.leaf, r.w), cx) })
                 .child(div().ml(px(2.)).w(px(12.)).h(px(12.)).flex_none().children(p.leaf.status.as_ref().and_then(|s| status::dot(s, &self.status_dots, gpui::ElementId::Name(format!("pane-dot-{}", p.leaf.id).into()))))
                     .child(recorded(&p.leaf.id, "status-dot", &self.controls))))
             .child(if (p.leaf.kind == "browser" && native) || (p.leaf.kind == "terminal" && p.leaf.term.is_some()) || (p.leaf.kind == "plugin" && self.plugins.contains_key(&p.leaf.id)) || (p.leaf.kind == "agent" && self.agent_view_shown(&p.leaf.id)) { div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) } else { div().p_2().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) })
@@ -3031,8 +3121,8 @@ impl Render for Client {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame_began = std::time::Instant::now();
         let v = window.viewport_size();
-        self.viewport = (f32::from(v.width), f32::from(v.height));
-        self.fullscreen = window.is_fullscreen();
+        self.win.viewport = (f32::from(v.width), f32::from(v.height));
+        self.win.fullscreen = window.is_fullscreen();
         self.sync_tasks();
         if self.any_task_running() {
             self.redraw_in(1000, cx);
@@ -3060,11 +3150,11 @@ impl Render for Client {
         }
         self.publish();
         let title = self.window_title();
-        if title != self.title_set {
-            self.title_set = title;
+        if title != self.win.title_set {
+            self.win.title_set = title;
             // After this frame paints: AppKit retitling the window re-tiles its titlebar, 4 ms a space switch would wait on.
             cx.spawn_in(window, async move |this, cx| {
-                this.update_in(cx, |this, window, _| window.set_window_title(&this.title_set)).ok();
+                this.update_in(cx, |this, window, _| window.set_window_title(&this.win.title_set)).ok();
             })
             .detach();
         }
@@ -3094,7 +3184,7 @@ impl Render for Client {
         self.sync_terms(&layers, window);
         self.sync_card_views();
         // On the Agents surface every agent of the session is drawn, so each is attached.
-        let cards = if self.mode == "agents" && !space_held && !server_stopped { self.agent_cards() } else { vec![] };
+        let cards = if self.win.mode == "agents" && !space_held && !server_stopped { self.agent_cards() } else { vec![] };
         self.sync_agents(Self::agents_of(&leaves));
         self.sync_agents(cards.iter().filter(|c| c.leaf.kind == "agent").filter_map(|c| c.leaf.agent.clone()).collect::<Vec<_>>());
         let hosts = self.embed_hosts(&leaves);
@@ -3185,7 +3275,7 @@ impl Render for Client {
         if server_stopped {
             root = root.child(self.server_stopped_element());
         } else if !little && grid_off && !space_held && !matches!(self.link, Link::Incompatible { .. }) {
-            if self.mode == "agents" {
+            if self.win.mode == "agents" {
                 root = root.child(self.surface_element(&cards, window, cx));
             } else if let Some(address) = self.view_drawn.clone() {
                 let a = self.grid_area();
@@ -3226,7 +3316,7 @@ impl Render for Client {
         let grid = if self.link_opacity() < 1. { grid.opacity(self.link_opacity()) } else { grid };
         root = if clipped {
             let a = self.grid_area();
-            let (w, h) = self.viewport;
+            let (w, h) = self.win.viewport;
             root.child(div().absolute().left(px(a.x)).top(px(a.y)).w(px(a.w)).h(px(a.h)).overflow_hidden()
                 .child(grid.left(px(-a.x)).top(px(-a.y)).w(px(w)).h(px(h))))
         } else {
@@ -3263,7 +3353,7 @@ impl Render for Client {
                 .on_mouse_up(MouseButton::Left, cx.listener(|this, e: &MouseUpEvent, _, cx| this.window_mouse_up(e, cx)));
             root = root.child(if resize { layer.cursor_crosshair() } else if self.sidebar_resizing { layer.cursor_col_resize() } else { layer });
         }
-        let (w, h) = self.viewport;
+        let (w, h) = self.win.viewport;
         if space_held && let Some(space) = self.space_id.clone() {
             root = root.child(div().absolute().left_0().top(px(TITLE)).w(px(w)).h(px(h - TITLE)).child(self.quarantine_space_card(&space, cx)));
         }

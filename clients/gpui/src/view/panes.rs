@@ -412,8 +412,8 @@ impl Client {
         self.message_menu = None;
         self.link_menu = None;
         let h = self.pane_menu_height(pane, level);
-        let x = x.min(self.viewport.0 - MENU_W - 4.).max(0.);
-        let y = y.min(self.viewport.1 - h - 4.).max(0.);
+        let x = x.min(self.win.viewport.0 - MENU_W - 4.).max(0.);
+        let y = y.min(self.win.viewport.1 - h - 4.).max(0.);
         self.pane_menu = Some((pane.to_owned(), x, y, level));
         self.sync_sidebar_overlay();
     }
@@ -453,7 +453,7 @@ impl Client {
     /// screen) is at the last level, so its menu offers every control the bar would hold.
     pub fn header_level(&self, pane: &str) -> u8 {
         let (leaves, _) = self.scene();
-        let placed = leaves.iter().find(|p| p.leaf.id == pane).filter(|_| self.mode != "agents");
+        let placed = leaves.iter().find(|p| p.leaf.id == pane).filter(|_| self.win.mode != "agents");
         placed.map_or(*pane_header::LEVELS.end(), |p| self.header_level_for(&p.leaf, p.rect.w))
     }
     /// The level of a header `width` points wide over `leaf`.
@@ -514,7 +514,7 @@ impl Client {
             .child(recorded(&pane, "pane-handle", &self.controls))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, _| {
                 // The Agents surface, a control-click and a one-pane card take the press at the header.
-                if this.mode == "agents" || e.modifiers.control || this.alone_in_card(&pane) || renaming {
+                if this.win.mode == "agents" || e.modifiers.control || this.alone_in_card(&pane) || renaming {
                     return;
                 }
                 let (x, y) = (f32::from(e.position.x), f32::from(e.position.y));
@@ -582,9 +582,9 @@ impl Client {
             return false;
         }
         // A request is not the person's choice: a switch to another host still waiting stays.
-        let switching = self.next_pump.take();
+        let switching = self.switching_to.take();
         self.show_space_anywhere(space);
-        self.next_pump = switching;
+        self.switching_to = switching;
         self.log(format!("space {space} focused by a request{}", pane.map(|p| format!(", pane {p}")).unwrap_or_default()));
         if let Some(pane) = pane.filter(|p| self.space_holding(p).is_some_and(|s| s.id == space)) {
             self.focus_pane(pane);

@@ -142,8 +142,8 @@ impl Client {
         self.close_title_menu();
         self.message_menu = None;
         let mut menu = LinkMenu { agent: agent.to_owned(), linked, folder, editors, x: 0., y: 0., sub: None };
-        menu.x = x.min(self.viewport.0 - MENU_W - 4.).max(0.);
-        menu.y = y.min(self.viewport.1 - menu.height() - 4.).max(0.);
+        menu.x = x.min(self.win.viewport.0 - MENU_W - 4.).max(0.);
+        menu.y = y.min(self.win.viewport.1 - menu.height() - 4.).max(0.);
         self.log(format!("transcript {agent}: link menu: {}", self.link_menu_lines(&menu).join(" | ")));
         self.link_menu = Some(menu);
         self.sync_sidebar_overlay();
@@ -273,7 +273,7 @@ impl Client {
         }
         let mut out = div().absolute().top_0().left_0().size_full().child(list);
         if let Some(sub) = menu.sub {
-            let r = menu.sub_rect(sub, self.viewport);
+            let r = menu.sub_rect(sub, self.win.viewport);
             let mut list = Self::menu_list(r.x, r.y, r.w);
             for row in menu.sub_rows(sub) {
                 if row == SubRow::Default && sub == LinkItem::OpenIn && !menu.editors.is_empty() {
@@ -294,7 +294,7 @@ impl Client {
                 let lines: Vec<String> = rows.iter().flat_map(|r| (*r == SubRow::Default && *i == LinkItem::OpenIn && rows.len() > 1).then(|| "-".to_owned()).into_iter().chain([r.title(m.web())])).collect();
                 (i.id().to_owned(), json!(lines))
             }).collect();
-            let r = m.bounds(self.viewport);
+            let r = m.bounds(self.win.viewport);
             json!({"agent": m.agent, "kind": if m.web() { "web" } else { "file" }, "link": match &m.linked { Linked::File(p) | Linked::Web(p) => p }, "folder": m.folder,
                 "frame": [m.x, m.y, MENU_W, m.height()], "bounds": [r.x, r.y, r.w, r.h], "sub": m.sub.map(|s| s.id()), "items": self.link_menu_lines(m), "submenus": subs,
                 "editors": m.editors.iter().map(|a| json!({"name": a.name, "bundle": a.bundle})).collect::<Vec<_>>()})

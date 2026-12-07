@@ -251,8 +251,9 @@ fn run(cx: &mut App, ask: Ask) {
         Ask::Switch { window, server, session } => switch(cx, &window, &server, &session),
         Ask::Show { window, server, session, space } => {
             switch(cx, &window, &server, &session);
-            if let Some(handle) = crate::window_handle(&window) {
-                let _ = handle.update(cx, |client, _, cx| {
+            // The space goes to that wheeld's client, which a first visit has not shown yet.
+            if let Some(client) = crate::window_handle(&window).and_then(|handle| handle.loaded(cx, &server)) {
+                client.update(cx, |client, cx| {
                     client.show_when_listed(space);
                     cx.notify();
                 });

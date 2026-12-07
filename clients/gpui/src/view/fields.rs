@@ -79,7 +79,7 @@ impl Client {
         if let Some(r) = &self.rename {
             open.push((FieldId::SpaceName, r.draft.clone(), String::new()));
         }
-        if let Some(f) = self.sidebar_filter.as_ref().filter(|f| f.typing && self.sidebar_shown()) {
+        if let Some(f) = self.win.sidebar_filter.as_ref().filter(|f| f.typing && self.sidebar_shown()) {
             open.push((FieldId::SidebarFilter, f.query.clone(), "Filter".into()));
         }
         if let Some((pane, draft)) = &self.address_edit {

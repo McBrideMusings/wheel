@@ -9,6 +9,10 @@
 #   - A's `wheel client ls` lists one client holding both A windows, B's lists one holding B's;
 #   - closing one A window drops only its view from A's list and leaves B's alone;
 #   - killing B leaves only B's window Down, drawn at link_opacity 0.5, and A's windows connected.
+#   - (wheel-cyl8) a server a window leaves stays loaded: after A -> B -> A, A's browser page has not
+#     loaded again, no agent was attached again, nothing was reset, and what its agent said while
+#     the window showed B is there; its plugin pane keeps its script state; B dying while not shown
+#     touches only what is held of B.
 #   - (wheel-2aln.18) relaunched with B's credential gone from the Keychain, the app leaves B's
 #     saved window closed and keeps its record in windows.json; relaunched with B unpaired, it
 #     drops the record.
@@ -38,6 +42,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 APP=${1:-$ROOT/clients/gpui/target/app/Wheel Dev.app}
 WHEELD=${WHEELD:-$ROOT/target/debug/wheeld}
 WHEEL=${WHEEL:-$ROOT/target/debug/wheel}
+FAKE=${FAKE:-$ROOT/target/debug/wheel-fake-agent}
+. "$ROOT/tools/fixtures/plugins/clock-copy.sh"
 T=${MS_DIR:-/private/tmp/claude/wheel/gpui-multi-server}
 FAILS=0
 PIDS=()
@@ -49,6 +55,7 @@ cleanup() {
   for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done
   sleep 0.5
   for p in "${PIDS[@]}"; do kill -9 "$p" 2>/dev/null; done
+  pkill -f "$T/.*backend.py" 2>/dev/null
 }
 trap cleanup EXIT
 
@@ -56,6 +63,7 @@ trap cleanup EXIT
 start() {
   mkdir -p "$1/support" "$1/logs"
   if [ -n "${3:-}" ]; then printf '[remote]\nlisten = "127.0.0.1:%s"\n' "$3" > "$1/machine.toml"; else : > "$1/machine.toml"; fi
+  printf '[agent.claude]\ncommand = "%s"\n' "$FAKE" >> "$1/machine.toml"
   "$WHEELD" --listen "127.0.0.1:$2" --support-dir "$1/support" --machine-file "$1/machine.toml" \
     --log-dir "$1/logs" --cli "$WHEEL" >> "$1/wheeld.out" 2>&1 &
   PIDS+=($!)
@@ -203,15 +211,6 @@ while time.monotonic() - t0 < 10:
 print(", ".join(empty))
 PY
 }
-EMPTY=$(press_sampled "$B_ID" "$SB")
-[ -z "$EMPTY" ] && pass "the move to B never draws an empty window" || fail "the move to B drew an empty window at: $EMPTY"
-for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")" = "('$B_ID', '$SB')" ] && break; sleep 0.2; done
-[ "$(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")" = "('$B_ID', '$SB')" ] && pass "pressing B's tab shows it in $W1" || fail "after B's tab: $(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")"
-for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "any(t['id'] == '$SA' for t in d['sidebar']['away'])")" = True ] && break; sleep 0.2; done
-EMPTY=$(press_sampled local "$SA")
-[ -z "$EMPTY" ] && pass "the move back never draws an empty window" || fail "the move back drew an empty window at: $EMPTY"
-for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")" = "('local', '$SA')" ] && break; sleep 0.2; done
-[ "$(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")" = "('local', '$SA')" ] && pass "pressing this Mac's tab moves $W1 back" || fail "after A's tab: $(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")"
 # A press on B's tab while B does not answer (stopped) leaves the window live on A, and a press on
 # A's tab then keeps it there after B answers (wheel-k25p).
 B_PID=${PIDS[1]}
@@ -224,16 +223,94 @@ debug POST "/sidebarpress?window=$W1&host=local&space=$SA" > /dev/null
 kill -CONT "$B_PID"
 sleep 2
 [ "$(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")" = "('local', '$SA')" ] && pass "a press on A's tab drops the switch B never answered" || fail "after B answered late: $(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")"
-# A focus request on A while the switch waits is not the person's choice: the switch goes on.
+# A focus request on A while the switch waits is not the person's choice: the switch goes on. A
+# second window, which has not loaded B either; it presses B's second space, so a first visit lands
+# on the space pressed.
+SB2=$(on "$T/b" "$BL" space new "$T" --name second-on-b)
+debug POST "/action?id=new-window" > /dev/null
+W4=
+for _ in $(seq 1 50); do
+  W4=$(debug GET /state | field "next((w['id'] for w in d['window_info']['windows']['windows'] if w['id'] not in ('$W1', '$W2')), '')")
+  [ -n "$W4" ] && break
+  sleep 0.2
+done
+for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W4" | field "d['connection']")" = connected ] && break; sleep 0.2; done
+debug POST "/sidebar?window=$W4&open=true" > /dev/null
+for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W4" | field "any(t['id'] == '$SB2' for t in d['sidebar']['away'])")" = True ] && break; sleep 0.2; done
 kill -STOP "$B_PID"
-debug POST "/sidebarpress?window=$W1&host=$B_ID&space=$SB" > /dev/null
+debug POST "/sidebarpress?window=$W4&host=$B_ID&space=$SB2" > /dev/null
 on "$T/a" "$AL" space focus "$SA2" > /dev/null
 sleep 0.5
 kill -CONT "$B_PID"
-for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "d['window_server']")" = "$B_ID" ] && break; sleep 0.2; done
-[ "$(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")" = "('$B_ID', '$SB')" ] && pass "a focus request on A leaves the switch to B in place" || fail "after A's focus request: $(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")"
-debug POST "/sidebarpress?window=$W1&host=local&space=$SA" > /dev/null
+for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W4" | field "d['window_server']")" = "$B_ID" ] && break; sleep 0.2; done
+[ "$(debug GET "/state?window=$W4" | field "(d['window_server'], d['active'])")" = "('$B_ID', '$SB2')" ] && pass "a focus request on A leaves the switch to B in place" || fail "after A's focus request: $(debug GET "/state?window=$W4" | field "(d['window_server'], d['active'])")"
+debug POST "/action?id=close-window&window=$W4" > /dev/null
+for _ in $(seq 1 50); do [ "$(windows_of "$T/b" "$BL")" = "1 $W2" ] && break; sleep 0.2; done
+[ "$(windows_of "$T/b" "$BL")" = "1 $W2" ] && ! windows_of "$T/a" "$AL" | grep -q "$W4" && pass "closing a window with two servers loaded drops it from both" || fail "after closing $W4: A $(windows_of "$T/a" "$AL"), B $(windows_of "$T/b" "$BL")"
+
+EMPTY=$(press_sampled "$B_ID" "$SB")
+[ -z "$EMPTY" ] && pass "the move to B never draws an empty window" || fail "the move to B drew an empty window at: $EMPTY"
+for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")" = "('$B_ID', '$SB')" ] && break; sleep 0.2; done
+[ "$(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")" = "('$B_ID', '$SB')" ] && pass "pressing B's tab shows it in $W1" || fail "after B's tab: $(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")"
+for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "any(t['id'] == '$SA' for t in d['sidebar']['away'])")" = True ] && break; sleep 0.2; done
+EMPTY=$(press_sampled local "$SA")
+[ -z "$EMPTY" ] && pass "the move back never draws an empty window" || fail "the move back drew an empty window at: $EMPTY"
 for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")" = "('local', '$SA')" ] && break; sleep 0.2; done
+[ "$(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")" = "('local', '$SA')" ] && pass "pressing this Mac's tab moves $W1 back" || fail "after A's tab: $(debug GET "/state?window=$W1" | field "(d['window_server'], d['active'])")"
+# (wheel-cyl8) A server the window leaves stays loaded.
+mkdir -p "$T/site" && echo "<h1>kept</h1>" > "$T/site/index.html"
+HTTP=$(port)
+python3 -m http.server "$HTTP" --bind 127.0.0.1 -d "$T/site" > "$T/http.out" 2>&1 &
+PIDS+=($!)
+P0=$(on "$T/a" "$AL" pane ls | awk -v s="$SA" '$1 == s {print $2; exit}')
+on "$T/a" "$AL" pane start "$P0" agent --agent claude > "$T/start.txt" 2>&1
+PB=$(on "$T/a" "$AL" pane split "$P0" right)
+on "$T/a" "$AL" pane kind "$PB" browser --page "http://127.0.0.1:$HTTP/" > /dev/null
+PT=$(on "$T/a" "$AL" pane run "$P0" "echo kept")
+AG=$(on "$T/a" "$AL" status --json | python3 -c '
+import json, sys
+def find(v):
+    if isinstance(v, dict):
+        if v.get("id") == sys.argv[1] and v.get("agent"): return v["agent"]
+        v = list(v.values())
+    if isinstance(v, list):
+        for x in v:
+            if (r := find(x)): return r
+print(find(json.load(sys.stdin)))' "$P0")
+on "$T/a" "$AL" agent send "$AG" "first" > "$T/send1.txt" 2>&1
+mkdir -p "$T/.wheel/plugins" && clock_copy "$T/.wheel/plugins/clock"
+PP=$(on "$T/a" "$AL" pane split "$PB" down)
+on "$T/a" "$AL" pane kind "$PP" plugin --plugin clock --plugin-pane main > /dev/null
+# plugin_facts: the plugin pane's "(error, reloads, what its Echo button set)".
+plugin_facts() { debug POST "/plugin?window=$W1&pane=$PP&action=state" | field "(d.get('error'), d.get('reloads'), next((t for t in (c.get('text', '') for c in d.get('components', []) if isinstance(c, dict)) if t.startswith('result:')), None))"; }
+for _ in $(seq 1 75); do debug POST "/plugin?window=$W1&pane=$PP&action=press&component=root/Button0" | grep -q . ; [[ "$(plugin_facts)" == *"result: "* ]] && break; sleep 0.4; done
+sleep 1
+PLUGIN_BEFORE=$(plugin_facts)
+[[ "$PLUGIN_BEFORE" == *"result: "* ]] && pass "A's plugin pane holds script state $PLUGIN_BEFORE" || fail "A's plugin pane: $PLUGIN_BEFORE"
+# held <server> <expression on l>: what W1 holds of that server.
+held() { debug GET "/state?window=$W1" | field "(lambda l: $2)(next(l for l in d['loaded_servers'] if l['server'] == '$1'))"; }
+for _ in $(seq 1 75); do [ "$(held local "l['transcripts'].get('$AG', 0) > 0 and len(l['loads'].get('$PB') or []) > 0 and l['terminals'] > 0")" = True ] && break; sleep 0.2; done
+sleep 1
+facts() { held local "(l['resets'], l['attaches'], l['loads'].get('$PB'), l['terminals'])"; }
+BEFORE=$(facts); ROWS=$(held local "l['transcripts'].get('$AG', 0)")
+echo "A before the switch: (resets, attaches, browser loads, terminals) $BEFORE, agent rows $ROWS"
+debug POST "/title?window=$W1&id=settings" > /dev/null
+press_sampled "$B_ID" "$SB" > /dev/null
+[ "$(held local "l['shown']")" = False ] && pass "A stays loaded while the window shows B" || fail "held of A on B: $(debug GET "/state?window=$W1" | field "d.get('loaded_servers')")"
+windows_of "$T/a" "$AL" | grep -q "$W1" && fail "A still lists $W1 while it shows B" || pass "A lists no view of $W1 while it shows B"
+on "$T/a" "$AL" agent send "$AG" "second" > "$T/send2.txt" 2>&1
+for _ in $(seq 1 75); do [ "$(held local "l['transcripts'].get('$AG', 0) > $ROWS")" = True ] && break; sleep 0.2; done
+[ "$(held local "l['transcripts'].get('$AG', 0) > $ROWS")" = True ] && pass "A's agent keeps streaming into what is held of it" || fail "A's rows stayed at $(held local "l['transcripts']")"
+press_sampled local "$SA" > /dev/null
+sleep 1
+AFTER=$(facts)
+[ "$AFTER" = "$BEFORE" ] && pass "back on A: nothing reset, attached or loaded again $AFTER" || fail "back on A: $AFTER, before $BEFORE"
+[ "$(debug GET "/state?window=$W1" | field "(d['panes'].get('$P0') or {}).get('last_reply') is not None")" = True ] && pass "A's reply is drawn on return" || fail "no reply in $P0: $(debug GET "/state?window=$W1" | field "d['panes'].get('$P0')")"
+[ "$(debug GET "/state?window=$W1" | field "d['settings'].get('open')")" != True ] && pass "back on A, no panel left open over the grid" || fail "settings still open on return: $(debug GET "/state?window=$W1" | field "d['settings']")"
+PLUGIN_AFTER=$(plugin_facts)
+[ "$PLUGIN_AFTER" = "$PLUGIN_BEFORE" ] && pass "back on A: the plugin pane kept its script state $PLUGIN_AFTER" || fail "plugin pane back on A: $PLUGIN_AFTER, before $PLUGIN_BEFORE"
+[ -n "${SHOTS:-}" ] && debug POST "/window/snapshot?window=$W1&path=$SHOTS/back-on-a.png" > /dev/null
+
 debug POST "/sidebar?window=$W1&open=false" > /dev/null
 
 # Pressing B's session moves W1 to B.
@@ -273,6 +350,7 @@ S1=$(debug GET "/state?window=$W1"); S2=$(debug GET "/state?window=$W2")
 [ -n "${SHOTS:-}" ] && debug POST "/window/snapshot?window=$W2&path=$SHOTS/b-down.png" > /dev/null
 echo "$S2" | field "d['connection']" | grep -q unreachable && [ "$(echo "$S2" | field "d['link_opacity']")" = 0.5 ] && pass "B's window reads Down at link_opacity 0.5" || fail "B's window: $(echo "$S2" | field "d['connection'], d['link_opacity']")"
 [ "$(echo "$S1" | field "d['connection']")" = connected ] && [ "$(echo "$S1" | field "d['link_opacity']")" = 1.0 ] && pass "A's window stays connected at link_opacity 1.0" || fail "A's window: $(echo "$S1" | field "d['connection'], d['link_opacity']")"
+[ "$(held "$B_ID" "l['link'].startswith('Down')")" = True ] && [ "$(held local "(l['resets'], l['link'])")" = "(0, 'Up')" ] && pass "B dying while not shown marks only what is held of B" || fail "held after B died: $(echo "$S1" | field "d['loaded_servers']")"
 
 # Relaunch with B's credential unreadable: B's saved window stays closed, and its record stays in
 # windows.json through the writes the relaunch makes. Then unpaired: the record goes.
@@ -374,5 +452,17 @@ if ssh -o BatchMode=yes -o ConnectTimeout=5 127.0.0.1 true > /dev/null 2>&1; the
 else
   echo "SKIP the panel's ssh:// login: ssh to 127.0.0.1 needs a prompt"
 fi
+
+# A little window is recorded as one, never also as a main window that a relaunch would open.
+saved_counts() { python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(len(d.get('windows', [])), len(d.get('littles', [])))" "$T/windows.json" 2>/dev/null; }
+SL=$(on "$T/a" "$AL" space new "$T" --name in-a-little-window)
+W=$(debug GET /state | field "d['window']")
+sleep 1
+read -r MAINS _ <<< "$(saved_counts)"
+for _ in $(seq 1 50); do debug POST "/little?window=$W&action=open&space=$SL" | grep -q '"error"' || break; sleep 0.2; done
+for _ in $(seq 1 50); do [ "$(saved_counts | awk '{print $2}')" = 1 ] && break; sleep 0.2; done
+sleep 1
+read -r MAINS_AFTER LITTLES_AFTER <<< "$(saved_counts)"
+[ "$LITTLES_AFTER" = 1 ] && [ "$MAINS_AFTER" -le "$MAINS" ] && pass "a little window is saved as a little window only ($MAINS_AFTER main, $LITTLES_AFTER little)" || fail "little window saved: $MAINS main before, $MAINS_AFTER main and $LITTLES_AFTER little after"
 
 [ "$FAILS" -eq 0 ] && echo "ALL PASS" || { echo "$FAILS FAILED"; exit 1; }

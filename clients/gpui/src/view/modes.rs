@@ -27,7 +27,7 @@ impl Client {
 
     /// The view the window's body draws, when its mode is one.
     pub fn shown_view(&self) -> Option<&ViewInfo> {
-        self.view_of(&self.mode)
+        self.view_of(&self.win.mode)
     }
 
     /// The views a `status` reply carries, by space id.
@@ -54,8 +54,8 @@ impl Client {
     /// shown space's views, a view's mode waits for the list.
     pub(super) fn sync_mode(&mut self) {
         let listed = self.space_id.as_ref().is_some_and(|s| self.views.contains_key(s));
-        if listed && !self.mode_offered(&self.mode.clone()) {
-            self.log(format!("mode {}: not offered; showing spaces", self.mode));
+        if listed && !self.mode_offered(&self.win.mode.clone()) {
+            self.log(format!("mode {}: not offered; showing spaces", self.win.mode));
             self.set_mode("spaces");
         }
     }
@@ -154,7 +154,7 @@ impl Client {
             "error": self.plugins.get(&v.address).and_then(|h| h.pane.error()),
         }));
         serde_json::json!({
-            "mode": self.mode,
+            "mode": self.win.mode,
             "offered": self.modes_offered().iter().map(|(id, title, icon)| serde_json::json!({"id": id, "title": title, "icon": icon})).collect::<Vec<_>>(),
             "views": self.space_views(),
             "shown_view": shown,
