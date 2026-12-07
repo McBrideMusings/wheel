@@ -59,6 +59,10 @@ struct Args {
     /// beside the bundled wheeld, so the app can tell whether the running one differs.
     #[arg(long)]
     source_hash: bool,
+    /// Print the plugin packages in DIR as `wheel plugin ls --json` does, with no wheeld running,
+    /// and exit. The Linux plugin deploy reads this Mac's with it.
+    #[arg(long, value_name = "DIR")]
+    list_plugins: Option<PathBuf>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -153,6 +157,10 @@ fn main() -> anyhow::Result<()> {
     let mut args = Args::parse();
     if args.source_hash {
         println!("{}", env!("WHEELD_SOURCE_HASH"));
+        return Ok(());
+    }
+    if let Some(dir) = &args.list_plugins {
+        println!("{}", serde_json::to_string(&wheeld::machine_listing(dir))?);
         return Ok(());
     }
     if let Some(command) = args.command.take() {

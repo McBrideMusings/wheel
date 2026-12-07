@@ -60,6 +60,7 @@ mod server;
 mod settings;
 mod snippets;
 mod plugins;
+pub use plugins::machine_listing;
 mod settings_watch;
 mod task_output;
 mod skills;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stage this Mac's machine plugins for the Linux host (ADR-0058's second deploy target).
 
-    wheel plugin ls --json | linux-plugins.py <staging-dir> <rust-target> <build-log>
+    wheeld --list-plugins ~/.wheel/plugins | linux-plugins.py <staging-dir> <rust-target> <build-log>
 
 Every machine plugin the listing names that lies in a git checkout (its folder, or a link to one) is staged
 as a copy of its checkout's shape: <staging-dir>/<repo>/<the package's git-tracked files>, plus

@@ -103,7 +103,14 @@ if [ "$STEP" = plugins ]; then
   trap 'rm -rf "$(dirname "$STAGING")"' EXIT
   BUILD_LOG="$LOG_DIR/deploy-linux-plugins-build.log"
   say "building this Mac's machine plugins for $TARGET; the builds' output is in $BUILD_LOG"
-  if ! plan="$(wheel plugin ls --json | python3 "$ROOT/tools/linux-plugins.py" "$STAGING" "$TARGET" "$BUILD_LOG")"; then
+  # Read from the folder by this checkout's wheeld: during a deploy that raises the compatibility
+  # level the installed `wheel` refuses the server still running.
+  if ! listing="$(env -u CARGO_TARGET_DIR cargo run -q --release --manifest-path "$ROOT/Cargo.toml" -p wheeld --bin wheeld -- \
+    --list-plugins "$HOME/.wheel/plugins" 2>"$BUILD_LOG")"; then
+    tail -5 "$BUILD_LOG"
+    fail "listing this Mac's plugins failed; nothing was copied"
+  fi
+  if ! plan="$(printf '%s' "$listing" | python3 "$ROOT/tools/linux-plugins.py" "$STAGING" "$TARGET" "$BUILD_LOG")"; then
     tail -5 "$BUILD_LOG"
     fail "building the plugins failed; nothing was copied"
   fi
