@@ -273,6 +273,11 @@ impl Default for Usage {
 }
 
 impl Usage {
+    /// The Claude readings; an expired login is renewed by running `claude` found on `path`.
+    pub(crate) fn claude(path: Arc<Mutex<wheel_proto::LoginPath>>) -> Self {
+        Usage::reading(Arc::new(ClaudeLogins::with_path(path)), CLAUDE_SOURCE)
+    }
+
     fn reading(source: Arc<dyn UsageSource>, named: &'static str) -> Self {
         Usage {
             source: Mutex::new(source),
@@ -539,6 +544,19 @@ impl AppState {
 #[derive(Default)]
 struct ClaudeLogins {
     accounts: Mutex<HashMap<String, String>>,
+    refresher: Refresher,
+}
+
+impl ClaudeLogins {
+    fn with_path(path: Arc<Mutex<wheel_proto::LoginPath>>) -> Self {
+        ClaudeLogins {
+            accounts: Mutex::default(),
+            refresher: Refresher {
+                path,
+                ..Refresher::default()
+            },
+        }
+    }
 }
 
 /// One Claude Code login: where its token lives and what names it.
@@ -587,7 +605,7 @@ impl UsageSource for ClaudeLogins {
                         retry_after: None,
                     })
                 } else {
-                    read_login(&login)
+                    read_login(&login, &self.refresher)
                 };
                 limited |= matches!(
                     result,
@@ -806,16 +824,137 @@ fn find_logins(services: &[String], home: Option<&Path>) -> Vec<Login> {
     logins
 }
 
-/// One login's reading: its token, then the endpoint.
-fn read_login(login: &Login) -> Result<RawUsage, UsageFailure> {
-    let credentials = if login.in_keychain {
-        keychain_password(&login.service)?
+/// Renews a Claude login whose access token ran out. Claude Code renews it on any request its
+/// own session makes, so a config folder no session uses stays expired with a refresh token still
+/// valid; running `claude mcp list` for that folder renews it without sending a message
+/// (`claude auth status` does not).
+struct Refresher {
+    /// The PATH `claude` is looked up on: wheeld's own is launchd's, which has no `claude`.
+    path: Arc<Mutex<wheel_proto::LoginPath>>,
+    /// Per login service: the expiry that was still there after a refresh, when, and why. The same
+    /// credential is not run again for [`REFUSED_FOR`], so a refused refresh token costs one run.
+    refused: Mutex<HashMap<String, (u64, Instant, String)>>,
+    /// How long one run of `claude` may take before it is stopped.
+    timeout: Duration,
+}
+
+impl Default for Refresher {
+    fn default() -> Self {
+        Refresher {
+            path: Arc::default(),
+            refused: Mutex::default(),
+            timeout: REFRESH_TIMEOUT,
+        }
+    }
+}
+
+/// How long a credential that a refresh did not renew waits before `claude` is run for it again.
+const REFUSED_FOR: Duration = Duration::from_secs(300);
+/// How long one `claude mcp list` may run; it connects to every MCP server the folder names.
+const REFRESH_TIMEOUT: Duration = Duration::from_secs(60);
+
+impl Refresher {
+    /// Run Claude Code for `login`'s folder. Ok means it ran, not that the token is renewed: the
+    /// caller reads the login again and calls [`Refresher::refused`] when it is still expired.
+    fn run(&self, login: &Login, expires_at: u64) -> Result<(), String> {
+        let Some(dir) = login.dir.as_deref() else {
+            return Err("no config folder is known for this login".into());
+        };
+        if let Some((at, when, why)) = self.refused.lock().unwrap().get(&login.service) {
+            if *at == expires_at && when.elapsed() < REFUSED_FOR {
+                return Err(why.clone());
+            }
+        }
+        let path = self.path.lock().unwrap().path.clone();
+        let Some(claude) = program_on(&path, "claude") else {
+            return Err(format!("no `claude` on PATH {path}"));
+        };
+        let mut command = std::process::Command::new(&claude);
+        command
+            .args(["mcp", "list"])
+            .env("PATH", &path)
+            .current_dir(std::env::temp_dir())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        // Claude Code drops the folder's hash from the Keychain service only when the variable is
+        // unset, so the unsuffixed login must be refreshed with it unset.
+        if login.service == SERVICE {
+            command.env_remove("CLAUDE_CONFIG_DIR");
+        } else {
+            command.env("CLAUDE_CONFIG_DIR", dir);
+        }
+        let started = Instant::now();
+        let mut child = command
+            .spawn()
+            .map_err(|e| format!("cannot run {}: {e}", claude.display()))?;
+        let outcome = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break Ok(status.code()),
+                Ok(None) if started.elapsed() < self.timeout => {
+                    std::thread::sleep(Duration::from_millis(50))
+                }
+                Ok(None) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break Err(format!(
+                        "{} mcp list took over {} s and was stopped",
+                        claude.display(),
+                        self.timeout.as_secs_f32()
+                    ));
+                }
+                Err(e) => break Err(format!("waiting for {}: {e}", claude.display())),
+            }
+        };
+        tracing::info!(
+            "usage refresh service={} dir={} ran_ms={} exit={}",
+            login.service,
+            dir.display(),
+            started.elapsed().as_millis(),
+            match &outcome {
+                Ok(code) => format!("{code:?}"),
+                Err(why) => why.clone(),
+            }
+        );
+        outcome.map(|_| ())
+    }
+
+    /// Remember that `claude` ran for this credential and left it expired.
+    fn refused(&self, login: &Login, expires_at: u64, why: &str) {
+        self.refused.lock().unwrap().insert(
+            login.service.clone(),
+            (expires_at, Instant::now(), why.into()),
+        );
+    }
+}
+
+/// The first executable `name` on `path`, a colon-separated list.
+fn program_on(path: &str, name: &str) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    path.split(':')
+        .filter(|d| !d.is_empty())
+        .map(|d| Path::new(d).join(name))
+        .find(|p| {
+            p.metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+}
+
+/// The login JSON a login keeps: None when nothing holds it, an error when it could not be asked.
+fn stored_credentials(login: &Login) -> Result<Option<String>, UsageFailure> {
+    if login.in_keychain {
+        keychain_password(&login.service)
     } else {
-        login
+        Ok(login
             .dir
             .as_ref()
-            .and_then(|d| std::fs::read_to_string(d.join(".credentials.json")).ok())
-    };
+            .and_then(|d| std::fs::read_to_string(d.join(".credentials.json")).ok()))
+    }
+}
+
+/// One login's reading: its token, then the endpoint. A token that ran out, or that the endpoint
+/// refuses, is renewed once through Claude Code before the login counts as signed out.
+fn read_login(login: &Login, refresher: &Refresher) -> Result<RawUsage, UsageFailure> {
     let where_ = login
         .dir
         .as_deref()
@@ -830,7 +969,30 @@ fn read_login(login: &Login) -> Result<RawUsage, UsageFailure> {
             "signed out: {item} {case}; open Claude Code with {where_} to sign in again"
         ))
     };
-    let Some(Credentials { token, expires_at }) = credentials.as_deref().and_then(credentials_in)
+    let mut credentials = stored_credentials(login)?;
+    let mut parsed = credentials.as_deref().and_then(credentials_in);
+    let mut renewed = false;
+    if let Some(Credentials {
+        expires_at: Some(at),
+        can_refresh: true,
+        ..
+    }) = &parsed
+    {
+        if *at <= unix_ms_now() {
+            credentials = Some(renewed_credentials(login, refresher, *at).map_err(|why| {
+                signed_out(&format!(
+                    "expired at unix ms {at} and could not be renewed ({why})"
+                ))
+            })?);
+            parsed = credentials.as_deref().and_then(credentials_in);
+            renewed = true;
+        }
+    }
+    let Some(Credentials {
+        token,
+        expires_at,
+        can_refresh,
+    }) = parsed
     else {
         return Err(if credentials.is_none() {
             UsageFailure::NotLoggedIn(NOT_IN_KEYCHAIN.into())
@@ -841,12 +1003,59 @@ fn read_login(login: &Login) -> Result<RawUsage, UsageFailure> {
     if let Some(at) = expires_at.filter(|at| *at <= unix_ms_now()) {
         return Err(signed_out(&format!("expired at unix ms {at}")));
     }
-    fetch(&token, login.dir.as_deref()).map_err(|failure| match failure {
+    let refused = |failure| match failure {
         UsageFailure::Failed {
             status: Some(401), ..
         } => signed_out("was refused with 401"),
         other => other,
-    })
+    };
+    match (fetch(&token, login.dir.as_deref()), expires_at) {
+        // The server refused a token that has not run out by the clock: renew it once.
+        (
+            Err(UsageFailure::Failed {
+                status: Some(401), ..
+            }),
+            Some(at),
+        ) if can_refresh && !renewed => {
+            let fresh = renewed_credentials(login, refresher, at).map_err(|why| {
+                signed_out(&format!(
+                    "was refused with 401 and could not be renewed ({why})"
+                ))
+            })?;
+            let Some(fresh) = credentials_in(&fresh) else {
+                return Err(signed_out(
+                    "holds no readable token after Claude Code renewed it",
+                ));
+            };
+            fetch(&fresh.token, login.dir.as_deref()).map_err(refused)
+        }
+        (other, _) => other.map_err(refused),
+    }
+}
+
+/// Run Claude Code for `login` and read it again: the login JSON once its token is later than
+/// `expires_at` and not yet expired, else why it was not renewed. A credential left as it was is
+/// remembered, so it is not run for again at once.
+fn renewed_credentials(
+    login: &Login,
+    refresher: &Refresher,
+    expires_at: u64,
+) -> Result<String, String> {
+    refresher.run(login, expires_at)?;
+    let after = stored_credentials(login).map_err(|failure| format!("{failure:?}"))?;
+    let renewed = after
+        .as_deref()
+        .and_then(credentials_in)
+        .and_then(|c| c.expires_at);
+    match after {
+        Some(json) if renewed.is_some_and(|at| at > expires_at && at > unix_ms_now()) => Ok(json),
+        _ => {
+            let why =
+                "Claude Code ran and left the token as it was, so the refresh token was refused";
+            refresher.refused(login, expires_at, why);
+            Err(why.into())
+        }
+    }
 }
 
 /// Why a login asked for by name is not read: the Keychain has no such item.
@@ -1014,6 +1223,8 @@ fn keychain_failed(why: String) -> UsageFailure {
 pub struct Credentials {
     pub token: String,
     pub expires_at: Option<u64>,
+    /// The login holds a refresh token, so Claude Code can renew an expired access token.
+    pub can_refresh: bool,
 }
 
 impl std::fmt::Debug for Credentials {
@@ -1021,6 +1232,7 @@ impl std::fmt::Debug for Credentials {
         f.debug_struct("Credentials")
             .field("token", &"<redacted>")
             .field("expires_at", &self.expires_at)
+            .field("can_refresh", &self.can_refresh)
             .finish()
     }
 }
@@ -1033,6 +1245,9 @@ pub fn credentials_in(raw: &str) -> Option<Credentials> {
     (!token.is_empty()).then(|| Credentials {
         token: token.to_string(),
         expires_at: oauth["expiresAt"].as_u64(),
+        can_refresh: oauth["refreshToken"]
+            .as_str()
+            .is_some_and(|t| !t.is_empty()),
     })
 }
 
@@ -1630,7 +1845,7 @@ mod tests {
         let item = format!("{}/.credentials.json", dir.display());
         let message = |raw: &str| {
             std::fs::write(dir.join(".credentials.json"), raw).unwrap();
-            match read_login(&login) {
+            match read_login(&login, &Refresher::default()) {
                 Err(UsageFailure::NotLoggedIn(message)) => message,
                 other => panic!("not signed out: {:?}", other.err()),
             }
@@ -1650,6 +1865,163 @@ mod tests {
             "{expired}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A folder with an expired login and a `claude` on a PATH of its own that appends the
+    /// folder it was given (or `unset`) to `runs` and renews nothing.
+    fn expired_login(name: &str, service: &str) -> (PathBuf, Login, Refresher) {
+        use std::os::unix::fs::PermissionsExt;
+        let base =
+            std::env::temp_dir().join(format!("wheel-refresh-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let bin = base.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(
+            base.join(".credentials.json"),
+            r#"{"claudeAiOauth":{"accessToken":"t","refreshToken":"r","expiresAt":1000}}"#,
+        )
+        .unwrap();
+        let script = bin.join("claude");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\necho \"$1 $2 ${{CLAUDE_CONFIG_DIR:-unset}}\" >> {}/runs\n",
+                base.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let login = Login {
+            service: service.into(),
+            dir: Some(base.clone()),
+            in_keychain: false,
+        };
+        let refresher = Refresher {
+            path: Arc::new(Mutex::new(wheel_proto::LoginPath {
+                path: bin.display().to_string(),
+                how: "test".into(),
+                problem: None,
+            })),
+            ..Refresher::default()
+        };
+        (base, login, refresher)
+    }
+
+    fn signed_out_message(login: &Login, refresher: &Refresher) -> String {
+        match read_login(login, refresher) {
+            Err(UsageFailure::NotLoggedIn(message)) => message,
+            other => panic!("not signed out: {:?}", other.err()),
+        }
+    }
+
+    #[test]
+    fn an_expired_login_is_renewed_through_claude_once_per_credential() {
+        let (base, login, refresher) = expired_login("once", "Claude Code-credentials-35df3d65");
+        let first = signed_out_message(&login, &refresher);
+        assert!(first.contains("the refresh token was refused"), "{first}");
+        let again = signed_out_message(&login, &refresher);
+        assert!(again.contains("the refresh token was refused"), "{again}");
+        let runs = std::fs::read_to_string(base.join("runs")).unwrap();
+        assert_eq!(
+            runs,
+            format!("mcp list {}\n", base.display()),
+            "one run, folder given"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_unsuffixed_login_is_renewed_with_the_folder_variable_unset() {
+        let (base, login, refresher) = expired_login("unsuffixed", SERVICE);
+        signed_out_message(&login, &refresher);
+        assert_eq!(
+            std::fs::read_to_string(base.join("runs")).unwrap(),
+            "mcp list unset\n"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn an_expired_login_says_when_claude_is_not_on_the_path() {
+        let (base, login, refresher) = expired_login("nopath", "Claude Code-credentials-35df3d65");
+        refresher.path.lock().unwrap().path = "/nonexistent".into();
+        let message = signed_out_message(&login, &refresher);
+        assert!(
+            message.contains("no `claude` on PATH /nonexistent"),
+            "{message}"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// `claude` that writes a login expiring at `expiry` into the folder it is given.
+    fn claude_writing(base: &Path, expiry: u64) {
+        std::fs::write(
+            base.join("bin/claude"),
+            format!(
+                "#!/bin/sh\nprintf '%s' '{{\"claudeAiOauth\":{{\"accessToken\":\"new\",\"refreshToken\":\"r\",\"expiresAt\":{expiry}}}}}' > {}/.credentials.json\n",
+                base.display()
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_renewed_login_is_read_again_from_the_folder() {
+        let (base, login, refresher) = expired_login("renewed", "Claude Code-credentials-35df3d65");
+        let later = unix_ms_now() + 3_600_000;
+        claude_writing(&base, later);
+        let json = renewed_credentials(&login, &refresher, 1000).unwrap();
+        assert_eq!(credentials_in(&json).unwrap().token, "new");
+        assert!(refresher.refused.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_token_claude_left_as_it_was_is_refused_even_when_it_has_not_expired() {
+        // The server revoked a token whose expiresAt is still ahead: `claude` renews nothing.
+        let (base, login, refresher) = expired_login("revoked", "Claude Code-credentials-35df3d65");
+        let ahead = unix_ms_now() + 3_600_000;
+        claude_writing(&base, ahead);
+        let why = renewed_credentials(&login, &refresher, ahead).unwrap_err();
+        assert!(why.contains("the refresh token was refused"), "{why}");
+        let held = refresher.refused.lock().unwrap();
+        assert_eq!(held.get(&login.service).map(|(at, _, _)| *at), Some(ahead));
+        drop(held);
+        // Run again for the same credential: held off, so `claude` does not write a new login.
+        claude_writing(&base, ahead + 1_000_000);
+        assert!(renewed_credentials(&login, &refresher, ahead).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_claude_that_hangs_is_stopped_at_the_timeout() {
+        let (base, login, mut refresher) =
+            expired_login("hang", "Claude Code-credentials-35df3d65");
+        std::fs::write(base.join("bin/claude"), "#!/bin/sh\nexec /bin/sleep 30\n").unwrap();
+        refresher.timeout = Duration::from_millis(200);
+        let started = Instant::now();
+        let why = renewed_credentials(&login, &refresher, 1000).unwrap_err();
+        assert!(why.contains("was stopped"), "{why}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn an_expired_login_with_no_refresh_token_is_not_run() {
+        let (base, login, refresher) =
+            expired_login("norefresh", "Claude Code-credentials-35df3d65");
+        std::fs::write(
+            base.join(".credentials.json"),
+            r#"{"claudeAiOauth":{"accessToken":"t","expiresAt":1000}}"#,
+        )
+        .unwrap();
+        let message = signed_out_message(&login, &refresher);
+        assert!(message.contains("expired at unix ms 1000"), "{message}");
+        assert!(
+            !base.join("runs").exists(),
+            "claude ran with nothing to renew"
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -1815,7 +2187,8 @@ mod tests {
             credentials_in(json),
             Some(Credentials {
                 token: "tok".into(),
-                expires_at: Some(1792467560355)
+                expires_at: Some(1792467560355),
+                can_refresh: true
             })
         );
         assert_eq!(credentials_in(r#"{"claudeAiOauth":{}}"#), None);
