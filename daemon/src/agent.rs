@@ -1270,7 +1270,8 @@ impl Agent {
 
     /// Record the agent's background tasks, watch the files they write their output to, and tell
     /// every client. True when a task joined or ended.
-    fn set_tasks(self: &Arc<Self>, tasks: Vec<BackgroundTask>) -> bool {
+    fn set_tasks(self: &Arc<Self>, mut tasks: Vec<BackgroundTask>) -> bool {
+        one_line_names(&mut tasks);
         let ids = |list: &[BackgroundTask]| list.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
         let joined_or_ended = {
             let mut held = self.tasks.lock().unwrap();
@@ -2763,6 +2764,13 @@ pub(crate) fn build_command(command: &str) -> bool {
     })
 }
 
+/// A task's name labels one row, and Codex's is the command as written, newlines and all.
+fn one_line_names(tasks: &mut [BackgroundTask]) {
+    for task in tasks {
+        task.name = crate::submit::one_line(&task.name, usize::MAX);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -2774,6 +2782,15 @@ mod tests {
         assert!(!super::build_command("ls -la"));
         assert!(!super::build_command("cargo fmt"));
         assert!(!super::build_command("echo make"));
+    }
+
+    #[test]
+    fn a_tasks_name_is_one_line_and_its_command_is_as_written() {
+        let command = "/bin/bash -lc \"git status --short\nGOFLAGS=-buildvcs=false go test ./...\"";
+        let mut tasks = vec![BackgroundTask { name: command.into(), command: Some(command.into()), ..Default::default() }];
+        one_line_names(&mut tasks);
+        assert_eq!(tasks[0].name, "/bin/bash -lc \"git status --short GOFLAGS=-buildvcs=false go test ./...\"");
+        assert_eq!(tasks[0].command.as_deref(), Some(command));
     }
 
     /// A conversation is titled by its first message cut to one line.
