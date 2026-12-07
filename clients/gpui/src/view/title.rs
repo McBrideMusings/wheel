@@ -13,9 +13,9 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use wheel_proto::{TitleSide, UsageAccount, UsageAgent, UsageMeterLevel};
 
-/// The bottom row's height: the 28 pt row and 8 pt of ground under it.
+/// The bottom row's height: the 28 pt row with 4 pt of ground over and under it.
 pub const BOTTOM: f32 = 36.0;
-/// The row's own height and where it starts above the window's bottom edge.
+/// The row's own height; it starts 4 pt under the grid.
 const ROW_H: f32 = 28.0;
 /// The text size of every entry in the row.
 const ROW_TEXT: f32 = 11.0;
@@ -762,7 +762,7 @@ impl Client {
                 let (top, bottom) = Self::entry_names(board, agent, account);
                 let name_w = measure(&top, ROW_TEXT).max(bottom.as_deref().map_or(0., |b| measure(b, ROW_TEXT - 1.)));
                 let body = if let Some(note) = strip::account_note(account) {
-                    measure(note.split(':').next().unwrap_or(&note), ROW_TEXT)
+                    measure(&format!("{} · sign in", note.split(':').next().unwrap_or(&note)), ROW_TEXT)
                 } else {
                     let lines: Vec<_> = strip::rows(board, agent, account).into_iter().take(strip::ROW_LINES).collect();
                     let label_w = lines.iter().map(|(w, _)| measure(&w.id, ROW_TEXT)).fold(0., f32::max);
@@ -788,7 +788,7 @@ impl Client {
         let board = self.settings.usage.clone();
         let now = now_unix();
         let stale_any = !up || items.iter().any(|i| matches!(i, Item::Account { account, .. } if strip::is_stale(account)));
-        let mut row = div().absolute().left(px(header::MARGIN)).top(px(h - ROW_H)).w(px((w - 2. * header::MARGIN).max(0.))).h(px(ROW_H)).flex().items_center().gap(px(8.)).overflow_hidden().whitespace_nowrap().text_size(px(ROW_TEXT)).text_color(rgb(TEXT));
+        let mut row = div().absolute().left(px(header::MARGIN)).top(px(h - BOTTOM + 4.)).w(px((w - 2. * header::MARGIN).max(0.))).h(px(ROW_H)).flex().items_center().gap(px(8.)).overflow_hidden().whitespace_nowrap().text_size(px(ROW_TEXT)).text_color(rgb(TEXT));
         // A `[strip] command` fills the row in place of the usage strip (ADR-0034).
         if let Some(runs) = self.strip_line() {
             row = row.child(div().flex_1().min_w_0().overflow_hidden().text_color(rgb(DIM)).child(styled_line(&runs)));

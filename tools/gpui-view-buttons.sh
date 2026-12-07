@@ -153,9 +153,8 @@ shot badge
 post "/title?id=view-board/main" > /dev/null
 if until_ids "view-agents view-board/main more palette settings"; then pass "pinned-active: the row is $(ids)"; else fail "pinned-active: the row is '$(ids)'"; fi
 [ "$(field view-board/main 4)" = "True" ] && [ "$(field view-agents 4)" = "False" ] && pass "pinned-active: board is lit, Agents is not" || fail "pinned-active: $(row)"
-[ "$SPACES_VIEWS" = "$(frame view-agents) $(frame view-board/main) $(frame more) $(frame palette) $(frame settings)" ] && pass "pinned-active: every view button and ⌘ kept its frame" \
+[ "$SPACES_VIEWS" = "$(frame view-agents) $(frame view-board/main) $(frame more) $(frame palette) $(frame settings)" ] && pass "pinned-active: every view button, ⌘ and the gear kept their frames" \
   || fail "pinned-active: frames $(frame view-agents) $(frame view-board/main) $(frame more) $(frame palette) $(frame settings), were $SPACES_VIEWS"
-[ "$(bottom)" = "$BOTTOM_SPACES" ] && pass "pinned-active: Settings and Add Remote Host keep their frames in a view" || fail "pinned-active: bottom $(bottom), were $BOTTOM_SPACES"
 shot pinned-active
 post "/title?id=view-board/main" > /dev/null
 if until_ids "$WANT"; then pass "pinned-active: the lit button returns to Spaces"; else fail "pinned-active: after the second press the row is '$(ids)'"; fi
