@@ -20,7 +20,9 @@ struct PhoneApp: App {
                     AddHostView(model: model, servers: servers)
                         .id(ObjectIdentifier(model))
                 } else if let model = servers.shown, !servers.home {
+                    // A server's own pages: pane ids repeat between servers, so no page state carries over.
                     SpaceCarousel(model: model, servers: servers)
+                        .id(ObjectIdentifier(model))
                 } else {
                     HomeView(model: servers.shown ?? servers.adding, servers: servers)
                 }

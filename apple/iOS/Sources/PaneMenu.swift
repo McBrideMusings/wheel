@@ -48,7 +48,7 @@ struct PaneMenu<Label: View, Extra: View>: View {
                     }
                 }
                 Button {
-                    model.listArtifacts()
+                    model.listArtifacts(for: pane)
                     pickingArtifact = true
                 } label: { PaneTile.artifact.label("Artifact…") }
                 Button { askingForAddress = true } label: { PaneTile.browser.label("Browser…") }
@@ -148,7 +148,7 @@ enum PaneMenuDrive {
         case "kind-agent": model.startPane(pane, .agent, agent: arg)
         case "kind-browser": model.openBrowser(pane, arg ?? "")
         case "kind-web":
-            model.listArtifacts()
+            model.listArtifacts(for: pane)
             for _ in 0 ..< 20 where model.artifacts == nil { try? await Task.sleep(for: .milliseconds(250)) }
             if let info = model.artifacts?.first(where: { $0.name == arg }) {
                 model.setKind(pane, .web, artifact: info)

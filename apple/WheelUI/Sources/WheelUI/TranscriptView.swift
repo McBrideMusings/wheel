@@ -273,9 +273,49 @@ public struct TranscriptView: View {
     /// Space above an item: `turnGap` between turns, `replyGap` between a message and the reply
     /// under it, `partGap` between the parts of one reply.
     private func gap(before index: Int, in items: [ChatItem]) -> CGFloat {
-        guard index > 0 else { return 0 }
-        if items[index].isUser { return look.turnGap }
-        return items[index - 1].isUser ? look.replyGap : look.partGap
+        chatGap(before: index, in: items, look: look)
+    }
+}
+
+@MainActor private func chatGap(before index: Int, in items: [ChatItem], look: ChatAppearance) -> CGFloat {
+    guard index > 0 else { return 0 }
+    if items[index].isUser { return look.turnGap }
+    return items[index - 1].isUser ? look.replyGap : look.partGap
+}
+
+/// The end of a conversation as a picture of it: its last rows, bottom first. Unlike `TranscriptView` it writes nothing
+/// to the chat, so the pane that shows the same conversation keeps its scroll position.
+public struct TranscriptPreview: View {
+    @ObservedObject var chat: AgentChat
+    let empty: String
+    let look: ChatAppearance
+    /// More rows than a pane's height holds.
+    private static let rows = 12
+
+    public init(chat: AgentChat, empty: String, look: ChatAppearance = .standard) {
+        self.chat = chat
+        self.empty = empty
+        self.look = look
+    }
+
+    public var body: some View {
+        let items = Array(chat.displayItems.suffix(Self.rows))
+        VStack(spacing: 0) {
+            if items.isEmpty {
+                Text(empty).font(look.body).foregroundStyle(.secondary)
+            }
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                ChatItemView(chat: chat, item: item, copyable: false, context: RowContext())
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, chatGap(before: index, in: items, look: look))
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .fixedSize(horizontal: false, vertical: true)
+        // minHeight 0: without it the frame grows to the rows and its parent centres them, cutting the newest off.
+        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: items.isEmpty ? .center : .bottom)
+        .clipped()
+        .environment(\.chatAppearance, look)
     }
 }
 

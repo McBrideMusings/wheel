@@ -58,6 +58,8 @@ public struct Composer: View {
     /// Opens voice mode for this conversation, from the action button when nothing is typed and no turn runs; nil
     /// leaves a dimmed Send there.
     var voice: (() -> Void)?
+    /// The pane's own reading for the row, drawn left of the microphone: the phone's context ring.
+    var meter: AnyView?
 
     public init(
         placeholder: String,
@@ -83,8 +85,10 @@ public struct Composer: View {
         awaitingPermission: Bool = false,
         accessory: AnyView? = nil,
         dictation: String? = nil,
-        voice: (() -> Void)? = nil
+        voice: (() -> Void)? = nil,
+        meter: AnyView? = nil
     ) {
+        self.meter = meter
         self.voice = voice
         self.accessory = accessory
         self.dictation = dictation
@@ -218,7 +222,7 @@ public struct Composer: View {
                         return .handled
                     }
             }
-            // Row 2 (HANDOFF.md §4.6): + · model pill · spacer · mic · action button. Every control keeps its place:
+            // Row 2 (HANDOFF.md §4.6): + · model pill · spacer · meter · mic · action button. Every control keeps its place:
             // the model pill sits left of the spacer at its own width, and the action button's slot stays when it hides.
             HStack(spacing: Racks.Space.gapSmall) {
                 if let attachMenu {
@@ -238,28 +242,14 @@ public struct Composer: View {
                     .buttonStyle(.chat("composer", "Attach a file"))
                     .accessibilityLabel("Attach")
                 }
-                if let accessory { accessory }
-                #if os(iOS)
-                // Always in the row, so nothing beside it moves; it works only while the keyboard is up.
-                Button { focused = false } label: {
-                    Image(systemName: "keyboard.chevron.compact.down")
-                        .font(.system(size: Racks.Chat.icon, weight: .semibold))
-                        .foregroundStyle(Racks.Tone.textSecondary.color)
-                        .frame(width: Racks.Chat.composerButton, height: Racks.Space.hitTarget)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.chat("composer", "Hide the keyboard"))
-                .accessibilityLabel("Hide the keyboard")
-                .disabled(!focused)
-                .opacity(focused ? 1 : Racks.Chat.idleOpacity)
-                .accessibilityIdentifier("hide keyboard")
-                #endif
+                if let accessory { accessory.layoutPriority(1) }
                 if let error {
                     Text(error).font(ChatFont.meta).foregroundStyle(Racks.Tone.stopped.color).lineLimit(2)
                 } else if let note = dictationNote {
                     Text(note).font(ChatFont.meta).foregroundStyle(Racks.Tone.textSecondary.color).lineLimit(2)
                 }
                 Spacer(minLength: 0)
+                if let meter { meter }
                 #if os(iOS)
                 if let dictation { DictateButton(owner: dictation) }
                 #endif
