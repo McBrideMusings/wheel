@@ -5,9 +5,7 @@ import WheelUI
 /// One page of the carousel as the pane pill shows it.
 struct PillItem: Identifiable, Equatable {
     enum Glyph: Equatable {
-        /// A harness lettermark ("CC", "CX"); mono for Codex, as the handoff draws it.
-        case letters(String, mono: Bool)
-        case terminal
+        case pane(PaneTile)
         case symbol(String)
     }
 
@@ -15,24 +13,6 @@ struct PillItem: Identifiable, Equatable {
     let glyph: Glyph
     let label: String
     let needsYou: Bool
-
-    /// The glyph a pane of `kind` wears in the pill (HANDOFF.md §4.1).
-    static func glyph(_ kind: PaneKind, plugin: Bool) -> Glyph {
-        if plugin { return .symbol("point.3.connected.trianglepath.dotted") }
-        switch kind {
-        case let .agent(_, harness, _):
-            switch harness.lowercased() {
-            case "claude": return .letters("CC", mono: false)
-            case "codex": return .letters("CX", mono: true)
-            default: return .letters(String(harness.prefix(2)).uppercased(), mono: false)
-            }
-        case .terminal: return .terminal
-        case .browser: return .symbol("globe")
-        case .web: return .symbol("doc.text")
-        case .empty: return .symbol("square.dashed")
-        case .unknown: return .symbol("questionmark.square.dashed")
-        }
-    }
 }
 
 /// The pane pill (HANDOFF.md §4.1): one item per page of the shown space, the shown one filled, an orange dot on a
@@ -104,10 +84,8 @@ struct PanePill<NewPaneMenu: View>: View {
 
     @ViewBuilder private func glyph(_ glyph: PillItem.Glyph) -> some View {
         switch glyph {
-        case let .letters(text, mono):
-            Text(text).font(.system(size: Racks.Pill.letters, weight: mono ? .regular : .bold, design: mono ? .monospaced : .default))
-        case .terminal:
-            Text(">_").font(.system(size: Racks.Pill.terminal, design: .monospaced))
+        case let .pane(tile):
+            tile.image()
         case let .symbol(name):
             Image(systemName: name).font(.system(size: Racks.Pill.symbol))
         }

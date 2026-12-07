@@ -117,7 +117,7 @@ private struct AgentTile: View {
             Button(action: open) {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
-                        AgentLogo(agent: row.harness, tint: needsYou ? .orange : nil).frame(width: 18, height: 18)
+                        PaneTile.agent(row.harness).image(size: 18).accessibilityHidden(true)
                         if let chat { ChatTitle(chat: chat, fallback: row.agent) } else { Text(row.agent).font(.body.weight(.semibold)) }
                         if showsState, row.backgrounded {
                             Text("backgrounded").font(.caption2).foregroundStyle(.secondary)

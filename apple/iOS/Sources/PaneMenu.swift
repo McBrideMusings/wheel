@@ -42,20 +42,20 @@ struct PaneMenu<Label: View, Extra: View>: View {
                 // A submenu ignores `disabled`, so with no server it gives way to a button that is off.
                 if model.isConnected {
                     Menu("Change kind", systemImage: "arrow.triangle.2.circlepath") {
-                        Button("Empty", systemImage: "square.dashed") { changeKind { model.setKind(pane, .empty) } }
-                        Button("Terminal", systemImage: "terminal") { changeKind { model.setKind(pane, .terminal) } }
+                        Button { changeKind { model.setKind(pane, .empty) } } label: { PaneTile(.empty).label("Empty") }
+                        Button { changeKind { model.setKind(pane, .terminal) } } label: { PaneTile.terminal.label("Terminal") }
                         ForEach(AgentInfo.pickable(model.agents), id: \.name) { agent in
                             Button {
                                 changeKind { model.startPane(pane, .agent, agent: agent.name) }
                             } label: {
-                                AgentLogo.label(agent.name.capitalized, agent: agent.name)
+                                PaneTile.agent(agent.name).label(agent.name.capitalized)
                             }
                         }
-                        Button("Artifact…", systemImage: "doc.text") {
-                            model.listArtifacts()
+                        Button {
+                            model.listArtifacts(for: pane)
                             pickingArtifact = true
-                        }
-                        Button("Browser…", systemImage: "safari") { askingForAddress = true }
+                        } label: { PaneTile.artifact.label("Artifact…") }
+                        Button { askingForAddress = true } label: { PaneTile.browser.label("Browser…") }
                     }
                 } else {
                     Button("Change kind", systemImage: "arrow.triangle.2.circlepath") {}
@@ -159,7 +159,7 @@ enum PaneMenuDrive {
         case "kind-browser": model.openBrowser(pane, arg ?? "")
         case "wait": try? await Task.sleep(for: .seconds(Double(arg ?? "") ?? 0))
         case "kind-web":
-            model.listArtifacts()
+            model.listArtifacts(for: pane)
             for _ in 0 ..< 20 where model.artifacts == nil { try? await Task.sleep(for: .milliseconds(250)) }
             if let info = model.artifacts?.first(where: { $0.name == arg }) {
                 model.setKind(pane, .web, artifact: info)

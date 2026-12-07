@@ -20,6 +20,7 @@ mod selection;
 
 pub(crate) use clear_button::*;
 pub use cursor::*;
+pub use element::RIGHT_MARGIN;
 pub use indent::TabSize;
 pub use input::*;
 pub use lsp::*;

@@ -16,6 +16,8 @@ struct AgentPane: View {
     var switcher: (() -> Void)?
     /// Opens Settings from the header's ⋯, which then holds the pane's actions; nil where the chat is embedded.
     var settings: (() -> Void)?
+    /// Opens the session overview; nil where the chat is embedded in another pane.
+    var overview: (() -> Void)?
     @State private var keyboardUp = false
     @State private var tasksOpen = false
     /// The transcript row of the tool call whose sheet is open.
@@ -31,7 +33,7 @@ struct AgentPane: View {
         let tray = model.trays[pane]
         VStack(spacing: 0) {
             AgentHeader(model: model, pane: pane, agent: agent, harness: harness, chat: chat,
-                        back: back, switcher: switcher, voice: openVoice, settings: settings)
+                        back: back, switcher: switcher, voice: openVoice, settings: settings, overview: overview)
             TranscriptView(
                 chat: chat,
                 empty: "Give this agent a task.",
@@ -102,7 +104,8 @@ struct AgentPane: View {
                 awaitingPermission: !mine.isEmpty,
                 accessory: AnyView(ModelButton(model: model, pane: pane, chat: chat)),
                 dictation: showsDictation ? chat.name : nil,
-                voice: showsVoice ? openVoice : nil
+                voice: showsVoice ? openVoice : nil,
+                meter: AnyView(ContextButton(model: model, pane: pane, chat: chat))
             )
             .padding(.horizontal, Racks.Space.bottomSide)
             .padding(.top, Racks.Space.gap)

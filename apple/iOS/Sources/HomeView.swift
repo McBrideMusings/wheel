@@ -488,7 +488,7 @@ private struct SpaceTile: View {
             }
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(Racks.Tone.surfaceRaised.color)
-                .overlay { icon(focused?.kind).padding(8) }
+                .overlay { PaneTile(focused?.kind ?? .empty).image(size: Racks.Space.tile - 12) }
                 .frame(width: Racks.Space.tile, height: Racks.Space.tile)
             Circle().fill(Racks.Tone.needsYou.color)
                 .overlay { Circle().strokeBorder(Racks.Tone.surfaceCard.color, lineWidth: 1.5) }
@@ -498,15 +498,6 @@ private struct SpaceTile: View {
         }
         .frame(width: Racks.Space.tile, height: Racks.Space.tile)
         .accessibilityHidden(true)
-    }
-
-    @ViewBuilder private func icon(_ kind: PaneKind?) -> some View {
-        switch kind {
-        case let .agent(_, harness, _)?: AgentLogo(agent: harness)
-        case let .terminal(_, found?)?: AgentLogo(agent: found.name)
-        case let kind?: Image(systemName: paneSymbol(kind)).resizable().scaledToFit().foregroundStyle(Racks.Tone.textSecondary.color)
-        case nil: Image(systemName: "square.dashed").resizable().scaledToFit().foregroundStyle(Racks.Tone.textTertiary.color)
-        }
     }
 }
 

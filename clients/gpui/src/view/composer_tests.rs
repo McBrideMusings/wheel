@@ -214,3 +214,27 @@ fn the_edit_menus_cut_and_copy_act_on_the_selection(cx: &mut TestAppContext) {
     rig.cx.update(|window, cx| window.draw(cx).clear());
     assert_eq!(rig.draft(), "");
 }
+
+#[gpui::test]
+fn the_box_is_tall_enough_at_every_length_a_draft_wraps(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler as _;
+    let mut rig = rig(cx);
+    rig.cx.simulate_resize(gpui::size(px(500.), px(700.)));
+    let mut short = vec![];
+    for (i, c) in "Okay I do not think this is a strong reason ".repeat(8).chars().enumerate() {
+        rig.typed(&c.to_string());
+        // The caret's bottom in the text's own coordinates, and the draft box's height.
+        let (caret, height) = rig.window.update(&mut rig.cx, |client, window, cx| {
+            let height = client.control_bounds("a1", "draft").unwrap().3;
+            let caret = client.inputs["a1"].clone().update(cx, |state, cx| {
+                let end = state.value().encode_utf16().count();
+                state.bounds_for_range(end..end, Default::default(), window, cx)
+            });
+            (f32::from(caret.unwrap().bottom()), height)
+        }).unwrap();
+        if caret > height + 0.5 {
+            short.push((i + 1, caret, height));
+        }
+    }
+    assert!(short.is_empty(), "{} lengths wrap past the draft box (length, caret bottom, box height): {short:?}", short.len());
+}

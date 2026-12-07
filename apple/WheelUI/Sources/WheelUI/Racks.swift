@@ -218,8 +218,6 @@ public enum Racks {
         public static let icon: CGFloat = 16
         public static let smallIcon: CGFloat = 14
         public static let hairline: CGFloat = 1
-        /// The opacity of a control that is drawn but not usable now (the keyboard button with the keyboard down).
-        public static let idleOpacity: Double = 0.4
         public static let ring: CGFloat = 30
         public static let ringLine: CGFloat = 2.5
         public static let ringLabel: CGFloat = 10
