@@ -1807,10 +1807,9 @@ async fn handshake(
     request: tokio_tungstenite::tungstenite::handshake::client::Request,
     io: Box<dyn Io>,
 ) -> Result<Ws, Fail> {
-    // An image the daemon sends is up to 20 MB, a third more as base64: past the 16 MiB default.
     let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
-        .max_message_size(Some(64 << 20))
-        .max_frame_size(Some(64 << 20));
+        .max_message_size(Some(wheel_proto::net::MAX_WS_MESSAGE))
+        .max_frame_size(Some(wheel_proto::net::MAX_WS_MESSAGE));
     let (ws, _) = tokio_tungstenite::client_async_with_config(request, io, Some(config))
         .await
         .map_err(|e| match &e {

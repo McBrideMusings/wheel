@@ -182,11 +182,14 @@ pub fn socket(url: &str, pin: Option<&str>) -> Result<Socket> {
         },
         _ => anyhow::anyhow!("connecting to wheeld at {shown}: {e}"),
     };
+    let limits = tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(wheel_proto::net::MAX_WS_MESSAGE))
+        .max_frame_size(Some(wheel_proto::net::MAX_WS_MESSAGE));
     let ws = match config {
-        None => tungstenite::client(request, MaybeTlsStream::Plain(stream)).map_err(|e| failed(e))?.0,
+        None => tungstenite::client::client_with_config(request, MaybeTlsStream::Plain(stream), Some(limits)).map_err(|e| failed(e))?.0,
         Some(config) => {
             let connector = tungstenite::Connector::Rustls(std::sync::Arc::new(config));
-            tungstenite::client_tls_with_config(request, stream, None, Some(connector)).map_err(|e| failed(e))?.0
+            tungstenite::client_tls_with_config(request, stream, Some(limits), Some(connector)).map_err(|e| failed(e))?.0
         }
     };
     let stream = tcp(&ws).ok_or_else(|| anyhow::anyhow!("wheeld at {shown} is neither a plain nor a TLS socket"))?;
@@ -664,6 +667,20 @@ pub(crate) mod tests {
         json!({"ev":"status","req":1,"version":"test","protocol":wheel_proto::PROTOCOL_VERSION,"compat":compat,"ops":wheel_proto::ops(),"uptime_secs":0,"log_path":"/dev/null","terms":[],"perms":[],
             "spaces":[{"id":"s1","name":"wheel","cwd":"/w","root":{"node":"pane","id":"p1","kind":"empty"}}],
             "sessions":[{"id":"n1","name":"Main","spaces":["s1"]}]}).to_string()
+    }
+    #[test]
+    fn an_image_sized_frame_from_wheeld_is_read() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let mut ws = tungstenite::accept(listener.accept().unwrap().0).unwrap();
+            ws.send(tungstenite::Message::text("x".repeat(17 << 20))).unwrap();
+            let _ = ws.read();
+        });
+        let mut ws = socket(&url, None).unwrap();
+        assert_eq!(ws.read().expect("a 17 MiB frame").len(), 17 << 20);
+        drop(ws);
+        server.join().unwrap();
     }
     #[test]
     fn a_window_gets_up_and_its_status_in_one_batch() {

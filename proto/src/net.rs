@@ -2,6 +2,10 @@
 
 use std::os::fd::AsRawFd;
 
+/// The largest message or frame a client accepts from wheeld: an image is up to 20 MB, a third more
+/// as base64, in one frame, past WebSocket libraries' 16 MiB frame default.
+pub const MAX_WS_MESSAGE: usize = 64 << 20;
+
 /// How long a remote connection may be silent before the kernel asks whether its peer is still
 /// there, how often it asks again, and how many unanswered asks end it: a peer gone without
 /// closing its sockets (a laptop that slept, a phone off the network) is found within about a
