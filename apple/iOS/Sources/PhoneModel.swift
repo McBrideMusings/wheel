@@ -211,6 +211,8 @@ final class PhoneModel {
     private var consoleReqs: [UInt64: String] = [:]
     private static let consoleOutboxLimit = 500
     private var agentReqs: [UInt64: String] = [:]
+    /// The text of each message sent to an agent and not yet queued, by request, to put back in the box if it is lost.
+    private var unqueued: [UInt64: String] = [:]
     /// The Settings screen: every setting resolved for `settingsSpace`, each carrying this machine's
     /// value and that project's, as the Mac's window reads them.
     private(set) var settings: [SettingInfo] = []
@@ -477,6 +479,7 @@ final class PhoneModel {
         credentialRefused = false
         pairProblem = nil
         trying = parsed
+        connection = .connecting
         open(parsed)
         return nil
     }
@@ -529,6 +532,7 @@ final class PhoneModel {
         consoleOutbox = [:]
         consoleReqs = [:]
         agentReqs = [:]
+        unqueued = [:]
         logins = [:]
         settings = []
         settingsLoaded = false
@@ -571,7 +575,8 @@ final class PhoneModel {
         client.onConnection = { [weak self] state in
             guard let self else { return }
             let wasConnected = connection == .connected
-            connection = state
+            // A retry of a server that stopped answering reads as unreachable until it answers.
+            if case .unreachable = connection, case .connecting = state {} else { connection = state }
             if state != .connected {
                 for terminal in terminals.values { terminal.attached = false }
                 // A read in flight is lost with the connection; the next layout makes the stores
@@ -817,6 +822,7 @@ final class PhoneModel {
             voice.voiceSaid(agent: agent, turn: turn, text: text, done: done)
         case let .agentQueued(req, _, _):
             agentReqs[req] = nil
+            unqueued[req] = nil
         case let .permRequested(perm):
             if !perms.contains(where: { $0.id == perm.id }) { perms.append(perm) }
             Log.info("permission \(perm.id) waiting: \(perm.title)")
@@ -968,6 +974,9 @@ final class PhoneModel {
             }
             if let req, let agent = agentReqs.removeValue(forKey: req) {
                 chats[agent]?.error = message
+                if let text = unqueued.removeValue(forKey: req), chats[agent]?.draft.isEmpty == true {
+                    chats[agent]?.draft = text
+                }
             }
             Log.info("daemon error: \(message)")
         case let .spaceRecent(req, dirs):
@@ -1376,6 +1385,7 @@ final class PhoneModel {
         chat.pinned = true
         let req = client.req()
         agentReqs[req] = chat.name
+        unqueued[req] = text
         Log.info("send to \(chat.name), \(text.count) chars, \(attachments) attachments")
         client.send(.agentSend(req: req, agent: chat.name, text: text))
         return true

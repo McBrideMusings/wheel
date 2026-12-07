@@ -23,43 +23,52 @@ struct PaneMenu<Label: View, Extra: View>: View {
     var body: some View {
         Menu {
             extra()
-            Button("Pane info", systemImage: "info.circle") {
-                model.requestPaneInfo(pane)
-                showingInfo = true
-            }
-            if case .unknown = kind {} else {
-                Button("Split Right", systemImage: "square.split.2x1") { model.split(pane, .right) }
-                Button("Split Down", systemImage: "square.split.1x2") { model.split(pane, .down) }
-            }
-            if !mirrored, let view = model.otherView(kind) {
-                Button(view == .agent ? "Show as Chat" : "Show in Terminal",
-                       systemImage: view == .agent ? "bubble.left.and.text.bubble.right" : "terminal") {
-                    model.switchView(pane, to: view)
+            // Everything that asks wheeld is off while it is not answering.
+            Group {
+                Button("Pane info", systemImage: "info.circle") {
+                    model.requestPaneInfo(pane)
+                    showingInfo = true
                 }
-            }
-            Menu("Change kind", systemImage: "arrow.triangle.2.circlepath") {
-                Button("Empty", systemImage: "square.dashed") { changeKind { model.setKind(pane, .empty) } }
-                Button("Terminal", systemImage: "terminal") { changeKind { model.setKind(pane, .terminal) } }
-                ForEach(AgentInfo.pickable(model.agents), id: \.name) { agent in
-                    Button {
-                        changeKind { model.startPane(pane, .agent, agent: agent.name) }
-                    } label: {
-                        AgentLogo.label(agent.name.capitalized, agent: agent.name)
+                if case .unknown = kind {} else {
+                    Button("Split Right", systemImage: "square.split.2x1") { model.split(pane, .right) }
+                    Button("Split Down", systemImage: "square.split.1x2") { model.split(pane, .down) }
+                }
+                if !mirrored, let view = model.otherView(kind) {
+                    Button(view == .agent ? "Show as Chat" : "Show in Terminal",
+                           systemImage: view == .agent ? "bubble.left.and.text.bubble.right" : "terminal") {
+                        model.switchView(pane, to: view)
                     }
                 }
-                Button("Artifact…", systemImage: "doc.text") {
-                    model.listArtifacts()
-                    pickingArtifact = true
+                // A submenu ignores `disabled`, so with no server it gives way to a button that is off.
+                if model.isConnected {
+                    Menu("Change kind", systemImage: "arrow.triangle.2.circlepath") {
+                        Button("Empty", systemImage: "square.dashed") { changeKind { model.setKind(pane, .empty) } }
+                        Button("Terminal", systemImage: "terminal") { changeKind { model.setKind(pane, .terminal) } }
+                        ForEach(AgentInfo.pickable(model.agents), id: \.name) { agent in
+                            Button {
+                                changeKind { model.startPane(pane, .agent, agent: agent.name) }
+                            } label: {
+                                AgentLogo.label(agent.name.capitalized, agent: agent.name)
+                            }
+                        }
+                        Button("Artifact…", systemImage: "doc.text") {
+                            model.listArtifacts()
+                            pickingArtifact = true
+                        }
+                        Button("Browser…", systemImage: "safari") { askingForAddress = true }
+                    }
+                } else {
+                    Button("Change kind", systemImage: "arrow.triangle.2.circlepath") {}
                 }
-                Button("Browser…", systemImage: "safari") { askingForAddress = true }
-            }
-            // A mirror's pushes are its source's, so only the source offers the switch.
-            if !mirrored, model.serverOffer.has("pane_push") {
-                let quiet = model.isQuiet(pane)
-                Button(quiet ? "Turn Notifications On" : "Turn Notifications Off", systemImage: quiet ? "bell" : "bell.slash") {
-                    model.setPush(pane, on: quiet)
+                // A mirror's pushes are its source's, so only the source offers the switch.
+                if !mirrored, model.serverOffer.has("pane_push") {
+                    let quiet = model.isQuiet(pane)
+                    Button(quiet ? "Turn Notifications On" : "Turn Notifications Off", systemImage: quiet ? "bell" : "bell.slash") {
+                        model.setPush(pane, on: quiet)
+                    }
                 }
             }
+            .disabled(!model.isConnected)
             // The phone's own: the pane leaves the pages for the sheet over them, and the Mac shows nothing different.
             Button("Pin", systemImage: "pin") { model.pin(pane) }
             Divider()
@@ -68,6 +77,7 @@ struct PaneMenu<Label: View, Extra: View>: View {
             Button("Close", systemImage: "xmark", role: .destructive) {
                 if endsAnAgent { confirmingClose = true } else { model.closePane(pane) }
             }
+            .disabled(!model.isConnected)
         } label: {
             label()
         }
@@ -127,7 +137,7 @@ struct PaneMenu<Label: View, Extra: View>: View {
 
 enum PaneMenuDrive {
     /// Runs one menu item without the confirmation a finger would answer, for the debug launch
-    /// variable `WHEEL_MENU`: `split-right`, `split-down`, `close`, `view-chat`, `view-terminal`,
+    /// variable `WHEEL_MENU`: `wait:<seconds>`, `split-right`, `split-down`, `close`, `view-chat`, `view-terminal`,
     /// `kind-empty`, `kind-terminal`, `kind-agent:<name>`, `kind-web:<artifact name>`,
     /// `kind-browser[:<url>]`, `pin`, `push-on`, `push-off`.
     @MainActor static func drive(_ item: String, model: PhoneModel, pane: String, kind: PaneKind) async {
@@ -147,6 +157,7 @@ enum PaneMenuDrive {
         case "kind-terminal": model.setKind(pane, .terminal)
         case "kind-agent": model.startPane(pane, .agent, agent: arg)
         case "kind-browser": model.openBrowser(pane, arg ?? "")
+        case "wait": try? await Task.sleep(for: .seconds(Double(arg ?? "") ?? 0))
         case "kind-web":
             model.listArtifacts()
             for _ in 0 ..< 20 where model.artifacts == nil { try? await Task.sleep(for: .milliseconds(250)) }

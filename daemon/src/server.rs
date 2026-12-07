@@ -1641,11 +1641,22 @@ async fn connection(
     // The files this connection has wheeld watching (`file_watch`).
     let mut watches = crate::files::FileWatches::default();
 
+    // Read apart from handling: the socket answers a client's ping only while it is being read, and
+    // a client drops a link whose pings go unanswered, so a slow request must not stop the reading.
+    let (frame_tx, mut frames) = mpsc::channel(OUTBOX);
+    let reader = tokio::spawn(async move {
+        while let Some(Ok(frame)) = stream.next().await {
+            if frame_tx.send(frame).await.is_err() {
+                break;
+            }
+        }
+    });
+
     while !stopped {
         let frame = tokio::select! {
-            frame = stream.next() => match frame {
-                Some(Ok(frame)) => frame,
-                _ => break,
+            frame = frames.recv() => match frame {
+                Some(frame) => frame,
+                None => break,
             },
             // wheeld is stopping: the client is told, then the connection closes below.
             _ = stopping.recv() => {
@@ -1749,6 +1760,7 @@ async fn connection(
     } else {
         writer.abort();
     }
+    reader.abort();
     if let Some(id) = &device {
         state.devices.closed(id);
         state.devices_changed();

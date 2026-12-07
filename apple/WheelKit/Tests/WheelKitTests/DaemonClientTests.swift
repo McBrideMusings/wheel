@@ -22,6 +22,16 @@ private final class FakeSocket: DaemonSocket, @unchecked Sendable {
         waiting = completionHandler
     }
     func cancel(with closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) { cancelled = true }
+    /// Whether this daemon answers pings, and the bytes `traffic` reports moving.
+    var pongs = true
+    var received = 0
+    var sentBytes = 0
+    private(set) var pings = 0
+    func ping(_ pong: @escaping @Sendable () -> Void) {
+        pings += 1
+        if pongs { pong() }
+    }
+    func traffic(_ done: @escaping @Sendable (Int, Int) -> Void) { done(received, sentBytes) }
 
     /// Delivers a frame to the client's pending receive.
     func deliver(_ text: String) {
@@ -56,7 +66,7 @@ private final class Harness {
     var states: [DaemonClient.Connection] = []
     let client: DaemonClient
 
-    init(token: @escaping @Sendable () async throws -> String = { "tok" }, pairingAs: String? = nil, logTimeout: Duration = .seconds(30), logWait: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
+    init(token: @escaping @Sendable () async throws -> String = { "tok" }, pairingAs: String? = nil, logTimeout: Duration = .seconds(30), logWait: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }, pingInterval: Duration = .seconds(5), pongTimeout: Duration = .seconds(10), now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }) {
         var made: ((FakeSocket) -> Void)?
         client = DaemonClient(
             endpoint: DaemonEndpoint(url: URL(string: "ws://127.0.0.1:7499/ws")!, token: token, pairingAs: pairingAs),
@@ -64,6 +74,9 @@ private final class Harness {
             logTimeout: logTimeout,
             logWait: logWait,
             logBatchDelay: .milliseconds(5),
+            pingInterval: pingInterval,
+            pongTimeout: pongTimeout,
+            now: now,
             makeSocket: { url in
                 let socket = FakeSocket(url: url)
                 made?(socket)
@@ -89,7 +102,7 @@ private final class Harness {
     }
 
     /// The ops the stand-in wheeld lists: what these tests send, never `push_register`.
-    static let ops = #"["status","log","term_detach"]"#
+    static let ops = #"["status","log","term_detach","pane_info"]"#
 
     static func status(req: Int?, uptime: Int, compat: UInt32 = ServerOffer.clientCompat) -> String {
         let r = req.map { "\"req\":\($0)," } ?? ""
@@ -195,6 +208,54 @@ struct DaemonClientTests {
         h.client.send(.termDetach(id: "t1"))
         #expect(socket.sent.count == 2)
         #expect(socket.sent.last?.contains("term_detach") == true)
+    }
+
+    /// A connected client whose pings go out every 10 ms and may go unanswered for 30 ms.
+    private func pinged(now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }, _ set: (FakeSocket) -> Void) async throws -> (Harness, FakeSocket) {
+        let h = Harness(pingInterval: .milliseconds(10), pongTimeout: .milliseconds(30), now: now)
+        h.client.start()
+        await h.until { h.sockets.first?.sent.count == 1 }
+        let socket = try #require(h.sockets.first)
+        set(socket)
+        try h.answerProbe(socket)
+        await h.until { h.client.connection == .connected }
+        return (h, socket)
+    }
+
+    @Test func anUnansweredPingDropsTheConnectionAndAnswersWhatWasWaiting() async throws {
+        let (h, socket) = try await pinged { $0.pongs = false }
+        h.client.send(.paneInfo(req: 77, pane: "p1"))
+        await h.until { socket.cancelled }
+        #expect(h.states.contains(.unreachable("wheeld stopped answering")))
+        let errors = h.messages.compactMap { if case let .error(req, _, message) = $0 { "\(req ?? 0) \(message)" } else { nil } }
+        #expect(errors == ["77 wheeld stopped answering, so this may or may not have happened."])
+    }
+
+    @Test(arguments: [(true, 0, 0), (false, 1, 0), (false, 0, 64 << 10)])
+    func aPongOrMovingDataKeepsTheConnection(pongs: Bool, received: Int, sent: Int) async throws {
+        let (h, socket) = try await pinged { $0.pongs = pongs; $0.received = received; $0.sentBytes = sent }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!socket.cancelled)
+        #expect(h.client.connection == .connected)
+    }
+
+    @Test func aWaitTheAppWasSuspendedThroughPingsAgain() async throws {
+        var at = ContinuousClock.now
+        let (h, socket) = try await pinged(now: { at += .seconds(60); return at }) { $0.pongs = false }
+        // Every reading of the clock is a minute later, so no wait is ever one the pong could be read in.
+        for _ in 0 ..< 100 where socket.pings < 3 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(socket.pings >= 3)
+        #expect(!socket.cancelled)
+        // Held to here: the client pings only while something holds it.
+        #expect(h.client.connection == .connected)
+    }
+
+    @Test func aRequestMadeWhileNotConnectedIsAnsweredAtOnce() async throws {
+        let h = Harness()
+        h.client.send(.paneInfo(req: 9, pane: "p1"))
+        guard case let .error(req, _, message)? = h.messages.first else { Issue.record("no answer"); return }
+        #expect(req == 9)
+        #expect(message == "Not connected to wheeld, so nothing was sent.")
     }
 
     @Test func aReceiveFailureMarksUnreachableAndReconnectsOnANewSocket() async throws {

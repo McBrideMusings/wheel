@@ -115,11 +115,18 @@ struct HomeView: View {
         } message: {
             Text(refused?.spaceError ?? "")
         }
+        // A pane op lost with its connection is told here when its page is already left.
+        .alert("Could not change the pane", isPresented: Binding(get: { lostPane != nil }, set: { if !$0 { lostPane?.menuError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(lostPane?.menuError ?? "")
+        }
         .task { await driveFromEnvironment() }
     }
 
     /// The first server whose last space or session op wheeld refused.
     private var refused: PhoneModel? { servers.servers.first { $0.spaceError != nil } }
+    private var lostPane: PhoneModel? { servers.servers.first { $0.menuError != nil } }
 
     // MARK: Hosts and sessions
 
@@ -164,6 +171,7 @@ struct HomeView: View {
                 newSessionName = ""
                 newSessionOn = server
             }
+            .disabled(!server.isConnected)
             Button("Settings", systemImage: "gearshape") { machineOpen = server }
             Button("Add Remote Host…", systemImage: "plus") { addServerOpen = true }
             Divider()
@@ -200,6 +208,7 @@ struct HomeView: View {
                 }
                 .accessibilityLabel("New space in \(session.name)")
                 .accessibilityIdentifier("new space \(session.name)")
+                .disabled(!server.isConnected)
                 Button {
                     if collapsed.contains(key) { collapsed.remove(key) } else { collapsed.insert(key) }
                     Log.info("home: \(session.name) \(collapsed.contains(key) ? "collapsed" : "expanded")")
@@ -280,18 +289,23 @@ struct HomeView: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("space \(space.name)")
         .accessibilityValue(needsYou ? "needs you" : working ? "working" : "")
-        .contextMenu { spaceActions(space, of: server) }
+        .contextMenu { spaceActions(space, of: server).disabled(!server.isConnected) }
     }
 
     @ViewBuilder private func spaceActions(_ space: SpaceInfo, of server: PhoneModel) -> some View {
         Button("Rename", systemImage: "pencil") { renaming = (server, space.id, space.name) }
         Button("New pane", systemImage: "plus.square.on.square") { server.newPane(in: space.id) }
         let others = server.sessions.filter { $0.id != server.sessions.session(of: space.id)?.id }
-        Menu("Move to session…", systemImage: "arrow.left.arrow.right") {
-            if others.isEmpty { Text("No other session") }
-            ForEach(others) { session in
-                Button(session.name) { server.moveSpace(space.id, toSession: session.id) }
+        // A submenu ignores `disabled`, so with no server it gives way to a button that is off.
+        if server.isConnected {
+            Menu("Move to session…", systemImage: "arrow.left.arrow.right") {
+                if others.isEmpty { Text("No other session") }
+                ForEach(others) { session in
+                    Button(session.name) { server.moveSpace(space.id, toSession: session.id) }
+                }
             }
+        } else {
+            Button("Move to session…", systemImage: "arrow.left.arrow.right") {}
         }
         Divider()
         Button("Close space", systemImage: "xmark", role: .destructive) {

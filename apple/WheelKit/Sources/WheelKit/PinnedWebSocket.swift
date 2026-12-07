@@ -29,6 +29,8 @@ public final class PinnedWebSocket: DaemonSocket, @unchecked Sendable {
     private var upgraded = false
     private var pendingReceive: (@Sendable (Result<URLSessionWebSocketTask.Message, Error>) -> Void)?
     private var size = 1 << 20
+    /// Counting the bytes since the last `traffic` call.
+    private var report: NWConnection.PendingDataTransferReport?
 
     public init(url: URL, pairing: Pairing, onMismatch: @escaping @Sendable () -> Void) {
         self.url = url
@@ -109,6 +111,30 @@ public final class PinnedWebSocket: DaemonSocket, @unchecked Sendable {
         }
     }
 
+    public func ping(_ pong: @escaping @Sendable () -> Void) {
+        queue.async { [self] in
+            guard failure == nil, let connection else { return }
+            let metadata = NWProtocolWebSocket.Metadata(opcode: .ping)
+            metadata.setPongHandler(queue) { error in if error == nil { pong() } }
+            let context = NWConnection.ContentContext(identifier: "wheel-ping", metadata: [metadata])
+            connection.send(content: Data("wheel".utf8), contentContext: context, isComplete: true, completion: .idempotent)
+        }
+    }
+
+    public func traffic(_ done: @escaping @Sendable (_ received: Int, _ sent: Int) -> Void) {
+        queue.async { [self] in
+            guard let connection, connection.state == .ready else { done(0, 0); return }
+            let last = report
+            report = connection.startDataTransferReport()
+            guard let last else { done(0, 0); return }
+            last.collect(queue: queue) { report in
+                let path = report.aggregatePathReport
+                done(Int(path.receivedTransportByteCount),
+                     max(0, Int(path.sentTransportByteCount) - Int(path.retransmittedTransportByteCount)))
+            }
+        }
+    }
+
     private func delivered(_ data: Data?, _ context: NWConnection.ContentContext?, _ error: NWError?) {
         guard let done = pendingReceive else { return }
         pendingReceive = nil
@@ -121,6 +147,8 @@ public final class PinnedWebSocket: DaemonSocket, @unchecked Sendable {
         switch metadata?.opcode {
         case .text: done(.success(.string(String(decoding: data ?? Data(), as: UTF8.self))))
         case .binary: done(.success(.data(data ?? Data())))
+        // `ping`'s answer and wheeld's own pings are not messages: wait for the next one.
+        case .ping, .pong: receive(completionHandler: done)
         default: done(.failure(URLError(.networkConnectionLost)))
         }
     }

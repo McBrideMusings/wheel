@@ -38,9 +38,11 @@ public protocol DaemonSocket: AnyObject, Sendable {
     func send(_ message: URLSessionWebSocketTask.Message, completionHandler: @escaping @Sendable (Error?) -> Void)
     func receive(completionHandler: @escaping @Sendable (Result<URLSessionWebSocketTask.Message, Error>) -> Void)
     func cancel(with closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?)
+    /// Sends a WebSocket ping; `pong` runs when the other end answers it, and never when it fails.
+    func ping(_ pong: @escaping @Sendable () -> Void)
+    /// The bytes received and sent for the first time (no retransmissions) since the last call.
+    func traffic(_ done: @escaping @Sendable (_ received: Int, _ sent: Int) -> Void)
 }
-
-extension URLSessionWebSocketTask: DaemonSocket {}
 
 /// One WebSocket connection to wheeld that reconnects on its own. Every event arrives on the main
 /// actor through `onMessage`; `onConnect` runs after each successful (re)connect, which is where a
@@ -106,22 +108,37 @@ public final class DaemonClient {
     /// The furthest position wheeld has acknowledged on this connection, so a late answer never
     /// moves the saved position back.
     private var logAcked: AppLog.Position?
+    /// Requests sent on this connection that wheeld has not replied to, by id, with each one's op.
+    private var unanswered: [UInt64: String] = [:]
+    /// Ops the client sends again on its own after a reconnect, so losing one is not reported.
+    private static let resent: Set<String> = ["log", "agent_attach"]
+    /// How often a connection is pinged, and how long a ping may go unanswered, with nothing else
+    /// moving, before the connection counts as dead. A sleeping Mac keeps TCP open, so only an
+    /// answer from wheeld itself shows it is there.
+    private let pingInterval: Duration
+    private let pongTimeout: Duration
+    private let pingWait: @MainActor (Duration) async -> Void
+    private let now: @MainActor () -> ContinuousClock.Instant
+    private var pongs = 0
+    /// Bytes sent within one `pongTimeout` that count as an upload making progress; a ping and its
+    /// framing stay far under it.
+    private static let uploading = 16 << 10
 
     /// `makeSocket` opens the socket for a URL (not yet resumed); `retryDelay` is how long a failed
     /// connection waits before the next attempt; `logTimeout` is how long a `log` request waits for
     /// its answer, and `logWait` sleeps through it; `logBatchDelay` is how long written lines gather
-    /// into one batch.
-    public init(endpoint: DaemonEndpoint, retryDelay: Duration = .seconds(2), logTimeout: Duration = .seconds(30), logWait: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }, logBatchDelay: Duration = .seconds(1), makeSocket: @escaping (URL) -> any DaemonSocket) {
+    /// into one batch. `pingWait` sleeps between pings and `now` times those sleeps.
+    public init(endpoint: DaemonEndpoint, retryDelay: Duration = .seconds(2), logTimeout: Duration = .seconds(30), logWait: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }, logBatchDelay: Duration = .seconds(1), pingInterval: Duration = .seconds(5), pongTimeout: Duration = .seconds(10), pingWait: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }, now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }, makeSocket: @escaping (URL) -> any DaemonSocket) {
         self.endpoint = endpoint
         self.retryDelay = retryDelay
         self.logTimeout = logTimeout
         self.logWait = logWait
         self.logBatchDelay = logBatchDelay
+        self.pingInterval = pingInterval
+        self.pongTimeout = pongTimeout
+        self.pingWait = pingWait
+        self.now = now
         self.makeSocket = makeSocket
-    }
-
-    public convenience init(endpoint: DaemonEndpoint, agent: URLSession = .shared) {
-        self.init(endpoint: endpoint, makeSocket: { agent.webSocketTask(with: $0) })
     }
 
     public func start() {
@@ -133,6 +150,7 @@ public final class DaemonClient {
     public func stop() {
         generation += 1
         resetLogRequests()
+        unanswered = [:]
         task?.cancel(with: .goingAway, reason: nil)
         task = nil
     }
@@ -143,14 +161,21 @@ public final class DaemonClient {
         return nextReq
     }
 
-    /// Send `msg` while connected. An op the server did not list is not sent: it is logged as a
-    /// feature that sent without asking `offer.has`, and its request is answered here with the
-    /// `error` wheeld would send.
+    /// Send `msg` while connected. A request that cannot go out is answered here with an `error`:
+    /// while not connected, and for an op the server did not list, which is also logged as a
+    /// feature that sent without asking `offer.has`.
     public func send(_ msg: ClientMsg) {
-        guard let task, connection == .connected else { return }
         do {
             let fields = try msg.fields()
             let op = fields["op"] as? String ?? ""
+            let id = fields["req"] as? UInt64
+            guard let task, connection == .connected else {
+                if let id, !Self.resent.contains(op) {
+                    log?("not connected: `\(op)` \(id) was not sent")
+                    onMessage?(.error(req: id, term: nil, message: "Not connected to wheeld, so nothing was sent."))
+                }
+                return
+            }
             guard offer.has(op) else {
                 let message = "the running wheeld does not handle `\(op)`; restart wheeld to use it"
                 log?("refused `\(op)`: wheeld did not list it, and a feature sent it without checking offer.has")
@@ -158,6 +183,7 @@ public final class DaemonClient {
                 return
             }
             let text = try ClientMsg.text(fields)
+            if let id, !Self.resent.contains(op) { unanswered[id] = op }
             task.send(.string(text)) { [weak self] error in
                 if let error {
                     Task { @MainActor in self?.log?("send failed: \(error.localizedDescription)") }
@@ -209,6 +235,47 @@ public final class DaemonClient {
                 return
             }
             receive(task, gen: gen, probe: probe)
+            watch(task, gen: gen)
+        }
+    }
+
+    /// Pings `socket` for as long as it is the connection, the status probe included, and fails it
+    /// when a ping goes unanswered with no data moving either way.
+    private func watch(_ socket: any DaemonSocket, gen: Int) {
+        Task { @MainActor [weak self, pingWait, pingInterval, pongTimeout] in
+            while true {
+                await pingWait(pingInterval)
+                guard let self, gen == generation else { return }
+                let before = pongs
+                _ = await traffic(of: socket)
+                ping(socket)
+                while pongs == before {
+                    let start = now()
+                    await pingWait(pongTimeout)
+                    guard gen == generation else { return }
+                    if pongs != before { break }
+                    let moved = await traffic(of: socket)
+                    guard gen == generation else { return }
+                    if pongs != before { break }
+                    // A reply too big to have finished arriving, or an upload, holds the pong back.
+                    if moved.received > 0 || moved.sent >= Self.uploading { continue }
+                    // The app was suspended through the wait: the answer had no chance to be read.
+                    if now() - start > pongTimeout * 2 { ping(socket); continue }
+                    log?("no pong in \(pongTimeout), received \(moved.received) and sent \(moved.sent) bytes meanwhile")
+                    fail(gen, "wheeld stopped answering")
+                    return
+                }
+            }
+        }
+    }
+
+    private func ping(_ socket: any DaemonSocket) {
+        socket.ping { [weak self] in Task { @MainActor in self?.pongs += 1 } }
+    }
+
+    private func traffic(of socket: any DaemonSocket) async -> (received: Int, sent: Int) {
+        await withCheckedContinuation { done in
+            socket.traffic { done.resume(returning: ($0, $1)) }
         }
     }
 
@@ -224,7 +291,9 @@ public final class DaemonClient {
                 case let .success(message):
                     if case let .string(text) = message {
                         do {
-                            let msg = try ServerMsg.decode(text)
+                            let reply = try Reply.decode(text)
+                            let msg = reply.msg
+                            if let id = reply.req { self.unanswered[id] = nil }
                             if case let .status(req, _, _, _, _, _, _, _, _, _, _, _, offer, _) = msg {
                                 if let mismatch = offer.mismatch {
                                     self.fail(gen, mismatch)
@@ -344,6 +413,18 @@ public final class DaemonClient {
         appLog?.acknowledge(end)
     }
 
+    /// Answers every request the lost connection left waiting. wheeld may hold any of them already
+    /// and run it later, so none is called undone.
+    private func abandon() {
+        let lost = unanswered.sorted { $0.key < $1.key }
+        unanswered = [:]
+        guard !lost.isEmpty else { return }
+        log?("unanswered when the connection dropped: \(lost.map { "`\($0.value)` \($0.key)" }.joined(separator: ", "))")
+        for (id, _) in lost {
+            onMessage?(.error(req: id, term: nil, message: "wheeld stopped answering, so this may or may not have happened."))
+        }
+    }
+
     /// Marks the connection unreachable and retries after `retryDelay`. A second refused handshake
     /// in a row stops the retries and runs `onRefused` instead: the first can be a dropped
     /// connection that looks the same, and each further one counts against wheeld's wrong-token limit.
@@ -361,6 +442,7 @@ public final class DaemonClient {
         task = nil
         offer = .none
         connection = .unreachable(reason)
+        abandon()
         if giveUp { onRefused?(); return }
         let delay = retryDelay
         Task { @MainActor [weak self] in
@@ -368,5 +450,22 @@ public final class DaemonClient {
             guard let self, gen == self.generation else { return }
             self.connect()
         }
+    }
+}
+
+/// A frame with the request it answers, if any, read in one parse.
+private struct Reply: Decodable {
+    let req: UInt64?
+    let msg: ServerMsg
+
+    private enum K: String, CodingKey { case req }
+
+    init(from decoder: Decoder) throws {
+        req = try decoder.container(keyedBy: K.self).decodeIfPresent(UInt64.self, forKey: .req)
+        msg = try ServerMsg(from: decoder)
+    }
+
+    static func decode(_ text: String) throws -> Reply {
+        try JSONDecoder().decode(Reply.self, from: Data(text.utf8))
     }
 }

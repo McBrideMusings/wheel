@@ -971,6 +971,28 @@ async fn the_agents_config_options_arrive_and_a_set_moves_one() {
     config_set_refused(&mut ws, &agent, 6, "not-an-option", "x", "not-an-option").await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ping_is_answered_while_a_request_is_still_being_handled() {
+    let dir = std::env::temp_dir().join(format!("wheel-agents-ping-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let fake = env!("CARGO_BIN_EXE_wheel-fake-agent");
+    let (url, _, _daemon) = start_daemon_with(fake, Some(dir.join("state.json"))).await;
+    let mut ws = connect(&url).await;
+    let agent = ready_agent(&url).await;
+    config_of(&mut ws, &agent, 1).await;
+    std::fs::write(dir.join("agent-home/slow-model"), "").unwrap();
+
+    send_config_set(&mut ws, &agent, 2, "model", "sonnet").await;
+    ws.stream.send(Message::Ping(Default::default())).await.unwrap();
+    // The request takes 3 s, so a pong inside 2 s did not wait for it.
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !matches!(ws.stream.next().await.unwrap().unwrap(), Message::Pong(_)) {}
+    })
+    .await
+    .expect("a pong while the request is still being handled");
+}
+
 /// Every `mode` event in `agent`'s transcript, read through a fresh attach.
 async fn mode_events(url: &str, agent: &str, req: u64) -> Vec<String> {
     let mut ws = connect(url).await;

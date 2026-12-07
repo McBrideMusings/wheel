@@ -69,7 +69,13 @@ struct SpaceCarousel: View {
                     }
                     // Over the pages, so it pushes nothing when it comes or goes.
                     .overlay(alignment: .top) {
-                        if model.showsServerBehind { ServerBehindNotice(model: model).padding(.horizontal, 12).padding(.top, 6) }
+                        if case .unreachable = model.connection, !panes.isEmpty || !pages.tray.isEmpty {
+                            // Below the page's header: it stays as long as the server is gone, and back and the title stay in reach.
+                            UnreachableNotice(server: model.serverName).padding(.horizontal, 12)
+                                .padding(.top, Racks.Chat.headerControl + 2 * Racks.Space.gap + 6)
+                        } else if model.showsServerBehind {
+                            ServerBehindNotice(model: model).padding(.horizontal, 12).padding(.top, 6)
+                        }
                     }
                     .padding(.bottom, !panesOpen && spacesMode && model.activeSpace.flatMap { model.sheet(in: $0.id) } != nil ? PinSheetView<EmptyView>.headerHeight : 0)
                     if !panesOpen, spacesMode, let space = model.activeSpace, let sheet = model.sheet(in: space.id),
@@ -327,7 +333,7 @@ struct SpaceCarousel: View {
             items.append(PillItem(id: Pages.trayID, glyph: .symbol("tray"), label: "Backgrounded panes", needsYou: trayNeedsYou(pages.tray)))
         }
         let shown = pages.pageIDs.contains(page ?? "") ? page : pages.pageIDs.first
-        return PanePill(items: items, selected: shown) { id in
+        return PanePill(items: items, selected: shown, canAdd: model.isConnected) { id in
             Log.info("pane pill: tap \(id)")
             // Set without an animation: an animated jump in the paged TabView can come to rest a page past the target.
             page = id
@@ -585,6 +591,27 @@ struct PageMore: View {
 extension PageHeader where Menu == EmptyView {
     init(title: String, subtitle: String, back: @escaping () -> Void) {
         self.init(title: title, subtitle: subtitle, kind: nil, back: back, switcher: nil) { EmptyView() }
+    }
+}
+
+/// The server is not answering: the pages show what it last said, and nothing on them reaches it.
+struct UnreachableNotice: View {
+    let server: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "wifi.exclamationmark").foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Cannot reach \(server)").font(.subheadline.weight(.semibold))
+                Text("Reconnecting…").font(.footnote).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(12)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("server unreachable")
     }
 }
 

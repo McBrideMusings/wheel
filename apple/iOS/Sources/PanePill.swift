@@ -43,6 +43,8 @@ struct PanePill<NewPaneMenu: View>: View {
     let selected: String?
     /// Translucent with a shadow, over a full-screen page (R8, R9).
     var floating = false
+    /// Whether the + can make a pane: not while the server is not answering.
+    var canAdd = true
     let select: (String) -> Void
     @ViewBuilder let menu: () -> NewPaneMenu
 
@@ -64,6 +66,8 @@ struct PanePill<NewPaneMenu: View>: View {
                     .background { shell(Circle()) }
                     .contentShape(Circle().inset(by: (Racks.Pill.height - Racks.Space.hitTarget) / 2))
             }
+            .disabled(!canAdd)
+            .opacity(canAdd ? 1 : 0.4)
             .accessibilityLabel("New pane")
             .accessibilityIdentifier("new pane")
         }
