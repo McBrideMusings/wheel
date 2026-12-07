@@ -146,6 +146,7 @@ impl Client {
                 .text_color(rgb(if on { crate::racks::ACCENT } else { TEXT })).child(label)
         };
         let mut strip = div().absolute().left_0().top_0().w(px(w)).h(px(STRIP)).px(px(10.)).flex().items_center().gap(px(8.)).bg(rgb(crate::racks::BG_PANE)).border_b_1().border_color(rgb(LINE))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, window, _| this.window_drag("little strip", e, window)))
             .child(div().w(px(LIGHTS - 10.)).flex_none());
         if let Some(space) = space {
             strip = strip.child(div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).overflow_hidden().whitespace_nowrap().child(space.name.clone()))
