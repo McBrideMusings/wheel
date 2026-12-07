@@ -147,10 +147,28 @@ struct PaneIcon: View {
 // MARK: Video — `url`
 struct PaneVideo: View {
     let node: ViewNode
+    @Environment(\.chatLinks) private var links
     @State private var player: AVPlayer?
+    @State private var loader: VideoLoader?
     var body: some View {
         VideoPlayer(player: player)
-            .onAppear { if player == nil, let url = node.props["url"]?.stringValue.flatMap(URL.init(string:)) { player = AVPlayer(url: url) } }
+            .frame(height: node.props["height"]?.numberValue.map { CGFloat($0) })
+            .task(id: node.props["url"]?.stringValue) { load() }
+    }
+
+    /// A web video from its server; a `file://` one is on wheeld's machine, read over HTTP in ranges.
+    private func load() {
+        player = nil
+        loader = nil
+        guard let url = node.props["url"]?.stringValue.flatMap(URL.init(string:)) else { return }
+        if url.scheme == "file" {
+            guard let files = links?.daemonFiles() else { return }
+            let loader = VideoLoader(files: files, path: url.path)
+            self.loader = loader
+            player = AVPlayer(playerItem: loader.item())
+        } else {
+            player = AVPlayer(url: url)
+        }
     }
 }
 

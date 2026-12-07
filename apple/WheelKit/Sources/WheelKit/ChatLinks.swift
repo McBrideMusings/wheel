@@ -259,7 +259,7 @@ public struct DiagramDrawing: Sendable, Equatable {
     }
 }
 
-/// An image file's bytes, as `file_image` answered.
+/// An image file's bytes, as `Files.image` read them.
 public struct FileImage: Sendable, Equatable {
     public var path: String
     public var found: Bool

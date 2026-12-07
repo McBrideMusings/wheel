@@ -58,9 +58,6 @@ public enum ClientMsg: Sendable, Equatable {
     case dirList(req: UInt64?, path: String)
     /// A few lines of a file on the daemon's machine around `line`; the daemon answers `filePeek`.
     case filePeek(req: UInt64?, path: String, cwd: String?, line: Int?, context: Int?)
-    /// The bytes of an image file on the daemon's machine (png, jpg, jpeg, gif or webp, up to 20 MB), so a
-    /// phone can draw it in a reply; the daemon answers `fileImage`.
-    case fileImage(req: UInt64?, path: String, cwd: String?)
     /// A Mermaid diagram laid out in `palette` on the daemon's machine, whose fonts the layout
     /// measures with, and drawn as PNG at `scale` pixels per point; the daemon answers `diagram`.
     case diagram(req: UInt64?, source: String, palette: DiagramPalette, scale: Double)
@@ -318,9 +315,6 @@ public enum ClientMsg: Sendable, Equatable {
             if let cwd { o["cwd"] = cwd }
             if let line { o["line"] = line }
             if let context { o["context"] = context }
-        case let .fileImage(req, path, cwd):
-            o = ["op": "file_image", "path": path]; put(req)
-            if let cwd { o["cwd"] = cwd }
         case let .diagram(req, source, palette, scale):
             o = ["op": "diagram", "source": source, "palette": palette.json, "scale": scale]; put(req)
         case let .svgImage(req, svg, scale):
@@ -1486,9 +1480,6 @@ public enum ServerMsg: Sendable {
     case dirRoots(req: UInt64, roots: [String])
     /// A file's lines, in reply to `filePeek`: `found` is false when there is no such file.
     case filePeek(req: UInt64, peek: FilePeek)
-    /// An image file's bytes, in reply to `fileImage`: `found` is false when there is no such file or it is not
-    /// a small image, and `error` says why for one that exists.
-    case fileImage(req: UInt64, image: FileImage)
     /// A picture as PNG with its natural size, or why it did not lay out or draw, in reply to
     /// `diagram` or `svgImage`.
     case diagram(req: UInt64, drawing: DiagramDrawing)
@@ -1717,12 +1708,6 @@ extension ServerMsg: Decodable {
                 png: try c.decodeIfPresent(String.self, forKey: .png).flatMap { Data(base64Encoded: $0) },
                 width: try c.decodeIfPresent(Double.self, forKey: .width) ?? 0,
                 height: try c.decodeIfPresent(Double.self, forKey: .height) ?? 0,
-                error: try c.decodeIfPresent(String.self, forKey: .error)))
-        case "file_image":
-            self = .fileImage(req: try c.decode(UInt64.self, forKey: .req), image: FileImage(
-                path: try c.decode(String.self, forKey: .path), found: try c.decode(Bool.self, forKey: .found),
-                mime: try c.decodeIfPresent(String.self, forKey: .mime),
-                data: try c.decodeIfPresent(String.self, forKey: .data).flatMap { Data(base64Encoded: $0) },
                 error: try c.decodeIfPresent(String.self, forKey: .error)))
         case "dir_roots": self = .dirRoots(req: try c.decode(UInt64.self, forKey: .req), roots: try c.decode([String].self, forKey: .roots))
         case "guidance": self = .guidance(req: try c.decode(UInt64.self, forKey: .req), brief: try c.decode(String.self, forKey: .brief), given: try c.decode(String.self, forKey: .given), files: try c.decode([GuidanceFile].self, forKey: .files))

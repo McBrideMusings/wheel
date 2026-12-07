@@ -336,11 +336,17 @@ final class PhoneModel {
 
     /// The upload client for the connected Mac, with this device's current credential.
     private func uploads() -> Uploads? {
+        daemonHTTP().map { Uploads(client: $0.client, daemon: $0.url, token: $0.token) }
+    }
+
+    /// An HTTP connection to the connected Mac, pinned to its certificate, with this device's
+    /// current credential.
+    private func daemonHTTP() -> (client: PinnedHTTP, url: URL, token: String)? {
         guard isConnected, let pairing = pageDaemon.pairing, let token = pageDaemon.token else { return nil }
         let client = PinnedHTTP(pairing: pairing) {
-            Task { @MainActor in Log.info("upload refused: certificate does not match the pinned fingerprint") }
+            Task { @MainActor in Log.info("request refused: certificate does not match the pinned fingerprint") }
         }
-        return Uploads(client: client, daemon: pairing.url, token: token)
+        return (client, pairing.url, token)
     }
 
     /// Apple's push token for this install, once it has given one.
@@ -2099,6 +2105,7 @@ final class PhoneModel {
             return req
         }
         resolver.offers = { [unowned self] op in serverOffer.has(op) }
+        resolver.daemonFiles = { [unowned self] in daemonHTTP().map { Files(client: $0.client, daemon: $0.url, token: $0.token) } }
         resolver.perform = { [unowned self] action, agent in performChatLink(action, agent: agent) }
         return resolver
     }()

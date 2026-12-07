@@ -115,7 +115,6 @@ public final class ChatLinkResolver {
     private static let recheckAfter: TimeInterval = 15
     @ObservationIgnored private var waitingPeek: [UInt64: (key: String, then: (FilePeek) -> Void)] = [:]
     @ObservationIgnored private var waitingArtifacts: [UInt64: String] = [:]
-    @ObservationIgnored private var waitingImage: [UInt64: CheckedContinuation<FileImage, Never>] = [:]
     @ObservationIgnored private var waitingDiagram: [UInt64: CheckedContinuation<DiagramDrawing?, Never>] = [:]
     /// wheeld's answer for each (palette, source, scale) asked, so a redrawn reply asks once; an
     /// SVG picture has no palette.
@@ -125,6 +124,9 @@ public final class ChatLinkResolver {
         let source: String
         let scale: Double
     }
+
+    /// The connected Mac's files, or nil while not connected.
+    @ObservationIgnored public var daemonFiles: () -> Files? = { nil }
 
     public init() {}
 
@@ -244,21 +246,8 @@ public final class ChatLinkResolver {
     /// The bytes of the image file `path` on the daemon's machine, read against the directory of
     /// `agent`'s pane. A phone gets a file this way as a Mac does.
     func fetchImage(path: String, agent: String) async -> FileImage {
-        let cwd = locate(agent)?.cwd
-        return await withCheckedContinuation { continuation in
-            let sent = request { .fileImage(req: $0, path: path, cwd: cwd) }
-            guard let sent else {
-                continuation.resume(returning: FileImage(path: path, found: false, error: "not connected"))
-                return
-            }
-            waitingImage[sent] = continuation
-            // A dropped connection never answers: give up rather than hold the picture's task.
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(20))
-                self?.waitingImage.removeValue(forKey: sent)?.resume(
-                    returning: FileImage(path: path, found: false, error: "the daemon did not answer"))
-            }
-        }
+        guard let files = daemonFiles() else { return FileImage(path: path, found: false, error: "not connected") }
+        return await files.image(path: path, cwd: locate(agent)?.cwd)
     }
 
     /// The Mermaid diagram `source` laid out by wheeld in `palette` and drawn at `scale` pixels per
@@ -321,10 +310,6 @@ public final class ChatLinkResolver {
         case let .diagram(req, drawing):
             guard let waiting = waitingDiagram.removeValue(forKey: req) else { return false }
             waiting.resume(returning: drawing)
-            return true
-        case let .fileImage(req, image):
-            guard let waiting = waitingImage.removeValue(forKey: req) else { return false }
-            waiting.resume(returning: image)
             return true
         case let .filePeek(req, peek):
             guard let waiting = waitingPeek.removeValue(forKey: req) else { return false }
