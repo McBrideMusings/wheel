@@ -318,8 +318,7 @@ struct SpaceCarousel: View {
         let needs = { (id: String) in if case .needsYou = model.paneStatus(id) { true } else { false } }
         var items = pages.panes.map { pane in
             PillItem(id: pane.id,
-                     glyph: PillItem.glyph(pane.kind,
-                                           plugin: model.pluginPanes[pane.id] != nil),
+                     glyph: .pane(PaneTile(pane.kind)),
                      label: space.map { model.pageName(pane.id, in: $0) } ?? pane.id,
                      needsYou: needs(pane.id))
         }
@@ -333,16 +332,16 @@ struct SpaceCarousel: View {
             page = id
         } menu: {
             ForEach(AgentInfo.pickable(model.agents), id: \.name) { agent in
-                Button { newPane(.agent(agent.name)) } label: { AgentLogo.label(agent.name.capitalized, agent: agent.name) }
+                Button { newPane(.agent(agent.name)) } label: { PaneTile.agent(agent.name).label(agent.name.capitalized) }
             }
-            Button("Terminal", systemImage: "terminal") { newPane(.terminal) }
+            Button { newPane(.terminal) } label: { PaneTile.terminal.label("Terminal") }
                 .accessibilityIdentifier("new pane terminal")
-            Button("Browser", systemImage: "globe") { newPane(.browser) }
+            Button { newPane(.browser) } label: { PaneTile.browser.label("Browser") }
                 .accessibilityIdentifier("new pane browser")
-            Button("Artifact…", systemImage: "doc.text") {
+            Button {
                 model.listArtifacts()
                 pickingArtifact = true
-            }
+            } label: { PaneTile.artifact.label("Artifact…") }
             .accessibilityIdentifier("new pane artifact")
         }
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { rect in
@@ -727,26 +726,12 @@ private struct PanePlaceholder: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            if case let .agent(_, agent, _) = kind {
-                AgentLogo(agent: agent).frame(width: 40, height: 40)
-            } else {
-                Image(systemName: symbol).font(.largeTitle)
-            }
+            PaneTile(kind).image(size: 40).accessibilityHidden(true)
             Text(kind.name).font(.title2)
             Text(id).font(.caption).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.quaternary.opacity(0.4))
-    }
-
-    private var symbol: String {
-        switch kind {
-        case .terminal: "terminal"
-        case .agent: "bubble.left.and.text.bubble.right"
-        case .web, .browser: "globe"
-        case .empty: "square.dashed"
-        case .unknown: "questionmark.square.dashed"
-        }
     }
 }
 
@@ -823,33 +808,6 @@ private struct BackgroundedPage<Content: View>: View {
         }
         .listStyle(.plain)
         .accessibilityIdentifier("tray list")
-    }
-}
-
-/// The icon a pane of this kind shows wherever a phone lists it.
-func paneSymbol(_ kind: PaneKind) -> String {
-    switch kind {
-    case .terminal: "terminal"
-    case .agent: "bubble.left.and.text.bubble.right"
-    case .web, .browser: "globe"
-    case .empty: "square.dashed"
-    case .unknown: "questionmark.square.dashed"
-    }
-}
-
-/// A pane's icon in a phone list: the agent's logo for an agent pane, else the kind's symbol.
-struct PaneIcon: View {
-    let kind: PaneKind
-
-    var body: some View {
-        Group {
-            if case let .agent(_, harness, _) = kind {
-                AgentLogo(agent: harness).frame(width: 20, height: 20)
-            } else {
-                Image(systemName: paneSymbol(kind)).foregroundStyle(.secondary)
-            }
-        }
-        .frame(width: 24)
     }
 }
 

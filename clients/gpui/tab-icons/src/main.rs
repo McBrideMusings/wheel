@@ -52,6 +52,14 @@ fn main() -> Result<()> {
             let out = dir.join("../core/src/tab_glyphs.rs");
             std::fs::write(&out, generate(&catalog, &dir, &cache)?)?;
             println!("wrote {}", out.display());
+            let sync = dir.join("../../../tools/sync-pane-icons.py");
+            let status = std::process::Command::new("python3")
+                .arg(&sync)
+                .status()
+                .with_context(|| format!("run {}", sync.display()))?;
+            if !status.success() {
+                bail!("could not sync the iOS pane tiles: {status}");
+            }
             Ok(())
         }
         Some("sheet") => {

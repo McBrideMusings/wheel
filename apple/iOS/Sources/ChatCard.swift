@@ -78,7 +78,6 @@ private struct PaneCard: View {
         let status = space.paneStatuses[pane]
         let name = model.pageName(pane, in: space)
         let paneAgent: String? = if case let .agent(a, _, _) = kind { a } else { nil }
-        let kindName: String = if case let .agent(_, harness, _) = kind { harness } else { kind.name }
         let perm = paneAgent.flatMap { a in model.perms.first { $0.agent == a } }
         let reply = paneAgent.flatMap { model.chats[$0] }.map { Self.latest($0.transcript) } ?? ""
         // What phone.log records of the card, logged each time it changes.
@@ -86,9 +85,7 @@ private struct PaneCard: View {
         let body = perm?.title ?? (reply.isEmpty ? status?.label ?? "" : reply)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Racks.Space.gapSmall) {
-                Text(Self.mark(kind, kindName))
-                    .racksFont(.monoInline)
-                    .foregroundStyle(Racks.Tone.textSecondary.color)
+                PaneTile(kind).image(size: 16).accessibilityHidden(true)
                 Text("\(name) · \(space.name)")
                     .racksFont(.caption)
                     .foregroundStyle(Racks.Tone.textSecondary.color)
@@ -123,11 +120,6 @@ private struct PaneCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pane card \(pane)")
         .onChange(of: drawn, initial: true) { _, drawn in Log.info("card in \(agent): \(drawn)") }
-    }
-
-    /// The pane's lettermark as the pane pill draws it ("CX"), or its kind's name.
-    private static func mark(_ kind: PaneKind, _ name: String) -> String {
-        if case let .letters(letters, _) = PillItem.glyph(kind, plugin: false) { letters } else { name }
     }
 
     /// The last lines of the agent's latest reply in `transcript`, at most `replyLines` of them, as on the Mac.
