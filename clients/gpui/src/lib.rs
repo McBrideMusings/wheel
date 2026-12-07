@@ -308,7 +308,11 @@ pub fn create_window(
         cx.observe_window_bounds(window, |client: &mut view::Client, window, cx| client.measure_place(window, cx)).detach();
         Ok(())
     })??;
-    let _ = window.update(cx, |client, window, cx| client.measure_place(window, cx));
+    let _ = window.update(cx, |client, window, cx| {
+        // What AppKit gave the window, beside the place asked for above.
+        eprintln!("wheel-gpui: window {registered}: opened at {:?}", window.bounds());
+        client.measure_place(window, cx)
+    });
     cx.spawn(async move |cx| {
         while let Some(frame) = incoming.next().await {
             if window.update(cx, |client, _, cx| {

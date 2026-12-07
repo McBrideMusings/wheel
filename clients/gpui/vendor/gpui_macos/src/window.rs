@@ -738,6 +738,20 @@ unsafe impl Send for MacWindowState {}
 
 pub(crate) struct MacWindow(Arc<Mutex<MacWindowState>>);
 
+/// The content rect to create a window with, relative to the screen it is created on (AppKit adds
+/// that screen's origin), and its top left in global coordinates.
+fn initial_frame(screen: NSRect, display_height: f64, bounds: Bounds<Pixels>) -> (NSRect, NSPoint) {
+    let (x, y) = (bounds.origin.x.as_f32() as f64, bounds.origin.y.as_f32() as f64);
+    let size = NSSize::new(
+        bounds.size.width.as_f32() as f64,
+        bounds.size.height.as_f32() as f64,
+    );
+    (
+        NSRect::new(NSPoint::new(x, display_height - y - size.height), size),
+        NSPoint::new(screen.origin.x + x, screen.origin.y + display_height - y),
+    )
+}
+
 impl MacWindow {
     pub fn open(
         handle: AnyWindowHandle,
@@ -831,16 +845,10 @@ impl MacWindow {
                 NSScreen::frame(screen)
             });
 
-            let window_rect = NSRect::new(
-                NSPoint::new(
-                    screen_frame.origin.x + bounds.origin.x.as_f32() as f64,
-                    screen_frame.origin.y
-                        + (display.bounds().size.height - bounds.origin.y).as_f32() as f64,
-                ),
-                NSSize::new(
-                    bounds.size.width.as_f32() as f64,
-                    bounds.size.height.as_f32() as f64,
-                ),
+            let (window_rect, top_left) = initial_frame(
+                screen_frame,
+                display.bounds().size.height.as_f32() as f64,
+                bounds,
             );
 
             let native_window = native_window.initWithContentRect_styleMask_backing_defer_screen_(
@@ -1070,7 +1078,7 @@ impl MacWindow {
             // Although we already specified the position using `initWithContentRect_styleMask_backing_defer_screen_`,
             // the window position might be incorrect if the main screen (the screen that contains the window that has focus)
             //  is different from the primary screen.
-            NSWindow::setFrameTopLeftPoint_(native_window, window_rect.origin);
+            NSWindow::setFrameTopLeftPoint_(native_window, top_left);
             {
                 let mut window_state = window.0.lock();
                 window_state.move_traffic_light();
@@ -3166,6 +3174,16 @@ extern "C" fn toggle_tab_bar(this: &Object, _sel: Sel, _id: id) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_on_a_second_display_is_created_on_it() {
+        let screen = NSRect::new(NSPoint::new(-3440., 652.), NSSize::new(3440., 1440.));
+        let bounds = Bounds::new(point(px(65.), px(31.)), size(px(3375.), px(1409.)));
+        let (rect, top_left) = initial_frame(screen, 1440., bounds);
+        assert_eq!((rect.origin.x, rect.origin.y), (65., 0.));
+        assert_eq!((rect.size.width, rect.size.height), (3375., 1409.));
+        assert_eq!((top_left.x, top_left.y), (-3375., 2061.));
+    }
 
     #[test]
     fn display_id_for_screen_returns_none_for_null_screen() {
