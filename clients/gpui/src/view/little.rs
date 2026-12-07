@@ -50,7 +50,7 @@ impl Client {
     // MARK: This window as a little one
 
     pub fn is_little(&self) -> bool {
-        self.little
+        self.win.little
     }
     /// The main window this little window belongs to: the one holding its space now, so a
     /// space that moved session or an owner that closed re-points it (WindowLayout.normalize).
@@ -60,21 +60,21 @@ impl Client {
     }
     /// This little window's record for the app's list of windows.
     pub(super) fn little_record(&self) -> Option<Little> {
-        if !self.little {
+        if !self.win.little {
             return None;
         }
-        Some(Little { id: self.window_id.clone(), server: self.endpoint.server().to_owned(), space: self.space_id.clone().unwrap_or_default(), owner: self.little_owner(), pinned: self.pinned, zoomed: self.saved_zoom() })
+        Some(Little { id: self.window_id.clone(), server: self.endpoint.server().to_owned(), space: self.space_id.clone().unwrap_or_default(), owner: self.little_owner(), pinned: self.win.pinned, zoomed: self.saved_zoom() })
     }
     /// The grid of a little window: under the strip, inset from the edges.
     pub(super) fn little_grid_area(&self) -> Rect {
-        let (w, h) = self.viewport;
+        let (w, h) = self.win.viewport;
         Rect { x: INSET, y: STRIP + INSET, w: (w - 2. * INSET).max(0.), h: (h - STRIP - 2. * INSET).max(0.) }
     }
     /// A layout arrived in a little window: it shows its space in whichever session holds it,
     /// and closes once no session does (the space closed). True when it is closing: the space
     /// it showed stays its own until it goes, so no other space is reported or dimmed.
     pub(super) fn follow_little_space(&mut self) -> bool {
-        if !self.little {
+        if !self.win.little {
             return false;
         }
         let Some(space) = self.space_id.clone() else { return false };
@@ -138,9 +138,9 @@ impl Client {
     /// The strip along a little window's top: the gap for the traffic lights, the space's name,
     /// its pane count and dots, then the pin and the back icon (LittleHeader).
     pub(super) fn little_strip(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let (w, _) = self.viewport;
+        let (w, _) = self.win.viewport;
         let space = self.space();
-        let pinned = self.pinned;
+        let pinned = self.win.pinned;
         let icon = |label: &'static str, on: bool| {
             div().w(px(22.)).h(px(22.)).rounded_sm().flex().items_center().justify_center().cursor_pointer()
                 .text_color(rgb(if on { crate::racks::ACCENT } else { TEXT })).child(label)
@@ -200,7 +200,7 @@ impl Client {
     /// `/state` `little`: this window as a little one, and whether this main window's space is away.
     pub fn little_json(&self) -> serde_json::Value {
         serde_json::json!({
-            "mode": self.little.then(|| serde_json::json!({"owner": self.little_owner(), "space": self.space_id})),
+            "mode": self.win.little.then(|| serde_json::json!({"owner": self.little_owner(), "space": self.space_id})),
             "space_away": self.space_away(),
             "littles": windows::with(|r| r.littles.iter().map(|l| serde_json::json!({"id": l.id, "space": l.space, "owner": l.owner, "pinned": l.pinned})).collect::<Vec<_>>()),
         })

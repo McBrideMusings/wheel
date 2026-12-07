@@ -166,7 +166,7 @@ impl Client {
             }
             // The rest needs the session's tabs here: the window switches to it, then runs the item.
             self.close_title_menu();
-            self.after_switch = Some((host.clone(), session.clone(), id.to_owned()));
+            self.win.after_switch = Some((host.clone(), session.clone(), id.to_owned()));
             crate::directory::ask(crate::directory::Ask::Switch { window: self.window_id.clone(), server: host, session });
             return;
         }
@@ -195,13 +195,13 @@ impl Client {
 
     /// The item a session menu left for after the window reached the session's host.
     pub(super) fn run_after_switch(&mut self) {
-        let Some((host, session, _)) = &self.after_switch else { return };
+        let Some((host, session, _)) = &self.win.after_switch else { return };
         if host != self.server() || self.link != Link::Up {
             return;
         }
         // The host has said what it holds: a session it no longer lists takes the item with it.
         let held = self.sessions.iter().any(|s| &s.id == session);
-        if let Some((host, session, id)) = self.after_switch.take()
+        if let Some((host, session, id)) = self.win.after_switch.take()
             && held
         {
             self.run_session_menu(&id, host, session);

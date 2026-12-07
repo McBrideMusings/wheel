@@ -30,8 +30,8 @@ impl Client {
         self.close_title_menu();
         self.link_menu = None;
         let h = Self::message_menu_height();
-        let x = x.min(self.viewport.0 - MENU_W - 4.).max(0.);
-        let y = y.min(self.viewport.1 - h - 4.).max(0.);
+        let x = x.min(self.win.viewport.0 - MENU_W - 4.).max(0.);
+        let y = y.min(self.win.viewport.1 - h - 4.).max(0.);
         self.log(format!("transcript {agent}: message menu on row {row}: {}", MessageAction::lines().join(" | ")));
         self.message_menu = Some(MessageMenu { agent: agent.to_owned(), row_id, x, y });
         self.sync_sidebar_overlay();

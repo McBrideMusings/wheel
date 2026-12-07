@@ -28,6 +28,9 @@ pub trait Host {
     fn slot_owner(&self, address: usize) -> Option<String>;
     /// Drop every slot and the press monitor: the window is closing.
     fn detach(&self);
+    /// Hide every slot, give the keyboard back to the window's view and claim no keys: the window
+    /// shows another wheeld's panes.
+    fn hide_all(&self);
     /// The chords GPUI's keymap runs now: a key pressed in a native view with one of them moves the
     /// keyboard to the GPUI view before it lands.
     fn keymap(&self, chords: Vec<String>);
@@ -186,10 +189,12 @@ pub struct Native {
     /// The window's content view `set_host` was given (null before): where AppKit places the window.
     ns_view: Cell<usize>,
     host: std::cell::RefCell<Option<Rc<dyn Host>>>,
+    /// The window shows another client: nothing is placed, focused or claimed until `unpark`.
+    parked: Cell<bool>,
 }
 impl Native {
     pub fn new() -> Rc<Self> {
-        Rc::new(Self { ns_view: Cell::new(0), host: std::cell::RefCell::new(None) })
+        Rc::new(Self { ns_view: Cell::new(0), host: std::cell::RefCell::new(None), parked: Cell::new(false) })
     }
     /// The window's pane host, given once its content view `ns_view` exists.
     pub fn set_host(&self, host: Rc<dyn Host>, ns_view: *mut c_void) {
@@ -367,21 +372,30 @@ impl Native {
     /// (the same coordinates) cut out of it: the cards drawn over it. `alpha` is how opaque it draws.
     pub fn place(&self, pane: &str, rect: [f64; 4], hidden: bool, holes: &[[f64; 4]], alpha: f64) {
         if let Some(host) = self.host() {
-            host.place(pane, rect, hidden, holes, alpha);
+            host.place(pane, rect, hidden || self.parked.get(), holes, alpha);
         }
     }
     /// Cut `rect` (the palette's, a sheet's; window points from the top left) out of every native
     /// pane and give the keyboard to the GPUI view, or close the cut with None.
     pub fn overlay(&self, rect: Option<[f64; 4]>) {
-        if let Some(host) = self.host() {
+        if let Some(host) = self.host().filter(|_| !self.parked.get()) {
             host.overlay(rect);
         }
     }
     /// Give `pane`'s native view the keyboard; a pane with none (GPUI draws it) gives it to the GPUI view.
     pub fn focus(&self, pane: &str) {
-        if let Some(host) = self.host() {
+        if let Some(host) = self.host().filter(|_| !self.parked.get()) {
             host.focus(pane);
         }
+    }
+    pub fn park(&self) {
+        self.parked.set(true);
+        if let Some(host) = self.host() {
+            host.hide_all();
+        }
+    }
+    pub fn unpark(&self) {
+        self.parked.set(false);
     }
     pub fn close(&self, pane: &str) {
         if let Some(host) = self.host() {

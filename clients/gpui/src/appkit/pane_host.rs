@@ -380,6 +380,20 @@ impl Host for PaneHost {
         }
     }
 
+    fn hide_all(&self) {
+        let held = self.root.window().and_then(|w| w.firstResponder()).and_then(|r| r.downcast::<NSView>().ok());
+        if held.is_some_and(|v| self.owner(&v).is_some())
+            && let Some(window) = self.root.window()
+        {
+            window.makeFirstResponder(Some(&self.root));
+        }
+        for slot in self.slots.borrow().values() {
+            slot.setHidden(true);
+        }
+        self.keys.keymap([]);
+        self.overlay.set(None);
+    }
+
     fn slot_owner(&self, address: usize) -> Option<String> {
         self.slots.borrow().iter().find(|(_, s)| Retained::as_ptr(s) as usize == address).map(|(id, _)| id.clone())
     }

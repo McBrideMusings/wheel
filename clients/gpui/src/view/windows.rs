@@ -40,11 +40,14 @@ impl Client {
 
     /// What this window says about itself to the app's list of windows.
     pub fn record(&self) -> Record {
-        Record { id: self.window_id.clone(), server: self.endpoint.server().to_owned(), name: self.window_name.clone(), session: self.session_id.clone(), active: self.space_id.clone(), sidebar: self.sidebar_open, sidebar_width: self.sidebar_width, collapsed: self.sidebar_collapsed.iter().cloned().collect(), pinned: self.pinned, mode: self.mode.clone(), zoomed: self.saved_zoom() }
+        Record { id: self.window_id.clone(), server: self.endpoint.server().to_owned(), name: self.win.window_name.clone(), session: self.session_id.clone(), active: self.space_id.clone(), sidebar: self.win.sidebar_open, sidebar_width: self.win.sidebar_width, collapsed: self.win.sidebar_collapsed.iter().cloned().collect(), pinned: self.win.pinned, mode: self.win.mode.clone(), zoomed: self.saved_zoom() }
     }
     /// Measure which display this window is on and where, and write it to the app's list, which
     /// saves it (saved.rs); a window off every display keeps its last place.
     pub fn measure_place(&self, window: &Window, cx: &App) {
+        if self.parked {
+            return;
+        }
         let Some(display) = window.display(cx).and_then(|d| d.uuid().ok()) else { return };
         let (bounds, fullscreen) = match window.window_bounds() {
             WindowBounds::Fullscreen(b) => (b, true),
@@ -63,13 +66,16 @@ impl Client {
     /// A mode this client does not offer is left on the next frame (`sync_mode`).
     pub fn restore_view(&mut self, mode: Option<String>, zoomed: Option<String>) {
         if let Some(mode) = mode {
-            self.mode = mode;
+            self.win.mode = mode;
         }
         self.pending_zoom = zoomed;
         self.publish();
     }
     /// Write this window's record to the app's list.
     pub fn publish(&self) {
+        if self.parked {
+            return;
+        }
         match self.little_record() {
             Some(little) => windows::with(|r| r.put_little(little)),
             None => windows::with(|r| r.put(self.record())),
@@ -99,9 +105,9 @@ impl Client {
     /// Name the window; an empty name clears it, so the title shows the space again.
     pub fn set_window_name(&mut self, name: Option<String>) {
         let name = name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
-        if self.window_name != name {
+        if self.win.window_name != name {
             self.log(format!("window {} named {}", self.short_id(), name.as_deref().unwrap_or("(none)")));
-            self.window_name = name;
+            self.win.window_name = name;
         }
         self.publish();
     }
@@ -112,7 +118,7 @@ impl Client {
     pub fn begin_window_rename(&mut self) {
         self.close_title_menu();
         self.rename = None;
-        self.name_edit = Some(NameEdit { target: NameTarget::Window, draft: self.window_name.clone().unwrap_or_default() });
+        self.name_edit = Some(NameEdit { target: NameTarget::Window, draft: self.win.window_name.clone().unwrap_or_default() });
         self.sync_overlay();
     }
     /// Rename Session…: a card with the session's name in a field.
@@ -274,7 +280,7 @@ impl Client {
             let shown = self.field_element(&super::fields::FieldId::WindowName, &edit.draft);
             return div().w(px(220.)).h(px(22.)).px(px(6.)).rounded_sm().bg(rgb(crate::racks::BG_PANE)).border_1().border_color(rgb(crate::racks::ACCENT)).overflow_hidden().whitespace_nowrap().text_sm().flex().items_center().child(shown);
         }
-        match &self.window_name {
+        match &self.win.window_name {
             Some(name) => div().flex().items_center().gap(px(6.)).overflow_hidden().whitespace_nowrap()
                 .child(div().font_weight(FontWeight::BOLD).text_color(rgb(TEXT)).child(name.clone()))
                 .children(self.space().map(|s| div().text_color(rgb(DIM)).child(s.name.clone()))),
@@ -314,7 +320,7 @@ impl Client {
     pub fn window_json(&self) -> Value {
         json!({
             "id": self.window_id,
-            "name": self.window_name,
+            "name": self.win.window_name,
             "title": self.window_title(),
             "name_edit": self.name_edit.as_ref().map(|e| json!({"target": match &e.target { NameTarget::Window => "window".to_owned(), NameTarget::Session(s) => format!("session:{s}"), NameTarget::Server { .. } => "server".to_owned() }, "error": match &e.target { NameTarget::Server { error, .. } => error.clone(), _ => None }, "code_for": match &e.target { NameTarget::Server { code_for, .. } => code_for.clone(), _ => None }, "busy": matches!(e.target, NameTarget::Server { attempt: Some(_), .. }), "draft": e.draft})),
             "windows": windows::with(|r| windows::ls(r, self.endpoint.server(), &self.sessions, &self.spaces)),
@@ -329,43 +335,108 @@ impl Client {
     pub fn set_pump(&mut self, task: gpui::Task<()>) {
         self.pump = Some(task);
     }
-    /// The pump of a switch to another wheeld, which takes over in `rebind`.
-    pub fn set_next_pump(&mut self, task: gpui::Task<()>) {
-        self.next_pump = Some(task);
+    /// A switch to `server` waits for that wheeld's first state, this client shown meanwhile.
+    pub fn await_switch(&mut self, server: &str) {
+        self.switching_to = Some(server.to_owned());
     }
     /// A switch still waiting for its wheeld is dropped: the person chose something else.
     pub fn cancel_switch(&mut self) {
-        if self.next_pump.take().is_some() {
-            self.log(format!("window {}: switch dropped before its server answered", self.short_id()));
+        if let Some(server) = self.switching_to.take() {
+            self.log(format!("window {}: switch to {server} dropped before it answered", self.short_id()));
         }
     }
-    /// Move this window to `session` of `endpoint`'s wheeld: it tells its old wheeld it shows
-    /// nothing and leaves that subscription, forgets what only the old wheeld's answers would
-    /// complete, and the `Up` its new subscription hears, delivered in the same update, resets the
-    /// rest as a reconnect does.
-    pub fn rebind(&mut self, out: crate::daemon::Outbox, endpoint: Endpoint, session: String) {
-        self.log(format!("window {}: switch to server {} session {session}", self.short_id(), endpoint.server()));
+    pub fn awaits(&self, server: &str) -> bool {
+        self.switching_to.as_deref() == Some(server)
+    }
+    /// Its wheeld has answered, or said it cannot.
+    pub fn heard(&self) -> bool {
+        self.link != Link::Connecting
+    }
+    pub fn is_parked(&self) -> bool {
+        self.parked
+    }
+    /// A client made to be held until its window shows it.
+    pub fn start_parked(&mut self) {
+        self.parked = true;
+        self.native.park();
+    }
+    /// Show `session` once this client's wheeld lists it.
+    pub fn prefer_session(&mut self, session: &str) {
+        self.cancel_switch();
+        if self.sessions.is_empty() {
+            self.session_id = Some(session.to_owned());
+        } else {
+            self.select_session(session);
+        }
+    }
+    /// The window is about to show another wheeld's client: everything loaded stays as it is, its
+    /// native views hide, wheeld hears the window shows nothing, and the window's state is handed on.
+    pub fn park(&mut self, cx: &mut Context<Self>) -> WindowState {
+        self.close_voice();
+        // A recording nothing would show stops, as when the window closes.
+        self.drop_dictation();
+        // Nothing floats over the grid when the window comes back to it. A point outside the
+        // window closes every menu and name field.
+        self.press_away(-1., -1.);
+        self.close_command_palette();
+        self.close_settings();
+        self.close_shortcuts();
+        self.close_conversations();
+        self.close_pane_info();
+        self.close_processes();
+        self.close_pairing_window();
+        self.name_edit = None;
+        self.usage_open = false;
+        self.confirmation = None;
+        self.menu = None;
+        self.cancel_space_drag(false);
+        self.cancel_pane_drag();
+        self.refresh_for_space_hover(cx);
+        self.drag = None;
+        self.end_sidebar_edge();
+        self.key_down = None;
+        self.hover = None;
+        self.preview = None;
+        self.switching_to = None;
+        self.sidebar_more = false;
+        self.parked = true;
+        self.native.park();
+        // What the host just hid, so the next draw places what it shows again.
+        for placement in self.placed.values_mut() {
+            placement.1 = true;
+        }
+        for placement in self.embed_slots.values_mut().filter_map(|(_, p)| p.as_mut()) {
+            placement.1 = true;
+        }
+        for placement in self.card_views.values_mut() {
+            placement.1 = true;
+        }
+        self.routed.clear();
+        self.footer_overlay = false;
         let _ = self.out.send(crate::daemon::frame(&ClientMsg::View { req: None, window: self.window_id.clone(), session: None, space: None, pane: None }));
-        self.out.leave();
-        self.out = out;
-        self.endpoint = endpoint;
-        if let Some(task) = self.next_pump.take() {
-            self.pump = Some(task);
-        }
-        if self.after_switch.as_ref().is_some_and(|(host, ..)| host != self.endpoint.server()) {
-            self.after_switch = None;
-        }
-        self.close_title_menu();
-        self.session_id = Some(session);
-        self.space_id = None;
-        self.session_to_show = None;
-        self.session_show_req = None;
-        self.agent_reqs.clear();
-        self.split_reqs.clear();
-        self.duplicates.clear();
-        // Not Connecting: the new subscription's `Up` runs the reset a reconnect runs.
-        self.link = Link::Down("switching servers".into());
+        self.reported = None;
+        self.log(format!("window {}: server {} kept, not shown", self.short_id(), self.endpoint.server()));
+        cx.notify();
+        std::mem::take(&mut self.win)
+    }
+    /// The window shows this client again, as it was left.
+    pub fn unpark(&mut self, state: WindowState, window: &mut Window, cx: &mut Context<Self>) {
+        self.win = state;
+        self.parked = false;
+        self.native.unpark();
+        self.sync_overlay();
+        self.rebuild_keymap();
+        self.sync_view();
         self.publish();
+        self.handle.focus(window, cx);
+        self.invalidate_bodies(cx);
+        // A menu item waits only for the host it was chosen on, and a host that could not be
+        // reached takes it with it, though it said so while this client was not shown.
+        let down = matches!(self.link, Link::Down(_));
+        self.win.after_switch.take_if(|(host, ..)| down || host.as_str() != self.endpoint.server());
+        self.run_after_switch();
+        self.log(format!("window {}: shows server {}", self.short_id(), self.endpoint.server()));
+        cx.notify();
     }
     /// Add Remote Host…: a panel with a field for the host's address.
     pub fn begin_add_server(&mut self) {
