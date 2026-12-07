@@ -1,0 +1,154 @@
+import XCTest
+
+/// Drives the pane picker (wheel-16sk.3) with real typing and taps, against a wheeld that
+/// `.claude/skills/project-verify/tools/ios-pane-picker.sh` set up: one space with one empty pane, the gallery plugin
+/// and a few artifacts. At each step the test writes `<sync>/step-<name>` and waits for the script's `<sync>/ack-<name>`.
+@MainActor
+final class PanePickerUITests: XCTestCase {
+    private let env = ProcessInfo.processInfo.environment
+    private var app: XCUIApplication!
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    func testPanePicker() throws {
+        open()
+        let field = app.textFields["picker field"]
+        let count = app.staticTexts["picker count"]
+        XCTAssertTrue(field.waitForExistence(timeout: 20), "an empty pane shows the picker")
+        // The field takes the keyboard by itself.
+        XCTAssertTrue(waitUntil { self.focused(field) }, "the field has the keyboard without a tap")
+        XCTAssertTrue(waitUntil { self.row("artifact:project/bead-board").exists }, "the artifacts are listed")
+        XCTAssertEqual(count.label.replacingOccurrences(of: "\u{FE0E}", with: ""), "↩ Terminal")
+        Thread.sleep(forTimeInterval: 1)
+        shot("rest")
+        sync("rest")
+
+        field.typeText("bead")
+        XCTAssertTrue(waitUntil { count.label.hasPrefix("2 of ") }, "bead keeps two rows: \(count.label)")
+        XCTAssertGreaterThan(row("artifact:project/bead-board").frame.minY, row("artifact:project/voice-beads").frame.minY,
+                             "the best row is nearest the buttons")
+        Thread.sleep(forTimeInterval: 1)
+        shot("typing")
+        sync("typing")
+
+        clear(field, 4)
+        field.typeText("xqzv")
+        XCTAssertTrue(waitUntil { self.any("picker no match").exists })
+        XCTAssertTrue(count.label.hasPrefix("0 of "))
+        field.typeText("\n")
+        XCTAssertTrue(waitUntil { self.focused(field) }, "Return with no match keeps the keyboard")
+        Thread.sleep(forTimeInterval: 1)
+        shot("no-match")
+        sync("no-match")
+
+        // An artifact whose title says something its name does not shows it as a second line.
+        clear(field, 4)
+        field.typeText("build")
+        XCTAssertTrue(row("artifact:project/dash").waitForExistence(timeout: 5), "the title is searched")
+        XCTAssertTrue(row("artifact:project/dash").label.contains("Build numbers"), row("artifact:project/dash").label)
+        Thread.sleep(forTimeInterval: 1)
+        shot("title")
+
+        clear(field, 5)
+        field.typeText("gall")
+        XCTAssertTrue(row("plugin:gallery/gallery").waitForExistence(timeout: 5))
+        row("plugin:gallery/gallery").tap()
+        sync("plugin")
+
+        // The script empties the pane again: Return on the empty field opens Terminal.
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        XCTAssertTrue(waitUntil { self.focused(field) }, "a pane emptied on screen takes the keyboard")
+        field.typeText("\n")
+        sync("terminal")
+
+        // Emptied again: Return while typing opens the best row.
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        XCTAssertTrue(waitUntil { self.focused(field) })
+        XCTAssertTrue(waitUntil { self.row("artifact:project/bead-board").exists })
+        field.typeText("voice\n")
+        sync("artifact")
+
+        // Emptied again: the Browser button asks for an address as the menu does.
+        let browser = app.buttons["picker button browser"]
+        XCTAssertTrue(browser.waitForExistence(timeout: 20))
+        browser.tap()
+        XCTAssertTrue(app.alerts["Open a page"].waitForExistence(timeout: 5))
+        app.alerts["Open a page"].buttons["Cancel"].tap()
+        sync("browser")
+
+        browser.tap()
+        XCTAssertTrue(app.alerts["Open a page"].waitForExistence(timeout: 5))
+        app.alerts["Open a page"].textFields.firstMatch.typeText("example.com")
+        app.alerts["Open a page"].buttons["Open"].tap()
+        sync("address")
+
+        let claude = app.buttons["picker button agent:claude"]
+        XCTAssertTrue(claude.waitForExistence(timeout: 20))
+        claude.tap()
+        sync("agent")
+    }
+
+    func testNoAgents() throws {
+        open()
+        let claude = app.buttons["picker button agent:claude"]
+        XCTAssertTrue(claude.waitForExistence(timeout: 20), "an agent that was not found keeps its slot")
+        XCTAssertFalse(claude.isEnabled)
+        XCTAssertTrue(waitUntil { self.row("artifact:project/bead-board").exists })
+        Thread.sleep(forTimeInterval: 1)
+        shot("no-agents")
+        sync("no-agents")
+    }
+
+    /// A wheeld with no `plugin_ls` (ADR-0050): no plugin group, everything else as before.
+    func testNoPluginListing() throws {
+        open()
+        XCTAssertTrue(app.textFields["picker field"].waitForExistence(timeout: 20))
+        XCTAssertTrue(waitUntil { self.row("artifact:project/bead-board").exists })
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'picker row plugin:'")).count, 0)
+        XCTAssertTrue(app.buttons["picker button terminal"].isEnabled)
+        Thread.sleep(forTimeInterval: 1)
+        shot("no-plugin-listing")
+        sync("no-plugin-listing")
+    }
+
+    private func open() {
+        app = .paired(env["WHEEL_PAIR_JSON"] ?? "")
+        app.launchEnvironment["WHEEL_DROP_OPS"] = env["WHEEL_DROP_OPS"]
+        app.launch()
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
+        if allow.waitForExistence(timeout: 10) { allow.tap() }
+        app.openSpace()
+    }
+
+    private func row(_ id: String) -> XCUIElement { app.buttons["picker row \(id)"] }
+    private func any(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id] }
+    private func focused(_ element: XCUIElement) -> Bool { element.exists && (element.value(forKey: "hasKeyboardFocus") as? Bool ?? false) }
+    private func clear(_ field: XCUIElement, _ count: Int) {
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count))
+    }
+
+    private func waitUntil(_ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline {
+            if condition() { return true }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        return condition()
+    }
+
+    private func shot(_ name: String) {
+        guard let dir = env["WHEEL_SHOTS"] else { return }
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/picker-\(name).png"))
+    }
+
+    private func sync(_ step: String) {
+        guard let dir = env["WHEEL_SYNC_DIR"] else { return }
+        FileManager.default.createFile(atPath: "\(dir)/step-\(step)", contents: nil)
+        let ack = "\(dir)/ack-\(step)"
+        let deadline = Date().addingTimeInterval(90)
+        while !FileManager.default.fileExists(atPath: ack) && Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: ack), "the script acknowledged \(step)")
+    }
+}

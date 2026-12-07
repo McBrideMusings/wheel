@@ -15,10 +15,8 @@ struct PaneMenu<Label: View, Extra: View>: View {
     @ViewBuilder let label: () -> Label
     @State private var confirmingClose = false
     @State private var confirmingKind: (() -> Void)?
-    @State private var pickingArtifact = false
     @State private var askingForAddress = false
     @State private var showingInfo = false
-    @State private var address = ""
 
     var body: some View {
         Menu {
@@ -51,10 +49,6 @@ struct PaneMenu<Label: View, Extra: View>: View {
                                 PaneTile.agent(agent.name).label(agent.name.capitalized)
                             }
                         }
-                        Button {
-                            model.listArtifacts(for: pane)
-                            pickingArtifact = true
-                        } label: { PaneTile.artifact.label("Artifact…") }
                         Button { askingForAddress = true } label: { PaneTile.browser.label("Browser…") }
                     }
                 } else {
@@ -96,24 +90,7 @@ struct PaneMenu<Label: View, Extra: View>: View {
             ScrollView { PaneInfoView(fields: model.paneInfo[pane]) }
                 .presentationDetents([.medium, .large])
         }
-        .sheet(isPresented: $pickingArtifact) {
-            ArtifactPicker(model: model) { info in
-                pickingArtifact = false
-                changeKind { model.setKind(pane, .web, artifact: info) }
-            }
-        }
-        .alert("Open a page", isPresented: $askingForAddress) {
-            TextField("Address", text: $address)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .keyboardType(.URL)
-            Button("Open") {
-                let url = address.trimmingCharacters(in: .whitespaces)
-                address = ""
-                changeKind { model.openBrowser(pane, url) }
-            }
-            Button("Cancel", role: .cancel) { address = "" }
-        }
+        .addressAlert(isPresented: $askingForAddress) { url in changeKind { model.openBrowser(pane, url) } }
     }
 
     /// What closing or changing this pane ends, as the Mac's close button words it.
@@ -159,51 +136,14 @@ enum PaneMenuDrive {
         case "kind-browser": model.openBrowser(pane, arg ?? "")
         case "wait": try? await Task.sleep(for: .seconds(Double(arg ?? "") ?? 0))
         case "kind-web":
-            model.listArtifacts(for: pane)
-            for _ in 0 ..< 20 where model.artifacts == nil { try? await Task.sleep(for: .milliseconds(250)) }
-            if let info = model.artifacts?.first(where: { $0.name == arg }) {
+            model.listPicker(forPane: pane)
+            for _ in 0 ..< 20 where model.pickerListing(of: pane).artifacts == nil { try? await Task.sleep(for: .milliseconds(250)) }
+            if let info = model.pickerListing(of: pane).artifacts?.first(where: { $0.name == arg }) {
                 model.setKind(pane, .web, artifact: info)
             } else {
                 Log.info("menu: no artifact named \(arg ?? "-")")
             }
         default: Log.info("menu: unknown item \(item)")
-        }
-    }
-}
-
-/// The artifacts a pane in this space may show, project first then machine.
-struct ArtifactPicker: View {
-    let model: PhoneModel
-    let pick: (ArtifactInfo) -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            Group {
-                if let list = model.artifacts {
-                    if list.isEmpty {
-                        ContentUnavailableView("No artifacts for this space", systemImage: "doc.text",
-                                               description: Text("\(ArtifactPalette.emptyAsk) \(ArtifactPalette.emptyCommand)"))
-                    } else {
-                        List(list) { info in
-                            Button { pick(info) } label: {
-                                VStack(alignment: .leading) {
-                                    Text(info.title)
-                                    Text("\(info.scope.rawValue) · \(info.name)").font(.caption).foregroundStyle(.secondary)
-                                    if let description = info.description {
-                                        Text(description).font(.caption).foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    ProgressView()
-                }
-            }
-            .navigationTitle("Artifact")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
     }
 }

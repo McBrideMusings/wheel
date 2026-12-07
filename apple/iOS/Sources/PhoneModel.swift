@@ -191,9 +191,21 @@ final class PhoneModel {
     private(set) var agents: [AgentInfo] = []
     /// The daemon's refusal of the last pane-menu op, shown as an alert until dismissed.
     var menuError: String?
-    /// The artifacts a pane may show, as the last `artifact_ls` listed them; nil while it is out.
-    private(set) var artifacts: [ArtifactInfo]?
-    private var artifactReq: UInt64?
+    /// What a space's pane picker lists, as wheeld last answered.
+    struct PickerListing: Equatable {
+        /// Nil until the first `artifact_ls` answers.
+        var artifacts: [ArtifactInfo]?
+        var plugins: [PluginInfo] = []
+        /// wheeld's refusal of the last `artifact_ls`.
+        var error: String?
+    }
+
+    private(set) var pickers: [String: PickerListing] = [:]
+    /// The space each unanswered listing is for, by request.
+    private var artifactReqs: [UInt64: String] = [:]
+    private var pluginReqs: [UInt64: String] = [:]
+    private var pickerAsked: [String: Date] = [:]
+    private var pickerLater: Task<Void, Never>?
     /// Pane-menu ops sent and not yet answered, so only their refusals reach `menuError`.
     private var menuReqs: Set<UInt64> = []
     /// One report of a browser pane's page console: `reset` when the page just loaded, `req` once sent.
@@ -525,7 +537,8 @@ final class PhoneModel {
         chats = [:]
         perms = []
         agents = []
-        artifacts = nil
+        pickers = [:]
+        forgetListingRequests()
         menuReqs = []
         earlier = [:]
         historyReqs = [:]
@@ -589,6 +602,7 @@ final class PhoneModel {
             if wasConnected, state != .connected { for link in pluginPanes.values { link.dropped() } }
             if state != .connected {
                 links.forget()
+                forgetListingRequests()
                 consoleReqs = [:]
                 voiceClaimReq = nil
                 voice.end("Voice mode ended: the connection to the Mac dropped.")
@@ -727,6 +741,8 @@ final class PhoneModel {
             let known = Array(chats.values)
             let heldPlugins = Array(pluginPanes.values)
             reportedView = nil
+            // This connection's reqs start over, and the offer may now hold `plugin_ls`.
+            forgetListingRequests()
             layoutArrived(spaces, sessions: sessions)
             // This connection's reqs start over: everything unanswered goes again, in order.
             consoleReqs = [:]
@@ -899,10 +915,15 @@ final class PhoneModel {
         case let .settings(req, space, list):
             receivedSettings(list, for: space, req: req)
         case let .artifacts(req, list):
-            if let req, req == artifactReq {
-                artifactReq = nil
-                artifacts = list
-                Log.info("artifacts: \(list.count) listed")
+            if let req, let space = artifactReqs.removeValue(forKey: req) {
+                pickers[space, default: PickerListing()].artifacts = list
+                pickers[space]?.error = nil
+                Log.info("picker listing \(space): \(list.count) artifacts")
+            }
+        case let .plugins(req, list):
+            if let req, let space = pluginReqs.removeValue(forKey: req) {
+                pickers[space, default: PickerListing()].plugins = list
+                Log.info("picker listing \(space): \(list.count) plugins")
             }
         case let .ok(req):
             if let task = taskStopAsks.removeValue(forKey: req) { Log.info("task stop \(task): taken") }
@@ -968,9 +989,13 @@ final class PhoneModel {
             if let req, spaceReqs.remove(req) != nil {
                 spaceError = message
             }
-            if let req, req == artifactReq {
-                artifactReq = nil
-                artifacts = []
+            if let req, let space = artifactReqs.removeValue(forKey: req) {
+                pickers[space, default: PickerListing()].error = message
+                Log.info("picker listing \(space): artifacts refused: \(message)")
+            }
+            if let req, let space = pluginReqs.removeValue(forKey: req) {
+                pickerAsked[space] = nil
+                Log.info("picker listing \(space): plugins refused: \(message)")
             }
             if let req, let agent = agentReqs.removeValue(forKey: req) {
                 chats[agent]?.error = message
@@ -1248,6 +1273,7 @@ final class PhoneModel {
         syncWebPanes()
         syncBrowsers()
         syncPluginPanes()
+        relistPicker()
         dropGoneTerminals()
         showTerm()
         // One tray per agent pane and agent: a pane that stops showing an agent, or shows a
@@ -2204,13 +2230,13 @@ final class PhoneModel {
     }
 
     /// What the pane pill's + makes beside the shown pane.
-    enum NewPane: Equatable { case agent(String), terminal, browser, artifact(ArtifactInfo) }
+    enum NewPane: Equatable { case agent(String), terminal, browser, empty }
     /// A new pane right of `pane`, made as `kind` and shown once it is made.
     func newPane(beside pane: String, _ kind: NewPane) {
         Log.info("new pane beside \(pane): \(kind)")
         switch kind {
-        case let .artifact(info):
-            menuOp(showing: .pane) { .paneOpen(req: $0, pane: pane, dir: .right, url: nil, artifact: info.name, focus: false) }
+        case .empty:
+            split(pane, .right)
         case let .agent(agent):
             menuOp(showing: .pane, then: { [unowned self] in startPane($0, .agent, agent: agent) }) { .paneSplit(req: $0, pane: pane, dir: .right, focus: false) }
         case .terminal:
@@ -2256,13 +2282,66 @@ final class PhoneModel {
     }
     func switchView(_ pane: String, to view: ConversationView) { menuOp { .paneView(req: $0, pane: pane, to: view) } }
 
-    /// Ask for the artifacts `pane` may show: its own space's, else the shown space's.
-    func listArtifacts(for pane: String? = nil) {
-        guard let client else { return }
-        artifacts = nil
+    /// What `pane`'s picker lists: its space's plugin panes and artifacts.
+    func pickerListing(of pane: String) -> PickerListing {
+        spaceId(ofPane: pane).flatMap { pickers[$0] } ?? PickerListing()
+    }
+
+    /// Ask for what `pane`'s picker lists again.
+    func listPicker(forPane pane: String) {
+        if let space = spaceId(ofPane: pane) { listPicker(space) }
+    }
+
+    private func listPicker(_ space: String) {
+        guard let client, client.connection == .connected else { return }
+        pickerAsked[space] = Date()
         let req = client.req()
-        artifactReq = req
-        client.send(.artifactLs(req: req, space: pane.flatMap { spaceId(ofPane: $0) } ?? activeSpace?.id))
+        artifactReqs[req] = space
+        client.send(.artifactLs(req: req, space: space))
+        if serverOffer.has("plugin_ls") {
+            let req = client.req()
+            pluginReqs[req] = space
+            client.send(.pluginLs(req: req, space: space))
+        } else {
+            pickers[space]?.plugins = []
+        }
+        Log.info("picker listing \(space): asked\(serverOffer.has("plugin_ls") ? "" : ", wheeld has no plugin_ls")")
+    }
+
+    /// A layout may come with new artifacts or plugins (an agent made one and showed it), so a shown
+    /// space with an empty pane lists again, at most once in two seconds.
+    private func relistPicker() {
+        guard let space = activeSpace, space.allPanes.contains(where: { $0.kind == .empty }) else { return }
+        let wait = 2 - Date().timeIntervalSince(pickerAsked[space.id] ?? .distantPast)
+        guard wait > 0 else { return listPicker(space.id) }
+        pickerLater?.cancel()
+        pickerLater = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            if !Task.isCancelled { self?.listPicker(space.id) }
+        }
+    }
+
+    private func forgetListingRequests() {
+        artifactReqs = [:]
+        pluginReqs = [:]
+        pickerAsked = [:]
+        pickerLater?.cancel()
+    }
+
+    /// Turns empty pane `pane` into the picked item. Browser asks for its address first, so the view does that.
+    func open(_ item: PickerItem, in pane: String) {
+        switch item.kind {
+        case .terminal: setKind(pane, .terminal)
+        case .browser: setKind(pane, .browser)
+        case .agent: startPane(pane, .agent, agent: String(item.id.dropFirst("agent:".count)))
+        case .plugin:
+            let parts = item.id.dropFirst("plugin:".count).split(separator: "/", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { return }
+            menuOp { .paneSetKind(req: $0, pane: pane, kind: .plugin, plugin: PluginPaneRef(plugin: parts[0], pane: parts[1])) }
+        case .artifact:
+            guard let info = pickerListing(of: pane).artifacts?.first(where: { "artifact:\($0.id)" == item.id }) else { return }
+            setKind(pane, .web, artifact: info)
+        }
     }
 
     /// The other way `kind` can show its conversation: a chat for a terminal running Claude Code

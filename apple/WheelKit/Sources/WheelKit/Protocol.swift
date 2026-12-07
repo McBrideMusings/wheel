@@ -107,7 +107,7 @@ public enum ClientMsg: Sendable, Equatable {
     /// machine.
     /// `url` is the page a `browser` pane opens, refused for any other kind; with none, the daemon
     /// opens the `browser.homepage` setting as it resolves for that pane's space.
-    case paneSetKind(req: UInt64?, pane: String, kind: NewPaneKind, artifact: String? = nil, scope: ArtifactScope? = nil, url: String? = nil)
+    case paneSetKind(req: UInt64?, pane: String, kind: NewPaneKind, artifact: String? = nil, scope: ArtifactScope? = nil, url: String? = nil, plugin: PluginPaneRef? = nil)
     /// Start a terminal or an agent in a pane, whatever it showed going. `message` is an agent's
     /// first message. The daemon answers once the agent is ready or has given up, and with an
     /// error when it could not start.
@@ -170,6 +170,8 @@ public enum ClientMsg: Sendable, Equatable {
     /// The artifacts of `space` (the machine's only, with none), project first then machine: what a
     /// pane picker offers. Replies `artifacts`.
     case artifactLs(req: UInt64?, space: String?)
+    /// Every plugin package `space` can use; replies `plugins`.
+    case pluginLs(req: UInt64?, space: String?)
     /// The script plugin pane `pane` shows, read off disk now; replies `pluginSource`.
     case pluginSource(req: UInt64?, pane: String)
     /// Plugin pane `pane` reads `feed` with `params`; replies `feedUpdate` with the current value, then
@@ -368,11 +370,12 @@ public enum ClientMsg: Sendable, Equatable {
             o = ["op": "pane_close", "pane": pane]; put(req)
         case let .panePush(req, pane, on):
             o = ["op": "pane_push", "pane": pane, "on": on]; put(req)
-        case let .paneSetKind(req, pane, kind, artifact, scope, url):
+        case let .paneSetKind(req, pane, kind, artifact, scope, url, plugin):
             o = ["op": "pane_set_kind", "pane": pane, "kind": kind.rawValue]; put(req)
             if let artifact { o["artifact"] = artifact }
             if let scope { o["scope"] = scope.rawValue }
             if let url { o["url"] = url }
+            if let plugin { o["plugin"] = ["plugin": plugin.plugin, "pane": plugin.pane] }
         case let .paneInfo(req, pane):
             o = ["op": "pane_info", "pane": pane]; put(req)
         case let .spaceProcs(req, space):
@@ -425,6 +428,9 @@ public enum ClientMsg: Sendable, Equatable {
             if let session { o["session"] = session }
         case let .artifactLs(req, space):
             o = ["op": "artifact_ls"]; put(req)
+            if let space { o["space"] = space }
+        case let .pluginLs(req, space):
+            o = ["op": "plugin_ls"]; put(req)
             if let space { o["space"] = space }
         case let .pluginSource(req, pane):
             o = ["op": "plugin_source", "pane": pane]; put(req)
@@ -1450,6 +1456,8 @@ public enum ServerMsg: Sendable {
     case settings(req: UInt64?, space: String?, settings: [SettingInfo])
     /// Every artifact `artifactLs` asked for.
     case artifacts(req: UInt64?, artifacts: [ArtifactInfo])
+    /// Every plugin package `pluginLs` asked for.
+    case plugins(req: UInt64?, plugins: [PluginInfo])
     /// A plugin pane's script and its package's other `.luau` files by path: the reply to `pluginSource`
     /// (with its `req`), and sent unasked to every connection when the script or a module changes on disk.
     /// `chunk` names the script in error messages (`<plugin>/<script>`).
@@ -1534,7 +1542,7 @@ public enum ServerMsg: Sendable {
 
 extension ServerMsg: Decodable {
     private enum K: String, CodingKey {
-        case ev, buttons, req, stream, socket, notice, title, fields, kind, version, log_path, uptime_secs, `protocol`, compat, ops, terms, perms, id, pid, replay_bytes, data, mime, code, turn, state, events, event, agent, perm, choice, message, spaces, clients, pane, term, config, options, url, space, settings, now, board, conversations, more, commands, artifacts, context, footer, view, conversation, agents, shell_integration, login_path, logs, host, dirs, listen, addresses, port, fingerprint, problem, token, expires_ms, devices, device, credential, tools, result, contents, name, address, paired, command, window, to, status, space_status, sessions, path, error, roots, scope, cwd, builtins, edited, homes, checked, found, start, lines, action, arg, procs, login, full, level, text, brief, given, files, truncated, chunk, source, modules, feed, params, value, patch, stale, plugin, plugin_pane, origin, session, artifact, png, width, height, tasks, key, owner, server, done
+        case ev, buttons, req, stream, socket, notice, title, fields, kind, version, log_path, uptime_secs, `protocol`, compat, ops, terms, perms, id, pid, replay_bytes, data, mime, code, turn, state, events, event, agent, perm, choice, message, spaces, clients, pane, term, config, options, url, space, settings, now, board, conversations, more, commands, artifacts, context, footer, view, conversation, agents, shell_integration, login_path, logs, host, dirs, listen, addresses, port, fingerprint, problem, token, expires_ms, devices, device, credential, tools, result, contents, name, address, paired, command, window, to, status, space_status, sessions, path, error, roots, scope, cwd, builtins, edited, homes, checked, found, start, lines, action, arg, procs, login, full, level, text, brief, given, files, truncated, chunk, source, modules, feed, params, value, patch, stale, plugin, plugin_pane, origin, session, artifact, png, width, height, tasks, key, owner, server, done, plugins
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -1664,6 +1672,7 @@ extension ServerMsg: Decodable {
             self = .settings(req: req, space: try c.decodeIfPresent(String.self, forKey: .space),
                              settings: try c.decode([SettingInfo].self, forKey: .settings))
         case "artifacts": self = .artifacts(req: req, artifacts: try c.decode([ArtifactInfo].self, forKey: .artifacts))
+        case "plugins": self = .plugins(req: req, plugins: try c.decode([PluginInfo].self, forKey: .plugins))
         case "plugin_source":
             self = .pluginSource(req: req, pane: try c.decode(String.self, forKey: .pane), plugin: try c.decode(String.self, forKey: .plugin),
                                  pluginPane: try c.decode(String.self, forKey: .plugin_pane), chunk: try c.decodeIfPresent(String.self, forKey: .chunk) ?? "pane",
