@@ -1386,9 +1386,22 @@ impl Client {
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
                 this.sidebar_resizing = true;
+                this.log_sidebar_edge("pressed");
                 this.close_preview();
                 cx.notify();
             }))
+    }
+    /// Also appended to a file: the installed app keeps its log lines only in memory.
+    fn log_sidebar_edge(&mut self, what: &str) {
+        let line = format!("sidebar edge: {what} at width {}", self.sidebar_width);
+        if !cfg!(test) && let Some(home) = std::env::var_os("HOME") {
+            use std::io::Write;
+            let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(std::path::Path::new(&home).join("Library/Logs/wheel/sidebar-edge.log")) {
+                let _ = writeln!(file, "{at} {line}");
+            }
+        }
+        self.log(line);
     }
     /// The edge is dragged to window x `x`.
     pub(super) fn move_sidebar_edge(&mut self, x: f32) {
@@ -1397,6 +1410,7 @@ impl Client {
     /// The edge is let go: the width is saved with the window.
     pub(super) fn end_sidebar_edge(&mut self) {
         if std::mem::take(&mut self.sidebar_resizing) {
+            self.log_sidebar_edge("released");
             self.publish();
         }
     }

@@ -25,6 +25,8 @@
 //! - "edit" changes `src/a.rs` as item "call-2", asks `item/fileChange/requestApproval` and
 //!   reports `edit: <decision>`;
 //! - "reflect" streams the reasoning summary `pondering ` and `the question`;
+//! - "two line command" starts a command written over two lines as item "call-3" and leaves it
+//!   running;
 //! - "work slowly" works for 30 s unless interrupted;
 //! - "think then hold" streams the thought `thinking` at once, then holds for 10 s unless
 //!   interrupted;
@@ -568,6 +570,12 @@ async fn run_turn(state: Arc<State>, turn: String, prompt: String, policy: Strin
         done["status"] = json!("completed");
         out.notify("item/completed", at(json!({"item": done})));
         say("deleted");
+    }
+    if prompt.contains("two line command") {
+        let command = "/bin/bash -lc \"git status --short\nGOFLAGS=-buildvcs=false go test ./core/tracker\"";
+        let item = json!({"type": "commandExecution", "id": "call-3", "command": command, "cwd": "/tmp",
+            "commandActions": [], "status": "inProgress", "aggregatedOutput": null, "exitCode": null});
+        out.notify("item/started", at(json!({"item": item})));
     }
     if prompt.contains("work slowly") {
         for _ in 0..300 {
