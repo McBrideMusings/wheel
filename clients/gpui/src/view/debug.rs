@@ -528,6 +528,9 @@ impl Client {
                 if let Some(space) = q("space") {
                     self.show_space_anywhere(&space);
                 }
+                if let Some(width) = q("width").and_then(|w| w.parse::<f32>().ok()) {
+                    self.sidebar_width = crate::sidebar::width_at(width);
+                }
                 None
             }
             // Scroll the sidebar's list to `y` points (clamped to its range; `y=end` for the bottom).
@@ -563,6 +566,9 @@ impl Client {
                         Some("new") => self.press_title(&header::Hit::NewSpace),
                         Some("settings") => self.press_title(&header::Hit::Settings),
                         Some("add-host") => self.begin_add_server(),
+                        Some("filter") => self.open_sidebar_filter(),
+                        Some("filter-clear") => self.close_sidebar_filter(),
+                        Some("more") => self.toggle_sidebar_more(),
                         // A host's New Session and fold: `host=` names it, this window's host when absent.
                         Some("new-session") => {
                             let host = q("host").unwrap_or_else(|| self.server().to_owned());

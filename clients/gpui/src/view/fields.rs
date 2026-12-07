@@ -18,6 +18,7 @@ pub enum FieldId {
     SwitcherFilter,
     ConversationSearch,
     ProcessFilter,
+    SidebarFilter,
     SettingsSearch(Topic),
     SettingValue(SettingField),
 }
@@ -78,6 +79,9 @@ impl Client {
         if let Some(r) = &self.rename {
             open.push((FieldId::SpaceName, r.draft.clone(), String::new()));
         }
+        if let Some(f) = self.sidebar_filter.as_ref().filter(|f| f.typing && self.sidebar_shown()) {
+            open.push((FieldId::SidebarFilter, f.query.clone(), "Filter".into()));
+        }
         if let Some((pane, draft)) = &self.address_edit {
             open.push((FieldId::Address(pane.clone()), draft.clone(), crate::browser::PLACEHOLDER.into()));
         }
@@ -112,6 +116,7 @@ impl Client {
                 }
             }
             FieldId::ProcessFilter => self.procs.filter = text,
+            FieldId::SidebarFilter => self.filter_sidebar(text),
             FieldId::SettingsSearch(topic) => self.settings.page_mut(*topic).query = text,
             FieldId::SettingValue(field) => {
                 self.settings.type_text(field, &text);

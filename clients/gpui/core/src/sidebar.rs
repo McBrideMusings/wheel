@@ -5,7 +5,7 @@ use crate::layout::Rect;
 /// The sidebar's width until the person drags its edge.
 pub const WIDTH: f32 = crate::racks::desktop::SIDEBAR_WIDTH;
 /// The narrowest and widest a dragged sidebar goes.
-pub const MIN_WIDTH: f32 = 260.0;
+pub const MIN_WIDTH: f32 = 166.0;
 pub const MAX_WIDTH: f32 = 480.0;
 /// The width a drag to window x `x` gives, kept inside the limits.
 pub fn width_at(x: f32) -> f32 {
@@ -20,7 +20,7 @@ pub const ROW_GAP: f32 = 2.0;
 pub const PAD: f32 = 10.0;
 /// The top row's height: the traffic lights, the toggle, the eye, the ⌘ and the +.
 pub const TOP_H: f32 = crate::header::HEIGHT;
-/// The bottom row's height: Add Remote Host and Settings.
+/// The bottom row's height: the filter, New Session, Add Remote Host and Settings.
 pub const FOOT_H: f32 = TOP_H;
 /// A host's heading, and a session's divider under it.
 pub const HOST_H: f32 = 26.0;
@@ -147,30 +147,102 @@ pub struct Top {
     pub eye: Rect,
     pub palette: Rect,
     pub new: Rect,
+    /// The ••• that stands for the three when they would reach the toggle.
+    pub more: Rect,
+    pub collapsed: bool,
 }
 
-/// The bottom row's controls: Add Remote Host at the left edge, Settings at the right.
+/// The bottom row's controls: the filter at the left edge; New Session, Add Remote Host and
+/// Settings at the right. While filtering the field takes the row up to New Session.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Foot {
-    pub add_host: Rect,
-    pub settings: Rect,
+    /// The filter's button, or its field while filtering.
+    pub filter: Rect,
+    pub new_session: Rect,
+    pub add_host: Option<Rect>,
+    pub settings: Option<Rect>,
 }
 
-pub fn foot(sidebar: Rect) -> Foot {
+pub fn foot(sidebar: Rect, filtering: bool) -> Foot {
     let y = sidebar.y + sidebar.h - FOOT_H + (FOOT_H - BUTTON) / 2.0;
     let at = |x: f32| Rect { x, y, w: BUTTON, h: BUTTON };
-    Foot { add_host: at(sidebar.x + PAD), settings: at(sidebar.x + sidebar.w - PAD - BUTTON) }
+    let (left, right) = (sidebar.x + PAD, sidebar.x + sidebar.w - PAD);
+    if filtering {
+        let new_session = at(right - BUTTON);
+        return Foot { filter: Rect { w: new_session.x - 6.0 - left, ..at(left) }, new_session, add_host: None, settings: None };
+    }
+    Foot { filter: at(left), new_session: at(right - 3.0 * BUTTON - 8.0), add_host: Some(at(right - 2.0 * BUTTON - 4.0)), settings: Some(at(right - BUTTON)) }
+}
+
+/// The ••• menu a narrow sidebar's top row opens: its ids and titles, top to bottom.
+pub const MORE_ITEMS: [(&str, &str); 3] = [("views", "Views"), ("palette", "Command Palette"), ("new", "New Space")];
+
+pub const MORE_MENU_W: f32 = 170.0;
+
+/// Where that menu opens: under the ••• button, over the grid.
+pub fn more_menu(sidebar: Rect, fullscreen: bool) -> Rect {
+    let more = top(sidebar, fullscreen).more;
+    Rect { x: more.x + 1.0, y: more.y + more.h + 4.0, w: MORE_MENU_W, h: MORE_ITEMS.len() as f32 * MENU_ROW_H + 8.0 }
+}
+
+/// The bytes of `name` that hold `query`, ignoring case; none for an empty query or no match.
+pub fn match_range(name: &str, query: &str) -> Option<std::ops::Range<usize>> {
+    if query.is_empty() {
+        return None;
+    }
+    let lower = |c: char| c.to_lowercase().next().unwrap_or(c);
+    name.char_indices().find_map(|(start, _)| {
+        let mut rest = name[start..].char_indices();
+        let mut end = start;
+        for q in query.chars() {
+            let (i, c) = rest.next()?;
+            if lower(c) != lower(q) {
+                return None;
+            }
+            end = start + i + c.len_utf8();
+        }
+        Some(start..end)
+    })
+}
+
+/// `sections` cut to what holds `query`: a matching host keeps everything, a matching session its
+/// tabs, else a session keeps its matching tabs. Folds are open while filtering.
+pub fn filtered(sections: Vec<Section>, query: &str, host: impl Fn(&str) -> String, session: impl Fn(&str, &str) -> String, tab: impl Fn(&str, &str) -> String) -> Vec<Section> {
+    if query.is_empty() {
+        return sections;
+    }
+    let hit = |name: String| match_range(&name, query).is_some();
+    sections.into_iter().filter_map(|mut s| {
+        s.collapsed = false;
+        s.folded.clear();
+        if hit(host(&s.host)) {
+            return Some(s);
+        }
+        let key = s.host.clone();
+        s.sessions = std::mem::take(&mut s.sessions).into_iter().filter_map(|(id, tabs)| {
+            if hit(session(&key, &id)) {
+                return Some((id, tabs));
+            }
+            let tabs: Vec<String> = tabs.into_iter().filter(|t| hit(tab(&key, t))).collect();
+            (!tabs.is_empty()).then_some((id, tabs))
+        }).collect();
+        (!s.sessions.is_empty()).then_some(s)
+    }).collect()
 }
 
 pub fn top(sidebar: Rect, fullscreen: bool) -> Top {
     let y = sidebar.y + (TOP_H - BUTTON) / 2.0;
     let at = |x: f32| Rect { x, y, w: BUTTON, h: BUTTON };
     let right = sidebar.x + sidebar.w - PAD;
+    let toggle = at(sidebar.x + crate::header::toggle_x(fullscreen));
+    let eye = at(right - 3.0 * BUTTON - 8.0);
     Top {
-        toggle: at(sidebar.x + crate::header::toggle_x(fullscreen)),
+        collapsed: eye.x < toggle.x + toggle.w + 8.0,
+        toggle,
+        eye,
         new: at(right - BUTTON),
         palette: at(right - 2.0 * BUTTON - 4.0),
-        eye: at(right - 3.0 * BUTTON - 8.0),
+        more: at(right - BUTTON),
     }
 }
 
@@ -743,13 +815,34 @@ mod tests {
         let full = top(bar(), true);
         assert_eq!(full.toggle.x, crate::header::MARGIN, "in full screen the toggle sits at the left edge");
         let narrow = top(Rect { x: 0., y: 0., w: MIN_WIDTH, h: 600. }, false);
-        assert!(narrow.toggle.x + narrow.toggle.w < narrow.eye.x, "the narrowest sidebar keeps its buttons apart");
-        assert!(t.eye.x + t.eye.w < t.palette.x && t.palette.x + t.palette.w < t.new.x && t.new.x + t.new.w <= WIDTH);
-        assert!(t.new.y + t.new.h <= TOP_H);
-        let f = foot(bar());
+        assert!(!t.collapsed && narrow.collapsed, "the narrowest sidebar folds the three into one button");
+        assert!(narrow.toggle.x + narrow.toggle.w < narrow.more.x, "the narrowest sidebar keeps its buttons apart");
+        assert!(!top(Rect { x: 0., y: 0., w: 226., h: 600. }, false).collapsed);
+        assert!(top(Rect { x: 0., y: 0., w: 225., h: 600. }, false).collapsed);
         let list = list_rect(bar());
-        assert!(f.add_host.y >= list.y + list.h && f.settings.y + f.settings.h <= bar().y + bar().h, "the bottom row sits under the list");
-        assert!(f.add_host.x + f.add_host.w < f.settings.x);
+        for width in [MIN_WIDTH, WIDTH] {
+            let at = Rect { w: width, ..bar() };
+            let f = foot(at, false);
+            let (host, gear) = (f.add_host.unwrap(), f.settings.unwrap());
+            assert!(f.filter.y >= list.y + list.h && gear.y + gear.h <= at.y + at.h, "the bottom row sits under the list");
+            assert!(f.filter.x + f.filter.w < f.new_session.x && f.new_session.x < host.x && host.x < gear.x);
+            let typing = foot(at, true);
+            assert!(typing.filter.w > BUTTON && typing.filter.x + typing.filter.w < typing.new_session.x);
+        }
+    }
+
+    #[test]
+    fn the_filter_keeps_what_matches_and_opens_its_folds() {
+        let section = |host: &str| Section { host: host.into(), here: false, sessions: vec![("brook".into(), vec!["zsh".into(), "wheel".into()])], collapsed: true, folded: vec!["brook".into()] };
+        let cut = |q: &str| filtered(vec![section("Agent"), section("This Mac")], q, str::to_owned, |_, s| s.to_owned(), |_, t| t.to_owned());
+        let host = cut("ag");
+        assert_eq!((host.len(), host[0].host.as_str(), host[0].sessions[0].1.len(), host[0].collapsed, host[0].folded.len()), (1, "Agent", 2, false, 0));
+        assert_eq!(cut("BROO")[1].sessions[0].1.len(), 2);
+        assert_eq!(cut("whe")[0].sessions[0].1, vec!["wheel".to_owned()]);
+        assert!(cut("nothing").is_empty());
+        assert_eq!(match_range("Agent", "ag"), Some(0..2));
+        assert_eq!(match_range("café wheel", "É W"), Some(3..7));
+        assert_eq!(match_range("zsh", ""), None);
     }
 
     fn window(id: &str, x: f32, sidebar: bool) -> DropWindow {

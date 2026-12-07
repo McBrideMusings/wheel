@@ -31,3 +31,40 @@ fn dragging_the_edge_sets_the_sidebar_width(cx: &mut TestAppContext) {
     rig.cx.simulate_mouse_move(point(px(450.), px(200.)), None, Modifiers::default());
     assert_eq!(rig.window.update(&mut rig.cx, |c, _, _| c.sidebar_width).unwrap(), 300.);
 }
+
+#[gpui::test]
+fn a_narrow_sidebar_folds_its_buttons_and_the_filter_takes_typing(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (more, filter) = rig.window.update(&mut rig.cx, |c, _, cx| {
+        c.session_id = Some("n1".into());
+        c.set_sidebar(true);
+        c.sidebar_width = crate::sidebar::MIN_WIDTH;
+        cx.notify();
+        let r = c.sidebar_rect();
+        (crate::sidebar::top(r, false).more, crate::sidebar::foot(r, false).filter)
+    }).unwrap();
+    rig.cx.run_until_parked();
+    let click = |rig: &mut super::composer_tests::Rig, x: f32, y: f32| {
+        rig.cx.update(|window, cx| window.draw(cx).clear());
+        rig.cx.simulate_mouse_down(point(px(x), px(y)), MouseButton::Left, Modifiers::default());
+        rig.cx.simulate_mouse_up(point(px(x), px(y)), MouseButton::Left, Modifiers::default());
+        rig.cx.run_until_parked();
+    };
+    click(&mut rig, more.x + 10., more.y + 10.);
+    assert!(rig.window.update(&mut rig.cx, |c, _, _| c.sidebar_more).unwrap(), "••• opens its menu");
+    click(&mut rig, 100., 300.);
+    assert!(!rig.window.update(&mut rig.cx, |c, _, _| c.sidebar_more).unwrap(), "a press away closes it");
+    click(&mut rig, filter.x + 10., filter.y + 10.);
+    rig.cx.update(|window, cx| window.draw(cx).clear());
+    rig.cx.simulate_keystrokes("z q");
+    rig.cx.run_until_parked();
+    let held = rig.window.update(&mut rig.cx, |c, _, _| c.sidebar_filter.clone()).unwrap().expect("the filter is open");
+    assert_eq!((held.query.as_str(), held.typing), ("zq", true));
+    click(&mut rig, 600., 300.);
+    assert!(!rig.window.update(&mut rig.cx, |c, _, _| c.sidebar_filter.as_ref().unwrap().typing).unwrap(), "a press in the grid takes the keyboard back");
+    click(&mut rig, filter.x + 30., filter.y + 10.);
+    rig.cx.update(|window, cx| window.draw(cx).clear());
+    rig.cx.simulate_keystrokes("escape");
+    rig.cx.run_until_parked();
+    assert!(rig.window.update(&mut rig.cx, |c, _, _| c.sidebar_filter.is_none()).unwrap(), "Escape closes it");
+}

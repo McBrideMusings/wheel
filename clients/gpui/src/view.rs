@@ -502,6 +502,10 @@ pub struct Client {
     pub fullscreen: bool,
     /// Set while the sidebar's edge is held.
     sidebar_resizing: bool,
+    /// The sidebar's filter, while its field is open.
+    pub sidebar_filter: Option<sidebar::SidebarFilter>,
+    /// The narrow sidebar's ••• menu is open.
+    pub sidebar_more: bool,
     /// How far the sidebar's list is scrolled up, in points.
     pub sidebar_scroll: f32,
     /// The sidebar's symbols are in the cache.
@@ -662,7 +666,7 @@ impl Client {
             session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
-            sidebar_open: false, sidebar_width: crate::sidebar::WIDTH, fullscreen: false, sidebar_resizing: false, sidebar_collapsed: Default::default(), sidebar_scroll: 0., sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
+            sidebar_open: false, sidebar_width: crate::sidebar::WIDTH, fullscreen: false, sidebar_resizing: false, sidebar_filter: None, sidebar_more: false, sidebar_collapsed: Default::default(), sidebar_scroll: 0., sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
             window_name: None, name_edit: None, pending_show: None, title_set: String::new(), little: false, pump: None, next_pump: None,
         }
     }
@@ -2011,6 +2015,7 @@ impl Client {
     /// Give `pane` the keyboard: its native view, or the GPUI view for a pane GPUI draws. An
     /// embed's key (`<host>#<node>`) gives it to the embed, inside its plugin pane.
     pub fn focus_pane(&mut self, pane: &str) {
+        self.leave_sidebar_filter();
         for host in self.plugins.values_mut() {
             host.focused_embed = None;
         }
@@ -2122,6 +2127,9 @@ impl Client {
             if self.confirmation.is_none() {
                 return self.settings_key(&k.key);
             }
+        }
+        if self.sidebar_key(&k.key) {
+            return true;
         }
         // The sheet's own chord closes it, as the Swift app's toggle does.
         if self.shortcuts_open && let Some(chord) = crate::keymap::KeyChord::from_keystroke(k) && self.keymap.action(&chord) == Some("shortcuts") {
@@ -2490,7 +2498,7 @@ impl Client {
         let cwd = self.space().map(|s| s.cwd.clone()).unwrap_or_default();
         let at = |r: Rect| [f64::from(r.x), f64::from(r.y), f64::from(r.w), f64::from(r.h)];
         // The tray chip and its list, the edge bar and the toasts draw over every layer.
-        let over_all: Vec<Rect> = self.tray_holes().into_iter().chain(self.edge_bar()).chain(self.toast_frames.borrow().iter().copied()).collect();
+        let over_all: Vec<Rect> = self.tray_holes().into_iter().chain(self.edge_bar()).chain(self.toast_frames.borrow().iter().copied()).chain(self.sidebar_more_rect()).collect();
         let area = self.grid_area();
         for (n, layer) in layers.iter().enumerate() {
             let over: Vec<[f64; 4]> = layers[n + 1..].iter().filter_map(|l| l.card.as_ref().map(|c| c.frame)).chain(layer.card.as_ref().map(|c| c.grip)).chain(over_all.iter().copied()).map(at).collect();
@@ -3142,7 +3150,13 @@ impl Render for Client {
                 }
             }))
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.window_mouse_move(e, cx)))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, e: &MouseUpEvent, _, cx| this.window_mouse_up(e, cx)));
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, e: &MouseUpEvent, _, cx| this.window_mouse_up(e, cx)))
+            // Before any child takes the press: one outside the filter or the ••• menu leaves it.
+            .capture_any_mouse_down(cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                if this.sidebar_press_outside(f32::from(e.position.x), f32::from(e.position.y)) {
+                    cx.notify();
+                }
+            }));
         // The menu bar's File, View and Window items: a window handles only those that can run
         // now, so the menu greys out the rest, and its keys label them.
         for id in crate::main_menu::CATALOG.iter().copied().filter(|id| self.action_enabled(id)) {
@@ -3239,7 +3253,7 @@ impl Render for Client {
         if !little && self.sidebar_shown() && self.session_id.is_some() && !matches!(self.link, Link::Incompatible { .. }) {
             root = root.child(self.sidebar_element(cx)).child(self.sidebar_resize_strip(cx));
         }
-        root = root.children(self.preview_card()).children(self.pane_menu_overlay(cx)).children(self.message_menu_overlay(cx)).children(self.link_menu_overlay(cx)).children(self.title_overlays(cx)).children(self.space_menu_overlay(cx)).children(self.space_drop_outline()).children(self.drag_chip()).children(self.space_drag_capture(cx));
+        root = root.children(self.preview_card()).children(self.pane_menu_overlay(cx)).children(self.message_menu_overlay(cx)).children(self.link_menu_overlay(cx)).children(self.title_overlays(cx)).children(self.space_menu_overlay(cx)).children(self.sidebar_more_menu(cx)).children(self.space_drop_outline()).children(self.drag_chip()).children(self.space_drag_capture(cx));
         // While a card, a divider or a pane is dragged, a layer over the whole window takes the
         // pointer: a card's backdrop occludes the root, whose listeners hear only a pointer over nothing else.
         if self.card_drag.is_some() || self.drag.is_some() || self.sidebar_resizing || self.pane_drag.is_some() || self.tray_drag.is_some() || self.surface_holds_pointer() {

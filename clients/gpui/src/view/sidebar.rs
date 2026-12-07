@@ -173,8 +173,117 @@ impl Client {
             sections
         })
     }
+    /// What the filter holds; empty while it is closed.
+    fn sidebar_query(&self) -> &str {
+        self.sidebar_filter.as_ref().map_or("", |f| f.query.as_str())
+    }
+    /// The sections the filter leaves.
+    fn shown_sections(&self) -> Vec<sidebar::Section> {
+        let groups = crate::directory::groups();
+        sidebar::filtered(self.sidebar_sections(), self.sidebar_query(), |host| host_name(&groups, host), |host, session| self.sidebar_session_name(host, session), |host, space| {
+            if host == self.server() {
+                self.spaces.iter().find(|s| s.id == space).map(|s| crate::directory::Tab::of(s).name)
+            } else {
+                away_tab(&groups, host, space).map(|t| t.name.clone())
+            }.unwrap_or_default()
+        })
+    }
+    /// The filter's button: open the field, or give an open one the keyboard.
+    pub fn open_sidebar_filter(&mut self) {
+        self.press("sidebar filter".into());
+        self.cancel_rename();
+        self.sidebar_filter.get_or_insert_with(Default::default).typing = true;
+    }
+    /// The filter's ✕.
+    pub fn close_sidebar_filter(&mut self) {
+        self.sidebar_filter = None;
+        self.sidebar_scroll = 0.;
+    }
+    pub(super) fn filter_sidebar(&mut self, query: String) {
+        if let Some(f) = self.sidebar_filter.as_mut() {
+            f.query = query;
+            self.sidebar_scroll = 0.;
+        }
+    }
+    /// The keyboard leaves the filter: an empty one closes, any other keeps filtering.
+    pub(super) fn leave_sidebar_filter(&mut self) {
+        match self.sidebar_filter.as_mut() {
+            Some(f) if f.query.is_empty() => self.sidebar_filter = None,
+            Some(f) => f.typing = false,
+            None => {}
+        }
+    }
+    /// Escape closes the ••• menu or the filter being typed in; Return keeps what it filters.
+    pub(super) fn sidebar_key(&mut self, key: &str) -> bool {
+        if self.sidebar_more && key == "escape" {
+            self.sidebar_more = false;
+            return true;
+        }
+        if !self.sidebar_shown() || !self.sidebar_filter.as_ref().is_some_and(|f| f.typing) {
+            return false;
+        }
+        match key {
+            "escape" => self.close_sidebar_filter(),
+            "enter" => self.leave_sidebar_filter(),
+            _ => return false,
+        }
+        true
+    }
+    /// A press outside the ••• menu closes it, and one outside the filter's row takes the keyboard from it.
+    pub(super) fn sidebar_press_outside(&mut self, x: f32, y: f32) -> bool {
+        let mut changed = false;
+        let on_more = sidebar::top(self.sidebar_rect(), self.fullscreen).more;
+        if self.sidebar_more_rect().is_some_and(|r| !sidebar::contains(r, x, y) && !sidebar::contains(on_more, x, y)) {
+            self.sidebar_more = false;
+            changed = true;
+        }
+        if self.sidebar_filter.as_ref().is_some_and(|f| f.typing) && !sidebar::contains(sidebar::foot(self.sidebar_rect(), true).filter, x, y) {
+            self.leave_sidebar_filter();
+            changed = true;
+        }
+        changed
+    }
+    /// The ••• button.
+    pub fn toggle_sidebar_more(&mut self) {
+        self.press("sidebar more".into());
+        self.sidebar_more = !self.sidebar_more;
+    }
+    pub fn run_sidebar_more(&mut self, id: &str) {
+        self.sidebar_more = false;
+        self.press_title(&match id {
+            "views" => header::Hit::Mode,
+            "palette" => header::Hit::Palette,
+            _ => header::Hit::NewSpace,
+        });
+    }
+    /// Where the open ••• menu is.
+    pub(super) fn sidebar_more_rect(&self) -> Option<Rect> {
+        let r = self.sidebar_rect();
+        (self.sidebar_more && self.sidebar_shown() && sidebar::top(r, self.fullscreen).collapsed).then(|| sidebar::more_menu(r, self.fullscreen))
+    }
+    pub(super) fn sidebar_more_menu(&mut self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let at = self.sidebar_more_rect()?;
+        let mut list = div().absolute().left(px(at.x)).top(px(at.y)).w(px(at.w)).h(px(at.h)).py(px(4.)).rounded_lg().occlude()
+            .bg(rgb(crate::racks::SURFACE_CONTROL)).border_1().border_color(rgb(CARD_BORDER)).flex().flex_col().text_sm();
+        for (id, title) in sidebar::MORE_ITEMS {
+            let icon = match id {
+                "views" => self.symbol(header::VIEWS_ICON, 13., crate::racks::TEXT_SECONDARY).map(|s| s.into_any_element()),
+                "palette" => Some(div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("⌘").into_any_element()),
+                _ => self.symbol("plus", 13., crate::racks::TEXT_SECONDARY).map(|s| s.into_any_element()),
+            };
+            list = list.child(div().h(px(sidebar::MENU_ROW_H)).px(px(10.)).flex().items_center().gap(px(8.)).cursor_pointer().hover(|s| s.bg(rgb(crate::racks::SURFACE_RAISED)))
+                .child(div().w(px(16.)).flex().justify_center().children(icon))
+                .child(title)
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.run_sidebar_more(id);
+                    cx.notify();
+                })));
+        }
+        Some(list)
+    }
     fn sidebar_layout(&self) -> sidebar::Layout {
-        let sections = self.sidebar_sections();
+        let sections = self.shown_sections();
         let r = self.sidebar_rect();
         let content = sidebar::layout(&sections, r, 0.).content;
         sidebar::layout(&sections, r, self.sidebar_scroll.clamp(0., sidebar::max_scroll(content, r)))
@@ -195,7 +304,7 @@ impl Client {
     /// Scroll the sidebar's list by `dy` points (positive moves the list up), kept inside its range.
     pub fn scroll_sidebar(&mut self, dy: f32) {
         let r = self.sidebar_rect();
-        let content = sidebar::layout(&self.sidebar_sections(), r, 0.).content;
+        let content = sidebar::layout(&self.shown_sections(), r, 0.).content;
         self.sidebar_scroll = (self.sidebar_scroll + dy).clamp(0., sidebar::max_scroll(content, r));
     }
     /// The tab rows of this window's host, as drawn.
@@ -225,6 +334,8 @@ impl Client {
     pub fn set_sidebar(&mut self, open: bool) {
         if self.sidebar_open != open {
             self.sidebar_open = open;
+            self.sidebar_filter = None;
+            self.sidebar_more = false;
             self.log(format!("sidebar: {}", if open { "shown" } else { "hidden" }));
             self.cancel_space_drag(false);
             self.cancel_pane_drag();
@@ -299,6 +410,7 @@ impl Client {
         }
         if let Some((space, px0, py0)) = self.space_press.clone()
             && self.space_drag.is_none()
+            && self.sidebar_filter.is_none()
             && ((x - px0).powi(2) + (y - py0).powi(2)).sqrt() >= sidebar::DRAG_DISTANCE
         {
             self.begin_space_drag(&space, true, (x, y));
@@ -1347,7 +1459,10 @@ impl Client {
         json!({
             "open": self.sidebar_open, "shown": self.sidebar_shown(), "frame": [r.x, r.y, r.w, r.h], "rows": rows,
             "top": {"toggle": rect(top.toggle), "eye": rect(top.eye), "palette": rect(top.palette), "new": rect(top.new)},
-            "foot": {"add_host": rect(sidebar::foot(r).add_host), "settings": rect(sidebar::foot(r).settings)},
+            "foot": {"filter": rect(sidebar::foot(r, self.sidebar_filter.is_some()).filter), "new_session": rect(sidebar::foot(r, self.sidebar_filter.is_some()).new_session),
+                "add_host": sidebar::foot(r, self.sidebar_filter.is_some()).add_host.map(rect), "settings": sidebar::foot(r, self.sidebar_filter.is_some()).settings.map(rect)},
+            "filter": self.sidebar_filter.as_ref().map(|f| json!({"query": f.query, "typing": f.typing})),
+            "collapsed_top": top.collapsed, "more_open": self.sidebar_more, "width": self.sidebar_width,
             "scroll": self.sidebar_scroll, "content": placed.content, "list": [r.x, sidebar::TOP_H, r.w, sidebar::list_height(r)],
             "hosts": placed.hosts.iter().map(|(key, f)| {
                 let [new, fold] = sidebar::heading_buttons(*f);
@@ -1444,46 +1559,56 @@ impl Client {
                 this.press_title(&header::Hit::Sidebar);
                 cx.notify();
             })));
-        let mut eye = at(top.eye, "sidebar-views", "Views").relative()
-            .children(self.symbol(header::VIEWS_ICON, 13., racks::TEXT_PRIMARY))
-            .when(badge.shows(), |d| d.child(div().absolute().top(px(3.)).right(px(3.)).w(px(8.)).h(px(8.)).rounded_full().bg(rgb(dot))));
-        eye = eye.cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+        let views_dot = |d: gpui::Stateful<gpui::Div>| d.when(badge.shows(), |d| d.child(div().absolute().top(px(3.)).right(px(3.)).w(px(8.)).h(px(8.)).rounded_full().bg(rgb(dot))));
+        // A square button that runs `press`.
+        let button = |rect: Rect, id: &'static str, tip: &'static str, press: fn(&mut Self), cx: &mut Context<Self>| at(rect, id, tip).cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                this.press_title(&header::Hit::Mode);
+                press(this);
                 cx.notify();
             }));
-        bar = bar.child(eye);
-        bar = bar.child(at(top.palette, "sidebar-palette", "Command palette").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
-            .child(div().text_size(px(15.)).line_height(px(15.)).text_color(rgb(racks::TEXT_CODE)).child("⌘"))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                cx.stop_propagation();
-                this.press_title(&header::Hit::Palette);
-                cx.notify();
-            })));
-        bar = bar.child(at(top.new, "sidebar-new", "New space").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
-            .children(self.symbol("plus", 13., racks::TEXT_PRIMARY))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                cx.stop_propagation();
-                this.press_title(&header::Hit::NewSpace);
-                cx.notify();
-            })));
+        if top.collapsed {
+            bar = bar.child(views_dot(button(top.more, "sidebar-more", "More", Self::toggle_sidebar_more, cx)).children(self.symbol("ellipsis", 14., racks::TEXT_PRIMARY)));
+        } else {
+            bar = bar.child(views_dot(button(top.eye, "sidebar-views", "Views", |c| c.press_title(&header::Hit::Mode), cx)).children(self.symbol(header::VIEWS_ICON, 13., racks::TEXT_PRIMARY)));
+            bar = bar.child(button(top.palette, "sidebar-palette", "Command palette", |c| c.press_title(&header::Hit::Palette), cx)
+                .child(div().text_size(px(15.)).line_height(px(15.)).text_color(rgb(racks::TEXT_CODE)).child("⌘")));
+            bar = bar.child(button(top.new, "sidebar-new", "New space", |c| c.press_title(&header::Hit::NewSpace), cx).children(self.symbol("plus", 13., racks::TEXT_PRIMARY)));
+        }
 
-        let foot = sidebar::foot(r);
-        bar = bar.child(at(foot.add_host, "sidebar-add-host", "Add Remote Host").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
-            .children(self.symbol("globe", 13., racks::TEXT_SECONDARY))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                cx.stop_propagation();
-                this.begin_add_server();
-                cx.notify();
-            })));
-        bar = bar.child(at(foot.settings, "sidebar-settings", "Settings").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
-            .children(self.symbol("gearshape", 13., racks::TEXT_SECONDARY))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                cx.stop_propagation();
-                this.press_title(&header::Hit::Settings);
-                cx.notify();
-            })));
+        let foot = sidebar::foot(r, self.sidebar_filter.is_some());
+        let query = self.sidebar_query().to_owned();
+        if self.sidebar_filter.is_some() {
+            let f = foot.filter;
+            bar = bar.child(div().id("sidebar-filter-field").absolute().left(px(f.x - r.x)).top(px(f.y - r.y)).w(px(f.w)).h(px(f.h)).rounded_full().bg(rgb(racks::SURFACE_RAISED))
+                .px(px(7.)).flex().items_center().gap(px(5.)).text_size(px(13.)).cursor_text()
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.open_sidebar_filter();
+                    cx.notify();
+                }))
+                .child(filter_mark())
+                .child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().child(self.field_element(&super::fields::FieldId::SidebarFilter, &query)))
+                .child(div().id("sidebar-filter-clear").flex_none().cursor_pointer().w(px(14.)).h(px(14.)).rounded_full().bg(rgb(racks::TEXT_PRIMARY)).flex().items_center().justify_center()
+                    .text_size(px(8.)).font_weight(FontWeight::BOLD).text_color(rgb(racks::SURFACE_RAISED)).child("✕")
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.close_sidebar_filter();
+                        cx.notify();
+                    }))));
+        } else {
+            bar = bar.child(button(foot.filter, "sidebar-filter", "Filter", Self::open_sidebar_filter, cx).children(self.symbol("line.3.horizontal.decrease.circle", 14., racks::TEXT_SECONDARY)));
+        }
+        bar = bar.child(button(foot.new_session, "sidebar-new-session", "New Session", |c| {
+            let host = c.server().to_owned();
+            c.sidebar_new_session(&host);
+        }, cx).children(self.symbol("plus.rectangle.on.rectangle", 13., racks::TEXT_SECONDARY)));
+        if let Some(rect) = foot.add_host {
+            bar = bar.child(button(rect, "sidebar-add-host", "Add Remote Host", Self::begin_add_server, cx).children(self.symbol("globe", 13., racks::TEXT_SECONDARY)));
+        }
+        if let Some(rect) = foot.settings {
+            bar = bar.child(button(rect, "sidebar-settings", "Settings", |c| c.press_title(&header::Hit::Settings), cx).children(self.symbol("gearshape", 13., racks::TEXT_SECONDARY)));
+        }
 
         // The list between the top row and the bottom row scrolls; what is outside it is not built.
         let list_h = sidebar::list_height(r);
@@ -1494,7 +1619,7 @@ impl Client {
             let group = groups.iter().find(|g| &g.key == key);
             let up = group.is_none_or(|g| g.up);
             let colour = if up { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY };
-            let name = if key == "local" { "This Mac".to_owned() } else { group.map_or_else(|| key.clone(), |g| g.name.clone()) };
+            let name = host_name(&groups, key);
             let folded = self.sidebar_collapsed.contains(key);
             let hover = gpui::SharedString::from(format!("sidebar-host-{key}"));
             let [new, fold] = sidebar::heading_buttons(*rect);
@@ -1504,7 +1629,7 @@ impl Client {
             inner = inner.child(div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).group(hover.clone())
                 .child(div().size_full().px(px(10.)).pr(px(2. * sidebar::HEAD_BUTTON + 8.)).flex().items_center().gap(px(8.))
                     .child(div().w(px(racks::desktop::SIDEBAR_TILE)).flex_none().flex().justify_center().children(self.symbol(group.map_or("laptopcomputer", |g| g.icon()), 14., colour)))
-                    .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(colour)).child(name)))
+                    .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(colour)).child(lit(&name, &query))))
                 .when(up, |d| d.child(button(format!("sidebar-host-new-{key}"), new, "New Session")
                     .invisible().group_hover(hover.clone(), |s| s.visible())
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
@@ -1543,7 +1668,7 @@ impl Client {
                 }))
                 .child(div().size_full().px(px(10.)).pr(px(2. * sidebar::HEAD_BUTTON + 8.)).flex().items_center()
                     .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_TERTIARY))
-                        .child(self.sidebar_session_name(&label.host, &label.session))))
+                        .child(lit(&self.sidebar_session_name(&label.host, &label.session), &query))))
                 .when(up, |d| d.child(button(format!("sidebar-session-new-{}-{}", label.host, label.session), new, "New Tab")
                     .invisible().group_hover(hover.clone(), |s| s.visible())
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
@@ -1578,7 +1703,7 @@ impl Client {
                 Some(rn) => div().flex_1().min_w(px(0.)).flex().flex_col().child(
                     div().h(px(20.)).px(px(4.)).rounded_sm().bg(rgb(racks::BG_PANE)).border_1().border_color(rgb(ACCENT)).overflow_hidden().whitespace_nowrap().text_xs().flex().items_center()
                         .child(self.field_element(&super::fields::FieldId::SpaceName, &rn.draft))).into_any_element(),
-                None => sidebar_name(&tab.name, if active { racks::TEXT_PRIMARY } else { racks::TEXT_CODE }),
+                None => sidebar_name(&tab.name, &query, if active { racks::TEXT_PRIMARY } else { racks::TEXT_CODE }),
             };
             let el = self.sidebar_tab(&tab, rr, r, active, cx)
                 .group(group.clone())
@@ -1630,7 +1755,7 @@ impl Client {
         for row in placed.away.iter().filter(|row| sidebar::in_list(row.rect, r)) {
             let Some(tab) = away_tab(&groups, &row.host, &row.id) else { continue };
             let up = groups.iter().find(|g| g.key == row.host).is_none_or(|g| g.up);
-            let mut el = self.sidebar_tab(tab, row.rect, r, false, cx).child(sidebar_name(&tab.name, if up { racks::TEXT_CODE } else { racks::TEXT_TERTIARY }));
+            let mut el = self.sidebar_tab(tab, row.rect, r, false, cx).child(sidebar_name(&tab.name, &query, if up { racks::TEXT_CODE } else { racks::TEXT_TERTIARY }));
             if up {
                 let row = row.clone();
                 el = el.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
@@ -1855,8 +1980,35 @@ fn describe_away(away: &PaneAway) -> String {
 }
 
 /// A tab row's name, cut with an ellipsis so it never moves the ••• beside it.
-fn sidebar_name(name: &str, colour: u32) -> gpui::AnyElement {
-    div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).text_color(rgb(colour)).child(name.to_owned()).into_any_element()
+/// The filter's field while it is open: what it holds, and whether it has the keyboard.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SidebarFilter {
+    pub query: String,
+    pub typing: bool,
+}
+
+fn host_name(groups: &[crate::directory::Group], key: &str) -> String {
+    if key == "local" {
+        return "This Mac".into();
+    }
+    groups.iter().find(|g| g.key == key).map_or_else(|| key.to_owned(), |g| g.name.clone())
+}
+
+/// The open filter's mark: three shortening bars cut out of a disc (the renderer fills a `.circle.fill` symbol solid).
+fn filter_mark() -> gpui::Div {
+    let bar = |w: f32| div().w(px(w)).h(px(1.)).bg(rgb(crate::racks::SURFACE_RAISED));
+    div().flex_none().w(px(14.)).h(px(14.)).rounded_full().bg(rgb(crate::racks::TEXT_PRIMARY)).flex().flex_col().items_center().justify_center().gap(px(1.5))
+        .child(bar(8.)).child(bar(5.)).child(bar(2.))
+}
+
+/// `name` with the part the filter matched in the accent colour.
+fn lit(name: &str, query: &str) -> gpui::StyledText {
+    let found = sidebar::match_range(name, query).map(|range| (range, gpui::HighlightStyle { color: Some(rgb(ACCENT).into()), ..Default::default() }));
+    gpui::StyledText::new(name.to_owned()).with_highlights(found)
+}
+
+fn sidebar_name(name: &str, query: &str, colour: u32) -> gpui::AnyElement {
+    div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).text_color(rgb(colour)).child(lit(name, query)).into_any_element()
 }
 
 fn away_tab<'a>(groups: &'a [crate::directory::Group], host: &str, space: &str) -> Option<&'a crate::directory::Tab> {
