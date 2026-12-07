@@ -4435,6 +4435,27 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
     ensure!(shown(window, cx)?.1.as_deref() == Some(sb3.as_str()), "a click on sb3's row did not show sb3");
     let (sb3_pane, sb3_rect) = window.update(cx, |c, _, _| c.scene().0.first().map(|p| (p.leaf.id.clone(), p.rect)))?.ok_or_else(|| anyhow::anyhow!("sb3 shows no pane"))?;
     let grab = [f64::from(sb3_rect.x + 60.), f64::from(sb3_rect.y + TITLE / 2.)];
+    // With the sidebar each pane's title line is in the window's title bar. AppKit must leave that
+    // strip to the app, or a press on a pane's handle moves the window (and a posted event, which
+    // AppKit's own drag never sees, could not show it).
+    let title_bar = window.update(cx, |c, _, _| c.state_json()["title"]["bar"].clone())?;
+    ensure!(title_bar["left_to_app"] == true && title_bar["strip"][3].as_f64().is_some_and(|h| h > 0.), "AppKit keeps a title-bar strip it would drag the window from: {title_bar}");
+    ensure!(sb3_rect.y < wheel_gpui::header::HEIGHT, "sb3's pane header is not in the title row at {sb3_rect:?}");
+    // The strip has no dead part: the margin above the header and the gap right of the sidebar move the window too.
+    let margin = [f64::from(sb3_rect.x + 30.), 1.];
+    native.call(json!({"op":"post_mouse","kind":"down","point":margin}));
+    native.call(json!({"op":"post_mouse","kind":"up","point":margin}));
+    tick(cx, 50).await;
+    let margin_presses = window.update(cx, |c, _, _| c.state_json()["presses"].clone())?;
+    ensure!(margin_presses.as_array().is_some_and(|p| p.iter().any(|p| p == "window drag from title strip")), "a press in the margin above sb3's header did not move the window: presses {margin_presses}");
+    // A press on the header's empty part, right of the handle and left of its buttons, is title bar.
+    let header_gap = [f64::from(sb3_rect.x + sb3_rect.w * 0.55), grab[1]];
+    native.call(json!({"op":"post_mouse","kind":"down","point":header_gap}));
+    native.call(json!({"op":"post_mouse","kind":"up","point":header_gap}));
+    tick(cx, 50).await;
+    let presses = window.update(cx, |c, _, _| c.state_json()["presses"].clone())?;
+    let drags = |presses: &Value, who: &str| presses.as_array().map_or(0, |p| p.iter().filter(|p| p.as_str() == Some(who)).count());
+    ensure!(drags(&presses, "window drag from title strip") == 2 && sidebar_state(cx)?["pane_drag"].is_null(), "a press on sb3's empty header did not move the window a second time: presses {presses}");
     let sb4_at = centre(row_frame(&sidebar_state(cx)?, &sb4).unwrap());
     native.call(json!({"op":"post_mouse","kind":"down","point":grab}));
     native.call(json!({"op":"post_mouse","kind":"drag","point":[grab[0] - 10., grab[1]]}));
@@ -4443,6 +4464,9 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
     draw(window, Some(output.join("client-pane-drag.png")), cx)?;
     let pane_dragging = sidebar_state(cx)?;
     let sb4_row = pane_dragging["rows"].as_array().unwrap().iter().find(|r| r["id"] == sb4).cloned().unwrap_or_default();
+    let presses = window.update(cx, |c, _, _| c.state_json()["presses"].clone())?;
+    ensure!(drags(&presses, "window drag from title strip") == 2, "the press on sb3's handle moved the window: presses {presses}");
+    ensure!(presses.as_array().is_some_and(|p| p.iter().filter(|p| p.as_str().is_some_and(|p| p.starts_with(&format!("pane {sb3_pane} at")))).count() >= 2), "the press on sb3's handle never reached the pane (focus): presses {presses}");
     ensure!(pane_dragging["pane_drag"]["pane"] == sb3_pane && sb4_row["pane_over"] == true && pane_dragging["pane_drag"]["hint"].as_str().is_some_and(|h| h.contains("to the end of “sb4”")), "the pane drag did not aim at sb4's row: {}", pane_dragging["pane_drag"]);
     native.call(json!({"op":"post_mouse","kind":"up","point":sb4_at}));
     pump(&mut connection, 1000, &mut layouts, window, cx).await?;
@@ -9979,6 +10003,15 @@ async fn restore_check(file: &std::path::Path, frames: (&[f32], &[f32]), session
     tick(cx, 500).await;
     let on_display = (bounds_of(handles.0, cx)?, bounds_of(handles.1, cx)?);
     let little_native = little.update(cx, |c, _, _| c.native())?;
+    // The little window's strip is its title bar: AppKit leaves it to the app, and its empty part moves the window.
+    let (little_bar, little_w) = little.update(cx, |c, w, _| (c.state_json()["title"]["bar"].clone(), f64::from(f32::from(w.viewport_size().width))))?;
+    ensure!(little_bar["left_to_app"] == true, "AppKit keeps the little window's title bar: {little_bar}");
+    let strip_gap = [little_w * 0.6, 12.];
+    little_native.call(json!({"op":"post_mouse","kind":"down","point":strip_gap}));
+    little_native.call(json!({"op":"post_mouse","kind":"up","point":strip_gap}));
+    tick(cx, 50).await;
+    let little_presses = little.update(cx, |c, _, _| c.state_json()["presses"].clone())?;
+    ensure!(little_presses.as_array().is_some_and(|p| p.iter().any(|p| p == "window drag from little strip")), "a press on the little window's strip did not move it: {little_presses}");
     let little_frame: Vec<f32> = wheel_gpui::appkit::window::frame(little_native.ns_view()).map(|p| p.frame.iter().map(|v| *v as f32).collect()).unwrap_or_default();
     let names = |s: &Saved, session: Option<&str>, bounds: &[f32]| s.windows.iter().any(|w| w.session.as_deref() == session && w.place.as_ref().is_some_and(|p| near(&p.frame, bounds)));
     let mut saved = Saved::load(Some(&file));

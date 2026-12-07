@@ -289,6 +289,11 @@ unsafe fn build_classes() {
             );
 
             decl.add_method(
+                sel!(_opaqueRectForWindowMoveWhenInTitlebar),
+                opaque_rect_for_window_move_when_in_titlebar as extern "C" fn(&Object, Sel) -> NSRect,
+            );
+
+            decl.add_method(
                 sel!(characterIndexForPoint:),
                 character_index_for_point as extern "C" fn(&Object, Sel, NSPoint) -> u64,
             );
@@ -2855,6 +2860,12 @@ extern "C" fn view_did_change_effective_appearance(this: &Object, _: Sel) {
         // notifying appearance observers.
         state.lock().move_traffic_light();
     }
+}
+
+// The whole view is app content to AppKit's title-bar drag, so a press under a transparent
+// title bar reaches GPUI and only `start_window_move` moves the window.
+extern "C" fn opaque_rect_for_window_move_when_in_titlebar(this: &Object, _: Sel) -> NSRect {
+    unsafe { msg_send![this, bounds] }
 }
 
 extern "C" fn accepts_first_mouse(this: &Object, _: Sel, _: id) -> BOOL {

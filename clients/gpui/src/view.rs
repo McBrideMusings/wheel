@@ -1368,6 +1368,10 @@ impl Client {
     pub fn card_press(&mut self, pane: &str, resize: bool, x: f32, y: f32) {
         self.card_drag = Some(CardDrag { pane: pane.to_owned(), resize, start: (x, y), delta: (0., 0.) });
     }
+    /// Whether a pane's title handle was drawn over (`x`, `y`) in the last frame.
+    pub fn over_pane_handle(&self, x: f32, y: f32) -> bool {
+        self.controls.borrow().iter().any(|c| c.id == "pane-handle" && c.bounds.contains(&Point { x: px(x), y: px(y) }))
+    }
     /// Whether `pane` is the only pane of a popped card, whose header then moves the card.
     pub fn alone_in_card(&self, pane: &str) -> bool {
         self.space_holding(pane).and_then(|s| s.popped.iter().find(|t| t.holds(pane))).is_some_and(|t| leaves_of(t).len() == 1)
@@ -3266,7 +3270,7 @@ impl Render for Client {
         if little {
             root = root.child(self.little_strip(cx));
         } else {
-            root = root.child(self.title_element(cx));
+            root = root.child(self.title_strip(cx)).child(self.title_element(cx));
             // The row along the bottom edge: the usage strip, the reading's age, refresh and the
             // connection mark (ADR-0034, ADR-0064).
             root = root.child(self.bottom_row(window, cx));

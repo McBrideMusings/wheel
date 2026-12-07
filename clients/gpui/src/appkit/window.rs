@@ -226,3 +226,41 @@ mod tests {
         assert!(!move_to(null, [0., 0.]) && !fit(null, None, None) && !pin(null, true) && !grow(null, [0.; 4], [0., 0.], true));
     }
 }
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGSGetRegionBounds(region: *const c_void, bounds: *mut NSRect) -> i32;
+}
+
+/// The strip AppKit would drag the window from (window points, y up; empty for a window it never
+/// drags) and whether it leaves every press there to the app: the region of content AppKit treats
+/// as app-owned covers the strip. None when the window is gone or AppKit no longer answers the
+/// private selectors this asks, which a check counts as a failure, never a pass.
+pub fn title_bar_left_to_app(ptr: *mut c_void) -> Option<(bool, [f64; 4])> {
+    use objc2::{msg_send, runtime::{NSObjectProtocol as _, Sel}, sel};
+    let view = view(ptr)?;
+    let window = view.window()?;
+    let (frame_sel, region_sel): (Sel, Sel) = (sel!(_draggableFrame), sel!(_regionForOpaqueViewsBlockingDraggableFrame:));
+    if !window.respondsToSelector(frame_sel) || !window.respondsToSelector(region_sel) {
+        return None;
+    }
+    // SAFETY: both selectors exist on this NSWindow (checked above) with these signatures
+    // (`-(NSRect)_draggableFrame`, `-(CGSRegionObj)_regionForOpaqueViewsBlockingDraggableFrame:(NSRect)`).
+    let strip: NSRect = unsafe { msg_send![&*window, _draggableFrame] };
+    let at = [strip.origin.x, strip.origin.y, strip.size.width, strip.size.height];
+    if strip.size.width <= 0. || strip.size.height <= 0. {
+        // A window AppKit never drags (not movable, or full screen) leaves the strip to the app.
+        return Some((true, at));
+    }
+    let region: *const c_void = unsafe { msg_send![&*window, _regionForOpaqueViewsBlockingDraggableFrame: strip] };
+    if region.is_null() {
+        return Some((false, at));
+    }
+    let mut owned = NSRect::ZERO;
+    // SAFETY: `region` is the CGSRegion AppKit just returned, alive in the current autorelease pool.
+    if unsafe { CGSGetRegionBounds(region, &mut owned) } != 0 {
+        return None;
+    }
+    let (s, o) = (strip, owned);
+    Some((o.origin.x <= s.origin.x && o.origin.y <= s.origin.y && o.origin.x + o.size.width >= s.origin.x + s.size.width && o.origin.y + o.size.height >= s.origin.y + s.size.height, at))
+}

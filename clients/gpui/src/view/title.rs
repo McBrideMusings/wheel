@@ -452,15 +452,41 @@ impl Client {
         base.bg(rgb(glyph.bg)).children(mark)
     }
 
+    /// A press on chrome that stands for the window's title bar: one press moves the window, a
+    /// double press zooms it. AppKit moves the window from no press of its own (the content view
+    /// claims the whole title bar, `vendor/gpui_macos/README.md`), so the title strip and a little
+    /// window's strip each call this, and nothing else moves it.
+    pub(super) fn window_drag(&mut self, from: &str, e: &MouseDownEvent, window: &mut Window) {
+        let zoom = e.click_count >= 2;
+        self.press(format!("window {} from {from}", if zoom { "zoom" } else { "drag" }));
+        // A hidden window never moves or zooms; the press above is what a check reads.
+        if self.hidden {
+            return;
+        }
+        if zoom { window.titlebar_double_click() } else { window.start_window_move() }
+    }
+
+    /// The window's whole top strip, the height AppKit would drag a window from, under everything
+    /// else: a press that nothing above it took moves the window, except one on a pane's title handle,
+    /// which moves the pane. Drawn across the window so no part of the strip (the margin above a
+    /// pane's header, the gap between panes, an empty or stopped view) is dead.
+    pub(super) fn title_strip(&self, cx: &mut Context<Self>) -> gpui::Div {
+        div().absolute().left_0().top_0().w(px(self.win.viewport.0)).h(px(header::HEIGHT))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, window, _| {
+                if !this.over_pane_handle(f32::from(e.position.x), f32::from(e.position.y)) {
+                    this.window_drag("title strip", e, window);
+                }
+            }))
+    }
+
     /// The row: its pills and buttons.
     pub(super) fn title_element(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         self.warm_sidebar_symbols();
         let row = self.title_row();
         // While the sidebar shows, the grid rises into the row's place, and only the sidebar's top row is title bar.
         let w = if self.sidebar_shown() { self.sidebar_rect().w } else { self.win.viewport.0 };
-        // The row is the window's title bar: a press on its empty part drags the window, a double press zooms it.
         let mut bar = div().absolute().left_0().top_0().w(px(w)).h(px(header::HEIGHT)).bg(rgb(racks::WINDOW_BG))
-            .on_mouse_down(MouseButton::Left, |e: &MouseDownEvent, window, _| if e.click_count >= 2 { window.titlebar_double_click() } else { window.start_window_move() });
+;
         // A hairline between two tabs neither of which is shown, as Rex separates its tabs.
         let mut prev_tab: Option<bool> = None;
         for chip in row.chips {
@@ -1052,7 +1078,7 @@ impl Client {
     /// rows, the mode and the pin.
     pub fn title_json(&self) -> Value {
         let row = self.title_row();
-        json!({
+        let mut state = json!({
             "buttons": self.title_buttons.iter().map(|(space, list)| (space.clone(), json!(list))).collect::<serde_json::Map<_, _>>(),
             "strips": self.strips.iter().map(|(space, text)| (space.clone(), json!(text))).collect::<serde_json::Map<_, _>>(),
             "strip_line": self.strip_line().map(|runs| runs.iter().map(|r| r.text.as_str()).collect::<String>()),
@@ -1063,7 +1089,10 @@ impl Client {
             "pinned": self.win.pinned,
             "place": crate::windows::with(|r| r.places.get(&self.window_id).cloned()),
             "connection_badge": self.connection_badge().1,
-        })
+        });
+        // The strip AppKit would drag the window from and whether it leaves it to the app (null: AppKit would not say).
+        state["bar"] = crate::appkit::window::title_bar_left_to_app(self.native.ns_view()).map_or(Value::Null, |(left, strip)| json!({"left_to_app": left, "strip": strip}));
+        state
     }
     /// The frames `GET /geometry` `title_buttons` lists, by the Swift ids.
     pub fn title_button_frames(&self) -> serde_json::Map<String, Value> {
