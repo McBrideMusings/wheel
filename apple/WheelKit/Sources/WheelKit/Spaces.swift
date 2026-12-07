@@ -220,7 +220,8 @@ public enum Dir: String, Sendable, CaseIterable {
 public enum NewPaneKind: String, Sendable, CaseIterable {
     /// `web` needs an artifact's name, sent beside it as `artifact` with an optional `scope`;
     /// `browser` takes an optional `url` and opens the `browser.homepage` setting without one.
-    case empty, terminal, web, browser
+    /// `plugin` needs the plugin pane to show, sent beside it as `plugin`.
+    case empty, terminal, web, browser, plugin
 }
 
 /// What `pane_start` puts in a pane: a shell, or an agent running the daemon's agent

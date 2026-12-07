@@ -20,8 +20,8 @@ struct SpaceCarousel: View {
     @State private var settingsShown: SettingsOpening?
     /// The on-screen keyboard is up: the pane pill hides (HANDOFF.md §4.1).
     @State private var keyboardUp = false
-    /// The pane pill's + asked for an artifact to open beside the shown pane.
-    @State private var pickingArtifact = false
+    /// The pane on screen, set once a page change has closed the last page's keyboard: its picker may take it.
+    @State private var keysPane: String?
 
     var body: some View {
         GeometryReader { geo in
@@ -113,11 +113,9 @@ struct SpaceCarousel: View {
             .onChange(of: shownPageName(pages: pages), initial: true) { _, name in Log.info("page name: \(name ?? "none")") }
             .onChange(of: panesOpen) { _, open in Log.info("panes list \(open ? "open" : "closed"): \(panes.count) panes") }
             .modifier(KeyboardWatch(up: $keyboardUp))
-            .sheet(isPresented: $pickingArtifact) {
-                ArtifactPicker(model: model) { info in
-                    pickingArtifact = false
-                    if let beside = besidePane { model.newPane(beside: beside, .artifact(info)) }
-                }
+            .onChange(of: panesOpen || overviewOpen ? nil : shownPane(pages: pages), initial: true) { _, shown in
+                // After this update's other changes, the page change's closing of the keyboard among them.
+                Task { @MainActor in keysPane = shown }
             }
         }
         .onChange(of: model.activeSpace?.id) { _, _ in panesOpen = false }
@@ -131,7 +129,7 @@ struct SpaceCarousel: View {
             if let space = model.activeSpace, let open, open != space.focus { model.focus(space: space.id, pane: open) }
         }
         .onChange(of: page) { _, new in
-            // Another page closes the keyboard; nothing on the new page takes it until a tap.
+            // Another page closes the keyboard; only an empty pane's picker takes it again without a tap.
             let closed = UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             Log.info("page \(new ?? "none"): keyboard \(closed ? "closed" : "was not up")")
             // A swipe: tell the daemon, so the Mac's focus follows.
@@ -240,6 +238,8 @@ struct SpaceCarousel: View {
             PluginPage(model: model, pane: link.pane, plugin: link.plugin)
         } else if let web = model.webPanes[pane.id] {
             WebBody(web: web)
+        } else if case .empty = pane.kind {
+            PanePickerView(model: model, pane: pane.id, shown: page && keysPane == pane.id).id(pane.id)
         } else if case .browser = pane.kind {
             // A mirror draws its source's browser: wheeld knows only the source as a browser pane.
             BrowserPage(model: model, pane: model.mirror(pane.id)?.source ?? pane.id)
@@ -361,11 +361,8 @@ struct SpaceCarousel: View {
                 .accessibilityIdentifier("new pane terminal")
             Button { newPane(.browser) } label: { PaneTile.browser.label("Browser") }
                 .accessibilityIdentifier("new pane browser")
-            Button {
-                model.listArtifacts()
-                pickingArtifact = true
-            } label: { PaneTile.artifact.label("Artifact…") }
-            .accessibilityIdentifier("new pane artifact")
+            Button { newPane(.empty) } label: { PaneTile(.empty).label("Empty") }
+                .accessibilityIdentifier("new pane empty")
         }
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { rect in
             let screen = KeyboardWatch.screenSize

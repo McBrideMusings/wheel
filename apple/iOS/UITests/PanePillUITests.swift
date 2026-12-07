@@ -96,7 +96,7 @@ final class PanePillUITests: XCTestCase {
         let terminal = app.buttons["new pane terminal"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 5), "the menu offers Terminal")
         XCTAssertTrue(app.buttons["new pane browser"].exists, "and Browser")
-        XCTAssertTrue(app.buttons["new pane artifact"].exists, "and Artifact…")
+        XCTAssertTrue(app.buttons["new pane empty"].exists, "and Empty")
         shot("menu")
         terminal.tap()
         let items = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pill item '"))
