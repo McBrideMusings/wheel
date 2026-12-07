@@ -1,5 +1,5 @@
 #!/bin/bash
-# Drives tools/linux-server.sh against the Linux host (WHEEL_LINUX_HOST, from ~/.claude/.env) with
+# Drives tools/linux-server.sh against the first Linux host (WHEEL_LINUX_HOSTS, from ~/.claude/.env) with
 # a throwaway instance, wheel-check on 127.0.0.1:7491, beside whatever the host runs, and removes
 # it afterwards:
 #   1. deploy stages a version and leaves the running pid alone
@@ -13,7 +13,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 S="$ROOT/tools/linux-server.sh"
 [ -f "$HOME/.claude/.env" ] && { set -a; . "$HOME/.claude/.env"; set +a; }
-HOST="${WHEEL_LINUX_HOST:?set WHEEL_LINUX_HOST}"
+read -r HOST _ <<<"${WHEEL_LINUX_HOSTS:?set WHEEL_LINUX_HOSTS}"
+export WHEEL_LINUX_HOSTS="$HOST"
 export WHEEL_LINUX_INSTANCE=wheel-check WHEEL_LINUX_LISTEN=127.0.0.1:7491
 export WHEEL_LINUX_ARGS="--machine-file %h/.local/share/wheel-check/wheel.toml"
 on_host() { ssh -o BatchMode=yes "$HOST" "$@"; }
@@ -49,7 +50,7 @@ grep -q "pid $first kept" <<<"$out" || fail "3: restart report"
 echo "ok 3: one version, pid $first kept"
 
 for step in deploy restart; do
-  out="$(WHEEL_LINUX_HOST=ssh://nobody@127.0.0.1:1 bash "$S" "$step")" || fail "4: $step exited $?"
+  out="$(WHEEL_LINUX_HOSTS=ssh://nobody@127.0.0.1:1 bash "$S" "$step")" || fail "4: $step exited $?"
   echo "$out"
   grep -q "behind: unreachable" <<<"$out" || fail "4: $step did not say behind"
 done

@@ -17,7 +17,8 @@
 #                             ~/.local/share/<instance>/plugins/<repo>/ (tools/linux-plugins.py),
 #                             linked from the host's ~/.wheel/plugins/<id>, and a backend running
 #                             there is restarted; a plugin the Mac no longer has is unlinked
-# The host is WHEEL_LINUX_HOST (an ssh destination), read from ~/.claude/.env when not already
+# The hosts are WHEEL_LINUX_HOSTS (ssh destinations, space-separated: each step runs on every one,
+# and a failure on one does not keep it from the next), read from ~/.claude/.env when not already
 # set; with none, every step says so and does nothing. An unreachable host never fails the step: it
 # prints the host as behind and exits 0 (a host that answers and then fails a step fails it), so the Mac's deploy and restart that call this still
 # succeed. WHEEL_LINUX_INSTANCE (default wheel), WHEEL_LINUX_LISTEN (default 127.0.0.1:7420) and
@@ -31,11 +32,18 @@ case "$STEP" in
   *) echo "usage: linux-server.sh deploy|restart|plugins" >&2; exit 2 ;;
 esac
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-if [ -z "${WHEEL_LINUX_HOST+set}" ] && [ -f "$HOME/.claude/.env" ]; then
-  HOST="$(set -a; . "$HOME/.claude/.env"; printf '%s' "${WHEEL_LINUX_HOST:-}")"
+if [ -z "${WHEEL_LINUX_HOSTS+set}" ] && [ -f "$HOME/.claude/.env" ]; then
+  HOSTS="$(set -a; . "$HOME/.claude/.env"; printf '%s' "${WHEEL_LINUX_HOSTS:-}")"
 else
-  HOST="${WHEEL_LINUX_HOST:-}"
+  HOSTS="${WHEEL_LINUX_HOSTS:-}"
 fi
+read -r -a hosts <<<"$HOSTS"
+if [ "${#hosts[@]}" -gt 1 ]; then
+  status=0
+  for h in "${hosts[@]}"; do WHEEL_LINUX_HOSTS="$h" bash "$0" "$STEP" || status=1; done
+  exit "$status"
+fi
+HOST="${hosts[0]:-}"
 INSTANCE="${WHEEL_LINUX_INSTANCE:-wheel}"
 LISTEN="${WHEEL_LINUX_LISTEN:-127.0.0.1:7420}"
 ARGS="${WHEEL_LINUX_ARGS:-}"
@@ -48,7 +56,7 @@ exec > >(tee -a "$LOG_DIR/deploy-linux.log") 2>&1
 say() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) linux $HOST: $*"; }
 
 if [ -z "$HOST" ]; then
-  echo "linux: no host set (WHEEL_LINUX_HOST in ~/.claude/.env); skipped"
+  echo "linux: no host set (WHEEL_LINUX_HOSTS in ~/.claude/.env); skipped"
   exit 0
 fi
 # Each remote step is one bash on the host, run as `bash -c <script> bash <args>` with every word

@@ -44,6 +44,7 @@ test-scripts: ## The shell tests that need no daemon or app
 	bash $(ROOT)/artifacts/companion/sessions.test.sh
 	bash $(ROOT)/tools/tests/snapshot-run.sh
 	bash $(ROOT)/tools/tests/linux-plugins.sh
+	bash $(ROOT)/tools/tests/linux-hosts.sh
 
 vet: ## Clippy with warnings as errors, and the workspace-hack current (cargo install --locked cargo-hakari)
 	cd $(ROOT) && cargo clippy --all-targets -- -D warnings
@@ -77,7 +78,7 @@ restart-server: ## Restart Wheel.app's wheeld from its bundle, then restart-serv
 restart-server-dev: ## Restart Wheel Dev.app's wheeld from its bundle
 	bash $(ROOT)/tools/restart-server.sh dev
 
-deploy-linux: ## Cross-compile wheeld and stage it on the Linux host (WHEEL_LINUX_HOST) without running it, then deploy-linux-plugins
+deploy-linux: ## Cross-compile wheeld and stage it on each Linux host (WHEEL_LINUX_HOSTS) without running it, then deploy-linux-plugins
 	bash $(ROOT)/tools/snapshot-run.sh release $(MAKE) snapshot-deploy-linux
 
 snapshot-deploy-linux:
