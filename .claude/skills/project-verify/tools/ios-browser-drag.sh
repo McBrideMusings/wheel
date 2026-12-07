@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Phone browser drags (wheel-zpa4.2.10.21): on a browser pane, left and right drags reach the page
-# and never change pane or go back; the browser page's header and an agent page still change pane. Driven with
+# and never change pane or go back; the toolbar and an agent page still change pane; a swipe on the
+# toolbar and a scroll of a tall page tuck it. Driven with
 # real drags by WheelPhoneUITests/BrowserDragUITests against this script's own wheeld. At each step
 # the test writes `$SYNC/step-<name>`; this script checks wheeld, the page and phone.log, then
 # acknowledges.
@@ -31,6 +32,7 @@ addEventListener('pointerup', function () { x0 = null });
 EOF
 cp "$SITE/index.html" "$SITE/two.html"
 sed -i '' 's#<h1>Board</h1>#<h1>Board two</h1>#' "$SITE/two.html"
+{ printf '<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>tall</title><h1>Tall</h1>'; for i in $(seq 1 200); do printf '<p>line %s</p>' "$i"; done; } >"$SITE/tall.html"
 python3 -m http.server "$SPORT" --bind 127.0.0.1 --directory "$SITE" >"$SCR/site.log" 2>&1 &
 SITE_PID=$!
 trap 'kill "$SITE_PID" 2>/dev/null; ios_cleanup' EXIT
@@ -74,12 +76,32 @@ if step dragged-from-edge; then
   ack dragged-from-edge
 fi
 if step top-bar; then
-  expect_phone "a drag along the browser page's header moved the phone to $P2" "$P2"
-  check "phone.log has the header drag's page change" plog "page $P2: keyboard"
+  expect_phone "a drag along the toolbar moved the phone to $P2" "$P2"
+  check "phone.log has the toolbar drag's page change" plog "page $P2: keyboard"
   ack top-bar
 fi
 if step agent-swipe; then
   expect_phone "a swipe on the agent page moved the phone back to $P1" "$P1"
   ack agent-swipe
+fi
+if step tucked; then
+  check "phone.log has the swipe's tuck" plog "browser pane $P1 bars collapsed by swipe"
+  check "the swipe started on Home and pressed nothing: the page is still /two.html" sh -c "'$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' pane where '$P1' --on phone 2>&1 | grep -q 'two.html'"
+  ack tucked
+fi
+if step tall; then
+  check "phone.log has the label's tap" plog "browser pane $P1 bars shown by tap"
+  w pane page "$P1" "http://localhost:$SPORT/tall.html" --on phone >/dev/null
+  check "the phone is on the tall page" poll 20 sh -c "[ \"\$('$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' pane dom '$P1' h1 --on phone 2>&1)\" = '<h1>Tall</h1>' ]"
+  sleep 1
+  ack tall
+fi
+if step scrolled-down; then
+  check "phone.log has the scroll's tuck" plog "browser pane $P1 bars collapsed by scroll"
+  ack scrolled-down
+fi
+if step scrolled-up; then
+  check "phone.log has the scroll up's return" plog "browser pane $P1 bars shown by scroll"
+  ack scrolled-up
 fi
 ios_ui_finish browser-drag

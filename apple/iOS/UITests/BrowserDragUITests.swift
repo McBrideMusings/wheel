@@ -4,8 +4,9 @@ import XCTest
 /// `.claude/skills/project-verify/tools/ios-browser-drag.sh` set up: one space whose first grid
 /// pane is a browser on a page that records how far a finger moved, and a second grid pane that is
 /// an agent. Sideways drags on the browser page reach the page and leave the pane where it is; a
-/// drag along the browser page's header, and one on the agent page, still change pane. At each step the test
-/// writes `<sync>/step-<name>` and waits for the script's `<sync>/ack-<name>`.
+/// drag along the toolbar, and one on the agent page, still change pane. A swipe down on the toolbar
+/// tucks it and a tap on the label brings it back; a finger's scroll of a tall page does both. At each
+/// step the test writes `<sync>/step-<name>` and waits for the script's `<sync>/ack-<name>`.
 @MainActor
 final class BrowserDragUITests: XCTestCase {
     private let env = ProcessInfo.processInfo.environment
@@ -22,7 +23,7 @@ final class BrowserDragUITests: XCTestCase {
         app.launch()
         app.openSpace()
         expectPages("[grid] grid")
-        XCTAssertTrue(app.buttons["browser-home"].waitForExistence(timeout: 20), "the browser row shows")
+        XCTAssertTrue(app.buttons["browser-home"].waitForExistence(timeout: 20), "the browser toolbar shows")
         sync("loaded")
 
         // Right to left across the middle of the page: the page takes it, the pane stays.
@@ -35,14 +36,14 @@ final class BrowserDragUITests: XCTestCase {
         holdPages("[grid] grid")
         sync("dragged-from-edge")
 
-        // A sideways drag on the browser page's header still changes pane: the header is the strip a page cannot take.
-        let title = app.pageTitle
-        XCTAssertTrue(title.exists, "the browser page's header shows")
-        let row = title.frame.midY
-        let startX = title.frame.maxX - 12
+        // A sideways drag along the toolbar still changes pane: it is the strip a page cannot take.
+        let field = app.textFields["browser-address"]
+        XCTAssertTrue(field.exists, "the toolbar's URL bar shows")
         let origin = app.coordinate(withNormalizedOffset: .zero)
+        let row = field.frame.midY
+        let startX = field.frame.maxX - 12
         origin.withOffset(CGVector(dx: startX, dy: row))
-            .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: startX - 140, dy: row)),
+            .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: startX - 160, dy: row)),
                    withVelocity: .fast, thenHoldForDuration: 0)
         expectPages("grid [grid]")
         sync("top-bar")
@@ -51,6 +52,33 @@ final class BrowserDragUITests: XCTestCase {
         drag(from: 0.15, to: 0.85, dy: 0.4)
         expectPages("[grid] grid")
         sync("agent-swipe")
+
+        // A swipe down on the toolbar tucks it, and a tap on the label brings it back.
+        let label = app.buttons["browser-show-toolbar"]
+        let home = app.buttons["browser-home"]
+        XCTAssertTrue(home.waitForExistence(timeout: 10), "the toolbar is out")
+        home.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: home.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 2.2)),
+                   withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(label.waitForExistence(timeout: 5), "a swipe down on the toolbar tucks it into the label")
+        sync("tucked")
+        label.tap()
+        XCTAssertTrue(home.waitForExistence(timeout: 5), "a tap on the label brings the toolbar back")
+
+        // The script sends the phone to a tall page: a finger's scroll down tucks the toolbar, a scroll up brings it back.
+        sync("tall")
+        drag(x: 0.5, fromY: 0.65, toY: 0.25)
+        XCTAssertTrue(label.waitForExistence(timeout: 5), "a scroll down tucks the toolbar")
+        sync("scrolled-down")
+        drag(x: 0.5, fromY: 0.35, toY: 0.7)
+        XCTAssertTrue(home.waitForExistence(timeout: 5), "a scroll up brings it back")
+        sync("scrolled-up")
+    }
+
+    private func drag(x: CGFloat, fromY: CGFloat, toY: CGFloat) {
+        app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: fromY))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: toY)),
+                   withVelocity: .default, thenHoldForDuration: 0)
     }
 
     /// A finger across the screen at height `dy` (0 is the top), from `from` to `to` across it.

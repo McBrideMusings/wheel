@@ -177,6 +177,23 @@ public enum Racks {
         public static let hitTarget: CGFloat = 44
     }
 
+    /// The phone's browser toolbar, floating over the page.
+    public enum Browser {
+        public static let bar: CGFloat = 48
+        public static let button: CGFloat = 40
+        public static let gap: CGFloat = 8
+        public static let side: CGFloat = 12
+        public static let icon: CGFloat = 18
+        public static let address: CGFloat = 15
+        /// The small address label the bars shrink to, and how far it sits from the bottom.
+        public static let label: CGFloat = 30
+        public static let labelBottom: CGFloat = 18
+        public static let labelText: CGFloat = 13
+        /// The dark fade under the status bar, past the bar itself.
+        public static let fade: CGFloat = 24
+        public static let fadeOpacity = 0.55
+    }
+
     /// The pane pill's sizes (HANDOFF.md §4.1, docs/racks-redesign/ios-mockups/PanePill.dc.html).
     public enum Pill {
         public static let height: CGFloat = 36

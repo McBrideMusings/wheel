@@ -416,6 +416,10 @@ final class PhoneModel {
         islandAnswers = [:]
     }
 
+    #if DEBUG
+    @ObservationIgnored private var watchingPresses = false
+    #endif
+
     /// Connect to a host the Keychain kept, at the address that answered last.
     func resume(_ kept: SavedHost) {
         #if DEBUG
@@ -480,6 +484,9 @@ final class PhoneModel {
     /// is not a code; otherwise connects and, on the daemon's first answer, keeps it.
     @discardableResult
     func pair(json: String, at address: URL? = nil) -> String? {
+        #if DEBUG
+        watchToolbarPresses()
+        #endif
         var parsed: Pairing
         do { parsed = try Pairing.parse(json) } catch {
             Log.info("pairing refused: \(error.localizedDescription)")
@@ -1107,7 +1114,7 @@ final class PhoneModel {
         return pane
     }
 
-    /// A press of `button` left of browser pane `pane`'s URL bar; a disabled one does nothing.
+    /// A press of browser pane `pane`'s `button`; a disabled one does nothing.
     func press(_ button: BrowserButton, in pane: String) {
         guard let browser = browsers[pane], browser.enabled(button) else { return }
         switch button {
@@ -1877,10 +1884,12 @@ final class PhoneModel {
     /// `back`, `forward`, `home` or `reload` presses that button through the call its tap makes; `type <text>` puts the
     /// URL bar in the person's hands holding `<text>`, as typing does; `submit` is Return in the bar
     /// (the field's `onSubmit` call, then the keyboard let go); `blur` lets go with no Return; `state`
-    /// logs `toolbar <pane>: back=on|off/image|noimage forward=… home=… reload=… typing=true|false field=<what the bar holds>`.
+    /// logs `toolbar <pane>: back=on|off/image|noimage forward=… home=… reload=… bars=shown|collapsed covered=<top>,<bottom> typing=true|false field=<what the bar holds>`.
+    /// `collapse` and `show` are the swipe down on the toolbar and the tap on the label; `scroll <dy>` is a finger's scroll of `dy` points.
     private func watchToolbarPresses() {
-        guard let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+        guard !watchingPresses, let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
             .appendingPathComponent("toolbar-press") else { return }
+        watchingPresses = true
         Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(250))
@@ -1899,11 +1908,19 @@ final class PhoneModel {
                     browser.typing = false
                 case "blur":
                     browser.typing = false
+                case "collapse":
+                    browser.setCollapsed(true, by: "swipe")
+                case "show":
+                    browser.setCollapsed(false, by: "tap")
+                case "scroll" where words.count == 3:
+                    browser.beginScroll()
+                    browser.view.scrollView.contentOffset.y += Double(words[2]) ?? 0
+                    browser.scrolled()
                 case "state":
                     let images = BrowserButton.allCases.map {
                         "\($0.rawValue)=\(browser.enabled($0) ? "on" : "off")/\(UIImage(systemName: $0.symbol) == nil ? "noimage" : "image")"
                     }
-                    Log.info("toolbar \(pane): \(images.joined(separator: " ")) typing=\(browser.typing) field=\(browser.urlText)")
+                    Log.info("toolbar \(pane): \(images.joined(separator: " ")) bars=\(browser.collapsed ? "collapsed" : "shown") covered=\(Int(browser.covered.top)),\(Int(browser.covered.bottom)) typing=\(browser.typing) field=\(browser.urlText)")
                 default:
                     if let button = BrowserButton(rawValue: words[1]) { press(button, in: pane) }
                 }

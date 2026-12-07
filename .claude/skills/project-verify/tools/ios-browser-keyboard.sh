@@ -53,7 +53,11 @@ if step keyboard; then
   grep "keyboard up, top" "$PLOG"
   top="$(grep -o 'keyboard up, top [0-9]*' "$PLOG" | tail -1 | awk '{print $4}')"
   webtop="$(awk '/^web/{print $2}' "$SHOTS/keyboard-frames.txt")"
-  band="$(echo "$now" | awk -v top="$top" -v webtop="$webtop" '{printf "%d", top - webtop - $2 - $3}')"
+  # The page's viewport starts under the status bar, which the app's debug route reports as covered.
+  printf '%s state' "$P1" >"$(dirname "$PLOG")/toolbar-press"
+  poll 10 plog "toolbar $P1: back="
+  bar="$(grep "toolbar $P1: back=" "$PLOG" | tail -1 | sed -E 's/.*covered=([0-9]+),.*/\1/')"
+  band="$(echo "$now" | awk -v top="$top" -v webtop="$webtop" -v bar="$bar" '{printf "%d", top - webtop - bar - $2 - $3}')"
   check "the page reaches the keyboard: band of $band pt (at most 2)" test "$band" -le 2 -a "$band" -ge -2
   peval 'document.activeElement.blur()' >/dev/null
   check "closing the keyboard brought the pane pill back" poll 10 plog "pane pill shown"

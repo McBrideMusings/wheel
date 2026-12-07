@@ -43,7 +43,7 @@ The clients hold no state the daemon lacks; they render what it sends ([ADR-0001
 
 ## Requirements
 
-- macOS 15 or later (the iOS app needs iOS 18)
+- macOS 15 or later (the iOS app needs iOS 26)
 - For the iOS app: Xcode 16 and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
 - Rust (stable) and [mise](https://mise.jdx.dev), which installs Zig 0.16 the first time the terminal emulator builds
 - Optional: `claude`, `codex` or `pi` on your PATH for agent panes. Wheel runs without them, and Settings › Agents shows which it found.

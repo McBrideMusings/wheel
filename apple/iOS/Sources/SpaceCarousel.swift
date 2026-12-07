@@ -3,8 +3,8 @@ import WebKit
 import WheelKit
 import WheelUI
 
-/// A space's panes as swipeable pages, opened from home. Each page draws one header of its own (back to home, its name
-/// over the space, ⋯); nothing sits above it.
+/// A space's panes as swipeable pages, opened from home. Each page but a browser draws one header of its own (back to home,
+/// its name over the space, ⋯); a browser page keeps those in its toolbar's ⋯. Nothing sits above either.
 struct SpaceCarousel: View {
     let model: PhoneModel
     let servers: ServerList
@@ -29,6 +29,12 @@ struct SpaceCarousel: View {
             let pages = self.pages
             let panes = pages.panes
             let spacesMode = showsPages
+            // While a browser page is on screen the pages run from the screen's top to its foot; any other page is laid
+            // out inside the safe area. A pinned pane's sheet ends the pages above it instead.
+            let browser = shownBrowser(pages: pages)
+            let bleed = browser != nil && model.activeSpace.flatMap { model.sheet(in: $0.id) } == nil
+            let frame = PageFrame(bleed: bleed, top: geo.safeAreaInsets.top, pill: showsPill(pages: pages))
+            let tucked = browser?.collapsed == true
             VStack(spacing: 0) {
                 // The sheet lies over the pages, so moving it moves none. Its header never leaves the screen, so while a
                 // pane is pinned the pages end above it and it covers no control.
@@ -54,29 +60,37 @@ struct SpaceCarousel: View {
                         } else {
                             TabView(selection: $page) {
                                 ForEach(panes, id: \.id) { pane in
-                                    paneView(pane).tag(Optional(pane.id))
+                                    paneView(pane, frame)
+                                        // Each page of the pager keeps its own safe area, so each gives it up.
+                                        .ignoresSafeArea(.container, edges: bleed ? .vertical : [])
+                                        .tag(Optional(pane.id))
                                 }
                                 if !pages.tray.isEmpty {
-                                    BackgroundedPage(model: model, tray: pages.tray, open: $openTray, back: goHome) { paneView($0) }
+                                    BackgroundedPage(model: model, tray: pages.tray, open: $openTray, back: goHome) { paneView($0, frame) }
+                                        // The backgrounded panes' list is a page like any other; a pane open in it frames itself.
+                                        .padding(.top, openTray == nil ? frame.keptTop : 0)
+                                        .padding(.bottom, openTray == nil ? frame.keptBottom : 0)
+                                        .ignoresSafeArea(.container, edges: bleed ? .vertical : [])
                                         .tag(Optional(Pages.trayID))
                                 }
                             }
                             .tabViewStyle(.page(indexDisplayMode: .never))
+                            .ignoresSafeArea(.container, edges: bleed ? .vertical : [])
                             .background { pagesProbe(pages: pages) }
                         }
                     }
                     // Voice mode shrunk floats over whichever pane is showing.
                     .overlay(alignment: .top) {
-                        if model.voice.stage != .off, model.voice.layout == .pill { VoicePill(model: model).padding(.top, 6) }
+                        if model.voice.stage != .off, model.voice.layout == .pill { VoicePill(model: model).padding(.top, 6 + frame.keptTop) }
                     }
                     // Over the pages, so it pushes nothing when it comes or goes.
                     .overlay(alignment: .top) {
                         if case .unreachable = model.connection, !panes.isEmpty || !pages.tray.isEmpty {
                             // Below the page's header: it stays as long as the server is gone, and back and the title stay in reach.
                             UnreachableNotice(server: model.serverName).padding(.horizontal, 12)
-                                .padding(.top, Racks.Chat.headerControl + 2 * Racks.Space.gap + 6)
+                                .padding(.top, Racks.Chat.headerControl + 2 * Racks.Space.gap + 6 + frame.keptTop)
                         } else if model.showsServerBehind {
-                            ServerBehindNotice(model: model).padding(.horizontal, 12).padding(.top, 6)
+                            ServerBehindNotice(model: model).padding(.horizontal, 12).padding(.top, 6 + frame.keptTop)
                         }
                     }
                     .padding(.bottom, !panesOpen && spacesMode && model.activeSpace.flatMap { model.sheet(in: $0.id) } != nil ? PinSheetView<EmptyView>.headerHeight : 0)
@@ -86,16 +100,20 @@ struct SpaceCarousel: View {
                     }
                 }
                 // The pill's place under the pages; the pill itself is the overlay below.
-                if showsPill(pages: pages) {
+                if showsPill(pages: pages), !bleed {
                     Color.clear.frame(height: Racks.Pill.top + Racks.Pill.height + Racks.Pill.bottom)
                 }
             }
             // The pill sits a fixed distance from the screen's bottom edge, whatever the safe area says, and never
             // rides up with a rising keyboard in the moment before the keyboard's notice hides it.
-            .ignoresSafeArea(.container, edges: showsPill(pages: pages) ? .bottom : [])
+            .ignoresSafeArea(.container, edges: bleed ? .vertical : (showsPill(pages: pages) ? .bottom : []))
             .overlay(alignment: .bottom) {
                 if showsPill(pages: pages) {
                     pill(pages: pages)
+                        .opacity(tucked ? 0 : 1)
+                        .allowsHitTesting(!tucked)
+                        .accessibilityHidden(tucked)
+                        .animation(.snappy(duration: 0.28), value: tucked)
                         .padding(.bottom, Racks.Pill.bottom)
                         .frame(maxHeight: .infinity, alignment: .bottom)
                         .ignoresSafeArea([.container, .keyboard], edges: .bottom)
@@ -129,6 +147,8 @@ struct SpaceCarousel: View {
             if let space = model.activeSpace, let open, open != space.focus { model.focus(space: space.id, pane: open) }
         }
         .onChange(of: page) { _, new in
+            // A page left behind comes back with its bars out.
+            for browser in model.browsers.values { browser.setCollapsed(false, by: "page") }
             // Another page closes the keyboard; only an empty pane's picker takes it again without a tap.
             let closed = UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             Log.info("page \(new ?? "none"): keyboard \(closed ? "closed" : "was not up")")
@@ -183,11 +203,29 @@ struct SpaceCarousel: View {
         return goHome
     }
 
-    /// A page: an agent chat draws its own header; any other pane gets the page header over it (a mirror's names what it
-    /// shows).
-    @ViewBuilder private func paneView(_ pane: (id: String, kind: PaneKind)) -> some View {
-        if case .agent = pane.kind, model.mirror(pane.id) == nil {
+    /// A page: a browser fills it under its own toolbar; an agent chat draws its own header; any other pane gets the page
+    /// header over it (a mirror's names what it shows).
+    @ViewBuilder private func paneView(_ pane: (id: String, kind: PaneKind), _ frame: PageFrame) -> some View {
+        if isBrowser(pane) {
+            BrowserPage(model: model, pane: model.mirror(pane.id)?.source ?? pane.id, top: frame.bleed ? frame.top : 0,
+                        lift: frame.bleed && frame.pill ? Racks.Pill.bottom + Racks.Pill.height + Racks.Pill.top : Racks.Browser.gap,
+                        keyboardUp: keyboardUp) {
+                PaneMenu(model: model, pane: pane.id, kind: pane.kind, openSettings: { settingsShown = SettingsOpening(route: nil) }) {
+                    browserItems(model.mirror(pane.id)?.source ?? pane.id)
+                    Divider()
+                    Button("Panes", systemImage: "rectangle.on.rectangle", action: openPanes)
+                    Button("Overview", systemImage: "square.grid.2x2", action: openOverview)
+                    Button(openTray == pane.id && page == Pages.trayID ? "Back to Backgrounded" : "Back to Spaces",
+                           systemImage: "chevron.backward", action: back(from: pane.id))
+                    Divider()
+                } label: {
+                    BrowserMore()
+                }
+            }
+        } else if case .agent = pane.kind, model.mirror(pane.id) == nil {
             kindView(pane)
+                .padding(.top, frame.keptTop)
+                .padding(.bottom, frame.keptBottom)
         } else {
             VStack(spacing: 0) {
                 PageHeader(title: model.activeSpace.map { model.pageName(pane.id, in: $0) } ?? pane.id,
@@ -205,7 +243,29 @@ struct SpaceCarousel: View {
                 }
                 kindView(pane)
             }
+            .padding(.top, frame.keptTop)
+            .padding(.bottom, frame.keptBottom)
         }
+    }
+
+    private func isBrowser(_ pane: (id: String, kind: PaneKind)) -> Bool {
+        if case .browser = pane.kind { return model.pluginPanes[pane.id] == nil && model.webPanes[pane.id] == nil }
+        return false
+    }
+
+    /// The browser the page on screen draws, if it draws one.
+    private func shownBrowser(pages: Pages) -> PhoneBrowser? {
+        guard !panesOpen, let id = shownPane(pages: pages),
+              let pane = (pages.panes + pages.tray).first(where: { $0.id == id }), isBrowser(pane) else { return nil }
+        return model.browsers[model.mirror(id)?.source ?? id]
+    }
+
+    @ViewBuilder private func browserItems(_ pane: String) -> some View {
+        Button("Forward", systemImage: BrowserButton.forward.symbol) { model.press(.forward, in: pane) }
+            .disabled(model.browsers[pane]?.enabled(.forward) != true)
+            .accessibilityIdentifier(BrowserButton.forward.accessibilityID)
+        Button("Reload", systemImage: BrowserButton.reload.symbol) { model.press(.reload, in: pane) }
+            .accessibilityIdentifier(BrowserButton.reload.accessibilityID)
     }
 
     private func openOverview() {
@@ -241,8 +301,13 @@ struct SpaceCarousel: View {
         } else if case .empty = pane.kind {
             PanePickerView(model: model, pane: pane.id, shown: page && keysPane == pane.id).id(pane.id)
         } else if case .browser = pane.kind {
+            // Only the pin sheet draws a browser through here, and its header holds the pane's menu.
             // A mirror draws its source's browser: wheeld knows only the source as a browser pane.
-            BrowserPage(model: model, pane: model.mirror(pane.id)?.source ?? pane.id)
+            let source = model.mirror(pane.id)?.source ?? pane.id
+            BrowserPage(model: model, pane: source, top: 0, lift: Racks.Browser.gap, keyboardUp: keyboardUp) {
+                Menu { browserItems(source) } label: { BrowserMore() }
+                    .accessibilityLabel("Browser menu")
+            }
         } else {
             PanePlaceholder(id: pane.id, kind: pane.kind)
         }
@@ -544,7 +609,7 @@ struct SpaceCarousel: View {
     }
 }
 
-/// The one header a page that is not an agent chat draws, laid out as the chat's (HANDOFF.md §4.2): a round back button,
+/// The one header a page that is neither an agent chat nor a browser draws, laid out as the chat's (HANDOFF.md §4.2): a round back button,
 /// a pill with the pane's icon, its name over the space (a tap opens the panes list), and the menu it is given.
 struct PageHeader<Menu: View>: View {
     let title: String
@@ -910,4 +975,25 @@ private struct KeyboardWatch: ViewModifier {
 
 extension UIResponder {
     @MainActor @objc fileprivate func wheelReportFirstResponder() { FirstResponder.report(self) }
+}
+
+/// While the pages run edge to edge (`bleed`), what a page that is not a browser keeps clear of as it slides past.
+private struct PageFrame {
+    let bleed: Bool
+    let top: CGFloat
+    let pill: Bool
+
+    var keptTop: CGFloat { bleed ? top : 0 }
+    var keptBottom: CGFloat { bleed && pill ? Racks.Pill.top + Racks.Pill.height + Racks.Pill.bottom : 0 }
+}
+
+/// The browser toolbar's round ⋯.
+private struct BrowserMore: View {
+    var body: some View {
+        Image(systemName: "ellipsis").font(.system(size: Racks.Browser.icon, weight: .semibold))
+            .foregroundStyle(Racks.Tone.textPrimary.color)
+            .frame(width: Racks.Browser.bar, height: Racks.Browser.bar)
+            .contentShape(Circle())
+            .floating(Circle())
+    }
 }

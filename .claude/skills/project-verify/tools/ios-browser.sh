@@ -429,10 +429,10 @@ before="$(connects)"; relay up
 check "phone.log names the pane and wheeld's refusal" poll 20 plog "browser pane $P3 console report refused: $P3 is not a browser pane"
 grep "console report refused" "$PLOG" | head -2
 
-# The row (wheel-zpa4.2.10.19): back, forward, Home, Reload and the URL bar, nothing else. The app's debug route drives
-# the row through the calls its controls make (it reads "<pane> <word> [<text>]" from Documents/toolbar-press:
+# The toolbar: back, Home, the URL bar and a ⋯ holding forward and Reload. The app's debug route drives
+# it through the calls its controls make (it reads "<pane> <word> [<text>]" from Documents/toolbar-press:
 # back, forward, home, reload, type <text>, submit, blur, state) and logs "toolbar <pane>: back=on|off/image
-# forward=… home=… reload=… typing=… field=<what the URL bar holds>". Unchecked: a real tap and the keyboard (simctl cannot tap).
+# forward=… home=… reload=… bars=shown|collapsed covered=<top>,<bottom> typing=… field=<what the URL bar holds>". Unchecked: a real tap and the keyboard (simctl cannot tap).
 printf '<!doctype html><title>stamp</title><script>window.stamp = Math.random()</script>\n' >"$SITE/stamp.html"
 tb_send() { printf "%s" "$1" >"$DATA/Documents/toolbar-press"; }
 tb_do() { local n; n="$(grep -c "toolbar $PANE: $1" "$PLOG")"; tb_send "$PANE $1"; poll 10 sh -c "[ \"\$(grep -c 'toolbar $PANE: $1' '$PLOG')\" -gt $n ]"; }
@@ -442,8 +442,14 @@ mac_href() { "$WHEEL" --url "ws://127.0.0.1:$PORT/ws" --token-file "$INST/token"
 phone_on() { "$WHEEL" --url "ws://127.0.0.1:$PORT/ws" --token-file "$INST/token" pane where "$PANE" --on phone 2>&1 | grep -q "^$1	"; }
 w pane page "$PANE" "http://localhost:$SPORT/index.html" --on phone >/dev/null
 check "the row's page is the home: dom h1 --on phone returns Bicycle" poll 20 dom_is h1 '<h1>Bicycle</h1>'
-row_exact() { local s; s="$(tb_state)"; printf '%s\n' "$s" | grep -qE "toolbar $PANE: back=(on|off)/image forward=(on|off)/image home=on/image reload=on/image typing=false field=" && ! printf %s "$s" | grep -q 'set-home='; }
-check "(1) the row is back, forward, Home and Reload with their SF Symbols and the URL bar, no Set as home" poll 10 row_exact
+row_exact() { local s; s="$(tb_state)"; printf '%s\n' "$s" | grep -qE "toolbar $PANE: back=(on|off)/image forward=(on|off)/image home=on/image reload=on/image bars=shown covered=[0-9]+,[0-9]+ typing=false field=" && ! printf %s "$s" | grep -q 'set-home='; }
+check "(1) back, forward, Home and Reload have their SF Symbols, the bars are out, no Set as home" poll 10 row_exact
+OUT="$(tb_state | sed -E 's/.*covered=[0-9]+,([0-9]+).*/\1/')"
+check "the swipe down on the toolbar is driven" tb_do collapse
+tucked_less() { local s n; s="$(tb_state)"; n="$(printf %s "$s" | sed -E 's/.*covered=[0-9]+,([0-9]+).*/\1/')"; printf %s "$s" | grep -q 'bars=collapsed' && [ "$n" -lt "$OUT" ]; }
+check "tucked, the bars cover less of the page's foot than $OUT" poll 10 tucked_less
+check "the tap on the label is driven" tb_do show
+check "the bars are out again, covering $OUT" poll 10 tb_is "bars=shown covered=[0-9]*,$OUT "
 check "(4) the URL bar shows the page's address" poll 10 tb_is "field=http://localhost:$SPORT/index.html$"
 w pane page "$PANE" "http://localhost:$SPORT/two.html" --on phone >/dev/null
 check "the phone moved off the home: dom h1 --on phone returns Tandem" poll 20 dom_is h1 '<h1>Tandem</h1>'

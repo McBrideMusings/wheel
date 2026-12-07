@@ -11,7 +11,7 @@ import WheelUI
 /// writes to its console goes to wheeld as the phone's own (`wheel pane console --on phone`).
 @MainActor
 @Observable
-final class PhoneBrowser: NSObject, WKNavigationDelegate {
+final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
     let pane: String
     @ObservationIgnored let view: WKWebView
     /// The page the web view is on, as the Mac names it.
@@ -40,6 +40,11 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate {
     /// Whether the web view has a page behind and ahead of this one.
     private(set) var canGoBack = false
     private(set) var canGoForward = false
+    /// Whether the toolbar and the pane pill are tucked into the small address label.
+    private(set) var collapsed = false
+    /// What the app's bars cover of the web view, as last drawn; a check reads it.
+    @ObservationIgnored var covered: UIEdgeInsets = .zero
+    @ObservationIgnored private var barScroll = BarScroll()
     /// Why the last load failed, shown over the page until the next one starts.
     private(set) var failure: String?
 
@@ -67,6 +72,10 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate {
         }
         handler.onCookies = { [weak self] in self?.cookiesChanged() }
         view.navigationDelegate = self
+        view.scrollView.delegate = self
+        // The scroll view must start a page below the status bar, or WebKit reads it as scrolled and takes the bar's
+        // height off `innerHeight` a second time.
+        view.scrollView.contentInsetAdjustmentBehavior = .always
         view.addGestureRecognizer(pagerBlock)
         // A page that moves itself (history.pushState) changes the URL with no navigation.
         watches.append(view.observe(\.url, options: [.new]) { [weak self] web, _ in
@@ -79,6 +88,35 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate {
             MainActor.assumeIsolated { self?.canGoForward = web.canGoForward }
         })
         load(home)
+    }
+
+    func setCollapsed(_ on: Bool, by why: String) {
+        guard collapsed != on else { return }
+        collapsed = on
+        Log.info("browser pane \(pane) bars \(on ? "collapsed" : "shown") by \(why)")
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        beginScroll()
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        // Only a finger's scroll moves the bars, never the page's own.
+        if scrollView.isDragging || scrollView.isDecelerating { scrolled() }
+    }
+
+    func beginScroll() {
+        barScroll = BarScroll()
+        scrolled()
+    }
+
+    func scrolled() {
+        let scroll = view.scrollView
+        let inset = scroll.adjustedContentInset
+        let bottom = scroll.contentSize.height + inset.bottom - scroll.bounds.height
+        if let hide = barScroll.moved(to: scroll.contentOffset.y, top: -inset.top, bottom: bottom) {
+            setCollapsed(hide, by: "scroll")
+        }
     }
 
     /// The layout holds `url` as this pane's home now. The browser stays where it is.
@@ -205,6 +243,7 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         failure = nil
+        setCollapsed(false, by: "load")
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -227,15 +266,24 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate {
     }
 }
 
-/// Shows a phone browser pane's web view where SwiftUI puts it.
+/// Shows a phone browser pane's web view where SwiftUI puts it, told which parts of it the app's bars cover.
 struct PhoneBrowserBody: UIViewRepresentable {
     let browser: PhoneBrowser
+    /// The covered insets now, with the bars tucked, and with them out.
+    let covered: UIEdgeInsets
+    let tucked: UIEdgeInsets
+    let shown: UIEdgeInsets
 
     func makeUIView(context: Context) -> WKWebView { browser.view }
-    func updateUIView(_ view: WKWebView, context: Context) {}
+
+    func updateUIView(_ view: WKWebView, context: Context) {
+        guard view.obscuredContentInsets != covered else { return }
+        view.setMinimumViewportInset(tucked, maximumViewportInset: shown)
+        view.obscuredContentInsets = covered
+    }
 }
 
-/// The buttons left of a browser pane's URL bar, in the order they are drawn.
+/// What a browser pane's controls do: back and Home in the toolbar, forward and Reload in its ⋯.
 enum BrowserButton: String, CaseIterable {
     case back, forward, home, reload
 
@@ -263,6 +311,9 @@ extension PhoneBrowser {
     /// a blank page.
     var address: String { page == "about:blank" ? "" : page }
 
+    /// The page's site, or its whole address when it names no host.
+    var site: String { URL(string: address)?.host() ?? address }
+
     /// Whether `button` takes a press now: back and forward need a page to go to. A disabled
     /// button stays in its place, greyed.
     func enabled(_ button: BrowserButton) -> Bool {
@@ -274,71 +325,168 @@ extension PhoneBrowser {
     }
 }
 
-/// A browser pane on the phone: one row of back, forward, Home, Reload and the URL bar above the
-/// phone's own page.
+/// A browser pane on the phone: the page fills its area, and a floating toolbar of back and Home, the URL bar and ⋯
+/// lies over its foot. A scroll down, or a swipe down on the toolbar, tucks it into a small address label.
 /// What the person types goes to wheeld (`browse`), which reads it as an address and sends only the
 /// phone's browser there.
-struct BrowserPage: View {
+struct BrowserPage<More: View>: View {
     let model: PhoneModel
     let pane: String
+    /// How much of the area's top the status bar covers, and how far above its foot the toolbar sits.
+    let top: CGFloat
+    let lift: CGFloat
+    let keyboardUp: Bool
+    @ViewBuilder let more: () -> More
     @FocusState private var typing: Bool
 
     private var browser: PhoneBrowser? { model.browsers[pane] }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if let browser {
-                row(browser)
-                Divider()
-            }
-            BrowserContent(browser: browser)
+        if let browser {
+            page(browser)
+        } else {
+            Color.clear
         }
     }
 
-    private func row(_ browser: PhoneBrowser) -> some View {
-        HStack(spacing: 4) {
-            ForEach(BrowserButton.allCases, id: \.self) { button in
-                Button { model.press(button, in: pane) } label: {
-                    Image(systemName: button.symbol).frame(width: 36, height: 36)
-                }
-                .disabled(!browser.enabled(button))
-                .accessibilityLabel(button.label)
-                .accessibilityIdentifier(button.accessibilityID)
+    private func page(_ browser: PhoneBrowser) -> some View {
+        // A keyboard a page field raised takes the toolbar's place; the URL bar's own carries it up.
+        let away = keyboardUp && !browser.typing
+        let tucked = UIEdgeInsets(top: top, left: 0, bottom: Racks.Browser.labelBottom + Racks.Browser.label + Racks.Browser.gap, right: 0)
+        let shown = UIEdgeInsets(top: top, left: 0, bottom: lift + Racks.Browser.bar + Racks.Browser.gap, right: 0)
+        let covered = away ? UIEdgeInsets(top: top, left: 0, bottom: 0, right: 0) : browser.collapsed ? tucked : shown
+        return ZStack(alignment: .bottom) {
+            BrowserContent(browser: browser, covered: covered, tucked: tucked, shown: shown)
+            if top > 0 {
+                LinearGradient(colors: [.black.opacity(Racks.Browser.fadeOpacity), .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: top + Racks.Browser.fade)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .allowsHitTesting(false)
             }
-            TextField("Search or enter address", text: Binding(get: { browser.urlText }, set: { browser.urlText = $0 }))
-                .textFieldStyle(.roundedBorder)
-                .keyboardType(.URL)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.go)
-                .focused($typing)
-                .onSubmit { model.submitURL(in: pane) }
-                .accessibilityIdentifier("browser-address")
+            if !away {
+                // Dark for the app's own controls only: on the web view it would put every site in its dark theme.
+                Group {
+                    if browser.collapsed {
+                        label(browser)
+                    } else {
+                        toolbar(browser)
+                    }
+                }
+                .environment(\.colorScheme, .dark)
+            }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
+        .animation(.snappy(duration: 0.28), value: browser.collapsed)
         .onChange(of: typing) { _, now in browser.typing = now }
+        .onChange(of: covered, initial: true) { _, now in browser.covered = now }
+    }
+
+    private func toolbar(_ browser: PhoneBrowser) -> some View {
+        HStack(spacing: Racks.Browser.gap) {
+            HStack(spacing: 0) {
+                button(.back, browser)
+                button(.home, browser)
+            }
+            .padding(.horizontal, 4)
+            .frame(height: Racks.Browser.bar)
+            .floating(Capsule())
+            address(browser)
+            more()
+        }
+        .padding(.horizontal, Racks.Browser.side)
+        .padding(.bottom, lift)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+        // Over the buttons, so a swipe that starts on one tucks the bar and presses nothing.
+        .highPriorityGesture(DragGesture(minimumDistance: 20).onEnded { drag in
+            if !browser.typing, drag.translation.height > abs(drag.translation.width) {
+                browser.setCollapsed(true, by: "swipe")
+            }
+        })
+    }
+
+    private func button(_ which: BrowserButton, _ browser: PhoneBrowser) -> some View {
+        Button { model.press(which, in: pane) } label: {
+            Image(systemName: which.symbol).font(.system(size: Racks.Browser.icon, weight: .semibold))
+                .frame(width: Racks.Browser.button, height: Racks.Space.hitTarget)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Racks.Tone.textPrimary.color.opacity(browser.enabled(which) ? 1 : 0.3))
+        .disabled(!browser.enabled(which))
+        .accessibilityLabel(which.label)
+        .accessibilityIdentifier(which.accessibilityID)
+    }
+
+    private func address(_ browser: PhoneBrowser) -> some View {
+        // At rest the bar names the site; while it has the keyboard it holds the whole address.
+        let resting = !browser.typing && !browser.address.isEmpty
+        return TextField("Search or enter address", text: Binding(get: { browser.urlText }, set: { browser.urlText = $0 }))
+            .keyboardType(.URL)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .submitLabel(.go)
+            .focused($typing)
+            .onSubmit { model.submitURL(in: pane) }
+            .accessibilityIdentifier("browser-address")
+            // Clear, not hidden: a hidden field takes no tap.
+            .foregroundStyle(resting ? Color.clear : Racks.Tone.textPrimary.color)
+            .overlay {
+                if resting {
+                    Text(browser.site).lineLimit(1).foregroundStyle(Racks.Tone.textPrimary.color)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+            .font(.system(size: Racks.Browser.address))
+            .padding(.horizontal, Racks.Browser.side)
+            .frame(maxWidth: .infinity)
+            .frame(height: Racks.Browser.bar)
+            .floating(Capsule())
+    }
+
+    private func label(_ browser: PhoneBrowser) -> some View {
+        Button { browser.setCollapsed(false, by: "tap") } label: {
+            Text(browser.address.isEmpty ? "Toolbar" : browser.site)
+                .font(.system(size: Racks.Browser.labelText, weight: .medium))
+                .lineLimit(1)
+                .foregroundStyle(Racks.Tone.textPrimary.color)
+                .padding(.horizontal, Racks.Browser.side)
+                .frame(height: Racks.Browser.label)
+                .floating(Capsule())
+        }
+        .buttonStyle(.plain)
+        .padding(.bottom, Racks.Browser.labelBottom)
+        .accessibilityLabel("Show toolbar")
+        .accessibilityIdentifier("browser-show-toolbar")
+        .transition(.opacity)
     }
 }
 
-/// The page under the row: the web view, and why it could not open when it could not.
+extension View {
+    /// A control floating over a web page.
+    func floating(_ shape: some InsettableShape) -> some View {
+        background(Racks.floatingControl, in: shape)
+            .background(.ultraThinMaterial, in: shape)
+            .overlay { shape.strokeBorder(Racks.Tone.surfaceRaised.color, lineWidth: 1) }
+            .shadow(color: .black.opacity(Racks.Pill.shadowOpacity), radius: Racks.Pill.shadowRadius, y: Racks.Pill.shadowY)
+    }
+}
+
+/// The page under the toolbar: the web view, and why it could not open when it could not.
 private struct BrowserContent: View {
-    let browser: PhoneBrowser?
+    let browser: PhoneBrowser
+    let covered: UIEdgeInsets
+    let tucked: UIEdgeInsets
+    let shown: UIEdgeInsets
 
     var body: some View {
-        ZStack {
-            if let browser {
-                PhoneBrowserBody(browser: browser)
-                    .overlay {
-                        if let failure = browser.failure {
-                            ContentUnavailableView("Could not open the page", systemImage: "exclamationmark.triangle",
-                                                   description: Text(failure))
-                                .background(.background)
-                                .accessibilityIdentifier("browser-failure")
-                        }
-                    }
+        PhoneBrowserBody(browser: browser, covered: covered, tucked: tucked, shown: shown)
+            .overlay {
+                if let failure = browser.failure {
+                    ContentUnavailableView("Could not open the page", systemImage: "exclamationmark.triangle",
+                                           description: Text(failure))
+                        .background(.background)
+                        .accessibilityIdentifier("browser-failure")
+                }
             }
-        }
     }
 }
 
