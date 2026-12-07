@@ -3,13 +3,14 @@
 
     wheel plugin ls --json | linux-plugins.py <staging-dir> <rust-target> <build-log>
 
-Every machine plugin the listing names (a package folder, or a link to one inside a git checkout) is staged
+Every machine plugin the listing names that lies in a git checkout (its folder, or a link to one) is staged
 as a copy of its checkout's shape: <staging-dir>/<repo>/<the package's git-tracked files>, plus
 each binary its `[backend] command` names, built for <rust-target> and put at the path the command
 names, so the manifest runs unchanged on the host. A command naming `.../target/<profile>/<bin>`
 is built with `cargo zigbuild` in the workspace that `target` belongs to; a package with its own
 `build.sh` beside that `target` is built with `build.sh cross <rust-target>` instead, which leaves
-its binaries under `target/<rust-target>/<profile>/`.
+its binaries under `target/<rust-target>/<profile>/`. A plugin outside any git checkout was installed
+by its own tool, so it is named on stderr and left out.
 
 Prints one JSON object: `links` maps each plugin id to its folder under <staging-dir>, and
 `protect` lists the paths (rsync patterns, from each package's .gitignore) the host keeps when the
@@ -54,7 +55,11 @@ def main() -> None:
     links, protect = {}, []
     for plugin in plugins:
         folder = Path(plugin["dir"]).resolve()
-        top = Path(git(folder, "rev-parse", "--show-toplevel").strip())
+        try:
+            top = Path(git(folder, "rev-parse", "--show-toplevel").strip())
+        except subprocess.CalledProcessError:
+            print(f"left out {plugin['id']}: {folder} is in no git checkout", file=sys.stderr)
+            continue
         repo, rel = top.name, folder.relative_to(top)
         home = repo if rel == Path(".") else f"{repo}/{rel.as_posix()}"
         for f in git(top, "ls-files", "-z", "--", str(rel)).split("\0"):
