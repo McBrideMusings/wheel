@@ -14,6 +14,8 @@ struct SpaceCarousel: View {
     @State private var newSpaceOpen = false
     /// The panes list, in place of the page: the space's panes, then its agents. A page header's title opens it.
     @State private var panesOpen = false
+    /// The session overview, over the pages.
+    @State private var overviewOpen = false
     /// The gear's Settings while it is open, a new sheet each time, so its opening page is its own.
     @State private var settingsShown: SettingsOpening?
     /// The on-screen keyboard is up: the pane pill hides (HANDOFF.md §4.1).
@@ -91,6 +93,13 @@ struct SpaceCarousel: View {
                         .padding(.bottom, Racks.Pill.bottom)
                         .frame(maxHeight: .infinity, alignment: .bottom)
                         .ignoresSafeArea([.container, .keyboard], edges: .bottom)
+                }
+            }
+            .overlay {
+                if overviewOpen {
+                    SessionOverview(model: model, servers: servers, openSettings: { settingsShown = SettingsOpening(route: nil) }) {
+                        overviewOpen = false
+                    }
                 }
             }
             .onChange(of: trayIDs) { _, ids in trayChanged(ids) }
@@ -182,15 +191,22 @@ struct SpaceCarousel: View {
                            kind: pane.kind,
                            back: back(from: pane.id),
                            switcher: openPanes) {
-                    PaneMenu(model: model, pane: pane.id, kind: pane.kind, openSettings: { settingsShown = SettingsOpening(route: nil) }) {
-                        EmptyView()
-                    } label: {
-                        PageMore()
+                    HeaderPill(overview: openOverview) {
+                        PaneMenu(model: model, pane: pane.id, kind: pane.kind, openSettings: { settingsShown = SettingsOpening(route: nil) }) {
+                            EmptyView()
+                        } label: {
+                            HeaderPillIcon(symbol: "ellipsis")
+                        }
                     }
                 }
                 kindView(pane)
             }
         }
+    }
+
+    private func openOverview() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        overviewOpen = true
     }
 
     private func openPanes() {
@@ -210,7 +226,8 @@ struct SpaceCarousel: View {
                 .overlay(SwipeArea.tint.allowsHitTesting(false))
         } else if case let .agent(agent, harness, _) = pane.kind, let chat = model.chats[agent] {
             AgentPane(model: model, pane: pane.id, agent: agent, harness: harness, chat: chat,
-                      back: back(from: pane.id), switcher: openPanes, settings: page ? { settingsShown = SettingsOpening(route: nil) } : nil)
+                      back: back(from: pane.id), switcher: openPanes, settings: page ? { settingsShown = SettingsOpening(route: nil) } : nil,
+                      overview: page ? { openOverview() } : nil)
                 // Behind the page, so what scrolls sideways on its own fill (a code block) stays untinted.
                 .background(SwipeArea.tint)
         } else if let link = model.pluginPanes[pane.id] {
@@ -364,6 +381,8 @@ struct SpaceCarousel: View {
         #if DEBUG
         let env = ProcessInfo.processInfo.environment
         try? await Task.sleep(for: .seconds(2))
+        // `WHEEL_OVERVIEW=1` opens the session overview.
+        if env["WHEEL_OVERVIEW"] != nil { openOverview() }
         if env["WHEEL_START_ORIENTATION"] == "landscape",
            let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
             Log.info("rotate to landscape")
@@ -523,7 +542,7 @@ struct SpaceCarousel: View {
 }
 
 /// The one header a page that is not an agent chat draws, laid out as the chat's (HANDOFF.md §4.2): a round back button,
-/// a pill with the pane's icon, its name over the space (a tap opens the panes list), and a round ⋯.
+/// a pill with the pane's icon, its name over the space (a tap opens the panes list), and the menu it is given.
 struct PageHeader<Menu: View>: View {
     let title: String
     let subtitle: String
@@ -572,7 +591,7 @@ struct PageHeader<Menu: View>: View {
 
 }
 
-/// The round ⋯ a page header's pane menu draws.
+/// The round ⋯ the overview's header draws.
 struct PageMore: View {
     var body: some View {
         Image(systemName: "ellipsis").font(.system(size: Racks.Chat.moreIcon, weight: .semibold))
@@ -686,17 +705,20 @@ private struct PluginEmbed: View {
 /// A terminal pane inside a plugin pane's page, or a mirror's page of its source terminal: a Ghostty surface of its own,
 /// never the terminal page's (one surface draws in one view), streamed while the page is on screen and sizing the shell
 /// while the page is the one shown.
-private struct TerminalEmbed: View {
+struct TerminalEmbed: View {
     let model: PhoneModel
     @StateObject private var terminal: PhoneTerminal
 
-    init(model: PhoneModel, host: String, term: String) {
+    var keys = true
+
+    init(model: PhoneModel, host: String, term: String, keys: Bool = true) {
+        self.keys = keys
         self.model = model
         _terminal = StateObject(wrappedValue: model.embedTerminal(host: host, term: term))
     }
 
     var body: some View {
-        TerminalPage(model: model, terminal: terminal, termState: terminal.view)
+        TerminalPage(model: model, terminal: terminal, termState: terminal.view, keys: keys)
             .onAppear { model.embedShown(terminal) }
             .onDisappear { model.embedHidden(terminal) }
     }

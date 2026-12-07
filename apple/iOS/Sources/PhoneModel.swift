@@ -84,9 +84,9 @@ final class PhoneModel {
         return PinSheet(pane: pane, position: held?.position ?? .low)
     }
 
-    /// Pin `pane` of the shown space: it leaves the carousel and the sheet shows it at low.
+    /// Pin `pane` in its space: it leaves the carousel and the sheet shows it at low.
     func pin(_ pane: String) {
-        guard let space = activeSpace?.id else { return }
+        guard let space = spaceId(ofPane: pane) else { return }
         pins.pin(pane, in: space)
         sheets[space] = PinSheet(pane: pane, position: .low)
         savePins()
@@ -1694,6 +1694,11 @@ final class PhoneModel {
         return made
     }
 
+    /// The space holding `pane`, which the overview's ⋯ may name while another space is shown.
+    private func spaceId(ofPane pane: String) -> String? {
+        spaces.first { $0.allPanes.contains { $0.id == pane } }?.id
+    }
+
     private func spaceId(ofTerm term: String) -> String? {
         spaces.first { space in
             space.ownedPanes.contains { if case let .terminal(t, _) = $0.kind { return t == term } else { return false } }
@@ -1743,6 +1748,9 @@ final class PhoneModel {
         return (terminals[term].map { [$0] } ?? []) + embeds.filter { $0.term == term }
     }
 
+    /// The host prefix of an overview rect's terminal: streamed while on screen, and it never sizes the shell.
+    static let previewHost = "overview:"
+
     /// The embed of `term` on the shown plugin page that sizes the shell: the newest one up.
     private func drivingEmbed(of term: String) -> PhoneTerminal? {
         embeds.last { $0.term == term && ($0.host == shownPane || ($0.host != nil && $0.host == sheetPane)) }
@@ -1754,7 +1762,7 @@ final class PhoneModel {
         if onScreen {
             if let shownTerm { wanted.insert(shownTerm) }
             if let sheetTerm { wanted.insert(sheetTerm) }
-            for embed in embeds where embed.host == shownPane || (embed.host != nil && embed.host == sheetPane) { wanted.insert(embed.term) }
+            for embed in embeds where embed.host == shownPane || (embed.host != nil && embed.host == sheetPane) || embed.host?.hasPrefix(Self.previewHost) == true { wanted.insert(embed.term) }
         }
         for old in attachedTerms.subtracting(wanted) {
             client?.send(.termDetach(id: old))
@@ -1802,7 +1810,8 @@ final class PhoneModel {
     }
 
     private func embedKind(_ terminal: PhoneTerminal) -> String {
-        terminal.host.flatMap { mirror($0) } == nil ? "plugin" : "mirror"
+        if terminal.host?.hasPrefix(Self.previewHost) == true { return "overview" }
+        return terminal.host.flatMap { mirror($0) } == nil ? "plugin" : "mirror"
     }
 
     /// Artifact `name` shown inside plugin pane `host`'s page, its page asked of wheeld over this connection.
@@ -1925,7 +1934,8 @@ final class PhoneModel {
     }
 
     func typed(_ terminal: PhoneTerminal, _ data: Data) {
-        guard terminal.attached else { return }
+        // A preview's surface answers the program's queries at its own grid; only a page's surface may.
+        guard terminal.attached, terminal.host?.hasPrefix(Self.previewHost) != true else { return }
         client?.send(.termInput(req: nil, id: terminal.term, data: data))
     }
 
@@ -2236,13 +2246,13 @@ final class PhoneModel {
     }
     func switchView(_ pane: String, to view: ConversationView) { menuOp { .paneView(req: $0, pane: pane, to: view) } }
 
-    /// Ask for the artifacts a pane in the active space may show.
-    func listArtifacts() {
+    /// Ask for the artifacts `pane` may show: its own space's, else the shown space's.
+    func listArtifacts(for pane: String? = nil) {
         guard let client else { return }
         artifacts = nil
         let req = client.req()
         artifactReq = req
-        client.send(.artifactLs(req: req, space: activeSpace?.id))
+        client.send(.artifactLs(req: req, space: pane.flatMap { spaceId(ofPane: $0) } ?? activeSpace?.id))
     }
 
     /// The other way `kind` can show its conversation: a chat for a terminal running Claude Code

@@ -20,17 +20,17 @@ final class ChatR3UITests: XCTestCase {
         allowNotifications()
         app.openSpace()
 
-        // The header (§4.2): a 44pt round back button, the centred title pill and the pill with the ring and •••.
+        // The header (§4.2): a 44pt round back button, the centred title pill and the pill with the overview button and •••.
         let back = app.buttons["agent back"], header = app.buttons["agent-header"]
-        let ring = app.buttons["context ring"], more = app.buttons["agent more"]
+        let ring = app.buttons["context ring"], overview = app.buttons["overview button"], more = app.buttons["agent more"]
         XCTAssertTrue(header.waitForExistence(timeout: 20), "the chat has its header")
-        XCTAssertTrue(back.exists && ring.exists && more.exists, "back, ring and ••• are in the header")
+        XCTAssertTrue(back.exists && overview.exists && more.exists, "back, overview and ••• are in the header")
         XCTAssertEqual(back.frame.width, 44, accuracy: 0.5, "the back button is 44 wide")
         XCTAssertEqual(back.frame.height, 44, accuracy: 0.5, "the back button is 44 tall")
         XCTAssertEqual(header.frame.height, 44, accuracy: 0.5, "the title pill is 44 tall")
         XCTAssertLessThan(back.frame.maxX, header.frame.minX, "back sits left of the title pill")
-        XCTAssertLessThan(header.frame.maxX, ring.frame.minX, "the ring sits right of the title pill")
-        XCTAssertLessThan(abs(back.frame.midY - ring.frame.midY), 1, "the header's controls share a line")
+        XCTAssertLessThan(header.frame.maxX, overview.frame.minX, "the overview button sits right of the title pill")
+        XCTAssertLessThan(abs(back.frame.midY - overview.frame.midY), 1, "the header's controls share a line")
         // The pill's label is "<title>, <space> · <harness>".
         let title = String(header.label.split(separator: ",").first ?? "")
         XCTAssertFalse(title.isEmpty, "the pill names the session: \(header.label)")
@@ -43,11 +43,13 @@ final class ChatR3UITests: XCTestCase {
         XCTAssertTrue(voice.waitForExistence(timeout: 10), "an empty, idle composer's action button is Voice")
         XCTAssertFalse(send.exists || stop.exists, "no Send or Stop while idle and empty")
         let plus = app.buttons["Attach"], model = app.buttons["model menu"], mic = app.buttons["dictate"]
-        XCTAssertTrue(plus.exists && model.exists && mic.exists, "row 2 holds +, the model pill and the mic")
+        XCTAssertTrue(plus.exists && model.exists && ring.exists && mic.exists, "row 2 holds +, the model pill, the ring and the mic")
+        XCTAssertFalse(app.buttons["hide keyboard"].exists, "row 2 has no hide-keyboard button")
         shot("idle-empty")
         // An element's frame is its hit area, which reaches past the 40pt circle it draws, so the order is by centres.
         XCTAssertLessThan(plus.frame.midX, model.frame.midX, "+ then the model pill")
-        XCTAssertLessThan(model.frame.maxX, mic.frame.minX, "the model pill then the mic")
+        XCTAssertLessThan(model.frame.midX, ring.frame.midX, "the model pill then the ring")
+        XCTAssertLessThan(ring.frame.midX, mic.frame.midX, "the ring then the mic")
         XCTAssertGreaterThanOrEqual(voice.frame.midX - mic.frame.midX, 40, "the mic then the action button, a circle apart")
         XCTAssertGreaterThan(model.frame.minY, field.frame.maxY - 1, "row 2 sits under the field")
         let actionSlot = voice.frame
@@ -67,7 +69,8 @@ final class ChatR3UITests: XCTestCase {
         shot("draft")
         send.tap()
         XCTAssertTrue(waitUntil { self.app.staticTexts["Reply to \(title) or hold to talk"].exists }, "sending empties the field")
-        app.buttons["hide keyboard"].tap()
+        // A tap on the conversation hides the keyboard.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
         XCTAssertTrue(waitUntil { !self.app.keyboards.firstMatch.exists }, "the keyboard is down")
         sync("sent")
 

@@ -32,9 +32,9 @@ Home (hosts → spaces → sessions)
 |---|---|---|
 | R1 | `R-Home.dc.html` | Home. Each host (Studio, MacBook Pro) is a header with icon, name and `•••`. Under it, each space is a grey section header with ⊕ (new pane) and ⌄ (collapse), followed by a pill card of session rows: agent tile, title, chevron. Row status: orange dot on the tile = needs you; blue dot = new output; `•••` before the chevron = working. Bottom bar, left to right: settings, orchestrator, [search · palette] pill, eye (orange dot when anything needs you). |
 | R2 | `R-Agents.dc.html` | Agents view, opened from the eye. Sections Needs you / Working / Done. The first needs-you permission is expanded with the command, Deny and Allow, so it can be answered in one tap. Other needs-you rows have inline Reply or Review. |
-| R3 | `R-Chat.dc.html` | Agent chat. Header: back · centred pill (session title / space · harness) · pill with context ring + `•••`. Transcript: plain 17pt text with no bubbles for the agent, and faded **tool rows** (icon + grey text + ›). Status line ("Waiting on you · 2 running tasks"). The permission card sits **above the composer**, not in the transcript. Two-row composer. Pane pill at the bottom. |
+| R3 | `R-Chat.dc.html` | Agent chat. Header: back · centred pill (session title / space · harness) · pill with overview button + `•••`. Transcript: plain 17pt text with no bubbles for the agent, and faded **tool rows** (icon + grey text + ›). Status line ("Waiting on you · 2 running tasks"). The permission card sits **above the composer**, not in the transcript. Two-row composer. Pane pill at the bottom. |
 | R4 | `R-Terminal.dc.html` | Terminal pane: Ghostty view, layout mini-map at top right, pane pill. |
-| R5 | `R-Overview.dc.html` | Space overview (the carousel zoomed out). Pane cards with labels; the current pane has a white ring. Host switcher pill, space name and page dots. |
+| R5 | `R-Overview.dc.html` | Session overview: one page per space of the session. Pane cards with labels; the current pane has a white ring. Host switcher pill, space name and page dots. |
 | R6 | `R-Voice.dc.html` | Voice mode as an **overlay on the chat**. The transcript stays visible, and your speech appears as a dashed live bubble. Voice approvals show as tool rows ("✓ Approved by voice · git push"). The composer is replaced by a large mic (listening ring), then + · model pill · read-aloud toggle · white ✕ (end). The pane pill stays, so you can look at other panes while talking. |
 | R7 | `R-Palette.dc.html` | Command palette: a rounded sheet with a search field. The selected row is highlighted in navy, with ⌘ shortcuts. |
 | R8 | `R-Browser.dc.html` | Browser pane. The page is full screen. A floating top bar holds home · capsule [‹ › url] · `•••` (reload, open on Mac, share, console). The floating pane pill is at the bottom. |
@@ -42,7 +42,7 @@ Home (hosts → spaces → sessions)
 | R10 | `R-Tasks.dc.html` | Background tasks sheet. Running (stop button, live timer, progress line) and Finished (Completed or Failed with exit code, chevron to detail). |
 | R11 | `R-Tool.dc.html` | Tool-call detail sheet (e.g. Bash). Status badge, time, exit code and folder. Description, Command block, Output block (copy buttons; "Running…" while live), and "Rerun in a terminal pane". |
 | R12 | `R-Model.dc.html` | Model sheet: the model list for the **session's own harness**, then Effort and Permission mode rows. The harness is chosen when the agent is created, never in this sheet. |
-| R13 | `R-Usage.dc.html` | Usage sheet, opened from the context ring. Context % with a split bar (system + tools, memory + CLAUDE.md, messages), Compact now / New session. Plan limits (5-hour window, weekly, per-model) with reset times. |
+| R13 | `R-Usage.dc.html` | Usage sheet, opened from the composer's context ring. Context % with a split bar (system + tools, memory + CLAUDE.md, messages), Compact now / New session. Plan limits (5-hour window, weekly, per-model) with reset times. |
 | R14 | `R-Orchestrator.dc.html` | Orchestrator chat. Agent state appears as faded tool rows (icon + text, no dots, no colour coding). An inline preview card shows a pane from another space. Suggested replies are small chips above the composer. The pane pill lists the orchestrator chat plus the panes it's showing you. |
 | R15 | `R-Orch-Mirror.dc.html` | A pane shown by the orchestrator (e.g. the render-fix agent from game-port). Header says "shown by Orchestrator · space" and has an **Open ↗** button to go to the real space. The composer replies to that agent directly. |
 | R16 | `R-Slash.dc.html` | Typing `/` in the composer. A menu above the composer lists Skills (from the session's harness on the Mac) and Commands; the first match is highlighted. The pane pill hides while the keyboard is up. |
@@ -132,7 +132,7 @@ Row cards 26 · composer 26 · permission card 24 · sheets 34 (top) · preview 
 
 ### 4.2 Header
 
-44 round back button · flexible centred pill (title / subtitle; tap = switcher) · right pill (context ring 30pt with % inside, opens Usage; `•••`). All controls use `surface.control` with a hairline border.
+44 round back button · flexible centred pill (title / subtitle; tap = switcher) · right pill (overview button, opens the space overview R5; `•••`). All controls use `surface.control` with a hairline border.
 
 ### 4.3 Session row card (home)
 
@@ -152,7 +152,7 @@ Sits above the composer. `surface.card`, 24 radius, inner border `#4A3412`.
 ### 4.6 Composer (two rows)
 
 - **Row 1:** text field with placeholder "Reply to <session> or hold to talk". While the agent is working: "Queue for after this turn…".
-- **Row 2:** + (attach, skills) · model pill "Opus 5.5 High" (opens R12) · spacer · mic (dictation) · action button.
+- **Row 2:** + (attach, skills) · model pill "Opus 5.5 High" (opens R12) · spacer · context ring (30pt with % inside, opens Usage) · mic (dictation) · action button. No hide-keyboard button: a tap or drag on the conversation hides the keyboard.
 - **Action button:** Stop while working; Send when there's a draft; Voice when idle with an empty draft. It is hidden while a permission is pending.
 
 ### 4.7 Status line
