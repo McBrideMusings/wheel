@@ -5,9 +5,9 @@ use crate::layout::{Leaf, Space, Tree};
 use gpui::{TestAppContext, VisualTestContext};
 use std::sync::mpsc;
 
-struct Rig {
-    cx: VisualTestContext,
-    window: ClientWindow,
+pub(super) struct Rig {
+    pub(super) cx: VisualTestContext,
+    pub(super) window: ClientWindow,
     sent: mpsc::Receiver<String>,
 }
 
@@ -16,7 +16,7 @@ fn leaf(id: &str, kind: &str, agent: Option<&str>) -> Leaf {
 }
 
 /// A client window over a space holding one agent pane, focused, as wheeld left it connected.
-fn rig(cx: &mut TestAppContext) -> Rig {
+pub(super) fn rig(cx: &mut TestAppContext) -> Rig {
     let dir = std::env::temp_dir().join(format!("wheel-composer-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("token"), "t").unwrap();

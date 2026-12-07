@@ -56,6 +56,9 @@ pub struct SavedWindow {
     pub active: Option<String>,
     #[serde(default)]
     pub sidebar: bool,
+    /// The sidebar's width when the person dragged it off the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_width: Option<f32>,
     /// The hosts folded in its sidebar.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub collapsed: Vec<String>,
@@ -162,6 +165,7 @@ impl Saved {
             session: w.session.clone(),
             active: w.active.clone(),
             sidebar: w.sidebar,
+            sidebar_width: (w.sidebar_width != crate::sidebar::WIDTH).then_some(w.sidebar_width),
             collapsed: w.collapsed.clone(),
             pinned: w.pinned,
             place: registry.places.get(&w.id).cloned(),
@@ -331,7 +335,7 @@ mod tests {
         registry.set_place("w3", place("main", [50., 60., 480., 330.]));
         registry.focused = Some("w1".into());
         let saved = Saved::of(&registry, false);
-        assert_eq!(saved.windows[0], SavedWindow { server: None, name: Some("Notes".into()), session: Some("n1".into()), active: Some("s1".into()), sidebar: false, collapsed: vec!["dev".into()], pinned: true, place: Some(full), focused: true, mode: Some("agents".into()), zoomed: Some("p1".into()) });
+        assert_eq!(saved.windows[0], SavedWindow { server: None, name: Some("Notes".into()), session: Some("n1".into()), active: Some("s1".into()), sidebar: false, sidebar_width: None, collapsed: vec!["dev".into()], pinned: true, place: Some(full), focused: true, mode: Some("agents".into()), zoomed: Some("p1".into()) });
         assert_eq!((saved.windows[1].server.as_deref(), saved.windows[1].place.clone(), saved.windows[1].focused, saved.windows[1].mode.clone()), (Some("dev"), None, false, None));
         assert_eq!(saved.littles, vec![SavedLittle { server: None, space: "s3".into(), pinned: false, place: Some(place("main", [50., 60., 480., 330.])), zoomed: None }]);
         let file = std::env::temp_dir().join(format!("wheel-gpui-saved-test-{}.json", std::process::id()));

@@ -143,7 +143,7 @@ const RED: u32 = crate::racks::STOPPED;
 impl Client {
     /// The sidebar's rectangle: the window's left edge, from the top over the title row's height down to the bottom row.
     pub fn sidebar_rect(&self) -> Rect {
-        Rect { x: 0., y: 0., w: sidebar::WIDTH, h: (self.viewport.1 - BOTTOM).max(0.) }
+        Rect { x: 0., y: 0., w: self.sidebar_width, h: (self.viewport.1 - BOTTOM).max(0.) }
     }
     /// What the sidebar lists: every connected host, in the order the app knows them, each with its
     /// sessions and their tabs. This window's host is read from the window's own layout.
@@ -215,7 +215,7 @@ impl Client {
         // The panes sit a pane gap in from the window's edges (D-Main).
         let inset = crate::racks::desktop::PANE_GAP;
         // With the sidebar, each pane's title line centres on the row the traffic lights sit in, as Rex's do.
-        let (left, top) = if self.sidebar_shown() { (sidebar::WIDTH + sidebar::GAP, (HEADER - TITLE) / 2.) } else { (inset, HEADER) };
+        let (left, top) = if self.sidebar_shown() { (self.sidebar_width + sidebar::GAP, (HEADER - TITLE) / 2.) } else { (inset, HEADER) };
         Rect { x: left, y: top, w: (self.viewport.0 - left - inset).max(0.), h: (self.viewport.1 - top - BOTTOM).max(0.) }
     }
     /// Whether the sidebar draws: the person's choice, in Spaces mode only (ADR-0064).
@@ -1265,7 +1265,7 @@ impl Client {
         let lines = procs.clamp(1, 4) + usize::from(procs > 4);
         let h = 28. + sidebar::PREVIEW_GRID_H + 20. + lines as f32 * 18. + 30.;
         let y = row.rect.y.min(self.viewport.1 - BOTTOM - h).max(HEADER);
-        Some(Rect { x: sidebar::WIDTH + sidebar::GAP, y, w: sidebar::PREVIEW_W, h })
+        Some(Rect { x: self.sidebar_width + sidebar::GAP, y, w: sidebar::PREVIEW_W, h })
     }
     /// The last thing a pane shows, as one line (AppModel.lastLine): an agent's last reply, message
     /// or tool call, the last line of a terminal, a browser's address, a web pane's artifact.
@@ -1342,11 +1342,12 @@ impl Client {
         }).collect();
         let r = self.sidebar_rect();
         let placed = self.sidebar_layout();
-        let top = sidebar::top(r);
+        let top = sidebar::top(r, self.fullscreen);
         let rect = |r: Rect| json!([r.x, r.y, r.w, r.h]);
         json!({
             "open": self.sidebar_open, "shown": self.sidebar_shown(), "frame": [r.x, r.y, r.w, r.h], "rows": rows,
-            "top": {"toggle": rect(top.toggle), "eye": rect(top.eye), "palette": rect(top.palette), "new": rect(top.new), "settings": rect(top.settings)},
+            "top": {"toggle": rect(top.toggle), "eye": rect(top.eye), "palette": rect(top.palette), "new": rect(top.new)},
+            "foot": {"add_host": rect(sidebar::foot(r).add_host), "settings": rect(sidebar::foot(r).settings)},
             "scroll": self.sidebar_scroll, "content": placed.content, "list": [r.x, sidebar::TOP_H, r.w, sidebar::list_height(r)],
             "hosts": placed.hosts.iter().map(|(key, f)| {
                 let [new, fold] = sidebar::heading_buttons(*f);
@@ -1378,6 +1379,27 @@ impl Client {
 
     // MARK: Drawing
 
+    /// The strip over the sidebar's right edge: a press on it drags the edge, which sets the width.
+    pub fn sidebar_resize_strip(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let r = self.sidebar_rect();
+        div().id("sidebar-resize").absolute().left(px(r.x + r.w - sidebar::EDGE_GRAB / 2.)).top(px(r.y)).w(px(sidebar::EDGE_GRAB)).h(px(r.h)).cursor_col_resize()
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.sidebar_resizing = true;
+                this.close_preview();
+                cx.notify();
+            }))
+    }
+    /// The edge is dragged to window x `x`.
+    pub(super) fn move_sidebar_edge(&mut self, x: f32) {
+        self.sidebar_width = sidebar::width_at(x);
+    }
+    /// The edge is let go: the width is saved with the window.
+    pub(super) fn end_sidebar_edge(&mut self) {
+        if std::mem::take(&mut self.sidebar_resizing) {
+            self.publish();
+        }
+    }
     /// The sidebar: the top row, a group per host holding a divider per session and a row per tab,
     /// New Session, the bottom row, the insertion bar of a space drag, the outline of a pane drag.
     pub fn sidebar_element(&mut self, cx: &mut Context<Self>) -> gpui::Div {
@@ -1396,7 +1418,7 @@ impl Client {
             .flex().items_center().justify_center().rounded(px(rect.w / 2.));
 
         // The top row: the toggle after the traffic lights, then the views button, ⌘ and + that left the title row.
-        let top = sidebar::top(r);
+        let top = sidebar::top(r, self.fullscreen);
         // The sidebar shows in Spaces mode only: its views button opens the list of every view,
         // with a dot while any view's badge shows.
         let badge = header::Badge::any(self.view_buttons().iter().map(|b| &b.badge));
@@ -1425,13 +1447,6 @@ impl Client {
                 this.press_title(&header::Hit::Palette);
                 cx.notify();
             })));
-        bar = bar.child(at(top.settings, "sidebar-settings", "Settings").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
-            .children(self.symbol("gearshape", 13., racks::TEXT_SECONDARY))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                cx.stop_propagation();
-                this.press_title(&header::Hit::Settings);
-                cx.notify();
-            })));
         bar = bar.child(at(top.new, "sidebar-new", "New space").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
             .children(self.symbol("plus", 13., racks::TEXT_PRIMARY))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
@@ -1440,12 +1455,28 @@ impl Client {
                 cx.notify();
             })));
 
+        let foot = sidebar::foot(r);
+        bar = bar.child(at(foot.add_host, "sidebar-add-host", "Add Remote Host").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
+            .children(self.symbol("globe", 13., racks::TEXT_SECONDARY))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.begin_add_server();
+                cx.notify();
+            })));
+        bar = bar.child(at(foot.settings, "sidebar-settings", "Settings").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
+            .children(self.symbol("gearshape", 13., racks::TEXT_SECONDARY))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.press_title(&header::Hit::Settings);
+                cx.notify();
+            })));
+
         // The list between the top row and the bottom row scrolls; what is outside it is not built.
         let list_h = sidebar::list_height(r);
         let mut inner = div().absolute().left_0().top(px(-sidebar::TOP_H)).w(px(r.w)).h(px(r.h));
         // A host's heading: its machine glyph and name, and while the pointer is over it New Session
         // and the fold; a folded host keeps its fold showing.
-        for (index, (key, rect)) in placed.hosts.iter().enumerate().filter(|(_, (_, rect))| sidebar::in_list(*rect, r)) {
+        for (key, rect) in placed.hosts.iter().filter(|(_, rect)| sidebar::in_list(*rect, r)) {
             let group = groups.iter().find(|g| &g.key == key);
             let up = group.is_none_or(|g| g.up);
             let colour = if up { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY };
@@ -1457,16 +1488,9 @@ impl Client {
                 .flex().items_center().justify_center().rounded(px(at.w / 2.)).cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)));
             let (new_host, fold_host) = (key.clone(), key.clone());
             inner = inner.child(div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).group(hover.clone())
-                .child(div().size_full().px(px(10.)).pr(px(3. * sidebar::HEAD_BUTTON + 8.)).flex().items_center().gap(px(8.))
+                .child(div().size_full().px(px(10.)).pr(px(2. * sidebar::HEAD_BUTTON + 8.)).flex().items_center().gap(px(8.))
                     .child(div().w(px(racks::desktop::SIDEBAR_TILE)).flex_none().flex().justify_center().children(self.symbol(group.map_or("laptopcomputer", |g| g.icon()), 14., colour)))
                     .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(colour)).child(name)))
-                .when(index == 0, |d| d.child(button("sidebar-add-host".into(), sidebar::heading_add_host(*rect), "Add Remote Host")
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.begin_add_server();
-                        cx.notify();
-                    }))
-                    .children(self.symbol("globe", 13., racks::TEXT_SECONDARY))))
                 .when(up, |d| d.child(button(format!("sidebar-host-new-{key}"), new, "New Session")
                     .invisible().group_hover(hover.clone(), |s| s.visible())
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {

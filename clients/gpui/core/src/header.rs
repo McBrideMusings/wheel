@@ -16,6 +16,10 @@ pub const HEIGHT: f32 = 40.0;
 pub const LIGHTS_W: f32 = 80.0;
 pub const LIGHTS_X: f32 = 14.0;
 pub const LIGHTS_Y: f32 = (HEIGHT - 14.0) / 2.0;
+/// Where the sidebar button's left edge is: after the traffic lights, or at the margin in full screen, where macOS hides them.
+pub fn toggle_x(fullscreen: bool) -> f32 {
+    if fullscreen { MARGIN } else { LIGHTS_W + 8. }
+}
 /// A button's slot (minWidth 28, minHeight 26).
 pub const BUTTON_W: f32 = 28.0;
 pub const BUTTON_H: f32 = 26.0;
@@ -232,6 +236,8 @@ pub struct Shown {
     pub more: Badge,
     /// The sidebar shows: it lists the spaces and holds the view list button, ⌘ and +, so the row holds nothing. Spaces mode only.
     pub sidebar: bool,
+    /// The window is full screen: the traffic lights are hidden, so the sidebar button takes their place.
+    pub fullscreen: bool,
 }
 
 /// One view's button: its mode id, title, SF Symbol and badge.
@@ -298,7 +304,7 @@ pub fn row(width: f32, shown: &Shown) -> Row {
     // Slot 0 is ⌘, as every view's row has it; Settings takes the slot at the window's edge, one before it.
     let glyph = |i: f32| Rect { x: width - GLYPH_TRAILING - GLYPH - (i + 1.) * (GLYPH + GLYPH_GAP), y: GLYPH_Y, w: GLYPH, h: GLYPH };
     // The sidebar button sits where the sidebar's own toggle does, so it never moves as the sidebar opens.
-    let toggle = Rect { x: LIGHTS_W + 8., y: GLYPH_Y, w: GLYPH, h: GLYPH };
+    let toggle = Rect { x: toggle_x(shown.fullscreen), y: GLYPH_Y, w: GLYPH, h: GLYPH };
     let host_x = toggle.x + GLYPH + GLYPH_GAP;
     let tabs_x = host_x + HOST_W + PILL_GAP;
     // Too narrow when the pins and + leave the tabs less than one narrowest tab, whatever the mode,
@@ -401,7 +407,7 @@ mod tests {
     }
     fn shown(tabs: Vec<Tab>, view_mode: bool, needs_you: bool) -> Shown {
         let agents = ViewButton { mode: "agents".into(), title: "Agents".into(), icon: "rectangle.3.group".into(), badge: Badge { dot: needs_you, count: needs_you.then_some(2), tint: None } };
-        Shown { session: "rex-style-header".into(), host: "Studio".into(), host_icon: "laptopcomputer".into(), tabs, pins: vec![agents.clone()], active: view_mode.then_some(agents), more: Badge::default(), sidebar: false }
+        Shown { session: "rex-style-header".into(), host: "Studio".into(), host_icon: "laptopcomputer".into(), tabs, pins: vec![agents.clone()], active: view_mode.then_some(agents), more: Badge::default(), sidebar: false, fullscreen: false }
     }
     fn button(mode: &str) -> ViewButton {
         ViewButton { mode: mode.into(), title: mode.into(), icon: "star".into(), badge: Badge::default() }
@@ -426,7 +432,7 @@ mod tests {
         let r = row(1400., &shown(vec![tab("a", 3, false), tab("b", 1, true)], false, false));
         assert_eq!(ids(&r), ["sidebar", "host", "tab-a", "tab-b", "new-space", "view-agents", "more", "palette", "settings"]);
         assert_eq!(r.chips[0].rect, Rect { x: 88., y: 6., w: 28., h: 28. });
-        assert_eq!(r.chips[0].rect, crate::sidebar::top(Rect { x: 0., y: 0., w: crate::sidebar::WIDTH, h: 600. }).toggle, "the button sits where the sidebar's toggle does");
+        assert_eq!(r.chips[0].rect, crate::sidebar::top(Rect { x: 0., y: 0., w: crate::sidebar::WIDTH, h: 600. }, false).toggle, "the button sits where the sidebar's toggle does");
         assert_eq!(r.chips[1].rect, Rect { x: 122., y: 5., w: 150., h: 30. });
         assert_eq!((r.chips[1].label.as_str(), r.chips[1].detail.as_str(), r.chips[1].icon.as_str()), ("rex-style-header", "Studio", "laptopcomputer"));
         assert_eq!(r.chips[2].rect, Rect { x: 282., y: 5., w: 240., h: 30. });
