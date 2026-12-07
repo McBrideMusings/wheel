@@ -2,11 +2,13 @@ import CryptoKit
 import Foundation
 
 /// What a pairing code carries, and the Keychain keeps per paired wheeld: where the remote listener is, the token that opens it, and
-/// the SHA-256 of the certificate it must present. `RemoteInfo.pairing` builds the JSON.
+/// the SHA-256 of the certificate it must present. `RemoteInfo.pairing` builds the JSON. A tailnet node's pairing pins nothing:
+/// its certificate comes from Tailscale and gets the system's ordinary checks (ADR-0062).
 public struct Pairing: Codable, Sendable, Equatable {
     public let url: URL
     public let token: String
-    public let certSha256: String
+    /// Lowercase hex; nil at a tailnet node.
+    public let certSha256: String?
     /// The wheeld's id (`status.host.id`, ADR-0057) once it has said it; nil from a pairing code,
     /// or from a wheeld that predates server ids.
     public var server: String?
@@ -32,11 +34,23 @@ public struct Pairing: Codable, Sendable, Equatable {
         }
     }
 
-    public init(url: URL, token: String, certSha256: String, server: String? = nil) {
+    public init(url: URL, token: String, certSha256: String?, server: String? = nil) {
         self.url = url
         self.token = token
-        self.certSha256 = certSha256.lowercased()
+        self.certSha256 = certSha256?.lowercased()
         self.server = server
+    }
+
+    /// Pairing with the tailnet node at `typed` (`https://<node>.<tailnet>.ts.net`): its `/ws`, where
+    /// wheeld names the caller by Tailscale identity and needs no code; nil for any other address.
+    public static func tailnet(_ typed: URL) -> Pairing? {
+        guard HostRoute.of(typed) == .tailnet, let host = typed.host() else { return nil }
+        var parts = URLComponents()
+        parts.scheme = "wss"
+        parts.host = host
+        parts.port = typed.port
+        parts.path = "/ws"
+        return parts.url.map { Pairing(url: $0, token: "", certSha256: nil) }
     }
 
     /// Reads the JSON a pairing code or the Mac's Devices tab shows.
@@ -45,13 +59,32 @@ public struct Pairing: Codable, Sendable, Equatable {
               let raw = try? JSONDecoder().decode(Pairing.self, from: data) else { throw Invalid.notJSON }
         guard raw.url.scheme == "wss", raw.url.host() != nil else { throw Invalid.notSecure }
         guard !raw.token.isEmpty else { throw Invalid.noToken }
-        guard raw.certSha256.count == 64, raw.certSha256.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { throw Invalid.badFingerprint }
-        return Pairing(url: raw.url, token: raw.token, certSha256: raw.certSha256, server: raw.server)
+        guard let pin = raw.certSha256, pin.count == 64, pin.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { throw Invalid.badFingerprint }
+        return Pairing(url: raw.url, token: raw.token, certSha256: pin, server: raw.server)
     }
 
-    /// Whether `certificate` (DER) is the one this pairing pins.
+    /// Whether `certificate` (DER) is the one this pairing pins; false when it pins none.
     public func pins(certificate: Data) -> Bool {
-        Self.fingerprint(of: certificate) == certSha256
+        certSha256 != nil && Self.fingerprint(of: certificate) == certSha256
+    }
+
+    /// Judge the certificate a TLS handshake presents, from a Network.framework verify block running
+    /// on `queue`: a pinned pairing takes only its leaf, ignoring name and chain; an unpinned one
+    /// (a tailnet node) takes what the system's evaluation, name included, accepts. `onMismatch`
+    /// runs when a pinned leaf differs.
+    public func verify(_ trust: sec_trust_t, on queue: DispatchQueue, onMismatch: @escaping @Sendable () -> Void,
+                       _ complete: @escaping (Bool) -> Void) {
+        let ref = sec_trust_copy_ref(trust).takeRetainedValue()
+        guard certSha256 != nil else {
+            // The evaluation answers on `queue`, the verify block's own, where `complete` belongs.
+            nonisolated(unsafe) let complete = complete
+            SecTrustEvaluateAsyncWithError(ref, queue) { _, trusted, _ in complete(trusted) }
+            return
+        }
+        let leaf = (SecTrustCopyCertificateChain(ref) as? [SecCertificate])?.first
+        let pinned = leaf.map { pins(certificate: SecCertificateCopyData($0) as Data) } ?? false
+        if !pinned { onMismatch() }
+        complete(pinned)
     }
 
     public static func fingerprint(of certificate: Data) -> String {
@@ -75,7 +108,8 @@ public final class PinnedSessionDelegate: NSObject, URLSessionTaskDelegate, Send
         didReceive challenge: URLAuthenticationChallenge,
         completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
-        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+        // An unpinned pairing (a tailnet node) takes the system's own checks.
+        guard pairing.certSha256 != nil, challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               let trust = challenge.protectionSpace.serverTrust else {
             completionHandler(.performDefaultHandling, nil)
             return

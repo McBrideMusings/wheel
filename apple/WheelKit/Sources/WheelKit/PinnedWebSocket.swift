@@ -49,13 +49,12 @@ public final class PinnedWebSocket: DaemonSocket, @unchecked Sendable {
             let tls = NWProtocolTLS.Options()
             let pairing = pairing
             let mismatch = onMismatch
+            let queue = queue
             sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, trust, complete in
-                let ref = sec_trust_copy_ref(trust).takeRetainedValue()
-                let leaf = (SecTrustCopyCertificateChain(ref) as? [SecCertificate])?.first
-                let pinned = leaf.map { pairing.pins(certificate: SecCertificateCopyData($0) as Data) } ?? false
-                if !pinned { mismatch() }
-                if pinned { self.pinned = true }
-                complete(pinned)
+                pairing.verify(trust, on: queue, onMismatch: mismatch) { trusted in
+                    if trusted { self.pinned = true }
+                    complete(trusted)
+                }
             }, queue)
             let parameters = NWParameters(tls: tls)
             let socket = NWProtocolWebSocket.Options()

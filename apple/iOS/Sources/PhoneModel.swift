@@ -493,14 +493,29 @@ final class PhoneModel {
             return error.localizedDescription
         }
         if let address { parsed = parsed.dialing(address) }
+        attempt(parsed)
+        return nil
+    }
+
+    /// Pairs with the tailnet node at `address` (`https://<node>.<tailnet>.ts.net`), which names this
+    /// phone by its Tailscale login and needs no code; on the daemon's first answer, keeps it.
+    func pair(tailnet address: URL) {
+        #if DEBUG
+        watchToolbarPresses()
+        #endif
+        guard let pairing = Pairing.tailnet(address) else { return }
+        Log.info("pairing with tailnet node \(pairing.url.absoluteString)")
+        attempt(pairing)
+    }
+
+    private func attempt(_ pairing: Pairing) {
         close()
         certificateMismatch = false
         credentialRefused = false
         pairProblem = nil
-        trying = parsed
+        trying = pairing
         connection = .connecting
-        open(parsed)
-        return nil
+        open(pairing)
     }
 
     func unpair() {
@@ -655,7 +670,11 @@ final class PhoneModel {
         client.onMessage = { [weak self] msg in self?.handle(msg) }
         client.onRefused = { [weak self] in
             guard let self, generation == mine else { return }
-            if trying != nil {
+            if let trying, trying.certSha256 == nil {
+                Log.info("the tailnet node refused this phone")
+                // The handshake's failure carries no status, so both of the node's refusals are named.
+                pairProblem = "\(trying.url.host() ?? "The node") refused this iPhone: its Tailscale login is not the node's owner or in server.tailnet.allow, or the iPhone was revoked there (`wheel remote allow` lets it back in)."
+            } else if trying != nil {
                 Log.info("the Mac refused the pairing code")
                 pairProblem = "The pairing code was refused. Make a new one."
             } else {

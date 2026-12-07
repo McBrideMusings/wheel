@@ -355,7 +355,7 @@ final class PinnedPool: @unchecked Sendable {
     /// The pool for `host`:`port` pinned to `pairing`'s certificate.
     static func `for`(host: String, port: Int, pairing: Pairing) -> PinnedPool {
         pools.withLock { pools in
-            let key = "\(host) \(port) \(pairing.certSha256)"
+            let key = "\(host) \(port) \(pairing.certSha256 ?? "system trust")"
             if let pool = pools[key] { return pool }
             let pool = PinnedPool(host: host, port: port, pairing: pairing)
             pools[key] = pool
@@ -405,12 +405,9 @@ final class PinnedPool: @unchecked Sendable {
     func make(_ onMismatch: @escaping @Sendable () -> Void) -> NWConnection {
         let tls = NWProtocolTLS.Options()
         let pairing = pairing
+        let queue = queue
         sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, trust, complete in
-            let ref = sec_trust_copy_ref(trust).takeRetainedValue()
-            let leaf = (SecTrustCopyCertificateChain(ref) as? [SecCertificate])?.first
-            let pinned = leaf.map { pairing.pins(certificate: SecCertificateCopyData($0) as Data) } ?? false
-            if !pinned { onMismatch() }
-            complete(pinned)
+            pairing.verify(trust, on: queue, onMismatch: onMismatch, complete)
         }, queue)
         return NWConnection(host: host, port: port, using: NWParameters(tls: tls))
     }

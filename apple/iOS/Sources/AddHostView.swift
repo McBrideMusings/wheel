@@ -4,7 +4,8 @@ import WheelKit
 import WheelUI
 
 /// Add Remote Host, as the Mac's panel works: one field and one line under it. An https:// address,
-/// then that host's pairing code, scanned or pasted; Return adds (ADR-0062).
+/// then that host's pairing code, scanned or pasted; a tailnet node's address pairs at once, since
+/// the node knows this phone by its Tailscale login. Return adds (ADR-0062).
 struct AddHostView: View {
     let model: PhoneModel
     let servers: ServerList
@@ -15,6 +16,8 @@ struct AddHostView: View {
     @State private var draft = ""
     /// The typed address whose pairing code the field now takes.
     @State private var codeFor: URL?
+    /// The tailnet address being paired, which takes no code.
+    @State private var reaching: URL?
     @State private var problem: String?
     @State private var scanning = false
     /// A code was submitted on this step: only then is the model's answer this step's.
@@ -29,7 +32,7 @@ struct AddHostView: View {
                     Text(line.text).racksFont(.caption)
                         .foregroundStyle(line.isError ? Racks.Tone.stopped.color : Racks.Tone.textSecondary.color)
                         .multilineTextAlignment(.center)
-                        .lineLimit(3)
+                        .lineLimit(5)
                         .frame(maxWidth: .infinity, minHeight: 56)
                         .accessibilityIdentifier("host hint")
                     // Always laid out, so nothing under it moves between the steps.
@@ -91,7 +94,7 @@ struct AddHostView: View {
 
     /// The one line under the field: what to type, then Pairing… or what went wrong in its place.
     private var line: (text: String, isError: Bool) {
-        let host = codeFor?.host()
+        let host = (codeFor ?? reaching)?.host()
         if let problem { return (problem, true) }
         if submitted {
             if model.certificateMismatch { return ("The certificate at \(host ?? model.serverName) does not match", true) }
@@ -101,7 +104,7 @@ struct AddHostView: View {
                 return ("Pairing…", false)
             }
         }
-        if let host { return ("Paste the pairing code from \(host)", false) }
+        if codeFor != nil, let host { return ("Paste the pairing code from \(host)", false) }
         if !adding, model.certificateMismatch { return ("The certificate of \(model.serverName) does not match. Type its address.", true) }
         if !adding, model.credentialRefused { return ("\(model.serverName) no longer accepts this phone. Type its address.", true) }
         return ("Type an https:// address", false)
@@ -119,6 +122,12 @@ struct AddHostView: View {
         do {
             let url = try TypedAddress.read(draft, among: others)
             Log.info("add host: \(url.absoluteString)")
+            if HostRoute.of(url) == .tailnet {
+                reaching = url
+                model.pair(tailnet: url)
+                submitted = true
+                return
+            }
             draft = ""
             codeFor = url
         } catch {
@@ -138,8 +147,9 @@ struct AddHostView: View {
 
     private func back() {
         if adding { servers.cancelAdding() }
-        draft = codeFor?.absoluteString ?? ""
+        draft = codeFor?.absoluteString ?? draft
         codeFor = nil
+        reaching = nil
         problem = nil
         submitted = false
     }

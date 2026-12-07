@@ -76,9 +76,35 @@ import Testing
         #expect(host.order.map(\.url.absoluteString) == ["wss://c/ws", "ssh://me@a", "wss://b/ws", "https://n.t.ts.net"])
         #expect(host.next(after: nil)?.url.absoluteString == "wss://c/ws")
         #expect(host.next(after: URL(string: "wss://c/ws"))?.url.absoluteString == "wss://b/ws")
-        #expect(host.next(after: URL(string: "wss://b/ws"))?.url.absoluteString == "wss://c/ws")
+        #expect(host.next(after: URL(string: "wss://b/ws"))?.url.absoluteString == "https://n.t.ts.net")
+        #expect(host.next(after: URL(string: "https://n.t.ts.net"))?.url.absoluteString == "wss://c/ws")
         #expect(host.next(after: URL(string: "wss://b/ws"))?.pairing(server: "mac")?.token == "t")
+        // A tailnet node pins nothing, whatever the address holds.
+        #expect(host.next(after: URL(string: "wss://b/ws"))?.pairing(server: "mac")?.certSha256 == nil)
         #expect(SavedHost(server: nil, label: "a", addresses: [address("ssh://me@a")]).next(after: nil) == nil)
+    }
+
+    /// A tailnet node pairs with no code at its `/ws`, pins no certificate, and keeps its own
+    /// credential beside the remote listener's: neither opens the other's door.
+    @Test func aTailnetNodeKeepsItsOwnCredential() throws {
+        let typed = URL(string: "https://wheel-dev.tail2f835a.ts.net")!
+        let start = try #require(Pairing.tailnet(typed))
+        #expect(start.url.absoluteString == "wss://wheel-dev.tail2f835a.ts.net/ws")
+        #expect(start.certSha256 == nil && start.token.isEmpty)
+        #expect(Pairing.tailnet(URL(string: "https://10.0.0.2")!) == nil)
+        #expect(!start.pins(certificate: Data([1, 2, 3])))
+        let fp = String(repeating: "ab", count: 32)
+        let https = Pairing(url: URL(string: "wss://100.93.104.23:7430/ws")!, token: "remote", certSha256: fp, server: "dev")
+        let tailnet = Pairing(url: start.url, token: "node", certSha256: nil, server: "dev")
+        let list = ([] as [SavedHost]).keeping(https).keeping(tailnet)
+        #expect(list.count == 1)
+        #expect(list[0].addresses.map(\.route) == [.https, .tailnet])
+        #expect(list[0].addresses.map(\.token) == ["remote", "node"])
+        #expect(list[0].addresses.map(\.certSha256) == [fp, nil])
+        #expect(list[0].answered == tailnet.url)
+        #expect(list[0].next(after: nil)?.pairing(server: "dev") == tailnet)
+        // A pairing code never comes without its certificate's fingerprint.
+        #expect(throws: Pairing.Invalid.badFingerprint) { try Pairing.parse(#"{"url":"wss://box/ws","token":"t"}"#) }
     }
 
     /// Reordering the machines puts the kept list in the new order; a host the order leaves out stays last.

@@ -1,37 +1,31 @@
 import Foundation
 
 /// The address typed into Add Remote Host (ADR-0062). The Mac app reads it the same way; the phone
-/// dials the plain-https route only.
+/// dials the plain-https and tailnet routes.
 public enum TypedAddress {
     public enum Invalid: Error, Equatable, LocalizedError {
         case notAnAddress
         case ssh
-        case tailnet
         case saved(label: String)
 
         public var errorDescription: String? {
             switch self {
             case .notAnAddress: "Type an https:// address"
             case .ssh: "Add ssh:// logins on the Mac"
-            case .tailnet: "This iPhone cannot reach a tailnet address yet"
             case let .saved(label): "\(label) already has this address"
             }
         }
     }
 
-    /// The https:// or wss:// address in `text`, which asks for a pairing code next; none of `hosts`
-    /// may hold it.
+    /// The https:// or wss:// address in `text`: a tailnet node's pairs at once, any other asks for a
+    /// pairing code next. None of `hosts` may hold it on the same route.
     public static func read(_ text: String, among hosts: [SavedHost]) throws -> URL {
         guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
               let host = url.host(), !host.isEmpty, let route = HostRoute.of(url) else { throw Invalid.notAnAddress }
-        switch route {
-        case .ssh: throw Invalid.ssh
-        case .tailnet: throw Invalid.tailnet
-        case .https: break
-        }
+        if route == .ssh { throw Invalid.ssh }
         let held = hosts.first { saved in
             saved.addresses.contains {
-                $0.route == .https && $0.url.host()?.lowercased() == host.lowercased() && (url.port == nil || $0.url.port == url.port)
+                $0.route == route && $0.url.host()?.lowercased() == host.lowercased() && (url.port == nil || $0.url.port == url.port)
             }
         }
         if let held { throw Invalid.saved(label: held.label) }

@@ -19,15 +19,15 @@ public enum HostRoute: String, Codable, Sendable {
         }
     }
 
-    /// The routes this app dials; the tailnet route is not built yet.
-    public var dialable: Bool { self == .https }
+    /// The routes this app dials: ssh is the Mac's and the CLI's alone.
+    public var dialable: Bool { self != .ssh }
 }
 
 /// One way to reach a host.
 public struct HostAddress: Codable, Sendable, Equatable {
     public var route: HostRoute
     public var url: URL
-    /// Plain https only: this device's credential (a pairing code's one-time token until it is spent).
+    /// This device's credential at this route's listener (a pairing code's one-time token until it is spent).
     public var token: String?
     /// Plain https only: SHA-256 of the certificate pinned when it paired, lowercase hex.
     public var certSha256: String?
@@ -44,10 +44,26 @@ public struct HostAddress: Codable, Sendable, Equatable {
         self.certSha256 = certSha256
     }
 
-    /// What the connection pins and presents at a plain-https address; nil at any other.
+    /// What the connection pins and presents here: plain https pins its certificate, a tailnet node
+    /// none; nil at an ssh address or one with no credential.
     public func pairing(server: String?) -> Pairing? {
-        guard route == .https, let token, let certSha256 else { return nil }
-        return Pairing(url: url, token: token, certSha256: certSha256, server: server)
+        switch route {
+        case .ssh: return nil
+        case .tailnet:
+            guard let token else { return nil }
+            return Pairing(url: url, token: token, certSha256: nil, server: server)
+        case .https:
+            guard let token, let certSha256 else { return nil }
+            return Pairing(url: url, token: token, certSha256: certSha256, server: server)
+        }
+    }
+}
+
+extension HostAddress {
+    /// The address a pairing reached: a tailnet node when it pins no certificate, else plain https.
+    public init(_ pairing: Pairing) {
+        self.init(route: pairing.certSha256 == nil ? .tailnet : .https, url: pairing.url, token: pairing.token,
+                  certSha256: pairing.certSha256)
     }
 }
 
@@ -69,11 +85,10 @@ public struct SavedHost: Codable, Sendable, Equatable {
         self.answered = answered
     }
 
-    /// A host reached at a pairing code's address.
+    /// A host reached at a pairing's address.
     public init(_ pairing: Pairing) {
         self.init(server: pairing.server, label: pairing.url.host() ?? pairing.url.absoluteString,
-                  addresses: [HostAddress(route: .https, url: pairing.url, token: pairing.token, certSha256: pairing.certSha256)],
-                  answered: pairing.url)
+                  addresses: [HostAddress(pairing)], answered: pairing.url)
     }
 
     /// What the phone keys this host's saved view and pins by: its id, else its first address.
@@ -94,12 +109,13 @@ public struct SavedHost: Codable, Sendable, Equatable {
     }
 
     /// The same host with `pairing`'s address as the one that answered. One wheeld's listener has one
-    /// certificate and this device's newest credential, so every https address takes its pin and
-    /// token; the one at its url is replaced, or added last.
+    /// certificate and this device's newest credential there, so every address on the same route
+    /// takes its pin and token (the remote listener's credential never opens the tailnet node, nor
+    /// the reverse); the one at its url is replaced, or added last.
     public func keeping(_ pairing: Pairing) -> SavedHost {
         var host = self
-        let address = HostAddress(route: .https, url: pairing.url, token: pairing.token, certSha256: pairing.certSha256)
-        for i in host.addresses.indices where host.addresses[i].route == .https {
+        let address = HostAddress(pairing)
+        for i in host.addresses.indices where host.addresses[i].route == address.route {
             host.addresses[i].token = pairing.token
             host.addresses[i].certSha256 = pairing.certSha256
         }
