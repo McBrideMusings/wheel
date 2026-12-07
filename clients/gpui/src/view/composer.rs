@@ -107,8 +107,10 @@ pub(super) fn composer_fit(window: &Window, draft: &str, error: Option<&str>, pa
     style.font_size = gpui::rems(COMPOSER_TEXT_REMS).into();
     let size = style.font_size.to_pixels(window.rem_size());
     let line_h = f32::from(style.line_height_in_pixels(window.rem_size()));
+    // The input breaks its lines this far inside its own width.
+    let wrap_w = text_w - f32::from(gpui_component::input::RIGHT_MARGIN);
     let run = gpui::TextRun { len: draft.len(), font: style.font(), color: gpui::black(), background_color: None, underline: None, strikethrough: None };
-    let lines = window.text_system().shape_text(draft.to_owned().into(), size, &[run], Some(px(text_w)), None)
+    let lines = window.text_system().shape_text(draft.to_owned().into(), size, &[run], Some(px(wrap_w)), None)
         .map_or(1, |shaped| shaped.iter().map(|l| l.wrap_boundaries().len() + 1).sum::<usize>());
     let lines_h = lines.clamp(1, COMPOSER_LINES) as f32 * line_h;
     ComposerFit { text_w, error_w, lines_h, height: (lines_h + COMPOSER_INSET + BUTTON_ROW_GAP + ROW_BUTTON).max(super::COMPOSER) }
