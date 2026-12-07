@@ -226,15 +226,6 @@ pub fn age_short(secs: u64) -> String {
     }
 }
 
-/// The reset time as a clock in this Mac's time zone: "7:00 PM" within the next day, else
-/// "Tue 7:00 PM"; None when absent or unreadable.
-pub fn reset_clock(iso: Option<&str>, now: i64) -> Option<String> {
-    let at = parse_rfc3339(iso?)?;
-    let local = local_time(at);
-    let clock = clock(&local);
-    Some(if at - now < 86_400 { clock } else { format!("{} {clock}", local.weekday) })
-}
-
 pub struct LocalTime {
     pub hour: u32,
     pub minute: u32,
@@ -380,10 +371,6 @@ mod tests {
         assert_eq!(age(59), "59 s");
         assert_eq!(age(3_599), "59 min");
         assert_eq!(age(90_000), "1 d");
-        let clock = reset_clock(Some("2026-10-17T20:00:00Z"), now).unwrap();
-        assert!(clock.ends_with(" AM") || clock.ends_with(" PM"), "{clock}");
-        let later = reset_clock(Some("2026-10-17T20:00:00Z"), now - 2 * 86_400).unwrap();
-        assert_eq!(later.split(' ').count(), 3, "{later}");
         assert_eq!(bar_fill(79.9, false), 0x9fb3a9);
         assert_eq!(bar_fill(80., false), 0xff9f0a);
         assert_eq!(bar_fill(95., false), 0xff453a);
