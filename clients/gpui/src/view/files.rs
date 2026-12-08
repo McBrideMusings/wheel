@@ -40,6 +40,8 @@ pub struct FilesState {
     looks: HashMap<String, (Embedded, Option<Placement>)>,
     /// Remote files copied to this Mac to open in another app, and their saves back.
     pub(super) opened: super::open_file::Opened,
+    /// A close's Save: the panes still saving, and the step to run once each has saved.
+    then: Option<(Vec<String>, super::commands::Pending)>,
 }
 
 impl FilesState {
@@ -51,6 +53,8 @@ impl FilesState {
     pub fn reconnected(&mut self) {
         self.connection += 1;
         self.lists.clear();
+        // A close waiting on a save the old connection carried is dropped, so a later save never runs it.
+        self.then = None;
         for pane in self.panes.values_mut() {
             pane.watched = None;
             if let Some(open) = pane.open.as_mut().filter(|o| o.reading || o.saving) {
@@ -860,15 +864,15 @@ impl Client {
     }
 
     /// Save the open file: the editor's whole text, guarded by the version read.
-    pub(super) fn files_save(&mut self, pane: &str, cx: &mut Context<Self>) {
+    pub(super) fn files_save(&mut self, pane: &str, cx: &mut Context<Self>) -> bool {
         let Some(open) = self.files.panes.get_mut(pane).and_then(|p| p.open.as_mut()) else {
             self.log(format!("files {pane}: save: no file open"));
-            return;
+            return false;
         };
         let Some(editor) = open.editor.clone().filter(|_| !open.read_only && !open.saving && matches!(open.shows, Shows::Text | Shows::Markdown)) else {
             let line = format!("files {pane}: save {} not sent: editor {}, read-only {}, saving {}, shows {}", open.path, open.editor.is_some(), open.read_only, open.saving, open.shows.name());
             self.log(line);
-            return;
+            return false;
         };
         let text = editor.read(cx).value().to_string();
         open.saving = true;
@@ -883,11 +887,66 @@ impl Client {
                 if this.files.connection == connection {
                     this.on_files_saved(&pane, &path, text, answer, started, cx);
                     this.files_after_read(&pane, cx);
+                    this.files_saved_then(&pane);
                     cx.notify();
                 }
             });
         })
         .detach();
+        true
+    }
+
+    /// Files panes among `panes` whose open file holds unsaved edits, with the line each reads.
+    pub(super) fn files_unsaved(&self, panes: &[String]) -> Vec<(String, String)> {
+        panes.iter().filter_map(|pane| {
+            let open = self.files.panes.get(pane)?.open.as_ref().filter(|o| o.dirty)?;
+            Some((pane.clone(), format!("{} has unsaved edits", open.path.rsplit('/').next().unwrap_or(&open.path))))
+        }).collect()
+    }
+
+    /// Save each of `panes`, then run `run` once every one has saved; a save that is not sent
+    /// or fails drops the step, and the pane's note says so.
+    pub(super) fn files_save_then(&mut self, panes: Vec<String>, run: super::commands::Pending, cx: &mut Context<Self>) {
+        self.files.then = None;
+        let mut sent = vec![];
+        for pane in panes {
+            if !self.files.panes.get(&pane).and_then(|p| p.open.as_ref()).is_some_and(|o| o.dirty) {
+                continue;
+            }
+            if !self.files_save(&pane, cx) {
+                if let Some(open) = self.files.panes.get_mut(&pane).and_then(|p| p.open.as_mut()) {
+                    open.note = Some(format!("{} could not be saved now, so nothing was closed.", open.path));
+                }
+                self.log(format!("files {pane}: save before {run:?} not sent: the step is dropped"));
+                return;
+            }
+            sent.push(pane);
+        }
+        if sent.is_empty() {
+            return self.run_pending(run);
+        }
+        self.log(format!("files: saving {} before {run:?}", sent.join(" ")));
+        self.files.then = Some((sent, run));
+    }
+
+    /// A save came back: the step waiting on it runs once every pane it waits on is saved.
+    fn files_saved_then(&mut self, pane: &str) {
+        let Some((waiting, _)) = self.files.then.as_mut().filter(|(w, _)| w.iter().any(|p| p == pane)) else { return };
+        let open = self.files.panes.get(pane).and_then(|p| p.open.as_ref());
+        if open.is_none_or(|o| o.dirty || o.saving) {
+            let (_, run) = self.files.then.take().expect("checked above");
+            if let Some(open) = self.files.panes.get_mut(pane).and_then(|p| p.open.as_mut()).filter(|o| o.note.is_none()) {
+                open.note = Some(format!("{} has unsaved edits, so nothing was closed.", open.path));
+            }
+            self.log(format!("files {pane}: not saved, so {run:?} is dropped"));
+            return;
+        }
+        waiting.retain(|p| p != pane);
+        if waiting.is_empty() {
+            let (_, run) = self.files.then.take().expect("checked above");
+            self.log(format!("files: saved, so {run:?} runs"));
+            self.run_pending(run);
+        }
     }
 
     fn on_files_saved(&mut self, pane: &str, path: &str, text: String, answer: Result<wheel_proto::fetch::Reply, String>, started: Instant, cx: &mut Context<Self>) {
@@ -1140,7 +1199,7 @@ impl Client {
         }
         if matches!(open.shows, Shows::Text | Shows::Markdown) {
             let can = open.dirty && !open.read_only && !open.saving;
-            bar = bar.child(self.files_button(pane, "files-save", if open.saving { "Saving…" } else { "Save" }, can, cx, |this, pane, cx| this.files_save(pane, cx)));
+            bar = bar.child(self.files_button(pane, "files-save", if open.saving { "Saving…" } else { "Save" }, can, cx, |this, pane, cx| { this.files_save(pane, cx); }));
         }
         let mut col = col.child(bar);
         if open.conflict.is_some() {

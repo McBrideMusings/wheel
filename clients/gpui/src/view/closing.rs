@@ -15,6 +15,8 @@ pub struct Asking {
     title: String,
     button: String,
     run: Pending,
+    /// Files panes holding unsaved edits the step would drop, with the line each reads.
+    unsaved: Vec<(String, String)>,
 }
 
 /// The name a running row reads.
@@ -34,12 +36,13 @@ impl Client {
     /// Run `run`, which stops whatever `panes` run: at once when wheeld says nothing is running,
     /// else after the person's yes.
     pub(super) fn ask_ending(&mut self, panes: Vec<String>, title: &str, button: &str, run: Pending) {
+        let unsaved = self.files_unsaved(&panes);
         let at_risk: Vec<String> = panes.into_iter().filter(|p| self.leaf(p).is_none_or(|l| matches!(l.kind.as_str(), "terminal" | "agent"))).collect();
-        if at_risk.is_empty() {
+        let asking = Asking { req: 0, panes: at_risk, title: title.to_owned(), button: button.to_owned(), run, unsaved };
+        if asking.panes.is_empty() {
             self.asking = None;
-            return self.run_pending(run);
+            return self.ask_with(asking, vec![], String::new());
         }
-        let asking = Asking { req: 0, panes: at_risk, title: title.to_owned(), button: button.to_owned(), run };
         if self.link != Link::Up || !self.server_has("pane_running") {
             return self.ask_blind(asking);
         }
@@ -51,8 +54,20 @@ impl Client {
 
     /// wheeld cannot say what runs, so a terminal or an agent is asked about.
     fn ask_blind(&mut self, a: Asking) {
-        let anchor = self.close_anchor(&a.panes, &a.run);
-        self.confirmation = Some(Confirmation { title: a.title, message: "Whatever its terminals and agents are running stops.".into(), button: a.button, run: a.run, rows: vec![], anchor });
+        self.ask_with(a, vec![], "Whatever its terminals and agents are running stops.".into());
+    }
+
+    /// Ask about `running` and the unsaved edits, or run the step at once when there is neither.
+    /// With only unsaved edits to lose, the step's button reads Don't Save, beside Save.
+    fn ask_with(&mut self, a: Asking, running: Vec<(String, String)>, message: String) {
+        if running.is_empty() && a.unsaved.is_empty() && message.is_empty() {
+            return self.run_pending(a.run);
+        }
+        let anchor = self.close_anchor(&a.panes.iter().chain(a.unsaved.iter().map(|(p, _)| p)).cloned().collect::<Vec<_>>(), &a.run);
+        let button = if running.is_empty() && message.is_empty() { "Don't Save".to_owned() } else { a.button };
+        let save = a.unsaved.iter().map(|(p, _)| p.clone()).collect();
+        let rows = a.unsaved.into_iter().chain(running).collect();
+        self.confirmation = Some(Confirmation { title: a.title, message, button, run: a.run, rows, anchor, save });
         self.sync_overlay();
     }
 
@@ -62,14 +77,8 @@ impl Client {
             ServerMsg::PanesRunning { req, running } if waiting == Some(*req) => {
                 let Some(a) = self.asking.take() else { return true };
                 self.log(format!("close: {} running (req {req})", running.len()));
-                if running.is_empty() {
-                    self.run_pending(a.run);
-                    return true;
-                }
                 let rows: Vec<(String, String)> = running.iter().map(|r| (r.pane.clone(), running_line(r))).collect();
-                let anchor = self.close_anchor(&a.panes, &a.run);
-                self.confirmation = Some(Confirmation { title: a.title, message: String::new(), button: a.button, run: a.run, rows, anchor });
-                self.sync_overlay();
+                self.ask_with(a, rows, String::new());
                 true
             }
             ServerMsg::Error { req: Some(req), message, .. } if waiting == Some(*req) => {

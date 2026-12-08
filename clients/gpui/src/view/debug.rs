@@ -104,7 +104,8 @@ impl Client {
                 match q("answer").as_deref() {
                     Some("yes") => self.answer_confirmation(true),
                     Some("no") => self.answer_confirmation(false),
-                    _ => return refuse(BAD, "answer must be yes or no"),
+                    Some("save") if self.confirmation.as_ref().is_some_and(|c| !c.save.is_empty()) => self.answer_confirmation_save(cx),
+                    _ => return refuse(BAD, "answer must be yes or no, or save when the question offers Save"),
                 }
                 None
             }
@@ -1155,7 +1156,7 @@ impl Client {
             "toast_frames": self.toast_frames.borrow().iter().map(|r| json!([r.x, r.y, r.w, r.h])).collect::<Vec<_>>(),
             "palette": self.command_palette.as_ref().map(|p| json!({"open": true, "mode": match p.mode { crate::command_palette::Mode::Root => "root", crate::command_palette::Mode::NewSpace => "new_space" }, "query": p.query, "rows": p.rows.iter().map(|r| r.id()).collect::<Vec<_>>(), "selected": p.selected})).unwrap_or(json!({"open": false})),
             "settings": self.settings_json(),
-            "confirmation": self.confirmation.as_ref().map(|c| json!({"title": c.title, "message": c.message, "button": c.button, "rows": c.rows.iter().map(|(pane, line)| json!({"pane": pane, "line": line})).collect::<Vec<_>>(), "anchor": c.anchor.map(|(x, y)| json!([x, y]))})),
+            "confirmation": self.confirmation.as_ref().map(|c| json!({"title": c.title, "message": c.message, "button": c.button, "rows": c.rows.iter().map(|(pane, line)| json!({"pane": pane, "line": line})).collect::<Vec<_>>(), "save": c.save, "anchor": c.anchor.map(|(x, y)| json!([x, y]))})),
             "shortcuts": {"open": self.shortcuts_open, "groups": if self.shortcuts_open { self.shortcut_sheet().iter().map(|(name, rows)| json!({"name": name,
                 "rows": rows.iter().map(|r| json!({"id": r.id, "title": r.title, "keys": r.keys})).collect::<Vec<_>>()})).collect::<Vec<_>>() } else { vec![] }},
             "sidebar": self.sidebar_json(),
