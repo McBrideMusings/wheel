@@ -55,10 +55,30 @@ impl InputState {
         self.selected_word_range = Some(self.selected_range);
         cx.notify()
     }
+
+    /// Select the paragraph holding `offset` and its line break, on triple-click.
+    pub(super) fn select_paragraph(&mut self, offset: usize, cx: &mut Context<Self>) {
+        let range = TextSelector::paragraph_range(&self.text, offset);
+        self.selected_range = range.into();
+        self.selection_reversed = false;
+        // Held like a double-click's word, so a drag before mouse-up extends it instead of shrinking it.
+        self.selected_word_range = Some(self.selected_range);
+        cx.notify()
+    }
 }
 
 struct TextSelector;
 impl TextSelector {
+    /// The paragraph at `offset`, with the line break that ends it when there is one.
+    pub fn paragraph_range(text: &Rope, offset: usize) -> Range<usize> {
+        let offset = text.clip_offset(offset, Bias::Left);
+        let row = text.offset_to_point(offset).row;
+        let start = text.line_start_offset(row);
+        let end = text.line_end_offset(row);
+        let end = if end < text.len() { end + text.char_at(end).map_or(0, char::len_utf8) } else { end };
+        start..end
+    }
+
     /// Select a word in the given text at the specified offset.
     ///
     /// The offset is the UTF-8 offset.
@@ -121,6 +141,31 @@ mod tests {
         assert_eq!(CharType::from('\r'), CharType::Newline);
         assert_eq!(CharType::from('汉'), CharType::Other);
         assert_eq!(CharType::from('é'), CharType::Other);
+    }
+
+    #[test]
+    fn test_paragraph_range() {
+        let rope = Rope::from("one two\nthree\nfour");
+        assert_eq!(TextSelector::paragraph_range(&rope, 4), 0..8);
+        assert_eq!(TextSelector::paragraph_range(&rope, 10), 8..14);
+        assert_eq!(TextSelector::paragraph_range(&rope, 16), 14..18);
+        assert_eq!(TextSelector::paragraph_range(&rope, 18), 14..18);
+    }
+
+    #[gpui::test]
+    fn test_drag_after_triple_click_keeps_the_paragraph(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let (state, cx) = cx.add_window_view(|window, cx| {
+            let mut state = InputState::new(window, cx).multi_line(true);
+            state.set_value("hello world\nnext", window, cx);
+            state
+        });
+        state.update(cx, |state, cx| {
+            state.select_paragraph(3, cx);
+            // A drag while the button is still down calls select_to with the pointer's offset.
+            state.select_to(3, cx);
+            assert_eq!((state.selected_range.start, state.selected_range.end), (0, 12));
+        });
     }
 
     #[test]

@@ -103,6 +103,31 @@ fn shift_return_starts_a_line_and_return_sends(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn deleting_with_shift_held_deletes(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.typed("Hello");
+    rig.keys("shift-backspace");
+    assert_eq!(rig.draft(), "Hell");
+    rig.keys("left left shift-delete");
+    assert_eq!(rig.draft(), "Hel");
+}
+
+#[gpui::test]
+fn the_control_keys_edit_as_in_appkit(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.typed("abcd");
+    rig.keys("ctrl-h");
+    assert_eq!(rig.draft(), "abc");
+    rig.keys("ctrl-b ctrl-b ctrl-d");
+    assert_eq!(rig.draft(), "ac");
+    rig.keys("ctrl-f");
+    rig.typed("X");
+    assert_eq!(rig.draft(), "acX");
+    rig.keys("ctrl-a ctrl-f ctrl-k");
+    assert_eq!(rig.draft(), "a");
+}
+
+#[gpui::test]
 fn undo_takes_back_the_typing(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.typed("abc");
