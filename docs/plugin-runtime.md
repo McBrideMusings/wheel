@@ -413,7 +413,7 @@ The fixture `tools/fixtures/plugins/commands` (feeds `now`, JSON every second, a
 | feed `doctor` | `kennel doctor 2>&1; true`, so a failing check is a line, not a feed error | `lines` |
 | feed `harness`, params `{section, scope, harness}` | `kennel harness show <section> --scope <scope> --harness <harness> --json` | `json` |
 | feed `vault` | `kennel vault ls --json` | `json` |
-| action `route_add {path, profile, permanent}` | `kennel route add <path> <profile> [--permanent]` (without `--permanent` the route lasts until tomorrow) | |
+| action `route_add {path, profile, permanent}` | `kennel use <profile> <path> [--permanent]`, a relative path given as `./<path>` (without `--permanent` the route lasts until tomorrow) | |
 | action `route_rm {path}` | `kennel route rm <path>` | |
 | action `route_prune` | `kennel route prune` | |
 | action `vault_add {path, scope, harness}` | `kennel vault add <path>`: a skill folder `harness show skills` lists for that scope and harness | |
