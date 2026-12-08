@@ -297,6 +297,11 @@ unsafe fn build_classes() {
                 sel!(characterIndexForPoint:),
                 character_index_for_point as extern "C" fn(&Object, Sel, NSPoint) -> u64,
             );
+
+            decl.add_method(
+                sel!(supplementalTargetForAction:sender:),
+                supplemental_target_for_action as extern "C" fn(&Object, Sel, Sel, id) -> id,
+            );
             decl.register()
         };
         BLURRED_VIEW_CLASS = {
@@ -3199,5 +3204,27 @@ mod tests {
     #[test]
     fn display_id_for_screen_returns_none_for_null_screen() {
         assert_eq!(display_id_for_screen(nil), None);
+    }
+}
+
+/// The Edit menu's Undo and Redo, while this view holds the keyboard, go to GPUI's app delegate
+/// (which dispatches the menu's action) rather than on to NSWindow, which would answer them from
+/// its own empty undo stack. A native view inside this one holding the keyboard (a web page)
+/// reaches NSWindow's, which runs the page's undo.
+extern "C" fn supplemental_target_for_action(this: &Object, _: Sel, action: Sel, _sender: id) -> id {
+    unsafe {
+        if action != sel!(undo:) && action != sel!(redo:) {
+            return nil;
+        }
+        let window: id = msg_send![this, window];
+        if window == nil {
+            return nil;
+        }
+        let responder: id = msg_send![window, firstResponder];
+        if !std::ptr::eq(responder as *const Object, this as *const Object) {
+            return nil;
+        }
+        let app = NSApplication::sharedApplication(nil);
+        msg_send![app, delegate]
     }
 }

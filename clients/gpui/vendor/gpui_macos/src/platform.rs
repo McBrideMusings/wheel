@@ -347,10 +347,11 @@ impl MacPlatform {
                         Some(gpui::OsAction::Copy) => selector("copy:"),
                         Some(gpui::OsAction::Paste) => selector("paste:"),
                         Some(gpui::OsAction::SelectAll) => selector("selectAll:"),
-                        // "undo:" and "redo:" are always disabled in our case, as
-                        // we don't have a NSTextView/NSTextField to enable them on.
-                        Some(gpui::OsAction::Undo) => selector("handleGPUIMenuItem:"),
-                        Some(gpui::OsAction::Redo) => selector("handleGPUIMenuItem:"),
+                        // NSWindow answers "undo:" and "redo:" before the app delegate, so GPUI's
+                        // view names the delegate as their target while it holds the keyboard
+                        // (`supplementalTargetForAction:sender:` in window.rs).
+                        Some(gpui::OsAction::Undo) => selector("undo:"),
+                        Some(gpui::OsAction::Redo) => selector("redo:"),
                         None => selector("handleGPUIMenuItem:"),
                     };
 

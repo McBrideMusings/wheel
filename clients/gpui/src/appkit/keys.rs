@@ -187,22 +187,26 @@ impl Keys {
         json!({"claimed_by": claimed})
     }
 
-    /// The main menu's item for `key` with Command, sent as AppKit sends it from the key window:
+    /// The main menu's item for `key` with Command (and Shift with `shift`), sent as AppKit sends it from the key window:
     /// validated, from the first responder. A hidden window is never key, so the menu's own dispatch
     /// (which a web view hands a key it does not use) finds no target there.
-    pub fn menu_key(&self, key: &str) -> Value {
+    pub fn menu_key(&self, key: &str, shift: bool) -> Value {
         // Items with no shortcut have an empty key equivalent; an empty key names none of them.
         if key.is_empty() {
             return json!({"sent": false, "item": null});
         }
         let app = NSApplication::sharedApplication(main_thread());
-        let Some(item) = menu_item(app.mainMenu().as_deref(), key, NSEventModifierFlags::Command) else { return json!({"sent": false, "item": null}) };
+        let modifiers = if shift { NSEventModifierFlags::Command | NSEventModifierFlags::Shift } else { NSEventModifierFlags::Command };
+        let Some(item) = menu_item(app.mainMenu().as_deref(), key, modifiers) else { return json!({"sent": false, "item": null}) };
         let title = item.title().to_string();
         let Some(action) = item.action() else { return json!({"sent": false, "item": null}) };
-        let Some(target) = target(action, &self.root).filter(|t| validates(t, &item)) else { return json!({"sent": false, "item": title}) };
+        let Some(target) = target(action, &self.root) else { return json!({"sent": false, "item": title}) };
+        if !validates(&target, &item) {
+            return json!({"sent": false, "item": title, "target": class_of(&target), "enabled": false});
+        }
         // SAFETY: the action is the menu item's own, sent to an object that responds to it.
         let sent = unsafe { app.sendAction_to_from(action, Some(&target), Some(&item)) };
-        json!({"sent": sent, "item": title, "target": class_of(&target)})
+        json!({"sent": sent, "item": title, "target": class_of(&target), "enabled": true})
     }
 
     /// The window's keyboard and visibility; `panes` is empty for the pane host to fill.
@@ -250,7 +254,8 @@ fn responds(object: &AnyObject, action: Sel) -> bool {
 }
 
 /// The object a nil-targeted action reaches from `root`'s window, as AppKit looks for it: the first
-/// responder and its chain, the window's delegate, the application, its delegate.
+/// responder and its chain (each that does not answer asked for its supplemental target), the
+/// window's delegate, the application, its delegate.
 fn target(action: Sel, root: &NSView) -> Option<Retained<AnyObject>> {
     let window = root.window();
     // SAFETY: `firstResponder`, `nextResponder` and `delegate` are plain getters returning objects or nil.
@@ -258,6 +263,11 @@ fn target(action: Sel, root: &NSView) -> Option<Retained<AnyObject>> {
     while let Some(r) = responder {
         if responds(&r, action) {
             return Some(r);
+        }
+        // SAFETY: every NSResponder answers `supplementalTargetForAction:sender:` with an object or nil.
+        let supplemental: Option<Retained<AnyObject>> = unsafe { msg_send![&*r, supplementalTargetForAction: action, sender: std::ptr::null::<AnyObject>()] };
+        if let Some(s) = supplemental.filter(|s| responds(s, action)) {
+            return Some(s);
         }
         responder = unsafe { msg_send![&*r, nextResponder] };
     }
