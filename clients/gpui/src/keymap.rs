@@ -87,12 +87,17 @@ impl KeyChord {
         let key = GPUI_NAMES.iter().find(|(ours, _)| *ours == self.key).map(|(_, gpui)| (*gpui).to_owned())
             .or_else(|| PRINTING.iter().find(|(n, _)| *n == self.key).map(|(_, c)| c.to_string()))
             .unwrap_or_else(|| self.key.clone());
-        // What the key would type, as GPUI reports it: nothing under Command or Control, a space
-        // for `space`, the shifted character under Shift.
-        let key_char = if self.modifiers.cmd || self.modifiers.ctrl {
-            None
+        // What the key would type, as GPUI reports it: Space, Tab and Enter their own text under any
+        // modifier (Shift+Tab none), else nothing under Command or Control, the shifted character
+        // under Shift.
+        let key_char = if self.key == "enter" {
+            Some("\n".to_owned())
+        } else if self.key == "tab" {
+            (!self.modifiers.shift).then(|| "\t".to_owned())
         } else if self.key == "space" {
             Some(" ".to_owned())
+        } else if self.modifiers.cmd || self.modifiers.ctrl {
+            None
         } else if self.modifiers.shift {
             SHIFTED.iter().find(|(_, name)| *name == self.key).map(|(c, _)| c.to_string())
                 .or_else(|| (key.chars().count() == 1).then(|| key.to_uppercase()))
@@ -235,6 +240,8 @@ mod tests {
         let k = KeyChord::parse("shift+cmd+d").unwrap().keystroke();
         assert!(k.modifiers.platform && k.modifiers.shift && k.key == "d" && k.key_char.is_none());
         assert_eq!(KeyChord::parse("space").unwrap().keystroke().key_char.as_deref(), Some(" "));
+        assert_eq!(KeyChord::parse("shift+enter").unwrap().keystroke().key_char.as_deref(), Some("\n"));
+        assert_eq!(KeyChord::parse("shift+tab").unwrap().keystroke().key_char, None);
         assert_eq!(KeyChord::parse("shift+d").unwrap().keystroke().key_char.as_deref(), Some("D"));
         assert_eq!(KeyChord::parse("shift+1").unwrap().keystroke().key_char.as_deref(), Some("!"));
         assert_eq!(KeyChord::parse("arrow_left").unwrap().keystroke().key, "left");

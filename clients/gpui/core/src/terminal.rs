@@ -11,7 +11,7 @@ pub use ghostty_vt::style::RgbColor;
 use ghostty_vt::screen::CellWide;
 use ghostty_vt::style::Palette as VtPalette;
 use ghostty_vt::selection::{FormatOptions, Selection};
-use ghostty_vt::terminal::{CursorStyle, Event, Mode, Options, Point, PointCoordinate, ScrollViewport, Terminal};
+use ghostty_vt::terminal::{ClipboardLocation, CursorStyle, Event, Mode, Options, Point, PointCoordinate, ScrollViewport, Terminal};
 use ghostty_vt::{focus, mouse, paste};
 use wheel_proto::{ClientMsg, ServerMsg, SettingInfo};
 
@@ -335,6 +335,11 @@ pub struct KeyInput<'a> {
 }
 
 /// Ghostty's key for a GPUI key name.
+/// A clipboard MIME type that holds text, as Ghostty reads them.
+fn is_text_mime(mime: &str) -> bool {
+    mime.starts_with("text/plain") || matches!(mime, "UTF8_STRING" | "TEXT" | "STRING")
+}
+
 fn vt_key(name: &str) -> key::Key {
     use key::Key as K;
     let letters = [K::A, K::B, K::C, K::D, K::E, K::F, K::G, K::H, K::I, K::J, K::K, K::L, K::M, K::N, K::O, K::P, K::Q, K::R, K::S, K::T, K::U, K::V, K::W, K::X, K::Y, K::Z];
@@ -430,6 +435,8 @@ pub struct TermModel {
     mouse_modes: Option<[bool; 8]>,
     /// What the terminal wrote back to the program (answers to queries), waiting to be sent.
     replies: Vec<u8>,
+    /// Text the program last put on the clipboard (OSC 52), waiting for the window to copy it.
+    clipboard: Option<String>,
 }
 
 impl std::fmt::Debug for TermModel {
@@ -462,6 +469,7 @@ impl TermModel {
             mouse_size: None,
             mouse_modes: None,
             replies: Vec::new(),
+            clipboard: None,
         };
         model.restyle(look, dark)?;
         Ok(model)
@@ -512,9 +520,24 @@ impl TermModel {
             match event {
                 Event::PtyWrite(bytes) => self.replies.extend_from_slice(&bytes),
                 Event::TitleChanged(title) => self.title = Some(title),
+                // Only text goes on the clipboard; a write with none (an image) leaves it alone, and
+                // a write with no contents clears it.
+                Event::ClipboardWrite(write) if write.location == ClipboardLocation::Standard => {
+                    let text = write.contents.iter().find(|c| is_text_mime(&c.mime));
+                    if let Some(c) = text {
+                        self.clipboard = Some(String::from_utf8_lossy(&c.data).into_owned());
+                    } else if write.contents.is_empty() {
+                        self.clipboard = Some(String::new());
+                    }
+                }
                 _ => {}
             }
         }
+    }
+
+    /// Text the program put on the system clipboard since the last call (OSC 52).
+    pub fn take_clipboard(&mut self) -> Option<String> {
+        self.clipboard.take()
     }
 
     /// The terminal's answers to the program's queries, as one `term_input`, when it wrote any.
@@ -663,8 +686,10 @@ impl TermModel {
         } else {
             input.text.map(str::to_owned)
         };
+        // A modifier is spent only on printable text: Enter's "\n" or Tab's "\t" leave Shift and
+        // Option for the encoder, so Shift+Enter reaches a Kitty-keyboard program as CSI 13;2u.
         let mut consumed = Mods::empty();
-        if text.is_some() {
+        if text.as_deref().is_some_and(|t| !t.chars().any(char::is_control)) {
             if input.shift {
                 consumed |= Mods::SHIFT;
             }
@@ -1032,6 +1057,34 @@ mod tests {
         assert_eq!(m.encode_key(&KeyInput { key: "c", text: Some("c"), control: true, ..KeyInput::default() }), b"\x03");
         assert_eq!(m.encode_key(&KeyInput { key: "a", text: Some("A"), shift: true, ..KeyInput::default() }), b"A");
         assert_eq!(m.encode_key(&KeyInput { key: "enter", text: Some("\r"), ..KeyInput::default() }), b"\r");
+    }
+
+    #[test]
+    fn shift_and_option_enter_keep_their_modifier_whatever_the_keyboard_mode() {
+        // GPUI gives a real Enter the text "\n"; the modifier must still reach the encoder.
+        let shift_enter = KeyInput { key: "enter", text: Some("\n"), shift: true, ..KeyInput::default() };
+        let option_enter = KeyInput { key: "enter", text: Some("\n"), alt: true, ..KeyInput::default() };
+        let mut m = model(20, 4);
+        assert_eq!(m.encode_key(&shift_enter), b"\x1b[27;2;13~");
+        m.feed(b"\x1b[=5;1u");
+        assert_eq!(m.encode_key(&shift_enter), b"\x1b[13;2u");
+        assert_eq!(m.encode_key(&option_enter), b"\x1b[13;3u");
+        assert_eq!(m.encode_key(&KeyInput { key: "enter", text: Some("\n"), ..KeyInput::default() }), b"\r");
+        // Printable text still spends Shift: a shifted letter is its capital, not CSI u.
+        assert_eq!(m.encode_key(&KeyInput { key: "a", text: Some("A"), shift: true, ..KeyInput::default() }), b"A");
+    }
+
+    #[test]
+    fn a_program_copies_to_the_clipboard_with_osc_52() {
+        let mut m = model(20, 4);
+        assert_eq!(m.take_clipboard(), None);
+        // "hi there" in base64, sent the way Claude Code copies its selection.
+        m.feed(b"\x1b]52;c;aGkgdGhlcmU=\x07");
+        assert_eq!(m.take_clipboard().as_deref(), Some("hi there"));
+        assert_eq!(m.take_clipboard(), None);
+        // Only the text MIME types are copied; a write without one leaves the clipboard alone.
+        assert!(is_text_mime("text/plain;charset=utf-8") && is_text_mime("UTF8_STRING"));
+        assert!(!is_text_mime("image/png") && !is_text_mime("text/html"));
     }
 
     #[test]

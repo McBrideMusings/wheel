@@ -7,7 +7,9 @@ public struct PickerItem: Sendable, Equatable, Identifiable, Decodable {
     public enum Kind: String, Sendable, Comparable, CaseIterable, Decodable {
         case terminal, browser, agent, plugin, artifact
 
-        public static func < (a: Kind, b: Kind) -> Bool { allCases.firstIndex(of: a)! < allCases.firstIndex(of: b)! }
+        public static func < (a: Kind, b: Kind) -> Bool { a.rank < b.rank }
+
+        private var rank: Int { Self.allCases.firstIndex(of: self) ?? Self.allCases.count }
     }
 
     public let id: String
@@ -122,9 +124,9 @@ public struct PanePicker: Sendable, Equatable {
     private static func score(_ item: PickerItem, _ want: [Unicode.Scalar]) -> Hit? {
         guard let name = lowered(item.name) else { return nil }
         let title = item.hasTitle ? lowered(item.title) : nil
-        if name.starts(with: want) { return Hit(item: item, score: 0, nameMatch: Array(0 ..< want.count)) }
-        if let at = find(name, want) { return Hit(item: item, score: 1, nameMatch: Array(at ..< at + want.count)) }
-        if let title, let at = find(title, want) { return Hit(item: item, score: 2, titleMatch: Array(at ..< at + want.count)) }
+        if name.starts(with: want) { return Hit(item: item, score: 0, nameMatch: run(0, want.count)) }
+        if let at = find(name, want) { return Hit(item: item, score: 1, nameMatch: run(at, want.count)) }
+        if let title, let at = find(title, want) { return Hit(item: item, score: 2, titleMatch: run(at, want.count)) }
         if let offsets = scattered(name, want) { return Hit(item: item, score: 3 + span(offsets), nameMatch: offsets) }
         if let title, let offsets = scattered(title, want) { return Hit(item: item, score: 4 + span(offsets), titleMatch: offsets) }
         return nil
@@ -139,15 +141,21 @@ public struct PanePicker: Sendable, Equatable {
 
     private static func find(_ text: [Unicode.Scalar], _ want: [Unicode.Scalar]) -> Int? {
         guard want.count <= text.count else { return nil }
-        return (0 ... text.count - want.count).first { text[$0 ..< $0 + want.count].elementsEqual(want) }
+        return stride(from: 0, through: text.count - want.count, by: 1).first { text[$0 ..< $0 + want.count].elementsEqual(want) }
     }
 
-    private static func span(_ offsets: [Int]) -> Float { Float(offsets[offsets.count - 1] - offsets[0]) / 100 }
+    private static func span(_ offsets: [Int]) -> Float {
+        guard let first = offsets.first, let last = offsets.last else { return 0 }
+        return Float(last - first) / 100
+    }
+
+    private static func run(_ start: Int, _ count: Int) -> [Int] { Array(stride(from: start, to: start + count, by: 1)) }
 
     /// The query's letters in order, over the tightest stretch of the text that holds them.
     static func scattered(_ text: [Unicode.Scalar], _ want: [Unicode.Scalar]) -> [Int]? {
+        guard let head = want.first else { return nil }
         var best: [Int]?
-        for start in text.indices where text[start] == want[0] {
+        for start in text.indices where text[start] == head {
             var out = [start]
             var from = start + 1
             for c in want.dropFirst() {
