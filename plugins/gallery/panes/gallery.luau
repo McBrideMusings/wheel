@@ -749,39 +749,20 @@ local function pointer_canvas(c, events)
     }
 end
 
--- ---- Canvas: a 16x16 RGBA gradient, base64 of its bytes
-local ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-
-local function base64(bytes)
-    local out = {}
-    local n = #bytes
-    for i = 1, n, 3 do
-        local b1, b2, b3 = bytes[i], bytes[i + 1], bytes[i + 2]
-        local v = b1 * 65536 + (b2 or 0) * 256 + (b3 or 0)
-        local c1 = v // 262144 % 64
-        local c2 = v // 4096 % 64
-        local c3 = v // 64 % 64
-        local c4 = v % 64
-        local s = string.sub(ALPHABET, c1 + 1, c1 + 1) .. string.sub(ALPHABET, c2 + 1, c2 + 1)
-        s ..= if b2 then string.sub(ALPHABET, c3 + 1, c3 + 1) else "="
-        s ..= if b3 then string.sub(ALPHABET, c4 + 1, c4 + 1) else "="
-        table.insert(out, s)
-    end
-    return table.concat(out)
-end
-
+-- ---- Canvas: a 16x16 RGBA gradient, drawn from a buffer of its bytes
 local function canvas_gradient()
     local w, h = 16, 16
-    local px = {}
+    local px = buffer.create(w * h * 4)
     for y = 0, h - 1 do
         for x = 0, w - 1 do
-            table.insert(px, x * 255 // (w - 1))
-            table.insert(px, y * 255 // (h - 1))
-            table.insert(px, 128)
-            table.insert(px, 255)
+            local i = (y * w + x) * 4
+            buffer.writeu8(px, i, x * 255 // (w - 1))
+            buffer.writeu8(px, i + 1, y * 255 // (h - 1))
+            buffer.writeu8(px, i + 2, 128)
+            buffer.writeu8(px, i + 3, 255)
         end
     end
-    return base64(px)
+    return px
 end
 
 local CANVAS_COMMANDS = {

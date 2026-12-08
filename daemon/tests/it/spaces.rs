@@ -6353,6 +6353,7 @@ async fn a_browser_pane_is_inspected_through_a_rendering_client() {
         .unwrap();
     // A request answered proves the offer was read before the first inspect.
     let _ = layout(&mut renderer).await;
+    let answering = url.clone();
     tokio::spawn(async move {
         loop {
             let ServerMsg::InspectPane {
@@ -6364,6 +6365,17 @@ async fn a_browser_pane_is_inspected_through_a_rendering_client() {
             else {
                 continue;
             };
+            // A picture or movie goes as bytes over HTTP; every other answer on the socket.
+            let film = match (op.as_str(), arg.as_deref()) {
+                ("record", Some("2")) => Some((Some((31, 2004)), b"movie".as_slice())),
+                ("shot", Some("h1")) => Some((None, b"\x89PNG\r\n\x1a\nheading".as_slice())),
+                _ => None,
+            };
+            if let Some((film, bytes)) = film {
+                let target = wheel_proto::render_target(id, film);
+                assert_eq!(common::put(&answering, TOKEN, &target, bytes).await.0, 204);
+                continue;
+            }
             let answer = match (op.as_str(), arg.as_deref()) {
                 ("eval", Some("1+1")) => ClientMsg::Inspected {
                     id,
@@ -6376,22 +6388,6 @@ async fn a_browser_pane_is_inspected_through_a_rendering_client() {
                 ("dom", Some("h1")) => ClientMsg::Inspected {
                     id,
                     text: "<h1>Hi</h1>".into(),
-                },
-                ("record", Some("2")) => ClientMsg::Recorded {
-                    id,
-                    mov: base64::Engine::encode(
-                        &base64::engine::general_purpose::STANDARD,
-                        b"movie",
-                    ),
-                    frames: 31,
-                    millis: 2004,
-                },
-                ("shot", Some("h1")) => ClientMsg::Rendered {
-                    id,
-                    png: base64::Engine::encode(
-                        &base64::engine::general_purpose::STANDARD,
-                        b"\x89PNG\r\n\x1a\nheading",
-                    ),
                 },
                 (_, arg) => ClientMsg::RenderRefused {
                     id,

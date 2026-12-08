@@ -11,7 +11,8 @@ import AppKit
 // ["beginPath"], ["moveTo", x, y], ["lineTo", x, y], ["bezierCurveTo", c1x, c1y, c2x, c2y, x, y], ["quadraticCurveTo", cx, cy, x, y],
 // ["arc", x, y, r, a0, a1, ccw], ["rect", x, y, w, h], ["roundRect", x, y, w, h, r], ["closePath"], ["fill"], ["stroke"],
 // ["save"], ["restore"], ["translate", x, y], ["scale", x, y], ["rotate", a], ["fillText", text, x, y],
-// ["drawImage", base64 RGBA, iw, ih, x, y, w, h]. A command with the wrong arguments is dropped.
+// ["drawImage", {"image": key}, iw, ih, x, y, w, h], the key naming RGBA bytes in `CanvasImages`. A command with the wrong
+// arguments is dropped.
 
 enum CanvasCommand: Equatable {
     case fillStyle(String), strokeStyle(String), lineWidth(Double), font(String), globalAlpha(Double)
@@ -71,7 +72,7 @@ func canvasCommands(_ list: [JSONValue]) -> [CanvasCommand] {
             guard rest.count == 3, let t = rest[0].stringValue, let x = rest[1].numberValue, let y = rest[2].numberValue else { return nil }
             return .fillText(t, x, y)
         case "drawImage":
-            guard rest.count == 7, let data = rest[0].stringValue else { return nil }
+            guard rest.count == 7, let data = CanvasImages.key(in: rest[0]) else { return nil }
             let v = rest.dropFirst().compactMap { $0.numberValue }
             // The sizes the Luau side allows: whole numbers 1...2048, so the pixel count can neither trap nor overflow.
             guard v.count == 6, (1...2048).contains(v[0]), (1...2048).contains(v[1]), v[0] == v[0].rounded(), v[1] == v[1].rounded() else { return nil }
@@ -175,7 +176,7 @@ enum CanvasPaint {
     case image(CGImage, CGRect, CGAffineTransform, Double)
 }
 
-/// Decoded drawImage pixels by their base64 text, so a redraw decodes nothing it has decoded before; it holds at most 64 MB of
+/// drawImage pixels made into images by their key, so a redraw makes nothing it has made before; it holds at most 64 MB of
 /// pixels, dropping the oldest first.
 final class CanvasImageCache: @unchecked Sendable {
     static let shared = CanvasImageCache()
@@ -185,11 +186,11 @@ final class CanvasImageCache: @unchecked Sendable {
     private var order: [String] = []
     private var bytes = 0
 
-    func image(_ base64: String, width: Int, height: Int) -> CGImage? {
-        let key = "\(width)x\(height):\(base64)"
+    func image(_ image: String, width: Int, height: Int) -> CGImage? {
+        let key = "\(width)x\(height):\(image)"
         lock.lock(); defer { lock.unlock() }
         if let hit = store[key] { return hit }
-        guard let data = Data(base64Encoded: base64), data.count == width * height * 4,
+        guard let data = CanvasImages.image(image)?.bytes, data.count == width * height * 4,
               let provider = CGDataProvider(data: data as CFData),
               let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!,

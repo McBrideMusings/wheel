@@ -3,21 +3,28 @@
 //! The daemon holds no pixels, so it asks a client. A client that can draw its panes sends
 //! `render_offer` after connecting; `pane_shot` sends each such connection a `render_pane`
 //! request, newest connection first, until one answers with an image. This is the daemon's one
-//! request to a client that waits for the answer.
+//! request to a client that waits for the answer. The image (or a recording's movie) comes as
+//! the raw body of `PUT /render/<id>` on wheeld's HTTP address, never inside a socket message;
+//! a refusal comes on the socket as `render_refused`.
 
 use std::collections::HashMap;
 use std::io::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use base64::Engine;
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::put;
+use axum::{Extension, Router};
 use tokio::sync::{mpsc, oneshot};
-use wheel_proto::ServerMsg;
+use wheel_proto::{ServerMsg, UPLOAD_MAX_BYTES};
 
-use crate::server::AppState;
+use crate::server::{AppState, Caller, Listener};
 
 /// How long one client has to draw a pane before the daemon asks the next.
 const RENDER_WAIT: Duration = Duration::from_secs(15);
@@ -79,8 +86,19 @@ impl Side {
 struct Offer {
     peer: SocketAddr,
     out: mpsc::Sender<ServerMsg>,
+    /// The paired device's id when this connection is a phone: its `PUT /render` carries that
+    /// device's credential.
+    device: Option<String>,
     /// The paired device's name when this connection is a phone.
     phone: Option<String>,
+}
+
+/// A request waiting on one client: its connection, the device it is (None for a local client),
+/// and where its answer goes.
+struct Pending {
+    peer: SocketAddr,
+    device: Option<String>,
+    tx: oneshot::Sender<Answer>,
 }
 
 /// The connections that offered to draw panes, and the requests waiting on one of them.
@@ -89,16 +107,16 @@ pub(crate) struct Renderers {
     next: AtomicU64,
     /// In connection order; the last is the newest.
     offered: Mutex<Vec<Offer>>,
-    pending: Mutex<HashMap<u64, (SocketAddr, oneshot::Sender<Answer>)>>,
+    pending: Mutex<HashMap<u64, Pending>>,
     /// Frames and milliseconds a client reported with the movie it answered request `id` with.
     pub(crate) recorded: Mutex<HashMap<u64, (u64, u64)>>,
 }
 
 impl Renderers {
-    pub(crate) fn offer(&self, peer: SocketAddr, out: mpsc::Sender<ServerMsg>, phone: Option<String>) {
+    pub(crate) fn offer(&self, peer: SocketAddr, out: mpsc::Sender<ServerMsg>, device: Option<String>, phone: Option<String>) {
         let mut offered = self.offered.lock().unwrap();
         offered.retain(|o| o.peer != peer);
-        offered.push(Offer { peer, out, phone });
+        offered.push(Offer { peer, out, device, phone });
         tracing::info!(%peer, offered = offered.len(), "client offers to render panes");
     }
 
@@ -108,29 +126,29 @@ impl Renderers {
         let mut pending = self.pending.lock().unwrap();
         let ids: Vec<u64> = pending
             .iter()
-            .filter(|(_, (p, _))| *p == peer)
+            .filter(|(_, p)| p.peer == peer)
             .map(|(id, _)| *id)
             .collect();
         for id in ids {
-            if let Some((_, tx)) = pending.remove(&id) {
-                let _ = tx.send(Err("the client disconnected before it answered".into()));
+            if let Some(p) = pending.remove(&id) {
+                let _ = p.tx.send(Err("the client disconnected before it answered".into()));
             }
         }
     }
 
-    /// A client answered render request `id`.
-    /// Whether a request was waiting for the answer.
+    /// The client on connection `peer` answered render request `id` on the socket (a refusal, or
+    /// a page's text). Whether a request was waiting for the answer.
     pub(crate) fn answer(&self, peer: SocketAddr, id: u64, answer: Answer) -> bool {
         let waiting = {
             let mut pending = self.pending.lock().unwrap();
             match pending.get(&id) {
-                Some((p, _)) if *p == peer => pending.remove(&id),
+                Some(p) if p.peer == peer => pending.remove(&id),
                 _ => None,
             }
         };
         match waiting {
-            Some((_, tx)) => {
-                let _ = tx.send(answer);
+            Some(p) => {
+                let _ = p.tx.send(answer);
                 true
             }
             None => {
@@ -138,6 +156,65 @@ impl Renderers {
                 false
             }
         }
+    }
+
+    /// A client sent the bytes answering render request `id` over HTTP as `device` (None: a
+    /// local client), with the frames and milliseconds of a movie. Taken only when `id` waits on
+    /// a client that is that device, so no other client answers for it.
+    fn put(&self, id: u64, device: Option<&str>, bytes: Vec<u8>, film: Option<(u64, u64)>) -> bool {
+        let waiting = {
+            let mut pending = self.pending.lock().unwrap();
+            match pending.get(&id) {
+                Some(p) if p.device.as_deref() == device => pending.remove(&id),
+                _ => None,
+            }
+        };
+        let Some(p) = waiting else {
+            tracing::warn!(id, ?device, "render bytes for a request nobody waits on");
+            return false;
+        };
+        if let Some(film) = film {
+            self.recorded.lock().unwrap().insert(id, film);
+        }
+        tracing::info!(peer = %p.peer, id, bytes = bytes.len(), "render answered");
+        if p.tx.send(Ok(bytes)).is_err() {
+            self.recorded.lock().unwrap().remove(&id);
+        }
+        true
+    }
+}
+
+/// `PUT /render/<id>`: a client's answer to `render_pane` or `inspect_pane` `id`, the PNG or
+/// movie as the raw body ([`wheel_proto::render_target`]).
+pub(crate) fn router(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route("/render/{id}", put(put_render))
+        .layer(DefaultBodyLimit::max(UPLOAD_MAX_BYTES as usize))
+        .with_state(state)
+}
+
+async fn put_render(
+    State(state): State<Arc<AppState>>,
+    Extension(listener): Extension<Listener>,
+    UrlPath(id): UrlPath<u64>,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let caller = match state.admit("render", &headers, crate::uploads::bearer(&headers), listener) {
+        Ok(caller) => caller,
+        Err(status) => return status.into_response(),
+    };
+    let device = match &caller {
+        Caller::Local => None,
+        Caller::Device(id) => Some(id.as_str()),
+    };
+    let number = |key: &str| query.get(key).and_then(|v| v.parse::<u64>().ok());
+    let film = number("frames").zip(number("millis"));
+    if state.renderers.put(id, device, body.to_vec(), film) {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        (StatusCode::NOT_FOUND, format!("no render {id} waits on this client")).into_response()
     }
 }
 
@@ -354,11 +431,19 @@ impl AppState {
     ) -> Result<Vec<u8>, String> {
         let id = self.renderers.next.fetch_add(1, Ordering::SeqCst) + 1;
         let (tx, rx) = oneshot::channel();
+        let device = self
+            .renderers
+            .offered
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|o| o.peer == peer)
+            .and_then(|o| o.device.clone());
         self.renderers
             .pending
             .lock()
             .unwrap()
-            .insert(id, (peer, tx));
+            .insert(id, Pending { peer, device, tx });
         // A connection that closed between the snapshot the caller took and the insert would
         // never wake this request: `gone` ran before it was pending.
         let still_offered = self
@@ -541,11 +626,4 @@ fn write_whole(target: &Path, bytes: &[u8]) -> Result<u64, String> {
         format!("cannot write {}: {e}", target.display())
     })?;
     Ok(bytes.len() as u64)
-}
-
-/// Decode a `rendered` frame's image or a `recorded` frame's movie.
-pub(crate) fn decode_base64(png: &str) -> Answer {
-    base64::engine::general_purpose::STANDARD
-        .decode(png)
-        .map_err(|e| format!("the image is not base64: {e}"))
 }

@@ -1,5 +1,6 @@
-//! A client's `GET /file`: the bytes of a picture or video on a wheeld's machine, over HTTP on the
-//! same address, with the same token and the same TLS trust as that client's socket.
+//! A client's file bytes over HTTP on its wheeld's address, with the same token and the same TLS
+//! trust as that client's socket: `GET /file` reads a picture or video on wheeld's machine, and
+//! `PUT /render/<id>` answers a render with the picture or movie the client made.
 
 use std::time::Duration;
 
@@ -74,6 +75,26 @@ pub async fn get(io: Box<dyn Io>, authority: &str, token: &str, ask: &Ask) -> Re
     Ok(Reply { status, path, mime, etag, total, body })
 }
 
+/// Send `body` as `PUT target` over `io`, an open stream to the wheeld whose address is
+/// `authority`: wheeld's status and the text it answered with.
+pub async fn put(io: Box<dyn Io>, authority: &str, token: &str, target: &str, body: Vec<u8>) -> Result<(u16, String), String> {
+    let request = hyper::Request::put(target)
+        .header("host", authority)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-length", body.len())
+        .body(http_body_util::Full::new(hyper::body::Bytes::from(body)))
+        .map_err(|e| e.to_string())?;
+    let failed = |e: hyper::Error| format!("PUT to {authority}: {e}");
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(io))
+        .await
+        .map_err(failed)?;
+    tokio::spawn(connection);
+    let reply = sender.send_request(request).await.map_err(failed)?;
+    let status = reply.status().as_u16();
+    let text = reply.into_body().collect().await.map_err(failed)?.to_bytes();
+    Ok((status, String::from_utf8_lossy(&text).trim().to_owned()))
+}
+
 /// How long one request may take, connecting included.
 const DEADLINE: Duration = Duration::from_secs(60);
 
@@ -85,6 +106,27 @@ pub fn get_blocking(
     token: &str,
     ask: &Ask,
 ) -> Result<Reply, String> {
+    blocking(socket_url, tls, async |io, authority| get(io, authority, token, ask).await)
+}
+
+/// [`put`] for a caller with no async runtime, as [`get_blocking`] reaches wheeld.
+pub fn put_blocking(
+    socket_url: &str,
+    tls: Option<rustls::ClientConfig>,
+    token: &str,
+    target: &str,
+    body: Vec<u8>,
+) -> Result<(u16, String), String> {
+    blocking(socket_url, tls, async |io, authority| put(io, authority, token, target, body).await)
+}
+
+/// Open a stream to the wheeld whose socket is at `socket_url` and run `request` on it, on a
+/// runtime of its own, within [`DEADLINE`].
+fn blocking<T>(
+    socket_url: &str,
+    tls: Option<rustls::ClientConfig>,
+    request: impl AsyncFnOnce(Box<dyn Io>, &str) -> Result<T, String>,
+) -> Result<T, String> {
     let (secure, rest) = match socket_url.split_once("://") {
         Some(("ws", rest)) => (false, rest),
         Some(("wss", rest)) => (true, rest),
@@ -113,9 +155,9 @@ pub fn get_blocking(
                     Box::new(connector.connect(name, tcp).await.map_err(connect)?)
                 }
             };
-            get(io, authority, token, ask).await
+            request(io, authority).await
         })
         .await
-        .map_err(|_| format!("wheeld at {with_port} did not send the file in {}s", DEADLINE.as_secs()))?
+        .map_err(|_| format!("wheeld at {with_port} did not answer in {}s", DEADLINE.as_secs()))?
     })
 }

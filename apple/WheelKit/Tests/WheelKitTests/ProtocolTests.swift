@@ -287,15 +287,25 @@ struct ProtocolTests {
         #expect(running == ["op": "activity_register", "token": "ef56", "session": "n1"])
     }
 
-    /// The daemon asks for a pane drawn with `render_pane`; the client's answers carry the same id.
+    /// The daemon asks for a pane drawn with `render_pane`; the picture goes to `PUT /render/<id>`,
+    /// a refusal on the socket, each with the same id.
     @Test func rendersAPaneOnRequest() throws {
         guard case let .renderPane(id, pane, full) = try ServerMsg.decode(#"{"ev":"render_pane","id":4,"pane":"p6","full":true}"#)
         else { Issue.record("wrong case"); return }
         #expect(id == 4 && pane == "p6" && full)
         #expect(try ClientMsg.renderOffer.json() == #"{"op":"render_offer"}"#)
-        #expect(try ClientMsg.rendered(id: 4, png: Data([0x89, 0x50])).json() == #"{"id":4,"op":"rendered","png":"iVA="}"#)
+        let daemon = try #require(URL(string: "wss://mac.example:7421/ws?token=x"))
+        #expect(Renders.address(daemon: daemon, id: 4, film: nil).absoluteString == "https://mac.example:7421/render/4")
+        #expect(Renders.address(daemon: daemon, id: 7, film: (31, 2004)).absoluteString == "https://mac.example:7421/render/7?frames=31&millis=2004")
         #expect(try ClientMsg.renderRefused(id: 4, message: RenderRefusal.notShown).json()
                 == #"{"id":4,"message":"not shown","op":"render_refused"}"#)
+    }
+
+    /// A drawn diagram's reply names its PNG on the daemon's machine; the bytes are read over HTTP.
+    @Test func aDiagramReplyNamesItsPicture() throws {
+        guard case let .diagram(req, drawing) = try ServerMsg.decode(#"{"ev":"diagram","req":3,"path":"/w/drawings/ab.png","width":20,"height":10}"#)
+        else { Issue.record("wrong case"); return }
+        #expect(req == 3 && drawing == DiagramDrawing(path: "/w/drawings/ab.png", width: 20, height: 10))
     }
 
     /// `inspect_pane` asks for eval, dom or a selector shot; text answers carry the request's id.

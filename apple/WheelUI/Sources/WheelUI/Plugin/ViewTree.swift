@@ -19,7 +19,11 @@ public final class ViewNode: Identifiable {
     public let component: String
     /// The component's properties as the script wrote them, with every component inside a property replaced by its id
     /// (`.string(<id>)`), a Table's `sections[].rows` by its row ids, and a bound control's `value` taken out (`draft`).
-    public internal(set) var props: [String: JSONValue] = [:]
+    public internal(set) var props: [String: JSONValue] = [:] {
+        didSet { images = CanvasImages.held(in: props.values) }
+    }
+    /// The Canvas images its properties name, held while it names them (`CanvasImages`).
+    @ObservationIgnored private var images: [CanvasImage] = []
     public internal(set) var children: [ViewNode] = []
     /// The components inside properties, by property path (`child`, `trigger`, `content`, `header`, `actions.0`, `cells.2.view`).
     public internal(set) var embedded: [String: ViewNode] = [:]

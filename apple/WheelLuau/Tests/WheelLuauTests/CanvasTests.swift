@@ -144,18 +144,22 @@ private func n(_ values: Double...) -> [JSONValue] { values.map(JSONValue.number
         #expect(commands(try runtime.view()) == [.array([.string("rect")] + n(0, 0, 321, 200))])
     }
 
-    @Test func drawImageSendsTheBufferAsBase64() throws {
-        let node = try pane("""
+    @Test func drawImageNamesTheBufferByItsHashAndHoldsItsBytes() throws {
+        let runtime = try pane("""
         local data = buffer.create(8)
         for i = 0, 7 do buffer.writeu8(data, i, i * 10) end
         ctx:drawImage({ width = 2, height = 1, data = data }, 3, 4)
         ctx:drawImage({ width = 2, height = 1, data = data }, 3, 4, 20, 10)
-        """).view()
-        let bytes = Data([0, 10, 20, 30, 40, 50, 60, 70]).base64EncodedString()
+        """)
+        let node = try runtime.view()
+        let pixels = Data([0, 10, 20, 30, 40, 50, 60, 70])
+        let image = JSONValue.object(["image": .string(CanvasImages.key(of: pixels))])
         #expect(commands(node) == [
-            .array([.string("drawImage"), .string(bytes)] + n(2, 1, 3, 4, 2, 1)),
-            .array([.string("drawImage"), .string(bytes)] + n(2, 1, 3, 4, 20, 10)),
+            .array([.string("drawImage"), image] + n(2, 1, 3, 4, 2, 1)),
+            .array([.string("drawImage"), image] + n(2, 1, 3, 4, 20, 10)),
         ])
+        #expect(CanvasImages.image(CanvasImages.key(of: pixels))?.bytes == pixels, "the runtime holds the bytes until the tree takes them")
+        withExtendedLifetime(runtime) {}
     }
 
     @Test func aMismatchedImageBufferRaisesAnErrorNamingTheSizes() throws {
