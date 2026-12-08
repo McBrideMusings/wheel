@@ -99,6 +99,11 @@ impl Endpoint {
     pub fn fetch(&self, ask: &wheel_proto::fetch::Ask) -> Result<wheel_proto::fetch::Reply, String> {
         fetch(&self.ws, self.pin(), &self.token, ask)
     }
+    /// `PUT /file` on a Files pane's file there. Blocks until answered.
+    pub fn put(&self, write: wheel_proto::fetch::Put) -> Result<wheel_proto::fetch::Reply, String> {
+        let config = tls(self.pin(), self.ws.starts_with("wss://")).map_err(|e| e.to_string())?;
+        wheel_proto::fetch::put_blocking(&self.ws, config, &self.token, write)
+    }
     /// The certificate pinned for this wheeld, when it has one.
     pub fn pin(&self) -> Option<&str> {
         self.remote.as_ref().map(|r| r.fingerprint.as_str()).filter(|f| !f.is_empty())

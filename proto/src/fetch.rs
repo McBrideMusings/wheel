@@ -6,17 +6,19 @@ use std::time::Duration;
 use http_body_util::BodyExt;
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use crate::hosts::{file_target, from_query_value, FILE_PATH_HEADER};
+use crate::hosts::{file_target, from_query_value, query_value, FILE_PATH_HEADER};
 
 /// The stream under a request: plain TCP, TLS or an ssh forwarding's Unix socket.
 pub trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
-/// One file asked for. A relative `path` is read against `cwd`.
+/// One file asked for. A relative `path` is read against `cwd`; with `pane`, `path` is relative to
+/// that Files pane's folder (ADR-0068) and any file there is served.
 #[derive(Clone, Debug, Default)]
 pub struct Ask {
     pub path: String,
     pub cwd: Option<String>,
+    pub pane: Option<String>,
     /// The `etag` of the copy already held: a file still at it is answered 304 with no body.
     pub unless: Option<String>,
     /// The first and last byte wanted; the whole file without it.
@@ -44,9 +46,32 @@ impl Reply {
     }
 }
 
+/// The request target for `ask`: a Files pane's file, or a picture or video by path.
+fn target(ask: &Ask) -> String {
+    match &ask.pane {
+        Some(pane) => pane_target(pane, &ask.path),
+        None => file_target(&ask.path, ask.cwd.as_deref()),
+    }
+}
+
+/// `/file?pane=…&path=…`.
+fn pane_target(pane: &str, path: &str) -> String {
+    format!("/file?pane={}&path={}", query_value(pane), query_value(path))
+}
+
+/// One write to a Files pane's file: `body` as the whole file, guarded by `if_match`, the `etag`
+/// the writer read (none only for a file that does not exist yet).
+#[derive(Clone, Debug, Default)]
+pub struct Put {
+    pub pane: String,
+    pub path: String,
+    pub if_match: Option<String>,
+    pub body: Vec<u8>,
+}
+
 /// Ask over `io`, an open stream to the wheeld whose address is `authority` (`host:port`).
 pub async fn get(io: Box<dyn Io>, authority: &str, token: &str, ask: &Ask) -> Result<Reply, String> {
-    let mut request = hyper::Request::get(file_target(&ask.path, ask.cwd.as_deref()))
+    let mut request = hyper::Request::get(target(ask))
         .header("host", authority)
         .header("authorization", format!("Bearer {token}"));
     if let Some(tag) = &ask.unless {
@@ -58,7 +83,33 @@ pub async fn get(io: Box<dyn Io>, authority: &str, token: &str, ask: &Ask) -> Re
     let request = request
         .body(http_body_util::Empty::<hyper::body::Bytes>::new())
         .map_err(|e| e.to_string())?;
-    let failed = |e: hyper::Error| format!("GET from {authority}: {e}");
+    exchange(io, authority, request).await
+}
+
+/// `PUT /file?pane=…&path=…` over `io`. The reply's `etag` is the version written; a 412 says the
+/// file moved on since `if_match`.
+pub async fn put(io: Box<dyn Io>, authority: &str, token: &str, put: Put) -> Result<Reply, String> {
+    let mut request = hyper::Request::put(pane_target(&put.pane, &put.path))
+        .header("host", authority)
+        .header("authorization", format!("Bearer {token}"));
+    if let Some(tag) = &put.if_match {
+        request = request.header("if-match", tag);
+    }
+    let request = request
+        .body(http_body_util::Full::new(hyper::body::Bytes::from(put.body)))
+        .map_err(|e| e.to_string())?;
+    exchange(io, authority, request).await
+}
+
+/// Send `request` over `io` and read the whole reply.
+async fn exchange<B>(io: Box<dyn Io>, authority: &str, request: hyper::Request<B>) -> Result<Reply, String>
+where
+    B: hyper::body::Body + Send + 'static,
+    B::Data: Send,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    let method = request.method().clone();
+    let failed = |e: hyper::Error| format!("{method} {authority}: {e}");
     let (mut sender, connection) = hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(io))
         .await
         .map_err(failed)?;
@@ -85,14 +136,36 @@ pub fn get_blocking(
     token: &str,
     ask: &Ask,
 ) -> Result<Reply, String> {
+    let ask = ask.clone();
+    let token = token.to_owned();
+    blocking(socket_url, tls, move |io, authority| async move { get(io, &authority, &token, &ask).await })
+}
+
+/// [`put`] for a caller with no async runtime, as [`get_blocking`] asks.
+pub fn put_blocking(
+    socket_url: &str,
+    tls: Option<rustls::ClientConfig>,
+    token: &str,
+    write: Put,
+) -> Result<Reply, String> {
+    let token = token.to_owned();
+    blocking(socket_url, tls, move |io, authority| async move { put(io, &authority, &token, write).await })
+}
+
+/// Connect to the wheeld at `socket_url` and run `send` over the stream, within [`DEADLINE`].
+fn blocking<F, Fut>(socket_url: &str, tls: Option<rustls::ClientConfig>, send: F) -> Result<Reply, String>
+where
+    F: FnOnce(Box<dyn Io>, String) -> Fut,
+    Fut: std::future::Future<Output = Result<Reply, String>>,
+{
     let (secure, rest) = match socket_url.split_once("://") {
         Some(("ws", rest)) => (false, rest),
         Some(("wss", rest)) => (true, rest),
         _ => return Err("not a WebSocket address".into()),
     };
-    let authority = rest.split(['/', '?']).next().unwrap_or_default();
+    let authority = rest.split(['/', '?']).next().unwrap_or_default().to_owned();
     let with_port = match authority.rsplit_once(':') {
-        Some((_, port)) if port.parse::<u16>().is_ok() => authority.to_owned(),
+        Some((_, port)) if port.parse::<u16>().is_ok() => authority.clone(),
         _ => format!("{authority}:{}", if secure { 443 } else { 80 }),
     };
     let host = with_port.rsplit_once(':').map_or("", |(host, _)| host).trim_matches(['[', ']']).to_owned();
@@ -113,9 +186,9 @@ pub fn get_blocking(
                     Box::new(connector.connect(name, tcp).await.map_err(connect)?)
                 }
             };
-            get(io, authority, token, ask).await
+            send(io, authority).await
         })
         .await
-        .map_err(|_| format!("wheeld at {with_port} did not send the file in {}s", DEADLINE.as_secs()))?
+        .map_err(|_| format!("wheeld at {with_port} did not answer in {}s", DEADLINE.as_secs()))?
     })
 }

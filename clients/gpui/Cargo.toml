@@ -73,7 +73,10 @@ objc2-core-video = { version = "0.3.2", default-features = false, features = ["s
 sherpa-rs = { version = "=0.6.8", default-features = false, features = ["download-binaries", "static"] }
 ureq = "3"
 gpui = { git = "https://github.com/zed-industries/zed.git", branch = "gpui-embedded-in-gpui", default-features = false, features = ["test-support"] }
-gpui-component = { path = "vendor/gpui-component", default-features = false }
+# The Files pane's editor colours code with these grammars (ADR-0068).
+gpui-component = { path = "vendor/gpui-component", default-features = false, features = ["tree-sitter-languages"] }
+# The Files pane's diff of a file changed on disk against unsaved edits.
+similar = "2"
 gpui_macos = { path = "vendor/gpui_macos", default-features = false }
 gpui_platform = { git = "https://github.com/zed-industries/zed.git", branch = "gpui-embedded-in-gpui", features = ["font-kit", "test-support"] }
 
