@@ -63,6 +63,8 @@ pub struct Terms {
     pub focused: Option<String>,
     /// When the cursor last went solid: a key restarts the blink.
     blink_from: Option<Instant>,
+    /// Text a program copied (OSC 52), for the window to put on the system clipboard.
+    pub clipboard: Option<String>,
 }
 
 impl Terms {
@@ -133,6 +135,9 @@ impl Client {
         for model in self.terms.models.values_mut() {
             if model.receive(message) {
                 replies.extend(model.take_replies());
+                if let Some(text) = model.take_clipboard() {
+                    self.terms.clipboard = Some(text);
+                }
             }
         }
         for reply in replies {
