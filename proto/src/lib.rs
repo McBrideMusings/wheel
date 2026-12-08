@@ -168,6 +168,37 @@ pub struct PluginPaneRef {
     pub pane: String,
 }
 
+/// What a Files pane opens (ADR-0068): on the wire `{"dir":"/path"}` for a folder, shown as a
+/// tree beside a viewer, or `{"file":"/path"}` for one file with no tree. A relative path is read
+/// against the pane's space's directory; `~` starts at the daemon user's home.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FilesPath {
+    Dir(String),
+    File(String),
+}
+
+/// What one entry of a Files pane's folder is, as `fs_list` reports it. A symlink reads as what
+/// it points at.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FsKind {
+    File,
+    Dir,
+    /// A socket, a pipe, a device: listed, never read.
+    Other,
+}
+
+/// One entry of a folder in an `fs_list` reply. `modified` is milliseconds since the Unix epoch.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FsEntry {
+    pub name: String,
+    pub kind: FsKind,
+    pub size: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified: Option<u64>,
+}
+
 /// A plugin package as `plugin_ls` lists it: its manifest (`wheel-plugin.toml`) read off disk.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PluginInfo {
@@ -1044,6 +1075,28 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd: Option<String>,
     },
+    /// The entries of `path`, a folder under Files pane `pane`'s folder (`""` for that folder
+    /// itself), with kind, size and modified time, folders first and each group sorted by name.
+    /// An entry whose real path, symlinks followed, lands outside the pane's folder is left out.
+    /// Replies `fs_list`, whose `error` says why a folder could not be listed; a path that lands
+    /// outside the pane's folder is refused.
+    FsList {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        pane: String,
+        #[serde(default)]
+        path: String,
+    },
+    /// Watch Files pane `pane`'s folder: replies `ok`, then sends `fs_changed` for every change
+    /// under it (in it alone, for a one-file pane) while this connection lasts and the pane shows
+    /// that folder. Asking again for the
+    /// same pane on the same folder changes nothing; after the pane moves to another folder it
+    /// watches the new one in place of the old.
+    FsWatch {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        pane: String,
+    },
     /// The lines of a file on the daemon's machine around `line` (the first lines without one),
     /// `context` lines each side of it (5 when absent, 200 at most; 0 with no `line` reads nothing
     /// and only says whether the file is there). Only the first 2 MB of a file are read. `~` starts at the daemon
@@ -1261,6 +1314,9 @@ pub enum ClientMsg {
         /// For `plugin` only, and required there: the plugin's id and the id of its `[[pane]]`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         plugin: Option<PluginPaneRef>,
+        /// For `files` only, and required there: the folder or the one file the pane shows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        files: Option<FilesPath>,
     },
     /// Show the Claude Code, Codex or pi conversation a pane holds the other way: `agent` turns a
     /// terminal running the agent into an agent pane on that conversation, `terminal` turns an
@@ -2875,6 +2931,23 @@ pub enum ServerMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+    /// The entries of a Files pane's folder, in reply to `fs_list`. `path` is the request's,
+    /// relative to the pane's folder.
+    FsList {
+        req: u64,
+        pane: String,
+        path: String,
+        entries: Vec<FsEntry>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// Something under Files pane `pane`'s folder changed, sent to a connection that asked
+    /// `fs_watch`. `paths` are the changed paths relative to the pane's folder, `""` for the
+    /// folder itself.
+    FsChanged {
+        pane: String,
+        paths: Vec<String>,
+    },
     /// A file watched with `file_watch` changed. `path` and `cwd` are the request's own; `resolved`
     /// and `found` are what a `file_peek` would answer now.
     FileChanged {
@@ -3225,6 +3298,7 @@ impl ServerMsg {
             | ServerMsg::PageState { req, .. }
             | ServerMsg::SpaceRecent { req, .. }
             | ServerMsg::DirList { req, .. }
+            | ServerMsg::FsList { req, .. }
             | ServerMsg::DirRoots { req, .. }
             | ServerMsg::FilePeek { req, .. }
             | ServerMsg::Diagram { req, .. }
@@ -3272,6 +3346,7 @@ impl ServerMsg {
             | ServerMsg::ToastClear { .. }
             | ServerMsg::Stopping
             | ServerMsg::FileChanged { .. }
+            | ServerMsg::FsChanged { .. }
             | ServerMsg::AgentTitle { .. }
             | ServerMsg::PermRequested { .. }
             | ServerMsg::Lease { .. }
@@ -5046,6 +5121,14 @@ pub enum PaneKind {
     /// source. `source` may be in any space of any session; wheeld closes a mirror when its source
     /// is gone.
     Mirror { source: String, extra: Extra },
+    /// The files of `root`, a folder on wheeld's machine (ADR-0068): a tree of it beside a
+    /// viewer, or, when `file` is set, that one file under `root` with no tree. Both are absolute
+    /// and real (symlinks resolved); wheeld serves nothing outside `root`.
+    Files {
+        root: String,
+        file: Option<String>,
+        extra: Extra,
+    },
     /// A kind this build does not know (saved by a newer one), kept whole so saving the
     /// layout writes it back unchanged.
     Unknown(UnknownPane),
@@ -5208,6 +5291,11 @@ enum KnownPaneKind {
     Mirror {
         source: String,
     },
+    Files {
+        root: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<String>,
+    },
     Agent {
         agent: String,
         /// A pane saved before panes named their agent ran Claude Code.
@@ -5291,6 +5379,13 @@ impl Serialize for PaneKind {
                 },
                 extra,
             ),
+            PaneKind::Files { root, file, extra } => (
+                KnownPaneKind::Files {
+                    root: root.clone(),
+                    file: file.clone(),
+                },
+                extra,
+            ),
             PaneKind::Agent {
                 agent,
                 harness,
@@ -5346,7 +5441,7 @@ impl<'de> Deserialize<'de> for PaneKind {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let raw = serde_json::Map::<String, serde_json::Value>::deserialize(deserializer)?;
         match raw.get("kind").and_then(|k| k.as_str()) {
-            Some("empty" | "terminal" | "web" | "browser" | "plugin" | "mirror" | "agent") => {}
+            Some("empty" | "terminal" | "web" | "browser" | "plugin" | "mirror" | "files" | "agent") => {}
             Some(_) => return Ok(PaneKind::Unknown(UnknownPane(raw))),
             None => return Err(serde::de::Error::custom("pane has no string `kind`")),
         }
@@ -5358,7 +5453,7 @@ impl<'de> Deserialize<'de> for PaneKind {
                 // wrote — a hand edit, or a torn file. Keep the pane whole, like any unknown kind,
                 // rather than failing the whole layout: one pane nobody here can draw must never
                 // cost every space in the file.
-                Err(_) if raw["kind"] == "web" || raw["kind"] == "browser" || raw["kind"] == "plugin" => {
+                Err(_) if raw["kind"] == "web" || raw["kind"] == "browser" || raw["kind"] == "plugin" || raw["kind"] == "files" => {
                     return Ok(PaneKind::Unknown(UnknownPane(raw)))
                 }
                 Err(e) => return Err(serde::de::Error::custom(e)),
@@ -5399,6 +5494,7 @@ impl<'de> Deserialize<'de> for PaneKind {
                 extra,
             },
             KnownPaneKind::Mirror { source } => PaneKind::Mirror { source, extra },
+            KnownPaneKind::Files { root, file } => PaneKind::Files { root, file, extra },
             KnownPaneKind::Agent {
                 agent,
                 harness,
@@ -5444,6 +5540,8 @@ pub enum NewPaneKind {
     Browser,
     /// A plugin's pane; needs `plugin`, a plugin id and a pane id.
     Plugin,
+    /// A Files pane; needs `files`, the folder or the one file it shows.
+    Files,
 }
 
 /// The two ways a pane shows a Claude Code conversation: wheel's agent chat, or the Claude Code

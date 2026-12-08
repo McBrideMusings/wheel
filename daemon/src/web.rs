@@ -1674,7 +1674,7 @@ pub(crate) async fn serve_file(
 /// A file's version, from its length, modification time to the nanosecond and inode: a rewrite
 /// or a rename onto the name changes it, where `Last-Modified` alone misses a rewrite within the
 /// same second.
-fn etag(meta: &std::fs::Metadata) -> HeaderValue {
+pub(crate) fn etag(meta: &std::fs::Metadata) -> HeaderValue {
     use std::os::unix::fs::MetadataExt;
     let tag = format!(
         "\"{:x}-{:x}.{:x}-{:x}\"",

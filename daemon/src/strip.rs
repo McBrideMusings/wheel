@@ -185,6 +185,7 @@ fn space_part(state: &AppState, space: &SpaceInfo) -> serde_json::Value {
             PaneKind::Browser { url, .. } => ("browser", json!({ "url": url })),
             PaneKind::Plugin { plugin, pane, .. } => ("plugin", json!({ "plugin": plugin, "plugin_pane": pane })),
             PaneKind::Mirror { source, .. } => ("mirror", json!({ "source": source })),
+            PaneKind::Files { root, file, .. } => ("files", json!({ "root": root, "file": file })),
             PaneKind::Unknown(_) => ("unknown", json!({})),
             PaneKind::Agent { agent, harness, .. } => {
                 agents.push(json!({

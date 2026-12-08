@@ -154,6 +154,7 @@ fn new_space(cwd: &str) -> ClientMsg {
 
 fn terminal(pane: &str) -> ClientMsg {
     ClientMsg::PaneSetKind {
+        files: None,
         home: None,
         req: Some(2),
         pane: pane.into(),
@@ -184,6 +185,7 @@ fn term_of(space: &SpaceInfo, pane: &str) -> Option<String> {
                 | PaneKind::Browser { .. }
                 | PaneKind::Plugin { .. }
                 | PaneKind::Mirror { .. }
+                | PaneKind::Files { .. }
                 | PaneKind::Agent { .. }
                 | PaneKind::Unknown(_) => None,
             }),
@@ -590,6 +592,7 @@ async fn bad_requests_are_refused() {
             ratio: 0.95,
         },
         ClientMsg::PaneSetKind {
+            files: None,
             home: None,
             req: Some(9),
             pane: "p404".into(),
@@ -1163,6 +1166,7 @@ async fn a_web_pane_serves_its_artifact_and_reloads_on_change() {
     let (spaces, _) = layout(&mut ws).await;
     let pane = first_pane(&spaces[0].root);
     let web = |artifact: Option<&str>| ClientMsg::PaneSetKind {
+        files: None,
         home: None,
         req: Some(10),
         pane: pane.clone(),
@@ -1203,6 +1207,7 @@ async fn a_web_pane_serves_its_artifact_and_reloads_on_change() {
     ok(
         &mut ws,
         ClientMsg::PaneSetKind {
+            files: None,
             home: None,
             req: Some(11),
             pane: pane.clone(),
@@ -1223,6 +1228,7 @@ async fn a_web_pane_serves_its_artifact_and_reloads_on_change() {
     ok(
         &mut ws,
         ClientMsg::PaneSetKind {
+            files: None,
             home: None,
             req: Some(11),
             pane: pane.clone(),
@@ -1434,6 +1440,7 @@ async fn a_web_pane_serves_its_artifact_and_reloads_on_change() {
         ok(
             &mut ws,
             ClientMsg::PaneSetKind {
+                files: None,
                 home: None,
                 req: Some(12),
                 pane: pane.clone(),
@@ -1510,6 +1517,7 @@ async fn an_entry_serves_a_page_from_anywhere_and_nothing_outside_its_folder() {
     let (spaces, _) = layout(&mut ws).await;
     let pane = first_pane(&spaces[0].root);
     let show = |name: &str| ClientMsg::PaneSetKind {
+        files: None,
         home: None,
         req: Some(10),
         pane: pane.clone(),
@@ -2590,6 +2598,7 @@ async fn a_refresh_runs_for_a_pane_without_asking() {
         .join("panes")
         .join(&pane);
     let web = ClientMsg::PaneSetKind {
+        files: None,
         home: None,
         req: Some(10),
         pane: pane.clone(),
@@ -2716,6 +2725,7 @@ async fn a_browser_pane_carries_the_page_it_is_on() {
     let (spaces, _) = layout(&mut ws).await;
     let pane = first_pane(&spaces[0].root);
     let browser = |url: Option<&str>| ClientMsg::PaneSetKind {
+        files: None,
         home: None,
         req: Some(20),
         pane: pane.clone(),
@@ -2824,6 +2834,7 @@ async fn a_browser_pane_carries_the_page_it_is_on() {
 
     // `url` belongs to a browser pane and nothing else; a pane that is not one cannot navigate.
     let msg = ClientMsg::PaneSetKind {
+        files: None,
         home: None,
         req: Some(24),
         pane: pane.clone(),
@@ -2853,6 +2864,7 @@ async fn a_browser_pane_carries_the_page_it_is_on() {
     ok(
         &mut ws,
         ClientMsg::PaneSetKind {
+            files: None,
             home: None,
             req: Some(26),
             pane: pane.clone(),
@@ -2937,6 +2949,7 @@ async fn a_browser_panes_home_is_opened_at_read_set_refused_and_kept() {
     let (spaces, _) = layout(&mut ws).await;
     let pane = first_pane(&spaces[0].root);
     let browser = |url: Option<&str>, home: Option<&str>| ClientMsg::PaneSetKind {
+        files: None,
         req: Some(60),
         pane: pane.clone(),
         kind: NewPaneKind::Browser,
@@ -3106,6 +3119,7 @@ async fn a_browser_panes_console_is_kept_read_followed_and_cleared_on_load() {
     ok(
         &mut ws,
         ClientMsg::PaneSetKind {
+            files: None,
             home: None,
             req: Some(30),
             pane: pane.clone(),
@@ -3865,6 +3879,7 @@ async fn a_refresh_failing_alike_backs_the_timer_off() {
     ok(
         &mut ws,
         ClientMsg::PaneSetKind {
+            files: None,
             home: None,
             req: Some(10),
             pane: pane.clone(),
@@ -3941,6 +3956,7 @@ async fn every_runs_the_refresh_on_a_timer() {
         .join("panes")
         .join(&pane);
     let web = ClientMsg::PaneSetKind {
+        files: None,
         home: None,
         req: Some(10),
         pane: pane.clone(),
@@ -4938,6 +4954,7 @@ async fn a_page_stores_state_and_receives_pushed_data() {
     ok(
         &mut ws,
         ClientMsg::PaneSetKind {
+            files: None,
             home: None,
             req: Some(10),
             pane: pane.clone(),
@@ -5126,6 +5143,7 @@ async fn a_page_opens_a_file_of_its_folder_in_a_browser_pane() {
     ok(
         &mut ws,
         ClientMsg::PaneSetKind {
+            files: None,
             home: None,
             req: Some(10),
             pane: pane.clone(),
@@ -5287,6 +5305,174 @@ async fn get_file_serves_media_bytes_by_range_and_version_and_refuses_the_rest()
     assert!(get("notes.txt", token, "").await.0.starts_with("http/1.1 415"));
     assert!(get("gone.png", token, "").await.0.starts_with("http/1.1 404"));
     assert!(get("a%20shot.png", "wrong", "").await.0.starts_with("http/1.1 401"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_files_pane_lists_reads_writes_and_watches_its_folder_and_nothing_outside_it() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let base = std::env::temp_dir().join(format!("wheel-filespane-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("root");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
+    std::fs::write(root.join("notes.txt"), "one").unwrap();
+    std::fs::write(base.join("secret.txt"), "outside").unwrap();
+    std::os::unix::fs::symlink(base.join("secret.txt"), root.join("leak.txt")).unwrap();
+    let real_root = resolved(&root.to_string_lossy());
+
+    let (url, _daemon) = start_daemon(None).await;
+    let mut ws = connect(&url).await;
+    created(&mut ws, new_space(&base.to_string_lossy())).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let pane = first_pane(&spaces[0].root);
+    let set = |files: Option<wheel_proto::FilesPath>| ClientMsg::PaneSetKind {
+        files,
+        home: None,
+        req: Some(3),
+        pane: pane.clone(),
+        kind: NewPaneKind::Files,
+        artifact: None,
+        scope: None,
+        url: None,
+        plugin: None,
+    };
+    // A relative folder reads against the space's directory.
+    ok(&mut ws, set(Some(wheel_proto::FilesPath::Dir("root".into())))).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let kind = wheeld::spaces::find_pane(&spaces[0].root, &pane).cloned();
+    assert!(
+        matches!(&kind, Some(PaneKind::Files { root, file: None, .. }) if *root == real_root),
+        "{kind:?}"
+    );
+    assert!(matches!(call(&mut ws, set(None)).await, ServerMsg::Error { .. }), "a files pane needs files");
+    assert!(
+        matches!(call(&mut ws, set(Some(wheel_proto::FilesPath::Dir("root/notes.txt".into())))).await, ServerMsg::Error { .. }),
+        "dir must name a folder"
+    );
+
+    // The listing: folders first, the symlink out of the folder left out.
+    let list = |path: &str| ClientMsg::FsList { req: Some(4), pane: pane.clone(), path: path.into() };
+    let ServerMsg::FsList { entries, error: None, .. } = call(&mut ws, list("")).await else { panic!("fs_list") };
+    let names: Vec<(&str, wheel_proto::FsKind)> = entries.iter().map(|e| (e.name.as_str(), e.kind)).collect();
+    assert_eq!(names, [("src", wheel_proto::FsKind::Dir), ("notes.txt", wheel_proto::FsKind::File)]);
+    assert_eq!(entries[1].size, 3);
+    let ServerMsg::FsList { entries, .. } = call(&mut ws, list("src")).await else { panic!("fs_list src") };
+    assert_eq!(entries[0].name, "main.rs");
+    let ServerMsg::FsList { error, entries, .. } = call(&mut ws, list("..")).await else { panic!("fs_list ..") };
+    assert!(entries.is_empty() && error.is_some_and(|e| e.contains("outside")));
+
+    ok(&mut ws, ClientMsg::FsWatch { req: Some(5), pane: pane.clone() }).await;
+
+    let (address, token) = url.trim_start_matches("ws://").split_once("/ws?token=").unwrap();
+    let http = |method: &str, path: &str, extra: String, body: &str| {
+        let request = format!(
+            "{method} /file?pane={pane}&path={path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {token}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let address = address.to_string();
+        async move {
+            let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let mut reply = Vec::new();
+            stream.read_to_end(&mut reply).await.unwrap();
+            let split = reply.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+            let head = String::from_utf8_lossy(&reply[..split]).to_ascii_lowercase();
+            (head, String::from_utf8_lossy(&reply[split + 4..]).into_owned())
+        }
+    };
+    let tag_of = |head: &str| head.lines().find_map(|l| l.strip_prefix("etag: ")).unwrap().to_string();
+    let (head, body) = http("GET", "src/main.rs", String::new(), "").await;
+    assert!(head.starts_with("http/1.1 200"), "any file, not only media: {head}");
+    assert_eq!(body, "fn main() {}\n");
+    let (head, body) = http("GET", "notes.txt", String::new(), "").await;
+    assert_eq!(body, "one");
+    let read = tag_of(&head);
+
+    // A write with the version read lands and answers the new version; the old one is now stale.
+    let (head, _) = http("PUT", "notes.txt", format!("If-Match: {read}\r\n"), "two").await;
+    assert!(head.starts_with("http/1.1 200"), "{head}");
+    let written = tag_of(&head);
+    assert_ne!(written, read);
+    assert_eq!(std::fs::read_to_string(root.join("notes.txt")).unwrap(), "two");
+    let (head, _) = http("PUT", "notes.txt", format!("If-Match: {read}\r\n"), "three").await;
+    assert!(head.starts_with("http/1.1 412"), "{head}");
+    assert_eq!(std::fs::read_to_string(root.join("notes.txt")).unwrap(), "two");
+    let (head, _) = http("PUT", "notes.txt", String::new(), "three").await;
+    assert!(head.starts_with("http/1.1 428"), "an existing file needs If-Match: {head}");
+    let (head, _) = http("PUT", "src/new.rs", String::new(), "new").await;
+    assert!(head.starts_with("http/1.1 201"), "{head}");
+
+    // Nothing outside the folder, by `..` or by a symlink, read or written.
+    for path in ["../secret.txt", "leak.txt", "%2Fetc%2Fhosts"] {
+        let (head, _) = http("GET", path, String::new(), "").await;
+        assert!(head.starts_with("http/1.1 403"), "{path}: {head}");
+    }
+    let (head, _) = http("PUT", "leak.txt", "If-Match: *\r\n".into(), "x").await;
+    assert!(head.starts_with("http/1.1 403"), "{head}");
+    let (head, _) = http("PUT", "../made.txt", String::new(), "x").await;
+    assert!(head.starts_with("http/1.1 403"), "{head}");
+    assert_eq!(std::fs::read_to_string(base.join("secret.txt")).unwrap(), "outside");
+    assert!(!base.join("made.txt").exists());
+
+    // A write from outside wheeld reaches the watching connection as `fs_changed`.
+    std::fs::write(root.join("src/main.rs"), "fn main() { changed() }\n").unwrap();
+    let paths = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            if let ServerMsg::FsChanged { pane: changed, paths } = recv(&mut ws).await {
+                assert_eq!(changed, pane);
+                if paths.iter().any(|p| p == "src/main.rs") {
+                    return paths;
+                }
+            }
+        }
+    })
+    .await
+    .expect("fs_changed for src/main.rs");
+    assert!(paths.iter().all(|p| !p.starts_with('/')), "{paths:?}");
+
+    // One file: its folder is the pane's root, and the file is named.
+    ok(&mut ws, set(Some(wheel_proto::FilesPath::File("root/src/main.rs".into())))).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let kind = wheeld::spaces::find_pane(&spaces[0].root, &pane).cloned();
+    let want = format!("{real_root}/src/main.rs");
+    assert!(matches!(&kind, Some(PaneKind::Files { file: Some(f), .. }) if *f == want), "{kind:?}");
+    // Watched again on its new folder, `root/src`, the paths are read against that folder.
+    ok(&mut ws, ClientMsg::FsWatch { req: Some(6), pane: pane.clone() }).await;
+    std::fs::write(root.join("src/main.rs"), "fn main() { again() }\n").unwrap();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            if let ServerMsg::FsChanged { paths, .. } = recv(&mut ws).await {
+                if paths.iter().any(|p| p == "main.rs") {
+                    return;
+                }
+                assert!(paths.iter().all(|p| p != "src/main.rs"), "an event read against the old folder: {paths:?}");
+            }
+        }
+    })
+    .await
+    .expect("fs_changed for main.rs in the new folder");
+
+    // A watch whose pane left its folder ends with that layout change; watched again after the
+    // pane comes back, the folder reports again, and a one-file pane hears nothing below its folder.
+    ok(&mut ws, set(Some(wheel_proto::FilesPath::Dir("root".into())))).await;
+    ok(&mut ws, set(Some(wheel_proto::FilesPath::File("root/src/main.rs".into())))).await;
+    ok(&mut ws, ClientMsg::FsWatch { req: Some(7), pane: pane.clone() }).await;
+    std::fs::create_dir_all(root.join("src/deep")).unwrap();
+    std::fs::write(root.join("src/deep/x.rs"), "x").unwrap();
+    std::fs::write(root.join("src/main.rs"), "fn main() { back() }\n").unwrap();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            if let ServerMsg::FsChanged { paths, .. } = recv(&mut ws).await {
+                assert!(paths.iter().all(|p| !p.starts_with("deep/")), "a one-file pane watches below its folder: {paths:?}");
+                if paths.iter().any(|p| p == "main.rs") {
+                    return;
+                }
+            }
+        }
+    })
+    .await
+    .expect("fs_changed for main.rs after the pane came back");
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -5686,6 +5872,7 @@ async fn a_post_is_drawn_by_its_renderers_page_from_its_own_files() {
     ok(
         &mut ws,
         ClientMsg::PaneSetKind {
+            files: None,
             home: None,
             req: Some(31),
             pane: pane.clone(),
@@ -5806,6 +5993,7 @@ async fn a_pages_send_is_stored_and_delivered_where_the_entry_says() {
     ok(
         &mut ws,
         ClientMsg::PaneSetKind {
+            files: None,
             home: None,
             req: Some(40),
             pane: pane.clone(),
@@ -5890,6 +6078,7 @@ async fn a_pages_review_flag_is_journaled() {
     let (spaces, _) = layout(&mut ws).await;
     let pane = first_pane(&spaces[0].root);
     let show = |scope: ArtifactScope| ClientMsg::PaneSetKind {
+        files: None,
         home: None,
         req: Some(40),
         pane: pane.clone(),
@@ -6325,6 +6514,7 @@ async fn a_browser_pane_is_inspected_through_a_rendering_client() {
     ok(
         &mut ws,
         ClientMsg::PaneSetKind {
+            files: None,
             home: None,
             req: Some(30),
             pane: pane.clone(),
@@ -6647,6 +6837,7 @@ async fn a_url_artifact_opens_a_browser_pane() {
     ok(
         &mut ws,
         ClientMsg::PaneSetKind {
+            files: None,
             home: None,
             req: Some(30),
             pane: pane.clone(),
@@ -7483,6 +7674,7 @@ fn plugin_manifest(id: &str) -> String {
 
 fn set_plugin(pane: &str, plugin: Option<(&str, &str)>) -> ClientMsg {
     ClientMsg::PaneSetKind {
+        files: None,
         home: None,
         req: Some(40),
         pane: pane.into(),
@@ -8005,7 +8197,7 @@ async fn a_plugin_pane_embeds_an_artifact_served_as_a_web_panes_page() {
     // The page ends with the plugin pane's content.
     ok(
         &mut ws,
-        ClientMsg::PaneSetKind { home: None, req: Some(61), pane: pane.clone(), kind: NewPaneKind::Terminal, artifact: None, scope: None, url: None, plugin: None },
+        ClientMsg::PaneSetKind { files: None, home: None, req: Some(61), pane: pane.clone(), kind: NewPaneKind::Terminal, artifact: None, scope: None, url: None, plugin: None },
     )
     .await;
     let (status, _) = http_get(&addr, &format!("/artifacts/{id}/"), &bearer).await;
@@ -8027,6 +8219,7 @@ async fn browser_pane_for_where(name: &str) -> (String, Ws, common::Daemon, std:
     ok(
         &mut ws,
         ClientMsg::PaneSetKind {
+            files: None,
             home: None,
             req: Some(30),
             pane: pane.clone(),
@@ -8242,6 +8435,7 @@ async fn a_terminal_reload_picks_env_the_pane_keeps_across_a_restart() {
     ok(
         &mut ws,
         ClientMsg::PaneSetKind {
+            files: None,
             home: None,
             req: Some(10),
             pane: web.clone(),
@@ -8346,6 +8540,7 @@ async fn a_reload_starts_each_pane_again_on_what_it_is_on() {
     ok(
         &mut ws,
         ClientMsg::PaneSetKind {
+            files: None,
             home: None,
             req: Some(15),
             pane: web.clone(),
@@ -8368,6 +8563,7 @@ async fn a_reload_starts_each_pane_again_on_what_it_is_on() {
     ok(
         &mut ws,
         ClientMsg::PaneSetKind {
+            files: None,
             home: None,
             req: Some(18),
             pane: browser.clone(),
@@ -8471,6 +8667,7 @@ async fn a_mirror_of_a_web_pane_serves_its_sources_page() {
     ok(
         &mut ws,
         ClientMsg::PaneSetKind {
+            files: None,
             home: None,
             req: Some(10),
             pane: source.clone(),

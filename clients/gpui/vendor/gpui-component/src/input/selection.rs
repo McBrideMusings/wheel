@@ -53,6 +53,7 @@ impl InputState {
 
         self.selected_range = (range.start..range.end).into();
         self.selected_word_range = Some(self.selected_range);
+        self.selecting_paragraphs = false;
         cx.notify()
     }
 
@@ -63,7 +64,18 @@ impl InputState {
         self.selection_reversed = false;
         // Held like a double-click's word, so a drag before mouse-up extends it instead of shrinking it.
         self.selected_word_range = Some(self.selected_range);
+        self.selecting_paragraphs = true;
         cx.notify()
+    }
+
+    /// Widen the selection to the whole paragraphs it touches, as a triple-click's drag does.
+    pub(super) fn extend_to_paragraphs(&mut self) {
+        let start = TextSelector::paragraph_range(&self.text, self.selected_range.start).start;
+        // The paragraph holding the last selected character, so an end just past a line break
+        // stays there.
+        let last = self.previous_boundary(self.selected_range.end).max(start);
+        let end = TextSelector::paragraph_range(&self.text, last).end.max(self.selected_range.end);
+        self.selected_range = (start..end).into();
     }
 }
 
@@ -165,6 +177,54 @@ mod tests {
             // A drag while the button is still down calls select_to with the pointer's offset.
             state.select_to(3, cx);
             assert_eq!((state.selected_range.start, state.selected_range.end), (0, 12));
+        });
+    }
+
+    #[gpui::test]
+    fn test_drag_after_triple_click_extends_by_paragraph(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let (state, cx) = cx.add_window_view(|window, cx| {
+            let mut state = InputState::new(window, cx).multi_line(true);
+            state.set_value("hello world\nnext\nlast", window, cx);
+            state
+        });
+        state.update(cx, |state, cx| {
+            state.select_paragraph(3, cx);
+            state.select_to(14, cx);
+            assert_eq!((state.selected_range.start, state.selected_range.end), (0, 17));
+            // Back to the first paragraph, the second leaves the selection.
+            state.select_to(5, cx);
+            assert_eq!((state.selected_range.start, state.selected_range.end), (0, 12));
+        });
+        state.update(cx, |state, cx| {
+            state.select_paragraph(13, cx);
+            state.select_to(3, cx);
+            assert_eq!((state.selected_range.start, state.selected_range.end), (0, 17));
+        });
+    }
+
+    #[gpui::test]
+    fn test_scrolling_to_the_ends_leaves_the_caret(cx: &mut gpui::TestAppContext) {
+        use gpui::{point, px};
+        cx.update(crate::init);
+        let text = (0..300).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+        let (state, cx) = cx.add_window_view(|window, cx| {
+            let mut state = InputState::new(window, cx).multi_line(true);
+            state.set_value(text.clone(), window, cx);
+            state
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        state.update_in(cx, |state, window, cx| {
+            state.move_to(40, None, cx);
+            state.update_scroll_offset(Some(point(px(0.), px(-500.))), cx);
+            assert_eq!(state.scroll_handle.offset().y, px(-500.), "the text does not overflow the window");
+            state.scroll_to_end_of_document(&crate::input::ScrollToEndOfDocument, window, cx);
+            let bottom = state.scroll_handle.offset().y;
+            assert!(bottom < px(-500.), "End did not scroll down: {bottom:?}");
+            assert_eq!(bottom, (state.input_bounds.size.height - state.scroll_size.height).min(px(0.)));
+            state.scroll_to_beginning_of_document(&crate::input::ScrollToBeginningOfDocument, window, cx);
+            assert_eq!(state.scroll_handle.offset().y, px(0.));
+            assert_eq!((state.selected_range.start, state.selected_range.end), (40, 40), "the caret moved");
         });
     }
 

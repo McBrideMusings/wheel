@@ -257,6 +257,13 @@ impl AppState {
                 }
                 ("browser", fields)
             }
+            PaneKind::Files { root, file, .. } => {
+                let mut fields = vec![pane_field, field("Folder", root, "the folder this pane may read and write")];
+                if let Some(file) = file {
+                    fields.push(field("File", file, "the one file the pane shows"));
+                }
+                ("files", fields)
+            }
             _ => ("empty", vec![pane_field]),
         };
         let mut fields = fields;

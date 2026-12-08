@@ -128,6 +128,127 @@ fn the_control_keys_edit_as_in_appkit(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn home_and_end_scroll_and_leave_the_caret(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.typed("ab");
+    rig.keys("left home");
+    rig.typed("X");
+    assert_eq!(rig.draft(), "aXb");
+    rig.keys("end");
+    rig.typed("Y");
+    assert_eq!(rig.draft(), "aXYb");
+}
+
+#[gpui::test]
+fn option_up_and_down_move_by_paragraph(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.typed("one");
+    rig.keys("shift-enter");
+    rig.typed("two");
+    rig.keys("alt-up");
+    rig.typed("A");
+    assert_eq!(rig.draft(), "one\nAtwo");
+    // At a paragraph's start (after a move back over the A) it goes on to the one before.
+    rig.keys("left alt-up");
+    rig.typed("B");
+    assert_eq!(rig.draft(), "Bone\nAtwo");
+    rig.keys("alt-down");
+    rig.typed("C");
+    assert_eq!(rig.draft(), "BoneC\nAtwo");
+    rig.keys("alt-down");
+    rig.typed("D");
+    assert_eq!(rig.draft(), "BoneC\nAtwoD");
+}
+
+#[gpui::test]
+fn option_shift_up_and_down_select_by_paragraph(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.typed("one");
+    rig.keys("shift-enter");
+    rig.typed("two");
+    rig.keys("alt-shift-up alt-shift-up");
+    rig.typed("X");
+    assert_eq!(rig.draft(), "X");
+    rig.keys("shift-enter");
+    rig.typed("two");
+    rig.keys("cmd-up alt-shift-down");
+    rig.typed("Y");
+    assert_eq!(rig.draft(), "Y\ntwo");
+}
+
+#[gpui::test]
+fn shift_page_up_and_down_extend_the_selection_a_page(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.typed("one");
+    rig.keys("shift-enter");
+    rig.typed("two");
+    rig.keys("shift-enter");
+    rig.typed("three");
+    rig.keys("shift-pageup");
+    rig.typed("X");
+    let up = rig.draft();
+    assert!(up.ends_with('X') && !up.contains("three") && up.len() < "one\ntwo\nthree".len(), "Shift-Page Up selected nothing upward: {up:?}");
+    rig.keys("cmd-a");
+    rig.typed("one");
+    rig.keys("shift-enter");
+    rig.typed("two");
+    rig.keys("cmd-up shift-pagedown");
+    rig.typed("Y");
+    let down = rig.draft();
+    assert!(down.starts_with('Y') && !down.contains("one"), "Shift-Page Down selected nothing downward: {down:?}");
+}
+
+#[gpui::test]
+fn control_t_swaps_the_characters_around_the_caret(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.typed("abc");
+    rig.keys("left ctrl-t");
+    rig.typed("X");
+    assert_eq!(rig.draft(), "acbX");
+    // At the end of a line it swaps the two before the caret.
+    rig.keys("ctrl-t");
+    assert_eq!(rig.draft(), "acXb");
+    // At the start of a line it swaps across the line break.
+    rig.keys("shift-enter");
+    rig.typed("cd");
+    rig.keys("ctrl-a ctrl-t");
+    assert_eq!(rig.draft(), "acXbc\nd");
+}
+
+#[gpui::test]
+fn control_o_opens_a_line_after_the_caret(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.typed("ab");
+    rig.keys("left ctrl-o");
+    rig.typed("X");
+    assert_eq!(rig.draft(), "aX\nb");
+}
+
+#[gpui::test]
+fn control_y_puts_back_what_control_k_took_and_leaves_the_clipboard(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("clip".into())));
+    rig.typed("abcd");
+    rig.keys("ctrl-a ctrl-f ctrl-k");
+    assert_eq!(rig.draft(), "a");
+    rig.keys("ctrl-y");
+    assert_eq!(rig.draft(), "abcd");
+    rig.keys("ctrl-a ctrl-y");
+    assert_eq!(rig.draft(), "bcdabcd");
+    assert_eq!(rig.cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text())), Some("clip".to_owned()));
+}
+
+#[gpui::test]
+fn control_y_puts_back_what_command_backspace_took(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.typed("hello world");
+    rig.keys("cmd-backspace");
+    assert_eq!(rig.draft(), "");
+    rig.keys("ctrl-y");
+    assert_eq!(rig.draft(), "hello world");
+}
+
+#[gpui::test]
 fn undo_takes_back_the_typing(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.typed("abc");

@@ -21,6 +21,7 @@ mod console;
 mod devices;
 mod dirs;
 mod files;
+mod fs_pane;
 mod guidance;
 mod homes;
 pub mod host;

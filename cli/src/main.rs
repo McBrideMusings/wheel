@@ -1101,8 +1101,8 @@ enum PaneCommand {
         json: bool,
     },
     /// Change what a pane shows: empty, terminal, web (an artifact, given by --artifact),
-    /// browser (a page, given by --page) or plugin (a plugin's pane, given by --plugin and
-    /// --plugin-pane).
+    /// browser (a page, given by --page), plugin (a plugin's pane, given by --plugin and
+    /// --plugin-pane) or files (a folder given by --dir, or one file given by --file).
     Kind {
         pane: String,
         #[arg(value_parser = wheel_proto::from_wire::<NewPaneKind>)]
@@ -1129,6 +1129,14 @@ enum PaneCommand {
         /// The id of the plugin's `[[pane]]` to show.
         #[arg(long, requires = "plugin")]
         plugin_pane: Option<String>,
+        /// The folder a files pane shows as a tree beside a viewer, on the server's machine. A
+        /// relative path is read against this directory.
+        #[arg(long, conflicts_with = "file")]
+        dir: Option<String>,
+        /// The one file a files pane shows, with no tree, on the server's machine. A relative path
+        /// is read against this directory.
+        #[arg(long)]
+        file: Option<String>,
     },
     /// Start a pane again on what it is on: an agent restarts on the same conversation, a
     /// terminal's shell starts again in the directory it was in (resuming the agent it ran), a web
@@ -6925,8 +6933,24 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
             home,
             plugin,
             plugin_pane,
+            dir,
+            file,
         } => {
+            // The server's machine may be another, so a relative path is made absolute here and
+            // left unresolved: the server canonicalizes it.
+            let here = |path: String| -> Result<String, Fail> {
+                match path.starts_with('~') || std::path::Path::new(&path).is_absolute() {
+                    true => Ok(path),
+                    false => Ok(std::path::absolute(&path).map_err(other)?.to_string_lossy().into_owned()),
+                }
+            };
+            let files = match (dir, file) {
+                (Some(dir), _) => Some(wheel_proto::FilesPath::Dir(here(dir)?)),
+                (_, Some(file)) => Some(wheel_proto::FilesPath::File(here(file)?)),
+                _ => None,
+            };
             simple(conn, |req| ClientMsg::PaneSetKind {
+                files,
                 req: Some(req),
                 pane,
                 kind,
