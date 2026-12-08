@@ -903,8 +903,8 @@ impl Client {
                             if drawn && self.terms.panes.contains_key(pane) {
                                 // GPUI draws a terminal: its rectangle is cut from the window's next frame.
                                 self.pane_images.render_for_wheeld(*id, pane);
-                            } else if drawn && self.plugins.contains_key(pane) {
-                                // A plugin page is cut from the next frame too, its embeds' native views drawn in.
+                            } else if drawn && (self.plugins.contains_key(pane) || self.files.has(pane)) {
+                                // A plugin page or a Files pane is cut from the next frame too, its embeds' native views drawn in.
                                 self.pane_images.render_plugin(Some(*id), pane);
                             } else if *full || (opened && !drawn) {
                                 // A page view draws its page, on screen or hidden behind another space.
@@ -2621,6 +2621,7 @@ impl Client {
     fn sync_native(&mut self, layers: &[Layer]) {
         self.native_panes.clear();
         self.pages.clear();
+        self.files.places.clear();
         // The first time a space with an empty pane is shown, its plugins are listed (a layout change lists them again).
         self.ask_plugins(false);
         let cwd = self.space().map(|s| s.cwd.clone()).unwrap_or_default();
@@ -2651,6 +2652,11 @@ impl Client {
                 let rect = [f64::from(p.rect.x), f64::from(p.rect.y + top), f64::from(p.rect.w), f64::from((p.rect.h - top).max(1.))];
                 if self.host_plugin(&p.leaf.id) {
                     self.pages.insert(p.leaf.id.clone(), (rect, failed, holes, alpha));
+                    continue;
+                }
+                // A Files pane's Quick Look view goes on its viewer, inside this rect (`sync_files_native`).
+                if p.leaf.kind == "files" {
+                    self.files.places.insert(p.leaf.id.clone(), (rect, failed, holes, alpha));
                     continue;
                 }
                 let scope = p.leaf.scope.as_deref().unwrap_or("project");
@@ -3264,6 +3270,7 @@ impl Render for Client {
         self.sync_fields(window, cx);
         self.tick_files(cx);
         self.sync_files(window, cx);
+        self.sync_files_native();
         let mut root = div().relative().track_focus(&self.handle).when(self.links.hover.is_some(), |d| d.cursor_pointer())
             .on_modifiers_changed(cx.listener(|this, e: &gpui::ModifiersChangedEvent, _, cx| this.talk_modifiers(&e.modifiers, cx)))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {

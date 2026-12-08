@@ -9,6 +9,8 @@ use gpui_component::tree::{tree, TreeItem, TreeState};
 use gpui::Focusable as _;
 use std::collections::BTreeSet;
 use std::time::Instant;
+use std::cell::Cell;
+use wheel_gpui_core::native::Embedded;
 use wheel_proto::{FsEntry, FsKind};
 
 /// A text file larger than this opens read-only, showing this much of it.
@@ -32,9 +34,17 @@ pub struct FilesState {
     connection: u64,
     /// `fs_list` requests by id: the pane and the folder asked for.
     lists: HashMap<u64, (String, String)>,
+    /// Where this frame placed each Files pane's body: rect, hidden, holes, alpha (`sync_native`).
+    pub(super) places: HashMap<String, Placement>,
+    /// The Quick Look slots open, by slot key, with what each shows and where it was placed.
+    looks: HashMap<String, (Embedded, Option<Placement>)>,
 }
 
 impl FilesState {
+    /// Whether this window keeps a Files pane `pane`.
+    pub fn has(&self, pane: &str) -> bool {
+        self.panes.contains_key(pane)
+    }
     /// A dropped connection never answers its reads and saves: they are asked again on the new one.
     pub fn reconnected(&mut self) {
         self.connection += 1;
@@ -74,7 +84,11 @@ enum Shows {
     Text,
     Markdown,
     Image,
+    /// Read as bytes that are not text: Quick Look or the card is picked on the next frame.
     Binary,
+    QuickLook,
+    /// The name, size, type and date card, for a file Quick Look cannot show.
+    Card,
     Failed(String),
 }
 
@@ -86,6 +100,8 @@ impl Shows {
             Shows::Markdown => "markdown",
             Shows::Image => "image",
             Shows::Binary => "binary",
+            Shows::QuickLook => "quicklook",
+            Shows::Card => "card",
             Shows::Failed(_) => "failed",
         }
     }
@@ -135,6 +151,26 @@ struct OpenFile {
     seen: Option<(usize, String, bool)>,
     read_ms: Option<u128>,
     shown_ms: Option<u128>,
+    /// The file's type as this Mac names it, for a file shown in Quick Look or on the card.
+    type_name: Option<String>,
+    /// The file on this Mac (a remote file's cached copy), and the version it holds.
+    local: Option<(String, Option<String>)>,
+    /// A copy is on its way.
+    copying: bool,
+    /// The version whose copy failed: it is not asked again until the file changes.
+    copy_failed: Option<Option<String>>,
+    /// Where the viewer's body was drawn (window points from the top left), for the Quick Look view.
+    body: Rc<Cell<Option<[f32; 4]>>>,
+    /// Where the last Download wrote the file, or why it could not.
+    downloaded: Option<Result<String, String>>,
+}
+
+/// What to do once a file is on this Mac.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Then {
+    Preview,
+    Open,
+    Download,
 }
 
 impl OpenFile {
@@ -164,6 +200,12 @@ impl OpenFile {
             seen: None,
             read_ms: None,
             shown_ms: None,
+            type_name: None,
+            local: None,
+            copying: false,
+            copy_failed: None,
+            body: Rc::default(),
+            downloaded: None,
         }
     }
     /// Hold `total`, the file's length: a file longer than the cap was read only in part, so it is
@@ -186,6 +228,77 @@ impl OpenFile {
 fn extension(path: &str) -> String {
     let name = path.rsplit('/').next().unwrap_or(path);
     name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default()
+}
+
+/// What one read of a remote copy asks for at most, so a large file never sits whole in memory.
+const COPY_CHUNK: u64 = 8 * 1024 * 1024;
+
+/// Copy `path` of pane `pane` to `target` through `fetch`, `COPY_CHUNK` bytes a read, into a
+/// part file of its own renamed into place at the end, so two copies of one file never write
+/// the same part. Returns the version read; a version that changes between reads fails the
+/// copy, so the copy never mixes two versions.
+fn copy_in_ranges(fetch: &dyn Fn(&wheel_proto::fetch::Ask) -> Result<wheel_proto::fetch::Reply, String>, pane: String, path: &str, target: &str) -> Result<Option<String>, String> {
+    use std::io::Write as _;
+    static PARTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let part = format!("{target}.{}.part", PARTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    if let Some(dir) = std::path::Path::new(target).parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let copied = (|| {
+        let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+        let (mut at, mut version) = (0u64, None);
+        loop {
+            let ask = wheel_proto::fetch::Ask { path: path.to_owned(), pane: Some(pane.clone()), range: Some((at, at + COPY_CHUNK - 1)), ..Default::default() };
+            let reply = match fetch(&ask)? {
+                // An empty file has no first byte to range over: it is read whole.
+                reply if reply.status == 416 && at == 0 => fetch(&wheel_proto::fetch::Ask { range: None, ..ask })?,
+                reply => reply,
+            };
+            if !matches!(reply.status, 200 | 206) {
+                return Err(format!("{} ({})", reply.error(), reply.status));
+            }
+            if at > 0 && reply.etag != version {
+                return Err("the file changed while it was copied".into());
+            }
+            version = reply.etag.clone();
+            let whole = reply.total.unwrap_or(reply.body.len() as u64);
+            out.write_all(&reply.body).map_err(|e| e.to_string())?;
+            at += reply.body.len() as u64;
+            if reply.status == 200 || reply.body.is_empty() || at >= whole {
+                break;
+            }
+        }
+        drop(out);
+        std::fs::rename(&part, target).map_err(|e| e.to_string())?;
+        Ok(version)
+    })();
+    if copied.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    copied
+}
+
+/// A size as Finder writes it: bytes under 1 KB, then KB, MB and GB to one decimal (1000 to a step).
+fn size_text(bytes: u64) -> String {
+    let b = bytes as f64;
+    match bytes {
+        0..1_000 => format!("{bytes} bytes"),
+        1_000..1_000_000 => format!("{:.1} KB", b / 1e3),
+        1_000_000..1_000_000_000 => format!("{:.1} MB", b / 1e6),
+        _ => format!("{:.1} GB", b / 1e9),
+    }
+}
+
+/// A path in `dir` for a file named `name` that is not there yet: `name`, else `stem 2.ext`, `stem 3.ext`…
+fn download_target(dir: &str, name: &str) -> Result<String, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => (stem, format!(".{ext}")),
+        _ => (name, String::new()),
+    };
+    (1..1000).map(|n| if n == 1 { format!("{dir}/{name}") } else { format!("{dir}/{stem} {n}{ext}") })
+        .find(|p| !std::path::Path::new(p).exists())
+        .ok_or_else(|| format!("{dir} holds {name} and 999 copies"))
 }
 
 fn join(dir: &str, name: &str) -> String {
@@ -317,6 +430,145 @@ impl Client {
         let due: Vec<String> = self.files.panes.iter().filter(|(_, p)| p.open.as_ref().is_some_and(|o| o.asked_again && !o.reading && !o.saving)).map(|(id, _)| id.clone()).collect();
         for pane in due {
             self.files_after_read(&pane, cx);
+        }
+        self.files_pick_binary(cx);
+    }
+
+    /// A file read as bytes that are not text goes to Quick Look when this Mac's type for it is
+    /// one Quick Look draws, else to the card; a Quick Look file is put on this Mac to show.
+    fn files_pick_binary(&mut self, cx: &mut Context<Self>) {
+        let mut copy = vec![];
+        let mut list = vec![];
+        for (id, p) in self.files.panes.iter_mut() {
+            let Some(open) = p.open.as_mut() else { continue };
+            if open.shows == Shows::Binary {
+                let kind = crate::appkit::quick_look::file_type(&extension(&open.path));
+                open.shows = if kind.as_ref().is_some_and(|k| k.previews) { Shows::QuickLook } else { Shows::Card };
+                open.type_name = kind.map(|k| k.name);
+                let dir = parent(&open.path).to_owned();
+                if open.shows == Shows::Card && !p.listings.contains_key(&dir) {
+                    list.push((id.clone(), dir));
+                }
+            }
+            let failed = open.copy_failed.as_ref() == Some(&open.etag);
+            if open.shows == Shows::QuickLook && !open.copying && !failed && open.local.as_ref().is_none_or(|(_, version)| *version != open.etag) {
+                copy.push(id.clone());
+            }
+        }
+        // The card's date is the listing's.
+        for (pane, dir) in list {
+            self.files_list(&pane, &dir);
+        }
+        for pane in copy {
+            self.files_copy(&pane, Then::Preview, cx);
+        }
+    }
+
+    /// Put the open file on this Mac, then `then`: a file on this Mac's wheeld is already there;
+    /// one on another machine's is read whole into `~/Library/Caches/Wheel/remote/<server>/`.
+    fn files_copy(&mut self, pane: &str, then: Then, cx: &mut Context<Self>) {
+        let remote = self.daemon_is_remote();
+        let server = self.endpoint.server().to_owned();
+        let Some(p) = self.files.panes.get_mut(pane) else { return };
+        let root = p.root.clone();
+        let Some(open) = p.open.as_mut() else { return };
+        let (path, etag) = (open.path.clone(), open.etag.clone());
+        if !remote {
+            open.local = Some((join(&root, &path), etag));
+            self.files_copied(pane, then, cx);
+            return;
+        }
+        if open.local.as_ref().is_some_and(|(_, version)| *version == etag) {
+            self.files_copied(pane, then, cx);
+            return;
+        }
+        open.copying = true;
+        let home = std::env::var("HOME").unwrap_or_default();
+        let target = format!("{home}/Library/Caches/Wheel/remote/{}/{}", server.replace('/', "_"), join(root.trim_start_matches('/'), &path));
+        let (endpoint, connection, key) = (self.endpoint.clone(), self.files.connection, pane.to_owned());
+        let (done, answer) = futures::channel::oneshot::channel();
+        let (written, asked, key_for_thread) = (target.clone(), path.clone(), pane.to_owned());
+        std::thread::spawn(move || done.send(copy_in_ranges(&|ask| endpoint.fetch(ask), key_for_thread, &asked, &written)));
+        cx.spawn(async move |this, cx| {
+            let Ok(answer) = answer.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                if this.files.connection != connection {
+                    return;
+                }
+                let Some(open) = this.files.panes.get_mut(&key).and_then(|p| p.open.as_mut()).filter(|o| o.path == path) else { return };
+                open.copying = false;
+                open.copy_failed = answer.as_ref().err().map(|_| open.etag.clone());
+                match answer {
+                    Ok(version) => {
+                        open.local = Some((target.clone(), version));
+                        this.log(format!("files {key}: copied {path} to {target}"));
+                        this.files_copied(&key, then, cx);
+                    }
+                    Err(error) => {
+                        open.note = Some(format!("Could not copy {path} to this Mac: {error}"));
+                        this.log(format!("files {key}: copy {path} failed: {error}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The open file is on this Mac: open it in its app, or copy it to Downloads.
+    fn files_copied(&mut self, pane: &str, then: Then, cx: &mut Context<Self>) {
+        let hidden = self.hidden;
+        let Some(open) = self.files.panes.get_mut(pane).and_then(|p| p.open.as_mut()) else { return };
+        let Some((local, _)) = open.local.clone() else { return };
+        match then {
+            Then::Preview => {}
+            Then::Open => {
+                // The test app opens nothing in the person's apps.
+                if !hidden {
+                    cx.open_url(&format!("file://{}", file_url_path(&local)));
+                }
+                self.log(format!("files {pane}: open {local} in its app{}", if hidden { " skipped: hidden" } else { "" }));
+            }
+            Then::Download => {
+                let name = local.rsplit('/').next().unwrap_or(&local).to_owned();
+                let home = std::env::var("HOME").unwrap_or_default();
+                let result = download_target(&format!("{home}/Downloads"), &name)
+                    .and_then(|target| std::fs::copy(&local, &target).map(|_| target).map_err(|e| e.to_string()));
+                let line = format!("files {pane}: download {local}: {result:?}");
+                open.downloaded = Some(result);
+                self.log(line);
+            }
+        }
+    }
+
+    /// Open, place and close each Files pane's Quick Look view: on the viewer's body while its
+    /// file shows in Quick Look and is on this Mac, hidden while the pane is not drawn.
+    pub(super) fn sync_files_native(&mut self) {
+        let mut wanted: HashMap<String, (Embedded, Placement)> = HashMap::new();
+        for (id, p) in &self.files.panes {
+            let Some(open) = p.open.as_ref().filter(|o| o.shows == Shows::QuickLook && o.diff.is_none()) else { continue };
+            let Some((local, _)) = open.local.as_ref() else { continue };
+            let place = match (self.files.places.get(id), open.body.get()) {
+                (Some((_, hidden, holes, alpha)), Some(b)) => ([f64::from(b[0]), f64::from(b[1]), f64::from(b[2]), f64::from(b[3])], *hidden, holes.clone(), *alpha),
+                _ => ([0.; 4], true, vec![], 1.),
+            };
+            wanted.insert(format!("{id}#quicklook"), (Embedded::QuickLook { path: local.clone(), version: open.local.as_ref().and_then(|l| l.1.clone()) }, place));
+        }
+        let gone: Vec<String> = self.files.looks.keys().filter(|k| !wanted.contains_key(*k)).cloned().collect();
+        for key in gone {
+            self.native.close_embed(&key);
+            self.files.looks.remove(&key);
+        }
+        for (key, (what, place)) in wanted {
+            let slot = self.files.looks.entry(key.clone()).or_insert_with(|| (what.clone(), None));
+            if slot.1.is_none() || slot.0 != what {
+                self.native.open_embed(&key, &what);
+                slot.0 = what;
+            }
+            if slot.1.as_ref() != Some(&place) {
+                self.native.place(&key, place.0, place.1, &place.2, place.3);
+                slot.1 = Some(place);
+            }
         }
     }
 
@@ -528,7 +780,11 @@ impl Client {
                 return;
             }
             open.etag = reply.etag.clone();
-            open.shows = shows;
+            open.size = total;
+            // A file already in Quick Look or on the card stays there: its new version shows in place.
+            if !matches!(open.shows, Shows::QuickLook | Shows::Card) {
+                open.shows = shows;
+            }
             open.saved = String::new();
             open.editor = None;
             open.dirty = false;
@@ -879,7 +1135,25 @@ impl Client {
             (_, Some((_, Some(view)))) => body.child(Input::new(view).appearance(false).disabled(true).h_full().font_family("Menlo").text_size(px(12.))),
             (Shows::Loading, _) => body.p_3().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("Loading…"),
             (Shows::Failed(error), _) => body.p_3().text_color(rgb(crate::racks::STOPPED)).child(error.clone()),
-            (Shows::Binary, _) => body.p_3().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(format!("{name} · {} bytes · binary", open.size)),
+            (Shows::Binary, _) => body,
+            (Shows::QuickLook, _) => {
+                let cell = open.body.clone();
+                let client = cx.entity().downgrade();
+                // Where the body drew is where the Quick Look view goes, on the next frame.
+                let mark = gpui::canvas(move |b, _, cx| {
+                    let now = [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)];
+                    if cell.get() != Some(now) {
+                        cell.set(Some(now));
+                        let client = client.clone();
+                        cx.defer(move |cx| {
+                            client.update(cx, |_, cx| cx.notify()).ok();
+                        });
+                    }
+                }, |_, _, _, _| ()).absolute().top_0().left_0().size_full();
+                let body = body.relative().child(mark);
+                if open.local.is_none() { body.p_3().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("Loading…") } else { body }
+            }
+            (Shows::Card, _) => body.p_3().child(self.files_card(pane, p, open, &name, cx)),
             (Shows::Image, _) => body.p_2().child(self.files_blocks(pane, p, &[Block::Image { src: join(&p.root, &open.path), alt: name.clone() }], cx)),
             (Shows::Markdown, _) if !open.source => body.child(div().id(gpui::ElementId::Name(format!("files-md-{pane}").into())).size_full().overflow_y_scroll().p_3()
                 .child(self.files_blocks(pane, p, &open.markdown_blocks(cx), cx))),
@@ -889,6 +1163,29 @@ impl Client {
             },
         };
         col.child(body)
+    }
+
+    /// The card for a file Quick Look cannot show: its name, size, type and date, Open and Download.
+    fn files_card(&self, pane: &str, p: &FilesPane, open: &OpenFile, name: &str, cx: &mut Context<Self>) -> gpui::Div {
+        let modified = p.listings.get(parent(&open.path)).and_then(|l| l.iter().find(|e| join(parent(&open.path), &e.name) == open.path)).and_then(|e| e.modified);
+        let row = |label: &str, value: String| div().flex().gap_2()
+            .child(div().w(px(64.)).flex_none().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(label.to_owned()))
+            .child(div().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(value));
+        let mut card = div().flex().flex_col().gap_1().p_3().max_w(px(420.)).rounded_md().border_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).text_xs()
+            .child(div().pb_1().text_sm().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(name.to_owned()))
+            .child(row("Size", size_text(open.size)))
+            .child(row("Type", open.type_name.clone().unwrap_or_else(|| "Binary file".into())));
+        if let Some(ms) = modified {
+            card = card.child(row("Modified", crate::appkit::quick_look::date(ms)));
+        }
+        card = card.child(div().pt_2().flex().gap_2()
+            .child(self.files_button(pane, "files-card-open", "Open", !open.copying, cx, |this, pane, cx| this.files_copy(pane, Then::Open, cx)))
+            .child(self.files_button(pane, "files-card-download", "Download", !open.copying, cx, |this, pane, cx| this.files_copy(pane, Then::Download, cx))));
+        match &open.downloaded {
+            Some(Ok(path)) => card.child(div().pt_1().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(format!("Downloaded to {path}"))),
+            Some(Err(error)) => card.child(div().pt_1().text_color(rgb(crate::racks::STOPPED)).child(format!("Not downloaded: {error}"))),
+            None => card,
+        }
     }
 
     /// `blocks` drawn as a chat reply's are, with relative pictures read against the file's folder.
@@ -931,9 +1228,11 @@ impl Client {
                 "language": o.language, "size": o.size, "etag": o.etag, "dirty": o.dirty, "read_only": o.read_only, "note": o.note,
                 "conflict": o.conflict.is_some(), "diff": o.diff.as_ref().and_then(|(text, _)| text.clone()), "source": o.source, "saving": o.saving,
                 "text_len": o.seen.as_ref().map(|s| s.0), "text_head": o.seen.as_ref().map(|s| s.1.clone()), "editor_focused": o.seen.as_ref().is_some_and(|s| s.2),
-                "read_ms": o.read_ms, "shown_ms": o.shown_ms,
+                "read_ms": o.read_ms, "shown_ms": o.shown_ms, "type": o.type_name, "local": o.local.as_ref().map(|l| l.0.clone()),
+                "downloaded": o.downloaded.as_ref().map(|d| match d { Ok(path) => serde_json::json!({"path": path}), Err(e) => serde_json::json!({"error": e}) }),
             })),
             "frames": frames,
+            "quick_look": self.files.looks.get(&format!("{pane}#quicklook")).map(|_| self.native.embed_facts(&format!("{pane}#quicklook"))),
         })
     }
 }
@@ -1038,10 +1337,13 @@ mod window_tests {
         cx.update(|window, cx| window.draw(cx).clear());
         let dirty = window.update(&mut cx, |c, _, _| c.files.panes["p1"].open.as_ref().unwrap().dirty).unwrap();
         assert!(dirty, "typing marks it unsaved");
+        // The save's answer comes from a real thread, which the test scheduler must allow.
+        cx.executor().allow_parking();
         cx.simulate_keystrokes("cmd-s");
-        // The rig's wheeld refuses connections: a save that was sent comes back failed.
-        let note = window.update(&mut cx, |c, _, _| c.files.panes["p1"].open.as_ref().unwrap().note.clone()).unwrap();
-        assert!(note.as_deref().is_some_and(|n| n.starts_with("Not saved")), "cmd-s sends the save: {note:?}");
+        // The save goes out on its own thread to the rig's wheeld, which refuses it: until that
+        // answer the file reads as saving, and after it the note says it was not saved.
+        let (saving, note) = window.update(&mut cx, |c, _, _| { let o = c.files.panes["p1"].open.as_ref().unwrap(); (o.saving, o.note.clone()) }).unwrap();
+        assert!(saving || note.as_deref().is_some_and(|n| n.starts_with("Not saved")), "cmd-s sends the save: saving {saving}, note {note:?}");
     }
 
     #[gpui::test]
@@ -1134,6 +1436,46 @@ mod tests {
         open.note = Some("Not saved: refused (500)".into());
         open.cap(10);
         assert_eq!(open.note.as_deref(), Some("Not saved: refused (500)"), "a note that is not the cap's stays");
+    }
+
+    #[test]
+    fn sizes_read_as_finder_writes_them_and_downloads_never_overwrite() {
+        assert_eq!(size_text(999), "999 bytes");
+        assert_eq!(size_text(1_500), "1.5 KB");
+        assert_eq!(size_text(12_300_000), "12.3 MB");
+        let dir = std::env::temp_dir().join(format!("wheel-download-test-{}", std::process::id()));
+        let dir = dir.to_string_lossy().into_owned();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(download_target(&dir, "a.pdf").unwrap(), format!("{dir}/a.pdf"));
+        std::fs::write(format!("{dir}/a.pdf"), "x").unwrap();
+        assert_eq!(download_target(&dir, "a.pdf").unwrap(), format!("{dir}/a 2.pdf"));
+        assert_eq!(download_target(&dir, "blob").unwrap(), format!("{dir}/blob"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_remote_copy_reads_in_ranges_and_refuses_a_file_that_changes_under_it() {
+        let dir = std::env::temp_dir().join(format!("wheel-copy-test-{}", std::process::id()));
+        let target = dir.join("a/b.bin").to_string_lossy().into_owned();
+        let data: Vec<u8> = (0..(COPY_CHUNK * 2 + 10)).map(|i| (i % 251) as u8).collect();
+        let reads = std::cell::Cell::new(0);
+        let serve = |tag: &'static str| {
+            let (data, reads) = (&data, &reads);
+            move |ask: &wheel_proto::fetch::Ask| {
+                reads.set(reads.get() + 1);
+                let (a, b) = ask.range.unwrap();
+                let end = (b + 1).min(data.len() as u64);
+                let tag = if tag == "moves" && a > 0 { "\"v2\"" } else { "\"v1\"" };
+                Ok(wheel_proto::fetch::Reply { status: 206, path: None, mime: None, etag: Some(tag.into()), total: Some(data.len() as u64), body: data[a as usize..end as usize].to_vec() })
+            }
+        };
+        assert_eq!(copy_in_ranges(&serve("still"), "p1".into(), "b.bin", &target), Ok(Some("\"v1\"".into())));
+        assert_eq!(reads.get(), 3, "three reads of at most 8 MB");
+        assert_eq!(std::fs::read(&target).unwrap(), data);
+        assert!(copy_in_ranges(&serve("moves"), "p1".into(), "b.bin", &target).is_err());
+        let parts: Vec<_> = std::fs::read_dir(dir.join("a")).unwrap().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().ends_with(".part")).collect();
+        assert!(parts.is_empty(), "a failed copy leaves no part file: {parts:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

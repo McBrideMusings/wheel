@@ -122,6 +122,9 @@ pub enum Embedded {
     /// A video with player controls: `url` is an http or https address, or with `media` the path
     /// of a file on that wheeld's machine.
     Video { url: String, media: Option<Media> },
+    /// A Files pane's file in Quick Look: `path` is a file on this Mac (a remote file's cached
+    /// copy), and a new `version` shows it again.
+    QuickLook { path: String, version: Option<String> },
 }
 
 /// The wheeld a file is read from: its `/ws` URL, the token it takes and the certificate pinned
