@@ -67,6 +67,10 @@ final class FilesPaneModel {
     private(set) var saving = false
     /// The text a save in flight sends, so its own change event is known for what it is.
     private var sending: String?
+    /// The file a save in flight writes; a change event for it waits for the save's answer, which carries its version.
+    private var savingPath: String?
+    /// A change event came for the file a save is writing: check it against the version the save wrote once it lands.
+    private var recheckAfterSave = false
     /// Close the file once the save in flight lands.
     private var closeAfterSave = false
     private(set) var saveError: String?
@@ -151,6 +155,8 @@ final class FilesPaneModel {
             for path in listings.keys where path == "" || expanded.contains(path) { list(path) }
         }
         guard let open, paths.contains(open) || paths.contains("") else { return }
+        // Until the save answers, its etag is unknown and a 200 would clear a bar raised now.
+        if savingPath == open { recheckAfterSave = true; return }
         recheck(open)
     }
 
@@ -282,10 +288,17 @@ final class FilesPaneModel {
         let sent = text
         sending = sent
         let pane = pane
+        savingPath = open
+        recheckAfterSave = false
         Task {
             defer {
                 saving = false
                 sending = nil
+                savingPath = nil
+                if recheckAfterSave, !conflict, self.open == open {
+                    recheckAfterSave = false
+                    recheck(open)
+                }
             }
             do {
                 let reply = try await files.put(pane: pane, path: open, ifMatch: force ? "*" : etag, body: body)
