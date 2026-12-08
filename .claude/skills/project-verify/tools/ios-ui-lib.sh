@@ -1,7 +1,7 @@
 # Shared by the scripts that drive a WheelPhoneUITests test against their own wheeld: a pool
 # simulator, the test run, the step/ack handshake and phone.log. Source after lib.sh, then call
 # ios_ui_start <Class/testMethod> [VAR=value ...] (each pair becomes a TEST_RUNNER_ variable).
-SIM=~/.claude/tools/sim
+SIM=~/.local/share/kennel/vault/skills/swarm/tool/sim
 BUNDLE=com.piercemakes.wheel.phone
 UDID=""
 TPID=""
@@ -67,5 +67,6 @@ ios_ui_finish() {
   [ "$test_exit" = 0 ] || grep -E "error:|XCTAssert" "$SCR/xcodebuild.log" | head -10
   for f in "$SHOTS"/"$1"-*.png; do echo "shot $f"; done
   plog . && cp "$PLOG" "$SHOTS/$1-phone.log" && echo "phone.log $SHOTS/$1-phone.log"
+  cp "$SCR/xcodebuild.log" "$SHOTS/$1-xcodebuild.log" && echo "xcodebuild.log $SHOTS/$1-xcodebuild.log"
   finish
 }
