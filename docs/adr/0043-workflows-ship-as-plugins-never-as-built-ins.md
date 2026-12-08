@@ -4,4 +4,8 @@ Wheel's own codebase (`daemon/`, `cli/`, `clients/`, `apple/`, `artifacts/`) hol
 
 The test for a new built-in is whether a person who never uses agents for software, never uses beads and never runs this repo's workflow would still need it. A feature that fails the test is designed as a plugin from its first slice, and any piece the plugin needs from the base is added as a generic capability (a feed, an action, a component, a CLI op) that other plugins can use too, never as a branch for that one plugin.
 
+A variant of a base pane is a plugin by the same test. A browser that poses as a phone (a phone's user agent, a phone-sized viewport, a drawn device frame) is a plugin pane that embeds a web view and draws the frame itself; it is not a mode of the browser pane. The base gains no pane kind, layout field, setting, header control or client code path for a variant. When the plugin cannot say what it needs with the components, modifiers, feeds, actions and ops that exist, the base gains that one missing piece as an option any plugin can use, such as an argument on the `WebView` component a page embeds (ADR-0031).
+
+A request that names a plugin, or a feature a plugin could carry, is designed in the plugin first: its Luau panes and backend do the work, and the client draws what the script returns and runs the plugin's processes. A design that changes the base for it names the generic capability and the existing components and ops it searched, and is proposed before any base file is edited.
+
 A plugin in this repo's `plugins/` directory is still a plugin: it ships beside Wheel as an example or default and may be removed or replaced without touching the base. The built-in artifacts in `artifacts/` that fail the test move to plugins.
