@@ -199,6 +199,29 @@ pub struct FsEntry {
     pub modified: Option<u64>,
 }
 
+/// How git sees one changed file under a Files pane's folder, as `fs_changes` reports it.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FsChange {
+    Modified,
+    /// Added to the index, or new and untracked.
+    Added,
+    Deleted,
+    Renamed,
+    /// Unmerged: both sides changed it.
+    Conflicted,
+    /// A change this build does not know; a newer daemon may send one.
+    #[serde(other)]
+    Unknown,
+}
+
+/// One changed file in an `fs_changes` reply, `path` relative to the pane's folder.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FsChangedFile {
+    pub path: String,
+    pub change: FsChange,
+}
+
 /// A plugin package as `plugin_ls` lists it: its manifest (`wheel-plugin.toml`) read off disk.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PluginInfo {
@@ -1093,6 +1116,13 @@ pub enum ClientMsg {
     /// same pane on the same folder changes nothing; after the pane moves to another folder it
     /// watches the new one in place of the old.
     FsWatch {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        pane: String,
+    },
+    /// The files git reports changed against HEAD under Files pane `pane`'s folder, untracked
+    /// ones included and ignored ones left out. Replies `fs_changes`.
+    FsChanges {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
         pane: String,
@@ -2948,6 +2978,19 @@ pub enum ServerMsg {
         pane: String,
         paths: Vec<String>,
     },
+    /// The changed files under Files pane `pane`'s folder, in reply to `fs_changes`, sorted by
+    /// path. `branch` is the branch checked out there; `repo` is false outside a git repository,
+    /// where `files` is empty. `error` says why git could not be asked.
+    FsChanges {
+        req: u64,
+        pane: String,
+        repo: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+        files: Vec<FsChangedFile>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// A file watched with `file_watch` changed. `path` and `cwd` are the request's own; `resolved`
     /// and `found` are what a `file_peek` would answer now.
     FileChanged {
@@ -3299,6 +3342,7 @@ impl ServerMsg {
             | ServerMsg::SpaceRecent { req, .. }
             | ServerMsg::DirList { req, .. }
             | ServerMsg::FsList { req, .. }
+            | ServerMsg::FsChanges { req, .. }
             | ServerMsg::DirRoots { req, .. }
             | ServerMsg::FilePeek { req, .. }
             | ServerMsg::Diagram { req, .. }

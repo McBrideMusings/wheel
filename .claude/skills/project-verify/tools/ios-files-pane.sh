@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# § iPhone Files pane (wheel-vta02.5, ADR-0068): the phone lists a Files pane's folder, opens a folder in the tree,
+# § iPhone Files pane (wheel-vta02.5, wheel-grl9.2.17, ADR-0068): the phone lists a Files pane's folder in the Racks
+# tree with git's letters and the All files / Changed · N filter (`fs_changes`), highlights the open file, opens a folder,
 # opens a text file in the Runestone editor, saves an edit back through PUT /file, reloads the file when the Mac writes
 # it, and shows a PDF in Quick Look. Driven with real taps and typing by apple/iOS/UITests/FilesUITests.swift against
 # this script's own wheeld; the test writes `$SYNC/step-<name>` after each step and waits for `$SYNC/ack-<name>`.
@@ -45,6 +46,10 @@ open(sys.argv[1], "wb").write(out)
 EOF
 }
 make_pdf "$PROJ/doc.pdf" "Wheel PDF"
+g() { git -C "$PROJ" -c user.name=t -c user.email=t@t "$@"; }
+g init -q -b main && g add -A && g commit -q -m first
+printf 'export const answer: number = 43;\n' >"$PROJ/app.ts"
+printf 'fn new() {}\n' >"$PROJ/sub/new.rs"
 W="$(w space new "$PROJ")"
 P1="$(w space ls | jq -r --arg s "$W" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id')"
 w pane kind "$P1" files --dir "$PROJ" >/dev/null
@@ -53,8 +58,13 @@ check "the pane is a Files pane" test "$(w space ls | jq -r --arg p "$P1" '.. | 
 ios_ui_start FilesUITests/testFilesPane
 
 if step tree; then
-  check "phone.log records the folder listed" plog "files pane $P1: listed \"\": 5 entries"
-  check "phone.log records sub listed" plog "files pane $P1: listed \"sub\": 1 entries"
+  check "phone.log records the folder listed" plog "files pane $P1: listed \"\": 6 entries"
+  check "phone.log records sub listed" plog "files pane $P1: listed \"sub\": 2 entries"
+  check "phone.log records git's two changes" plog "files pane $P1: changes: repo true, 2 files \[M app.ts, A sub/new.rs\]"
+  # git status must not touch .git itself, or the pane's own watch hears it and asks again without end.
+  plog . || true
+  asked="$(grep -c "files pane $P1: changes:" "$PLOG")"; sleep 3
+  check "an idle tree asks git nothing more ($asked before 3 s idle)" test "$asked" -gt 0 -a "$(grep -c "files pane $P1: changes:" "$PLOG")" = "$asked"
   ack tree
 fi
 if step saved; then
@@ -78,7 +88,13 @@ if step reloaded; then
 fi
 if step left; then
   check "the prompt's Save wrote the edits" grep -q "kept " "$PROJ/notes.txt"
+  check "phone.log records the save as a third change" plog "files pane $P1: changes: repo true, 3 files \[M app.ts, M notes.txt, A sub/new.rs\]"
+  check "phone.log records the tree shown over the open file" plog "files pane $P1: tree over notes.txt"
   ack left
+fi
+if step reshown; then
+  check "phone.log records the open file shown again with no read" plog "files pane $P1: back to notes.txt"
+  ack reshown
 fi
 if step pdf; then
   check "phone.log records the PDF in Quick Look" plog "files pane $P1: quick look doc.pdf"
@@ -96,5 +112,10 @@ fi
 if step ts; then
   check "phone.log records app.ts opened as text" plog "files pane $P1: opened app.ts as text"
   ack ts
+fi
+if step committed; then
+  g add -A && g commit -q -m second
+  check "phone.log records no changes after the commit" poll 15 plog "files pane $P1: changes: repo true, 0 files \[\]"
+  ack committed
 fi
 ios_ui_finish files

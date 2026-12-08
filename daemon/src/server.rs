@@ -2525,6 +2525,15 @@ async fn handle(
         ClientMsg::FileWatch { req, path, cwd } => req.map(|req| watches.watch(req, path, cwd, out)),
         ClientMsg::FsList { req, pane, path } => req.map(|req| crate::fs_pane::fs_list(state, req, pane, path)),
         ClientMsg::FsWatch { req, pane } => done(req, fs_watches.watch(state, &pane, out)),
+        ClientMsg::FsChanges { req: Some(req), pane } => {
+            // git status can take seconds on a large repository; the connection reads on meanwhile.
+            let (state, out) = (state.clone(), out.clone());
+            tokio::spawn(async move {
+                let _ = out.send(crate::fs_pane::fs_changes(&state, req, pane).await).await;
+            });
+            None
+        }
+        ClientMsg::FsChanges { req: None, .. } => None,
         ClientMsg::FilePeek {
             req,
             path,

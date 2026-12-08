@@ -2,7 +2,8 @@ import XCTest
 
 /// Drives the iPhone Files pane (ADR-0068) with real taps and typing against a wheeld that
 /// `.claude/skills/project-verify/tools/ios-files-pane.sh` set up: one space whose one pane is a Files pane on a folder
-/// holding `notes.txt`, `doc.pdf`, `pic.png`, `app.ts` and `sub/inner.rs`. The test writes `<sync>/step-<name>` after each step and waits
+/// holding `notes.txt`, `doc.pdf`, `pic.png`, `app.ts` and `sub/inner.rs`, committed to git, then `app.ts` changed and
+/// `sub/new.rs` added. The test writes `<sync>/step-<name>` after each step and waits
 /// for `<sync>/ack-<name>`; shots go to `<shots>/files-<state>.png`.
 final class FilesUITests: XCTestCase {
     private let env = ProcessInfo.processInfo.environment
@@ -23,8 +24,24 @@ final class FilesUITests: XCTestCase {
         XCTAssertTrue(app.buttons["file doc.pdf"].exists, "the tree lists doc.pdf")
         app.buttons["file sub"].tap()
         XCTAssertTrue(app.buttons["file sub/inner.rs"].waitForExistence(timeout: 10), "the opened folder lists inner.rs")
+        XCTAssertFalse(app.buttons["file .git"].exists, "the tree leaves out .git")
+        let changed = app.buttons["files filter changed"]
+        XCTAssertTrue(waitFor { changed.exists && changed.label == "Changed · 2" }, "the filter counts two changed files, reads \(changed.label)")
+        XCTAssertTrue(app.buttons["files filter all"].isSelected, "All files is the filter at first")
+        XCTAssertEqual(app.buttons["file app.ts"].value as? String, "modified", "app.ts carries git's M")
+        XCTAssertEqual(app.buttons["file sub/new.rs"].value as? String, "added", "the new file carries git's A")
+        XCTAssertEqual(app.buttons["file notes.txt"].value as? String, "", "an unchanged file carries no letter")
         shot("tree")
         sync("tree")
+
+        // 1b. Changed lists only the changed files.
+        changed.tap()
+        XCTAssertTrue(waitFor { changed.isSelected }, "Changed is selected after a tap")
+        XCTAssertTrue(app.buttons["file app.ts"].exists && app.buttons["file sub/new.rs"].exists, "Changed lists both changed files")
+        XCTAssertFalse(app.buttons["file notes.txt"].exists, "Changed leaves out an unchanged file")
+        shot("changed")
+        app.buttons["files filter all"].tap()
+        XCTAssertTrue(notes.waitForExistence(timeout: 5), "All files lists notes.txt again")
 
         // 2. A text file opens in the editor; typing marks it edited and Save writes it back.
         notes.tap()
@@ -56,7 +73,19 @@ final class FilesUITests: XCTestCase {
         shot("leaving")
         keep.tap()
         XCTAssertTrue(app.buttons["file doc.pdf"].waitForExistence(timeout: 10), "a save from the prompt returns to the tree")
+        XCTAssertTrue(notes.isSelected, "the open file's row is highlighted in the tree")
+        XCTAssertFalse(app.buttons["file doc.pdf"].isSelected, "another file's row is not")
+        XCTAssertTrue(waitFor { changed.label == "Changed · 3" && notes.value as? String == "modified" },
+                      "the phone's save makes notes.txt the third changed file, reads \(changed.label)")
+        shot("file-open")
         sync("left")
+
+        // 4b. A tap on the highlighted file shows it again as it was, with no read.
+        notes.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 5), "the open file shows again")
+        app.buttons["files back"].tap()
+        XCTAssertTrue(app.buttons["file doc.pdf"].waitForExistence(timeout: 5), "back returns to the tree")
+        sync("reshown")
 
         // 5. A PDF shows in Quick Look.
         app.buttons["file doc.pdf"].tap()
@@ -83,6 +112,14 @@ final class FilesUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["files editor"].waitForExistence(timeout: 15), "app.ts opens in the editor")
         shot("ts")
         sync("ts")
+
+        // 9. Once everything is committed, Changed says there is nothing.
+        app.buttons["files back"].tap()
+        sync("committed")
+        XCTAssertTrue(waitFor(15) { changed.label == "Changed · 0" }, "a commit empties the count, reads \(changed.label)")
+        changed.tap()
+        XCTAssertTrue(app.staticTexts["No changes"].waitForExistence(timeout: 5), "Changed with nothing changed says so")
+        shot("no-changes")
     }
 
     private func waitFor(_ timeout: TimeInterval = 10, _ condition: () -> Bool) -> Bool {
