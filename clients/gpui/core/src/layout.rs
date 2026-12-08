@@ -28,8 +28,9 @@ pub struct Leaf {
     pub title: Option<String>,
     /// Set on a mirror (`PaneKind::Mirror`): every other field then describes the source it draws.
     pub mirror: Option<Mirror>,
-    /// An agent pane's conversations as wheeld's `visited` lists them, oldest first, the last
-    /// being the one it shows now; empty from a wheeld that does not keep them.
+    /// The conversations a coding agent in the pane has shown, oldest first, the last being the
+    /// one it shows now: an agent pane's as wheeld's `visited` lists them, a terminal's agent's
+    /// current one alone; empty from a wheeld that does not keep them.
     pub visited: Vec<String>,
     /// The pane sends no push of its own (`pane_push`).
     pub quiet: bool,
@@ -175,6 +176,7 @@ impl Leaf {
                         leaf.program = program.as_deref().cloned();
                         // The coding agent the shell runs, as its harness.
                         leaf.harness = agent.as_ref().map(|a| a.name.clone());
+                        leaf.visited = agent.iter().map(|a| a.conversation.clone()).collect();
                         leaf.label = cwd.clone().unwrap_or_default();
                     }
                     PaneKind::Web { artifact, .. } => {
@@ -443,7 +445,7 @@ mod tests {
         assert_eq!(agent, Tree::Pane(Leaf { id: "p4".into(), kind: "agent".into(), label: String::new(), term: None, url: None, scope: None, agent: Some("w1".into()), harness: Some("claude".into()), status: None, name: None, title: None, visited: vec![], mirror: None, quiet: false, program: None }));
         // A shell running a coding agent carries the agent as its harness.
         let shell = node(json!({"node":"pane","id":"p5","kind":"terminal","term":"t2","agent":{"name":"codex","conversation":"c1"}}));
-        assert_eq!(shell, Tree::Pane(Leaf { id: "p5".into(), kind: "terminal".into(), label: String::new(), term: Some("t2".into()), url: None, scope: None, agent: None, harness: Some("codex".into()), status: None, name: None, title: None, visited: vec![], mirror: None, quiet: false, program: None }));
+        assert_eq!(shell, Tree::Pane(Leaf { id: "p5".into(), kind: "terminal".into(), label: String::new(), term: Some("t2".into()), url: None, scope: None, agent: None, harness: Some("codex".into()), status: None, name: None, title: None, visited: vec!["c1".into()], mirror: None, quiet: false, program: None }));
         // A pane made quiet (`pane_push`) says so; one that sends pushes omits the field.
         let Tree::Pane(quiet) = node(json!({"node":"pane","id":"p6","kind":"empty","quiet":true})) else { panic!() };
         assert!(quiet.quiet);

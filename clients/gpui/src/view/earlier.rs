@@ -27,7 +27,7 @@ impl Client {
         let prompt = earlier > 0 && self.transcripts.get(agent).is_some_and(|t| t.rows.is_empty() && !t.busy());
         if prompt && ix == earlier {
             // The prompt and the Recent shortcut an empty transcript shows, under the dividers.
-            let pane = self.spaces.iter().flat_map(|s| s.all()).find(|l| l.kind == "agent" && l.mirror.is_none() && l.agent.as_deref() == Some(agent)).map(|l| l.id.clone()).unwrap_or_default();
+            let pane = self.agent_pane_id(agent).unwrap_or_default();
             return div().w_full().h(px(EMPTY_H)).child(self.empty_conversation(&pane, agent, cx)).into_any_element();
         }
         // An item after the prompt (voice's live bubble) is the live transcript's next one.
@@ -44,13 +44,20 @@ impl Client {
             self.send(&ClientMsg::AgentConversationHistory { req: Some(req), agent: agent.to_owned(), id: id.clone() });
         }
         let Some(past) = self.earlier.get(agent).and_then(|e| e.list.get(i)) else { return div() };
-        let block = self.conversation_block(agent).or(past.missing.then_some("The agent's store no longer holds this conversation"));
+        let pane = self.agent_pane_id(agent).unwrap_or_default();
+        let elsewhere = self.open_elsewhere(&pane, &id);
+        let block = if elsewhere.is_some() { None } else { self.conversation_block(agent).or(past.missing.then_some("The agent's store no longer holds this conversation")) };
         let mut resume = div().id(gpui::ElementId::Name(format!("resume-{agent}-{id}").into())).relative().flex_none()
-            .px(px(8.)).py(px(2.)).rounded(px(5.)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).text_xs()
-            .text_color(rgb(if block.is_some() { crate::racks::TEXT_TERTIARY } else { crate::racks::TEXT_PRIMARY }))
-            .tooltip(tip(block.unwrap_or("Continue this conversation")))
-            .child("Resume")
+            .px(px(8.)).py(px(2.)).rounded(px(5.)).border_1().text_xs()
             .child(recorded(agent, &format!("resume:{id}"), &self.controls));
+        resume = match &elsewhere {
+            // Open in another pane: the button goes there, in the accent the popover's row uses.
+            Some(e) => resume.border_color(rgba((crate::racks::ACCENT << 8) | 0x66)).bg(rgba((crate::racks::ACCENT << 8) | 0x1A)).text_color(rgb(crate::racks::ACCENT))
+                .tooltip(tip(&e.tip)).child(format!("↗ Open in {}", e.name)),
+            None => resume.border_color(rgb(crate::racks::LINE_DIVIDER))
+                .text_color(rgb(if block.is_some() { crate::racks::TEXT_TERTIARY } else { crate::racks::TEXT_PRIMARY }))
+                .tooltip(tip(block.unwrap_or("Continue this conversation"))).child("Resume"),
+        };
         if block.is_none() {
             let (a, c) = (agent.to_owned(), id.clone());
             resume = resume.cursor_pointer().hover(|s| s.bg(rgb(crate::racks::LINE_HAIRLINE)))
