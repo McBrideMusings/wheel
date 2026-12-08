@@ -28,6 +28,7 @@ Wheel; `--live` only reads the running one. Each records with the app's `POST /m
 | transcript links | `python3 clients/gpui/tools/check.py` (its `chat_links` step; `target/check/links-cost.json`) | `clients/gpui/src/chat_links.rs`, `clients/gpui/src/view/links.rs`, or how the GPUI transcript caches and measures rows |
 | terminal output | `cargo test -p wheeld --release --lib program_status::tests::scan_throughput -- --ignored --nocapture` | `daemon/src/program_status.rs`, or how `daemon/src/pty.rs`'s reader thread handles output |
 | plugin keystroke | `bash .claude/skills/project-verify/tools/perf-plugin.sh` | anything under `apple/WheelUI/Sources/WheelUI/Plugin` or `Components`, `apple/WheelLuau`, or `clients/gpui/src/view/plugin*.rs` |
+| chat layout | `make chat-lib && swift test --package-path apple/WheelKit --filter aLongTranscriptLaysOutWithinTheLimit` | anything under `chat/`; how WheelKit hands transcript rows to it (`ChatRows.swift`, `AgentChat.rebuildItems`) |
 
 ## chat
 
@@ -207,6 +208,21 @@ not.
 | view-tree nodes written per keystroke or press, past one per row the event adds (a row that comes back is a new node) | 20 | 0-1 | 96 (every component rewritten each render) |
 | frames drawn in the second after an event, idle included | 8 | idle 3, keystroke 5, press 4-5 | |
 | nodes built in the second after an event | 400 | idle 18, keystroke 30, press 24-30 | |
+
+## chat layout
+
+The iPhone relays a chat out each time a call or a message arrives: every row, its diffs' text
+included, crosses to the shared chat library (`chat/`, ADR-0067) and folds there. The test builds
+150 finished turns (1,950 rows: a message, a thought, ten calls of which five edit an 80-line
+file, a reply) and times one `layoutItems` call on them in a debug build; it prints `chat layout:
+<rows> rows, <items> items in <seconds>`.
+
+| Measure | Limit | Now |
+| --- | --- | --- |
+| one relayout of 1,950 rows, debug build | 40 ms | 10 to 20 ms (load average 26) |
+
+A layout that computes each edit's diff to decide whether a turn gets an edits card, instead of
+asking only whether a diff's texts differ, took 59 to 72 ms and fails it.
 
 ## Adding a measure
 

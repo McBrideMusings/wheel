@@ -21,11 +21,11 @@ public struct ChatAppearance: Sendable, Equatable {
 
     public var family: Family = .system
     /// Points. Tool lines and times are drawn a step or two under it.
-    public var size: Double = 14
+    public var size = ChatAppearance.metrics.size
     /// A multiple of the size.
-    public var lineHeight: Double = 1.625
+    public var lineHeight = ChatAppearance.metrics.lineHeight
     /// Points between the paragraphs and blocks of a reply.
-    public var paragraphSpacing: Double = 14
+    public var paragraphSpacing = ChatAppearance.metrics.paragraphSpacing
     /// The widest a reply and a message may be, in points; nil is the whole pane.
     public var maxWidth: Double?
     public var density: Density = .comfortable
@@ -38,21 +38,21 @@ public struct ChatAppearance: Sendable, Equatable {
     /// Draw a reply's ```suggestions block as chips above the composer: `chat.suggestions`.
     public var suggestions = true
     /// What the transcript folds into lines and cards.
-    public var layout = TranscriptLayout.standard
+    public var layout = standardLayout()
     public var quoteStyle: QuoteStyle = .bar
     /// Points between the items of a list.
-    public var listSpacing: Double = 0
+    public var listSpacing = ChatAppearance.metrics.listSpacing
     public var listBullet: ListBullet = .inset
     public var codeTheme: CodeTheme = .wheelMuted
     public var codeFont: CodeFont = .sfMono
     /// Points.
-    public var codeSize: Double = 12
+    public var codeSize = ChatAppearance.metrics.codeSize
     public var codeWrap: CodeWrap = .scroll
     public var inlineCode: InlineCode = .box
     /// A hairline border around a code block.
     public var codeBlockBorder = true
     /// Points above a code block.
-    public var codeBlockSpacing: Double = 18
+    public var codeBlockSpacing = ChatAppearance.metrics.codeBlockSpacing
     /// Number the lines of a code block over three lines.
     public var lineNumbers = false
     /// What a file path, a pane id and a web link in a reply do.
@@ -63,7 +63,7 @@ public struct ChatAppearance: Sendable, Equatable {
     /// Draw an image a reply shows in the transcript; false leaves it a link.
     public var imagesInline = true
     /// The tallest an inline image may be, in points.
-    public var imageMaxHeight: Double = 220
+    public var imageMaxHeight = ChatAppearance.metrics.imageMaxHeight
 
     public static let standard = ChatAppearance()
 
@@ -82,11 +82,7 @@ public struct ChatAppearance: Sendable, Equatable {
         if let v = value("chat.message.align").flatMap(MessageAlign.init(rawValue:)) { messageAlign = v }
         if let v = value("chat.timestamps") { timestamps = v == "true" }
         if let v = value("chat.suggestions") { suggestions = v == "true" }
-        if let v = value("chat.tools.summary").flatMap(TranscriptLayout.ToolSummary.init(rawValue:)) { layout.tools = v }
-        if let v = value("chat.work.summary").flatMap(TranscriptLayout.WorkSummary.init(rawValue:)) { layout.workSummary = v }
-        if let v = value("chat.thinking").flatMap(TranscriptLayout.Thinking.init(rawValue:)) { layout.thinking = v }
-        if let v = value("chat.edits.card") { layout.editsCard = v == "true" }
-        if let v = value("chat.edits.shown").flatMap(Int.init), v >= 1 { layout.editsShown = v }
+        layout = layoutFromSettings(settings: Dictionary(settings.map { ($0.key, $0.value) }, uniquingKeysWith: { first, _ in first }))
         if let v = value("chat.quote.style").flatMap(QuoteStyle.init(rawValue:)) { quoteStyle = v }
         if let v = value("chat.list.spacing").flatMap(Double.init) { listSpacing = v }
         if let v = value("chat.list.bullet").flatMap(ListBullet.init(rawValue:)) { listBullet = v }
@@ -110,27 +106,41 @@ public struct ChatAppearance: Sendable, Equatable {
         if let v = value("chat.footer.items") { footerItems = v.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
     }
 
+    /// The sizes and gaps both apps read, from the shared library.
+    public static let metrics = chatMetrics()
+
     /// Size of tool, reasoning and permission lines.
-    public var lineSize: Double { size - 1 }
+    public var lineSize: Double { size - Self.metrics.lineStep }
     /// Size of times, counts and settings.
-    public var metaSize: Double { size - 3 }
+    public var metaSize: Double { size - Self.metrics.metaStep }
 
     /// Extra points between the lines of text of `size`, over the font's own line height (about
     /// 1.2 times its size).
-    public func lineSpacing(for size: Double) -> Double { Swift.max(0, size * (lineHeight - 1.2)) }
+    public func lineSpacing(for size: Double) -> Double { WheelChat.lineSpacing(size: size, lineHeight: lineHeight) }
 
     /// Points between two blocks of body text set `points` apart, as a stylesheet draws them: the
     /// gap plus the whole line spacing, half from the line box below the upper block's last line and
     /// half from the box above the lower block's first, since SwiftUI adds line spacing only between
     /// the lines inside one block.
-    public func blockGap(_ points: Double) -> Double { points + lineSpacing(for: size) }
+    public func blockGap(_ points: Double) -> Double { WheelChat.blockGap(points: points, size: size, lineHeight: lineHeight) }
 
+    private static let compact = chatGaps(density: WheelChat.Density.compact)
+    private static let comfortable = chatGaps(density: WheelChat.Density.comfortable)
+    private static let spacious = chatGaps(density: WheelChat.Density.spacious)
+    /// The gaps at this density, from the shared library.
+    private var gaps: ChatGaps {
+        switch density {
+        case .compact: Self.compact
+        case .comfortable: Self.comfortable
+        case .spacious: Self.spacious
+        }
+    }
     /// Space above a message that starts a turn.
-    public var turnGap: Double { switch density { case .compact: 14; case .comfortable: 24; case .spacious: 36 } }
+    public var turnGap: Double { gaps.turn }
     /// Space between a message and the reply under it.
-    public var replyGap: Double { switch density { case .compact: 8; case .comfortable: 12; case .spacious: 18 } }
+    public var replyGap: Double { gaps.reply }
     /// Space between the parts of one reply.
-    public var partGap: Double { switch density { case .compact: 4; case .comfortable: 8; case .spacious: 12 } }
+    public var partGap: Double { gaps.part }
 }
 
 /// The appearance in force for each space, kept by a client from the settings lists the daemon

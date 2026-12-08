@@ -1,0 +1,373 @@
+{
+  "about": "The shared chat library's cases (crate wheel-chat, ADR-0067): rows and chat.* settings in, the lines the chat draws out. Read by chat/src/tests.rs and by WheelKit's ChatLayoutTests through the generated Swift; both must give exactly these. Times are seconds since 1970; `now` defaults to 200. An edits case's files each add 2 lines and remove 1.",
+  "layouts": [
+    {"name": "turn: one work line, the reply, the edits card", "settings": {},
+     "rows": [
+      {"id": 0, "row": "user", "started": 100, "turn_done": true, "turn_ended": 112},
+      {"id": 1, "row": "thought", "started": 101, "ended": 101.5},
+      {"id": 2, "row": "tool", "title": "ls", "kind": "execute", "status": "completed", "content": [], "started": 102, "ended": 102.5},
+      {"id": 3, "row": "tool", "title": "Read /src/a.go", "kind": "read", "status": "completed", "content": [], "started": 103, "ended": 103.5},
+      {"id": 4, "row": "tool", "title": "Read /src/b.go", "kind": "read", "status": "completed", "content": [], "started": 104, "ended": 104.5},
+      {"id": 5, "row": "tool", "title": "Edit /src/x.txt", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "x.txt", "old_text": "one\ntwo\n", "new_text": "one\nTWO\nthree\n"}], "started": 105, "ended": 105.5},
+      {"id": 6, "row": "tool", "title": "Write /src/y.txt", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "y.txt", "old_text": null, "new_text": "new\n"}], "started": 106, "ended": 106.5},
+      {"id": 7, "row": "tool", "title": "grep TODO in /src/main.go", "kind": "search", "status": "completed", "content": [], "started": 107, "ended": 107.5},
+      {"id": 8, "row": "tool", "title": "Fetch https://x.dev", "kind": "fetch", "status": "completed", "content": [], "started": 108, "ended": 108.5},
+      {"id": 9, "row": "agent", "started": 109}
+     ],
+     "lines": [
+      {"item": "row", "rows": [0], "words": "user"},
+      {"item": "work", "rows": [1, 2, 3, 4, 5, 6, 7, 8], "words": "Worked for 12s +3 −1"},
+      {"item": "row", "rows": [9], "words": "agent"},
+      {"item": "edits", "rows": [1, 2, 3, 4, 5, 6, 7, 8, 9], "words": "Edited 2 files +3 −1 | x.txt +2 −1 | y.txt +1 −0"}
+     ]},
+    {"name": "work summary counts", "settings": {"chat.work.summary": "counts"},
+     "rows": [
+      {"id": 0, "row": "user", "started": 100, "turn_done": true, "turn_ended": 112},
+      {"id": 1, "row": "thought", "started": 101, "ended": 101.5},
+      {"id": 2, "row": "tool", "title": "ls", "kind": "execute", "status": "completed", "content": [], "started": 102, "ended": 102.5},
+      {"id": 3, "row": "tool", "title": "Read /src/a.go", "kind": "read", "status": "completed", "content": [], "started": 103, "ended": 103.5},
+      {"id": 4, "row": "tool", "title": "Read /src/b.go", "kind": "read", "status": "completed", "content": [], "started": 104, "ended": 104.5},
+      {"id": 5, "row": "tool", "title": "Edit /src/x.txt", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "x.txt", "old_text": "one\ntwo\n", "new_text": "one\nTWO\nthree\n"}], "started": 105, "ended": 105.5},
+      {"id": 6, "row": "tool", "title": "Write /src/y.txt", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "y.txt", "old_text": null, "new_text": "new\n"}], "started": 106, "ended": 106.5},
+      {"id": 7, "row": "tool", "title": "grep TODO in /src/main.go", "kind": "search", "status": "completed", "content": [], "started": 107, "ended": 107.5},
+      {"id": 8, "row": "tool", "title": "Fetch https://x.dev", "kind": "fetch", "status": "completed", "content": [], "started": 108, "ended": 108.5},
+      {"id": 9, "row": "agent", "started": 109}
+     ],
+     "lines": [
+      {"item": "row", "rows": [0], "words": "user"},
+      {"item": "work", "rows": [1, 2, 3, 4, 5, 6, 7, 8], "words": "Ran 1 command, read 2 files, edited 2 files, searched 1 time, fetched 1 page +3 −1"},
+      {"item": "row", "rows": [9], "words": "agent"},
+      {"item": "edits", "rows": [1, 2, 3, 4, 5, 6, 7, 8, 9], "words": "Edited 2 files +3 −1 | x.txt +2 −1 | y.txt +1 −0"}
+     ]},
+    {"name": "work summary both", "settings": {"chat.work.summary": "both"},
+     "rows": [
+      {"id": 0, "row": "user", "started": 100, "turn_done": true, "turn_ended": 112},
+      {"id": 1, "row": "thought", "started": 101, "ended": 101.5},
+      {"id": 2, "row": "tool", "title": "ls", "kind": "execute", "status": "completed", "content": [], "started": 102, "ended": 102.5},
+      {"id": 3, "row": "tool", "title": "Read /src/a.go", "kind": "read", "status": "completed", "content": [], "started": 103, "ended": 103.5},
+      {"id": 4, "row": "tool", "title": "Read /src/b.go", "kind": "read", "status": "completed", "content": [], "started": 104, "ended": 104.5},
+      {"id": 5, "row": "tool", "title": "Edit /src/x.txt", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "x.txt", "old_text": "one\ntwo\n", "new_text": "one\nTWO\nthree\n"}], "started": 105, "ended": 105.5},
+      {"id": 6, "row": "tool", "title": "Write /src/y.txt", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "y.txt", "old_text": null, "new_text": "new\n"}], "started": 106, "ended": 106.5},
+      {"id": 7, "row": "tool", "title": "grep TODO in /src/main.go", "kind": "search", "status": "completed", "content": [], "started": 107, "ended": 107.5},
+      {"id": 8, "row": "tool", "title": "Fetch https://x.dev", "kind": "fetch", "status": "completed", "content": [], "started": 108, "ended": 108.5},
+      {"id": 9, "row": "agent", "started": 109}
+     ],
+     "lines": [
+      {"item": "row", "rows": [0], "words": "user"},
+      {"item": "work", "rows": [1, 2, 3, 4, 5, 6, 7, 8], "words": "Worked for 12s · Ran 1 command, read 2 files, edited 2 files, searched 1 time, fetched 1 page +3 −1"},
+      {"item": "row", "rows": [9], "words": "agent"},
+      {"item": "edits", "rows": [1, 2, 3, 4, 5, 6, 7, 8, 9], "words": "Edited 2 files +3 −1 | x.txt +2 −1 | y.txt +1 −0"}
+     ]},
+    {"name": "runs: the thought alone, the calls as one run", "settings": {"chat.tools.summary": "runs"},
+     "rows": [
+      {"id": 0, "row": "user", "started": 100, "turn_done": true, "turn_ended": 112},
+      {"id": 1, "row": "thought", "started": 101, "ended": 101.5},
+      {"id": 2, "row": "tool", "title": "ls", "kind": "execute", "status": "completed", "content": [], "started": 102, "ended": 102.5},
+      {"id": 3, "row": "tool", "title": "Read /src/a.go", "kind": "read", "status": "completed", "content": [], "started": 103, "ended": 103.5},
+      {"id": 4, "row": "tool", "title": "Read /src/b.go", "kind": "read", "status": "completed", "content": [], "started": 104, "ended": 104.5},
+      {"id": 5, "row": "tool", "title": "Edit /src/x.txt", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "x.txt", "old_text": "one\ntwo\n", "new_text": "one\nTWO\nthree\n"}], "started": 105, "ended": 105.5},
+      {"id": 6, "row": "tool", "title": "Write /src/y.txt", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "y.txt", "old_text": null, "new_text": "new\n"}], "started": 106, "ended": 106.5},
+      {"id": 7, "row": "tool", "title": "grep TODO in /src/main.go", "kind": "search", "status": "completed", "content": [], "started": 107, "ended": 107.5},
+      {"id": 8, "row": "tool", "title": "Fetch https://x.dev", "kind": "fetch", "status": "completed", "content": [], "started": 108, "ended": 108.5},
+      {"id": 9, "row": "agent", "started": 109}
+     ],
+     "lines": [
+      {"item": "row", "rows": [0], "words": "user"},
+      {"item": "row", "rows": [1], "words": "Thought for <1s"},
+      {"item": "tools", "rows": [2, 3, 4, 5, 6, 7, 8], "words": "Ran 1 command, read 2 files, edited 2 files, searched 1 time, fetched 1 page"},
+      {"item": "row", "rows": [9], "words": "agent"},
+      {"item": "edits", "rows": [1, 2, 3, 4, 5, 6, 7, 8, 9], "words": "Edited 2 files +3 −1 | x.txt +2 −1 | y.txt +1 −0"}
+     ]},
+    {"name": "each: a line per row", "settings": {"chat.tools.summary": "each"},
+     "rows": [
+      {"id": 0, "row": "user", "started": 100, "turn_done": true, "turn_ended": 112},
+      {"id": 1, "row": "thought", "started": 101, "ended": 101.5},
+      {"id": 2, "row": "tool", "title": "ls", "kind": "execute", "status": "completed", "content": [], "started": 102, "ended": 102.5},
+      {"id": 3, "row": "tool", "title": "Read /src/a.go", "kind": "read", "status": "completed", "content": [], "started": 103, "ended": 103.5},
+      {"id": 4, "row": "tool", "title": "Read /src/b.go", "kind": "read", "status": "completed", "content": [], "started": 104, "ended": 104.5},
+      {"id": 5, "row": "tool", "title": "Edit /src/x.txt", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "x.txt", "old_text": "one\ntwo\n", "new_text": "one\nTWO\nthree\n"}], "started": 105, "ended": 105.5},
+      {"id": 6, "row": "tool", "title": "Write /src/y.txt", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "y.txt", "old_text": null, "new_text": "new\n"}], "started": 106, "ended": 106.5},
+      {"id": 7, "row": "tool", "title": "grep TODO in /src/main.go", "kind": "search", "status": "completed", "content": [], "started": 107, "ended": 107.5},
+      {"id": 8, "row": "tool", "title": "Fetch https://x.dev", "kind": "fetch", "status": "completed", "content": [], "started": 108, "ended": 108.5},
+      {"id": 9, "row": "agent", "started": 109}
+     ],
+     "lines": [
+      {"item": "row", "rows": [0], "words": "user"},
+      {"item": "row", "rows": [1], "words": "Thought for <1s"},
+      {"item": "row", "rows": [2], "words": "Ran ls"},
+      {"item": "row", "rows": [3], "words": "Read a.go"},
+      {"item": "row", "rows": [4], "words": "Read b.go"},
+      {"item": "row", "rows": [5], "words": "Edited x.txt +2 −1"},
+      {"item": "row", "rows": [6], "words": "Created y.txt +1 −0"},
+      {"item": "row", "rows": [7], "words": "Searched for TODO in main.go"},
+      {"item": "row", "rows": [8], "words": "Fetched https://x.dev"},
+      {"item": "row", "rows": [9], "words": "agent"},
+      {"item": "edits", "rows": [1, 2, 3, 4, 5, 6, 7, 8, 9], "words": "Edited 2 files +3 −1 | x.txt +2 −1 | y.txt +1 −0"}
+     ]},
+    {"name": "thinking live lays out as collapsed", "settings": {"chat.tools.summary": "each", "chat.thinking": "live"},
+     "rows": [
+      {"id": 0, "row": "user", "started": 100, "turn_done": true, "turn_ended": 112},
+      {"id": 1, "row": "thought", "started": 101, "ended": 101.5},
+      {"id": 2, "row": "tool", "title": "ls", "kind": "execute", "status": "completed", "content": [], "started": 102, "ended": 102.5},
+      {"id": 3, "row": "tool", "title": "Read /src/a.go", "kind": "read", "status": "completed", "content": [], "started": 103, "ended": 103.5},
+      {"id": 4, "row": "tool", "title": "Read /src/b.go", "kind": "read", "status": "completed", "content": [], "started": 104, "ended": 104.5},
+      {"id": 5, "row": "tool", "title": "Edit /src/x.txt", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "x.txt", "old_text": "one\ntwo\n", "new_text": "one\nTWO\nthree\n"}], "started": 105, "ended": 105.5},
+      {"id": 6, "row": "tool", "title": "Write /src/y.txt", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "y.txt", "old_text": null, "new_text": "new\n"}], "started": 106, "ended": 106.5},
+      {"id": 7, "row": "tool", "title": "grep TODO in /src/main.go", "kind": "search", "status": "completed", "content": [], "started": 107, "ended": 107.5},
+      {"id": 8, "row": "tool", "title": "Fetch https://x.dev", "kind": "fetch", "status": "completed", "content": [], "started": 108, "ended": 108.5},
+      {"id": 9, "row": "agent", "started": 109}
+     ],
+     "lines": [
+      {"item": "row", "rows": [0], "words": "user"},
+      {"item": "row", "rows": [1], "words": "Thought for <1s"},
+      {"item": "row", "rows": [2], "words": "Ran ls"},
+      {"item": "row", "rows": [3], "words": "Read a.go"},
+      {"item": "row", "rows": [4], "words": "Read b.go"},
+      {"item": "row", "rows": [5], "words": "Edited x.txt +2 −1"},
+      {"item": "row", "rows": [6], "words": "Created y.txt +1 −0"},
+      {"item": "row", "rows": [7], "words": "Searched for TODO in main.go"},
+      {"item": "row", "rows": [8], "words": "Fetched https://x.dev"},
+      {"item": "row", "rows": [9], "words": "agent"},
+      {"item": "edits", "rows": [1, 2, 3, 4, 5, 6, 7, 8, 9], "words": "Edited 2 files +3 −1 | x.txt +2 −1 | y.txt +1 −0"}
+     ]},
+    {"name": "thinking hidden drops the thought", "settings": {"chat.tools.summary": "each", "chat.thinking": "hidden", "chat.edits.card": "false"},
+     "rows": [
+      {"id": 0, "row": "user", "started": 100, "turn_done": true, "turn_ended": 112},
+      {"id": 1, "row": "thought", "started": 101, "ended": 101.5},
+      {"id": 2, "row": "tool", "title": "ls", "kind": "execute", "status": "completed", "content": [], "started": 102, "ended": 102.5},
+      {"id": 3, "row": "tool", "title": "Read /src/a.go", "kind": "read", "status": "completed", "content": [], "started": 103, "ended": 103.5},
+      {"id": 4, "row": "tool", "title": "Read /src/b.go", "kind": "read", "status": "completed", "content": [], "started": 104, "ended": 104.5},
+      {"id": 5, "row": "tool", "title": "Edit /src/x.txt", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "x.txt", "old_text": "one\ntwo\n", "new_text": "one\nTWO\nthree\n"}], "started": 105, "ended": 105.5},
+      {"id": 6, "row": "tool", "title": "Write /src/y.txt", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "y.txt", "old_text": null, "new_text": "new\n"}], "started": 106, "ended": 106.5},
+      {"id": 7, "row": "tool", "title": "grep TODO in /src/main.go", "kind": "search", "status": "completed", "content": [], "started": 107, "ended": 107.5},
+      {"id": 8, "row": "tool", "title": "Fetch https://x.dev", "kind": "fetch", "status": "completed", "content": [], "started": 108, "ended": 108.5},
+      {"id": 9, "row": "agent", "started": 109}
+     ],
+     "lines": [
+      {"item": "row", "rows": [0], "words": "user"},
+      {"item": "row", "rows": [2], "words": "Ran ls"},
+      {"item": "row", "rows": [3], "words": "Read a.go"},
+      {"item": "row", "rows": [4], "words": "Read b.go"},
+      {"item": "row", "rows": [5], "words": "Edited x.txt +2 −1"},
+      {"item": "row", "rows": [6], "words": "Created y.txt +1 −0"},
+      {"item": "row", "rows": [7], "words": "Searched for TODO in main.go"},
+      {"item": "row", "rows": [8], "words": "Fetched https://x.dev"},
+      {"item": "row", "rows": [9], "words": "agent"}
+     ]},
+    {"name": "thinking hidden in a turn", "settings": {"chat.thinking": "hidden"},
+     "rows": [
+      {"id": 0, "row": "user", "started": 100, "turn_done": true, "turn_ended": 112},
+      {"id": 1, "row": "thought", "started": 101, "ended": 101.5},
+      {"id": 2, "row": "tool", "title": "ls", "kind": "execute", "status": "completed", "content": [], "started": 102, "ended": 102.5},
+      {"id": 3, "row": "tool", "title": "Read /src/a.go", "kind": "read", "status": "completed", "content": [], "started": 103, "ended": 103.5},
+      {"id": 4, "row": "tool", "title": "Read /src/b.go", "kind": "read", "status": "completed", "content": [], "started": 104, "ended": 104.5},
+      {"id": 5, "row": "tool", "title": "Edit /src/x.txt", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "x.txt", "old_text": "one\ntwo\n", "new_text": "one\nTWO\nthree\n"}], "started": 105, "ended": 105.5},
+      {"id": 6, "row": "tool", "title": "Write /src/y.txt", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "y.txt", "old_text": null, "new_text": "new\n"}], "started": 106, "ended": 106.5},
+      {"id": 7, "row": "tool", "title": "grep TODO in /src/main.go", "kind": "search", "status": "completed", "content": [], "started": 107, "ended": 107.5},
+      {"id": 8, "row": "tool", "title": "Fetch https://x.dev", "kind": "fetch", "status": "completed", "content": [], "started": 108, "ended": 108.5},
+      {"id": 9, "row": "agent", "started": 109}
+     ],
+     "lines": [
+      {"item": "row", "rows": [0], "words": "user"},
+      {"item": "work", "rows": [2, 3, 4, 5, 6, 7, 8], "words": "Worked for 12s +3 −1"},
+      {"item": "row", "rows": [9], "words": "agent"},
+      {"item": "edits", "rows": [1, 2, 3, 4, 5, 6, 7, 8, 9], "words": "Edited 2 files +3 −1 | x.txt +2 −1 | y.txt +1 −0"}
+     ]},
+    {"name": "no edits card", "settings": {"chat.edits.card": "false"},
+     "rows": [
+      {"id": 0, "row": "user", "started": 100, "turn_done": true, "turn_ended": 112},
+      {"id": 1, "row": "thought", "started": 101, "ended": 101.5},
+      {"id": 2, "row": "tool", "title": "ls", "kind": "execute", "status": "completed", "content": [], "started": 102, "ended": 102.5},
+      {"id": 3, "row": "tool", "title": "Read /src/a.go", "kind": "read", "status": "completed", "content": [], "started": 103, "ended": 103.5},
+      {"id": 4, "row": "tool", "title": "Read /src/b.go", "kind": "read", "status": "completed", "content": [], "started": 104, "ended": 104.5},
+      {"id": 5, "row": "tool", "title": "Edit /src/x.txt", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "x.txt", "old_text": "one\ntwo\n", "new_text": "one\nTWO\nthree\n"}], "started": 105, "ended": 105.5},
+      {"id": 6, "row": "tool", "title": "Write /src/y.txt", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "y.txt", "old_text": null, "new_text": "new\n"}], "started": 106, "ended": 106.5},
+      {"id": 7, "row": "tool", "title": "grep TODO in /src/main.go", "kind": "search", "status": "completed", "content": [], "started": 107, "ended": 107.5},
+      {"id": 8, "row": "tool", "title": "Fetch https://x.dev", "kind": "fetch", "status": "completed", "content": [], "started": 108, "ended": 108.5},
+      {"id": 9, "row": "agent", "started": 109}
+     ],
+     "lines": [
+      {"item": "row", "rows": [0], "words": "user"},
+      {"item": "work", "rows": [1, 2, 3, 4, 5, 6, 7, 8], "words": "Worked for 12s +3 −1"},
+      {"item": "row", "rows": [9], "words": "agent"}
+     ]},
+    {"name": "edits shown 1 folds the rest", "settings": {"chat.edits.shown": "1"},
+     "rows": [
+      {"id": 0, "row": "user", "started": 100, "turn_done": true, "turn_ended": 112},
+      {"id": 1, "row": "thought", "started": 101, "ended": 101.5},
+      {"id": 2, "row": "tool", "title": "ls", "kind": "execute", "status": "completed", "content": [], "started": 102, "ended": 102.5},
+      {"id": 3, "row": "tool", "title": "Read /src/a.go", "kind": "read", "status": "completed", "content": [], "started": 103, "ended": 103.5},
+      {"id": 4, "row": "tool", "title": "Read /src/b.go", "kind": "read", "status": "completed", "content": [], "started": 104, "ended": 104.5},
+      {"id": 5, "row": "tool", "title": "Edit /src/x.txt", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "x.txt", "old_text": "one\ntwo\n", "new_text": "one\nTWO\nthree\n"}], "started": 105, "ended": 105.5},
+      {"id": 6, "row": "tool", "title": "Write /src/y.txt", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "y.txt", "old_text": null, "new_text": "new\n"}], "started": 106, "ended": 106.5},
+      {"id": 7, "row": "tool", "title": "grep TODO in /src/main.go", "kind": "search", "status": "completed", "content": [], "started": 107, "ended": 107.5},
+      {"id": 8, "row": "tool", "title": "Fetch https://x.dev", "kind": "fetch", "status": "completed", "content": [], "started": 108, "ended": 108.5},
+      {"id": 9, "row": "agent", "started": 109}
+     ],
+     "lines": [
+      {"item": "row", "rows": [0], "words": "user"},
+      {"item": "work", "rows": [1, 2, 3, 4, 5, 6, 7, 8], "words": "Worked for 12s +3 −1"},
+      {"item": "row", "rows": [9], "words": "agent"},
+      {"item": "edits", "rows": [1, 2, 3, 4, 5, 6, 7, 8, 9], "words": "Edited 2 files +3 −1 | x.txt +2 −1 | … 1 more file +1 −0"}
+     ]},
+    {"name": "values this build does not know keep the defaults", "settings": {"chat.edits.shown": "0", "chat.tools.summary": "bogus", "chat.thinking": "loud"},
+     "rows": [
+      {"id": 0, "row": "user", "started": 100, "turn_done": true, "turn_ended": 112},
+      {"id": 1, "row": "thought", "started": 101, "ended": 101.5},
+      {"id": 2, "row": "tool", "title": "ls", "kind": "execute", "status": "completed", "content": [], "started": 102, "ended": 102.5},
+      {"id": 3, "row": "tool", "title": "Read /src/a.go", "kind": "read", "status": "completed", "content": [], "started": 103, "ended": 103.5},
+      {"id": 4, "row": "tool", "title": "Read /src/b.go", "kind": "read", "status": "completed", "content": [], "started": 104, "ended": 104.5},
+      {"id": 5, "row": "tool", "title": "Edit /src/x.txt", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "x.txt", "old_text": "one\ntwo\n", "new_text": "one\nTWO\nthree\n"}], "started": 105, "ended": 105.5},
+      {"id": 6, "row": "tool", "title": "Write /src/y.txt", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "y.txt", "old_text": null, "new_text": "new\n"}], "started": 106, "ended": 106.5},
+      {"id": 7, "row": "tool", "title": "grep TODO in /src/main.go", "kind": "search", "status": "completed", "content": [], "started": 107, "ended": 107.5},
+      {"id": 8, "row": "tool", "title": "Fetch https://x.dev", "kind": "fetch", "status": "completed", "content": [], "started": 108, "ended": 108.5},
+      {"id": 9, "row": "agent", "started": 109}
+     ],
+     "lines": [
+      {"item": "row", "rows": [0], "words": "user"},
+      {"item": "work", "rows": [1, 2, 3, 4, 5, 6, 7, 8], "words": "Worked for 12s +3 −1"},
+      {"item": "row", "rows": [9], "words": "agent"},
+      {"item": "edits", "rows": [1, 2, 3, 4, 5, 6, 7, 8, 9], "words": "Edited 2 files +3 −1 | x.txt +2 −1 | y.txt +1 −0"}
+     ]},
+    {"name": "an empty transcript", "settings": {},
+     "rows": [],
+     "lines": []},
+    {"name": "a running turn: the calls under way, no card yet", "settings": {}, "busy": true, "now": 110,
+     "rows": [
+      {"id": 0, "row": "user", "started": 100},
+      {"id": 1, "row": "thought", "started": 101, "ended": 103},
+      {"id": 2, "row": "tool", "title": "cargo build", "kind": "execute", "status": "completed", "content": [], "started": 103, "open": true},
+      {"id": 3, "row": "tool", "title": "Edit /a/b.rs", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "/a/b.rs", "old_text": "a\n", "new_text": "b\n"}], "started": 103, "ended": 104}
+     ],
+     "lines": [
+      {"item": "row", "rows": [0], "words": "user"},
+      {"item": "work", "rows": [1, 2, 3], "words": "Running 1 command, edited 1 file"}
+     ]},
+    {"name": "a running turn, each", "settings": {"chat.tools.summary": "each"}, "busy": true, "now": 110,
+     "rows": [
+      {"id": 0, "row": "user", "started": 100},
+      {"id": 1, "row": "thought", "started": 101, "ended": 103},
+      {"id": 2, "row": "tool", "title": "cargo build", "kind": "execute", "status": "completed", "content": [], "started": 103, "open": true},
+      {"id": 3, "row": "thought", "started": 105, "open": true}
+     ],
+     "lines": [
+      {"item": "row", "rows": [0], "words": "user"},
+      {"item": "row", "rows": [1], "words": "Thought for 2.0s"},
+      {"item": "row", "rows": [2], "words": "Ran cargo build"},
+      {"item": "row", "rows": [3], "words": "Thinking"}
+     ]},
+    {"name": "a turn the person stopped", "settings": {},
+     "rows": [
+      {"id": 0, "row": "user", "started": 100, "turn_done": true, "turn_ended": 111, "turn_stopped": true},
+      {"id": 1, "row": "tool", "title": "ls", "kind": "execute", "status": "completed", "content": [], "started": 101, "ended": 102}
+     ],
+     "lines": [
+      {"item": "row", "rows": [0], "words": "user"},
+      {"item": "work", "rows": [1], "words": "Stopped after 11s"}
+     ]},
+    {"name": "replayed history has no times", "settings": {},
+     "rows": [
+      {"id": 0, "row": "user", "turn_done": true},
+      {"id": 1, "row": "tool", "title": "ls", "kind": "execute", "status": "completed", "content": []},
+      {"id": 2, "row": "agent"}
+     ],
+     "lines": [
+      {"item": "row", "rows": [0], "words": "user"},
+      {"item": "work", "rows": [1], "words": "Worked"},
+      {"item": "row", "rows": [2], "words": "agent"}
+     ]},
+    {"name": "a message waiting behind the turn holds its card back", "settings": {}, "busy": true,
+     "rows": [
+      {"id": 0, "row": "user", "started": 100},
+      {"id": 1, "row": "tool", "title": "Edit /a/b.rs", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "/a/b.rs", "old_text": "a\n", "new_text": "b\n"}], "started": 101, "ended": 105},
+      {"id": 2, "row": "user", "queued": true}
+     ],
+     "lines": [
+      {"item": "row", "rows": [0], "words": "user"},
+      {"item": "work", "rows": [1], "words": "Worked for 4.0s +1 −1"},
+      {"item": "row", "rows": [2], "words": "user (queued)"}
+     ]},
+    {"name": "each message stands outside the work around it", "settings": {},
+     "rows": [
+      {"id": 0, "row": "user"},
+      {"id": 1, "row": "tool", "title": "ls", "kind": "execute", "status": "completed", "content": []},
+      {"id": 2, "row": "agent"},
+      {"id": 3, "row": "thought"},
+      {"id": 4, "row": "tool", "title": "Read /a", "kind": "read", "status": "completed", "content": []},
+      {"id": 5, "row": "plan"},
+      {"id": 6, "row": "tool", "title": "x", "kind": "execute", "status": "completed", "content": []},
+      {"id": 7, "row": "agent"}
+     ],
+     "lines": [
+      {"item": "row", "rows": [0], "words": "user"},
+      {"item": "work", "rows": [1], "words": "Worked"},
+      {"item": "row", "rows": [2], "words": "agent"},
+      {"item": "work", "rows": [3, 4], "words": "Worked"},
+      {"item": "row", "rows": [5], "words": "plan"},
+      {"item": "work", "rows": [6], "words": "Worked"},
+      {"item": "row", "rows": [7], "words": "agent"}
+     ]},
+    {"name": "a failed call in a run", "settings": {"chat.tools.summary": "runs"},
+     "rows": [
+      {"id": 0, "row": "user"},
+      {"id": 1, "row": "tool", "title": "make", "kind": "execute", "status": "failed", "content": [{"type": "text", "text": "\nmake: *** Error 2\n"}]},
+      {"id": 2, "row": "tool", "title": "ls", "kind": "execute", "status": "completed", "content": []}
+     ],
+     "lines": [
+      {"item": "row", "rows": [0], "words": "user"},
+      {"item": "tools", "rows": [1, 2], "words": "Ran 2 commands · 1 failed"}
+     ]}
+  ],
+  "tool_rows": [
+    {"title": "Read /a/b/model.go", "kind": "read", "status": "completed", "content": [], "expect": {"symbol": "doc.text", "label": "Read model.go", "added": null, "removed": null, "reason": null}},
+    {"title": "grep addSuggestions in /x/model_test.go", "kind": "search", "status": "completed", "content": [], "expect": {"symbol": "magnifyingglass", "label": "Searched for addSuggestions in model_test.go", "added": null, "removed": null, "reason": null}},
+    {"title": "grep foo", "kind": "search", "status": "completed", "content": [], "expect": {"symbol": "magnifyingglass", "label": "Searched for foo", "added": null, "removed": null, "reason": null}},
+    {"title": "Find **/*.go", "kind": "search", "status": "completed", "content": [], "expect": {"symbol": "magnifyingglass", "label": "Searched for files matching **/*.go", "added": null, "removed": null, "reason": null}},
+    {"title": "Edit /a/styles.go", "kind": "edit", "status": "completed", "content": [], "expect": {"symbol": "pencil", "label": "Edited styles.go", "added": null, "removed": null, "reason": null}},
+    {"title": "Write /a/new.go", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "/a/new.go", "old_text": null, "new_text": "x\n"}], "expect": {"symbol": "doc.badge.plus", "label": "Created new.go", "added": 1, "removed": 0, "reason": null}},
+    {"title": "Write /a/new.go", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "/a/new.go", "old_text": "y\n", "new_text": "x\n"}], "expect": {"symbol": "pencil", "label": "Edited new.go", "added": 1, "removed": 1, "reason": null}},
+    {"title": "Edit /a/s.go", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "/a/s.go", "old_text": "red\nblue\n", "new_text": "green\nblue\nplum\n"}], "expect": {"symbol": "pencil", "label": "Edited s.go", "added": 2, "removed": 1, "reason": null}},
+    {"title": "Edit /a/s.go", "kind": "edit", "status": "failed", "content": [{"type": "diff", "path": "/a/s.go", "old_text": "a", "new_text": "b"}], "expect": {"symbol": "pencil", "label": "Edited s.go", "added": null, "removed": null, "reason": null}},
+    {"title": "rm", "kind": "delete", "status": "completed", "content": [], "expect": {"symbol": "trash", "label": "rm", "added": null, "removed": null, "reason": null}},
+    {"title": "Delete /a/old.rs", "kind": "delete", "status": "completed", "content": [], "expect": {"symbol": "trash", "label": "Deleted old.rs", "added": null, "removed": null, "reason": null}},
+    {"title": "make build", "kind": "execute", "status": "completed", "content": [], "expect": {"symbol": "terminal", "label": "Ran make build", "added": null, "removed": null, "reason": null}},
+    {"title": "make build", "kind": "execute", "status": "failed", "content": [{"type": "text", "text": "\nmake: *** [build] Error 2\nsecond"}], "expect": {"symbol": "terminal", "label": "Ran make build", "added": null, "removed": null, "reason": "make: *** [build] Error 2"}},
+    {"title": "x", "kind": "execute", "status": "failed", "content": [{"type": "text", "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}], "expect": {"symbol": "terminal", "label": "Ran x", "added": null, "removed": null, "reason": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…"}},
+    {"title": "cargo build", "kind": "execute", "status": "failed", "content": [{"type": "text", "text": "Compiling 3%\rCompiling 57%\rerror\nmore"}], "expect": {"symbol": "terminal", "label": "Ran cargo build", "added": null, "removed": null, "reason": "Compiling 3%"}},
+    {"title": "open", "kind": "execute", "status": "failed", "content": [{"type": "text", "text": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}], "expect": {"symbol": "terminal", "label": "Ran open", "added": null, "removed": null, "reason": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé…"}},
+    {"title": "flags", "kind": "execute", "status": "failed", "content": [{"type": "text", "text": "🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷"}], "expect": {"symbol": "terminal", "label": "Ran flags", "added": null, "removed": null, "reason": "🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷"}},
+    {"title": "Run the tests", "kind": "execute", "status": "completed", "content": [], "detail": "cargo test", "expect": {"symbol": "terminal", "label": "Run the tests", "added": null, "removed": null, "reason": null}},
+    {"title": "Skill implement", "kind": "skill", "status": "completed", "content": [], "expect": {"symbol": "wand.and.stars", "label": "Used the implement skill", "added": null, "removed": null, "reason": null}},
+    {"title": "Survey", "kind": "subagent", "status": "completed", "content": [], "expect": {"symbol": "person.2", "label": "Survey", "added": null, "removed": null, "reason": null}},
+    {"title": "Fetch https://x.dev", "kind": "fetch", "status": "completed", "content": [], "expect": {"symbol": "globe", "label": "Fetched https://x.dev", "added": null, "removed": null, "reason": null}},
+    {"title": "Search swift actors", "kind": "fetch", "status": "completed", "content": [], "expect": {"symbol": "globe", "label": "Searched the web for swift actors", "added": null, "removed": null, "reason": null}},
+    {"title": "mcp__github__list_issues", "kind": "mcp", "status": "completed", "content": [], "expect": {"symbol": "puzzlepiece.extension", "label": "github: list_issues", "added": null, "removed": null, "reason": null}},
+    {"title": "x", "kind": "think", "status": "completed", "content": [], "expect": {"symbol": "brain", "label": "x", "added": null, "removed": null, "reason": null}},
+    {"title": "x", "kind": "custom", "status": "completed", "content": [], "expect": {"symbol": "wrench", "label": "x", "added": null, "removed": null, "reason": null}}
+  ],
+  "work_entries": [
+    {"kinds": [null, "read", "read", "read", "edit", "search", "search"], "expect": [{"kind": null, "rows": [0], "words": ""}, {"kind": "read", "rows": [1, 2, 3], "words": "Read files 3"}, {"kind": null, "rows": [4], "words": ""}, {"kind": "search", "rows": [5, 6], "words": "Searched 2"}]},
+    {"kinds": ["read", null, "read"], "expect": [{"kind": null, "rows": [0], "words": ""}, {"kind": null, "rows": [1], "words": ""}, {"kind": null, "rows": [2], "words": ""}]},
+    {"kinds": ["execute", "execute", "edit", "edit", "fetch", "fetch", "subagent", "subagent", "custom", "custom"], "expect": [{"kind": "execute", "rows": [0, 1], "words": "Ran commands 2"}, {"kind": "edit", "rows": [2, 3], "words": "Edited files 2"}, {"kind": "fetch", "rows": [4, 5], "words": "Fetched pages 2"}, {"kind": "subagent", "rows": [6, 7], "words": "Ran agents 2"}, {"kind": "custom", "rows": [8, 9], "words": "Used tools 2"}]}
+  ],
+  "edits_folds": [
+    {"files": 1, "shown": 3, "all": false, "expect": {"title": "Edited 1 file", "listed": 1, "rest": null, "show_fewer": false}},
+    {"files": 3, "shown": 3, "all": false, "expect": {"title": "Edited 3 files", "listed": 3, "rest": null, "show_fewer": false}},
+    {"files": 4, "shown": 3, "all": false, "expect": {"title": "Edited 4 files", "listed": 3, "rest": {"count": 1, "added": 2, "removed": 1, "words": "… 1 more file"}, "show_fewer": false}},
+    {"files": 20, "shown": 3, "all": false, "expect": {"title": "Edited 20 files", "listed": 3, "rest": {"count": 17, "added": 34, "removed": 17, "words": "… 17 more files"}, "show_fewer": false}},
+    {"files": 20, "shown": 3, "all": true, "expect": {"title": "Edited 20 files", "listed": 20, "rest": null, "show_fewer": true}},
+    {"files": 20, "shown": 1, "all": false, "expect": {"title": "Edited 20 files", "listed": 1, "rest": {"count": 19, "added": 38, "removed": 19, "words": "… 19 more files"}, "show_fewer": false}}
+  ],
+  "elapsed": [
+    [0.4, "<1s"],
+    [2.25, "2.2s"],
+    [9.96, "10.0s"],
+    [42.9, "42s"],
+    [125, "2m 5s"]
+  ],
+  "clock": [
+    [-3, "0s"],
+    [7.9, "7s"],
+    [65, "1m 5s"]
+  ]
+}

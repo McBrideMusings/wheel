@@ -112,19 +112,6 @@ pub fn row_text(task: &BackgroundTask, now: u64, open: bool) -> String {
     }
 }
 
-/// A duration as the Swift client's `formatElapsed` writes it.
-pub fn elapsed_words(seconds: f64) -> String {
-    if seconds < 1. {
-        "<1s".into()
-    } else if seconds < 10. {
-        format!("{seconds:.1}s")
-    } else if seconds < 60. {
-        format!("{}s", seconds as u64)
-    } else {
-        format!("{}m {}s", seconds as u64 / 60, seconds as u64 % 60)
-    }
-}
-
 /// A moment as the facts line writes it, `1:19pm`, in local time.
 pub fn time_of_day(ms: u64) -> String {
     let secs = (ms / 1000) as libc::time_t;
@@ -141,7 +128,7 @@ pub fn facts(task: &BackgroundTask, now: u64) -> String {
     let mut parts = vec![format!("started {}", time_of_day(task.started_ms))];
     match (task.kind, task.last_output_ms, task.tokens) {
         (TaskKind::Agent, _, Some(tokens)) => parts.push(thousands(tokens)),
-        (TaskKind::Shell, Some(last), _) => parts.push(format!("last output {} ago", elapsed_words(now.saturating_sub(last) as f64 / 1000.))),
+        (TaskKind::Shell, Some(last), _) => parts.push(format!("last output {} ago", wheel_chat::format_elapsed(now.saturating_sub(last) as f64 / 1000.))),
         _ => {}
     }
     if task.output_bytes > 0 {
@@ -278,14 +265,6 @@ mod tests {
         assert_eq!(row_text(&t, 1_000_000 + 420_000, true), "");
         assert_eq!(tint(&t, 1_000_000), 0x30d158);
         assert_eq!(tint(&t, 1_000_000 + 300_000), 0xff9f0a);
-    }
-
-    #[test]
-    fn durations_read_as_the_swift_client_writes_them() {
-        assert_eq!(elapsed_words(0.4), "<1s");
-        assert_eq!(elapsed_words(2.25), "2.2s");
-        assert_eq!(elapsed_words(42.9), "42s");
-        assert_eq!(elapsed_words(125.), "2m 5s");
     }
 
     #[test]
