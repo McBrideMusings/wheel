@@ -3,8 +3,8 @@
 //! per native pane and per plugin page embed and places, masks and focuses it, and makes what each
 //! holds: a browser, a web or artifact page, a map, a video stream. All calls
 //! run on the main thread. A browser pane's state, its reports for wheeld and the answers to the
-//! daemon requests the view relayed arrive as frames on the window's channel, each read as a
-//! [`Frame`].
+//! daemon requests the view relayed arrive as [`Frame`]s on the window's channel; a picture or
+//! movie in an answer stays bytes.
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{cell::Cell, ffi::c_void, rc::Rc};
@@ -481,11 +481,16 @@ pub struct Failure {
 
 /// What the host or the pane host says on its own: a browser pane's state (`browser`), its reports
 /// for wheeld (`typed`, `console`), or the answer to a daemon request the view relayed.
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
+#[derive(Debug)]
 pub enum Frame {
     Event(BrowserEvent),
     Answer(Answer),
+}
+impl Frame {
+    /// The event the host wrote as JSON (`{"event": "browser", …}`).
+    pub fn event(value: Value) -> Result<Self, String> {
+        serde_json::from_value(value).map(Frame::Event).map_err(|e| e.to_string())
+    }
 }
 #[derive(Debug, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
@@ -506,14 +511,15 @@ pub enum BrowserEvent {
     Link { pane: String, url: String, #[serde(default)] keys: crate::chat_links::Held },
     /// Embedded artifact `pane`'s document is `height` points tall (WheelUI's `EmbedSize`).
     EmbedSize { pane: String, height: f32 },
+    /// `pane`'s page finished loading.
+    Loaded { pane: String },
 }
-/// The answer to `render_pane` or `inspect_pane` `id`.
-#[derive(Debug, Deserialize)]
-#[serde(tag = "answer", rename_all = "snake_case")]
+/// The answer to `render_pane` or `inspect_pane` `id`: a PNG or a movie, as bytes.
+#[derive(Debug)]
 pub enum Answer {
-    Rendered { id: u64, png: String },
+    Rendered { id: u64, png: Vec<u8> },
     Inspected { id: u64, text: String },
-    Recorded { id: u64, mov: String, frames: u64, millis: u64 },
+    Recorded { id: u64, mov: Vec<u8>, frames: u64, millis: u64 },
     Refused { id: u64, message: String },
 }
 
@@ -522,20 +528,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn frames_read_both_shapes() {
-        let state: Frame = serde_json::from_str(r#"{"event":"browser","pane":"p3","url":"about:blank","address":"about:blank","title":"","loading":false,"progress":0,"can_go_back":false,"can_go_forward":false}"#).unwrap();
+    fn events_read_from_the_hosts_json() {
+        let state = Frame::event(serde_json::from_str(r#"{"event":"browser","pane":"p3","url":"about:blank","address":"about:blank","title":"","loading":false,"progress":0,"can_go_back":false,"can_go_forward":false}"#).unwrap()).unwrap();
         assert!(matches!(state, Frame::Event(BrowserEvent::Browser(BrowserState { ref pane, ref failure, .. })) if pane == "p3" && failure.is_none()));
-        let typed: Frame = serde_json::from_str(r#"{"event":"typed","pane":"p3","text":"example.com"}"#).unwrap();
+        let typed = Frame::event(serde_json::from_str(r#"{"event":"typed","pane":"p3","text":"example.com"}"#).unwrap()).unwrap();
         assert!(matches!(typed, Frame::Event(BrowserEvent::Typed { ref text, .. }) if text == "example.com"));
-        let console: Frame = serde_json::from_str(r#"{"event":"console","pane":"p3","reset":true,"entries":[{"time":5,"level":"log","text":"hi"}]}"#).unwrap();
+        let console = Frame::event(serde_json::from_str(r#"{"event":"console","pane":"p3","reset":true,"entries":[{"time":5,"level":"log","text":"hi"}]}"#).unwrap()).unwrap();
         assert!(matches!(console, Frame::Event(BrowserEvent::Console { reset: true, ref entries, .. }) if entries.len() == 1 && entries[0].text == "hi"));
-        let pressed: Frame = serde_json::from_str(r#"{"event":"pressed","pane":"p4","point":[12.5,40]}"#).unwrap();
+        let pressed = Frame::event(serde_json::from_str(r#"{"event":"pressed","pane":"p4","point":[12.5,40]}"#).unwrap()).unwrap();
         assert!(matches!(pressed, Frame::Event(BrowserEvent::Pressed { ref pane, point: [12.5, 40.] }) if pane == "p4"));
-        let ended: Frame = serde_json::from_str(r#"{"event":"stream_ended","pane":"p4#n7","socket":"/tmp/s/demo.sock","why":"The stream ended"}"#).unwrap();
+        let ended = Frame::event(serde_json::from_str(r#"{"event":"stream_ended","pane":"p4#n7","socket":"/tmp/s/demo.sock","why":"The stream ended"}"#).unwrap()).unwrap();
         assert!(matches!(ended, Frame::Event(BrowserEvent::StreamEnded { ref pane, ref why, .. }) if pane == "p4#n7" && why == "The stream ended"));
-        let answer: Frame = serde_json::from_str(r#"{"answer":"recorded","id":7,"mov":"AAAA","frames":12,"millis":1001}"#).unwrap();
-        assert!(matches!(answer, Frame::Answer(Answer::Recorded { id: 7, frames: 12, .. })));
-        let refused: Frame = serde_json::from_str(r#"{"answer":"refused","id":8,"message":"not shown"}"#).unwrap();
-        assert!(matches!(refused, Frame::Answer(Answer::Refused { id: 8, .. })));
+        let loaded = Frame::event(serde_json::from_str(r#"{"event":"loaded","pane":"p5"}"#).unwrap()).unwrap();
+        assert!(matches!(loaded, Frame::Event(BrowserEvent::Loaded { ref pane }) if pane == "p5"));
+        assert!(Frame::event(serde_json::json!({"answer": "refused", "id": 8, "message": "not shown"})).is_err(), "an answer is never JSON");
     }
 }

@@ -65,8 +65,14 @@ impl Client {
         self.log(format!("conversations ask {agent} for {PAGE} after {before} {before_id}"));
         self.send(&ClientMsg::AgentConversationLs { req: Some(req), agent, limit: Some(PAGE), before: Some(before), before_id: Some(before_id) });
     }
-    /// Put `agent` in a new conversation (`id` None) or the past one `id`.
+    /// Put `agent` in a new conversation (`id` None) or the past one `id`. A past one another
+    /// pane is in now is never resumed here: that pane is shown instead.
     pub fn switch_conversation(&mut self, agent: &str, id: Option<&str>) {
+        let pane = self.agent_pane_id(agent);
+        if let Some(elsewhere) = id.zip(pane).and_then(|(id, pane)| self.open_elsewhere(&pane, id)) {
+            self.go_to_open_conversation(&elsewhere.pane);
+            return;
+        }
         if self.link != Link::Up || self.conversation_block(agent).is_some() {
             return;
         }
@@ -80,6 +86,34 @@ impl Client {
             Some(id) => ClientMsg::AgentConversationResume { req: Some(req), agent, id: id.to_owned() },
             None => ClientMsg::AgentConversationNew { req: Some(req), agent },
         });
+    }
+    /// The agent pane (not a mirror) that holds `agent`.
+    pub(super) fn agent_pane_id(&self, agent: &str) -> Option<String> {
+        self.spaces.iter().flat_map(|s| s.all()).find(|l| l.kind == "agent" && l.mirror.is_none() && l.agent.as_deref() == Some(agent)).map(|l| l.id.clone())
+    }
+    /// The pane other than `pane` that is in conversation `id` now, and what a row calls it.
+    pub(super) fn open_elsewhere(&self, pane: &str, id: &str) -> Option<Elsewhere> {
+        let leaf = conv::open_in(self.spaces.iter().flat_map(|s| s.all()), pane, id)?;
+        let space = self.space_holding(&leaf.id).map(|s| s.name.clone()).unwrap_or_default();
+        // The tag names the pane by id, as its header does: an agent pane's name is usually the
+        // conversation's own title, which the row already shows.
+        let tip = format!("Open in {space} · {} ({}). Go to that pane", self.pane_label(leaf), leaf.id);
+        Some(Elsewhere { pane: leaf.id.clone(), name: leaf.id.clone(), tip })
+    }
+    /// Show `pane`, which holds the conversation a resume row named: its space, then the pane with
+    /// the keyboard, or, for a backgrounded one, the tray that lists it.
+    pub fn go_to_open_conversation(&mut self, pane: &str) {
+        self.close_conversations();
+        let Some(space) = self.space_holding(pane).map(|s| s.id.clone()) else { return };
+        self.log(format!("conversation is open in pane {pane}: showing it"));
+        self.show_space_anywhere(&space);
+        if self.site_of(pane) == Some(wheel_proto::PaneSite::Backgrounded) {
+            if !self.tray_is_open() {
+                self.toggle_tray();
+            }
+        } else {
+            self.focus_pane(pane);
+        }
     }
     /// Whether `agent`'s harness and wheeld can fork its conversation at a turn (`AppModel`'s
     /// `canFork`: `AgentPanes.canFork` and wheeld listing `agent_fork`).
@@ -173,11 +207,17 @@ impl Client {
                 Some(c) => {
                     let name = conv::name(c);
                     let busy = switching.as_deref() == Some(c.id.as_str());
-                    let mut row = card(row_base(true, block.is_none(), block.is_none()), c, &name, conv::age(conv::updated(c), now), busy.then_some("…"))
+                    let elsewhere = self.open_elsewhere(pane, &c.id);
+                    let enabled = block.is_none() || elsewhere.is_some();
+                    let (base, time, mark, tooltip) = match &elsewhere {
+                        Some(e) => (open_base(), Some(format!("Open in {}", e.name)), Some("↗"), e.tip.clone()),
+                        None => (row_base(true, enabled, enabled), conv::age(conv::updated(c), now), busy.then_some("…"), block.unwrap_or(&name).to_owned()),
+                    };
+                    let mut row = card(base, c, &name, time, mark)
                         .id(gpui::ElementId::Name(format!("recent-{agent}-{}", c.id).into()))
                         .child(rec(&format!("recent:{}", c.id)))
-                        .tooltip(tip(block.unwrap_or(&name)));
-                    if shown && block.is_none() {
+                        .tooltip(tip(&tooltip));
+                    if shown && enabled {
                         row = row.on_mouse_down(MouseButton::Left, pick(cx, agent.to_owned(), Some(c.id.clone())));
                     }
                     row.into_any_element()
@@ -202,8 +242,9 @@ impl Client {
             Some(Listing::Failed(m)) => format!("failed: {m}"),
             Some(Listing::Loaded(_)) => "loaded".to_owned(),
         };
+        let pane = self.agent_pane_id(agent).unwrap_or_default();
         let cards: Vec<Value> = self.conversations.recent_cards(agent).into_iter()
-            .map(|c| serde_json::json!({"id": c.id, "title": conv::name(c), "age": conv::age(conv::updated(c), now)})).collect();
+            .map(|c| serde_json::json!({"id": c.id, "title": conv::name(c), "age": conv::age(conv::updated(c), now), "open_in": self.open_elsewhere(&pane, &c.id).map(|e| e.pane)})).collect();
         serde_json::json!({"listing": listing, "cards": cards, "block": self.conversation_block(agent)})
     }
     /// A `conversations`, a `conversation` or a refusal of one of this popover's requests.
@@ -251,7 +292,7 @@ impl Client {
             Listing::Loading => ("loading".to_owned(), vec![]),
             Listing::Failed(m) => (format!("failed: {m}"), vec![]),
             Listing::Loaded(all) => ("loaded".to_owned(), conv::grouped(&conv::matches(all, &p.query), now).into_iter().flat_map(|(day, rows)| rows.into_iter().map(move |c| serde_json::json!({
-                "id": c.id, "title": conv::name(c), "day": day.label(), "time": conv::time(conv::updated(c), day), "current": c.current, "reply": c.last_reply,
+                "id": c.id, "title": conv::name(c), "day": day.label(), "time": conv::time(conv::updated(c), day), "current": c.current, "reply": c.last_reply, "open_in": self.open_elsewhere(&p.pane, &c.id).map(|e| e.pane),
             }))).collect()),
         };
         serde_json::json!({
@@ -299,14 +340,18 @@ impl Client {
                 for (day, rows) in conv::grouped(&shown, now) {
                     list = list.child(div().px(px(8.)).pt(px(4.)).text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(day.label()));
                     for c in rows {
-                        let enabled = block.is_none() && !c.current;
+                        let elsewhere = if c.current { None } else { self.open_elsewhere(&p.pane, &c.id) };
+                        let enabled = (block.is_none() && !c.current) || elsewhere.is_some();
                         let busy = switching.as_deref() == Some(c.id.as_str());
                         let name = conv::name(c);
-                        let mark = if busy { "…" } else if c.current { "✓" } else { "" };
-                        let mut row = card(row_base(true, enabled, enabled || c.current), c, &name, conv::time(conv::updated(c), day), Some(mark))
+                        let (base, time, mark, tooltip) = match &elsewhere {
+                            Some(e) => (open_base(), Some(format!("Open in {}", e.name)), "↗", e.tip.clone()),
+                            None => (row_base(true, enabled, enabled || c.current), conv::time(conv::updated(c), day), if busy { "…" } else if c.current { "✓" } else { "" }, block.unwrap_or(&name).to_owned()),
+                        };
+                        let mut row = card(base, c, &name, time, Some(mark))
                             .id(gpui::ElementId::Name(format!("conversation-{}", c.id).into()))
                             .child(rec(&format!("conversation:{}", c.id)))
-                            .tooltip(tip(block.unwrap_or(&name)));
+                            .tooltip(tip(&tooltip));
                         if enabled {
                             row = row.on_mouse_down(MouseButton::Left, pick(cx, agent.clone(), Some(c.id.clone())));
                         }
@@ -365,6 +410,20 @@ fn row_base(card: bool, enabled: bool, bright: bool) -> gpui::Div {
         d = d.opacity(0.4);
     }
     d
+}
+
+/// A conversation another pane is in now: the pane's id, what the row calls it, and its tooltip.
+pub(super) struct Elsewhere {
+    pub pane: String,
+    pub name: String,
+    pub tip: String,
+}
+
+/// A card for a conversation another pane is in: an accent tint and outline, always pressable,
+/// since pressing it shows that pane rather than resuming here.
+fn open_base() -> gpui::Div {
+    row_base(false, true, true).py(px(7.)).bg(rgba((crate::racks::ACCENT << 8) | 0x1A)).border_1().border_color(rgba((crate::racks::ACCENT << 8) | 0x66))
+        .hover(|s| s.bg(rgba((crate::racks::ACCENT << 8) | 0x2E)))
 }
 
 /// A conversation's card (`ConversationRow` with `card: true`): its name in semibold with the

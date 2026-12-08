@@ -20,6 +20,7 @@
 
 pub mod canvas;
 mod canvas_font;
+pub mod images;
 pub mod pane;
 pub mod tree;
 
@@ -297,6 +298,9 @@ pub struct PaneRuntime {
     /// The feed keys ([`feed_key`]) the mounted view's live computations read, after the last
     /// `view` or `flush`.
     feeds: Vec<String>,
+    /// The Canvas images the last view tree named, held until the next one is made: the view
+    /// tree's nodes hold them from when it takes the tree.
+    images: RefCell<Vec<std::sync::Arc<[u8]>>>,
 }
 
 /// What a conversion to JSON reads apart from the value: the command lists, counted on their own,
@@ -304,6 +308,9 @@ pub struct PaneRuntime {
 struct Marks<'a> {
     canvases: &'a Table,
     record: &'a Table,
+    /// For a view tree: the images its buffers become, held from the conversion until the tree
+    /// takes them ([`images`]). None for any other value, whose buffers become base64.
+    images: Option<&'a RefCell<Vec<std::sync::Arc<[u8]>>>>,
 }
 
 impl PaneRuntime {
@@ -338,6 +345,7 @@ impl PaneRuntime {
             mounted: false,
             view_runs: 0,
             feeds: Vec::new(),
+            images: RefCell::default(),
         };
         runtime.module = runtime.load(source)?;
         runtime.state = runtime.init_state(&runtime.module.clone(), None)?;
@@ -433,7 +441,11 @@ impl PaneRuntime {
     }
 
     fn node(&self, result: &Value, what: &str) -> Result<PaneNode, Failure> {
-        let value = self.to_json(result).map_err(|e| Failure::View(format!("{what} returned {e}")))?;
+        let images = RefCell::default();
+        let mut visited = 0;
+        let marks = Marks { canvases: &self.canvases, record: &self.record, images: Some(&images) };
+        let value = to_json(&marks, result, 0, &mut visited, MAX_NODES, false).map_err(|e| Failure::View(format!("{what} returned {e}")))?;
+        self.images.replace(images.into_inner());
         PaneNode::from_json(value).ok_or_else(|| Failure::View(format!("{what} returned something that is not a component tree")))
     }
 
@@ -604,7 +616,7 @@ impl PaneRuntime {
     /// other values are null.
     fn to_json(&self, value: &Value) -> Result<Json, TooLarge> {
         let mut visited = 0;
-        to_json(&Marks { canvases: &self.canvases, record: &self.record }, value, 0, &mut visited, MAX_NODES, false)
+        to_json(&Marks { canvases: &self.canvases, record: &self.record, images: None }, value, 0, &mut visited, MAX_NODES, false)
     }
 }
 
@@ -691,7 +703,7 @@ fn prepare_globals(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<(Table, Table
         let (canvases, record) = (canvases.clone(), record.clone());
         lua.create_function(move |lua, args: MultiValue| {
             let _lifted = Lifted::new(lua, &shared);
-            let (name, params) = match host_args(&Marks { canvases: &canvases, record: &record }, &args) {
+            let (name, params) = match host_args(&Marks { canvases: &canvases, record: &record, images: None }, &args) {
                 Ok(a) => a,
                 Err(m) => return Ok(MultiValue::from_vec(vec![Value::Boolean(false), Value::String(lua.create_string(m)?)])),
             };
@@ -708,7 +720,7 @@ fn prepare_globals(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<(Table, Table
         let (canvases, record) = (canvases.clone(), record.clone());
         lua.create_function(move |lua, args: MultiValue| {
             let _lifted = Lifted::new(lua, &shared);
-            match host_args(&Marks { canvases: &canvases, record: &record }, &args) {
+            match host_args(&Marks { canvases: &canvases, record: &record, images: None }, &args) {
                 Ok((name, params)) => {
                     (shared.host.action)(&name, &params);
                     Ok((true, Value::Nil))
@@ -845,7 +857,16 @@ fn to_json(marks: &Marks, value: &Value, depth: usize, visited: &mut usize, limi
         Value::Integer(i) => number(*i as f64),
         Value::Number(n) => number(*n),
         Value::String(s) => Json::String(s.to_string_lossy()),
-        Value::Buffer(b) => Json::String(base64::engine::general_purpose::STANDARD.encode(b.to_vec())),
+        // A view tree names a buffer by its bytes' hash and holds the bytes beside it; any other
+        // value (a state, an action's arguments) holds base64, the one way JSON holds bytes.
+        Value::Buffer(b) => match marks.images {
+            Some(held) => {
+                let (key, bytes) = images::put(&b.to_vec());
+                held.borrow_mut().push(bytes);
+                serde_json::json!({ "image": key })
+            }
+            None => Json::String(base64::engine::general_purpose::STANDARD.encode(b.to_vec())),
+        },
         Value::Table(t) => {
             if depth >= MAX_DEPTH {
                 return Err(TooLarge { canvas: false });

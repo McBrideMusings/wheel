@@ -1386,6 +1386,7 @@ pub(crate) fn app(state: Arc<AppState>, listener: Listener) -> Router {
         .with_state(state.clone())
         .merge(crate::web::router(state.clone()))
         .merge(crate::uploads::router(state.clone()))
+        .merge(crate::render::router(state.clone()))
         .merge(crate::files::router(state.clone()));
     // The rewrite runs before `routes` routes, so a mirror's page requests reach its source's.
     let routed = Router::new()
@@ -2533,11 +2534,17 @@ async fn handle(
         } => req.map(|req| crate::files::file_peek(req, &path, cwd.as_deref(), line, context)),
         ClientMsg::Diagram { req, source, palette, scale } => match req {
             // Laying out measures every label against the system fonts: off the async threads.
-            Some(req) => tokio::task::spawn_blocking(move || diagram(req, &source, palette, scale)).await.ok(),
+            Some(req) => {
+                let dir = state.instance_dir.join(DRAWINGS);
+                tokio::task::spawn_blocking(move || diagram(req, &source, palette, scale, &dir)).await.ok()
+            }
             None => None,
         },
         ClientMsg::SvgImage { req, svg, scale } => match req {
-            Some(req) => tokio::task::spawn_blocking(move || svg_image(req, &svg, scale)).await.ok(),
+            Some(req) => {
+                let dir = state.instance_dir.join(DRAWINGS);
+                tokio::task::spawn_blocking(move || svg_image(req, &svg, scale, &dir)).await.ok()
+            }
             None => None,
         },
         ClientMsg::PaneOpen {
@@ -3028,39 +3035,11 @@ async fn handle(
             None
         }
         ClientMsg::RenderOffer {} => {
-            let phone = match caller {
-                Caller::Device(id) => Some(state.devices.name(id).unwrap_or_else(|| id.clone())),
-                Caller::Local => None,
+            let (device, phone) = match caller {
+                Caller::Device(id) => (Some(id.clone()), Some(state.devices.name(id).unwrap_or_else(|| id.clone()))),
+                Caller::Local => (None, None),
             };
-            state.renderers.offer(peer, out.clone(), phone);
-            None
-        }
-        ClientMsg::Rendered { id, png } => {
-            tracing::info!(%peer, id, base64_chars = png.len(), "rendered");
-            state
-                .renderers
-                .answer(peer, id, crate::render::decode_base64(&png));
-            None
-        }
-        ClientMsg::Recorded {
-            id,
-            mov,
-            frames,
-            millis,
-        } => {
-            tracing::info!(%peer, id, base64_chars = mov.len(), frames, millis, "recorded");
-            let answer = crate::render::decode_base64(&mov);
-            if answer.is_ok() {
-                state
-                    .renderers
-                    .recorded
-                    .lock()
-                    .unwrap()
-                    .insert(id, (frames, millis));
-            }
-            if !state.renderers.answer(peer, id, answer) {
-                state.renderers.recorded.lock().unwrap().remove(&id);
-            }
+            state.renderers.offer(peer, out.clone(), device, phone);
             None
         }
         ClientMsg::Inspected { id, text } => {
@@ -4131,11 +4110,14 @@ fn forward(
             };
             tracing::info!(%peer, term = %term.id, replay_bytes = replay.len(), resync, "attach");
             let id = term.id.clone();
+            let size = term.info();
             if out
                 .send(ServerMsg::TermAttached {
                     req: req.take(),
                     id: id.clone(),
                     replay_bytes: replay.len(),
+                    cols: size.cols,
+                    rows: size.rows,
                 })
                 .await
                 .is_err()
@@ -4368,8 +4350,61 @@ async fn stream_agent(
     }
 }
 
+/// The folder under the instance directory where `diagram` and `svg_image` leave their PNGs for
+/// the client to read with `GET /file`.
+const DRAWINGS: &str = "drawings";
+/// How many drawings the folder keeps; the oldest go first.
+const DRAWINGS_KEPT: usize = 256;
+
+/// Keep `png` in `dir` under a name its bytes decide, and return its path; the folder keeps the
+/// newest [`DRAWINGS_KEPT`].
+fn keep_drawing(dir: &std::path::Path, png: &[u8]) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
+    let hash = Sha256::digest(png);
+    let name: String = hash[..16].iter().map(|b| format!("{b:02x}")).collect();
+    let file = dir.join(format!("{name}.png"));
+    if !file.exists() {
+        // Unique per call: two requests for the same drawing at once must not share a temp file.
+        static TEMPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let temp = dir.join(format!(".{name}.{}.{}", std::process::id(), TEMPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        std::fs::write(&temp, png)
+            .and_then(|()| std::fs::rename(&temp, &file))
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&temp);
+                format!("cannot write {}: {e}", file.display())
+            })?;
+    }
+    // Asked again, a drawing is the newest: a busy chat's diagrams stay while old ones go.
+    let _ = std::fs::File::options().write(true).open(&file).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+    let mut kept: Vec<(std::time::SystemTime, std::path::PathBuf)> = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|e| e.path().extension().is_some_and(|x| x == "png"))
+                .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+                .collect()
+        })
+        .unwrap_or_default();
+    if kept.len() > DRAWINGS_KEPT {
+        kept.sort();
+        for (_, old) in &kept[..kept.len() - DRAWINGS_KEPT] {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    Ok(file.to_string_lossy().into_owned())
+}
+
+/// The `diagram` reply for a PNG drawn at `width` × `height` points, kept in `dir`.
+fn drawing_reply(req: u64, png: &[u8], width: f32, height: f32, dir: &std::path::Path) -> ServerMsg {
+    match keep_drawing(dir, png) {
+        Ok(path) => ServerMsg::Diagram { req, path: Some(path), width, height, error: None },
+        Err(error) => ServerMsg::Diagram { req, path: None, width: 0., height: 0., error: Some(error) },
+    }
+}
+
 /// Answer `diagram`: `source` laid out in `palette` and drawn at `scale`, or why it did not lay out.
-fn diagram(req: u64, source: &str, p: wheel_proto::DiagramPalette, scale: f32) -> ServerMsg {
+fn diagram(req: u64, source: &str, p: wheel_proto::DiagramPalette, scale: f32, dir: &std::path::Path) -> ServerMsg {
     let palette = wheel_diagrams::Palette {
         background: p.background,
         fill: p.fill,
@@ -4385,25 +4420,25 @@ fn diagram(req: u64, source: &str, p: wheel_proto::DiagramPalette, scale: f32) -
     match drawn {
         Ok((png, width, height)) => {
             tracing::info!(req, bytes = source.len(), png = png.len(), width, height, "diagram");
-            ServerMsg::Diagram { req, png: Some(encode_bytes(&png)), width, height, error: None }
+            drawing_reply(req, &png, width, height, dir)
         }
         Err(error) => {
             tracing::info!(req, bytes = source.len(), error, "diagram did not lay out");
-            ServerMsg::Diagram { req, png: None, width: 0., height: 0., error: Some(error) }
+            ServerMsg::Diagram { req, path: None, width: 0., height: 0., error: Some(error) }
         }
     }
 }
 
 /// Answer `svg_image`: a reply's SVG drawn at `scale`, or why it did not draw.
-fn svg_image(req: u64, svg: &str, scale: f32) -> ServerMsg {
+fn svg_image(req: u64, svg: &str, scale: f32, dir: &std::path::Path) -> ServerMsg {
     match wheel_diagrams::svg_png(svg, scale) {
         Ok((png, width, height)) => {
             tracing::info!(req, bytes = svg.len(), png = png.len(), width, height, "svg image");
-            ServerMsg::Diagram { req, png: Some(encode_bytes(&png)), width, height, error: None }
+            drawing_reply(req, &png, width, height, dir)
         }
         Err(error) => {
             tracing::info!(req, bytes = svg.len(), error, "svg image did not draw");
-            ServerMsg::Diagram { req, png: None, width: 0., height: 0., error: Some(error) }
+            ServerMsg::Diagram { req, path: None, width: 0., height: 0., error: Some(error) }
         }
     }
 }
@@ -4412,6 +4447,22 @@ fn svg_image(req: u64, svg: &str, scale: f32) -> ServerMsg {
 mod tests {
     use super::*;
     use wheel_proto::{NewPaneKind, Node, PluginPaneRef};
+
+    #[test]
+    fn a_drawing_is_kept_once_under_its_bytes_and_the_folder_keeps_the_newest() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = keep_drawing(dir.path(), b"one").unwrap();
+        assert_eq!(keep_drawing(dir.path(), b"one").unwrap(), first);
+        assert_eq!(std::fs::read(&first).unwrap(), b"one");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(&first).unwrap().set_modified(old).unwrap();
+        for n in 0..DRAWINGS_KEPT {
+            keep_drawing(dir.path(), format!("other {n}").as_bytes()).unwrap();
+        }
+        let count = std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(count, DRAWINGS_KEPT);
+        assert!(!std::path::Path::new(&first).exists(), "the oldest drawing went");
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn callers_asking_for_status_at_once_share_a_build_and_keep_their_own_req() {

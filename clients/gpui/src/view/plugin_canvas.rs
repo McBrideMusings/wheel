@@ -152,15 +152,15 @@ fn shape(text: &str, font: gpui::Font, size: f32, color: gpui::Hsla, window: &Wi
     window.text_system().shape_line(text.to_owned().into(), px(size), &[run], None)
 }
 
-/// RGBA pixels from base64, as BGRA for GPUI, scaled by nearest neighbour to `dw` × `dh` device
-/// pixels (Swift draws them uninterpolated) and faded by `alpha`; at most 64 MB are kept.
-fn image(data: &str, w: usize, h: usize, dw: usize, dh: usize, alpha: f64) -> Option<Arc<gpui::RenderImage>> {
-    use base64::Engine;
-    let key = format!("{w}x{h}>{dw}x{dh}@{alpha:.3}:{data}");
+/// The RGBA pixels `image` names (`wheel_luau::images`), as BGRA for GPUI, scaled by nearest
+/// neighbour to `dw` × `dh` device pixels (Swift draws them uninterpolated) and faded by `alpha`;
+/// at most 64 MB of these are kept.
+fn image(image: &str, w: usize, h: usize, dw: usize, dh: usize, alpha: f64) -> Option<Arc<gpui::RenderImage>> {
+    let key = format!("{w}x{h}>{dw}x{dh}@{alpha:.3}:{image}");
     if let Some(hit) = IMAGES.with(|c| c.borrow().0.get(&key).cloned()) {
         return Some(hit);
     }
-    let bytes = base64::engine::general_purpose::STANDARD.decode(data).ok().filter(|b| b.len() == w * h * 4)?;
+    let bytes = wheel_luau::images::get(image).filter(|b| b.len() == w * h * 4)?;
     let mut out = vec![0u8; dw * dh * 4];
     for y in 0..dh {
         let sy = (y * h / dh).min(h - 1);
@@ -590,13 +590,13 @@ fn paint_command(p: &Paint, origin: Point<Pixels>, texts: &mut Vec<(String, f32,
             let _ = line.paint(top, line.ascent + line.descent, TextAlign::Left, None, window, cx);
             texts.push((text.clone(), f32::from(line.width) / k.max(1e-9) as f32, font.measure(text).width));
         }
-        Paint::Image { data, width, height, rect, transform, alpha } => {
+        Paint::Image { key, width, height, rect, transform, alpha } => {
             let (x0, y0) = transform.apply(rect[0], rect[1]);
             let (x1, y1) = transform.apply(rect[0] + rect[2], rect[1] + rect[3]);
             let (l, t, w, h) = (x0.min(x1), y0.min(y1), (x1 - x0).abs(), (y1 - y0).abs());
             let sf = f64::from(window.scale_factor());
             let (dw, dh) = (((w * sf).round() as usize).clamp(1, 4096), ((h * sf).round() as usize).clamp(1, 4096));
-            if let Some(img) = image(data, *width, *height, dw, dh, *alpha) {
+            if let Some(img) = image(key, *width, *height, dw, dh, *alpha) {
                 let b = Bounds { origin: pt(origin, l, t), size: gpui::size(px(w as f32), px(h as f32)) };
                 let _ = window.paint_image(b, gpui::Corners::default(), img, 0, false);
             }

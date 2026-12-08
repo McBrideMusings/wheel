@@ -10,7 +10,8 @@ impl Client {
     /// The panes in the shown space's tray, in the order wheeld lists them; none while the grid
     /// draws nothing of its own (a little window shows the space, the body draws its own: `grid_off`).
     pub fn tray_panes(&self) -> Vec<Leaf> {
-        if self.space_away() || self.grid_off() {
+        // A pane drawn alone for a shot is the whole picture: no chip draws over it.
+        if self.space_away() || self.grid_off() || self.solo.is_some() {
             return vec![];
         }
         self.space().map(|s| s.backgrounded.iter().flat_map(leaves_of).cloned().collect()).unwrap_or_default()

@@ -131,17 +131,28 @@ impl Client {
         if !matches!(message, ServerMsg::TermAttached { .. } | ServerMsg::TermOutput { .. } | ServerMsg::TermExited { .. }) {
             return false;
         }
+        // A term drawn alone for a shot answers no query and copies nothing: the windows the
+        // person sees do both.
+        let alone = self.solo.is_some();
         let mut replies = vec![];
         for model in self.terms.models.values_mut() {
             if model.receive(message) {
                 replies.extend(model.take_replies());
-                if let Some(text) = model.take_clipboard() {
+                if let Some(text) = model.take_clipboard().filter(|_| !alone) {
                     self.terms.clipboard = Some(text);
                 }
             }
         }
-        for reply in replies {
-            self.send(&reply);
+        if !alone {
+            for reply in replies {
+                self.send(&reply);
+            }
+        }
+        if let ServerMsg::TermAttached { id, cols, rows, .. } = message
+            && *cols > 0
+            && *rows > 0
+        {
+            self.solo_term_attached(id, *cols, *rows);
         }
         true
     }
@@ -227,8 +238,9 @@ impl Client {
             }
             drawn.push(id);
         }
-        // A mirrored term takes the grid of the pane with the keyboard, else the first drawn.
-        if !self.terms.hold.held() {
+        // A mirrored term takes the grid of the pane with the keyboard, else the first drawn. A
+        // pane drawn alone for a shot sizes nothing: it draws the term at the size wheeld gave it.
+        if !self.terms.hold.held() && self.solo.is_none() {
             let mut sized: HashSet<String> = HashSet::new();
             let first = self.keyboard_target().into_iter().filter(|f| drawn.contains(f)).chain(drawn.iter().cloned()).collect::<Vec<_>>();
             for id in first {
@@ -258,7 +270,7 @@ impl Client {
             self.terms.blink_from = Some(Instant::now());
         }
         if !self.awaiting_layout {
-            let alive: HashSet<&str> = self.spaces.iter().flat_map(|s| s.shown()).filter_map(|l| l.term.as_deref()).chain(embedded.iter().map(String::as_str)).collect();
+            let alive: HashSet<&str> = self.spaces.iter().flat_map(|s| s.shown()).chain(self.solo_leaf()).filter_map(|l| l.term.as_deref()).chain(embedded.iter().map(String::as_str)).collect();
             let gone: Vec<String> = self.terms.models.keys().filter(|t| !alive.contains(t.as_str())).cloned().collect();
             for term in gone {
                 if let Some(model) = self.terms.models.remove(&term) {

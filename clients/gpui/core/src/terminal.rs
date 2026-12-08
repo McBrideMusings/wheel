@@ -425,6 +425,8 @@ pub struct TermModel {
     size: (u16, u16),
     /// wheeld answered the last attach: until then a grid sent would be sent again after it.
     attached: bool,
+    /// What `received` reaches once the last attach's replay is all in.
+    replay_end: u64,
     /// The bytes of `term_output` fed since the model was made, replays included.
     pub received: u64,
     /// Whether a mouse button is held, which button-event mouse reports (mode 1002) follow.
@@ -464,6 +466,7 @@ impl TermModel {
             sent: None,
             size: (cols, rows),
             attached: false,
+            replay_end: 0,
             received: 0,
             button_down: false,
             mouse_size: None,
@@ -481,6 +484,11 @@ impl TermModel {
         ClientMsg::TermAttach { req: None, id: self.id.clone(), whole_lines: false }
     }
 
+    /// wheeld answered the last attach and its whole replay has been drawn.
+    pub fn replayed(&self) -> bool {
+        self.attached && self.received >= self.replay_end
+    }
+
     pub fn detach(&self) -> ClientMsg {
         ClientMsg::TermDetach { id: self.id.clone() }
     }
@@ -489,7 +497,8 @@ impl TermModel {
     pub fn receive(&mut self, msg: &ServerMsg) -> bool {
         match msg {
             // The replay that follows draws the whole screen on a reset terminal.
-            ServerMsg::TermAttached { id, .. } if *id == self.id => {
+            ServerMsg::TermAttached { id, replay_bytes, .. } if *id == self.id => {
+                self.replay_end = self.received + *replay_bytes as u64;
                 self.terminal.reset();
                 self.title = None;
                 self.exited = None;
@@ -937,12 +946,25 @@ mod tests {
     }
 
     #[test]
+    fn a_model_is_replayed_once_the_attachs_bytes_are_all_in() {
+        let mut m = model(40, 6);
+        m.feed(b"before");
+        assert!(!m.replayed(), "not attached yet");
+        m.receive(&ServerMsg::TermAttached { req: None, id: "t1".into(), replay_bytes: 10, cols: 40, rows: 6 });
+        assert!(!m.replayed());
+        m.receive(&ServerMsg::TermOutput { id: "t1".into(), data: b64(b"01234") });
+        assert!(!m.replayed());
+        m.receive(&ServerMsg::TermOutput { id: "t1".into(), data: b64(b"56789") });
+        assert!(m.replayed());
+    }
+
+    #[test]
     fn an_attach_replay_draws_what_wheelds_screen_holds() {
         let mut daemon = Terminal::new(Options { cols: 40, rows: 6, ..Options::default() }).unwrap();
         daemon.vt_write(FIXTURE);
         let mut m = model(40, 6);
         m.feed(b"stale text from before the attach");
-        assert!(m.receive(&ServerMsg::TermAttached { req: None, id: "t1".into(), replay_bytes: 0 }));
+        assert!(m.receive(&ServerMsg::TermAttached { req: None, id: "t1".into(), replay_bytes: 0, cols: 0, rows: 0 }));
         assert!(m.receive(&ServerMsg::TermOutput { id: "t1".into(), data: b64(&replay(&daemon)) }));
         assert!(!m.receive(&ServerMsg::TermOutput { id: "t2".into(), data: b64(b"other") }));
         let cursor = |t: &Terminal| Some((t.cursor_x().unwrap(), t.cursor_y().unwrap()));
@@ -1159,12 +1181,12 @@ mod tests {
         let _ = m.attach();
         assert!(m.resize(97, 34, cell).is_none());
         assert_eq!(m.frame().unwrap().cols, 97);
-        m.receive(&ServerMsg::TermAttached { req: None, id: "t1".into(), replay_bytes: 0 });
+        m.receive(&ServerMsg::TermAttached { req: None, id: "t1".into(), replay_bytes: 0, cols: 0, rows: 0 });
         assert!(matches!(m.resize(97, 34, cell), Some(ClientMsg::TermResize { cols: 97, rows: 34, .. })));
         assert!(m.resize(97, 34, cell).is_none());
         assert_eq!(m.frame().unwrap().cols, 97);
         // After a new attach wheeld's term may be any size: the grid goes again.
-        m.receive(&ServerMsg::TermAttached { req: None, id: "t1".into(), replay_bytes: 0 });
+        m.receive(&ServerMsg::TermAttached { req: None, id: "t1".into(), replay_bytes: 0, cols: 0, rows: 0 });
         assert!(m.resize(97, 34, cell).is_some());
     }
 

@@ -3768,6 +3768,7 @@ async fn conversations(run: Run, agent_pane: String, agent_name: String, cli_pat
         ensure!(out.status.success(), "wheel {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
     };
+    let (Run { mut connection, mut layouts, window, native, markers, output }, elsewhere_report) = conversation_open_elsewhere(Run { connection, layouts, window, native, markers, output }, agent_pane.clone(), cli_path.clone(), old_id.clone(), cx).await?;
     let codex_pane = wheel(&["pane", "split", &agent_pane, "right"])?.lines().last().unwrap_or_default().to_owned();
     let codex_started: Value = serde_json::from_str(&wheel(&["pane", "start", &codex_pane, "agent", "--agent", "codex"])?)?;
     let codex_agent = codex_started["agent"].as_str().unwrap_or_default().to_owned();
@@ -3812,7 +3813,67 @@ async fn conversations(run: Run, agent_pane: String, agent_name: String, cli_pat
             break;
         }
     }
+    let earlier_report = json!({"ordinary": earlier_report["ordinary"], "open_elsewhere": elsewhere_report});
     Ok((Run { connection, layouts, window, native, markers, output }, conversations_from, listed, old_id, new_id, new_id_differs, recent_report, resumed_rows, codex_pane_streams, earlier_report))
+}
+
+/// A conversation another pane is in: a second Claude pane's popover marks `old_id`, which
+/// `agent_pane` is in, as open there, and pressing its row shows and focuses that pane instead of
+/// resuming the conversation in the second one.
+async fn conversation_open_elsewhere(run: Run, agent_pane: String, cli_path: String, old_id: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
+    #[allow(unused_variables, unused_mut)]
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
+    let convs_now = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.conversations_json());
+    let press = |native: &Native, b: (f32, f32, f32, f32)| {
+        let p = [f64::from(b.0 + b.2 / 2.), f64::from(b.1 + b.3 / 2.)];
+        native.call(json!({"op":"post_mouse","kind":"down","point":p}));
+        native.call(json!({"op":"post_mouse","kind":"up","point":p}));
+    };
+    let wheel = |args: &[&str]| -> Result<String> {
+        let out = std::process::Command::new(&cli_path).args(["--url", &default_url(), "--token-file", &default_token_file().to_string_lossy()]).args(args).output()?;
+        ensure!(out.status.success(), "wheel {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    };
+    let second = wheel(&["pane", "split", &agent_pane, "right"])?.lines().last().unwrap_or_default().to_owned();
+    let started: Value = serde_json::from_str(&wheel(&["pane", "start", &second, "agent"])?)?;
+    let second_agent = started["agent"].as_str().unwrap_or_default().to_owned();
+    let mut listed = Value::Null;
+    for _ in 0..150 {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        if window.update(cx, |c, _, _| c.transcripts.contains_key(&second_agent))? && convs_now(cx)?.is_null() {
+            window.update(cx, |c, _, _| c.open_conversations(&second))?;
+        }
+        listed = convs_now(cx)?;
+        if listed["listing"] == "loaded" && listed["pane"] == second.as_str() {
+            break;
+        }
+    }
+    let row = listed["rows"].as_array().and_then(|r| r.iter().find(|r| r["id"] == old_id.as_str()).cloned()).unwrap_or_default();
+    ensure!(row["open_in"] == agent_pane.as_str(), "the second pane's row for {old_id} is not marked open in {agent_pane}: {listed}");
+    let mut bounds = None;
+    for _ in 0..20 {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        draw(window, None, cx)?;
+        bounds = window.update(cx, |c, _, _| c.control_bounds(&second_agent, &format!("conversation:{old_id}")))?;
+        if bounds.is_some() {
+            break;
+        }
+    }
+    draw(window, Some(output.join("client-conversation-open-elsewhere.png")), cx)?;
+    let bounds = bounds.ok_or_else(|| anyhow::anyhow!("the open-elsewhere row for {old_id} was not drawn"))?;
+    press(&native, bounds);
+    let mut focused = None;
+    for _ in 0..50 {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        focused = window.update(cx, |c, _, _| c.focus.current.clone())?;
+        if focused.as_deref() == Some(agent_pane.as_str()) && convs_now(cx)?.is_null() {
+            break;
+        }
+    }
+    ensure!(focused.as_deref() == Some(agent_pane.as_str()) && convs_now(cx)?.is_null(), "pressing the open-elsewhere row left focus on {focused:?}, popover {}", convs_now(cx)?);
+    wheel(&["pane", "close", &second])?;
+    let report = json!({"marked": row["open_in"], "focused": focused});
+    Ok((Run { connection, layouts, window, native, markers, output }, report))
 }
 
 /// The Conversations popover drops a page of a listing a newer one replaced, and a search pages

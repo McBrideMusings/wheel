@@ -344,6 +344,23 @@ final class PhoneModel {
         daemonHTTP().map { Uploads(client: $0.client, daemon: $0.url, token: $0.token) }
     }
 
+    /// The client that answers the daemon's renders with their bytes, with this device's current credential.
+    private func renders() -> Renders? {
+        daemonHTTP().map { Renders(client: $0.client, daemon: $0.url, token: $0.token) }
+    }
+
+    /// Answer render `id` with `data` (a PNG, or with `film` a movie) over HTTP; when it cannot be
+    /// sent, the daemon hears why on the socket.
+    private func answerRender(id: UInt64, data: Data, film: (frames: UInt64, millis: UInt64)? = nil) async {
+        guard let renders = renders() else { return }
+        do {
+            try await renders.answer(id: id, data: data, film: film)
+        } catch {
+            Log.info("render \(id): the picture did not reach the daemon: \(error.localizedDescription)")
+            client?.send(.renderRefused(id: id, message: "the picture did not reach wheeld: \(error.localizedDescription)"))
+        }
+    }
+
     /// An HTTP connection to the connected Mac, pinned to its certificate, with this device's
     /// current credential.
     private func daemonHTTP() -> (client: PinnedHTTP, url: URL, token: String)? {
@@ -903,13 +920,12 @@ final class PhoneModel {
                 return
             }
             Task { [weak self] in
-                let reply: ClientMsg = switch await browser.run(op, arg: arg) {
-                case let .text(text): .inspected(id: id, text: text)
-                case let .png(png): .rendered(id: id, png: png)
-                case let .film(film): .recorded(id: id, mov: film.mov, frames: film.frames, millis: film.millis)
-                case let .refused(message): .renderRefused(id: id, message: message)
+                switch await browser.run(op, arg: arg) {
+                case let .text(text): self?.client?.send(.inspected(id: id, text: text))
+                case let .png(png): await self?.answerRender(id: id, data: png)
+                case let .film(film): await self?.answerRender(id: id, data: film.mov, film: (film.frames, film.millis))
+                case let .refused(message): self?.client?.send(.renderRefused(id: id, message: message))
                 }
-                self?.client?.send(reply)
             }
         case let .renderPane(id, pane, full):
             guard let browser = browsers[pane] else {
@@ -917,11 +933,10 @@ final class PhoneModel {
                 return
             }
             Task { [weak self] in
-                let reply: ClientMsg = switch await browser.shot(full: full) {
-                case let .success(png): .rendered(id: id, png: png)
-                case let .failure(refusal): .renderRefused(id: id, message: refusal.message)
+                switch await browser.shot(full: full) {
+                case let .success(png): await self?.answerRender(id: id, data: png)
+                case let .failure(refusal): self?.client?.send(.renderRefused(id: id, message: refusal.message))
                 }
-                self?.client?.send(reply)
             }
         case let .termAttached(_, id, replayBytes):
             guard attachedTerms.contains(id) else { return }

@@ -325,7 +325,7 @@ fn new_client(
 fn attach_host(cx: &mut App, window: view::ClientWindow, client: gpui::Entity<view::Client>, hidden: bool) -> Result<()> {
     // The pane host speaks first for a browser pane (its state, its reports) and when it answers a
     // daemon request the view relayed: those frames come through this channel.
-    let (frames, mut incoming) = futures::channel::mpsc::unbounded::<String>();
+    let (frames, mut incoming) = futures::channel::mpsc::unbounded::<wheel_gpui_core::native::Frame>();
     gpui::AnyWindowHandle::from(window).update(cx, |_, window, cx| -> Result<()> {
         let RawWindowHandle::AppKit(handle) = window.window_handle().map_err(|e| anyhow::anyhow!("{e:?}"))?.as_raw() else {
             anyhow::bail!("not an AppKit window")
@@ -341,7 +341,7 @@ fn attach_host(cx: &mut App, window: view::ClientWindow, client: gpui::Entity<vi
     cx.spawn(async move |cx| {
         while let Some(frame) = incoming.next().await {
             if client.update(cx, |client, cx| {
-                client.on_native(&frame, cx);
+                client.on_native(frame, cx);
                 cx.notify();
             }).is_err() {
                 return;
@@ -808,6 +808,18 @@ pub fn deliver(cx: &mut App, window: view::ClientWindow, event: daemon::Event) -
 /// when the window is gone, and then a window command it carried goes unanswered: there is no
 /// connection left to answer on, and wheeld gives up on it after its wait.
 fn deliver_to(cx: &mut App, window: view::ClientWindow, via: &gpui::Entity<view::Client>, event: daemon::Event) -> Result<bool> {
+    // No window draws the pane wheeld wants a picture of: this one draws it alone, unseen.
+    if let daemon::Event::DrawAlone { id, pane, full } = event {
+        view::draw_alone(cx, via.clone(), id, pane, full);
+        return Ok(false);
+    }
+    // A window nobody sees, drawing one pane for a shot, follows no request to show something.
+    if let daemon::Event::Message(message) = &event
+        && matches!(message.as_ref(), ServerMsg::SpaceFocused { .. })
+        && via.read(cx).is_solo()
+    {
+        return Ok(false);
+    }
     if let daemon::Event::Message(message) = &event
         && let ServerMsg::WindowRequest { id, command } = message.as_ref()
     {

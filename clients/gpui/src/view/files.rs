@@ -591,7 +591,7 @@ impl Client {
         };
         let text = editor.read(cx).value().to_string();
         open.saving = true;
-        let write = wheel_proto::fetch::Put { pane: pane.to_owned(), path: open.path.clone(), if_match: open.etag.clone(), body: text.clone().into_bytes() };
+        let write = wheel_proto::fetch::Put { target: wheel_proto::fetch::pane_target(pane, &open.path), if_match: open.etag.clone(), body: text.clone().into_bytes() };
         let (endpoint, connection, pane, path) = (self.endpoint.clone(), self.files.connection, pane.to_owned(), open.path.clone());
         let started = Instant::now();
         let (done, answer) = futures::channel::oneshot::channel();

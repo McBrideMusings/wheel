@@ -12,6 +12,9 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use wheel_proto::ServerMsg;
 
+/// What a window answers a render of a pane it does not draw.
+pub const NOT_SHOWN: &str = "not shown";
+
 /// A request id's low bits: what the subscriber chose. The high bits name the subscriber.
 const SHIFT: u32 = 40;
 const MASK: u64 = (1 << SHIFT) - 1;
@@ -53,7 +56,18 @@ struct Held {
     render_offered: BTreeSet<u32>,
     window_offered: BTreeSet<u32>,
     /// A `render_pane` or `inspect_pane` sent to several subscribers: who has not answered yet.
-    renders: HashMap<u64, BTreeSet<u32>>,
+    renders: HashMap<u64, Render>,
+    /// Subscribers streaming each term: wheeld keeps one stream per term per socket.
+    terms: HashMap<String, BTreeSet<u32>>,
+}
+
+/// A render or inspect request waiting on the subscribers it was sent to.
+#[derive(Debug)]
+struct Render {
+    left: BTreeSet<u32>,
+    /// A `render_pane` no window has refused for good yet: its pane and `full`. When every window
+    /// says it does not show the pane, one of them draws it alone in a window never shown.
+    alone: Option<(String, bool)>,
 }
 
 #[derive(Default)]
@@ -62,6 +76,8 @@ pub struct Router {
     held: Held,
     /// Frames the router itself owes wheeld in answer to what it received ([`Router::take_back`]).
     back: Vec<String>,
+    /// Events the router owes a subscriber ([`Router::take_tells`]).
+    tells: Vec<(u32, Event)>,
 }
 
 impl Router {
@@ -69,6 +85,7 @@ impl Router {
     pub fn reset(&mut self) {
         self.held = Held::default();
         self.back.clear();
+        self.tells.clear();
     }
 
     pub fn join(&mut self, n: u32, events: fmpsc::UnboundedSender<Event>) {
@@ -97,13 +114,19 @@ impl Router {
         }
         held.feeds.retain(|_, h| !h.is_empty());
         held.procs.retain(|(s, _)| *s != n);
+        for (term, holders) in &mut held.terms {
+            if holders.remove(&n) && holders.is_empty() {
+                out.push(json!({"op": "term_detach", "id": term}).to_string());
+            }
+        }
+        held.terms.retain(|_, h| !h.is_empty());
         out.extend(self.procs_change());
         self.held.render_offered.remove(&n);
         self.held.window_offered.remove(&n);
         // A render waiting on the one who left: its silence is a refusal.
         let ids: Vec<u64> = self.held.renders.keys().copied().collect();
         for id in ids {
-            out.extend(self.refused(id, n, "not shown"));
+            out.extend(self.refused(id, n, NOT_SHOWN));
         }
         out
     }
@@ -128,14 +151,33 @@ impl Router {
     }
 
     /// Subscriber `n` refused render `id` (or left): wheeld hears the refusal once every
-    /// subscriber asked has refused.
+    /// subscriber asked has refused. A `render_pane` every window refused as not shown goes on to
+    /// one window, which draws the pane alone where nobody sees it ([`Event::DrawAlone`]).
     fn refused(&mut self, id: u64, n: u32, message: &str) -> Option<String> {
         let waiting = self.held.renders.get_mut(&id)?;
-        if !waiting.remove(&n) || !waiting.is_empty() {
+        if !waiting.left.remove(&n) || !waiting.left.is_empty() {
+            return None;
+        }
+        let drawer = self.held.render_offered.iter().copied().find(|d| self.subscribers.get(d).is_some_and(|events| !events.is_closed()));
+        if message == NOT_SHOWN
+            && let (Some((pane, full)), Some(drawer)) = (waiting.alone.take(), drawer)
+        {
+            waiting.left.insert(drawer);
+            self.tells.push((drawer, Event::DrawAlone { id, pane, full }));
             return None;
         }
         self.held.renders.remove(&id);
         Some(json!({"op": "render_refused", "id": id, "message": message}).to_string())
+    }
+
+    /// A subscriber answered render `id` with its bytes, over HTTP: nobody else answers it.
+    pub fn answered(&mut self, id: u64) {
+        self.held.renders.remove(&id);
+    }
+
+    /// The events owed to subscribers: a render handed to one of them.
+    pub fn take_tells(&mut self) -> Vec<(u32, Event)> {
+        std::mem::take(&mut self.tells)
     }
 
     /// Subscriber `n` sends `text`.
@@ -201,6 +243,19 @@ impl Router {
             "window_offer" => {
                 held.window_offered.insert(n);
             }
+            // One stream per term per socket: the last window to let go detaches it.
+            "term_attach" => {
+                held.terms.entry(s(&frame, "id")).or_default().insert(n);
+            }
+            "term_detach" => {
+                let term = s(&frame, "id");
+                let Some(holders) = held.terms.get_mut(&term) else { return Outgoing::Hold };
+                holders.remove(&n);
+                if !holders.is_empty() {
+                    return Outgoing::Hold;
+                }
+                held.terms.remove(&term);
+            }
             "render_refused" => {
                 let id = frame.get("id").and_then(Value::as_u64).unwrap_or_default();
                 if held.renders.contains_key(&id) {
@@ -208,7 +263,7 @@ impl Router {
                     return self.refused(id, n, &message).map_or(Outgoing::Hold, Outgoing::Send);
                 }
             }
-            "rendered" | "inspected" | "recorded" => {
+            "inspected" => {
                 if let Some(id) = frame.get("id").and_then(Value::as_u64) {
                     held.renders.remove(&id);
                 }
@@ -251,7 +306,11 @@ impl Router {
                 if asked.is_empty() {
                     return vec![];
                 }
-                self.held.renders.insert(*id, asked.clone());
+                let alone = match &message {
+                    ServerMsg::RenderPane { pane, full, .. } => Some((pane.clone(), *full)),
+                    _ => None,
+                };
+                self.held.renders.insert(*id, Render { left: asked.clone(), alone });
                 return to(asked.into_iter().collect(), message);
             }
             ServerMsg::Agent { agent, .. } => {
@@ -456,8 +515,71 @@ mod tests {
         sent(r.outgoing(2, r#"{"op":"render_offer"}"#));
         let (m, raw) = msg(json!({"ev":"render_pane","id":4,"pane":"p"}));
         assert_eq!(r.incoming(m, &raw).len(), 2);
+        assert_eq!(r.outgoing(1, r#"{"op":"render_refused","id":4,"message":"the view has no size"}"#), Outgoing::Hold);
+        assert_eq!(sent(r.outgoing(2, r#"{"op":"render_refused","id":4,"message":"the view has no size"}"#))["id"], 4);
+        assert!(r.take_tells().is_empty());
+        // A browser's inspect that no window shows is refused: only a live browser answers it.
+        let (m, raw) = msg(json!({"ev":"inspect_pane","id":5,"pane":"p","action":"eval","arg":"1"}));
+        assert_eq!(r.incoming(m, &raw).len(), 2);
+        assert_eq!(r.outgoing(1, r#"{"op":"render_refused","id":5,"message":"not shown"}"#), Outgoing::Hold);
+        assert_eq!(sent(r.outgoing(2, r#"{"op":"render_refused","id":5,"message":"not shown"}"#))["message"], "not shown");
+        assert!(r.take_tells().is_empty());
+    }
+
+    #[test]
+    fn a_pane_no_window_shows_is_drawn_alone_by_one_window_whose_answer_reaches_wheeld() {
+        let (mut r, _rx) = router(2);
+        sent(r.outgoing(1, r#"{"op":"render_offer"}"#));
+        sent(r.outgoing(2, r#"{"op":"render_offer"}"#));
+        let (m, raw) = msg(json!({"ev":"render_pane","id":4,"pane":"p","full":true}));
+        assert_eq!(r.incoming(m, &raw).len(), 2);
+        assert_eq!(r.outgoing(2, r#"{"op":"render_refused","id":4,"message":"not shown"}"#), Outgoing::Hold);
         assert_eq!(r.outgoing(1, r#"{"op":"render_refused","id":4,"message":"not shown"}"#), Outgoing::Hold);
-        assert_eq!(sent(r.outgoing(2, r#"{"op":"render_refused","id":4,"message":"not shown"}"#))["id"], 4);
+        let tells = r.take_tells();
+        assert!(matches!(tells.as_slice(), [(1, Event::DrawAlone { id: 4, pane, full: true })] if pane == "p"), "{tells:?}");
+        // The drawer's refusal is wheeld's answer; it is handed on no further.
+        assert_eq!(sent(r.outgoing(1, r#"{"op":"render_refused","id":4,"message":"not shown"}"#))["id"], 4);
+        assert!(r.take_tells().is_empty());
+        // A drawer that answers (its bytes over HTTP) ends the request.
+        let (m, raw) = msg(json!({"ev":"render_pane","id":6,"pane":"p"}));
+        r.incoming(m, &raw);
+        r.outgoing(1, r#"{"op":"render_refused","id":6,"message":"not shown"}"#);
+        r.outgoing(2, r#"{"op":"render_refused","id":6,"message":"not shown"}"#);
+        assert_eq!(r.take_tells().len(), 1);
+        r.answered(6);
+        assert!(r.held.renders.is_empty());
+    }
+
+    #[test]
+    fn a_drawer_that_leaves_refuses_and_a_window_leaving_last_hands_the_render_on() {
+        let (mut r, _rx) = router(2);
+        sent(r.outgoing(1, r#"{"op":"render_offer"}"#));
+        sent(r.outgoing(2, r#"{"op":"render_offer"}"#));
+        let (m, raw) = msg(json!({"ev":"render_pane","id":4,"pane":"p"}));
+        r.incoming(m, &raw);
+        r.outgoing(1, r#"{"op":"render_refused","id":4,"message":"not shown"}"#);
+        // The last window asked leaves without answering: the one left draws it.
+        assert!(r.leave(2).is_empty());
+        assert!(matches!(r.take_tells().as_slice(), [(1, Event::DrawAlone { id: 4, .. })]));
+        let refused: Vec<Value> = r.leave(1).iter().map(|t| serde_json::from_str(t).unwrap()).collect();
+        assert_eq!(refused, [json!({"op":"render_refused","id":4,"message":"not shown"})]);
+    }
+
+    #[test]
+    fn a_term_detaches_only_when_its_last_window_lets_go() {
+        let (mut r, _rx) = router(2);
+        let attach = r#"{"op":"term_attach","id":"t1"}"#;
+        let detach = r#"{"op":"term_detach","id":"t1"}"#;
+        sent(r.outgoing(1, attach));
+        // A second attach goes to wheeld, whose replay redraws both.
+        sent(r.outgoing(2, attach));
+        assert_eq!(r.outgoing(2, detach), Outgoing::Hold);
+        assert_eq!(sent(r.outgoing(1, detach))["op"], "term_detach");
+        // A window that leaves holding a term no other holds detaches it.
+        sent(r.outgoing(2, attach));
+        sent(r.outgoing(1, attach));
+        assert!(r.leave(1).is_empty());
+        assert_eq!(r.leave(2), vec![json!({"op":"term_detach","id":"t1"}).to_string()]);
     }
 
     #[test]

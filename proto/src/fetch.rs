@@ -1,5 +1,6 @@
-//! A client's `GET /file`: the bytes of a picture or video on a wheeld's machine, over HTTP on the
-//! same address, with the same token and the same TLS trust as that client's socket.
+//! A client's file bytes over HTTP on its wheeld's address, with the same token and the same TLS
+//! trust as that client's socket: `GET /file` reads a picture or video on wheeld's machine, and
+//! `PUT /render/<id>` answers a render with the picture or movie the client made.
 
 use std::time::Duration;
 
@@ -55,16 +56,15 @@ fn target(ask: &Ask) -> String {
 }
 
 /// `/file?pane=…&path=…`.
-fn pane_target(pane: &str, path: &str) -> String {
+pub fn pane_target(pane: &str, path: &str) -> String {
     format!("/file?pane={}&path={}", query_value(pane), query_value(path))
 }
 
-/// One write to a Files pane's file: `body` as the whole file, guarded by `if_match`, the `etag`
-/// the writer read (none only for a file that does not exist yet).
+/// One `PUT`: `body` sent to `target` (a Files pane's file is [`pane_target`]), guarded by
+/// `if_match`, the `etag` the writer read, when it names one.
 #[derive(Clone, Debug, Default)]
 pub struct Put {
-    pub pane: String,
-    pub path: String,
+    pub target: String,
     pub if_match: Option<String>,
     pub body: Vec<u8>,
 }
@@ -86,12 +86,14 @@ pub async fn get(io: Box<dyn Io>, authority: &str, token: &str, ask: &Ask) -> Re
     exchange(io, authority, request).await
 }
 
-/// `PUT /file?pane=…&path=…` over `io`. The reply's `etag` is the version written; a 412 says the
-/// file moved on since `if_match`.
+/// Send `put` over `io`, an open stream to the wheeld whose address is `authority`. For a Files
+/// pane's file the reply's `etag` is the version written, and a 412 says the file moved on since
+/// `if_match`.
 pub async fn put(io: Box<dyn Io>, authority: &str, token: &str, put: Put) -> Result<Reply, String> {
-    let mut request = hyper::Request::put(pane_target(&put.pane, &put.path))
+    let mut request = hyper::Request::put(put.target)
         .header("host", authority)
-        .header("authorization", format!("Bearer {token}"));
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-length", put.body.len());
     if let Some(tag) = &put.if_match {
         request = request.header("if-match", tag);
     }
@@ -136,28 +138,26 @@ pub fn get_blocking(
     token: &str,
     ask: &Ask,
 ) -> Result<Reply, String> {
-    let ask = ask.clone();
-    let token = token.to_owned();
-    blocking(socket_url, tls, move |io, authority| async move { get(io, &authority, &token, &ask).await })
+    blocking(socket_url, tls, async |io, authority| get(io, authority, token, ask).await)
 }
 
-/// [`put`] for a caller with no async runtime, as [`get_blocking`] asks.
+/// [`put`] for a caller with no async runtime, as [`get_blocking`] reaches wheeld.
 pub fn put_blocking(
     socket_url: &str,
     tls: Option<rustls::ClientConfig>,
     token: &str,
     write: Put,
 ) -> Result<Reply, String> {
-    let token = token.to_owned();
-    blocking(socket_url, tls, move |io, authority| async move { put(io, &authority, &token, write).await })
+    blocking(socket_url, tls, async |io, authority| put(io, authority, token, write).await)
 }
 
-/// Connect to the wheeld at `socket_url` and run `send` over the stream, within [`DEADLINE`].
-fn blocking<F, Fut>(socket_url: &str, tls: Option<rustls::ClientConfig>, send: F) -> Result<Reply, String>
-where
-    F: FnOnce(Box<dyn Io>, String) -> Fut,
-    Fut: std::future::Future<Output = Result<Reply, String>>,
-{
+/// Open a stream to the wheeld whose socket is at `socket_url` and run `request` on it, on a
+/// runtime of its own, within [`DEADLINE`].
+fn blocking<T>(
+    socket_url: &str,
+    tls: Option<rustls::ClientConfig>,
+    request: impl AsyncFnOnce(Box<dyn Io>, &str) -> Result<T, String>,
+) -> Result<T, String> {
     let (secure, rest) = match socket_url.split_once("://") {
         Some(("ws", rest)) => (false, rest),
         Some(("wss", rest)) => (true, rest),
@@ -186,7 +186,7 @@ where
                     Box::new(connector.connect(name, tcp).await.map_err(connect)?)
                 }
             };
-            send(io, authority).await
+            request(io, &authority).await
         })
         .await
         .map_err(|_| format!("wheeld at {with_port} did not answer in {}s", DEADLINE.as_secs()))?

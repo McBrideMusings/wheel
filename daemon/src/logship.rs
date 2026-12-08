@@ -70,7 +70,6 @@ const NOT_ACTIONS: &[&str] = &[
     "usage",
     "agent_wait",
     "render_offer",
-    "rendered",
     "render_refused",
     "artifact_state",
     "log",

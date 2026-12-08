@@ -26,6 +26,14 @@ impl std::ops::Deref for PluginHosts {
 }
 
 
+impl PluginHost {
+    /// The script has its source and ran, and every feed it subscribed to has answered: what it
+    /// draws now is what it shows, until its data changes.
+    pub(super) fn settled(&self) -> bool {
+        self.source_req.is_none() && self.feed_reqs.is_empty() && (self.pane.running() || self.pane.error().is_some())
+    }
+}
+
 impl PluginHosts {
     pub fn get_mut(&mut self, pane: &str) -> Option<&mut PluginHost> {
         let host = self.hosts.get_mut(pane)?;

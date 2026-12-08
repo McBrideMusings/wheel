@@ -52,7 +52,8 @@ pub enum Paint {
     Fill(Vec<Seg>, Color),
     Stroke(Vec<Seg>, Color, f64),
     Text { text: String, font: CanvasFont, color: Color, transform: Affine, x: f64, y: f64 },
-    Image { data: String, width: usize, height: usize, rect: [f64; 4], transform: Affine, alpha: f64 },
+    /// `key` names the image's bytes in [`crate::images`].
+    Image { key: String, width: usize, height: usize, rect: [f64; 4], transform: Affine, alpha: f64 },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -212,7 +213,8 @@ fn command(item: &Json) -> Option<Command> {
             if rest.len() != 7 {
                 return None;
             }
-            let data = rest[0].as_str()?.to_owned();
+            // The image by its key; its bytes are in `crate::images`.
+            let data = crate::images::key_in(&rest[0])?.to_owned();
             let v: Vec<f64> = rest[1..].iter().map(Json::as_f64).collect::<Option<_>>()?;
             // The sizes the Luau side allows: whole numbers 1...2048.
             let side = |s: f64| (1. ..=2048.).contains(&s) && s == s.round();
@@ -344,7 +346,7 @@ pub fn replay(commands: &[Command]) -> Vec<Paint> {
             Command::Scale(x, y) => st.transform = t.then(&Affine([*x, 0., 0., *y, 0., 0.])),
             Command::Rotate(a) => st.transform = t.then(&Affine([a.cos(), a.sin(), -a.sin(), a.cos(), 0., 0.])),
             Command::FillText(text, x, y) => paints.push(Paint::Text { text: text.clone(), font: st.font, color: st.fill.times(st.alpha), transform: t, x: *x, y: *y }),
-            Command::DrawImage(data, iw, ih, x, y, w, h) => paints.push(Paint::Image { data: data.clone(), width: *iw, height: *ih, rect: [*x, *y, *w, *h], transform: t, alpha: st.alpha }),
+            Command::DrawImage(data, iw, ih, x, y, w, h) => paints.push(Paint::Image { key: data.clone(), width: *iw, height: *ih, rect: [*x, *y, *w, *h], transform: t, alpha: st.alpha }),
         }
     }
     paints
@@ -778,7 +780,7 @@ mod tests {
 
     #[test]
     fn commands_with_wrong_arguments_drop() {
-        let list = json!([["moveTo", 1, 2], ["lineTo", 1], ["arc", 0, 0, 5, 0, 1, "no"], ["set", "fillStyle", "accent"], ["drawImage", "AA", 0, 1, 0, 0, 1, 1], ["fillText", "a", 3, 4]]);
+        let list = json!([["moveTo", 1, 2], ["lineTo", 1], ["arc", 0, 0, 5, 0, 1, "no"], ["set", "fillStyle", "accent"], ["drawImage", {"image": "k"}, 0, 1, 0, 0, 1, 1], ["fillText", "a", 3, 4]]);
         assert_eq!(commands(list.as_array().unwrap()), vec![Command::MoveTo(1., 2.), Command::FillStyle("accent".into()), Command::FillText("a".into(), 3., 4.)]);
     }
 
