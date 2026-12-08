@@ -6,17 +6,24 @@
 # agent whose reply names B's files. Then:
 #   - the Files pane card's Open copies B's file to ~/Library/Caches/Wheel/remote/<B>/<path>, and
 #     a write to that copy (what an app's save does) reaches B; once B's file moves on, a write to
-#     the copy is refused (412) and B keeps its own;
+#     the copy is refused (412) and B keeps its own, and Download then says the Mac's copy holds
+#     edits B has not taken;
 #   - the chat link's menu has no Show in Finder for B's file; Open in ▸ Default app copies it and
 #     a save to the copy reaches B; Show in Finder and the card's Reveal are refused;
 #   - Open on B's video signs a link, and the link streams the file by range with no token;
-#   - a script is never copied to be opened, since opening runs it.
+#   - a script is never copied to be opened, since opening runs it;
+#   - a link to a file B has since deleted raises a notice that it did not open;
+#   - a link naming ~/ opens B's home's file (B's wheeld runs with a HOME of its own), and a save to
+#     its copy reaches B;
+#   - relaunched under a scratch HOME and paired with B over its pinned (self-signed) https route,
+#     Open on B's video copies it rather than signing a link, since macOS's players do not trust
+#     the pin.
 # The hidden app launches no app: it records what it would have opened. Exits 0 with SKIP when ssh
 # to 127.0.0.1 needs a prompt. Prints PASS or FAIL per check; kills what it starts by pid.
 #
 #   .claude/skills/project-verify/tools/files-open-remote.sh [path to Wheel.app]
 #   # default clients/gpui/target/app/Wheel.app; run after `python3 clients/gpui/tools/build.py release`
-#   # and `cargo build -p wheeld -p wheel --bin wheel-fake-agent`
+#   # and `cargo build -p wheeld -p wheel-cli`
 set -u
 ROOT=$(cd "$(dirname "$0")/../../../.." && pwd)
 APP=${1:-$ROOT/clients/gpui/target/app/Wheel.app}
@@ -52,7 +59,8 @@ start() {
   echo "wheeld in $1 never listened"
 }
 on() { local d=$1 p=$2; shift 2; env -u WHEEL_PANE -u WHEEL_SPACE "$WHEEL" --url "ws://127.0.0.1:$p/ws" --token-file "$d/support/token" "$@"; }
-debug() { curl -s -X "$1" -H "Authorization: Bearer $(cat "$T/a/support/token")" "http://127.0.0.1:$DEBUG$2"; }
+# debug <method> <path> [body]: one debug-server request to the hidden app.
+debug() { curl -s -X "$1" -H "Authorization: Bearer $(cat "$T/a/support/token")" ${3:+--data-binary "$3"} "http://127.0.0.1:$DEBUG$2"; }
 field() { python3 -c "import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1]))" "$1"; }
 enc() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
 # until_true <seconds> <python expression over W2's state>: waits for it; prints the last value.
@@ -82,11 +90,14 @@ P="$T/proj"
 printf 'hello from B\n' > "$P/notes.txt"
 printf 'ab\0cd' > "$P/blob"
 printf '0123456789abcdef' > "$P/clip.mp4"
+printf 'here for now\n' > "$P/gone.txt"
 printf '#!/bin/sh\necho ran\n' > "$P/run.command"
 chmod +x "$P/run.command"
 AL=$(port); BL=$(port); BR=$(port); DEBUG=$(port)
 start "$T/a" "$AL"
-start "$T/b" "$BL" "$BR"
+mkdir -p "$T/bhome"
+printf 'in B home\n' > "$T/bhome/home-notes.txt"
+HOME="$T/bhome" start "$T/b" "$BL" "$BR"
 B_ID=$(on "$T/b" "$BL" status --json | field "d['host']['id']")
 SA=$(on "$T/a" "$AL" space new "$T" --name on-a)
 SB=$(on "$T/b" "$BL" space new "$P" --name on-b)
@@ -152,9 +163,12 @@ click files-card-open
 [ "$(until_true 10 "any('files $PF: open: ' in l for l in d['log'][-5:])")" = True ] || fail "Open again was not pressed"
 sleep 1
 [ "$(tr -d '\0' < "$COPY")" = 'a stale save' ] && pass "Open again keeps the refused save on this Mac" || fail "Open again replaced the copy with: $(tr -d '\0' < "$COPY")"
+[ "$(until_true 10 "'files-card-download' in $F['frames']")" = True ] || fail "the card has no Download"
+click files-card-download
+[ "$(until_true 10 "$F['open'] and 'holds edits its host has not taken' in ($F['open']['note'] or '')")" = True ] && pass "Download says the Mac's copy holds edits B has not taken" || fail "the card's note after Download: $(debug GET "/state?window=$W2" | field "$F['open']['note']")"
 
 # The chat's file links.
-on "$T/b" "$BL" agent send "$AG" "$REAL/notes.txt $REAL/clip.mp4 $REAL/run.command" > "$T/send.txt" 2>&1
+on "$T/b" "$BL" agent send "$AG" "$REAL/notes.txt $REAL/clip.mp4 $REAL/run.command $REAL/gone.txt ~/home-notes.txt" > "$T/send.txt" 2>&1
 # link <path> <do> [item]: the debug route on the link to <path>, which the chat shows as its name.
 link() { debug POST "/link?window=$W2&agent=$AG&label=$(enc "$(basename "$1")")&do=$2${3:+&item=$3}"; }
 for _ in $(seq 1 50); do link "$REAL/notes.txt" menu > "$T/link.out" 2>&1; grep -q '"link_menu"' "$T/link.out" && break; sleep 0.2; done
@@ -194,6 +208,45 @@ case "$STREAM" in "http://127.0.0.1:"*/file/link/*/clip.mp4) pass "the link is o
 # A script is not fetched to be run.
 link "$REAL/run.command" menu open-default > /dev/null
 [ "$(debug GET "/state?window=$W2" | field "d['link_menu']['last'].get('refused')")" = "opening it would run it" ] && [ ! -e "$CACHE$REAL/run.command" ] && pass "a Terminal script on B is never copied to be opened" || fail "run.command: $(debug GET "/state?window=$W2" | field "d['link_menu']['last']")"
+
+# A file B deleted after the reply named it: the copy fails and a notice says it did not open.
+link "$REAL/gone.txt" menu > /dev/null
+rm "$P/gone.txt"
+link "$REAL/gone.txt" menu open-default > /dev/null
+[ "$(until_true 15 "any(t['id'] == 'open-file:$REAL/gone.txt' for t in d['toasts'])")" = True ] && pass "a link to a file B has since deleted raises a notice that it did not open" || fail "no notice for gone.txt: $(debug GET "/state?window=$W2" | field "[t['id'] for t in d['toasts']]")"
+
+# ~/ is B's home, not this Mac's.
+link "~/home-notes.txt" menu open-default > /dev/null
+[ "$(until_true 15 "any(c['local'].endswith('/home-notes.txt') and c['local'].startswith('$CACHE/') and not c['busy'] for c in d['opened_files']['copies'])")" = True ] && pass "a ~/ link copies the file from B's home" || fail "~/home-notes.txt: $(debug GET "/state?window=$W2" | field "d['opened_files']")"
+HOMECOPY=$(debug GET "/state?window=$W2" | field "next(c['local'] for c in d['opened_files']['copies'] if c['local'].endswith('/home-notes.txt'))")
+[ "$(cat "$HOMECOPY" 2>/dev/null)" = 'in B home' ] && pass "the copy holds B's home file" || fail "the ~/ copy at $HOMECOPY holds: $(cat "$HOMECOPY" 2>&1)"
+printf 'saved to B home\n' > "$HOMECOPY"
+until_file 10 "$T/bhome/home-notes.txt" 'saved to B home' && pass "a save to the ~/ copy reaches B's home" || fail "B's home-notes.txt: $(cat "$T/bhome/home-notes.txt")"
+debug GET "/state?window=$W2" > "$T/state-ssh.json"
+
+# A pinned https route: macOS's players do not trust the pin, so B's video is copied, not streamed.
+# Under a scratch HOME the app keeps B's credential in a file, never the Keychain.
+kill "$APP_PID" 2>/dev/null; wait "$APP_PID" 2>/dev/null
+# A build that predates the credential file would ask the Keychain under the scratch HOME, which
+# puts "Keychain Not Found" on the person's screen (mac-lib.sh refuses it the same way).
+grep -qa wheel-gpui-server-credentials.json "$APP/Contents/MacOS/Wheel" || { fail "refusing the pinned-route launch: $APP predates the scratch-HOME credential file; rebuild it"; exit "$FAILS"; }
+mkdir -p "$T/mhome"
+echo '[]' > "$T/servers-https.json"
+WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$AL/ws" WHEEL_TOKEN_FILE="$T/a/support/token" HOME="$T/mhome" \
+  WHEEL_GPUI_SERVERS_FILE="$T/servers-https.json" WHEEL_GPUI_WINDOWS_FILE="$T/windows-https.json" \
+  "$APP/Contents/MacOS/Wheel" --space "$SA" > "$T/app-https.out" 2>&1 &
+APP_PID=$!
+PIDS+=($APP_PID)
+for _ in $(seq 1 100); do debug GET /state > /dev/null 2>&1 && break; sleep 0.2; done
+PAIRED=$(debug POST "/servers/pair?name=pinned" "$(on "$T/b" "$BL" remote pair --address 127.0.0.1)")
+[ "$(field "[a['route'] for s in d if s['id'] == '$B_ID' for a in s['addresses']]" < "$T/servers-https.json")" = "['https']" ] && [ "$(field "all(a.get('fingerprint') for s in d if s['id'] == '$B_ID' for a in s['addresses'])" < "$T/servers-https.json")" = True ] && pass "the app pairs with B over its pinned https route" || fail "https pairing: $PAIRED $(cat "$T/servers-https.json")"
+W2=$(debug POST "/servers/window?server=$B_ID" | field "d.get('window')")
+[ "$(until_true 20 "d['connection'] == 'connected' and d['window_server'] == '$B_ID'")" = True ] || fail "window $W2 never reached B over https: $(tail -3 "$T/app-https.out")"
+PINCACHE="$T/mhome/Library/Caches/Wheel/remote/$B_ID"
+for _ in $(seq 1 50); do link "$REAL/clip.mp4" menu > "$T/link-https.out" 2>&1; grep -q '"link_menu"' "$T/link-https.out" && break; sleep 0.2; done
+link "$REAL/clip.mp4" menu open-default > /dev/null
+[ "$(until_true 15 "any(c['local'] == '$PINCACHE$REAL/clip.mp4' and not c['busy'] for c in d['opened_files']['copies'])")" = True ] && cmp -s "$PINCACHE$REAL/clip.mp4" "$P/clip.mp4" && pass "Open on B's video over a pinned route copies it to this Mac" || fail "pinned video: $(debug GET "/state?window=$W2" | field "d['opened_files']")"
+[ "$(debug GET "/state?window=$W2" | field "d['opened_files']['last_stream']")" = None ] && pass "no link is signed for the pinned route's video" || fail "a link was signed: $(debug GET "/state?window=$W2" | field "d['opened_files']['last_stream']")"
 
 # What the window held at the end, its log included, for reading a failure.
 debug GET "/state?window=$W2" > "$T/state.json"
