@@ -126,6 +126,7 @@ pub fn kind_tile(kind: &str, harness: Option<&str>) -> Tile {
         "agent" => "AI",
         "web" => "≡",
         "plugin" => "◇",
+        "files" => "F",
         "browser" => return Tile::Glyph(tab_icons::own("browser")),
         _ => return Tile::Glyph(tab_icons::own("terminal")),
     })
@@ -573,7 +574,7 @@ mod tests {
     fn a_tile_names_the_harness_then_the_program_then_the_kind() {
         let leaf = |kind: &str, harness: Option<&str>, program: Option<&str>| Leaf {
             id: "p".into(), kind: kind.into(), label: String::new(), term: None, url: None, scope: None, agent: None,
-            harness: harness.map(Into::into), name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false,
+            harness: harness.map(Into::into), name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, files: None,
             program: program.map(|name| wheel_proto::TermProgram { name: name.into(), path: String::new(), argv0: name.into(), script: None }),
         };
         assert_eq!(tile(&leaf("agent", Some("claude"), None)).name(), "claude");
@@ -585,6 +586,7 @@ mod tests {
         assert_eq!(tile(&leaf("browser", None, None)).name(), "browser");
         assert_eq!(tile(&leaf("web", None, Some("nvim"))).name(), "≡", "only a terminal's program counts");
         assert_eq!(tile(&leaf("agent", Some("gemini-cli"), None)).name(), "AI");
+        assert_eq!(tile(&leaf("files", None, None)).name(), "F");
     }
 
     #[test]

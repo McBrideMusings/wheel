@@ -407,7 +407,7 @@ mod tests {
     #[test]
     fn open_in_finds_another_pane_on_the_conversation() {
         use crate::layout::{Leaf, Mirror};
-        let leaf = |id: &str, kind: &str, visited: &[&str]| Leaf { id: id.into(), kind: kind.into(), label: String::new(), term: None, url: None, scope: None, agent: None, harness: None, status: None, name: None, title: None, mirror: None, visited: visited.iter().map(|v| (*v).to_owned()).collect(), quiet: false, program: None };
+        let leaf = |id: &str, kind: &str, visited: &[&str]| Leaf { id: id.into(), kind: kind.into(), label: String::new(), term: None, url: None, scope: None, agent: None, harness: None, status: None, name: None, title: None, mirror: None, visited: visited.iter().map(|v| (*v).to_owned()).collect(), quiet: false, program: None, files: None };
         let mut mirror = leaf("p4", "agent", &["c"]);
         mirror.mirror = Some(Mirror { source: "p3".into(), title: String::new() });
         let panes = [leaf("p1", "agent", &["a", "b"]), mirror, leaf("p2", "agent", &["c", "a"]), leaf("p3", "terminal", &["c"])];
