@@ -1,14 +1,24 @@
-use gpui::{Context, Point, Window};
+use gpui::{Context, Point, Window, point, px};
 
 use crate::input::{
     InputState, MoveDown, MoveEnd, MoveHome, MoveLeft, MovePageDown, MovePageUp, MoveRight,
-    MoveToEnd, MoveToNextWord, MoveToPreviousWord, MoveToStart, MoveUp, RopeExt as _,
+    MoveToBeginningOfParagraph, MoveToEnd, MoveToEndOfParagraph, MoveToNextWord,
+    MoveToPreviousWord, MoveToStart, MoveUp, RopeExt as _, ScrollToBeginningOfDocument,
+    ScrollToEndOfDocument, SelectPageDown, SelectPageUp, SelectToBeginningOfParagraph,
+    SelectToEndOfParagraph,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MoveDirection {
     Up,
     Down,
+}
+
+impl MoveDirection {
+    /// The direction of a move by `lines` (negative for up).
+    fn of(lines: isize) -> Self {
+        if lines < 0 { Self::Up } else { Self::Down }
+    }
 }
 
 impl InputState {
@@ -55,31 +65,21 @@ impl InputState {
         cx.notify()
     }
 
-    /// Move the cursor vertically by one line (up or down) while preserving the column if possible.
-    ///
-    /// move_lines: Number of lines to move vertically (positive for down, negative for up).
-    pub(super) fn move_vertical(
-        &mut self,
-        move_lines: isize,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// The offset `move_lines` display lines from the cursor (negative for up), keeping the
+    /// preferred column where it can; None in a single-line input or before the first layout.
+    fn vertical_target(&self, move_lines: isize) -> Option<usize> {
         if self.mode.is_single_line() {
-            return;
+            return None;
         }
-        let Some(last_layout) = &self.last_layout else {
-            return;
-        };
+        let last_layout = self.last_layout.as_ref()?;
 
         let offset = self.cursor();
-        let was_preferred_column = self.preferred_column;
-
         let mut display_point = self.text_wrapper.offset_to_display_point(offset);
         display_point.row = display_point.row.saturating_add_signed(move_lines);
         display_point.column = 0;
         let mut new_offset = self.text_wrapper.display_point_to_offset(display_point);
 
-        if let Some((preferred_x, column)) = was_preferred_column {
+        if let Some((preferred_x, column)) = self.preferred_column {
             // Get display point again to update local_row.
             let mut next_display_point = self.text_wrapper.offset_to_display_point(new_offset);
             next_display_point.column = 0;
@@ -103,17 +103,45 @@ impl InputState {
                 new_offset = line_start_offset + column.min(max_line_len);
             }
         }
+        Some(new_offset)
+    }
 
-        self.pause_blink_cursor(cx);
-        let direction = if move_lines < 0 {
-            MoveDirection::Up
-        } else {
-            MoveDirection::Down
+    /// Move the cursor vertically by one line (up or down) while preserving the column if possible.
+    ///
+    /// move_lines: Number of lines to move vertically (positive for down, negative for up).
+    pub(super) fn move_vertical(
+        &mut self,
+        move_lines: isize,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(new_offset) = self.vertical_target(move_lines) else {
+            return;
         };
-        self.move_to(new_offset, Some(direction), cx);
+        let was_preferred_column = self.preferred_column;
+        self.pause_blink_cursor(cx);
+        self.move_to(new_offset, Some(MoveDirection::of(move_lines)), cx);
         // Set back the preferred_column
         self.preferred_column = was_preferred_column;
         cx.notify();
+    }
+
+    /// Extend the selection `move_lines` display lines, as `move_vertical` moves the cursor.
+    fn select_vertical(&mut self, move_lines: isize, cx: &mut Context<Self>) {
+        let Some(new_offset) = self.vertical_target(move_lines) else {
+            return;
+        };
+        let was_preferred_column = self.preferred_column;
+        self.pause_blink_cursor(cx);
+        self.select_to(new_offset, cx);
+        self.scroll_to(new_offset, Some(MoveDirection::of(move_lines)), cx);
+        self.preferred_column = was_preferred_column;
+    }
+
+    /// How many display lines one page moves.
+    fn page_lines(&self) -> Option<isize> {
+        let line_height = self.last_layout.as_ref()?.line_height;
+        Some((self.input_bounds.size.height / line_height) as isize)
     }
 
     pub(super) fn left(&mut self, _: &MoveLeft, _: &mut Window, cx: &mut Context<Self>) {
@@ -176,16 +204,9 @@ impl InputState {
     }
 
     pub(super) fn page_up(&mut self, _: &MovePageUp, window: &mut Window, cx: &mut Context<Self>) {
-        if self.mode.is_single_line() {
-            return;
+        if let Some(lines) = self.page_lines() {
+            self.move_vertical(-lines, window, cx);
         }
-
-        let Some(last_layout) = &self.last_layout else {
-            return;
-        };
-
-        let display_lines = (self.input_bounds.size.height / last_layout.line_height) as isize;
-        self.move_vertical(-display_lines, window, cx);
     }
 
     pub(super) fn page_down(
@@ -194,16 +215,105 @@ impl InputState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.mode.is_single_line() {
-            return;
+        if let Some(lines) = self.page_lines() {
+            self.move_vertical(lines, window, cx);
         }
+    }
 
-        let Some(last_layout) = &self.last_layout else {
-            return;
-        };
+    pub(super) fn select_page_up(&mut self, _: &SelectPageUp, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(lines) = self.page_lines() {
+            self.select_vertical(-lines, cx);
+        }
+    }
 
-        let display_lines = (self.input_bounds.size.height / last_layout.line_height) as isize;
-        self.move_vertical(display_lines, window, cx);
+    pub(super) fn select_page_down(
+        &mut self,
+        _: &SelectPageDown,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(lines) = self.page_lines() {
+            self.select_vertical(lines, cx);
+        }
+    }
+
+    /// Scroll to the top, leaving the caret and the selection where they are.
+    pub(super) fn scroll_to_beginning_of_document(
+        &mut self,
+        _: &ScrollToBeginningOfDocument,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let x = self.scroll_handle.offset().x;
+        self.update_scroll_offset(Some(point(x, px(0.))), cx);
+    }
+
+    /// Scroll to the bottom, leaving the caret and the selection where they are.
+    pub(super) fn scroll_to_end_of_document(
+        &mut self,
+        _: &ScrollToEndOfDocument,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let x = self.scroll_handle.offset().x;
+        // update_scroll_offset clamps this to the last page.
+        self.update_scroll_offset(Some(point(x, -self.scroll_size.height)), cx);
+    }
+
+    /// AppKit's moveBackward: then moveToBeginningOfParagraph:, so a caret already at a
+    /// paragraph's start goes to the start of the one before.
+    fn beginning_of_paragraph_before_cursor(&self) -> usize {
+        let offset = self.previous_boundary(self.cursor());
+        self.text.line_start_offset(self.text.offset_to_point(offset).row)
+    }
+
+    /// AppKit's moveForward: then moveToEndOfParagraph:, so a caret already at a paragraph's
+    /// end goes to the end of the one after.
+    fn end_of_paragraph_after_cursor(&self) -> usize {
+        let offset = self.next_boundary(self.cursor());
+        self.text.line_end_offset(self.text.offset_to_point(offset).row)
+    }
+
+    pub(super) fn move_to_beginning_of_paragraph(
+        &mut self,
+        _: &MoveToBeginningOfParagraph,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let offset = self.beginning_of_paragraph_before_cursor();
+        self.move_to(offset, Some(MoveDirection::Up), cx);
+    }
+
+    pub(super) fn move_to_end_of_paragraph(
+        &mut self,
+        _: &MoveToEndOfParagraph,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let offset = self.end_of_paragraph_after_cursor();
+        self.move_to(offset, Some(MoveDirection::Down), cx);
+    }
+
+    pub(super) fn select_to_beginning_of_paragraph(
+        &mut self,
+        _: &SelectToBeginningOfParagraph,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let offset = self.beginning_of_paragraph_before_cursor();
+        self.select_to(offset, cx);
+        self.scroll_to(offset, Some(MoveDirection::Up), cx);
+    }
+
+    pub(super) fn select_to_end_of_paragraph(
+        &mut self,
+        _: &SelectToEndOfParagraph,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let offset = self.end_of_paragraph_after_cursor();
+        self.select_to(offset, cx);
+        self.scroll_to(offset, Some(MoveDirection::Down), cx);
     }
 
     pub(super) fn home(&mut self, _: &MoveHome, _: &mut Window, cx: &mut Context<Self>) {
