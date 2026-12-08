@@ -58,13 +58,12 @@ kill: ## Stop a wheeld left running by `make dev`
 
 # Each deploy builds a snapshot of this checkout taken when it starts (tools/snapshot-run.sh), so a
 # commit landed mid-build never reaches the bundle; the snapshot runs the matching snapshot-* target.
-deploy-client: ## Build the GPUI client and install it as /Applications/Wheel.app, then deploy-linux; wheeld keeps running
+deploy-client: ## Build the GPUI client and install it as /Applications/Wheel.app, then deploy-linux; the Mac's wheeld keeps running
 	bash $(ROOT)/tools/snapshot-run.sh release $(MAKE) snapshot-deploy-client
 
 snapshot-deploy-client:
 	bash $(ROOT)/tools/install-app.sh release
-	bash $(ROOT)/tools/linux-server.sh deploy
-	bash $(ROOT)/tools/linux-server.sh plugins
+	$(MAKE) snapshot-deploy-linux
 
 deploy-dev: ## Build the dev GPUI client (DEV icon, .dev id, its own wheeld) and install it as /Applications/Wheel Dev.app
 	bash $(ROOT)/tools/snapshot-run.sh dev $(MAKE) snapshot-deploy-dev
@@ -72,23 +71,24 @@ deploy-dev: ## Build the dev GPUI client (DEV icon, .dev id, its own wheeld) and
 snapshot-deploy-dev:
 	bash $(ROOT)/tools/install-app.sh dev
 
-restart-server: ## Restart Wheel.app's wheeld from its bundle, then restart-server-linux; a wheeld that re-executes in place keeps its terminals (ADR-0063), the Linux host's end
+restart-server: ## Restart Wheel.app's wheeld from its bundle, then restart-server-linux; a wheeld that re-executes in place keeps its terminals (ADR-0063)
 	bash $(ROOT)/tools/restart-server.sh release
 
 restart-server-dev: ## Restart Wheel Dev.app's wheeld from its bundle
 	bash $(ROOT)/tools/restart-server.sh dev
 
-deploy-linux: ## Cross-compile wheeld and stage it on each Linux host (WHEEL_LINUX_HOSTS) without running it, then deploy-linux-plugins
+deploy-linux: ## Cross-compile wheeld, stage it on each Linux host (WHEEL_LINUX_HOSTS) and run it there (restart-server-linux), then deploy-linux-plugins
 	bash $(ROOT)/tools/snapshot-run.sh release $(MAKE) snapshot-deploy-linux
 
 snapshot-deploy-linux:
 	bash $(ROOT)/tools/linux-server.sh deploy
+	bash $(ROOT)/tools/linux-server.sh restart
 	bash $(ROOT)/tools/linux-server.sh plugins
 
 deploy-linux-plugins: ## Build this Mac's machine plugins (~/.wheel/plugins) for the Linux host and install them there
 	bash $(ROOT)/tools/linux-server.sh plugins
 
-restart-server-linux: ## Run the staged wheeld on the Linux host: its systemd --user unit restarts
+restart-server-linux: ## Run the staged wheeld on each Linux host: a running one re-executes in place and keeps its terminals; one that does not answer as the new version is rolled back
 	bash $(ROOT)/tools/linux-server.sh restart
 
 deploy-phone: ## Build the phone app, install it on the device in WHEEL_IOS_DEVICE and launch it
