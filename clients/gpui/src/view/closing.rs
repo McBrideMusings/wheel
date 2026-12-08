@@ -130,6 +130,7 @@ impl Client {
                 };
                 ids.iter().position(|s| s == id).map_or_else(Vec::new, |i| sidebar::session_menu(i, ids.len(), up))
             }
+            "host" if target != crate::daemon::LOCAL => sidebar::host_menu(),
             _ => vec![],
         }
     }
@@ -153,6 +154,10 @@ impl Client {
             ("session", _) => {
                 let Some((host, session)) = target.split_once(':') else { return };
                 self.run_session_menu(id, host.to_owned(), session.to_owned());
+            }
+            ("host", "remove") => {
+                self.close_title_menu();
+                crate::directory::ask(crate::directory::Ask::Remove { server: target.to_owned() });
             }
             _ => self.log(format!("menu {kind}:{target}: no item {id}")),
         }

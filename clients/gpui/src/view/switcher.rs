@@ -230,7 +230,15 @@ impl Client {
                     b.into_any_element()
                 });
             }
-            return head.into_any_element();
+            let Some(host) = row.id.strip_prefix("host:").map(str::to_owned) else { return head.into_any_element() };
+            return head
+                .id(gpui::SharedString::from(row.id.clone()))
+                .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.open_space_menu(&format!("host:{host}"), f32::from(e.position.x), f32::from(e.position.y));
+                    cx.notify();
+                }))
+                .into_any_element();
         }
         let selected = self.switcher.selected.as_deref() == Some(row.id.as_str());
         let id = row.id.clone();

@@ -204,7 +204,8 @@ pub fn endpoint(server: &Server, current: Option<&str>) -> Result<Endpoint> {
     match address.route {
         Route::Ssh => Ok(Endpoint::ssh(&address.url, &server.id)),
         Route::Tailnet => {
-            let credential = credential_get(&store(), &Route::tailnet_credential(&server.id))?;
+            // With no credential the dial is refused, and a refused tailnet dial enrolls again.
+            let credential = credential_get(&store(), &Route::tailnet_credential(&server.id)).unwrap_or_default();
             Endpoint::tailnet(&address.url, &server.id, &credential).with_context(|| format!("{} is not a tailnet address", address.url))
         }
         Route::Https => {
@@ -239,6 +240,39 @@ pub fn pair(file: &std::path::Path, code: &str, device_name: &str, address: Opti
     let fingerprint = code.cert_sha256.to_ascii_lowercase();
     let ws = socket(&format!("{url}?pair={}&name={}", escape(&code.token), escape(device_name)), Some(&fingerprint))?;
     keep_paired(file, ws, Address { route: Route::Https, url, fingerprint, device: String::new() })
+}
+
+/// Take the server `id` off the list in `file` and forget its credentials. The server still lists
+/// this app as a device until `wheel remote revoke` runs there.
+pub fn remove(file: &std::path::Path, id: &str) -> Result<()> {
+    let mut list = read(file)?;
+    let before = list.len();
+    list.retain(|s| s.id != id);
+    anyhow::ensure!(list.len() < before, "no server {id} in {}", file.display());
+    save(file, &list)?;
+    let store = store();
+    credential_delete(&store, id);
+    credential_delete(&store, &Route::tailnet_credential(id));
+    Ok(())
+}
+
+/// Enroll again with the tailnet node at `url` that refused this app's credential, for the server
+/// `id`: Tailscale vouches for this machine, so the node gives a fresh credential with no code.
+/// Blocks on the network: run it off the main thread.
+pub fn enroll_tailnet(id: &str, url: &str) -> Result<()> {
+    let server = add_tailnet(&default_file(), url, &device_name())?;
+    anyhow::ensure!(server.id == id, "{url} now answers as server {}, not {id}", server.id);
+    Ok(())
+}
+
+/// The name this Mac pairs as: its host name without `.local`.
+pub fn device_name() -> String {
+    let mut buf = [0u8; 256];
+    // SAFETY: the buffer is writable and its length is passed.
+    let ok = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0;
+    let name = if ok { String::from_utf8_lossy(&buf[..buf.iter().position(|b| *b == 0).unwrap_or(buf.len())]).into_owned() } else { String::new() };
+    let name = name.trim_end_matches(".local").to_owned();
+    if name.is_empty() { "Wheel app".to_owned() } else { name }
 }
 
 /// Add the wheeld at the tailnet address `url` as `device_name`: it asks for no code, since
@@ -431,6 +465,17 @@ fn add_ssh(file: &std::path::Path, url: &str) -> Result<Server> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remove_takes_only_that_server_and_refuses_one_not_listed() {
+        let file = std::env::temp_dir().join(format!("wheel-gpui-servers-remove-{}.json", std::process::id()));
+        let host = |id: &str| Server { id: id.into(), label: id.into(), addresses: vec![], answered: None, enabled: true };
+        save(&file, &[host("a"), host("b")]).unwrap();
+        remove(&file, "a").unwrap();
+        assert_eq!(read(&file).unwrap().iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["b"]);
+        assert!(remove(&file, "a").is_err());
+        let _ = std::fs::remove_file(&file);
+    }
 
     #[test]
     fn read_tells_no_list_from_an_unreadable_one() {

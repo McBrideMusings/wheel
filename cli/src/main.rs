@@ -308,7 +308,9 @@ enum RemoteCommand {
         json: bool,
     },
     /// Forget a paired device: its credential stops working and its connections close. A tailnet
-    /// device stays listed as revoked and is refused until `remote allow`.
+    /// device is a machine: revoking it refuses every client on that machine (its app, its
+    /// `wheel`, a simulator it runs), each listed as revoked until `remote allow`. Prints every
+    /// device that stopped.
     Revoke { id: String },
     /// Let a revoked tailnet device back in.
     Allow { id: String },
@@ -351,6 +353,24 @@ enum ServerCommand {
     Enable { server: String },
     /// Keep a server listed but refuse `--server` to it and skip it in `status`.
     Disable { server: String },
+    /// The Mac app's own server list: the running app connects to a server added here and drops
+    /// one removed, with no relaunch.
+    #[command(subcommand)]
+    App(AppServerCommand),
+}
+
+#[derive(Subcommand)]
+enum AppServerCommand {
+    /// The servers the Mac app lists: label, id and addresses.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Give the Mac app a server this `wheel` lists (`wheel server add` first for a new one): its
+    /// ssh and tailnet addresses, replacing the app's entry with that id.
+    Add { server: String },
+    /// Take a server off the Mac app's list; the app drops its connection.
+    Remove { server: String },
 }
 
 #[derive(Subcommand)]
@@ -2448,8 +2468,52 @@ async fn server_command(
             }
             Ok(())
         }
+        ServerCommand::App(command) => app_server(&list, command),
         ServerCommand::Enable { server } => server_enable(&path, &mut list, &server, true),
         ServerCommand::Disable { server } => server_enable(&path, &mut list, &server, false),
+    }
+}
+
+/// `wheel server app`: the Mac app's list, edited from this `wheel`'s (`list`).
+fn app_server(list: &[servers::Server], command: AppServerCommand) -> Result<(), Fail> {
+    let path = servers::app_path().map_err(Fail::Other)?;
+    let mut app = servers::app_load(&path).map_err(Fail::Other)?;
+    match command {
+        AppServerCommand::List { json } => {
+            if json {
+                println!("{}", serde_json::to_string_pretty(&app).map_err(other)?);
+                return Ok(());
+            }
+            println!("{:<16} {:<36} {:<8} ADDRESSES", "LABEL", "ID", "ENABLED");
+            for s in &app {
+                let on = if s.enabled { "yes" } else { "no" };
+                println!("{:<16} {:<36} {:<8} {}", s.label, s.id, on, addresses_of(s));
+            }
+            Ok(())
+        }
+        AppServerCommand::Add { server } => {
+            let held = server_named(list, &server)?;
+            let entry = servers::for_app(held).ok_or_else(|| {
+                Fail::Other(format!(
+                    "{} has no ssh:// or tailnet address for the app; `wheel server add ssh://you@host` gives it one",
+                    held.label
+                ))
+            })?;
+            let verb = if app.iter().any(|s| s.id == entry.id) { "updated" } else { "added" };
+            app.retain(|s| s.id != entry.id);
+            println!("{verb} {} ({}) in the Mac app: {}", entry.label, entry.id, addresses_of(&entry));
+            app.push(entry);
+            servers::app_save(&path, &app).map_err(Fail::Other)
+        }
+        AppServerCommand::Remove { server } => {
+            let gone = servers::find(&app, &server)
+                .ok_or_else(|| Fail::Other(format!("the Mac app lists no server {server}; `wheel server app list` names them")))?
+                .clone();
+            app.retain(|s| s.id != gone.id);
+            servers::app_save(&path, &app).map_err(Fail::Other)?;
+            println!("removed {} ({}) from the Mac app", gone.label, gone.id);
+            Ok(())
+        }
     }
 }
 
@@ -2892,14 +2956,16 @@ async fn remote_pair(conn: &mut Conn, address: Option<String>, qr: bool) -> Resu
     Ok(())
 }
 
-async fn remote_devices(conn: &mut Conn, json: bool) -> Result<(), Fail> {
+async fn device_list(conn: &mut Conn) -> Result<Vec<wheel_proto::DeviceInfo>, Fail> {
     let req = conn.req();
-    let ServerMsg::Devices { devices, .. } = conn
-        .call(ClientMsg::DeviceList { req: Some(req) }, req)
-        .await?
-    else {
-        return Err(Fail::Other("unexpected reply to device_list".into()));
-    };
+    match conn.call(ClientMsg::DeviceList { req: Some(req) }, req).await? {
+        ServerMsg::Devices { devices, .. } => Ok(devices),
+        _ => Err(Fail::Other("unexpected reply to device_list".into())),
+    }
+}
+
+async fn remote_devices(conn: &mut Conn, json: bool) -> Result<(), Fail> {
+    let devices = device_list(conn).await?;
     if json {
         println!("{}", serde_json::to_string_pretty(&devices).map_err(other)?);
         return Ok(());
@@ -2940,6 +3006,7 @@ async fn push_test(conn: &mut Conn, event: String) -> Result<(), Fail> {
 }
 
 async fn remote_revoke(conn: &mut Conn, id: String) -> Result<(), Fail> {
+    let before = device_list(conn).await?;
     let req = conn.req();
     conn.call(
         ClientMsg::DeviceRevoke {
@@ -2949,8 +3016,42 @@ async fn remote_revoke(conn: &mut Conn, id: String) -> Result<(), Fail> {
         req,
     )
     .await?;
-    println!("revoked {id}");
+    let after = device_list(conn).await?;
+    for line in stopped(&before, &after) {
+        println!("{line}");
+    }
     Ok(())
+}
+
+/// A tailnet device takes every client on its machine with it: one line for each device that
+/// worked in `before` and is refused or gone in `after`.
+fn stopped(before: &[wheel_proto::DeviceInfo], after: &[wheel_proto::DeviceInfo]) -> Vec<String> {
+    before
+        .iter()
+        .filter(|d| !d.refused)
+        .filter_map(|d| match after.iter().find(|a| a.id == d.id) {
+            Some(a) if !a.refused => None,
+            Some(_) => Some(format!("revoked {}  {}: refused until `wheel remote allow {}`", d.id, d.name, d.id)),
+            None => Some(format!("revoked {}  {}: forgotten", d.id, d.name)),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod revoke_tests {
+    use wheel_proto::DeviceInfo;
+
+    #[test]
+    fn names_each_device_that_stopped_and_how() {
+        let d = |id: &str, refused: bool| DeviceInfo { refused, id: id.into(), name: format!("n{id}"), paired_ms: 0, last_seen_ms: 0, connected: 0 };
+        let before = [d("d1", false), d("d2", false), d("d3", false), d("d4", true)];
+        let after = [d("d1", true), d("d2", true), d("d3", false), d("d4", true)];
+        assert_eq!(
+            super::stopped(&before, &after),
+            ["revoked d1  nd1: refused until `wheel remote allow d1`", "revoked d2  nd2: refused until `wheel remote allow d2`"]
+        );
+        assert_eq!(super::stopped(&[d("p1", false)], &[]), ["revoked p1  np1: forgotten"]);
+    }
 }
 
 /// The rows the strip shows, one line each as `strip: <agent> <account> <window> <pct>%[ full]`

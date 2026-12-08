@@ -34,6 +34,14 @@ pub fn connection(endpoint: &daemon::Endpoint) -> daemon::Connection {
     CONNECTIONS.with(|c| c.borrow_mut().entry(endpoint.server().to_owned()).or_insert_with(|| daemon::Connection::open(endpoint.clone())).clone())
 }
 
+/// Close the app's socket to `server`, a remote taken off the list. The connection stays, with
+/// every window on it, and dials again when the server is listed again.
+pub fn close_connection(server: &str) {
+    if let Some(connection) = CONNECTIONS.with(|c| c.borrow().get(server).cloned()) {
+        connection.close("this server was removed from the app".into());
+    }
+}
+
 /// The open window `id`, if it is open.
 pub fn window_handle(id: &str) -> Option<view::ClientWindow> {
     HANDLES.with(|h| h.borrow().get(id).copied())
