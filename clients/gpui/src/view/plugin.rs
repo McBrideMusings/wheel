@@ -140,6 +140,12 @@ pub struct PluginHost {
     /// DateTimeInput holding the keyboard while the pane has it.
     pub(super) embeds: HashMap<String, super::plugin_embeds::Embed>,
     pub(super) focused_embed: Option<String>,
+    /// Whether this pane holds the window's keyboard, as of its last draw.
+    pub(super) keyboard: std::cell::Cell<bool>,
+    /// The `focused` view the script last heard holds the keyboard, and each `focused` view's `value` as the
+    /// script last gave it (`Client::sync_plugin_focus`).
+    pub(super) focus_heard: Option<String>,
+    pub(super) focus_given: HashMap<String, bool>,
     /// Where each ZStack layer over the first last drew, by node id: cut out of the native embeds under it.
     pub(super) overlays: HashMap<String, super::plugin_embeds::Overlay>,
     /// The embeds' bodies built for this frame's draw (`sync_plugin_embeds`), which every build of the node draws.
@@ -354,7 +360,7 @@ impl PluginHost {
             let o = self.overlays.remove(&id).unwrap_or_default();
             (id, o)
         }).collect();
-        if self.focused_embed.as_ref().is_some_and(|id| !self.embeds.contains_key(id) && !tree.node(id).is_some_and(|n| matches!(n.component.as_str(), "DateTimeInput" | "Table"))) {
+        if self.focused_embed.as_ref().is_some_and(|id| !self.embeds.contains_key(id) && !tree.node(id).is_some_and(|n| matches!(n.component.as_str(), "DateTimeInput" | "Table") || takes_focus(n))) {
             self.focused_embed = None;
         }
     }
@@ -362,6 +368,28 @@ impl PluginHost {
     pub(super) fn table_scroll(&self, id: &str) -> gpui::UniformListScrollHandle {
         self.tables.borrow_mut().entry(id.to_owned()).or_default().clone()
     }
+}
+
+/// Node `n`'s `focused` modifier: its place in the list and its table.
+fn focused_entry(n: &wheel_luau::tree::ViewNode) -> Option<(usize, &serde_json::Map<String, Json>)> {
+    n.props.get("modifiers").and_then(Json::as_array)?.iter().enumerate()
+        .find_map(|(i, m)| m.get("focused").and_then(Json::as_object).map(|f| (i, f)))
+}
+
+/// Whether node `id` lies in the child each ViewThatFits around it chose at its last layout: a ViewThatFits keeps
+/// its other children, bindings and all, in the tree. True before a ViewThatFits around it has laid out.
+fn fits_shows(tree: &wheel_luau::tree::ViewTree, fits: &HashMap<String, Fit>, id: &str) -> bool {
+    // A child's id adds `/<name>`, a component inside a property's `@<path>`.
+    let inside = |id: &str, of: &str| id == of || id.strip_prefix(of).is_some_and(|rest| rest.starts_with('/') || rest.starts_with('@'));
+    fits.iter().filter(|(f, _)| inside(id, f) && id != f.as_str()).all(|(f, fit)| {
+        tree.node(f).and_then(|n| n.children.get(fit.choice)).is_none_or(|chosen| inside(id, &chosen.id))
+    })
+}
+
+/// Whether node `n` can hold the keyboard inside its pane: `focusable = true`. A `focused` binding alone
+/// makes nothing focusable, as in SwiftUI.
+pub(super) fn takes_focus(n: &wheel_luau::tree::ViewNode) -> bool {
+    n.modifiers().any(|m| m.get("focusable").and_then(Json::as_bool) == Some(true))
 }
 
 /// The `<plugin>/<pane>` `leaf` runs: a plugin pane's own, or `agent/view` for an agent pane shown
@@ -806,6 +834,67 @@ impl Client {
         }
     }
 
+    /// Plugin pane `pane`'s keyboard focus, as SwiftUI's `focused($binding)` keeps it, once per draw. A `focused`
+    /// view whose `value` the script changed to true takes the keyboard inside the pane, and to false gives it up.
+    /// It moves no other pane's keyboard (ADR-0066): while another pane holds it, a change to true is refused and
+    /// the view raises `focused = false`, as a FocusState SwiftUI cannot grant goes back to false. Then, when the
+    /// view holding the keyboard while the pane has it is not the one the script last heard of, the one that lost
+    /// it raises `focused = false` and the one that took it `focused = true`.
+    pub(super) fn sync_plugin_focus(&mut self, pane: &str, cx: &mut App) {
+        let keyboard = self.focus.current.as_deref() == Some(pane);
+        let Some(host) = self.plugins.get_mut(pane) else { return };
+        host.keyboard.set(keyboard);
+        // By id, so the same views win on every draw: the tree keeps its nodes in no order.
+        let mut given: Vec<(String, bool, bool)> = host.pane.tree.all()
+            .filter_map(|n| focused_entry(n).and_then(|(_, f)| f.get("value").and_then(Json::as_bool)).map(|v| (n.id.clone(), v, takes_focus(n)))).collect();
+        given.sort();
+        let mut refused = vec![];
+        let mut asked = vec![];
+        for (id, v, can) in &given {
+            if host.focus_given.get(id) == Some(v) {
+                continue;
+            }
+            if *v && keyboard && *can {
+                asked.push(id.clone());
+            } else if *v {
+                refused.push(id.clone());
+            } else if host.focused_embed.as_deref() == Some(id.as_str()) {
+                host.focused_embed = None;
+            }
+        }
+        // The holder keeps the keyboard while it shows and its binding, if it has one, stays true. A holder whose
+        // ViewThatFits now shows another copy hands it to a shown copy bound true; else a view that asked takes it,
+        // a shown one first.
+        let fits = host.fits.borrow();
+        let shows = |id: &str| fits_shows(&host.pane.tree, &fits, id);
+        let holder = host.focused_embed.clone();
+        let bound = |h: &str| given.iter().find(|(id, ..)| id == h).map(|(_, v, _)| *v);
+        let kept = holder.as_deref().is_some_and(|h| shows(h) && bound(h) != Some(false));
+        let hidden_true = holder.as_deref().is_some_and(|h| !shows(h) && bound(h) == Some(true));
+        let others: Vec<String> = if asked.is_empty() && hidden_true && keyboard {
+            given.iter().filter(|(_, v, can)| *v && *can).map(|(id, ..)| id.clone()).collect()
+        } else {
+            asked
+        };
+        let pick = if kept { None } else { others.iter().find(|id| shows(id)).or(others.first()).cloned() };
+        drop(fits);
+        if let Some(id) = pick {
+            host.focused_embed = Some(id);
+        }
+        host.focus_given = given.into_iter().map(|(id, v, _)| (id, v)).collect();
+        let now = host.focused_embed.clone().filter(|id| keyboard && host.pane.tree.node(id).is_some_and(takes_focus));
+        let changed = now != host.focus_heard;
+        let (was, gained) = if changed { (std::mem::replace(&mut host.focus_heard, now.clone()), now) } else { (None, None) };
+        if changed || !refused.is_empty() {
+            self.log(format!("plugin focus pane={pane} from={} to={} refused={refused:?}", was.as_deref().unwrap_or("-"), gained.as_deref().unwrap_or("-")));
+        }
+        let raises = refused.into_iter().map(|id| (id, false)).chain(was.map(|id| (id, false))).chain(gained.map(|id| (id, true)));
+        for (id, on) in raises.collect::<Vec<_>>() {
+            let Some(i) = self.plugins.get(pane).and_then(|h| h.pane.tree.node(&id)).and_then(focused_entry).filter(|(_, f)| f.contains_key("action")).map(|(i, _)| i) else { continue };
+            self.plugin_raise(pane, &id, &format!("modifiers.{i}.focused.action"), &serde_json::json!({"focused": on}), cx);
+        }
+    }
+
     /// A key while Table `id` holds the keyboard, as SwiftUI's Table takes it: Escape clears a
     /// selection the page owns, Return opens its first selected row as a double click does.
     /// False leaves the key to the rest.
@@ -937,16 +1026,20 @@ impl Client {
     }
 
     /// Draws previewed pane `pane` at `width` instead of the pane's own, for a check; None goes back.
-    pub fn plugin_preview_width(&mut self, pane: &str, width: Option<f32>) -> bool {
+    pub fn plugin_preview_width(&mut self, pane: &str, width: Option<f32>, cx: &mut Context<Self>) -> bool {
+        // `get_mut` marks the page and the notify draws it at the new width.
         let Some(host) = self.plugins.get_mut(pane) else { return false };
         host.width = width;
+        cx.notify();
         true
     }
 
     /// Scrolls previewed pane `pane`'s page so `y` points of it lie above the top.
-    pub fn plugin_preview_scroll(&self, pane: &str, y: f32) -> bool {
-        let Some(host) = self.plugins.get(pane) else { return false };
+    pub fn plugin_preview_scroll(&mut self, pane: &str, y: f32, cx: &mut Context<Self>) -> bool {
+        // `get_mut` marks the page and the notify draws it: a scroll moves what its cached view shows.
+        let Some(host) = self.plugins.get_mut(pane) else { return false };
         host.scroll.set_offset(gpui::point(px(0.), px(-y)));
+        cx.notify();
         true
     }
 
@@ -1027,6 +1120,7 @@ impl Client {
             "components": p.component_texts(), "feeds": p.feed_json(), "fills": p.fills_pane(), "cwd": p.context.get("cwd"),
             "fields": host.fields.iter().map(|(id, (_, _, text))| (id.clone(), Json::String(text.clone()))).collect::<serde_json::Map<_, _>>(),
             "open": host.open.iter().collect::<Vec<_>>(),
+            "focus": {"keyboard": host.keyboard.get(), "held": host.focused_embed, "heard": host.focus_heard},
             "fits": host.fits.borrow().iter().map(|(id, f)| (id.clone(), serde_json::json!({"choice": f.choice, "width": f.width, "height": f.height}))).collect::<serde_json::Map<_, _>>(),
             "sliders": p.tree.all().filter(|n| n.component == "Slider").map(|n| (n.id.clone(), n.value().cloned().unwrap_or(Json::Null))).collect::<serde_json::Map<_, _>>(),
             "dates": p.tree.all().filter(|n| n.component == "DateTimeInput").map(|n| {
@@ -1092,6 +1186,21 @@ mod tests {
         hosts.mark_where(|h| h.width.is_some());
         let changed = hosts.take_changed();
         assert!(changed("p2") && !changed("p1"), "a change some pages read marks those alone");
+    }
+
+    #[test]
+    fn a_view_that_fits_shows_only_its_chosen_child() {
+        let mut tree = wheel_luau::tree::ViewTree::new();
+        tree.reconcile(&wheel_luau::PaneNode::from_json(serde_json::json!({"component": "Column", "children": [
+            {"component": "ViewThatFits", "children": [{"component": "Text", "text": "wide"}, {"component": "Text", "text": "narrow"}]}]})).unwrap());
+        let fits_id = tree.all().find(|n| n.component == "ViewThatFits").unwrap().id.clone();
+        let [wide, narrow] = [0, 1].map(|i| tree.node(&fits_id).unwrap().children[i].id.clone());
+        let mut fits = HashMap::new();
+        assert!(fits_shows(&tree, &fits, &narrow), "before its first layout every child counts as shown");
+        fits.insert(fits_id.clone(), Fit { choice: 0, width: 100., height: 20. });
+        assert!(fits_shows(&tree, &fits, &wide) && !fits_shows(&tree, &fits, &narrow), "the chosen child shows, the other does not");
+        assert!(fits_shows(&tree, &fits, &fits_id), "the ViewThatFits itself shows");
+        assert!(fits_shows(&tree, &fits, &format!("{wide}@child/Text0")) && !fits_shows(&tree, &fits, &format!("{narrow}@child/Text0")), "a component inside a child's property goes with that child");
     }
 
     #[test]

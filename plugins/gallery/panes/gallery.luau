@@ -1,7 +1,7 @@
 -- The component gallery pane: one page with a table per class of control. It draws the basic components with every
 -- option, the SwiftUI controls, the Table, the modifiers, then Wheel's own components. Nothing on it is wired to a
 -- backend; every control raises `{ type = "act" }`, which `update` ignores, except the Bound state class's Add and Reverse,
--- the Modifiers class's dragGesture and onHover rows and the drawn Canvas, which set ui.state values. Those bindings
+-- the Modifiers class's dragGesture, focused and onHover rows and the drawn Canvas, which set ui.state values. Those bindings
 -- mount the page: `view` runs once, and each change writes only the properties that read it.
 --
 -- Every change to how the client draws a component, a property or a modifier updates this file in the same change.
@@ -477,6 +477,17 @@ local function modifiers_class(state)
                     return { curve = "easeOut", duration = 0.4, delay = if on then 0 else 2, value = on }
                 end) },
                 { onHover = { type = "hovered" } })),
+        mrow("focusable, focused", "focusable: true, a click gives the view the keyboard and it draws the focus ring; focused: {value, action}, as SwiftUI's focused($binding): action raised with focused on gaining and losing the keyboard, value true moves the keyboard to the view inside its pane",
+            col({
+                row({
+                    mod("First", { padding = 8 }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } }, { focusable = true },
+                        { focused = { value = ui.computed(function() return state.focus:get() == "first" end), action = { type = "focus", box = "first" } } }),
+                    mod("Second", { padding = 8 }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } }, { focusable = true },
+                        { focused = { value = ui.computed(function() return state.focus:get() == "second" end), action = { type = "focus", box = "second" } } }),
+                    put("Button", nil, { child = txt("Focus Second"), action = { type = "want_focus", box = "second" } }),
+                }, { justify = "start" }),
+                secondary(ui.computed(function() return "holds the keyboard: " .. state.focus:get() end), "caption"),
+            }, { align = "start" })),
         mrow("disabled", "true", put("Button", nil, { child = txt("Disabled button"), action = act(), modifiers = { { disabled = true } } })),
         mrow("tint", "a colour name", put("Button", nil, { child = txt("Confirm"), variant = "primary", action = act(), modifiers = { { tint = "green" } } })),
         mrow("help, accessibilityLabel", "a string", put("Button", nil, { child = put("Icon", nil, { name = "play.fill" }), action = act(), modifiers = { { help = "Run build" }, { accessibilityLabel = "Run build" } } })),
@@ -860,6 +871,8 @@ local function init(previous)
     if not is_state(s.count) then s.count = ui.state(0) end
     if not is_state(s.hovered) then s.hovered = ui.state(false) end
     if not is_state(s.moved) then s.moved = ui.state({ x = 0, y = 0 }) end
+    -- The focus row's binding: the box holding the keyboard, as the client reports it and as Focus Second sets it.
+    if not is_state(s.focus) then s.focus = ui.state("none") end
     if type(s.canvas) ~= "table" then s.canvas = { ox = 0, oy = 0, layout = { box = { x = POINTER_BOX.x, y = POINTER_BOX.y } } } end
     if not is_state(s.canvas_events) then s.canvas_events = ui.state(0) end
     return s
@@ -868,6 +881,14 @@ end
 local function update(state, msg)
     if msg.type == "hovered" then
         state.hovered:set(msg.hovering == true)
+    elseif msg.type == "focus" then
+        if msg.focused then
+            state.focus:set(msg.box)
+        elseif state.focus:get() == msg.box then
+            state.focus:set("none")
+        end
+    elseif msg.type == "want_focus" then
+        state.focus:set(msg.box)
     elseif msg.type == "moved" then
         local m = state.moved:get()
         state.moved:set({ x = m.x + msg.x, y = m.y + msg.y })

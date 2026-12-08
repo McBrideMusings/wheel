@@ -59,4 +59,8 @@ plutil -insert ServerName -string "$SERVER_NAME" "$INFO"
 # offers a restart when they differ; it never restarts the daemon itself (ADR-0020).
 SOURCE="$("$SERVER/Contents/MacOS/wheeld" --source-hash)"
 plutil -insert SourceHash -string "$SOURCE" "$INFO"
-echo "embedded wheeld ($PROFILE) as $LABEL: instance $INSTANCE on $LISTEN, source $SOURCE"
+# Its compatibility level: a deploy whose bundled level differs from the running wheeld's restarts
+# it (ADR-0070), since this app refuses a wheeld at another level (ADR-0050).
+COMPAT="$("$SERVER/Contents/MacOS/wheeld" --compat)"
+plutil -insert Compat -integer "$COMPAT" "$INFO"
+echo "embedded wheeld ($PROFILE) as $LABEL: instance $INSTANCE on $LISTEN, source $SOURCE, level $COMPAT"
