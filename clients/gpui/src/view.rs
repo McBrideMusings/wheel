@@ -2174,18 +2174,21 @@ impl Client {
         self.sync_view();
     }
     /// An Edit menu action (`main_menu`), run as the ⌘ key it stands for. When `key` does not take
-    /// that key and a composer input holds the keyboard, the input's own Cut, Copy or Paste runs;
+    /// that key and a composer input holds the keyboard, the input's own edit action runs;
     /// otherwise the action goes on along the window as the key would.
     fn edit_command(&mut self, action: &dyn gpui::Action, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = crate::main_menu::key(action) else { return };
-        let keystroke = gpui::Keystroke { modifiers: gpui::Modifiers { platform: true, ..Default::default() }, key: key.to_owned(), key_char: None };
+        let Some((key, shift)) = crate::main_menu::key(action) else { return };
+        let keystroke = gpui::Keystroke { modifiers: gpui::Modifiers { platform: true, shift, ..Default::default() }, key: key.to_owned(), key_char: None };
         if self.key(&KeyDownEvent { keystroke, is_held: false, prefer_character_input: false }, cx) {
             cx.notify();
         } else if self.focused_input(window, cx).is_some() {
-            use gpui_component::input::{Copy, Cut, Paste};
-            let input_action: Box<dyn gpui::Action> = match key {
-                "x" => Box::new(Cut),
-                "c" => Box::new(Copy),
+            use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+            let input_action: Box<dyn gpui::Action> = match (key, shift) {
+                ("z", false) => Box::new(Undo),
+                ("z", true) => Box::new(Redo),
+                ("x", _) => Box::new(Cut),
+                ("c", _) => Box::new(Copy),
+                ("a", _) => Box::new(SelectAll),
                 _ => Box::new(Paste),
             };
             window.dispatch_action(input_action, cx);
@@ -3267,6 +3270,9 @@ impl Render for Client {
             .on_action(cx.listener(|this, a: &crate::main_menu::Cut, window, cx| this.edit_command(a, window, cx)))
             .on_action(cx.listener(|this, a: &crate::main_menu::Copy, window, cx| this.edit_command(a, window, cx)))
             .on_action(cx.listener(|this, a: &crate::main_menu::Paste, window, cx| this.edit_command(a, window, cx)))
+            .on_action(cx.listener(|this, a: &crate::main_menu::SelectAll, window, cx| this.edit_command(a, window, cx)))
+            .on_action(cx.listener(|this, a: &crate::main_menu::Undo, window, cx| this.edit_command(a, window, cx)))
+            .on_action(cx.listener(|this, a: &crate::main_menu::Redo, window, cx| this.edit_command(a, window, cx)))
             .on_action(cx.listener(|_, _: &crate::main_menu::Minimize, window, _| window.minimize_window()))
             .on_action(cx.listener(|_, _: &crate::main_menu::Zoom, window, _| window.zoom_window()))
             .on_action(cx.listener(|_, _: &crate::main_menu::FullScreen, window, _| window.toggle_fullscreen()))

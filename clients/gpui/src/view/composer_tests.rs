@@ -362,6 +362,22 @@ fn the_edit_menus_cut_and_copy_act_on_the_selection(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_edit_menus_select_all_undo_and_redo_act_on_the_draft(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.typed("hello");
+    rig.cx.dispatch_action(crate::main_menu::Undo);
+    rig.cx.update(|window, cx| window.draw(cx).clear());
+    assert_eq!(rig.draft(), "", "Undo did not take the typing back");
+    rig.cx.dispatch_action(crate::main_menu::Redo);
+    rig.cx.update(|window, cx| window.draw(cx).clear());
+    assert_eq!(rig.draft(), "hello", "Redo did not put the typing back");
+    rig.cx.dispatch_action(crate::main_menu::SelectAll);
+    rig.cx.dispatch_action(crate::main_menu::Cut);
+    rig.cx.update(|window, cx| window.draw(cx).clear());
+    assert_eq!(rig.draft(), "", "Select All then Cut left text behind");
+}
+
+#[gpui::test]
 fn the_box_is_tall_enough_at_every_length_a_draft_wraps(cx: &mut TestAppContext) {
     use gpui::EntityInputHandler as _;
     let mut rig = rig(cx);

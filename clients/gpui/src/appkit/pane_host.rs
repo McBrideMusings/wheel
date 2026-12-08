@@ -682,8 +682,8 @@ impl Host for PaneHost {
         self.keys.post_key(value)
     }
 
-    fn menu_key(&self, key: &str) -> Value {
-        self.keys.menu_key(key)
+    fn menu_key(&self, key: &str, shift: bool) -> Value {
+        self.keys.menu_key(key, shift)
     }
 
     fn window_status(&self) -> Value {

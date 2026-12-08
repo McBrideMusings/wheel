@@ -6382,6 +6382,28 @@ async fn browser_pane(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
     ensure!(clipboard_report["pasteboard"].as_str().is_some_and(|n| n.starts_with("com.piercemakes.wheel.hidden.")), "the check copied to {}, not its private pasteboard", clipboard_report["pasteboard"]);
     ensure!(clip_events == "\"copy cut paste\"" && after_copy.as_deref() == Some("hello") && after_cut.as_deref() == Some("world")
         && value_after_cut == "\"hello \"" && value_after_paste == "\"hello world\"", "cut, copy and paste in the browser pane: {clipboard_report}");
+    // Select All, Undo and Redo in the same textarea: the Edit menu's ⌘A sends `selectAll:` to the
+    // web view, and its ⌘Z and ⇧⌘Z reach NSWindow's undo stack, where WebKit records its edits
+    // (GPUI's view hands them to GPUI only while it holds the keyboard itself).
+    let read_area = "(() => { const t = document.getElementById('arrows'); return [t.value, t.selectionStart, t.selectionEnd].join('|'); })()";
+    run_pumped(&["pane", "eval", &browser_pane, "(() => { const t = document.getElementById('arrows'); t.value = 'hello world'; t.focus(); t.setSelectionRange(0, 0); })()"], &mut connection, &mut layouts, window, cx).await?;
+    native.call(json!({"op":"post_key","text":"a","code":0,"command":true}));
+    let select_all_path = native.call(json!({"op":"menu_key","key":"a"}));
+    tick(cx, 200).await;
+    let (_, after_select_all, _) = run_pumped(&["pane", "eval", &browser_pane, read_area], &mut connection, &mut layouts, window, cx).await?;
+    run_pumped(&["pane", "eval", &browser_pane, "(() => { const t = document.getElementById('arrows'); t.setSelectionRange(11, 11); document.execCommand('insertText', false, '!'); })()"], &mut connection, &mut layouts, window, cx).await?;
+    let undo_path = native.call(json!({"op":"menu_key","key":"z"}));
+    tick(cx, 200).await;
+    let (_, after_undo, _) = run_pumped(&["pane", "eval", &browser_pane, read_area], &mut connection, &mut layouts, window, cx).await?;
+    let redo_path = native.call(json!({"op":"menu_key","key":"z","shift":true}));
+    tick(cx, 200).await;
+    let (_, after_redo, _) = run_pumped(&["pane", "eval", &browser_pane, read_area], &mut connection, &mut layouts, window, cx).await?;
+    let edit_report = json!({"menu": [&select_all_path, &undo_path, &redo_path], "after_select_all": after_select_all, "after_undo": after_undo, "after_redo": after_redo});
+    eprintln!("keys report: select all, undo, redo {edit_report}");
+    ensure!(select_all_path["item"] == "Select All" && select_all_path["sent"] == true && select_all_path["target"] == "WKWebView", "the Edit menu's ⌘A: {select_all_path}");
+    ensure!(after_select_all == "\"hello world|0|11\"", "Select All in the browser pane left the textarea at {after_select_all}");
+    ensure!(undo_path["item"] == "Undo" && undo_path["sent"] == true && redo_path["item"] == "Redo" && redo_path["sent"] == true, "the Edit menu's ⌘Z and ⇧⌘Z: {undo_path} {redo_path}");
+    ensure!(after_undo.starts_with("\"hello world|") && after_redo.starts_with("\"hello world!|"), "undo and redo in the browser pane: {edit_report}");
     let (ok, _, _) = run_pumped(&["pane", "eval", &browser_pane, "document.getElementById('arrows').remove()"], &mut connection, &mut layouts, window, cx).await?;
     ensure!(ok, "the arrows textarea could not be removed");
     let (ok, eval_throw, eval_throw_err) = run_pumped(&["pane", "eval", &browser_pane, "throw new Error('nope')"], &mut connection, &mut layouts, window, cx).await?;
