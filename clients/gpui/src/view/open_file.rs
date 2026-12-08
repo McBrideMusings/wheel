@@ -58,6 +58,9 @@ pub(super) enum How {
 struct Copy {
     /// The wheeld the file is on (`Endpoint::server`).
     server: String,
+    /// The file on that wheeld, as it was asked for (absolute, or under `~/`).
+    #[serde(default)]
+    path: String,
     /// Where a save of the copy goes on that wheeld.
     put: String,
     /// The host's version the copy holds.
@@ -134,6 +137,24 @@ impl Opened {
 /// Where the copy of `absolute`, a file on wheeld `server`'s machine, goes on this Mac.
 pub(super) fn cache_path(home: &str, server: &str, absolute: &str) -> String {
     format!("{}/{}/{}", copies_root(home), server.replace('/', "_"), absolute.trim_start_matches('/'))
+}
+
+/// The notice for a copy whose save its host refused, with the two ways out of it, and why the
+/// last answer to it failed when one did.
+fn refused_notice(local: &str, failed: Option<&str>) -> crate::toasts::Toast {
+    use crate::toasts::{Act, Action, Level, Toast};
+    let name = local.rsplit('/').next().unwrap_or(local);
+    let mut text = format!("{name} changed on its host since it was copied, so your save stayed on this Mac, at {local}.");
+    if let Some(failed) = failed {
+        text.push_str(&format!(" {failed}."));
+    }
+    Toast {
+        actions: vec![
+            Action { id: "keep-mine", title: "Keep Mine", act: Act::KeepMacCopy(local.to_owned()) },
+            Action { id: "take-theirs", title: "Take Theirs", act: Act::TakeHostCopy(local.to_owned()) },
+        ],
+        ..Toast::posted(format!("save-back:{local}"), Level::Error, text, None)
+    }
 }
 
 /// A file's modification time (ns since 1970) and length.
@@ -264,16 +285,21 @@ impl Client {
         let server = self.endpoint.server().to_owned();
         let local = cache_path(&home, &server, &held.absolute());
         self.watch_copies(&home, cx);
-        let (busy, keep, had) = with_copies(|copies| {
+        let (busy, keep, refused, had) = with_copies(|copies| {
             let copy = copies.entry(local.clone()).or_insert_with(|| Copy { server: server.clone(), ..Default::default() });
             copy.put = held.put_target();
+            copy.path = held.absolute();
             let keep = unsent(&local, copy) || copy.refused;
             let busy = copy.busy;
             if !busy && !keep {
                 copy.busy = true;
             }
-            (busy, keep, copy.version.clone().filter(|_| copy.stamp.is_some()))
+            (busy, keep, copy.refused, copy.version.clone().filter(|_| copy.stamp.is_some()))
         });
+        // Each Open of a refused copy offers the way out again, in case its notice was closed.
+        if refused {
+            self.post(refused_notice(&local, None));
+        }
         if keep {
             self.save_back(&local, cx);
             return then(self, Ok((local, false)), cx);
@@ -422,9 +448,7 @@ impl Client {
                 }
                 this.log(format!("open file: save back {record}"));
                 if refused {
-                    let name = key.rsplit('/').next().unwrap_or(&key);
-                    let text = format!("{name} changed on its host since it was copied, so your save stayed on this Mac, at {key}.");
-                    this.post(crate::toasts::Toast::posted(format!("save-back:{key}"), crate::toasts::Level::Error, text, None));
+                    this.post(refused_notice(&key, None));
                 }
                 let saves = &mut this.files.opened.saves;
                 saves.push(record);
@@ -437,6 +461,103 @@ impl Client {
             });
         })
         .detach();
+    }
+
+    /// The refused copy `local`'s Take Theirs: the Mac's edits go, and the host's version is
+    /// copied over them. Every Files pane showing the file looks again.
+    pub(super) fn take_host_copy(&mut self, local: &str, cx: &mut Context<Self>) {
+        let Some(absolute) = self.refused_copy(local) else { return };
+        self.remove_toast(&format!("save-back:{local}"));
+        // The record as refused, put back when the host's version cannot be read, so the edits
+        // stay tracked and the notice can be answered again.
+        let refused = with_copies(|copies| {
+            let copy = copies.get_mut(local)?;
+            let was = copy.clone();
+            *copy = Copy { server: copy.server.clone(), path: copy.path.clone(), put: copy.put.clone(), ..Default::default() };
+            Some(was)
+        });
+        let held = FileAt::Path(absolute.clone());
+        let local = local.to_owned();
+        self.copy_to_mac(held, move |this, copied, _| {
+            let record = match &copied {
+                Ok((local, _)) => json!({"local": local, "took": "theirs"}),
+                Err(error) => json!({"local": local, "took": "theirs", "error": error}),
+            };
+            this.log(format!("open file: refused copy {record}"));
+            if let Err(error) = copied {
+                with_copies(|copies| {
+                    if let (Some(copy), Some(was)) = (copies.get_mut(&local), refused) {
+                        *copy = Copy { busy: false, ..was };
+                    }
+                });
+                return this.post(refused_notice(&local, Some(&format!("Take Theirs failed: {error}"))));
+            }
+            this.files_copy_replaced(&absolute);
+        }, cx);
+    }
+
+    /// The refused copy `local`'s Keep Mine: the copy is sent over the host's file as it is now,
+    /// and every Files pane showing the file looks again.
+    pub(super) fn keep_mac_copy(&mut self, local: &str, cx: &mut Context<Self>) {
+        let Some(absolute) = self.refused_copy(local) else { return };
+        self.remove_toast(&format!("save-back:{local}"));
+        let endpoint = self.endpoint.clone();
+        let ask = FileAt::Path(absolute.clone()).ask();
+        let (done, answer) = futures::channel::oneshot::channel();
+        std::thread::spawn(move || done.send(host_version(&|ask| endpoint.fetch(ask), ask)));
+        let local = local.to_owned();
+        cx.spawn(async move |this, cx| {
+            let Ok(answer) = answer.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                match answer {
+                    // The host's version now is the one the save writes over; a write the host
+                    // takes after this read is refused again.
+                    Ok(version) => {
+                        with_copies(|copies| {
+                            if let Some(copy) = copies.get_mut(&local) {
+                                copy.refused = false;
+                                copy.version = version;
+                            }
+                        });
+                        this.log(format!("open file: refused copy {}", json!({"local": local, "took": "mine"})));
+                        this.files_copy_replaced(&absolute);
+                        this.save_back(&local, cx);
+                    }
+                    Err(error) => {
+                        this.log(format!("open file: refused copy {}", json!({"local": local, "took": "mine", "error": error})));
+                        this.post(refused_notice(&local, Some(&format!("Keep Mine failed: {error}"))));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The host path of `local`, a copy of this window's wheeld's file whose save was refused.
+    fn refused_copy(&mut self, local: &str) -> Option<String> {
+        let server = self.endpoint.server().to_owned();
+        let remote = self.daemon_is_remote();
+        let absolute = with_copies(|copies| copies.get(local).filter(|c| remote && c.refused && !c.busy && c.server == server && !c.path.is_empty()).map(|c| c.path.clone()));
+        if absolute.is_none() {
+            self.log(format!("open file: refused copy {local} is not this window's to answer"));
+        }
+        absolute
+    }
+}
+
+/// The version of the file `ask` names on its host now, read as its first byte (an empty file has
+/// none, so it is read whole).
+fn host_version(fetch: &dyn Fn(&wheel_proto::fetch::Ask) -> Result<wheel_proto::fetch::Reply, String>, ask: wheel_proto::fetch::Ask) -> Result<Option<String>, String> {
+    let reply = match fetch(&wheel_proto::fetch::Ask { range: Some((0, 0)), ..ask.clone() })? {
+        reply if reply.status == 416 => fetch(&ask)?,
+        reply => reply,
+    };
+    match reply.status {
+        200 | 206 => Ok(reply.etag),
+        // A save back writes only a file the host still has, so a gone file has no way back.
+        404 => Err("the file is gone from its host".into()),
+        status => Err(format!("{} ({status})", reply.error())),
     }
 }
 
@@ -451,5 +572,22 @@ mod tests {
         assert_eq!(held.absolute(), "/srv/proj/src/a.rs");
         assert_eq!(held.put_target(), "/file?path=%2Fsrv%2Fproj%2Fsrc%2Fa.rs");
         assert!(FileAt::Path("/x/y.txt".into()).ask().any, "a path outside a Files pane asks for any file");
+    }
+
+    #[test]
+    fn the_host_version_is_read_from_one_byte_and_a_gone_file_is_an_error() {
+        use wheel_proto::fetch::{Ask, Reply};
+        let reply = |status, etag: Option<&str>| Reply { status, path: None, mime: None, etag: etag.map(str::to_owned), total: None, body: b"why".to_vec() };
+        let ask = Ask { path: "~/a.txt".into(), any: true, ..Default::default() };
+        let asked = RefCell::new(vec![]);
+        let fetch = |answers: Vec<Reply>| {
+            let (answers, asked) = (RefCell::new(answers), &asked);
+            move |a: &Ask| { asked.borrow_mut().push(a.range); Ok(answers.borrow_mut().remove(0)) }
+        };
+        assert_eq!(host_version(&fetch(vec![reply(206, Some("v2"))]), ask.clone()), Ok(Some("v2".into())));
+        assert_eq!(asked.borrow().as_slice(), [Some((0, 0))]);
+        assert_eq!(host_version(&fetch(vec![reply(416, None), reply(200, Some("empty"))]), ask.clone()), Ok(Some("empty".into())), "an empty file is read whole");
+        assert_eq!(host_version(&fetch(vec![reply(404, None)]), ask.clone()), Err("the file is gone from its host".into()));
+        assert!(host_version(&fetch(vec![reply(403, None)]), ask).is_err());
     }
 }

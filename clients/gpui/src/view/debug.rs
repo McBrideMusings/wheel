@@ -487,6 +487,15 @@ impl Client {
                 }
                 None
             }
+            // A press on notice `id`'s button `action`, as the pointer's press runs it.
+            "/toast/act" => {
+                let (id, action) = (q("id").unwrap_or_default(), q("action").unwrap_or_default());
+                let Some(act) = self.toasts().into_iter().find(|t| t.id == id).and_then(|t| t.actions.into_iter().find(|a| a.id == action)).map(|a| a.act) else {
+                    return refuse(BAD, "no notice with that id has that action");
+                };
+                self.run_toast_action(&act, cx);
+                None
+            }
             "/toast/clear" => {
                 self.posted.clear();
                 None

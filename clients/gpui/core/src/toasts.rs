@@ -55,6 +55,11 @@ pub enum Act {
     CancelRollback,
     FocusPane(String),
     ClosePane(String),
+    /// Replace the Mac's copy of a remote file (by its path here), whose save its host refused,
+    /// with the host's version.
+    TakeHostCopy(String),
+    /// Write the Mac's copy (by its path here), whose save its host refused, over the host's file.
+    KeepMacCopy(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

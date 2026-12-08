@@ -525,6 +525,19 @@ impl Client {
         }, cx);
     }
 
+    /// The Mac's copy of `absolute` (on this window's wheeld) holds the host's version again: each
+    /// Files pane showing it forgets the copy it refused, and copies it anew when it needs one.
+    pub(super) fn files_copy_replaced(&mut self, absolute: &str) {
+        for p in self.files.panes.values_mut() {
+            let root = p.root.clone();
+            if let Some(open) = p.open.as_mut().filter(|o| format!("{}/{}", root.trim_end_matches('/'), o.path) == absolute && o.copy_failed.is_some()) {
+                open.copy_failed = None;
+                open.local = None;
+                open.note = None;
+            }
+        }
+    }
+
     /// Open the pane's open file in its app, through the one open-file route.
     fn files_open_in_app(&mut self, pane: &str, cx: &mut Context<Self>) {
         let Some(p) = self.files.panes.get(pane) else { return };

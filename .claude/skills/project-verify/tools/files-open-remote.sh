@@ -7,7 +7,9 @@
 #   - the Files pane card's Open copies B's file to ~/Library/Caches/Wheel/remote/<B>/<path>, and
 #     a write to that copy (what an app's save does) reaches B; once B's file moves on, a write to
 #     the copy is refused (412) and B keeps its own, and Download then says the Mac's copy holds
-#     edits B has not taken;
+#     edits B has not taken; the refusal's notice offers Keep Mine, which writes the copy over B's
+#     file (B's home file for a ~/ copy; for a file B deleted, each says it is gone and keeps the edits), and Take
+#     Theirs, which replaces the copy with B's version so Download takes it again;
 #   - the chat link's menu has no Show in Finder for B's file; Open in ▸ Default app copies it and
 #     a save to the copy reaches B; Show in Finder and the card's Reveal are refused;
 #   - Open on B's video signs a link, and the link streams the file by range with no token;
@@ -167,6 +169,35 @@ sleep 1
 click files-card-download
 [ "$(until_true 10 "$F['open'] and 'holds edits its host has not taken' in ($F['open']['note'] or '')")" = True ] && pass "Download says the Mac's copy holds edits B has not taken" || fail "the card's note after Download: $(debug GET "/state?window=$W2" | field "$F['open']['note']")"
 
+# The refused save's notice offers both ways out: Keep Mine writes the copy over B's file.
+NOTICE="save-back:$COPY"
+[ "$(until_true 5 "any(t['id'] == '$NOTICE' and t['actions'] == ['Keep Mine', 'Take Theirs'] for t in d['toasts'])")" = True ] && pass "the refused save's notice offers Keep Mine and Take Theirs" || fail "the notice's buttons: $(debug GET "/state?window=$W2" | field "[t for t in d['toasts'] if t['id'] == '$NOTICE']")"
+debug POST "/toast/act?window=$W2&id=$(enc "$NOTICE")&action=keep-mine" > /dev/null
+until_file 10 "$P/blob" 'a stale save' && [ "$(until_true 10 "any(c['local'] == '$COPY' and not c['refused'] and not c['busy'] for c in d['opened_files']['copies']) and not any(t['id'] == '$NOTICE' for t in d['toasts'])")" = True ] && pass "Keep Mine writes the Mac's copy over B's file and clears the refusal" || fail "after Keep Mine: B holds '$(tr -d '\0' < "$P/blob")', copies $(debug GET "/state?window=$W2" | field "d['opened_files']['copies']")"
+sleep 0.5
+# Take Theirs replaces the Mac's copy with B's version, and the card's Download takes it again.
+printf 'B again\0' > "$P/blob"
+printf 'another stale save' > "$COPY"
+[ "$(until_true 10 "any(t['id'] == '$NOTICE' for t in d['toasts'])")" = True ] || fail "the second refused save raised no notice: $(debug GET "/state?window=$W2" | field "d['opened_files']['saves'][-2:]")"
+debug POST "/toast/act?window=$W2&id=$(enc "$NOTICE")&action=take-theirs" > /dev/null
+[ "$(until_true 10 "any(c['local'] == '$COPY' and not c['refused'] and not c['busy'] for c in d['opened_files']['copies'])")" = True ] && cmp -s "$COPY" "$P/blob" && [ "$(tr -d '\0' < "$P/blob")" = 'B again' ] && pass "Take Theirs replaces the Mac's copy with B's version, and B keeps its own" || fail "after Take Theirs: the copy holds '$(tr -d '\0' < "$COPY")', B '$(tr -d '\0' < "$P/blob")', copies $(debug GET "/state?window=$W2" | field "d['opened_files']['copies']")"
+[ "$(until_true 10 "'files-card-download' in $F['frames'] and not ($F['open']['note'] or '')")" = True ] || fail "the card still says: $(debug GET "/state?window=$W2" | field "$F['open']['note']")"
+click files-card-download
+[ "$(until_true 10 "bool($F['open'] and ($F['open'].get('downloaded') or {}).get('path'))")" = True ] && pass "Download takes the copy once it holds B's version" || fail "Download after Take Theirs: $(debug GET "/state?window=$W2" | field "($F['open'].get('downloaded'), $F['open']['note'])")"
+GOT=$(debug GET "/state?window=$W2" | field "($F['open'].get('downloaded') or {}).get('path') or ''")
+case "$GOT" in "$HOME"/Downloads/blob*) rm -f "$GOT" ;; esac
+sleep 0.5
+# A refused save whose file B then deletes: neither answer loses the Mac's edits. Each says the
+# file is gone, and the notice comes back with the copy still refused.
+printf 'B moved on again\0' > "$P/blob"
+printf 'saved after B deleted it' > "$COPY"
+[ "$(until_true 10 "any(t['id'] == '$NOTICE' for t in d['toasts'])")" = True ] || fail "the third refused save raised no notice: $(debug GET "/state?window=$W2" | field "d['opened_files']['saves'][-2:]")"
+rm -f "$P/blob"
+for answer in mine theirs; do
+  debug POST "/toast/act?window=$W2&id=$(enc "$NOTICE")&action=$([ $answer = mine ] && echo keep-mine || echo take-theirs)" > /dev/null
+  [ "$(until_true 10 "any('refused copy' in l and '\"took\":\"$answer\"' in l and '\"error\"' in l for l in d['log']) and any(t['id'] == '$NOTICE' for t in d['toasts']) and any(c['local'] == '$COPY' and c['refused'] and not c['busy'] for c in d['opened_files']['copies'])")" = True ] && [ "$(cat "$COPY")" = 'saved after B deleted it' ] && pass "$answer on a file B deleted fails, says so, and keeps the Mac's edits refused" || fail "$answer on a deleted file: copy '$(cat "$COPY")', toasts $(debug GET "/state?window=$W2" | field "[t['text'] for t in d['toasts']]"), copies $(debug GET "/state?window=$W2" | field "[c for c in d['opened_files']['copies'] if c['local'] == '$COPY']")"
+done
+
 # The chat's file links.
 on "$T/b" "$BL" agent send "$AG" "$REAL/notes.txt $REAL/clip.mp4 $REAL/run.command $REAL/gone.txt ~/home-notes.txt" > "$T/send.txt" 2>&1
 # link <path> <do> [item]: the debug route on the link to <path>, which the chat shows as its name.
@@ -222,6 +253,14 @@ HOMECOPY=$(debug GET "/state?window=$W2" | field "next(c['local'] for c in d['op
 [ "$(cat "$HOMECOPY" 2>/dev/null)" = 'in B home' ] && pass "the copy holds B's home file" || fail "the ~/ copy at $HOMECOPY holds: $(cat "$HOMECOPY" 2>&1)"
 printf 'saved to B home\n' > "$HOMECOPY"
 until_file 10 "$T/bhome/home-notes.txt" 'saved to B home' && pass "a save to the ~/ copy reaches B's home" || fail "B's home-notes.txt: $(cat "$T/bhome/home-notes.txt")"
+sleep 0.5
+# A refused save of a ~/ copy is answered on B's home file, not on a path named ~.
+printf 'B home moved on\n' > "$T/bhome/home-notes.txt"
+printf 'stale home save' > "$HOMECOPY"
+HN="save-back:$HOMECOPY"
+[ "$(until_true 10 "any(t['id'] == '$HN' for t in d['toasts'])")" = True ] || fail "the refused ~/ save raised no notice: $(debug GET "/state?window=$W2" | field "d['opened_files']['saves'][-2:]")"
+debug POST "/toast/act?window=$W2&id=$(enc "$HN")&action=keep-mine" > /dev/null
+until_file 10 "$T/bhome/home-notes.txt" 'stale home save' && pass "Keep Mine on a refused ~/ copy writes B's home file" || fail "after Keep Mine on the ~/ copy: B's home has '$(cat "$T/bhome/home-notes.txt")', log $(debug GET "/state?window=$W2" | field "[l for l in d['log'] if 'refused copy' in l][-2:]")"
 debug GET "/state?window=$W2" > "$T/state-ssh.json"
 
 # A pinned https route: macOS's players do not trust the pin, so B's video is copied, not streamed.
