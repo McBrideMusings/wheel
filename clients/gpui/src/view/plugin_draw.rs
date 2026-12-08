@@ -5,7 +5,7 @@
 use super::*;
 use super::plugin::PluginHost;
 use serde_json::{Map, Value as Json};
-use wheel_luau::tree::{ViewNode, ViewTree, child_id, text as json_text};
+use wheel_luau::tree::{ViewNode, ViewTree, ancestors, child_id, relative_axes, text as json_text};
 
 /// SwiftUI's `.body` size on macOS, what a page with no `font` modifier reads in.
 pub(super) const BODY: f32 = 13.;
@@ -28,8 +28,8 @@ pub const COMPONENTS: &[&str] = &[
 
 /// Every modifier name `Draw::modifier` applies; any other draws the warning marker.
 pub const MODIFIERS: &[&str] = &[
-    "accessibilityLabel", "animation", "aspectRatio", "background", "clipShape", "disabled", "dragGesture", "fixedSize", "focusable", "focused", "font", "fontWeight", "foregroundStyle", "frame",
-    "help", "hoverEffect", "layoutPriority", "lineLimit", "monospacedDigit", "multilineTextAlignment", "offset", "onHover", "opacity",
+    "accessibilityLabel", "animation", "aspectRatio", "background", "clipShape", "containerRelativeFrame", "disabled", "dragGesture", "fixedSize", "focusable", "focused", "font", "fontWeight", "foregroundStyle", "frame",
+    "help", "hoverEffect", "layoutPriority", "lineLimit", "monospacedDigit", "multilineTextAlignment", "offset", "onGeometryChange", "onHover", "opacity",
     "overlay", "padding", "pointerStyle", "resizable", "scaledToFill", "scaledToFit", "textCase", "textFieldStyle", "textSelection", "tint", "tracking", "truncationMode",
 ];
 
@@ -188,10 +188,14 @@ pub(super) fn takes_width(tree: &ViewTree, n: &ViewNode) -> bool {
 }
 
 /// Whether node `n` with its modifiers takes the width it is offered: its own greed, then each
-/// frame's (a `width` hugs, a `maxWidth` of infinity takes it), as `Draw::modify` folds them.
+/// frame's (a `width` or a horizontal `containerRelativeFrame` hugs, a `maxWidth` of infinity takes it), as
+/// `Draw::modify` folds them.
 pub(super) fn wide(tree: &ViewTree, n: &ViewNode) -> bool {
-    n.modifiers().filter_map(|m| m.get("frame").and_then(Json::as_object)).fold(takes_width(tree, n), |w, d| {
-        if d.get("maxWidth").and_then(Json::as_str) == Some("infinity") { true } else if d.contains_key("width") { false } else { w }
+    n.modifiers().fold(takes_width(tree, n), |w, m| match m.get("frame").and_then(Json::as_object) {
+        Some(d) if d.get("maxWidth").and_then(Json::as_str) == Some("infinity") => true,
+        Some(d) if d.contains_key("width") => false,
+        _ if m.get("containerRelativeFrame").and_then(relative_axes).is_some_and(|(h, _)| h) => false,
+        _ => w,
     })
 }
 
@@ -308,7 +312,8 @@ impl Draw<'_> {
             let d = if wide { greedy(d, env) } else { d };
             if fills { tall(d, env) } else { d }
         };
-        let wrapped = outer(div().relative().flex().flex_col().items_start()).child(modified).child(recorded(self.pane, &n.id, self.controls));
+        let wrapped = outer(div().relative().flex().flex_col().items_start()).child(modified).child(recorded(self.pane, &n.id, self.controls))
+            .children(self.container_probe(n, env, cx));
         // A disabled node and everything in it ignores the pointer, as SwiftUI's `disabled` does.
         let wrapped = if inner.disabled && !env.disabled { wrapped.child(div().id(el_id(self.pane, &n.id, "disabled")).absolute().inset_0().occlude()) } else { wrapped };
         if lit { self.highlight(n, "hover", outer(div().flex().flex_col().items_start()), false, cx).child(wrapped).into_any_element() } else { wrapped.into_any_element() }
@@ -610,6 +615,11 @@ impl Draw<'_> {
         for (i, m) in n.modifiers().enumerate() {
             let Some((name, arg)) = m.iter().next() else { continue };
             let (inner_wide, inner_fills) = (wide, fills);
+            // A container-relative length is fixed on each axis it names, as a frame's width or height.
+            if let Some((h, v)) = m.get("containerRelativeFrame").and_then(relative_axes) {
+                wide &= !h;
+                fills &= !v;
+            }
             if name == "frame" && let Some(d) = arg.as_object() {
                 if d.contains_key("width") {
                     wide = false;
@@ -669,6 +679,41 @@ impl Draw<'_> {
                 None => return Err(el),
             },
             "frame" => match arg.as_object() { Some(d) => frame(d, el, Env { in_row: false, ..env }, env.in_row, wide, fills), None => return Err(el) },
+            "containerRelativeFrame" => match container_relative(arg) {
+                Some(r) => {
+                    let (cw, ch) = self.container_of(n);
+                    let mut d = Map::new();
+                    if r.horizontal {
+                        d.insert("width".into(), Json::from(r.length(cw)));
+                    }
+                    if r.vertical {
+                        d.insert("height".into(), Json::from(r.length(ch)));
+                    }
+                    d.insert("alignment".into(), Json::from(r.alignment));
+                    frame(&d, el, Env { in_row: false, ..env }, env.in_row, wide && !r.horizontal, fills && !r.vertical)
+                }
+                None => return Err(el),
+            },
+            // A ViewThatFits' measuring pass is not where the view draws: it raises nothing.
+            "onGeometryChange" if arg.is_object() && env.ideal => el,
+            "onGeometryChange" if arg.is_object() => {
+                let (pane, id, key, slot) = (self.pane.to_owned(), n.id.clone(), format!("modifiers.{i}.onGeometryChange"), format!("{}#{i}", n.id));
+                let (seen, client) = (self.host.geometries.clone(), cx.entity().downgrade());
+                wrap().relative().child(el).child(size_probe(move |size, cx| {
+                    let size = (quarter(size.0), quarter(size.1));
+                    if seen.borrow_mut().insert(slot.clone(), size) == Some(size) {
+                        return;
+                    }
+                    // Raised once layout is done, as SwiftUI calls the action after the frame that changed the size.
+                    let (pane, id, key, client) = (pane.clone(), id.clone(), key.clone(), client.clone());
+                    cx.defer(move |cx| {
+                        client.update(cx, |this, cx| {
+                            this.plugin_raise(&pane, &id, &key, &serde_json::json!({"width": size.0, "height": size.1}), cx);
+                            cx.notify();
+                        }).ok();
+                    });
+                })).into_any_element()
+            }
             "overlay" => match arg.get("stroke").and_then(color) {
                 Some(c) => {
                     let r = arg.get("cornerRadius").and_then(Json::as_f64).unwrap_or(0.) as f32;
@@ -747,6 +792,46 @@ impl Draw<'_> {
         // rest sits in its centre; with nothing proposed it hugs the content, which is the size measured.
         let child = div().size_full().flex().flex_col().items_center().justify_center().child(el).into_any_element();
         Proportioned { id: el_id(self.pane, &n.id, &format!("ratio{i}")), key: Some(format!("{}#{i}", n.id)), child: Some(child), natural, ratio, mode, naturals: self.host.naturals.clone() }.into_any_element()
+    }
+
+    /// The size of the container node `n`'s `containerRelativeFrame` measures, as SwiftUI finds it, on each axis: the
+    /// nearest container around it that bounds that axis (`container_axes`), as it last drew, else the pane's visible page.
+    fn container_of(&self, n: &ViewNode) -> (f32, f32) {
+        let (mut w, mut h) = (None, None);
+        let sizes = self.host.containers.borrow();
+        for a in ancestors(&n.id) {
+            let (Some(k), Some(&(cw, ch))) = (self.tree.node(a), sizes.get(a)) else { continue };
+            let (bw, bh) = container_axes(self.tree, k);
+            w = w.or(bw.then_some(cw));
+            h = h.or(bh.then_some(ch));
+            if w.is_some() && h.is_some() {
+                break;
+            }
+        }
+        (w.unwrap_or(self.width), h.unwrap_or(self.host.viewport.get()))
+    }
+
+    /// For a container node `n` (`container_axes`) drawn in `env`, when a view in the tree has a `containerRelativeFrame`, a probe that
+    /// keeps its drawn size in the host's `containers` and draws the page again when it changes, so the views sized
+    /// against it follow.
+    fn container_probe(&self, n: &ViewNode, env: Env, cx: &mut Context<Client>) -> Option<impl IntoElement> {
+        // A ViewThatFits' measuring pass lays a container out at its content's size, which a view in it would follow.
+        if env.ideal || container_axes(self.tree, n) == (false, false) || !self.tree.all().any(|k| k.modifiers().any(|m| m.contains_key("containerRelativeFrame"))) {
+            return None;
+        }
+        let (seen, id, pane, client) = (self.host.containers.clone(), n.id.clone(), self.pane.to_owned(), cx.entity().downgrade());
+        Some(size_probe(move |size, cx| {
+            if seen.borrow_mut().insert(id, size) == Some(size) {
+                return;
+            }
+            // `get_mut` marks the cached page, and the notify draws it.
+            cx.defer(move |cx| {
+                client.update(cx, |this, cx| {
+                    this.plugins.get_mut(&pane);
+                    cx.notify();
+                }).ok();
+            });
+        }))
     }
 
     /// Modifier `i` of node `n`, `focusable = true`, around `el` in wrapper `d`, as SwiftUI's `focusable()`: a click
@@ -979,6 +1064,75 @@ fn aspect_ratio(arg: &Json) -> Option<(Option<f32>, ContentMode)> {
     Some((ratio, mode))
 }
 
+/// A `containerRelativeFrame`'s argument, `{axes, count?, span?, spacing?, alignment?}`, as SwiftUI's
+/// `containerRelativeFrame(_:count:span:spacing:alignment:)`.
+#[derive(Debug, PartialEq)]
+struct RelativeFrame {
+    horizontal: bool,
+    vertical: bool,
+    count: Option<f32>,
+    span: f32,
+    spacing: f32,
+    alignment: String,
+}
+
+impl RelativeFrame {
+    /// The length along an axis whose container is `len` long: all of it, or with `count`, `span` of the `count`
+    /// equal parts the container holds `spacing` apart, with the spacing between the parts it spans.
+    fn length(&self, len: f32) -> f32 {
+        match self.count {
+            None => len,
+            Some(c) => ((len - self.spacing * (c - 1.)) / c * self.span + self.spacing * (self.span - 1.)).max(0.),
+        }
+    }
+}
+
+/// `containerRelativeFrame`'s argument; None without an axis, or with a `count` or `span` that is not a whole number
+/// from 1 (a `span` above `count` is `count`). The alignment is SwiftUI's centre when absent.
+fn container_relative(arg: &Json) -> Option<RelativeFrame> {
+    let (horizontal, vertical) = relative_axes(arg)?;
+    let whole = |k: &str| -> Option<Option<f32>> {
+        match arg.get(k) {
+            None => Some(None),
+            Some(v) => v.as_f64().filter(|f| *f >= 1. && f.fract() == 0.).map(|f| Some(f as f32)),
+        }
+    };
+    let count = whole("count")?;
+    let span = whole("span")?.unwrap_or(1.).min(count.unwrap_or(1.));
+    let spacing = match arg.get("spacing") { None => 0., Some(v) => v.as_f64()? as f32 };
+    let alignment = arg.get("alignment").and_then(Json::as_str).unwrap_or("center").to_owned();
+    Some(RelativeFrame { horizontal, vertical, count, span, spacing, alignment })
+}
+
+/// The axes node `n` bounds as a `containerRelativeFrame` container, as (horizontal, vertical). The containers are
+/// SwiftUI's that this client draws: a List, Form, Table, Tabs, NavigationStack and each NavigationSplitView column. A
+/// container bounds an axis only where its length does not come from its content (it takes the length offered, or a
+/// frame fixes it), so a view sized against it never sizes it: a horizontal List leaves the height to the container
+/// outside it. A sheet and a popover size to their content here, so they bound neither.
+fn container_axes(tree: &ViewTree, n: &ViewNode) -> (bool, bool) {
+    // A split view's column takes the part of the split it is given, whatever it holds.
+    if ancestors(&n.id).next().and_then(|p| tree.node(p)).is_some_and(|p| p.component == "NavigationSplitView") {
+        return (true, true);
+    }
+    if !matches!(n.component.as_str(), "List" | "Form" | "Table" | "Tabs" | "NavigationStack") {
+        return (false, false);
+    }
+    let fixed = |axis: &str, vertical: bool| n.modifiers().any(|m| {
+        m.get("frame").and_then(|f| f.get(axis)).is_some_and(Json::is_number) || m.get("containerRelativeFrame").and_then(relative_axes).is_some_and(|(h, v)| if vertical { v } else { h })
+    });
+    (wide(tree, n) || fixed("width", false), tree.stretches(n) || fixed("height", true))
+}
+
+/// A probe filling its `relative` parent that hands `seen` the parent's drawn size once layout is done.
+fn size_probe(seen: impl FnOnce((f32, f32), &mut App) + 'static) -> impl IntoElement {
+    gpui::canvas(move |b, _, cx| seen((b.size.width.as_f32(), b.size.height.as_f32()), cx), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
+}
+
+/// `v` to the nearest quarter point, so a size that settles at a fraction does not raise again for float noise.
+fn quarter(v: f32) -> f32 {
+    (v * 4.).round() / 4.
+}
+
 /// How a view of a set shape takes what it is offered, as SwiftUI's `ContentMode`, and `Stretch`, a `resizable`
 /// Image's: the whole offer, whatever its shape.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1129,6 +1283,38 @@ mod tests {
         assert_eq!(proportion(Some(240.), Some(0.), (100., 200.), None, ContentMode::Fit), (0., 0.));
         assert_eq!(proportion(Some(240.), Some(0.), (100., 200.), None, ContentMode::Fill), (240., 480.));
         assert_eq!(proportion(Some(600.), None, tall, None, ContentMode::Stretch), (600., 1018.));
+    }
+
+    #[test]
+    fn a_container_relative_frame_takes_its_share_of_the_container() {
+        let r = |v: Json| container_relative(&v);
+        // The whole length; then two parts 8 apart of a 408 pt List, 200 each; spanning both gives all 408.
+        assert_eq!(r(serde_json::json!({"axes": "horizontal"})).unwrap().length(408.), 408.);
+        assert_eq!(r(serde_json::json!({"axes": "horizontal", "count": 2, "spacing": 8})).unwrap().length(408.), 200.);
+        assert_eq!(r(serde_json::json!({"axes": "horizontal", "count": 2, "span": 2, "spacing": 8})).unwrap().length(408.), 408.);
+        // A span above the count is the count; the alignment is the centre when absent.
+        let both = r(serde_json::json!({"axes": ["horizontal", "vertical"], "count": 3, "span": 5})).unwrap();
+        assert!(both.horizontal && both.vertical && both.span == 3. && both.alignment == "center", "{both:?}");
+        // No axis, an unknown axis, a count that is not a whole number from 1: the warning marker.
+        for bad in [serde_json::json!({}), serde_json::json!({"axes": "depth"}), serde_json::json!({"axes": "horizontal", "count": 0}), serde_json::json!({"axes": "vertical", "count": 1.5})] {
+            assert!(r(bad.clone()).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_container_bounds_only_the_axes_its_content_does_not_size() {
+        let mut tree = ViewTree::default();
+        tree.reconcile(&wheel_luau::PaneNode::from_json(serde_json::json!({"component": "Column", "children": [
+            {"component": "List", "direction": "horizontal", "children": [{"component": "Text", "text": "a"}]},
+            {"component": "List", "children": [{"component": "Text", "text": "b"}]},
+            {"component": "NavigationSplitView", "children": [{"component": "Column", "children": []}, {"component": "Column", "children": []}]},
+        ]})).unwrap());
+        let axes = |id: &str| container_axes(&tree, tree.node(id).unwrap());
+        // A horizontal List's height is its content's, so a view inside it takes its height from the page.
+        assert_eq!(axes("root/List0"), (true, false));
+        assert_eq!(axes("root/List1"), (true, true));
+        assert_eq!(axes("root"), (false, false), "a Column is no container");
+        assert_eq!(axes("root/NavigationSplitView0/Column0"), (true, true), "a split view's column is one, sized by the split");
     }
 
     /// Pictures laid out by GPUI as a scrolling page lays them out: a 256 px one, resizable and scaledToFit in a frame of

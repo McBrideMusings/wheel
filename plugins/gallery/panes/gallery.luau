@@ -1,7 +1,7 @@
 -- The component gallery pane: one page with a table per class of control. It draws the basic components with every
 -- option, the SwiftUI controls, the Table, the modifiers, then Wheel's own components. Nothing on it is wired to a
 -- backend; every control raises `{ type = "act" }`, which `update` ignores, except the Bound state class's Add and Reverse,
--- the Modifiers class's dragGesture, focused and onHover rows and the drawn Canvas, which set ui.state values. Those bindings
+-- the Modifiers class's dragGesture, focused, onHover and onGeometryChange rows and the drawn Canvas, which set ui.state values. Those bindings
 -- mount the page: `view` runs once, and each change writes only the properties that read it.
 --
 -- Every change to how the client draws a component, a property or a modifier updates this file in the same change.
@@ -467,6 +467,19 @@ local function modifiers_class(state, data)
                 { frame = { maxWidth = "infinity", maxHeight = "infinity" } }, { background = "controlBackground" },
                 { aspectRatio = { ratio = 2, contentMode = "fit" } }, { frame = { width = 120, height = 120 } }, { overlay = { stroke = "separator" } },
             } })),
+        mrow("onGeometryChange", "a table raised with width and height, in points, when the view first lays out and whenever its size changes, as SwiftUI's onGeometryChange(for: CGSize.self); here a box as wide as its cell and 32 tall, showing what it was told",
+            col({ secondary(ui.computed(function()
+                local g = state.geometry:get()
+                return string.format("onGeometryChange: %g x %g", g.width, g.height)
+            end), "caption") }, { key = "geometry-box", modifiers = {
+                { frame = { maxWidth = "infinity", height = 32, alignment = "center" } }, { background = "controlBackground" }, { onGeometryChange = { type = "geometry" } },
+            } })),
+        mrow("containerRelativeFrame", "{axes: horizontal, vertical or a list of both; count, span, spacing, alignment}: a length relative to the view's container, as SwiftUI's: on each axis the nearest List, Form, Table, Tabs, NavigationStack or split view column whose length there is not its content's, else the pane; here three boxes in a horizontal List, each count 2, spacing 8, so two fill the List's width",
+            put("List", {
+                mod("one", { containerRelativeFrame = { axes = "horizontal", count = 2, spacing = 8 } }, { frame = { height = 32 } }, { background = "controlBackground" }),
+                mod("two", { containerRelativeFrame = { axes = "horizontal", count = 2, spacing = 8 } }, { frame = { height = 32 } }, { background = "controlBackground" }),
+                mod("three", { containerRelativeFrame = { axes = "horizontal", count = 2, spacing = 8 } }, { frame = { height = 32 } }, { background = "controlBackground" }),
+            }, { key = "relative-list", direction = "horizontal", spacing = 8 })),
         mrow("layoutPriority", "a number; the view with the higher priority is offered space first", row({
             mod("priority 1", { layoutPriority = 1 }, { overlay = { stroke = "separator" } }),
             mod("priority 0", { layoutPriority = 0 }, { overlay = { stroke = "separator" } }),
@@ -891,6 +904,8 @@ local function init(previous)
     if not is_state(s.moved) then s.moved = ui.state({ x = 0, y = 0 }) end
     -- The focus row's binding: the box holding the keyboard, as the client reports it and as Focus Second sets it.
     if not is_state(s.focus) then s.focus = ui.state("none") end
+    -- The onGeometryChange row's box: the size the client last reported.
+    if not is_state(s.geometry) then s.geometry = ui.state({ width = 0, height = 0 }) end
     if type(s.canvas) ~= "table" then s.canvas = { ox = 0, oy = 0, layout = { box = { x = POINTER_BOX.x, y = POINTER_BOX.y } } } end
     if not is_state(s.canvas_events) then s.canvas_events = ui.state(0) end
     return s
@@ -907,6 +922,8 @@ local function update(state, msg)
         end
     elseif msg.type == "want_focus" then
         state.focus:set(msg.box)
+    elseif msg.type == "geometry" then
+        state.geometry:set({ width = msg.width, height = msg.height })
     elseif msg.type == "moved" then
         local m = state.moved:get()
         state.moved:set({ x = m.x + msg.x, y = m.y + msg.y })

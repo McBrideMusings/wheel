@@ -404,7 +404,9 @@ impl ViewTree {
     /// or a numeric maxHeight stops it.
     pub fn fills(&self, n: &ViewNode) -> bool {
         let frames: Vec<&Map<String, Json>> = n.modifiers().filter_map(|m| m.get("frame").and_then(Json::as_object)).collect();
-        if frames.iter().any(|f| f.contains_key("height") || f.get("maxHeight").is_some_and(Json::is_number)) {
+        if frames.iter().any(|f| f.contains_key("height") || f.get("maxHeight").is_some_and(Json::is_number))
+            || n.modifiers().any(|m| m.get("containerRelativeFrame").and_then(relative_axes).is_some_and(|(_, v)| v))
+        {
             return false;
         }
         if frames.iter().any(|f| f.get("maxHeight").and_then(Json::as_str) == Some("infinity")) {
@@ -428,15 +430,19 @@ impl ViewTree {
     }
 
     /// Whether node `n`, with its frames, takes the height its stack offers: its content's
-    /// [`Self::takes_height`], then each frame in order, innermost first; a height or a numeric
-    /// maxHeight stops it and a maxHeight of infinity starts it.
+    /// [`Self::takes_height`], then each frame in order, innermost first; a height, a numeric
+    /// maxHeight or a vertical `containerRelativeFrame` stops it and a maxHeight of infinity starts it.
     pub fn stretches(&self, n: &ViewNode) -> bool {
         Self::framed_height(self.takes_height(n), n)
     }
 
     fn framed_height(content: bool, n: &ViewNode) -> bool {
         let mut on = content;
-        for f in n.modifiers().filter_map(|m| m.get("frame").and_then(Json::as_object)) {
+        for m in n.modifiers() {
+            if m.get("containerRelativeFrame").and_then(relative_axes).is_some_and(|(_, v)| v) {
+                on = false;
+            }
+            let Some(f) = m.get("frame").and_then(Json::as_object) else { continue };
             if f.contains_key("height") || f.get("maxHeight").is_some_and(Json::is_number) {
                 on = false;
             }
@@ -555,6 +561,23 @@ impl ViewTree {
         msg.insert("value".into(), value);
         Some(Json::Object(msg))
     }
+}
+
+/// The axes a `containerRelativeFrame` modifier's argument `arg` sizes, as (horizontal, vertical): its `axes`,
+/// `"horizontal"`, `"vertical"` or a list of them, as SwiftUI's `Axis.Set`. None when it names no axis or another word.
+pub fn relative_axes(arg: &Json) -> Option<(bool, bool)> {
+    let names: Vec<&str> = match arg.get("axes")? {
+        Json::String(s) => vec![s.as_str()],
+        Json::Array(a) => a.iter().map(Json::as_str).collect::<Option<_>>()?,
+        _ => return None,
+    };
+    let (h, v) = (names.contains(&"horizontal"), names.contains(&"vertical"));
+    (names.iter().all(|n| matches!(*n, "horizontal" | "vertical")) && (h || v)).then_some((h, v))
+}
+
+/// The ids of node `id`'s ancestors, nearest first: a child's id adds `/<segment>`, a component inside a property `@<path>`.
+pub fn ancestors(id: &str) -> impl Iterator<Item = &str> {
+    id.char_indices().rev().filter(|&(_, c)| c == '/' || c == '@').map(move |(i, _)| &id[..i]).filter(|p| !p.is_empty())
 }
 
 /// A keyed child's id: `=` and the key with `%`, `/` and `@` escaped, so it never equals a
@@ -685,6 +708,18 @@ mod tests {
         let column = tree.root().unwrap();
         assert!(!tree.fills(column) && tree.takes_height(column), "its own height stops the Column filling the pane, not its content taking that height");
         assert!(!tree.fills_pane());
+    }
+
+    #[test]
+    fn a_vertical_container_relative_frame_fixes_a_height_and_a_node_knows_its_ancestors() {
+        let mut tree = ViewTree::default();
+        tree.reconcile(&PaneNode::from_json(json!({"component": "Column", "children": [
+            {"component": "List", "modifiers": [{"containerRelativeFrame": {"axes": ["vertical"]}}], "children": [{"component": "Text", "text": "a"}]}]})).unwrap());
+        let list = tree.node("root/List0").unwrap();
+        assert!(!tree.fills(list) && !tree.stretches(list) && !tree.fills_pane(), "a vertical container-relative length bounds the List as a height does");
+        assert_eq!(relative_axes(&json!({"axes": "horizontal"})), Some((true, false)));
+        assert_eq!(relative_axes(&json!({"axes": ["horizontal", "sideways"]})), None);
+        assert_eq!(ancestors("root/List0/=a%2Fb@child/Text0").collect::<Vec<_>>(), ["root/List0/=a%2Fb@child", "root/List0/=a%2Fb", "root/List0", "root"]);
     }
 
     #[test]

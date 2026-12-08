@@ -7866,6 +7866,55 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
             "the Dock icon, scaledToFit in frame maxWidth 64, should draw 64x64 inside its node {row:?}: drew {dock:?}");
         json!({"fit": [fit.2, fit.3], "fit_box": [fit_box.2, fit_box.3], "fill": [fill.2, fill.3], "dock": [dock.1 - row.1, dock.2, dock.3], "picture": sizing_png, "dock_picture": dock_png})
     };
+    // Case 6d (wheel-kldeg.2): onGeometryChange tells the script the size its box drew at, and again when the page
+    // narrows by 40 points; each box with containerRelativeFrame {horizontal, count 2, spacing 8} in a horizontal List
+    // is (List width - 8) / 2 wide.
+    let geometry = {
+        let told = |p: &Value| -> Option<(f32, f32)> {
+            let t = p["components"].as_array()?.iter().filter_map(|c| c["text"].as_str()).find_map(|t| t.strip_prefix("onGeometryChange: "))?;
+            let (w, h) = t.split_once(" x ")?;
+            Some((w.parse().ok()?, h.parse().ok()?))
+        };
+        let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+        let find = |suffix: &str, cx: &mut AsyncApp| -> Result<Option<(String, (f32, f32, f32, f32))>> {
+            Ok(window.update(cx, |c, _, _| c.controls_drawn(pane))?.into_iter().find(|(id, _)| id.ends_with(suffix)))
+        };
+        scroll_to(window, 0., cx)?;
+        let (_, at) = find("/=geometry-box", cx)?.ok_or_else(|| anyhow::anyhow!("GPUI drew no geometry-box in the gallery"))?;
+        scroll_to(window, (at.1 - body.1 - 60.).max(0.), cx)?;
+        let mut reports = vec![];
+        for width in [None, Some(body.2 - 40.)] {
+            window.update(cx, |c, _, cx| c.plugin_preview_width(pane, width, cx))?;
+            let mut last = (None, None);
+            for _ in 0..20 {
+                draw(window, None, cx)?;
+                let drawn = find("/=geometry-box", cx)?.map(|(_, b)| b);
+                let heard = told(&preview(window, cx)?);
+                last = (drawn, heard);
+                if let (Some(b), Some(h)) = last && near(b.2, h.0) && near(b.3, h.1) {
+                    break;
+                }
+            }
+            let (Some(b), Some(h)) = last else { anyhow::bail!("at width {width:?} the geometry box drew {:?} and the script heard {:?}", last.0, last.1) };
+            ensure!(near(b.2, h.0) && near(b.3, h.1) && near(b.3, 32.), "at width {width:?} the geometry box drew {b:?} but the script heard {h:?}");
+            reports.push(json!([h.0, h.1]));
+        }
+        window.update(cx, |c, _, cx| c.plugin_preview_width(pane, None, cx))?;
+        ensure!(reports[0] != reports[1], "narrowing the page by 40 points should report a new size: {reports:?}");
+        for _ in 0..3 {
+            draw(window, None, cx)?;
+        }
+        let (list, lb) = find("/=relative-list", cx)?.ok_or_else(|| anyhow::anyhow!("GPUI drew no relative-list in the gallery"))?;
+        let boxes: Vec<(f32, f32, f32, f32)> = window.update(cx, |c, _, _| c.controls_drawn(pane))?.into_iter()
+            .filter(|(id, _)| id.strip_prefix(&format!("{list}/")).is_some_and(|rest| !rest.contains(['/', '#', '@']))).map(|(_, b)| b).collect();
+        let want = (lb.2 - 8.) / 2.;
+        ensure!(boxes.len() == 3 && boxes.iter().all(|b| near(b.2, want)), "each box in the {} pt relative-list should be {want} wide: {boxes:?}", lb.2);
+        let png = output.join("gpui-gallery-geometry.png");
+        let (_, gb) = find("/=geometry-box", cx)?.ok_or_else(|| anyhow::anyhow!("GPUI drew no geometry-box in the gallery"))?;
+        let top = gb.1.min(lb.1) - 40.;
+        cut(window, (body.0, top, body.2, gb.1.max(lb.1) + gb.3.max(lb.3) + 20. - top), &png, cx)?;
+        json!({"reports": reports, "list": lb.2, "boxes": boxes.iter().map(|b| b.2).collect::<Vec<_>>(), "picture": png})
+    };
     // Case 7: every table row of the gallery is a ViewThatFits in horizontal of its columns, then
     // the same row stacked (the `fits` helper). Those that choose the columns at the pane's width
     // stack at 420 points, which their fixed column widths alone pass.
@@ -8038,7 +8087,7 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     window.update(cx, |c, _, _| c.end_plugin(pane))?;
     draw(window, None, cx)?;
     eprintln!("wheel-gpui: the gallery in GPUI: {} components, {pages} pages, {} classes", ours.len(), classes.len());
-    Ok(json!({"components": ours.len(), "pages": pages, "classes": classes, "field": field, "pressed": pressed, "focus": focus, "sizing": sizing, "restarts": reloaded["restarts"],
+    Ok(json!({"components": ours.len(), "pages": pages, "classes": classes, "field": field, "pressed": pressed, "focus": focus, "sizing": sizing, "geometry": geometry, "restarts": reloaded["restarts"],
         "sorted": {"table": viewed, "by_title": sorted, "page_sorted": paged}, "modal": {"id": modal, "trigger": trigger, "sheet": sheet_png},
         "fits": {"rows": fit_rows.len(), "pane_width": body.2, "at_420": fits_png},
         "color_picker": {"id": color, "opened": opened, "picked": picked}, "share_link": {"id": share, "picker": shared},

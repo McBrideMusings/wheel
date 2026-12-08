@@ -145,6 +145,63 @@ func paneAnimation(_ arg: JSONValue) -> Animation? {
     return a
 }
 
+/// `containerRelativeFrame`'s argument, `{axes, count?, span?, spacing?, alignment?}`, as SwiftUI's
+/// `containerRelativeFrame(_:count:span:spacing:alignment:)`: nil without an axis, or with a `count` or `span` that is not
+/// a whole number from 1 (a `span` above `count` is `count`). The alignment is SwiftUI's centre when absent.
+struct PaneRelativeFrame {
+    let axes: SwiftUI.Axis.Set
+    let count: Int?
+    let span: Int
+    let spacing: CGFloat
+    let alignment: Alignment
+
+    init?(_ arg: JSONValue) {
+        guard let d = arg.dictionaryValue, let axes = paneAxes(d["axes"]) else { return nil }
+        func whole(_ k: String) -> Int?? {
+            guard let v = d[k] else { return .some(nil) }
+            guard let n = v.numberValue, n >= 1, n.rounded() == n else { return nil }
+            return .some(Int(n))
+        }
+        guard let count = whole("count"), let span = whole("span") else { return nil }
+        let spacing: Double
+        if let s = d["spacing"] {
+            guard let n = s.numberValue else { return nil }
+            spacing = n
+        } else {
+            spacing = 0
+        }
+        self.axes = axes
+        self.count = count
+        self.span = min(span ?? 1, count ?? 1)
+        self.spacing = spacing
+        self.alignment = WheelUI.alignment(d["alignment"]?.stringValue ?? "center")
+    }
+}
+
+/// An `axes` value, `"horizontal"`, `"vertical"` or a list of them, as SwiftUI's `Axis.Set`; nil when it names no axis or
+/// another word.
+func paneAxes(_ v: JSONValue?) -> SwiftUI.Axis.Set? {
+    let names: [String]
+    if let s = v?.stringValue {
+        names = [s]
+    } else if let a = v?.arrayValue {
+        let strings = a.compactMap(\.stringValue)
+        guard strings.count == a.count else { return nil }
+        names = strings
+    } else {
+        return nil
+    }
+    var set: SwiftUI.Axis.Set = []
+    for n in names {
+        switch n {
+        case "horizontal": set.insert(.horizontal)
+        case "vertical": set.insert(.vertical)
+        default: return nil
+        }
+    }
+    return set.isEmpty ? nil : set
+}
+
 /// Applies a component's `modifiers` list, in order.
 struct PaneModifiers: ViewModifier {
     let list: [JSONValue]
@@ -163,6 +220,16 @@ struct PaneModifiers: ViewModifier {
             if name == "onHover" {
                 let keyPath = "modifiers.\(i).onHover"
                 view = AnyView(view.onHover { over in tree.raise(node, keyPath, ["hovering": .bool(over)]) })
+                continue
+            }
+            if name == "onGeometryChange", arg.dictionaryValue != nil {
+                let keyPath = "modifiers.\(i).onGeometryChange"
+                // To the quarter point, as the Mac reports it, so float noise in a settled size raises nothing.
+                view = AnyView(view.onGeometryChange(for: CGSize.self) { proxy in
+                    CGSize(width: (proxy.size.width * 4).rounded() / 4, height: (proxy.size.height * 4).rounded() / 4)
+                } action: { size in
+                    tree.raise(node, keyPath, ["width": .number(size.width), "height": .number(size.height)])
+                })
                 continue
             }
             // `focusable` and `focused` are one PaneFocus, placed where the first of them stands.
@@ -196,6 +263,13 @@ struct PaneModifiers: ViewModifier {
                                        minHeight: length(d["minHeight"]), idealHeight: length(d["idealHeight"]), maxHeight: length(d["maxHeight"]),
                                        alignment: alignment(d["alignment"]?.stringValue))
                     .frame(width: length(d["width"]), height: length(d["height"]), alignment: alignment(d["alignment"]?.stringValue)))
+            }
+        case "containerRelativeFrame":
+            if let r = PaneRelativeFrame(arg) {
+                if let count = r.count {
+                    return AnyView(v.containerRelativeFrame(r.axes, count: count, span: r.span, spacing: r.spacing, alignment: r.alignment))
+                }
+                return AnyView(v.containerRelativeFrame(r.axes, alignment: r.alignment))
             }
         case "overlay":
             if let d = arg.dictionaryValue, let c = paneColor(d["stroke"]?.stringValue) {
