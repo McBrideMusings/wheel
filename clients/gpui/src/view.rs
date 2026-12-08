@@ -2141,8 +2141,14 @@ impl Client {
     /// embed's key (`<host>#<node>`) gives it to the embed, inside its plugin pane.
     pub fn focus_pane(&mut self, pane: &str) {
         self.leave_sidebar_filter();
-        for host in self.plugins.values_mut() {
-            host.focused_embed = None;
+        // A press on the pane that has the keyboard keeps its focusable view's focus, as a click on
+        // empty space leaves an AppKit window's first responder.
+        let kept = self.focus.current.as_deref() == Some(pane);
+        for (id, host) in self.plugins.iter_mut() {
+            let keep = kept && id == pane && host.focused_embed.as_ref().is_some_and(|n| host.pane.tree.node(n).is_some_and(plugin::takes_focus));
+            if !keep {
+                host.focused_embed = None;
+            }
         }
         let pane = match pane.split_once('#') {
             Some((host, node)) if self.plugins.contains_key(host) => {

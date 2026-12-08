@@ -4764,8 +4764,8 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
     let button = |p: &Value, label: &str| p["components"].as_array().and_then(|c| c.iter().position(|n| n["text"] == label)).and_then(|i| p["components"][i - 1]["id"].as_str().map(str::to_owned));
     let (add, brk) = (button(&drawn, "Add"), button(&drawn, "Break"));
     ensure!(add.is_some() && brk.is_some(), "the board view's buttons: {drawn}");
-    window.update(cx, |c, _, cx| c.plugin_press(&address, add.as_deref().unwrap(), cx))?;
-    window.update(cx, |c, _, cx| c.plugin_press(&address, brk.as_deref().unwrap(), cx))?;
+    window.update(cx, |c, _, cx| { let ok = c.plugin_press(&address, add.as_deref().unwrap(), cx); cx.notify(); ok })?;
+    window.update(cx, |c, _, cx| { let ok = c.plugin_press(&address, brk.as_deref().unwrap(), cx); cx.notify(); ok })?;
     draw(window, Some(output.join("client-mode-view-error.png")), cx)?;
     let broke = preview(cx)?;
     ensure!(broke["error"].as_str().is_some_and(|e| e.contains("board broke")) && text_of(&broke, "Board 1").is_some(), "the broken view lost its last render or its error: {broke}");
@@ -6931,10 +6931,10 @@ async fn canvas_in_gpui(connection: &mut Connection, layouts: &mut usize, window
             if name == "gallery" && !id.is_empty() {
                 let body = plugin_body(window, pane, cx)?;
                 if let Some(at) = window.update(cx, |c, _, _| c.control_bounds(pane, &id))? && (at.1 < body.1 || at.1 + at.3 > body.1 + body.3) {
-                    window.update(cx, |c, _, _| c.plugin_preview_scroll(pane, 0.))?;
+                    window.update(cx, |c, _, cx| c.plugin_preview_scroll(pane, 0., cx))?;
                     draw(window, None, cx)?;
                     let top = window.update(cx, |c, _, _| c.control_bounds(pane, &id))?.map_or(0., |r| r.1 - body.1 - 40.);
-                    window.update(cx, |c, _, _| c.plugin_preview_scroll(pane, top))?;
+                    window.update(cx, |c, _, cx| c.plugin_preview_scroll(pane, top, cx))?;
                 }
             }
             let c = &seen["canvases"][&id];
@@ -6994,10 +6994,10 @@ async fn canvas_in_gpui(connection: &mut Connection, layouts: &mut usize, window
             .map(|(k, _)| k.clone()).ok_or_else(|| anyhow::anyhow!("the gallery drew no pointer Canvas (a Canvas labelled `box`): {canvases}"))?;
         let body = plugin_body(window, pane, cx)?;
         if let Some(r) = window.update(cx, |c, _, _| c.control_bounds(pane, &pid))? && (r.1 < body.1 || r.1 + r.3 > body.1 + body.3) {
-            window.update(cx, |c, _, _| c.plugin_preview_scroll(pane, 0.))?;
+            window.update(cx, |c, _, cx| c.plugin_preview_scroll(pane, 0., cx))?;
             draw(window, None, cx)?;
             let top = window.update(cx, |c, _, _| c.control_bounds(pane, &pid))?.map_or(0., |r| r.1 - body.1 - 40.);
-            window.update(cx, |c, _, _| c.plugin_preview_scroll(pane, top))?;
+            window.update(cx, |c, _, cx| c.plugin_preview_scroll(pane, top, cx))?;
         }
         let mut pb = (0., 0., 0., 0.);
         let mut reported = Value::Null;
@@ -7101,7 +7101,7 @@ async fn embeds_in_gpui(connection: &mut Connection, layouts: &mut usize, window
         let rect = |v: &Value, k: &str| -> Vec<f32> { v[k].as_array().into_iter().flatten().filter_map(Value::as_f64).map(|f| f as f32).collect() };
         let sized = |v: &Value| { let r = rect(v, "bounds"); r.len() == 4 && r[2] > 0. && r[3] > 0. };
         let set = |id: &str, value: &str, cx: &mut AsyncApp| -> Result<()> {
-            ensure!(window.update(cx, |c, _, cx| c.plugin_set(pane, id, json!(value), cx))?, "the embeds pane has no field {id}");
+            ensure!(window.update(cx, |c, _, cx| { let ok = c.plugin_set(pane, id, json!(value), cx); cx.notify(); ok })?, "the embeds pane has no field {id}");
             Ok(())
         };
         macro_rules! until {
@@ -7283,7 +7283,7 @@ async fn web_embeds_in_gpui(connection: &mut Connection, layouts: &mut usize, wi
             b.len() == 4 && f.len() == 4 && b[2] > 0. && b[3] > 0. && f[2] > 0. && f[3] > 0. && b.iter().zip(&f).all(|(a, b)| (a - b).abs() < 0.5) && v["slot"]["hidden"] == false
         };
         let set = |id: &str, value: &str, cx: &mut AsyncApp| -> Result<()> {
-            ensure!(window.update(cx, |c, _, cx| c.plugin_set(pane, id, json!(value), cx))?, "the web embeds pane has no field {id}");
+            ensure!(window.update(cx, |c, _, cx| { let ok = c.plugin_set(pane, id, json!(value), cx); cx.notify(); ok })?, "the web embeds pane has no field {id}");
             Ok(())
         };
         macro_rules! until {
@@ -7371,15 +7371,15 @@ async fn web_embeds_in_gpui(connection: &mut Connection, layouts: &mut usize, wi
         }
         // Scrolled so the page's top cuts through the WebView: the slot follows the rect, its part above the page cut.
         let into = (wb[1] - f64::from(body.1)) as f32 + 60.;
-        ensure!(window.update(cx, |c, _, _| c.plugin_preview_scroll(pane, into))?, "the web embeds pane is not previewed");
+        ensure!(window.update(cx, |c, _, cx| c.plugin_preview_scroll(pane, into, cx))?, "the web embeds pane is not previewed");
         let cut = until!("scrolled partly out of the page, the WebView's slot should follow its rect and be cut at the page's top", |e: &Value| {
             let w = embed(e, "WebView");
             let b = nums(&w["bounds"]);
             on_bounds(&w) && b[1] < f64::from(body.1) && w["slot"]["holes"].as_array().into_iter().flatten().any(|h| { let h = nums(h); h.len() == 4 && (h[1] + h[3] - f64::from(body.1)).abs() < 0.5 && (h[1] - b[1]).abs() < 0.5 })
         });
-        ensure!(window.update(cx, |c, _, _| c.plugin_preview_scroll(pane, 4000.))?, "the web embeds pane is not previewed");
+        ensure!(window.update(cx, |c, _, cx| c.plugin_preview_scroll(pane, 4000., cx))?, "the web embeds pane is not previewed");
         until!("scrolled out of the page, both slots should hide", |e: &Value| embed(e, "WebView")["slot"]["hidden"] == true && embed(e, "Map")["slot"]["hidden"] == true);
-        ensure!(window.update(cx, |c, _, _| c.plugin_preview_scroll(pane, 0.))?, "the web embeds pane is not previewed");
+        ensure!(window.update(cx, |c, _, cx| c.plugin_preview_scroll(pane, 0., cx))?, "the web embeds pane is not previewed");
         until!("scrolled back, the WebView's slot should lie on its rect again", |e: &Value| on_bounds(&embed(e, "WebView")));
         // Case 3: the fixture's artifact, opened from wheeld's page in that artifact's store.
         set(&url_field, "", cx)?;
@@ -7458,7 +7458,7 @@ async fn stream_embeds_in_gpui(connection: &mut Connection, layouts: &mut usize,
         let body = plugin_body(window, pane, cx)?;
         let first = until!("the gallery should draw four gallery.demo VideoStreams", |e: &Value| streams(e).len() == 4 && streams(e).iter().all(|v| nums(&v["bounds"]).len() == 4 && nums(&v["bounds"])[3] > 0.));
         let top = nums(&streams(&first)[0]["bounds"])[1] - f64::from(body.1) - 8.;
-        ensure!(window.update(cx, |c, _, _| c.plugin_preview_scroll(pane, top as f32))?, "the gallery is not previewed");
+        ensure!(window.update(cx, |c, _, cx| c.plugin_preview_scroll(pane, top as f32, cx))?, "the gallery is not previewed");
         let playing = until!("each of the four streams should decode at least 10 frames of 320x180 in its slot", |e: &Value| streams(e).len() == 4 && streams(e).iter().all(decoding));
         let all = streams(&playing);
         keys.extend(all.iter().filter_map(|v| v["key"].as_str().map(str::to_owned)));
@@ -7572,7 +7572,7 @@ async fn stream_embeds_in_gpui(connection: &mut Connection, layouts: &mut usize,
         // The input = false stream: its view takes the press, and sends nothing.
         let quiet_key = quiet["key"].as_str().unwrap_or_default().to_owned();
         let qb = nums(&quiet["bounds"]);
-        ensure!(window.update(cx, |c, _, _| c.plugin_preview_scroll(pane, (top + qb[1] - b[1]) as f32))?, "the gallery is not previewed");
+        ensure!(window.update(cx, |c, _, cx| c.plugin_preview_scroll(pane, (top + qb[1] - b[1]) as f32, cx))?, "the gallery is not previewed");
         let placed = until!("scrolled to it, the input = false stream's slot should lie on its rect", |e: &Value| {
             let q = e.as_object().into_iter().flatten().find(|(_, v)| v["key"] == quiet_key.as_str()).map(|(_, v)| v.clone()).unwrap_or(Value::Null);
             let (b, f) = (nums(&q["bounds"]), nums(&q["slot"]["frame_top"]));
@@ -7631,7 +7631,7 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     ensure!(page_h > 100. && content_h > page_h, "the GPUI gallery should be taller than its pane: body {body:?} root {root:?}");
     let cut = |window: ClientWindow, rect: (f32, f32, f32, f32), path: &std::path::Path, cx: &mut AsyncApp| cut_picture(window, body, rect, path, cx);
     let scroll_to = |window: ClientWindow, y: f32, cx: &mut AsyncApp| -> Result<()> {
-        ensure!(window.update(cx, |c, _, _| c.plugin_preview_scroll(pane, y))?, "the gallery is not previewed");
+        ensure!(window.update(cx, |c, _, cx| c.plugin_preview_scroll(pane, y, cx))?, "the gallery is not previewed");
         draw(window, None, cx)
     };
     // Page by page, through the pane's own scroll: the top, then a page down each time.
@@ -7662,7 +7662,7 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     scroll_to(window, 0., cx)?;
     // Case 2: a TextField's value set as typing sets it reaches the script and stays drawn.
     let field = ours.iter().find(|(_, k, _)| k == "TextField").map(|(id, ..)| id.clone()).ok_or_else(|| anyhow::anyhow!("the gallery has no TextField"))?;
-    ensure!(window.update(cx, |c, _, cx| c.plugin_set(pane, &field, json!("typed in GPUI"), cx))?, "plugin_set {field} refused");
+    ensure!(window.update(cx, |c, _, cx| { let ok = c.plugin_set(pane, &field, json!("typed in GPUI"), cx); cx.notify(); ok })?, "plugin_set {field} refused");
     draw(window, None, cx)?;
     let typed = preview(window, cx)?;
     ensure!(typed["fields"][&field] == "typed in GPUI", "GPUI's input for {field} does not show the set value: {}", typed["fields"]);
@@ -7670,7 +7670,7 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     let mut pressed = None;
     for (id, ..) in ours.iter().filter(|(_, k, _)| k == "Button") {
         let s0 = preview(window, cx)?["state"].clone();
-        window.update(cx, |c, _, cx| c.plugin_press(pane, id, cx))?;
+        window.update(cx, |c, _, cx| { let ok = c.plugin_press(pane, id, cx); cx.notify(); ok })?;
         draw(window, None, cx)?;
         if preview(window, cx)?["state"] != s0 {
             pressed = Some(id.clone());
@@ -7737,6 +7737,62 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     let p = preview(window, cx)?;
     let left = window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{modal}#sheet")))?;
     ensure!(!open(&p) && left.is_none(), "pressing Done on {modal}'s sheet should close it: open {} sheet {left:?}", p["open"]);
+    // Case 6b: focusable and focused. A real click on each box of the focus row gives it the keyboard, draws its
+    // ring and raises `focused`; Focus Second moves the keyboard from First by the script's binding; the pane
+    // losing the keyboard raises `focused = false`; and a binding set while another pane holds the keyboard moves
+    // no keyboard out of that pane (ADR-0066).
+    let focus = {
+        let caption = |p: &Value| p["components"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).find(|t| t.starts_with("holds the keyboard: ")).map(str::to_owned).unwrap_or_default();
+        window.update(cx, |c, _, cx| { c.focus_pane(pane); cx.notify() })?;
+        scroll_to(window, 0., cx)?;
+        let boxes: Vec<String> = window.update(cx, |c, _, _| c.controls_drawn(pane))?.into_iter().filter_map(|(id, _)| id.strip_suffix("#focus").map(str::to_owned)).collect();
+        ensure!(boxes.len() >= 2, "GPUI drew {} focusable boxes in the gallery's focus row, not 2: {boxes:?}", boxes.len());
+        let (first, second) = (boxes[0].clone(), boxes[1].clone());
+        let at = window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{first}#focus")))?.ok_or_else(|| anyhow::anyhow!("GPUI drew no {first}#focus"))?;
+        scroll_to(window, (at.1 - body.1 - 60.).max(0.), cx)?;
+        let mut seen = vec![];
+        for (id, word) in [(&first, "first"), (&second, "second")] {
+            press_recorded(window, pane, &format!("{id}#focus"), cx)?;
+            draw(window, None, cx)?;
+            let p = preview(window, cx)?;
+            ensure!(p["focus"]["held"] == json!(id) && p["focus"]["heard"] == json!(id) && caption(&p) == format!("holds the keyboard: {word}"),
+                "a click on {id} should give it the keyboard and tell the script {word}: focus {} caption {:?}", p["focus"], caption(&p));
+            seen.push(caption(&p));
+        }
+        let ring_png = output.join("gpui-gallery-focus-ring.png");
+        let row = window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{second}#focus")))?.ok_or_else(|| anyhow::anyhow!("GPUI drew no {second}#focus"))?;
+        cut(window, (body.0, row.1 - 12., body.2, row.3 + 40.), &ring_png, cx)?;
+        press_recorded(window, pane, &format!("{first}#focus"), cx)?;
+        // The Button whose label Text reads Focus Second: the nearest Button before that Text.
+        let label = ours.iter().position(|(_, k, t)| k == "Text" && t == "Focus Second").ok_or_else(|| anyhow::anyhow!("the gallery has no Focus Second label"))?;
+        let button = ours[..label].iter().rev().find(|(_, k, _)| k == "Button").map(|(id, ..)| id.clone()).ok_or_else(|| anyhow::anyhow!("the gallery has no Focus Second button"))?;
+        window.update(cx, |c, _, cx| { let ok = c.plugin_press(pane, &button, cx); cx.notify(); ok })?;
+        draw(window, None, cx)?;
+        draw(window, None, cx)?;
+        let p = preview(window, cx)?;
+        ensure!(p["focus"]["held"] == json!(second) && caption(&p) == "holds the keyboard: second", "Focus Second should move the keyboard from {first} to {second}: focus {} caption {:?}", p["focus"], caption(&p));
+        seen.push(caption(&p));
+        // A press elsewhere in the pane that has the keyboard leaves the view its focus.
+        window.update(cx, |c, _, cx| { c.focus_pane(pane); cx.notify() })?;
+        draw(window, None, cx)?;
+        let p = preview(window, cx)?;
+        ensure!(p["focus"]["held"] == json!(second) && caption(&p) == "holds the keyboard: second", "a press on the pane itself should leave {second} the keyboard: focus {} caption {:?}", p["focus"], caption(&p));
+        window.update(cx, |c, _, cx| { c.focus_pane("elsewhere"); cx.notify() })?;
+        draw(window, None, cx)?;
+        let p = preview(window, cx)?;
+        ensure!(p["focus"]["heard"].is_null() && caption(&p) == "holds the keyboard: none", "the pane losing the keyboard should tell the script: focus {} caption {:?}", p["focus"], caption(&p));
+        seen.push(caption(&p));
+        window.update(cx, |c, _, cx| { let ok = c.plugin_press(pane, &button, cx); cx.notify(); ok })?;
+        draw(window, None, cx)?;
+        draw(window, None, cx)?;
+        let held = window.update(cx, |c, _, _| c.focus.current.clone())?;
+        let p = preview(window, cx)?;
+        ensure!(held.as_deref() == Some("elsewhere") && p["focus"]["heard"].is_null() && caption(&p) == "holds the keyboard: none",
+            "a focused binding set in {pane} while another pane holds the keyboard should be refused and set back: keyboard {held:?} focus {} caption {:?}", p["focus"], caption(&p));
+        seen.push(caption(&p));
+        window.update(cx, |c, _, cx| { c.focus_pane(pane); cx.notify() })?;
+        json!({"first": first, "second": second, "captions": seen, "ring": ring_png})
+    };
     // Case 7: every table row of the gallery is a ViewThatFits in horizontal of its columns, then
     // the same row stacked (the `fits` helper). Those that choose the columns at the pane's width
     // stack at 420 points, which their fixed column widths alone pass.
@@ -7748,7 +7804,7 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     let wide = preview(window, cx)?["fits"].clone();
     let fit_rows: Vec<String> = wide.as_object().into_iter().flatten().filter(|(id, f)| outermost(id) && f["choice"] == 0).map(|(id, _)| id.clone()).collect();
     ensure!(!fit_rows.is_empty(), "at the pane's width ({} points) no table row of the GPUI gallery chose its columns: {wide}", body.2);
-    ensure!(window.update(cx, |c, _, _| c.plugin_preview_width(pane, Some(420.)))?, "the gallery is not previewed");
+    ensure!(window.update(cx, |c, _, cx| c.plugin_preview_width(pane, Some(420.), cx))?, "the gallery is not previewed");
     for _ in 0..3 {
         draw(window, None, cx)?;
     }
@@ -7757,7 +7813,7 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
         .map(|id| (id.clone(), narrow[id.as_str()].clone())).collect();
     let fits_png = output.join("gpui-gallery-fits-420.png");
     cut(window, body, &fits_png, cx)?;
-    window.update(cx, |c, _, _| c.plugin_preview_width(pane, None))?;
+    window.update(cx, |c, _, cx| c.plugin_preview_width(pane, None, cx))?;
     draw(window, None, cx)?;
     ensure!(unstacked.is_empty(), "drawn at 420 points every table row should stack: {} of {} did not, first {:?}", unstacked.len(), fit_rows.len(), unstacked.first());
     // Case 8 (wheel-4d1o.9): a click on the ColorPicker's well points the colour panel at it
@@ -7909,7 +7965,7 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     window.update(cx, |c, _, _| c.end_plugin(pane))?;
     draw(window, None, cx)?;
     eprintln!("wheel-gpui: the gallery in GPUI: {} components, {pages} pages, {} classes", ours.len(), classes.len());
-    Ok(json!({"components": ours.len(), "pages": pages, "classes": classes, "field": field, "pressed": pressed, "restarts": reloaded["restarts"],
+    Ok(json!({"components": ours.len(), "pages": pages, "classes": classes, "field": field, "pressed": pressed, "focus": focus, "restarts": reloaded["restarts"],
         "sorted": {"table": viewed, "by_title": sorted, "page_sorted": paged}, "modal": {"id": modal, "trigger": trigger, "sheet": sheet_png},
         "fits": {"rows": fit_rows.len(), "pane_width": body.2, "at_420": fits_png},
         "color_picker": {"id": color, "opened": opened, "picked": picked}, "share_link": {"id": share, "picker": shared},

@@ -32592,6 +32592,362 @@
                                         "fontWeight" : "semibold"
                                       }
                                     ],
+                                    "text" : "focusable, focused"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "focusable: true, a click gives the view the keyboard and it draws the focus ring; focused: {value, action}, as SwiftUI's focused($binding): action raised with focused on gaining and losing the keyboard, value true moves the keyboard to the view inside its pane"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "align" : "start",
+                                    "children" : [
+                                      {
+                                        "children" : [
+                                          {
+                                            "component" : "Text",
+                                            "modifiers" : [
+                                              {
+                                                "padding" : 8
+                                              },
+                                              {
+                                                "background" : "controlBackground"
+                                              },
+                                              {
+                                                "clipShape" : {
+                                                  "cornerRadius" : 6
+                                                }
+                                              },
+                                              {
+                                                "focusable" : true
+                                              },
+                                              {
+                                                "focused" : {
+                                                  "action" : {
+                                                    "box" : "first",
+                                                    "type" : "focus"
+                                                  },
+                                                  "value" : false
+                                                }
+                                              }
+                                            ],
+                                            "text" : "First"
+                                          },
+                                          {
+                                            "component" : "Text",
+                                            "modifiers" : [
+                                              {
+                                                "padding" : 8
+                                              },
+                                              {
+                                                "background" : "controlBackground"
+                                              },
+                                              {
+                                                "clipShape" : {
+                                                  "cornerRadius" : 6
+                                                }
+                                              },
+                                              {
+                                                "focusable" : true
+                                              },
+                                              {
+                                                "focused" : {
+                                                  "action" : {
+                                                    "box" : "second",
+                                                    "type" : "focus"
+                                                  },
+                                                  "value" : false
+                                                }
+                                              }
+                                            ],
+                                            "text" : "Second"
+                                          },
+                                          {
+                                            "action" : {
+                                              "box" : "second",
+                                              "type" : "want_focus"
+                                            },
+                                            "child" : {
+                                              "component" : "Text",
+                                              "text" : "Focus Second"
+                                            },
+                                            "component" : "Button"
+                                          }
+                                        ],
+                                        "component" : "Row",
+                                        "justify" : "start"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "font" : {
+                                              "size" : 12
+                                            }
+                                          },
+                                          {
+                                            "foregroundStyle" : "secondary"
+                                          },
+                                          {
+                                            "foregroundStyle" : "secondary"
+                                          }
+                                        ],
+                                        "text" : "holds the keyboard: none"
+                                      }
+                                    ],
+                                    "component" : "Column"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "focusable, focused"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "focusable: true, a click gives the view the keyboard and it draws the focus ring; focused: {value, action}, as SwiftUI's focused($binding): action raised with focused on gaining and losing the keyboard, value true moves the keyboard to the view inside its pane"
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "padding" : 8
+                                          },
+                                          {
+                                            "background" : "controlBackground"
+                                          },
+                                          {
+                                            "clipShape" : {
+                                              "cornerRadius" : 6
+                                            }
+                                          },
+                                          {
+                                            "focusable" : true
+                                          },
+                                          {
+                                            "focused" : {
+                                              "action" : {
+                                                "box" : "first",
+                                                "type" : "focus"
+                                              },
+                                              "value" : false
+                                            }
+                                          }
+                                        ],
+                                        "text" : "First"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "padding" : 8
+                                          },
+                                          {
+                                            "background" : "controlBackground"
+                                          },
+                                          {
+                                            "clipShape" : {
+                                              "cornerRadius" : 6
+                                            }
+                                          },
+                                          {
+                                            "focusable" : true
+                                          },
+                                          {
+                                            "focused" : {
+                                              "action" : {
+                                                "box" : "second",
+                                                "type" : "focus"
+                                              },
+                                              "value" : false
+                                            }
+                                          }
+                                        ],
+                                        "text" : "Second"
+                                      },
+                                      {
+                                        "action" : {
+                                          "box" : "second",
+                                          "type" : "want_focus"
+                                        },
+                                        "child" : {
+                                          "component" : "Text",
+                                          "text" : "Focus Second"
+                                        },
+                                        "component" : "Button"
+                                      }
+                                    ],
+                                    "component" : "Row",
+                                    "justify" : "start"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "holds the keyboard: none"
+                                  }
+                                ],
+                                "component" : "Column"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
                                     "text" : "disabled"
                                   }
                                 ],
