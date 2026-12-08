@@ -29,11 +29,14 @@ old="$(readlink "$root/current" 2>/dev/null || true)"
 new="$(readlink "$root/staged")"
 if [ -n "$old" ] && [ "$old" != "$new" ]; then ln -sfn "$old" "$root/previous.new" && mv -T "$root/previous.new" "$root/previous"; fi
 ln -sfn "$new" "$root/current.new" && mv -T "$root/current.new" "$root/current"
-# The host's own instance puts `wheeld` on the login PATH (Debian's ~/.profile adds ~/.local/bin),
-# so `wheeld pair` and `wheeld tailnet up` work as typed; the link follows `current`.
+# The host's own instance puts `wheeld` and `wheel` on the login PATH (Debian's ~/.profile adds
+# ~/.local/bin): `wheeld pair` and `wheeld tailnet up` work as typed, and a Mac reaching the host over
+# ssh runs `wheel` there. Each link follows `current`.
 if [ "$1" = wheel ]; then
   mkdir -p "$HOME/.local/bin"
-  ln -sfn "$root/current/wheeld" "$HOME/.local/bin/wheeld.new" && mv -T "$HOME/.local/bin/wheeld.new" "$HOME/.local/bin/wheeld"
+  for b in wheeld wheel; do
+    ln -sfn "$root/current/$b" "$HOME/.local/bin/$b.new" && mv -T "$HOME/.local/bin/$b.new" "$HOME/.local/bin/$b"
+  done
 fi
 systemctl --user enable --quiet "$1.service"
 # `wheel <instance> <listen> <args>`: the CLI `current` names, aimed at this host's wheeld.

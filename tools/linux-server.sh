@@ -19,7 +19,7 @@
 #                             source, only `current` moves (WHEEL_LINUX_REEXEC=1 re-executes it
 #                             anyway): wheeld runs `current/wheel` by path, so the new CLI is live
 #                             at once. For the `wheel` instance it also links ~/.local/bin/wheeld
-#                             to `current/wheeld`
+#                             and ~/.local/bin/wheel to `current`, so a Mac's ssh route finds `wheel`
 #   linux-server.sh plugins   give the host this Mac's machine plugins (~/.wheel/plugins): each is
 #                             built for the host and copied in its checkout's shape to
 #                             ~/.local/share/<instance>/plugins/<repo>/ (tools/linux-plugins.py),
