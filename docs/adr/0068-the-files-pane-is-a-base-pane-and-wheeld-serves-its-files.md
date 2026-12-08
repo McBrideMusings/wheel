@@ -27,7 +27,6 @@ The files belong to the pane's wheeld, whichever machine it runs on. wheeld play
 
 - `fs_list { pane, path }` lists a folder's files and folders with kind, size and modified time.
 - `fs_watch { pane }` sends `fs_changed` while the connection lasts, for any change under the pane's folder.
-- `fs_changes { pane }` answers which files git reports changed under the pane's folder (modified, added or untracked, deleted, renamed, conflicted) and the branch, or that the folder is in no repository. A client asks again on each `fs_changed`, and a tree shows git's letter beside each changed file.
 - `GET /file?pane=…&path=…` returns any file under that pane's folder over HTTP, with ranges, as raw bytes.
 - `PUT /file?pane=…&path=…` with `If-Match` on the version it read writes a file. A stale version is refused with 412, so a save never overwrites a write the editor has not seen.
 

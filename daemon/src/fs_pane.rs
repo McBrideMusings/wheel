@@ -13,7 +13,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use notify::{RecursiveMode, Watcher};
 use tokio::sync::mpsc;
-use wheel_proto::{FilesPath, FsChange, FsChangedFile, FsEntry, FsKind, PaneKind, ServerMsg};
+use wheel_proto::{FilesPath, FsEntry, FsKind, PaneKind, ServerMsg};
 
 use crate::dirs::expand_home;
 use crate::server::{AppState, Listener};
@@ -124,85 +124,6 @@ pub(crate) fn fs_list(state: &AppState, req: u64, pane: String, path: String) ->
         Err(e) => (Vec::new(), Some(e)),
     };
     ServerMsg::FsList { req, pane, path, entries, error }
-}
-
-/// What git reports changed under `root`: whether `root` is in a repository, the branch checked
-/// out, and each changed file relative to `root`, sorted by path.
-pub(crate) async fn changes(root: &Path) -> Result<(bool, Option<String>, Vec<FsChangedFile>), String> {
-    let git = |args: &'static [&'static str]| async move {
-        tokio::process::Command::new("git")
-            // Without it `git status` rewrites .git/index, which the pane's own watch reports as a change.
-            .arg("--no-optional-locks")
-            .arg("-C")
-            .arg(root)
-            .args(args)
-            .stdin(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .output()
-            .await
-    };
-    let prefix = git(&["rev-parse", "--show-prefix"]).await.map_err(|e| format!("git: {e}"))?;
-    if !prefix.status.success() {
-        return Ok((false, None, Vec::new()));
-    }
-    // Porcelain paths are relative to the repository's top, which may sit above the pane's folder.
-    let prefix = String::from_utf8_lossy(&prefix.stdout).trim_end_matches('\n').to_string();
-    let branch = git(&["symbolic-ref", "--short", "-q", "HEAD"])
-        .await
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|b| !b.is_empty());
-    let status = git(&["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "."])
-        .await
-        .map_err(|e| format!("git status: {e}"))?;
-    if !status.status.success() {
-        return Err(format!("git status: {}", String::from_utf8_lossy(&status.stderr).trim()));
-    }
-    Ok((true, branch, parse_porcelain(&status.stdout, &prefix)))
-}
-
-/// `git status --porcelain=v1 -z` output as changed files, each path with `prefix` (the pane's
-/// folder relative to the repository's top, ending in `/`, or empty) taken off.
-fn parse_porcelain(out: &[u8], prefix: &str) -> Vec<FsChangedFile> {
-    let mut files = Vec::new();
-    let mut fields = out.split(|b| *b == 0);
-    while let Some(field) = fields.next() {
-        if field.len() < 4 {
-            continue;
-        }
-        let (x, y) = (field[0], field[1]);
-        let path = String::from_utf8_lossy(&field[3..]).into_owned();
-        let change = match (x, y) {
-            (b'?', b'?') => FsChange::Added,
-            (b'U', _) | (_, b'U') | (b'A', b'A') | (b'D', b'D') => FsChange::Conflicted,
-            (b'R', _) | (b'C', _) => FsChange::Renamed,
-            (b'A', _) => FsChange::Added,
-            (b'D', _) | (_, b'D') => FsChange::Deleted,
-            _ => FsChange::Modified,
-        };
-        // A rename or copy is followed by the path it came from.
-        if matches!(x, b'R' | b'C') {
-            fields.next();
-        }
-        let Some(path) = path.strip_prefix(prefix) else { continue };
-        files.push(FsChangedFile { path: path.to_string(), change });
-    }
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    files
-}
-
-/// Answer `fs_changes`.
-pub(crate) async fn fs_changes(state: &AppState, req: u64, pane: String) -> ServerMsg {
-    let found = match state.files_root(&pane) {
-        Ok(root) => changes(&root).await,
-        Err(e) => Err(e),
-    };
-    tracing::debug!(%pane, ok = found.is_ok(), files = found.as_ref().map(|f| f.2.len()).unwrap_or(0), "fs_changes");
-    match found {
-        Ok((repo, branch, files)) => ServerMsg::FsChanges { req, pane, repo, branch, files, error: None },
-        Err(e) => ServerMsg::FsChanges { req, pane, repo: false, branch: None, files: Vec::new(), error: Some(e) },
-    }
 }
 
 /// Changes are read once they pause this long, so a save's remove and create arrive as one.
@@ -441,53 +362,6 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn porcelain_reads_as_changes_under_the_pane_folder() {
-        let short = parse_porcelain(b"R  b.c\0a.c\0 M x.rs\0", "");
-        assert_eq!(short.len(), 2, "a short rename source is not read as the next entry: {short:?}");
-        let out = b" M app/a.rs\0A  app/new.rs\0?? app/sub/u.txt\0R  app/b.rs\0app/old.rs\0 D app/gone.rs\0UU app/c.rs\0 M other/x.rs\0";
-        let got: Vec<(String, FsChange)> = parse_porcelain(out, "app/").into_iter().map(|f| (f.path, f.change)).collect();
-        let want = [
-            ("a.rs", FsChange::Modified),
-            ("b.rs", FsChange::Renamed),
-            ("c.rs", FsChange::Conflicted),
-            ("gone.rs", FsChange::Deleted),
-            ("new.rs", FsChange::Added),
-            ("sub/u.txt", FsChange::Added),
-        ];
-        assert_eq!(got, want.map(|(p, c)| (p.to_string(), c)));
-    }
-
-    #[tokio::test]
-    async fn changes_lists_what_git_reports_under_a_subfolder() {
-        let scratch = crate::test_support::scratch();
-        let dir = scratch.canonicalize().unwrap();
-        let git = |args: &[&str]| {
-            let ok = std::process::Command::new("git")
-                .arg("-C").arg(&dir)
-                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-                .args(args)
-                .status().unwrap().success();
-            assert!(ok, "git {args:?}");
-        };
-        git(&["init", "-q", "-b", "work"]);
-        std::fs::create_dir_all(dir.join("app")).unwrap();
-        std::fs::write(dir.join("app/a.txt"), "one\n").unwrap();
-        std::fs::write(dir.join("top.txt"), "one\n").unwrap();
-        git(&["add", "."]);
-        git(&["commit", "-q", "-m", "first"]);
-        std::fs::write(dir.join("app/a.txt"), "two\n").unwrap();
-        std::fs::write(dir.join("app/b.txt"), "new\n").unwrap();
-        std::fs::write(dir.join("top.txt"), "two\n").unwrap();
-        let (repo, branch, files) = changes(&dir.join("app")).await.unwrap();
-        assert!(repo);
-        assert_eq!(branch.as_deref(), Some("work"));
-        let got: Vec<(&str, FsChange)> = files.iter().map(|f| (f.path.as_str(), f.change)).collect();
-        assert_eq!(got, [("a.txt", FsChange::Modified), ("b.txt", FsChange::Added)]);
-        let outside = crate::test_support::scratch();
-        assert_eq!(changes(&outside).await.unwrap(), (false, None, Vec::new()));
-    }
 
     #[test]
     fn a_path_is_refused_when_it_or_a_symlink_in_it_leaves_the_folder() {

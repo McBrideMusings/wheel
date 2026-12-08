@@ -61,8 +61,6 @@ public enum ClientMsg: Sendable, Equatable {
     case fsList(req: UInt64?, pane: String, path: String)
     /// Watch Files pane `pane`'s folder: the daemon sends `fsChanged` while this connection lasts.
     case fsWatch(req: UInt64?, pane: String)
-    /// The files git reports changed under Files pane `pane`'s folder; the daemon answers `fsChanges`.
-    case fsChanges(req: UInt64?, pane: String)
     /// A few lines of a file on the daemon's machine around `line`; the daemon answers `filePeek`.
     case filePeek(req: UInt64?, path: String, cwd: String?, line: Int?, context: Int?)
     /// A Mermaid diagram laid out in `palette` on the daemon's machine, whose fonts the layout
@@ -318,8 +316,6 @@ public enum ClientMsg: Sendable, Equatable {
             o = ["op": "fs_list", "pane": pane, "path": path]; put(req)
         case let .fsWatch(req, pane):
             o = ["op": "fs_watch", "pane": pane]; put(req)
-        case let .fsChanges(req, pane):
-            o = ["op": "fs_changes", "pane": pane]; put(req)
         case let .filePeek(req, path, cwd, line, context):
             o = ["op": "file_peek", "path": path]; put(req)
             if let cwd { o["cwd"] = cwd }
@@ -1361,36 +1357,6 @@ public struct FsEntry: Decodable, Sendable, Equatable {
     }
 }
 
-/// One changed file in an `fsChanges` reply, `path` relative to the pane's folder.
-public struct FsChangedFile: Decodable, Sendable, Equatable {
-    /// How git sees it; `unknown` for a change a newer daemon names.
-    public enum Change: String, Decodable, Sendable {
-        case modified, added, deleted, renamed, conflicted, unknown
-        public init(from decoder: Decoder) throws {
-            self = Change(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
-        }
-
-        /// The letter a file tree shows beside the file, as git's short status writes it.
-        public var letter: String {
-            switch self {
-            case .modified: "M"
-            case .added: "A"
-            case .deleted: "D"
-            case .renamed: "R"
-            case .conflicted: "U"
-            case .unknown: "?"
-            }
-        }
-    }
-    public let path: String
-    public let change: Change
-
-    public init(path: String, change: Change) {
-        self.path = path
-        self.change = change
-    }
-}
-
 /// A directory a space was made for, and when (unix ms).
 public struct RecentDir: Decodable, Sendable, Equatable {
     public let dir: String
@@ -1533,9 +1499,6 @@ public enum ServerMsg: Sendable {
     case fsList(req: UInt64, pane: String, path: String, entries: [FsEntry], error: String?)
     /// Something under Files pane `pane`'s folder changed: `paths` relative to it, `""` for the folder.
     case fsChanged(pane: String, paths: [String])
-    /// The files git reports changed under Files pane `pane`'s folder, in reply to `fsChanges`; `repo` is false outside a
-    /// git repository.
-    case fsChanges(req: UInt64, pane: String, repo: Bool, branch: String?, files: [FsChangedFile], error: String?)
     /// The browsing roots as absolute paths, in reply to `dirRoots`.
     case dirRoots(req: UInt64, roots: [String])
     /// A file's lines, in reply to `filePeek`: `found` is false when there is no such file.
@@ -1593,7 +1556,7 @@ public enum ServerMsg: Sendable {
 
 extension ServerMsg: Decodable {
     private enum K: String, CodingKey {
-        case ev, buttons, req, stream, socket, notice, title, fields, kind, version, log_path, uptime_secs, `protocol`, compat, ops, terms, perms, id, pid, replay_bytes, data, mime, code, turn, state, events, entries, paths, event, agent, perm, choice, message, spaces, clients, pane, term, config, options, url, space, settings, now, board, conversations, more, commands, artifacts, context, footer, view, conversation, agents, shell_integration, login_path, logs, host, dirs, listen, addresses, port, fingerprint, problem, token, expires_ms, devices, device, credential, tools, result, contents, name, address, paired, command, window, to, status, space_status, sessions, path, error, roots, scope, cwd, builtins, edited, homes, checked, found, start, lines, action, arg, procs, login, full, level, text, brief, given, files, truncated, chunk, source, modules, feed, params, value, patch, stale, plugin, plugin_pane, origin, session, artifact, width, height, tasks, key, owner, server, done, plugins, repo, branch
+        case ev, buttons, req, stream, socket, notice, title, fields, kind, version, log_path, uptime_secs, `protocol`, compat, ops, terms, perms, id, pid, replay_bytes, data, mime, code, turn, state, events, entries, paths, event, agent, perm, choice, message, spaces, clients, pane, term, config, options, url, space, settings, now, board, conversations, more, commands, artifacts, context, footer, view, conversation, agents, shell_integration, login_path, logs, host, dirs, listen, addresses, port, fingerprint, problem, token, expires_ms, devices, device, credential, tools, result, contents, name, address, paired, command, window, to, status, space_status, sessions, path, error, roots, scope, cwd, builtins, edited, homes, checked, found, start, lines, action, arg, procs, login, full, level, text, brief, given, files, truncated, chunk, source, modules, feed, params, value, patch, stale, plugin, plugin_pane, origin, session, artifact, width, height, tasks, key, owner, server, done, plugins
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -1759,10 +1722,6 @@ extension ServerMsg: Decodable {
             self = .fsList(req: try c.decode(UInt64.self, forKey: .req), pane: try c.decode(String.self, forKey: .pane),
                            path: try c.decode(String.self, forKey: .path), entries: try c.decode([FsEntry].self, forKey: .entries),
                            error: try c.decodeIfPresent(String.self, forKey: .error))
-        case "fs_changes":
-            self = .fsChanges(req: try c.decode(UInt64.self, forKey: .req), pane: try c.decode(String.self, forKey: .pane),
-                              repo: try c.decode(Bool.self, forKey: .repo), branch: try c.decodeIfPresent(String.self, forKey: .branch),
-                              files: try c.decode([FsChangedFile].self, forKey: .files), error: try c.decodeIfPresent(String.self, forKey: .error))
         case "fs_changed":
             self = .fsChanged(pane: try c.decode(String.self, forKey: .pane), paths: try c.decode([String].self, forKey: .paths))
         case "agent_homes":

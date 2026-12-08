@@ -1076,8 +1076,6 @@ final class PhoneModel {
             filesPanes[pane]?.listed(req: req, path: path, entries: entries, error: error)
         case let .fsChanged(pane, paths):
             filesPanes[pane]?.changed(paths)
-        case let .fsChanges(req, pane, repo, _, files, error):
-            filesPanes[pane]?.changesAnswered(req: req, repo: repo, files: files, error: error)
         case let .spaceRecent(req, dirs):
             guard req == recentReq else { break }
             recentReq = nil
@@ -1301,7 +1299,7 @@ final class PhoneModel {
                 return self.client
             }, files: { [weak self] in
                 self?.daemonHTTP().map { Files(client: $0.client, daemon: $0.url, token: $0.token) }
-            }, has: { [weak self] op in self?.serverOffer.has(op) ?? false })
+            })
             filesPanes[pane] = files
             Log.info("files pane \(pane): \(want.file ?? want.root)")
             files.connected()

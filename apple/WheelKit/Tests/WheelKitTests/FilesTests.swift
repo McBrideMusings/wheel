@@ -29,14 +29,3 @@ import Testing
     #expect(panes[0].kind.files?.root == "/w" && panes[0].kind.files?.file == nil)
     #expect(panes[1].kind.files?.file == "/w/a.txt")
 }
-
-@Test func anFsChangesReplyCarriesEachFileAndItsLetter() throws {
-    let json = #"{"ev":"fs_changes","req":4,"pane":"p1","repo":true,"branch":"main","files":[{"path":"a.rs","change":"modified"},{"path":"n/b.rs","change":"added"},{"path":"c.rs","change":"copied_later"}]}"#
-    guard case let .fsChanges(req, pane, repo, branch, files, error) = try JSONDecoder().decode(ServerMsg.self, from: Data(json.utf8)) else {
-        Issue.record("not fs_changes"); return
-    }
-    #expect(req == 4 && pane == "p1" && repo && branch == "main" && error == nil)
-    #expect(files == [FsChangedFile(path: "a.rs", change: .modified), FsChangedFile(path: "n/b.rs", change: .added),
-                      FsChangedFile(path: "c.rs", change: .unknown)])
-    #expect(files.map(\.change.letter) == ["M", "A", "?"])
-}
