@@ -389,7 +389,8 @@ struct HomeView: View {
     private static let barFade: CGFloat = 72
 
     private func connectionText(_ server: PhoneModel) -> String {
-        switch server.connection {
+        if server.restarting, !server.isConnected { return "Restarting…" }
+        return switch server.connection {
         case .connecting: "Connecting…"
         case .connected: ""
         case .unreachable: "Unreachable"
