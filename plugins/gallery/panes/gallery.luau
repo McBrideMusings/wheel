@@ -184,11 +184,11 @@ local function content_class(data)
             { "laptopcomputer draws as Wheel's outline on the Mac, beside server.rack", icons({ "laptopcomputer", "server.rack" }) },
         } },
         { "Image, Video, AudioPlayer", "Image, VideoPlayer", {
-            { "each needs a URL", secondary("Image takes url and fit (contain, cover); VideoPlayer takes url. Each is as large as the frame it is given: a frame modifier sizes it and clipShape rounds it, the client sets neither.") },
-            { "a file:// url names a file on wheeld's machine, which serves its bytes over HTTP (PNG, JPEG, GIF, WebP, SVG); this one is a macOS system PNG, 256 px, in a frame of maxWidth 64",
-                put("Image", nil, { url = "file:///System/Library/CoreServices/Dock.app/Contents/Resources/url@2x.png", modifiers = { { frame = { maxWidth = 64 } } } }) },
+            { "each needs a URL", secondary("Image takes url and draws at its own pixel size, as SwiftUI's Image does; with resizable it takes the size it is offered, which scaledToFit, scaledToFill or aspectRatio shape (see Modifiers). VideoPlayer takes url and is as large as the frame it is given. A frame modifier sizes each and clipShape rounds it; the client sets neither.") },
+            { "a file:// url names a file on wheeld's machine, which serves its bytes over HTTP (PNG, JPEG, GIF, WebP, SVG); this one is a macOS system PNG, 256 px, resizable and scaledToFit in a frame of maxWidth 64",
+                put("Image", nil, { key = "dock", url = "file:///System/Library/CoreServices/Dock.app/Contents/Resources/url@2x.png", modifiers = { { resizable = true }, { scaledToFit = true }, { frame = { maxWidth = 64 } } } }) },
             { "an animated GIF, PNG or WebP plays at its own frame delays; this one is the gallery's spinner.webp (12 frames, 80 ms each), read from the project's .wheel/plugins/gallery link",
-                put("Image", nil, { url = "file://" .. (data.cwd or "") .. "/.wheel/plugins/gallery/spinner.webp", modifiers = { { frame = { maxWidth = 48 } } } }) },
+                put("Image", nil, { url = "file://" .. (data.cwd or "") .. "/.wheel/plugins/gallery/spinner.webp", modifiers = { { resizable = true }, { scaledToFit = true }, { frame = { maxWidth = 48 } } } }) },
             { "Video plays an http(s) url, or a file:// MP4 or MOV on wheeld's machine, fetched in byte ranges as it plays, with the player's own controls; this one is the gallery's demo.mp4 (3 s), `height` points tall",
                 put("Video", nil, { url = "file://" .. (data.cwd or "") .. "/.wheel/plugins/gallery/demo.mp4", height = 180 }) },
         } },
@@ -424,7 +424,16 @@ local function mrow(name, args, ex)
     }), stacked({ txt(name, nil, { modifiers = { { fontWeight = "semibold" } } }), secondary(args, "caption"), ex }))
 end
 
-local function modifiers_class(state)
+-- The gallery's 486x1018 picture, resizable and shaped by `shape`, filling a 240x160 box that crops what overflows.
+local function sized_box(key, data, shape)
+    return col({
+        put("Image", nil, { key = key, url = "file://" .. (data.cwd or "") .. "/.wheel/plugins/gallery/tall.png", modifiers = {
+            { resizable = true }, shape, { frame = { maxWidth = "infinity", maxHeight = "infinity", alignment = "center" } },
+        } }),
+    }, { key = key .. "-box", modifiers = { { frame = { width = 240, height = 160 } }, { background = "controlBackground" }, { clipShape = { cornerRadius = 0 } } } })
+end
+
+local function modifiers_class(state, data)
     local head = {}
     for i, t in ipairs({ "Modifier", "Arguments", "Example" }) do
         table.insert(head, mcell(secondary(t, "caption", { modifiers = { { fontWeight = "semibold" } } }), i - 1))
@@ -449,6 +458,15 @@ local function modifiers_class(state)
             mod("[4, 16]", { padding = { 4, 16 } }, { overlay = { stroke = "separator" } }),
         }, { align = "start" })),
         mrow("frame", "{width, height, minWidth, idealWidth, maxWidth, minHeight, idealHeight, maxHeight, alignment}; a max may be infinity; maxHeight infinity on a view not inside a fixed height makes the page fill the pane instead of scrolling (the view centres in the pane with alignment center); an ideal is the size a ViewThatFits measures", mod("width 120", { frame = { width = 120, alignment = "leading" } }, { overlay = { stroke = "separator" } })),
+        mrow("resizable, scaledToFit", "true: an Image takes the size it is offered (resizable), then the largest of its own shape inside it; here a 486x1018 picture in frame maxWidth and maxHeight infinity, in a 240x160 box: drawn whole, 160 tall",
+            sized_box("fit-tall", data, { scaledToFit = true })),
+        mrow("scaledToFill", "true: the smallest of its shape that covers the offer; the box's clipShape crops the rest",
+            sized_box("fill-tall", data, { scaledToFill = true })),
+        mrow("aspectRatio", "{ratio?, contentMode: fit | fill}: ratio is width over height, the content's own when absent; here ratio 2 fit, in a 120x120 frame",
+            put("Column", nil, { modifiers = {
+                { frame = { maxWidth = "infinity", maxHeight = "infinity" } }, { background = "controlBackground" },
+                { aspectRatio = { ratio = 2, contentMode = "fit" } }, { frame = { width = 120, height = 120 } }, { overlay = { stroke = "separator" } },
+            } })),
         mrow("layoutPriority", "a number; the view with the higher priority is offered space first", row({
             mod("priority 1", { layoutPriority = 1 }, { overlay = { stroke = "separator" } }),
             mod("priority 0", { layoutPriority = 0 }, { overlay = { stroke = "separator" } }),
@@ -919,7 +937,7 @@ local function view(state, data)
         nav_class(),
         system_class(),
         table_class(),
-        modifiers_class(state),
+        modifiers_class(state, data),
         own_class(data, state),
     }, { align = "start", modifiers = { { padding = 28 } } })
     return ui.Column{ align = "stretch", modifiers = { { font = { size = 13 } } }, page }

@@ -71,7 +71,8 @@ struct PaneText: View {
     }
 }
 
-// MARK: Image — `url`, `fit`; its size and shape are the page's `frame` and `clipShape`. A web address loads from the web;
+// MARK: Image — `url`. SwiftUI's Image: its own pixel size, or with a `resizable` modifier the size it is offered, which the
+// page's `aspectRatio`, `scaledToFit`, `scaledToFill`, `frame` and `clipShape` shape. A web address loads from the web;
 // a file (`file://` or a path) is read through wheeld, so a phone draws a file that lives on the Mac.
 struct PaneImage: View {
     let node: ViewNode
@@ -89,17 +90,25 @@ struct PaneImage: View {
 
     var body: some View {
         let raw = node.props["url"]?.stringValue ?? ""
-        let mode: ContentMode = node.props["fit"]?.stringValue == "cover" ? .fill : .fit
+        // `resizable` is Image's own method, so the Image applies it; the mapper passes the entry by.
+        let resizable = (node.props["modifiers"]?.arrayValue ?? []).contains { $0.dictionaryValue?["resizable"]?.boolValue == true }
         Group {
             if let l = loaded, l.source == raw, let image = l.image, let data = l.data {
                 #if canImport(UIKit)
                 if l.frames > 1 {
-                    AnimatedImage(source: raw, data: data, fill: mode == .fill).aspectRatio(image.size, contentMode: mode)
+                    // A UIImageView that stretches to its frame, its first frame's size its ideal; unresized, its pixels'.
+                    if resizable {
+                        AnimatedImage(source: raw, data: data).frame(idealWidth: image.size.width, idealHeight: image.size.height)
+                    } else {
+                        AnimatedImage(source: raw, data: data).frame(width: image.size.width, height: image.size.height)
+                    }
+                } else if resizable {
+                    Image(platform: image).resizable()
                 } else {
-                    Image(platform: image).resizable().aspectRatio(contentMode: mode)
+                    Image(platform: image)
                 }
                 #else
-                Image(platform: image).resizable().aspectRatio(contentMode: mode)
+                if resizable { Image(platform: image).resizable() } else { Image(platform: image) }
                 #endif
             } else if let l = loaded, l.source == raw, let failure = l.failure {
                 Text(failure).font(.caption).foregroundStyle(.secondary)

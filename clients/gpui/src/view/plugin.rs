@@ -124,6 +124,8 @@ pub struct PluginHost {
     /// The row each Table's last plain or ⌘ click selected, where a shift-click's range starts.
     pub(super) anchors: HashMap<String, String>,
     pub(super) fits: Rc<RefCell<HashMap<String, Fit>>>,
+    /// The size each `aspectRatio` view's content last measured with nothing proposed, by node id and modifier.
+    pub(super) naturals: Rc<RefCell<HashMap<String, (f32, f32)>>>,
     /// Each Table's list scroll, by node id.
     tables: RefCell<HashMap<String, gpui::UniformListScrollHandle>>,
     /// Each vertical List's laid-out rows, by node id: only the rows near its viewport lay out.
@@ -352,6 +354,7 @@ impl PluginHost {
         self.anchors.retain(|id, _| tree.node(id).is_some());
         self.hovered.retain(|id| tree.node(id).is_some());
         self.fits.borrow_mut().retain(|id, _| tree.node(id).is_some());
+        self.naturals.borrow_mut().retain(|key, _| key.rsplit_once('#').is_some_and(|(id, _)| tree.node(id).is_some()));
         self.tables.borrow_mut().retain(|id, _| tree.node(id).is_some());
         self.lists.borrow_mut().retain(|id, _| tree.node(id).is_some_and(|n| n.component == "List"));
         self.canvases.borrow_mut().retain(|id, _| tree.node(id).is_some_and(|n| n.component == "Canvas"));

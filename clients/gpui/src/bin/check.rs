@@ -7793,6 +7793,57 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
         window.update(cx, |c, _, cx| { c.focus_pane(pane); cx.notify() })?;
         json!({"first": first, "second": second, "captions": seen, "ring": ring_png})
     };
+    // Case 6c (wheel-kldeg.1): the gallery's 486x1018 picture, resizable, in frame maxWidth and maxHeight infinity in a
+    // 240x160 box. scaledToFit draws it whole and centred, 160 tall and 160 * 486 / 1018 wide; scaledToFill covers the box.
+    let sizing = {
+        let drawn = |key: &str, cx: &mut AsyncApp| -> Result<Option<((f32, f32, f32, f32), (f32, f32, f32, f32))>> {
+            let all = window.update(cx, |c, _, _| c.controls_drawn(pane))?;
+            let suffix = format!("/={key}");
+            // Only the copy a ViewThatFits draws records its bounds.
+            let image = all.iter().find(|(id, _)| id.strip_suffix("#image").is_some_and(|i| i.ends_with(&suffix)));
+            let boxed = all.iter().find(|(id, _)| id.ends_with(&format!("/={key}-box")));
+            Ok(image.zip(boxed).map(|((_, i), (_, b))| (*i, *b)))
+        };
+        let mut found = None;
+        for _ in 0..40 {
+            scroll_to(window, 0., cx)?;
+            if let Some((_, b)) = drawn("fit-tall", cx)? {
+                scroll_to(window, (b.1 - body.1 - 40.).max(0.), cx)?;
+            }
+            draw(window, None, cx)?;
+            if let (Some(fit), Some(fill)) = (drawn("fit-tall", cx)?, drawn("fill-tall", cx)?) && fit.0.3 > 0. {
+                found = Some((fit, fill));
+                break;
+            }
+            cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+        }
+        let ((fit, fit_box), (fill, fill_box)) = found.ok_or_else(|| anyhow::anyhow!("GPUI drew no fit-tall and fill-tall pictures in the gallery's sizing rows"))?;
+        let near = |a: f32, b: f32| (a - b).abs() < 1.;
+        let want_w = 160. * 486. / 1018.;
+        ensure!(near(fit_box.2, 240.) && near(fit_box.3, 160.), "the fit-tall box drew {fit_box:?}, not 240x160");
+        ensure!(near(fit.3, 160.) && near(fit.2, want_w) && near(fit.1, fit_box.1) && near(fit.0 - fit_box.0, (240. - want_w) / 2.),
+            "scaledToFit should draw the 486x1018 picture whole, {want_w}x160 centred in its 240x160 box {fit_box:?}: drew {fit:?}");
+        ensure!(near(fill.2, 240.) && near(fill.3, 240. * 1018. / 486.), "scaledToFill should cover its 240x160 box {fill_box:?} at 240 wide: drew {fill:?}");
+        let sizing_png = output.join("gpui-gallery-sizing.png");
+        cut(window, (body.0, fit_box.1 - 12., body.2, fill_box.1 + fill_box.3 - fit_box.1 + 24.), &sizing_png, cx)?;
+        // The Dock's 256 px icon, resizable and scaledToFit in frame maxWidth 64: 64x64, inside its own row.
+        scroll_to(window, 0., cx)?;
+        let all = window.update(cx, |c, _, _| c.controls_drawn(pane))?;
+        let (dock_id, dock) = all.iter().find(|(id, _)| id.ends_with("/=dock#image")).cloned().ok_or_else(|| anyhow::anyhow!("GPUI drew no dock#image"))?;
+        let node = dock_id.trim_end_matches("#image");
+        let scroll = window.update(cx, |c, _, _| c.control_bounds(pane, node))?.ok_or_else(|| anyhow::anyhow!("GPUI recorded no bounds for {node}"))?;
+        scroll_to(window, (scroll.1 - body.1 - 40.).max(0.), cx)?;
+        for _ in 0..3 {
+            draw(window, None, cx)?;
+        }
+        let dock = window.update(cx, |c, _, _| c.control_bounds(pane, &dock_id))?.unwrap_or(dock);
+        let row = window.update(cx, |c, _, _| c.control_bounds(pane, node))?.ok_or_else(|| anyhow::anyhow!("GPUI recorded no bounds for {node}"))?;
+        let dock_png = output.join("gpui-gallery-dock.png");
+        cut(window, (body.0, row.1 - 40., body.2, row.3 + 80.), &dock_png, cx)?;
+        ensure!(near(dock.2, 64.) && near(dock.3, 64.) && dock.1 >= row.1 - 0.5 && dock.1 + dock.3 <= row.1 + row.3 + 0.5,
+            "the Dock icon, scaledToFit in frame maxWidth 64, should draw 64x64 inside its node {row:?}: drew {dock:?}");
+        json!({"fit": [fit.2, fit.3], "fit_box": [fit_box.2, fit_box.3], "fill": [fill.2, fill.3], "dock": [dock.1 - row.1, dock.2, dock.3], "picture": sizing_png, "dock_picture": dock_png})
+    };
     // Case 7: every table row of the gallery is a ViewThatFits in horizontal of its columns, then
     // the same row stacked (the `fits` helper). Those that choose the columns at the pane's width
     // stack at 420 points, which their fixed column widths alone pass.
@@ -7965,7 +8016,7 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     window.update(cx, |c, _, _| c.end_plugin(pane))?;
     draw(window, None, cx)?;
     eprintln!("wheel-gpui: the gallery in GPUI: {} components, {pages} pages, {} classes", ours.len(), classes.len());
-    Ok(json!({"components": ours.len(), "pages": pages, "classes": classes, "field": field, "pressed": pressed, "focus": focus, "restarts": reloaded["restarts"],
+    Ok(json!({"components": ours.len(), "pages": pages, "classes": classes, "field": field, "pressed": pressed, "focus": focus, "sizing": sizing, "restarts": reloaded["restarts"],
         "sorted": {"table": viewed, "by_title": sorted, "page_sorted": paged}, "modal": {"id": modal, "trigger": trigger, "sheet": sheet_png},
         "fits": {"rows": fit_rows.len(), "pane_width": body.2, "at_420": fits_png},
         "color_picker": {"id": color, "opened": opened, "picked": picked}, "share_link": {"id": share, "picker": shared},

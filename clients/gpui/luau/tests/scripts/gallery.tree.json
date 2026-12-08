@@ -2896,7 +2896,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "Image takes url and fit (contain, cover); VideoPlayer takes url. Each is as large as the frame it is given: a frame modifier sizes it and clipShape rounds it, the client sets neither."
+                                    "text" : "Image takes url and draws at its own pixel size, as SwiftUI's Image does; with resizable it takes the size it is offered, which scaledToFit, scaledToFill or aspectRatio shape (see Modifiers). VideoPlayer takes url and is as large as the frame it is given. A frame modifier sizes each and clipShape rounds it; the client sets neither."
                                   }
                                 ],
                                 "component" : "Column",
@@ -2979,7 +2979,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "Image takes url and fit (contain, cover); VideoPlayer takes url. Each is as large as the frame it is given: a frame modifier sizes it and clipShape rounds it, the client sets neither."
+                                "text" : "Image takes url and draws at its own pixel size, as SwiftUI's Image does; with resizable it takes the size it is offered, which scaledToFit, scaledToFill or aspectRatio shape (see Modifiers). VideoPlayer takes url and is as large as the frame it is given. A frame modifier sizes each and clipShape rounds it; the client sets neither."
                               }
                             ],
                             "component" : "Column",
@@ -3090,7 +3090,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "a file:\/\/ url names a file on wheeld's machine, which serves its bytes over HTTP (PNG, JPEG, GIF, WebP, SVG); this one is a macOS system PNG, 256 px, in a frame of maxWidth 64"
+                                    "text" : "a file:\/\/ url names a file on wheeld's machine, which serves its bytes over HTTP (PNG, JPEG, GIF, WebP, SVG); this one is a macOS system PNG, 256 px, resizable and scaledToFit in a frame of maxWidth 64"
                                   }
                                 ],
                                 "component" : "Column",
@@ -3114,7 +3114,14 @@
                                 "children" : [
                                   {
                                     "component" : "Image",
+                                    "key" : "dock",
                                     "modifiers" : [
+                                      {
+                                        "resizable" : true
+                                      },
+                                      {
+                                        "scaledToFit" : true
+                                      },
                                       {
                                         "frame" : {
                                           "maxWidth" : 64
@@ -3170,11 +3177,18 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "a file:\/\/ url names a file on wheeld's machine, which serves its bytes over HTTP (PNG, JPEG, GIF, WebP, SVG); this one is a macOS system PNG, 256 px, in a frame of maxWidth 64"
+                                "text" : "a file:\/\/ url names a file on wheeld's machine, which serves its bytes over HTTP (PNG, JPEG, GIF, WebP, SVG); this one is a macOS system PNG, 256 px, resizable and scaledToFit in a frame of maxWidth 64"
                               },
                               {
                                 "component" : "Image",
+                                "key" : "dock",
                                 "modifiers" : [
+                                  {
+                                    "resizable" : true
+                                  },
+                                  {
+                                    "scaledToFit" : true
+                                  },
                                   {
                                     "frame" : {
                                       "maxWidth" : 64
@@ -3318,6 +3332,12 @@
                                     "component" : "Image",
                                     "modifiers" : [
                                       {
+                                        "resizable" : true
+                                      },
+                                      {
+                                        "scaledToFit" : true
+                                      },
+                                      {
                                         "frame" : {
                                           "maxWidth" : 48
                                         }
@@ -3377,6 +3397,12 @@
                               {
                                 "component" : "Image",
                                 "modifiers" : [
+                                  {
+                                    "resizable" : true
+                                  },
+                                  {
+                                    "scaledToFit" : true
+                                  },
                                   {
                                     "frame" : {
                                       "maxWidth" : 48
@@ -30312,6 +30338,716 @@
                                   }
                                 ],
                                 "text" : "width 120"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "resizable, scaledToFit"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "true: an Image takes the size it is offered (resizable), then the largest of its own shape inside it; here a 486x1018 picture in frame maxWidth and maxHeight infinity, in a 240x160 box: drawn whole, 160 tall"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Image",
+                                        "key" : "fit-tall",
+                                        "modifiers" : [
+                                          {
+                                            "resizable" : true
+                                          },
+                                          {
+                                            "scaledToFit" : true
+                                          },
+                                          {
+                                            "frame" : {
+                                              "alignment" : "center",
+                                              "maxHeight" : "infinity",
+                                              "maxWidth" : "infinity"
+                                            }
+                                          }
+                                        ],
+                                        "url" : "file:\/\/\/Users\/me\/Projects\/wheel\/.wheel\/plugins\/gallery\/tall.png"
+                                      }
+                                    ],
+                                    "component" : "Column",
+                                    "key" : "fit-tall-box",
+                                    "modifiers" : [
+                                      {
+                                        "frame" : {
+                                          "height" : 160,
+                                          "width" : 240
+                                        }
+                                      },
+                                      {
+                                        "background" : "controlBackground"
+                                      },
+                                      {
+                                        "clipShape" : {
+                                          "cornerRadius" : 0
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "resizable, scaledToFit"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "true: an Image takes the size it is offered (resizable), then the largest of its own shape inside it; here a 486x1018 picture in frame maxWidth and maxHeight infinity, in a 240x160 box: drawn whole, 160 tall"
+                              },
+                              {
+                                "children" : [
+                                  {
+                                    "component" : "Image",
+                                    "key" : "fit-tall",
+                                    "modifiers" : [
+                                      {
+                                        "resizable" : true
+                                      },
+                                      {
+                                        "scaledToFit" : true
+                                      },
+                                      {
+                                        "frame" : {
+                                          "alignment" : "center",
+                                          "maxHeight" : "infinity",
+                                          "maxWidth" : "infinity"
+                                        }
+                                      }
+                                    ],
+                                    "url" : "file:\/\/\/Users\/me\/Projects\/wheel\/.wheel\/plugins\/gallery\/tall.png"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "key" : "fit-tall-box",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "height" : 160,
+                                      "width" : 240
+                                    }
+                                  },
+                                  {
+                                    "background" : "controlBackground"
+                                  },
+                                  {
+                                    "clipShape" : {
+                                      "cornerRadius" : 0
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "scaledToFill"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "true: the smallest of its shape that covers the offer; the box's clipShape crops the rest"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Image",
+                                        "key" : "fill-tall",
+                                        "modifiers" : [
+                                          {
+                                            "resizable" : true
+                                          },
+                                          {
+                                            "scaledToFill" : true
+                                          },
+                                          {
+                                            "frame" : {
+                                              "alignment" : "center",
+                                              "maxHeight" : "infinity",
+                                              "maxWidth" : "infinity"
+                                            }
+                                          }
+                                        ],
+                                        "url" : "file:\/\/\/Users\/me\/Projects\/wheel\/.wheel\/plugins\/gallery\/tall.png"
+                                      }
+                                    ],
+                                    "component" : "Column",
+                                    "key" : "fill-tall-box",
+                                    "modifiers" : [
+                                      {
+                                        "frame" : {
+                                          "height" : 160,
+                                          "width" : 240
+                                        }
+                                      },
+                                      {
+                                        "background" : "controlBackground"
+                                      },
+                                      {
+                                        "clipShape" : {
+                                          "cornerRadius" : 0
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "scaledToFill"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "true: the smallest of its shape that covers the offer; the box's clipShape crops the rest"
+                              },
+                              {
+                                "children" : [
+                                  {
+                                    "component" : "Image",
+                                    "key" : "fill-tall",
+                                    "modifiers" : [
+                                      {
+                                        "resizable" : true
+                                      },
+                                      {
+                                        "scaledToFill" : true
+                                      },
+                                      {
+                                        "frame" : {
+                                          "alignment" : "center",
+                                          "maxHeight" : "infinity",
+                                          "maxWidth" : "infinity"
+                                        }
+                                      }
+                                    ],
+                                    "url" : "file:\/\/\/Users\/me\/Projects\/wheel\/.wheel\/plugins\/gallery\/tall.png"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "key" : "fill-tall-box",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "height" : 160,
+                                      "width" : 240
+                                    }
+                                  },
+                                  {
+                                    "background" : "controlBackground"
+                                  },
+                                  {
+                                    "clipShape" : {
+                                      "cornerRadius" : 0
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "aspectRatio"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "{ratio?, contentMode: fit | fill}: ratio is width over height, the content's own when absent; here ratio 2 fit, in a 120x120 frame"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Column",
+                                    "modifiers" : [
+                                      {
+                                        "frame" : {
+                                          "maxHeight" : "infinity",
+                                          "maxWidth" : "infinity"
+                                        }
+                                      },
+                                      {
+                                        "background" : "controlBackground"
+                                      },
+                                      {
+                                        "aspectRatio" : {
+                                          "contentMode" : "fit",
+                                          "ratio" : 2
+                                        }
+                                      },
+                                      {
+                                        "frame" : {
+                                          "height" : 120,
+                                          "width" : 120
+                                        }
+                                      },
+                                      {
+                                        "overlay" : {
+                                          "stroke" : "separator"
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "aspectRatio"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "{ratio?, contentMode: fit | fill}: ratio is width over height, the content's own when absent; here ratio 2 fit, in a 120x120 frame"
+                              },
+                              {
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "maxHeight" : "infinity",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "background" : "controlBackground"
+                                  },
+                                  {
+                                    "aspectRatio" : {
+                                      "contentMode" : "fit",
+                                      "ratio" : 2
+                                    }
+                                  },
+                                  {
+                                    "frame" : {
+                                      "height" : 120,
+                                      "width" : 120
+                                    }
+                                  },
+                                  {
+                                    "overlay" : {
+                                      "stroke" : "separator"
+                                    }
+                                  }
+                                ]
                               }
                             ],
                             "component" : "Column",

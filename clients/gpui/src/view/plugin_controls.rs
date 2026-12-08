@@ -331,9 +331,10 @@ impl Draw<'_> {
         if kids.is_empty() {
             return div().into_any_element();
         }
-        let copy = |tag: &str, i: usize, k: &ViewNode, cx: &mut Context<Client>| div().id(el_id(self.pane, &n.id, &format!("{tag}{i}"))).flex().flex_col().child(self.node(k, inner, cx)).into_any_element();
-        let measure = kids.iter().enumerate().map(|(i, k)| copy("measure", i, k, cx)).collect();
-        let finals = kids.iter().enumerate().map(|(i, k)| Some(copy("fit", i, k, cx))).collect();
+        let copy = |tag: &str, i: usize, k: &ViewNode, env: Env, cx: &mut Context<Client>| div().id(el_id(self.pane, &n.id, &format!("{tag}{i}"))).flex().flex_col().child(self.node(k, env, cx)).into_any_element();
+        // Each child measured at its ideal size, as SwiftUI's ViewThatFits proposes nothing.
+        let measure = kids.iter().enumerate().map(|(i, k)| copy("measure", i, k, Env { ideal: true, ..inner }, cx)).collect();
+        let finals = kids.iter().enumerate().map(|(i, k)| Some(copy("fit", i, k, inner, cx))).collect();
         Fits { id: el_id(self.pane, &n.id, "fits"), node: n.id.clone(), axis: n.string("in").unwrap_or("both").to_owned(), in_row: outer.in_row, measure, finals, cache: self.host.fits.clone() }.into_any_element()
     }
 
@@ -388,7 +389,7 @@ impl Draw<'_> {
         let selects = !n.action("selectAction").is_empty();
         let selected: Vec<&str> = n.props.get("selected").and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_str).collect();
         let first = cols.first().and_then(|c| c.get("key")).and_then(Json::as_str).unwrap_or("");
-        let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: true, in_form: false, plain_fields: false };
+        let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: true, in_form: false, plain_fields: false, ideal: false };
         let mut out = vec![];
         for ix in range {
             let Some(line) = lines.get(ix) else { break };
@@ -841,7 +842,7 @@ impl Draw<'_> {
 
     /// What draws over the page: presented Modals, opened sheets, and Alerts and dialogs.
     pub(super) fn overlays(&self, cx: &mut Context<Client>) -> Option<gpui::AnyElement> {
-        let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false };
+        let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false };
         if !page_overlaid(self.tree, self.host) {
             return None;
         }
