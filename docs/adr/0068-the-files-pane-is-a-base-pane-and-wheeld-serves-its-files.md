@@ -1,0 +1,45 @@
+# ADR-0068: The Files pane is a base pane, and wheeld serves its files
+
+A Files pane shows the files of one folder on its wheeld's machine. It is a base pane kind (`PaneKind::Files`), drawn natively by each client, because a person who never uses agents still needs to browse and edit files (ADR-0043's test).
+
+## What it shows
+
+The pane opens one of two ways, and an agent opens either one through the CLI:
+
+- `wheel pane kind <pane> files --dir <path>`: a tree of `<path>` beside a viewer. The tree goes down into subfolders and never up past `<path>`.
+- `wheel pane kind <pane> files --file <path>`: that one file in the viewer, with no tree.
+
+The viewer picks by file:
+
+- Text and code open in an editor with line numbers, search and syntax colours. A file over 10 MB opens read-only. A file with a NUL byte in its first 8 KB is binary and goes to the rows below.
+- Markdown draws with the chat's Markdown renderer, with a toggle to its source.
+- Images, video and audio draw the way the chat draws them.
+- Every other file shows in Quick Look (`QLPreviewView` on the Mac, `QLPreviewController` on iOS).
+- A file Quick Look cannot show gets a card with its name, size, type and date, and Open and Download.
+
+## The editors
+
+The Mac editor is gpui-component's code editor (`InputState::code_editor`), the copy vendored under `clients/gpui/vendor/gpui-component` with its `tree-sitter-languages` feature on. The iOS editor is Runestone. Both are tree-sitter editors under permissive licences. Zed's `editor` crate is GPL-3.0 and Wheel is MIT, so Wheel does not link it. Both editors colour code from the shared `code.*` theme keys, so a code block in a chat and the same code in the editor use the same colours.
+
+## wheeld is the file server
+
+The files belong to the pane's wheeld, whichever machine it runs on. wheeld plays the part a VS Code Server or a Zed headless server plays for those editors: the client reads and writes through it, and nothing is mounted or synced.
+
+- `fs_list { pane, path }` lists a folder's files and folders with kind, size and modified time.
+- `fs_watch { pane }` sends `fs_changed` while the connection lasts, for any change under the pane's folder.
+- `GET /file?pane=…&path=…` returns any file under that pane's folder over HTTP, with ranges, as raw bytes.
+- `PUT /file?pane=…&path=…` with `If-Match` on the version it read writes a file. A stale version is refused with 412, so a save never overwrites a write the editor has not seen.
+
+wheeld resolves every path, symlinks included, and refuses one that lands outside the pane's folder. The client's tree does not enforce that limit.
+
+The editor holds the text in memory. A save sends the whole text back. When the file changes on disk, an editor with no unsaved edits reloads it, and one with unsaved edits shows a bar that offers to keep yours, take theirs or show the diff.
+
+## Opening a file in another app
+
+Open and Show in Finder go through one client function, which the chat's file links use too:
+
+- A file on this Mac's wheeld opens at its own path.
+- A file on another machine's wheeld is downloaded to `~/Library/Caches/Wheel/remote/<server>/<path>` and that copy opens. Each save to that copy goes back to the host through `PUT /file`.
+- Video and audio on another machine open as a stream, through a URL wheeld signs for a short time, so the app plays from the start without the whole file being copied.
+
+Show in Finder appears only for a file on this Mac.
