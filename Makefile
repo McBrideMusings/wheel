@@ -5,7 +5,7 @@
 ROOT := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 PROJECT_TOOLS := $(ROOT)/.claude/skills/project-verify/tools
 
-.PHONY: help build-server dev test test-rust test-fast test-wheelkit test-wheelui test-wheelluau test-scripts vet fmt kill \
+.PHONY: help build-server dev test chat-lib test-rust test-fast test-wheelkit test-wheelui test-wheelluau test-scripts vet fmt kill \
 	deploy-client deploy-dev restart-server restart-server-dev deploy-linux restart-server-linux deploy-linux-plugins deploy-phone deploy-phone-ota ios-check \
 	grid-motion idle-chat lsregister-prune icon-render \
 	snapshot-deploy-client snapshot-deploy-dev snapshot-deploy-linux
@@ -31,10 +31,13 @@ test-fast: ## Rust unit tests only, no integration binaries (nextest's fast prof
 lint-wheelkit: ## SwiftLint over WheelKit: no force-unwrap, try!, as!, unchecked range or subscript (a trap ends the app)
 	swiftlint lint --strict --config $(ROOT)/.swiftlint.yml --quiet $(ROOT)/apple/WheelKit/Sources
 
-test-wheelkit: lint-wheelkit ## swift test on WheelKit, after the lint
+chat-lib: ## Build the shared chat library for the iPhone, simulator and Mac, with its Swift (apple/WheelChat/Generated)
+	bash $(ROOT)/tools/build-chat-lib.sh
+
+test-wheelkit: lint-wheelkit chat-lib ## swift test on WheelKit, after the lint
 	swift test --package-path $(ROOT)/apple/WheelKit
 
-test-wheelui: ## swift test on WheelUI (builds WheelLuau's C++ and Textual)
+test-wheelui: chat-lib ## swift test on WheelUI (builds WheelLuau's C++ and Textual)
 	swift test --package-path $(ROOT)/apple/WheelUI
 
 test-wheelluau: ## swift test on WheelLuau (the pane-script VM)

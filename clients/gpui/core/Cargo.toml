@@ -19,6 +19,8 @@ futures = "0.3"
 security-framework = "3"
 tungstenite = { version = "0.30", features = ["__rustls-tls"] }
 wheel-proto = { path = "../../../proto", features = ["tls", "hosts", "fetch"] }
+# The chat logic the iPhone app shares (ADR-0066).
+wheel-chat = { path = "../../../chat" }
 rustls = { version = "0.23", default-features = false }
 regex = "1"
 unicode-segmentation = "1.13"

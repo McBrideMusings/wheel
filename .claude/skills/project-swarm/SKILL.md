@@ -12,6 +12,7 @@ Run each command below from the worktree root.
 Turnstile queues these across the machine. Call `cargo`, `swift`, `xcodebuild` and `xcodegen` by name (the shims queue them); run a check script as `turnstile run -- bash <script>`:
 
 - `cargo build`, `cargo test` (any filter), `cargo clippy --all-targets -- -D warnings`
+- `bash tools/build-chat-lib.sh`, which every iPhone build and WheelKit test needs first (it writes `apple/WheelChat/Generated/` in this worktree)
 - `swift build` / `swift test --package-path apple/WheelKit`
 - `python3 clients/gpui/tools/build.py dev` for the Mac app
 - `xcodegen generate` followed by `xcodebuild … build` for the iOS app

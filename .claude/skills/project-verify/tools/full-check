@@ -17,7 +17,7 @@ cargo test --workspace --no-fail-fast > "$scratch/cargo.log" 2>&1 || rc=1
 grep -E "^error|test result|FAILED|panicked" "$scratch/cargo.log" | sort | uniq -c
 
 echo "== swift test (WheelKit)"
-swift test --package-path apple/WheelKit > "$scratch/swift.log" 2>&1 || rc=1
+{ bash tools/build-chat-lib.sh && swift test --package-path apple/WheelKit; } > "$scratch/swift.log" 2>&1 || rc=1
 grep -E "error:|✘|Test run with" "$scratch/swift.log" | tail -20
 
 echo "== full logs in $scratch"

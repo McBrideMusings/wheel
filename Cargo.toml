@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["proto", "diagrams", "daemon", "tailnet", "cli", "commands", "sdk/rust", "workspace-hack"]
+# chat/bindgen is its own workspace: its uniffi `cli` feature would otherwise reach workspace-hack.
+exclude = ["chat/bindgen"]
+members = ["proto", "diagrams", "daemon", "tailnet", "cli", "commands", "sdk/rust", "chat", "workspace-hack"]
 
 [workspace.package]
 version = "0.1.0"

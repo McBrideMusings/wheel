@@ -1,0 +1,14 @@
+[package]
+name = "wheel-chat-bindgen"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+uniffi = { version = "=0.33.0", features = ["cli"] }
+
+# Its own workspace, kept out of the root one (and so out of workspace-hack).
+[workspace]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "main.rs"

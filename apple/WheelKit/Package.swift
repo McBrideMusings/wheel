@@ -7,8 +7,11 @@ let package = Package(
     products: [
         .library(name: "WheelKit", targets: ["WheelKit"]),
     ],
+    dependencies: [
+        .package(path: "../WheelChat"),
+    ],
     targets: [
-        .target(name: "WheelKit"),
-        .testTarget(name: "WheelKitTests", dependencies: ["WheelKit"]),
+        .target(name: "WheelKit", dependencies: [.product(name: "WheelChat", package: "WheelChat")]),
+        .testTarget(name: "WheelKitTests", dependencies: ["WheelKit", .product(name: "WheelChat", package: "WheelChat")]),
     ]
 )

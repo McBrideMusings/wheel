@@ -26,13 +26,15 @@ platforms = [
 # Write out exact versions rather than a semver range. (Defaults to false.)
 # exact-versions = true
 
-# wheel-proto and wheel-diagrams are also path dependencies of the GPUI client's workspace, and wheel-plugin-sdk of
+# wheel-proto, wheel-diagrams and wheel-chat are also path dependencies of the GPUI client's workspace, and wheel-plugin-sdk of
 # plugins in other repos; a hack line in either would make those builds compile the daemon's
 # dependency tree (ADR-0020).
 [final-excludes]
-workspace-members = ["wheel-proto", "wheel-diagrams", "wheel-plugin-sdk"]
+workspace-members = ["wheel-proto", "wheel-diagrams", "wheel-chat", "wheel-plugin-sdk"]
 
 # ghostty-vt-sys's build script downloads Ghostty's source with ureq's native-tls; left in, that
-# feature would be unified into the ureq wheeld links.
+# feature would be unified into the ureq wheeld links. wheel-chat's uniffi turns on serde_json's
+# unbounded_depth (through cargo_metadata), which would lift the nesting limit on JSON wheeld parses.
 [traversal-excludes]
+workspace-members = ["wheel-chat"]
 third-party = [{ name = "ghostty-vt-sys" }]

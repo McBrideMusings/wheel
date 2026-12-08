@@ -33,6 +33,7 @@ host="$(tailscale status --json | jq -r '.Self.DNSName | rtrimstr(".")')"
 [ -n "$host" ] && [ "$host" != null ] || { echo "tailscale is not running or has no DNS name" >&2; exit 1; }
 base="https://$host$SERVE_PATH"
 
+bash "$root/tools/build-chat-lib.sh" || exit 1
 xcodegen generate --spec "$root/apple/project.yml" --project "$root/apple" || exit 1
 xcodebuild -project "$root/apple/Wheel.xcodeproj" -scheme WheelPhone -configuration Debug \
   -destination 'generic/platform=iOS' -derivedDataPath "$DD" -allowProvisioningUpdates \

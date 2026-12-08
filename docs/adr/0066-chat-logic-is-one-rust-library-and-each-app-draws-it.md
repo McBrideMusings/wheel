@@ -1,0 +1,16 @@
+# ADR-0066: Chat logic is one Rust library, and each app draws it itself
+
+The logic that decides what an agent chat shows lives once, in the Rust crate `wheel-chat` (`chat/` in the root workspace), and both the Mac and iPhone apps call it. That logic is: folding transcript rows into work lines, runs and cards; the words on each line; durations; edited-file counts and diffs; the `chat.*` and `code.*` layout settings; the event fold that turns wheeld's agent events into rows; reply-fence and rich-fence parsing; and the spacing and size numbers (font sizes, gaps, line height, paragraph spacing) both apps read from one table. A change to any of it is made in the crate and reaches both apps.
+
+Drawing is not shared. The Mac draws with GPUI elements and the iPhone with SwiftUI views, each from what the library returns; neither holds its own copy of a rule the library answers. The library returns data (records of lines, runs, cards and numbers), never a view, a layout tree or pixels.
+
+How each app gets it:
+
+- The Mac client (`clients/gpui`, ADR-0040) depends on the crate by path, as it does on `wheel-proto` and `wheel-diagrams`, and calls it as Rust. `wheel-chat` stays out of `workspace-hack` (`.config/hakari.toml`) for the same reason those two do, and hakari does not traverse it either: UniFFI's dependencies would otherwise add features to the wheeld that ships (serde_json's `unbounded_depth`, which lifts its nesting limit).
+- The iPhone app calls it through Swift that UniFFI generates. `tools/build-chat-lib.sh` builds the crate as a static library for the iPhone, the simulator and the Mac, runs UniFFI's generator (the `wheel-chat-bindgen` crate in `chat/bindgen`, its own workspace so the generator's dependencies stay out of `workspace-hack`, pinned to the same exact UniFFI version as the library), and writes `apple/WheelChat/Generated/`: the Swift source and `WheelChatFFI.xcframework`. It writes the XCFramework's `Info.plist` and folders itself, because Turnstile's `xcodebuild` shim adds `-jobs`, which `xcodebuild -create-xcframework` refuses. The local Swift package `apple/WheelChat` wraps both, and WheelKit depends on it. `Generated/` is ignored by git; every script that builds the iPhone app or tests WheelKit (`make deploy-phone`, `make deploy-phone-ota`, `make ios-check`, `make test-wheelkit`, `make test-wheelui`, `full-check`) runs the build script first, and with nothing changed in the crate it only checks and copies nothing.
+- The Mac slice of the XCFramework exists so `swift test` on WheelKit runs on the Mac; the Mac app itself links the crate through Cargo, never through Swift (ADR-0056).
+- Each checkout builds into its own `target/` and `Generated/`, so one branch never links another branch's library.
+
+The library is compiled into each app on the Mac at build time. The phone downloads nothing, and wheeld takes no part (ADR-0020): the library is client code.
+
+The work moves in stages (epic `wheel-y7ms`): this tooling and record first, then the pure layout logic with the iPhone using it, the Mac drawing what it returns, the event fold, the fence parsing, and last a rule and landing hook that stop a change to one app's chat drawing from landing without the other's.

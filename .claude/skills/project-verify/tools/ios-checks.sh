@@ -8,6 +8,7 @@ DD="${WHEEL_IOS_DERIVED_DATA:-$root/DerivedData-ios}"
 # One SwiftPM clone directory for every checkout: each keeps its own DerivedData (a shared one locks build.db).
 SPM="${WHEEL_SPM_CLONES:-$HOME/Library/Developer/Xcode/SharedSourcePackages/wheel}"
 
+bash "$root/tools/build-chat-lib.sh" || exit 1
 xcodegen generate --spec "$root/apple/project.yml" --project "$root/apple" || exit 1
 xcodebuild -project "$root/apple/Wheel.xcodeproj" -scheme WheelPhone -configuration Debug \
   -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DD" -clonedSourcePackagesDirPath "$SPM" build || exit 1

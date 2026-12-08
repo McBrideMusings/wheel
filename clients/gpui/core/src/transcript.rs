@@ -692,6 +692,14 @@ pub fn chat_rem(size: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_shared_chat_library_links_and_reads_an_event() {
+        assert_eq!(
+            wheel_chat::event_kind(r#"{"kind":"text","text":"hi"}"#.into()).as_deref(),
+            Some("text")
+        );
+    }
+
+    #[test]
     fn chat_font_size_reads_wheelds_range_and_draws_the_body_at_it() {
         use super::{CHAT_FONT_SIZE, chat_font_size, chat_rem};
         assert_eq!(chat_font_size("18"), Some(18.));

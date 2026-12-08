@@ -19,6 +19,8 @@ DerivedData*
 *.xcuserdatad
 apple/*.xcodeproj
 apple/Vendor/
+# Written by tools/build-chat-lib.sh.
+apple/WheelChat/Generated/
 
 # Node (the ACP adapter install)
 node_modules/

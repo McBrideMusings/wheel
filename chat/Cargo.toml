@@ -1,0 +1,13 @@
+[package]
+name = "wheel-chat"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["lib", "staticlib"]
+
+[dependencies]
+serde_json.workspace = true
+# The same exact version as chat/bindgen, whose generator must match the scaffolding.
+uniffi = "=0.33.0"
+wheel-proto = { path = "../proto" }
