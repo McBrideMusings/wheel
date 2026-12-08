@@ -198,6 +198,10 @@ impl Leaf {
                         leaf.label = format!("{plugin}/{pane}");
                     }
                     PaneKind::Mirror { .. } => leaf.kind = "mirror".into(),
+                    PaneKind::Files { root, file, .. } => {
+                        leaf.kind = "files".into();
+                        leaf.label = file.clone().unwrap_or_else(|| root.clone());
+                    }
                     PaneKind::Unknown(pane) => leaf.kind = pane.kind().to_owned(),
                 }
     }

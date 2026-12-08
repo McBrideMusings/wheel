@@ -336,10 +336,20 @@ pub(crate) fn media(path: &str, cwd: Option<&str>) -> Result<PathBuf, (StatusCod
     Ok(real)
 }
 
-/// `GET /file?path=…&cwd=…`: an image or video file's bytes, with the token of the socket as a
+/// The largest file `PUT /file` takes: an editor saves text of at most 10 MB (ADR-0068), and a
+/// file opened in another app from a copy is saved back whole, whatever its kind.
+const PUT_MOST: usize = 64 * 1024 * 1024;
+
+/// `GET /file?pane=…&path=…`: any file under a Files pane's folder; `PUT` the same writes one
+/// (`crate::fs_pane`). `GET /file?path=…&cwd=…`: an image or video file's bytes, with the token of the socket as a
 /// bearer token. Ranges and `If-None-Match` work as for any file.
 pub(crate) fn router(state: Arc<AppState>) -> Router {
-    Router::new().route("/file", get(get_file)).with_state(state)
+    Router::new()
+        .route(
+            "/file",
+            get(get_file).put(crate::fs_pane::put_file).layer(axum::extract::DefaultBodyLimit::max(PUT_MOST)),
+        )
+        .with_state(state)
 }
 
 async fn get_file(
@@ -351,6 +361,9 @@ async fn get_file(
     let headers = req.headers().clone();
     if let Err(status) = state.admit("file", &headers, crate::uploads::bearer(&headers), listener) {
         return status.into_response();
+    }
+    if query.contains_key("pane") {
+        return crate::fs_pane::get_file(&state, &query, &headers, req).await;
     }
     let asked = query.get("path").map(String::as_str).unwrap_or_default();
     let cwd = query.get("cwd").map(String::as_str);

@@ -620,7 +620,7 @@ impl Client {
                     Some(Duplicate::Terminal) => self.set_kind(id, NewPaneKind::Terminal),
                     Some(Duplicate::Browser(url)) => {
                         let pane = id.clone();
-                        self.send_layout(|req| ClientMsg::PaneSetKind { req: Some(req), pane, kind: NewPaneKind::Browser, artifact: None, scope: None, url, home: None, plugin: None });
+                        self.send_layout(|req| ClientMsg::PaneSetKind { files: None, req: Some(req), pane, kind: NewPaneKind::Browser, artifact: None, scope: None, url, home: None, plugin: None });
                     }
                     Some(Duplicate::Empty) | None => {}
                 }

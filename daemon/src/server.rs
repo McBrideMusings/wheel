@@ -1642,6 +1642,8 @@ async fn connection(
     let mut forwards: HashMap<String, JoinHandle<()>> = HashMap::new();
     // The files this connection has wheeld watching (`file_watch`).
     let mut watches = crate::files::FileWatches::default();
+    // The Files panes this connection has wheeld watching (`fs_watch`).
+    let mut fs_watches = crate::fs_pane::FsWatches::default();
 
     // Read apart from handling: the socket answers a client's ping only while it is being read, and
     // a client drops a link whose pings go unanswered, so a slow request must not stop the reading.
@@ -1682,7 +1684,7 @@ async fn connection(
         match ClientMsg::deserialize(&raw) {
             Ok(msg) => {
                 let started = Instant::now();
-                let reply = handle(&state, msg, &out, &mut forwards, &mut watches, peer, &caller).await;
+                let reply = handle(&state, msg, &out, &mut forwards, (&mut watches, &mut fs_watches), peer, &caller).await;
                 // What the journal records: an error reply is a failure, any other reply a
                 // success, and no reply here (one sent later by a task of its own) is neither.
                 let outcome = match &reply {
@@ -1781,7 +1783,7 @@ async fn handle(
     msg: ClientMsg,
     out: &mpsc::Sender<ServerMsg>,
     forwards: &mut HashMap<String, JoinHandle<()>>,
-    watches: &mut crate::files::FileWatches,
+    (watches, fs_watches): (&mut crate::files::FileWatches, &mut crate::fs_pane::FsWatches),
     peer: SocketAddr,
     caller: &Caller,
 ) -> Option<ServerMsg> {
@@ -2502,6 +2504,8 @@ async fn handle(
             }
         }),
         ClientMsg::FileWatch { req, path, cwd } => req.map(|req| watches.watch(req, path, cwd, out)),
+        ClientMsg::FsList { req, pane, path } => req.map(|req| crate::fs_pane::fs_list(state, req, pane, path)),
+        ClientMsg::FsWatch { req, pane } => done(req, fs_watches.watch(state, &pane, out)),
         ClientMsg::FilePeek {
             req,
             path,
@@ -2623,10 +2627,23 @@ async fn handle(
             url,
             home,
             plugin,
+            files,
         } => {
             // The page and the home reach `pane_set_kind` as one: the home, else the page.
             if home.is_some() && kind != wheel_proto::NewPaneKind::Browser {
                 return Some(failed(req, format!("home is only for a browser pane, not {kind:?}").to_lowercase()));
+            }
+            if kind == wheel_proto::NewPaneKind::Files {
+                if artifact.is_some() || scope.is_some() || url.is_some() || plugin.is_some() {
+                    return Some(failed(req, "a files pane takes files only".into()));
+                }
+                let Some(files) = files else {
+                    return Some(failed(req, "a files pane needs files, a dir or a file".into()));
+                };
+                return done(req, state.pane_set_files(&pane, &files).map(|_| ()));
+            }
+            if files.is_some() {
+                return Some(failed(req, format!("files is only for a files pane, not {kind:?}").to_lowercase()));
             }
             let set = state
                 .pane_set_kind(&pane, kind, artifact, scope, home.or(url), plugin)

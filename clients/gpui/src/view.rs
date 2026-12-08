@@ -2407,12 +2407,12 @@ impl Client {
     /// A plugin's pane picked in an empty pane: wheeld turns the pane into it.
     fn show_plugin(&mut self, pane: &str, plugin: &str, plugin_pane: &str) {
         let (pane, plugin, plugin_pane) = (pane.to_owned(), plugin.to_owned(), plugin_pane.to_owned());
-        self.send_layout(|req| ClientMsg::PaneSetKind { home: None, req: Some(req), pane, kind: NewPaneKind::Plugin, artifact: None, scope: None, url: None, plugin: Some(wheel_proto::PluginPaneRef { plugin, pane: plugin_pane }) });
+        self.send_layout(|req| ClientMsg::PaneSetKind { files: None, home: None, req: Some(req), pane, kind: NewPaneKind::Plugin, artifact: None, scope: None, url: None, plugin: Some(wheel_proto::PluginPaneRef { plugin, pane: plugin_pane }) });
     }
     /// Turn an empty pane into `kind` (`terminal` or `browser`).
     fn set_kind(&mut self, pane: &str, kind: NewPaneKind) {
         let pane = pane.to_owned();
-        self.send_layout(|req| ClientMsg::PaneSetKind { home: None, req: Some(req), pane, kind, artifact: None, scope: None, url: None, plugin: None });
+        self.send_layout(|req| ClientMsg::PaneSetKind { files: None, home: None, req: Some(req), pane, kind, artifact: None, scope: None, url: None, plugin: None });
     }
     /// The pane picker of empty pane `pane`, if any.
     pub fn pane_picker(&self, pane: &str) -> Option<&pane_picker::Picker> {
@@ -2561,7 +2561,7 @@ impl Client {
         if self.link != Link::Up {
             return;
         }
-        self.send(&ClientMsg::PaneSetKind { home: None, req: None, pane: pane.to_owned(), kind: NewPaneKind::Web, artifact: Some(info.name.clone()), scope: Some(info.scope), url: None, plugin: None });
+        self.send(&ClientMsg::PaneSetKind { files: None, home: None, req: None, pane: pane.to_owned(), kind: NewPaneKind::Web, artifact: Some(info.name.clone()), scope: Some(info.scope), url: None, plugin: None });
     }
     /// Give every web pane and every terminal pane (with a daemon terminal) its own native view,
     /// put each on its pane's body, hide the views of panes in other spaces, and close the views

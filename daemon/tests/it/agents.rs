@@ -3716,6 +3716,7 @@ async fn a_pane_shows_a_claude_conversation_as_a_terminal_or_a_chat_one_program_
         &mut ws,
         399,
         ClientMsg::PaneSetKind {
+            files: None,
             home: None,
             req: Some(399),
             pane: pane.clone(),
@@ -3950,6 +3951,7 @@ async fn a_pane_shows_a_codex_conversation_as_a_terminal_or_a_chat_one_program_a
         &mut ws,
         499,
         ClientMsg::PaneSetKind {
+            files: None,
             home: None,
             req: Some(499),
             pane: pane.clone(),
@@ -7306,6 +7308,7 @@ async fn set_kind(ws: &mut Ws, req: u64, pane: &str, kind: wheel_proto::NewPaneK
         ws,
         req,
         ClientMsg::PaneSetKind {
+            files: None,
             home: None,
             req: Some(req),
             pane: pane.into(),

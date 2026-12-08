@@ -1049,7 +1049,12 @@ impl AppState {
             // with the pane.
             // A plugin pane owns no process; each client runs its script.
             // A mirror holds only its source's id; the source keeps what it shows.
-            PaneKind::Plugin { .. } | PaneKind::Mirror { .. } | PaneKind::Empty { .. } | PaneKind::Unknown(_) => {}
+            // A files pane's watches belong to the connections that asked for them.
+            PaneKind::Plugin { .. }
+            | PaneKind::Mirror { .. }
+            | PaneKind::Files { .. }
+            | PaneKind::Empty { .. }
+            | PaneKind::Unknown(_) => {}
         }
     }
 
@@ -1936,6 +1941,7 @@ impl AppState {
                     extra: Extra::default(),
                 }
             }
+            (NewPaneKind::Files, _) => return Err("a files pane is set with pane_set_files".into()),
             (NewPaneKind::Empty, _) => PaneKind::empty(),
             (NewPaneKind::Terminal, _) => {
                 let cwd = {
@@ -1971,6 +1977,17 @@ impl AppState {
             self.sync_plugin_watch_now().await;
         }
         shown
+    }
+
+    /// Make `pane` a Files pane on `target`, a folder or one file, a relative path read against
+    /// the space's directory (ADR-0068). Returns what the pane shows now.
+    pub(crate) fn pane_set_files(&self, pane: &str, target: &wheel_proto::FilesPath) -> Result<PaneKind, String> {
+        let cwd = {
+            let spaces = self.spaces.lock().unwrap();
+            spaces.spaces[spaces.holding(pane)?].cwd.clone()
+        };
+        let (root, file) = crate::fs_pane::resolve_target(target, &cwd)?;
+        self.install(pane, PaneKind::Files { root, file, extra: Extra::default() }, None)
     }
 
     /// Put `new` in `pane`, ending what it showed, and return what it shows now. `watching` is a
@@ -3394,6 +3411,7 @@ fn pane_kind_name(kind: &PaneKind) -> &str {
         PaneKind::Plugin { .. } => "plugin",
         PaneKind::Agent { .. } => "agent",
         PaneKind::Mirror { .. } => "mirror",
+        PaneKind::Files { .. } => "files",
         PaneKind::Unknown(unknown) => unknown.kind(),
     }
 }
