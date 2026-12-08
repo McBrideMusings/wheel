@@ -40,6 +40,8 @@ launch_app() {
 # app_get <path>: the debug server's reply, with the daemon's token as the debug server wants it.
 app_get() { curl -sf -H "Authorization: Bearer $(TOKEN)" "http://127.0.0.1:$DEBUG_PORT$1"; }
 app_post() { curl -sf -X POST -H "Authorization: Bearer $(TOKEN)" "http://127.0.0.1:$DEBUG_PORT$1"; }
+# app_key <chord>: press a chord such as cmd+s (a bare + in a query string is a space).
+app_key() { app_post "/key?keys=$(printf %s "$1" | sed 's/+/%2B/g')"; }
 # st [jq options] <filter>: a value from the app's /state.
 st() { app_get /state | jq -r "$@"; }
 

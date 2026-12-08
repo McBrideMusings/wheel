@@ -23,6 +23,8 @@ mod debug;
 mod diagrams;
 mod earlier;
 mod fields;
+mod files;
+pub use files::highlight_theme as files_highlight_theme;
 pub mod float;
 mod images;
 mod links;
@@ -395,6 +397,7 @@ pub struct Client {
     highlights: Highlights,
     /// The replies' inline images: what wheeld answered and what each reply drew.
     images: images::ImageState,
+    files: files::FilesState,
     /// The replies' Mermaid diagrams, drawn once per source.
     diagrams: diagrams::Diagrams,
     /// The replies' charts, parsed once per source.
@@ -747,7 +750,7 @@ impl Client {
             win: WindowState::default(), parked: false, switching_to: None, resets: 0, attaches: 0, native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), pending_zoom: None, motion: None, motion_hold: None, grid_drawn: HashMap::new(), drawn_now: HashSet::new(), last_sizes: HashMap::new(), solo: None, terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
             popped_frames, card_drag: None, toast_frames: Rc::default(), tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), header_settings_kind: "terminal", tray_open: None, tray_drag: None, tray_move: None,
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
-            drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_fonts: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
+            drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_fonts: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, footer_shown: RefCell::default(), zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), motion_clock: None, metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_menu: Default::default(), plugin_panels: Default::default(), agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, recent_dirs: vec![], palette_artifacts: vec![], palette_reqs: commands::PaletteReqs::default(),
@@ -823,7 +826,7 @@ impl Client {
                     true
                 }
                 None => {
-                    if self.on_conversations_message(message.as_ref()) || self.on_earlier_message(message.as_ref()) || self.on_pane_info_message(message.as_ref()) || self.on_sidebar_reply(message.as_ref()) || self.on_pane_reply(message.as_ref()) || self.on_surface_reply(message.as_ref()) || self.on_close_reply(message.as_ref()) || self.on_title_message(message.as_ref()) || self.on_settings_reply(message.as_ref()) || self.on_palette_reply(message.as_ref()) || self.on_toast_message(message.as_ref()) || self.on_procs_message(message.as_ref()) || self.on_plugin_message(message.as_ref()) || self.on_running_message(message.as_ref()) {
+                    if self.on_conversations_message(message.as_ref()) || self.on_earlier_message(message.as_ref()) || self.on_pane_info_message(message.as_ref()) || self.on_sidebar_reply(message.as_ref()) || self.on_pane_reply(message.as_ref()) || self.on_surface_reply(message.as_ref()) || self.on_close_reply(message.as_ref()) || self.on_title_message(message.as_ref()) || self.on_settings_reply(message.as_ref()) || self.on_palette_reply(message.as_ref()) || self.on_toast_message(message.as_ref()) || self.on_procs_message(message.as_ref()) || self.on_plugin_message(message.as_ref()) || self.on_running_message(message.as_ref()) || self.on_files_message(message.as_ref()) {
                         return false;
                     }
                     match message.as_ref() {
@@ -1050,6 +1053,7 @@ impl Client {
                 self.link = Link::Up;
                 self.plugins.mark_all();
                 self.images.reconnected();
+                self.files.reconnected();
                 self.links.reconnected();
                 server::link(&self.endpoint, true);
                 // The notice follows the next `status`; closing it stays closed for the same key
@@ -2141,8 +2145,14 @@ impl Client {
     /// embed's key (`<host>#<node>`) gives it to the embed, inside its plugin pane.
     pub fn focus_pane(&mut self, pane: &str) {
         self.leave_sidebar_filter();
-        for host in self.plugins.values_mut() {
-            host.focused_embed = None;
+        // A press on the pane that has the keyboard keeps its focusable view's focus, as a click on
+        // empty space leaves an AppKit window's first responder.
+        let kept = self.focus.current.as_deref() == Some(pane);
+        for (id, host) in self.plugins.iter_mut() {
+            let keep = kept && id == pane && host.focused_embed.as_ref().is_some_and(|n| host.pane.tree.node(n).is_some_and(plugin::takes_focus));
+            if !keep {
+                host.focused_embed = None;
+            }
         }
         let pane = match pane.split_once('#') {
             Some((host, node)) if self.plugins.contains_key(host) => {
@@ -2963,6 +2973,10 @@ impl Client {
                 div().flex().flex_col().w(px(w)).h(px(h)).children(card).child(self.page_view(&p.leaf.id, (w, h - card_h), cx))
             }
             "terminal" if p.leaf.term.is_some() => self.term_element(&p.leaf.id, terminal::body_of(r)[3], window, cx),
+            "files" => {
+                let [_, _, w, h] = terminal::body_of(r);
+                self.files_body(&p.leaf.id, (w, h), cx)
+            }
             "plugin" if self.plugins.contains_key(&p.leaf.id) => {
                 let [_, _, w, h] = terminal::body_of(r);
                 div().child(self.page_view(&p.leaf.id, (w, h), cx))
@@ -3107,7 +3121,7 @@ impl Client {
                 .child(if self.win.mode == "agents" { self.card_header_buttons(&p.leaf.id, cx) } else { self.header_buttons(&p.leaf.id, self.header_level_for(&p.leaf, r.w), cx) })
                 .child(div().ml(px(2.)).w(px(12.)).h(px(12.)).flex_none().children(p.leaf.status.as_ref().and_then(|s| status::dot(s, &self.status_dots, gpui::ElementId::Name(format!("pane-dot-{}", p.leaf.id).into()))))
                     .child(recorded(&p.leaf.id, "status-dot", &self.controls))))
-            .child(if (p.leaf.kind == "browser" && native) || (p.leaf.kind == "terminal" && p.leaf.term.is_some()) || (p.leaf.kind == "plugin" && self.plugins.contains_key(&p.leaf.id)) || (p.leaf.kind == "agent" && self.agent_view_shown(&p.leaf.id)) { div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) } else { div().p_2().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) })
+            .child(if (p.leaf.kind == "browser" && native) || (p.leaf.kind == "terminal" && p.leaf.term.is_some()) || (p.leaf.kind == "plugin" && self.plugins.contains_key(&p.leaf.id)) || (p.leaf.kind == "agent" && self.agent_view_shown(&p.leaf.id)) || p.leaf.kind == "files" { div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) } else { div().p_2().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) })
             .children((p.leaf.kind == "empty" && !self.quarantine.isolates_pane(&p.leaf.id)).then(|| self.picker_element(&p.leaf.id, r.w, r.h - TITLE, cx)))
     }
     /// The strip along the top of a card of two or more panes, which moves the card.
@@ -3248,13 +3262,20 @@ impl Render for Client {
         self.tick_procs(cx);
         self.tick_preview(cx);
         self.sync_fields(window, cx);
+        self.tick_files(cx);
+        self.sync_files(window, cx);
         let mut root = div().relative().track_focus(&self.handle).when(self.links.hover.is_some(), |d| d.cursor_pointer())
             .on_modifiers_changed(cx.listener(|this, e: &gpui::ModifiersChangedEvent, _, cx| this.talk_modifiers(&e.modifiers, cx)))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 // A key with the composer's or a field's input focused went through `composer_key`
                 // before the input's own bindings.
                 if this.focused_input(window, cx).is_none() {
-                    if this.typing_in_field() {
+                    if this.files_input().is_some_and(|e| gpui::Focusable::focus_handle(e.read(cx), cx).is_focused(window)) {
+                        if this.files_key(e, cx) {
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                    } else if this.typing_in_field() {
                         if this.key_for_opening_field(e, window, cx) {
                             cx.stop_propagation();
                             cx.notify();
@@ -3459,6 +3480,7 @@ impl Render for Client {
         }
         crate::crash_guard::clear();
         self.sync_focus(window, cx);
+        self.note_files_focus(window, cx);
         // A pane no longer drawn takes its body and what that body recorded with it.
         let bodies = self.bodies.end_frame();
         let live = |scope: &str| scope == scoped::SHELL || bodies.contains(scope);
@@ -3468,6 +3490,10 @@ impl Render for Client {
         let agents: HashSet<String> = bodies.iter().filter_map(|p| self.bodies.placed.get(p).and_then(|p| p.leaf.agent.clone())).collect();
         self.footer_shown.borrow_mut().retain(|agent, _| agents.contains(agent));
         self.zone_cache.borrow_mut().retain(|(agent, _), _| agents.contains(agent));
+        // An image first drawn this frame was queued after this frame asked wheeld: ask now.
+        if self.images.unasked() {
+            self.ask_images(cx);
+        }
         // Painted last, so a recording frame's time runs to the end of its paint.
         if self.metrics.borrow().recording() {
             let (metrics, space) = (self.metrics.clone(), self.space_id.clone());

@@ -278,17 +278,22 @@ impl Client {
     /// `composer_agent` names.
     pub fn wanted_input(&self) -> Option<gpui::Entity<InputState>> {
         self.keyboard_field().or_else(|| self.composer_agent().and_then(|a| self.inputs.get(&a).cloned()))
+            .or_else(|| (!self.typing_elsewhere()).then(|| self.files_input()).flatten())
     }
 
     /// The agent whose composer takes typed keys: the focused pane's, while nothing else that
     /// reads typed keys is open over it.
     pub fn composer_agent(&self) -> Option<String> {
-        let typing_elsewhere = self.name_edit.is_some() || self.rename.is_some() || self.command_palette.is_some()
-            || self.procs.open.is_some() || self.conversations.open.is_some() || self.confirmation.is_some() || self.shortcuts_open;
-        if typing_elsewhere {
+        if self.typing_elsewhere() {
             return None;
         }
         self.typing_agent().map(|(agent, _)| agent)
+    }
+
+    /// Something over the panes reads typed keys: a name field, the palette, a card, a confirmation.
+    fn typing_elsewhere(&self) -> bool {
+        self.name_edit.is_some() || self.rename.is_some() || self.command_palette.is_some()
+            || self.procs.open.is_some() || self.conversations.open.is_some() || self.confirmation.is_some() || self.shortcuts_open
     }
 
     /// Put the keyboard where `wanted_input` says, else on the root.

@@ -142,6 +142,11 @@ impl ImageState {
         self.loads.borrow().values().filter(|l| !matches!(l, Load::Waiting)).count()
     }
 
+    /// Whether an image was queued that wheeld has not been asked for yet.
+    pub fn unasked(&self) -> bool {
+        !self.asks.borrow().is_empty()
+    }
+
     /// What a plugin page's image of the file at absolute `path` on wheeld's machine shows now;
     /// one not asked about yet is queued for wheeld.
     pub fn page(&self, path: &str) -> Load {
@@ -244,7 +249,7 @@ impl Client {
                 Some(Load::Loaded { version, .. }) => version.clone(),
                 _ => None,
             };
-            let ask = wheel_proto::fetch::Ask { path: key.1.clone(), cwd: (!key.0.is_empty()).then(|| key.0.clone()), unless, range: None };
+            let ask = wheel_proto::fetch::Ask { path: key.1.clone(), cwd: (!key.0.is_empty()).then(|| key.0.clone()), unless, range: None, pane: None };
             self.images.fetching.insert(key.clone());
             let (endpoint, connection) = (self.endpoint.clone(), self.images.connection);
             let (done, answer) = futures::channel::oneshot::channel();

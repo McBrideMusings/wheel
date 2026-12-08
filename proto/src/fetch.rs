@@ -7,17 +7,19 @@ use std::time::Duration;
 use http_body_util::BodyExt;
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use crate::hosts::{file_target, from_query_value, FILE_PATH_HEADER};
+use crate::hosts::{file_target, from_query_value, query_value, FILE_PATH_HEADER};
 
 /// The stream under a request: plain TCP, TLS or an ssh forwarding's Unix socket.
 pub trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
-/// One file asked for. A relative `path` is read against `cwd`.
+/// One file asked for. A relative `path` is read against `cwd`; with `pane`, `path` is relative to
+/// that Files pane's folder (ADR-0068) and any file there is served.
 #[derive(Clone, Debug, Default)]
 pub struct Ask {
     pub path: String,
     pub cwd: Option<String>,
+    pub pane: Option<String>,
     /// The `etag` of the copy already held: a file still at it is answered 304 with no body.
     pub unless: Option<String>,
     /// The first and last byte wanted; the whole file without it.
@@ -45,9 +47,31 @@ impl Reply {
     }
 }
 
+/// The request target for `ask`: a Files pane's file, or a picture or video by path.
+fn target(ask: &Ask) -> String {
+    match &ask.pane {
+        Some(pane) => pane_target(pane, &ask.path),
+        None => file_target(&ask.path, ask.cwd.as_deref()),
+    }
+}
+
+/// `/file?pane=…&path=…`.
+pub fn pane_target(pane: &str, path: &str) -> String {
+    format!("/file?pane={}&path={}", query_value(pane), query_value(path))
+}
+
+/// One `PUT`: `body` sent to `target` (a Files pane's file is [`pane_target`]), guarded by
+/// `if_match`, the `etag` the writer read, when it names one.
+#[derive(Clone, Debug, Default)]
+pub struct Put {
+    pub target: String,
+    pub if_match: Option<String>,
+    pub body: Vec<u8>,
+}
+
 /// Ask over `io`, an open stream to the wheeld whose address is `authority` (`host:port`).
 pub async fn get(io: Box<dyn Io>, authority: &str, token: &str, ask: &Ask) -> Result<Reply, String> {
-    let mut request = hyper::Request::get(file_target(&ask.path, ask.cwd.as_deref()))
+    let mut request = hyper::Request::get(target(ask))
         .header("host", authority)
         .header("authorization", format!("Bearer {token}"));
     if let Some(tag) = &ask.unless {
@@ -59,7 +83,35 @@ pub async fn get(io: Box<dyn Io>, authority: &str, token: &str, ask: &Ask) -> Re
     let request = request
         .body(http_body_util::Empty::<hyper::body::Bytes>::new())
         .map_err(|e| e.to_string())?;
-    let failed = |e: hyper::Error| format!("GET from {authority}: {e}");
+    exchange(io, authority, request).await
+}
+
+/// Send `put` over `io`, an open stream to the wheeld whose address is `authority`. For a Files
+/// pane's file the reply's `etag` is the version written, and a 412 says the file moved on since
+/// `if_match`.
+pub async fn put(io: Box<dyn Io>, authority: &str, token: &str, put: Put) -> Result<Reply, String> {
+    let mut request = hyper::Request::put(put.target)
+        .header("host", authority)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-length", put.body.len());
+    if let Some(tag) = &put.if_match {
+        request = request.header("if-match", tag);
+    }
+    let request = request
+        .body(http_body_util::Full::new(hyper::body::Bytes::from(put.body)))
+        .map_err(|e| e.to_string())?;
+    exchange(io, authority, request).await
+}
+
+/// Send `request` over `io` and read the whole reply.
+async fn exchange<B>(io: Box<dyn Io>, authority: &str, request: hyper::Request<B>) -> Result<Reply, String>
+where
+    B: hyper::body::Body + Send + 'static,
+    B::Data: Send,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    let method = request.method().clone();
+    let failed = |e: hyper::Error| format!("{method} {authority}: {e}");
     let (mut sender, connection) = hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(io))
         .await
         .map_err(failed)?;
@@ -73,26 +125,6 @@ pub async fn get(io: Box<dyn Io>, authority: &str, token: &str, ask: &Ask) -> Re
     let total = header("content-range").and_then(|r| r.rsplit_once('/')?.1.parse().ok());
     let body = reply.into_body().collect().await.map_err(failed)?.to_bytes().to_vec();
     Ok(Reply { status, path, mime, etag, total, body })
-}
-
-/// Send `body` as `PUT target` over `io`, an open stream to the wheeld whose address is
-/// `authority`: wheeld's status and the text it answered with.
-pub async fn put(io: Box<dyn Io>, authority: &str, token: &str, target: &str, body: Vec<u8>) -> Result<(u16, String), String> {
-    let request = hyper::Request::put(target)
-        .header("host", authority)
-        .header("authorization", format!("Bearer {token}"))
-        .header("content-length", body.len())
-        .body(http_body_util::Full::new(hyper::body::Bytes::from(body)))
-        .map_err(|e| e.to_string())?;
-    let failed = |e: hyper::Error| format!("PUT to {authority}: {e}");
-    let (mut sender, connection) = hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(io))
-        .await
-        .map_err(failed)?;
-    tokio::spawn(connection);
-    let reply = sender.send_request(request).await.map_err(failed)?;
-    let status = reply.status().as_u16();
-    let text = reply.into_body().collect().await.map_err(failed)?.to_bytes();
-    Ok((status, String::from_utf8_lossy(&text).trim().to_owned()))
 }
 
 /// How long one request may take, connecting included.
@@ -114,10 +146,9 @@ pub fn put_blocking(
     socket_url: &str,
     tls: Option<rustls::ClientConfig>,
     token: &str,
-    target: &str,
-    body: Vec<u8>,
-) -> Result<(u16, String), String> {
-    blocking(socket_url, tls, async |io, authority| put(io, authority, token, target, body).await)
+    write: Put,
+) -> Result<Reply, String> {
+    blocking(socket_url, tls, async |io, authority| put(io, authority, token, write).await)
 }
 
 /// Open a stream to the wheeld whose socket is at `socket_url` and run `request` on it, on a
@@ -132,9 +163,9 @@ fn blocking<T>(
         Some(("wss", rest)) => (true, rest),
         _ => return Err("not a WebSocket address".into()),
     };
-    let authority = rest.split(['/', '?']).next().unwrap_or_default();
+    let authority = rest.split(['/', '?']).next().unwrap_or_default().to_owned();
     let with_port = match authority.rsplit_once(':') {
-        Some((_, port)) if port.parse::<u16>().is_ok() => authority.to_owned(),
+        Some((_, port)) if port.parse::<u16>().is_ok() => authority.clone(),
         _ => format!("{authority}:{}", if secure { 443 } else { 80 }),
     };
     let host = with_port.rsplit_once(':').map_or("", |(host, _)| host).trim_matches(['[', ']']).to_owned();
@@ -155,7 +186,7 @@ fn blocking<T>(
                     Box::new(connector.connect(name, tcp).await.map_err(connect)?)
                 }
             };
-            request(io, authority).await
+            request(io, &authority).await
         })
         .await
         .map_err(|_| format!("wheeld at {with_port} did not answer in {}s", DEADLINE.as_secs()))?

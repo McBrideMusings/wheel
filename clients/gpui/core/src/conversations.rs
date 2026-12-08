@@ -233,6 +233,13 @@ impl Conversations {
     }
 }
 
+/// The pane other than `pane` whose coding agent is in conversation `id` now: an agent pane or a
+/// terminal running the agent, never a mirror, which draws another pane's. Resuming it from `pane`
+/// would put a second process on one conversation, so its rows go to that pane instead.
+pub fn open_in<'a>(leaves: impl IntoIterator<Item = &'a crate::layout::Leaf>, pane: &str, id: &str) -> Option<&'a crate::layout::Leaf> {
+    leaves.into_iter().find(|l| l.id != pane && l.mirror.is_none() && l.visited.last().is_some_and(|v| v == id))
+}
+
 /// Why a row cannot be picked now, as its tooltip says (`conversationBlock`); None when it can.
 pub fn block(switching: bool, busy: bool, queued: bool) -> Option<&'static str> {
     if switching {
@@ -395,6 +402,19 @@ mod tests {
 
     fn info(id: &str, title: Option<&str>, at: Option<&str>) -> ConversationInfo {
         ConversationInfo { id: id.into(), cwd: "/w".into(), title: title.map(Into::into), updated_at: at.map(Into::into), current: false, last_reply: None }
+    }
+
+    #[test]
+    fn open_in_finds_another_pane_on_the_conversation() {
+        use crate::layout::{Leaf, Mirror};
+        let leaf = |id: &str, kind: &str, visited: &[&str]| Leaf { id: id.into(), kind: kind.into(), label: String::new(), term: None, url: None, scope: None, agent: None, harness: None, status: None, name: None, title: None, mirror: None, visited: visited.iter().map(|v| (*v).to_owned()).collect(), quiet: false, program: None, files: None };
+        let mut mirror = leaf("p4", "agent", &["c"]);
+        mirror.mirror = Some(Mirror { source: "p3".into(), title: String::new() });
+        let panes = [leaf("p1", "agent", &["a", "b"]), mirror, leaf("p2", "agent", &["c", "a"]), leaf("p3", "terminal", &["c"])];
+        assert_eq!(open_in(&panes, "p1", "a").map(|l| l.id.as_str()), Some("p2"), "the pane now on it, not one it was on earlier");
+        assert_eq!(open_in(&panes, "p2", "a"), None, "the pane itself is not elsewhere");
+        assert_eq!(open_in(&panes, "p1", "c").map(|l| l.id.as_str()), Some("p3"), "a terminal running the agent, never the mirror");
+        assert_eq!(open_in(&panes, "p1", "z"), None);
     }
 
     #[test]

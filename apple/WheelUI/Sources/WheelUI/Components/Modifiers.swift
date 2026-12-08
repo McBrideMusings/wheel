@@ -164,6 +164,13 @@ struct PaneModifiers: ViewModifier {
                 view = AnyView(view.onHover { over in tree.raise(node, keyPath, ["hovering": .bool(over)]) })
                 continue
             }
+            // `focusable` and `focused` are one PaneFocus, placed where the first of them stands.
+            if name == "focusable" || name == "focused" {
+                if !list[..<i].contains(where: { $0.dictionaryValue?["focusable"] != nil || $0.dictionaryValue?["focused"] != nil }) {
+                    view = AnyView(view.modifier(PaneFocus(node: node, tree: tree, list: list)))
+                }
+                continue
+            }
             view = apply(name, arg, to: view)
         }
         return view
@@ -330,6 +337,51 @@ func paneDefaultHighlight(_ component: String, _ props: [String: JSONValue]) -> 
     return mods.contains { $0["disabled"]?.boolValue == true }
 }
 
+
+/// `{focusable = true}` and `{focused = {value, action}}`, as SwiftUI's `focusable()` and `focused($binding)`: a
+/// focusable view takes the keyboard when tapped or clicked; `action` is raised with `focused` whenever the view
+/// gains or loses it, and a new `value` sets the FocusState, which SwiftUI sets back when it cannot grant it.
+struct PaneFocus: ViewModifier {
+    let node: ViewNode
+    let tree: ViewTree
+    let list: [JSONValue]
+    @FocusState private var isFocused: Bool
+
+    private var focusable: Bool {
+        list.contains { $0.dictionaryValue?["focusable"]?.boolValue == true }
+    }
+
+    /// The `focused` entry's value and its action's key path, when the list has one.
+    private var binding: (value: Bool?, keyPath: String?) {
+        for (i, entry) in list.enumerated() {
+            guard let f = entry.dictionaryValue?["focused"]?.dictionaryValue else { continue }
+            return (f["value"]?.boolValue, f["action"]?.dictionaryValue == nil ? nil : "modifiers.\(i).focused.action")
+        }
+        return (nil, nil)
+    }
+
+    func body(content: Content) -> some View {
+        let (value, keyPath) = binding
+        let on = focusable
+        Group {
+            if on { content.focusable() } else { content }
+        }
+        .focused($isFocused)
+        .simultaneousGesture(TapGesture().onEnded { if on { isFocused = true } })
+        .onChange(of: isFocused) { _, now in
+            if let keyPath { tree.raise(node, keyPath, ["focused": .bool(now)]) }
+        }
+        .onChange(of: value, initial: true) { _, v in
+            guard let v, v != isFocused else { return }
+            // A view SwiftUI cannot focus never takes it, so the request goes back as false, as the Mac answers it.
+            if v, !on, node.component != "TextField" {
+                if let keyPath { tree.raise(node, keyPath, ["focused": .bool(false)]) }
+                return
+            }
+            isFocused = v
+        }
+    }
+}
 
 /// `{dragGesture = <table>}`: a drag on the view moves it with the pointer, and on release raises the table with `x` and `y`,
 /// the points it moved, for the script to add to the view's `offset`. The view keeps its moved place until the script's

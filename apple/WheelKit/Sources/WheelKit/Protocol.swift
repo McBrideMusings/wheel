@@ -56,6 +56,11 @@ public enum ClientMsg: Sendable, Equatable {
     /// The immediate subfolders of `path` on the daemon's machine (`~` starts at its user's home);
     /// the daemon answers `dirList`.
     case dirList(req: UInt64?, path: String)
+    /// The entries of `path`, a folder under Files pane `pane`'s folder (`""` for that folder);
+    /// the daemon answers `fsList` (ADR-0068).
+    case fsList(req: UInt64?, pane: String, path: String)
+    /// Watch Files pane `pane`'s folder: the daemon sends `fsChanged` while this connection lasts.
+    case fsWatch(req: UInt64?, pane: String)
     /// A few lines of a file on the daemon's machine around `line`; the daemon answers `filePeek`.
     case filePeek(req: UInt64?, path: String, cwd: String?, line: Int?, context: Int?)
     /// A Mermaid diagram laid out in `palette` on the daemon's machine, whose fonts the layout
@@ -307,6 +312,10 @@ public enum ClientMsg: Sendable, Equatable {
             o = ["op": "space_recent"]; put(req)
         case let .dirList(req, path):
             o = ["op": "dir_list", "path": path]; put(req)
+        case let .fsList(req, pane, path):
+            o = ["op": "fs_list", "pane": pane, "path": path]; put(req)
+        case let .fsWatch(req, pane):
+            o = ["op": "fs_watch", "pane": pane]; put(req)
         case let .filePeek(req, path, cwd, line, context):
             o = ["op": "file_peek", "path": path]; put(req)
             if let cwd { o["cwd"] = cwd }
@@ -1331,6 +1340,23 @@ public struct DirEntry: Decodable, Sendable, Equatable {
     }
 }
 
+/// One entry of a Files pane's folder in an `fsList` reply. A symlink reads as what it points at;
+/// `modified` is milliseconds since the Unix epoch.
+public struct FsEntry: Decodable, Sendable, Equatable {
+    public enum Kind: String, Decodable, Sendable { case file, dir, other }
+    public let name: String
+    public let kind: Kind
+    public let size: UInt64
+    public let modified: UInt64?
+
+    public init(name: String, kind: Kind, size: UInt64, modified: UInt64? = nil) {
+        self.name = name
+        self.kind = kind
+        self.size = size
+        self.modified = modified
+    }
+}
+
 /// A directory a space was made for, and when (unix ms).
 public struct RecentDir: Decodable, Sendable, Equatable {
     public let dir: String
@@ -1469,6 +1495,10 @@ public enum ServerMsg: Sendable {
     case spaceRecent(req: UInt64, dirs: [RecentDir])
     /// The subfolders of `path` (expanded, absolute), in reply to `dirList`; `error` says why there are none.
     case dirList(req: UInt64, path: String, dirs: [DirEntry], error: String?)
+    /// The entries of `path` under Files pane `pane`'s folder, in reply to `fsList`.
+    case fsList(req: UInt64, pane: String, path: String, entries: [FsEntry], error: String?)
+    /// Something under Files pane `pane`'s folder changed: `paths` relative to it, `""` for the folder.
+    case fsChanged(pane: String, paths: [String])
     /// The browsing roots as absolute paths, in reply to `dirRoots`.
     case dirRoots(req: UInt64, roots: [String])
     /// A file's lines, in reply to `filePeek`: `found` is false when there is no such file.
@@ -1526,7 +1556,7 @@ public enum ServerMsg: Sendable {
 
 extension ServerMsg: Decodable {
     private enum K: String, CodingKey {
-        case ev, buttons, req, stream, socket, notice, title, fields, kind, version, log_path, uptime_secs, `protocol`, compat, ops, terms, perms, id, pid, replay_bytes, data, mime, code, turn, state, events, event, agent, perm, choice, message, spaces, clients, pane, term, config, options, url, space, settings, now, board, conversations, more, commands, artifacts, context, footer, view, conversation, agents, shell_integration, login_path, logs, host, dirs, listen, addresses, port, fingerprint, problem, token, expires_ms, devices, device, credential, tools, result, contents, name, address, paired, command, window, to, status, space_status, sessions, path, error, roots, scope, cwd, builtins, edited, homes, checked, found, start, lines, action, arg, procs, login, full, level, text, brief, given, files, truncated, chunk, source, modules, feed, params, value, patch, stale, plugin, plugin_pane, origin, session, artifact, width, height, tasks, key, owner, server, done, plugins
+        case ev, buttons, req, stream, socket, notice, title, fields, kind, version, log_path, uptime_secs, `protocol`, compat, ops, terms, perms, id, pid, replay_bytes, data, mime, code, turn, state, events, entries, paths, event, agent, perm, choice, message, spaces, clients, pane, term, config, options, url, space, settings, now, board, conversations, more, commands, artifacts, context, footer, view, conversation, agents, shell_integration, login_path, logs, host, dirs, listen, addresses, port, fingerprint, problem, token, expires_ms, devices, device, credential, tools, result, contents, name, address, paired, command, window, to, status, space_status, sessions, path, error, roots, scope, cwd, builtins, edited, homes, checked, found, start, lines, action, arg, procs, login, full, level, text, brief, given, files, truncated, chunk, source, modules, feed, params, value, patch, stale, plugin, plugin_pane, origin, session, artifact, width, height, tasks, key, owner, server, done, plugins
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -1688,6 +1718,12 @@ extension ServerMsg: Decodable {
         case "dir_list":
             self = .dirList(req: try c.decode(UInt64.self, forKey: .req), path: try c.decode(String.self, forKey: .path),
                             dirs: try c.decode([DirEntry].self, forKey: .dirs), error: try c.decodeIfPresent(String.self, forKey: .error))
+        case "fs_list":
+            self = .fsList(req: try c.decode(UInt64.self, forKey: .req), pane: try c.decode(String.self, forKey: .pane),
+                           path: try c.decode(String.self, forKey: .path), entries: try c.decode([FsEntry].self, forKey: .entries),
+                           error: try c.decodeIfPresent(String.self, forKey: .error))
+        case "fs_changed":
+            self = .fsChanged(pane: try c.decode(String.self, forKey: .pane), paths: try c.decode([String].self, forKey: .paths))
         case "agent_homes":
             self = .agentHomes(req: try c.decode(UInt64.self, forKey: .req), homes: try c.decode([AgentHome].self, forKey: .homes),
                                checked: try c.decodeIfPresent(AgentHome.self, forKey: .checked), error: try c.decodeIfPresent(String.self, forKey: .error))

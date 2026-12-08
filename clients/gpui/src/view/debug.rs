@@ -1062,6 +1062,9 @@ impl Client {
                 if leaf.kind == "terminal" {
                     entry["terminal"] = self.term_json(&leaf.id);
                 }
+                if leaf.kind == "files" {
+                    entry["files"] = self.files_json(&leaf.id);
+                }
                 if leaf.kind == "agent" {
                     entry["agent_view"] = json!(if self.agent_views.contains(&leaf.id) { "luau" } else { "native" });
                 }

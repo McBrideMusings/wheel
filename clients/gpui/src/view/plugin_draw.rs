@@ -28,7 +28,7 @@ pub const COMPONENTS: &[&str] = &[
 
 /// Every modifier name `Draw::modifier` applies; any other draws the warning marker.
 pub const MODIFIERS: &[&str] = &[
-    "accessibilityLabel", "animation", "background", "clipShape", "disabled", "dragGesture", "fixedSize", "font", "fontWeight", "foregroundStyle", "frame",
+    "accessibilityLabel", "animation", "background", "clipShape", "disabled", "dragGesture", "fixedSize", "focusable", "focused", "font", "fontWeight", "foregroundStyle", "frame",
     "help", "hoverEffect", "layoutPriority", "lineLimit", "monospacedDigit", "multilineTextAlignment", "offset", "onHover", "opacity",
     "overlay", "padding", "pointerStyle", "textCase", "textFieldStyle", "textSelection", "tint", "tracking", "truncationMode",
 ];
@@ -198,6 +198,7 @@ impl Client {
         self.flush_plugin_copies(cx);
         self.sync_plugin_fields(pane, window, cx);
         self.commit_idle_dates(pane, cx);
+        self.sync_plugin_focus(pane, cx);
         let w = self.plugins.get(pane)?.width.unwrap_or(w);
         self.sync_plugin_embeds(pane, w, cx);
         let host = self.plugins.get(pane)?;
@@ -368,7 +369,14 @@ impl Draw<'_> {
                     None => div().into_any_element(),
                 };
                 // SwiftUI's macOS field: a rounded bezel on the text background, unless a `textFieldStyle` of `plain` drops it.
-                let boxed = div().child(field);
+                // A press in the field takes the keyboard from the pane's focused view, as a click into an NSTextField does.
+                let pane = self.pane.to_owned();
+                let boxed = div().child(field).capture_any_mouse_down(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    if let Some(host) = this.plugins.get_mut(&pane) {
+                        host.focused_embed = None;
+                    }
+                    cx.notify();
+                }));
                 let boxed = if inner.plain_fields { boxed } else { boxed.px(px(5.)).py(px(3.)).rounded(px(5.)).bg(rgba(pane_color("textBackground").unwrap())).border_1().border_color(rgba(0xffffff26)) };
                 // A longText is a TextEditor, which takes the height it is offered, as a `frame` minHeight.
                 let boxed = if n.string("variant") == Some("longText") && !outer.in_row { boxed.flex_1() } else { boxed };
@@ -671,6 +679,13 @@ impl Draw<'_> {
                 wrap().relative().left(px(at("x"))).top(px(at("y"))).child(el).into_any_element()
             }
             "dragGesture" if arg.is_object() => self.drag_move(n, i, wrap(), el, cx),
+            "focusable" => match arg.as_bool() {
+                Some(true) => self.focusable(n, i, wrap(), el, cx),
+                Some(false) => el,
+                None => return Err(el),
+            },
+            // Its value and action are the pane's to act on (`Client::sync_plugin_focus`); it draws nothing.
+            "focused" if arg.is_object() => el,
             "lineLimit" => match arg.as_f64().filter(|f| *f >= 1.) { Some(l) => wrap().line_clamp(l as usize).text_ellipsis().child(el).into_any_element(), None => return Err(el) },
             "fixedSize" => wrap().flex_none().whitespace_nowrap().child(el).into_any_element(),
             "help" => match arg.as_str() {
@@ -694,6 +709,23 @@ impl Draw<'_> {
             "monospacedDigit" | "truncationMode" | "multilineTextAlignment" | "textCase" | "textSelection" | "tracking" | "accessibilityLabel" | "layoutPriority" | "animation" => el,
             _ => return Err(el),
         })
+    }
+
+    /// Modifier `i` of node `n`, `focusable = true`, around `el` in wrapper `d`, as SwiftUI's `focusable()`: a click
+    /// gives the view the keyboard inside its pane, and while the pane holds the keyboard the view that has it
+    /// draws the system focus ring. `<id>#focus` records where it drew, for a check's click.
+    fn focusable(&self, n: &ViewNode, i: usize, d: gpui::Div, el: gpui::AnyElement, cx: &mut Context<Client>) -> gpui::AnyElement {
+        let held = self.host.keyboard.get() && self.host.focused_embed.as_deref() == Some(n.id.as_str());
+        let key = super::plugin_embeds::embed_key(self.pane, &n.id);
+        let d = d.relative().id(el_id(self.pane, &n.id, &format!("focus{i}"))).child(el)
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                // The pane's own press, next, leaves the view the keyboard (`Client::focus_pane`).
+                this.focus_pane(&key);
+                cx.notify();
+            }));
+        // NSColor.keyboardFocusIndicatorColor: the accent at half opacity, 3 pt outside the view.
+        let d = if held { d.child(div().absolute().inset(px(-3.)).rounded(px(5.)).border(px(3.)).border_color(rgba((ACCENT << 8) | 0x80))) } else { d };
+        d.child(recorded(self.pane, &format!("{}#focus", n.id), self.controls)).into_any_element()
     }
 
     /// Modifier `i` of node `n`, a `dragGesture`, around `el` in wrapper `d`: a drag moves the view with the pointer
