@@ -33,22 +33,74 @@ public struct Files: Sendable {
 
     /// The address of the file `path` on the daemon's machine, a relative one read against `cwd`.
     static func address(daemon: URL, path: String, cwd: String?) -> URL {
+        address(daemon: daemon, query: "path=\(queryValue(path))" + (cwd.map { "&cwd=\(queryValue($0))" } ?? ""))
+    }
+
+    /// The address of `path`, relative to Files pane `pane`'s folder (ADR-0068).
+    static func address(daemon: URL, pane: String, path: String) -> URL {
+        address(daemon: daemon, query: "pane=\(queryValue(pane))&path=\(queryValue(path))")
+    }
+
+    private static func queryValue(_ text: String) -> String {
         var plain = CharacterSet(charactersIn: "-._~")
         plain.insert(charactersIn: "A"..."Z")
         plain.insert(charactersIn: "a"..."z")
         plain.insert(charactersIn: "0"..."9")
-        let value = { (text: String) in text.addingPercentEncoding(withAllowedCharacters: plain) ?? "" }
+        return text.addingPercentEncoding(withAllowedCharacters: plain) ?? ""
+    }
+
+    private static func address(daemon: URL, query: String) -> URL {
         var parts = URLComponents(url: daemon, resolvingAgainstBaseURL: false) ?? URLComponents()
         parts.scheme = parts.scheme == "ws" ? "http" : "https"
         parts.path = "/file"
-        parts.percentEncodedQuery = "path=\(value(path))" + (cwd.map { "&cwd=\(value($0))" } ?? "")
+        parts.percentEncodedQuery = query
         return parts.url ?? daemon
     }
 
     public func get(path: String, cwd: String?, range: ClosedRange<Int64>? = nil) async throws -> Reply {
-        var request = URLRequest(url: Self.address(daemon: daemon, path: path, cwd: cwd))
+        try await get(Self.address(daemon: daemon, path: path, cwd: cwd), range: range)
+    }
+
+    /// `path` under Files pane `pane`'s folder; the reply's `etag` is the version read. With `unless`, a file still
+    /// at that `etag` is answered 304 with no body.
+    public func get(pane: String, path: String, range: ClosedRange<Int64>? = nil, unless: String? = nil) async throws -> Reply {
+        try await get(Self.address(daemon: daemon, pane: pane, path: path), range: range, unless: unless)
+    }
+
+    /// Copy `path` under Files pane `pane`'s folder to `to` as its bytes arrive, so a large file never sits in memory.
+    /// Returns the status; a file is written only for a 200.
+    public func download(pane: String, path: String, to: URL) async throws -> Int {
+        var request = URLRequest(url: Self.address(daemon: daemon, pane: pane, path: path))
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (head, body) = try await client.open(request)
+        guard head.status == 200 else { return head.status }
+        FileManager.default.createFile(atPath: to.path, contents: nil)
+        let file = try FileHandle(forWritingTo: to)
+        defer { try? file.close() }
+        for try await chunk in body { try file.write(contentsOf: chunk) }
+        return head.status
+    }
+
+    /// Write `body` to `path` under Files pane `pane`'s folder, guarded by `ifMatch`, the `etag`
+    /// read. A 412 says the file moved on since; a 200's `etag` is the version written.
+    public func put(pane: String, path: String, ifMatch: String?, body: Data) async throws -> Reply {
+        var request = URLRequest(url: Self.address(daemon: daemon, pane: pane, path: path))
+        request.httpMethod = "PUT"
+        request.httpBody = body
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let ifMatch { request.setValue(ifMatch, forHTTPHeaderField: "If-Match") }
+        return try await read(request)
+    }
+
+    private func get(_ url: URL, range: ClosedRange<Int64>?, unless: String? = nil) async throws -> Reply {
+        var request = URLRequest(url: url)
+        if let unless { request.setValue(unless, forHTTPHeaderField: "If-None-Match") }
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if let range { request.setValue("bytes=\(range.lowerBound)-\(range.upperBound)", forHTTPHeaderField: "Range") }
+        return try await read(request)
+    }
+
+    private func read(_ request: URLRequest) async throws -> Reply {
         let (head, body) = try await client.open(request)
         var data = Data()
         for try await chunk in body { data.append(chunk) }

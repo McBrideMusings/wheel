@@ -132,7 +132,7 @@ impl Client {
     /// Draw `pane` and put its PNG on the clipboard once it is drawn.
     pub fn copy_pane_image(&mut self, pane: &str) {
         self.log(format!("pane {pane}: copy image asked"));
-        if self.plugins.contains_key(pane) {
+        if self.plugins.contains_key(pane) || self.files.has(pane) {
             self.pane_images.render_plugin(None, pane);
             return;
         }
@@ -185,9 +185,11 @@ impl Client {
         let (w, h) = (((rect[2] * scale).round() as u32).min(frame.width().saturating_sub(x)), ((rect[3] * scale).round() as u32).min(frame.height().saturating_sub(y)));
         Ok((image::imageops::crop_imm(&frame, x, y, w, h).to_image(), scale))
     }
-    /// Plugin pane `pane`'s page from the window's last frame, as the `body` it recorded, with where it lies.
+    /// Plugin pane `pane`'s page from the window's last frame, as the `body` it recorded, with where
+    /// it lies; a pane with no page (a Files pane) is its whole rectangle.
     fn cut_plugin(&self, pane: &str, window: &Window) -> Result<(image::RgbaImage, [f64; 4], f32), String> {
-        let (x, y, w, h) = self.control_bounds(pane, "body").ok_or("the pane is not shown")?;
+        let scene = || self.scene().0.into_iter().find(|p| p.leaf.id == pane).map(|p| (p.rect.x, p.rect.y, p.rect.w, p.rect.h));
+        let (x, y, w, h) = self.control_bounds(pane, "body").or_else(scene).ok_or("the pane is not shown")?;
         let (cut, scale) = self.cut_rect([x, y, w, h], window)?;
         Ok((cut, [x, y, w, h].map(f64::from), scale))
     }

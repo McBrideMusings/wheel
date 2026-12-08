@@ -8,7 +8,7 @@
 #
 # Needs WHEEL_IOS_APP: the built Wheel.app for the simulator (WheelPhone scheme), and a pool simulator.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-SIM=~/.claude/tools/sim
+SIM=~/.local/share/kennel/vault/skills/swarm/tool/sim
 BUNDLE=com.piercemakes.wheel.phone
 UDID=""
 ios_cleanup() { [ -n "$UDID" ] && "$SIM" release >/dev/null 2>&1; cleanup; }
