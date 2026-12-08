@@ -32,7 +32,8 @@ run = 'kennel vault ls --json'
 output = "json"
 
 [commands.actions.route_add]
-run = 'if [ "$ARG_PERMANENT" = true ]; then kennel route add "$ARG_PATH" "$ARG_PROFILE" --permanent; else kennel route add "$ARG_PATH" "$ARG_PROFILE"; fi'
+# kennel use reads a path only when it starts with /, ~ or ., so a typed relative path gets ./
+run = 'case "$ARG_PATH" in /*|~*|.*) p="$ARG_PATH" ;; *) p="./$ARG_PATH" ;; esac; if [ "$ARG_PERMANENT" = true ]; then kennel use "$ARG_PROFILE" "$p" --permanent; else kennel use "$ARG_PROFILE" "$p"; fi'
 
 [commands.actions.route_rm]
 run = 'kennel route rm "$ARG_PATH"'
