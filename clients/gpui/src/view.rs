@@ -31,6 +31,7 @@ mod links;
 mod little;
 mod menubar;
 mod link_menu;
+mod open_file;
 mod messages;
 mod metrics;
 pub use menubar::{MenuBar, Popover, focused_client, menu_bar, reopen, start as start_menu_bar};
@@ -1054,6 +1055,7 @@ impl Client {
                 self.plugins.mark_all();
                 self.images.reconnected();
                 self.files.reconnected();
+                self.files.opened.resume = true;
                 self.links.reconnected();
                 server::link(&self.endpoint, true);
                 // The notice follows the next `status`; closing it stays closed for the same key
@@ -1750,9 +1752,8 @@ impl Client {
     }
     /// Whether wheeld runs on another machine, so a file page names a path this Mac does not have.
     fn daemon_is_remote(&self) -> bool {
-        let host = self.endpoint.ws.split("://").nth(1).unwrap_or_default().split(['/', '?']).next().unwrap_or_default();
-        let host = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host).trim_matches(['[', ']']);
-        !matches!(host, "127.0.0.1" | "localhost" | "::1" | "")
+        // An ssh route reaches another machine's wheeld through a loopback forward.
+        self.endpoint.remote.is_some()
     }
     /// A press at (`x`, `y`) that no popover took, on GPUI's drawing or a native pane's view:
     /// it closes the space, title and pane menus and the tray list, and ends a rename outside its
@@ -3456,6 +3457,9 @@ impl Render for Client {
             cx.open_url(&format!("file://{}", file_url_path(&path)));
         }
         self.tick_server(cx);
+        if std::mem::take(&mut self.files.opened.resume) {
+            self.copies_reconnected(cx);
+        }
         self.tick_pane_image(window, cx);
         if matches!(self.link, Link::Incompatible { .. }) {
             root = root.child(div().absolute().left_0().top(px(HEADER)).w(px(w)).h(px(h - HEADER)).flex().justify_center().items_center()

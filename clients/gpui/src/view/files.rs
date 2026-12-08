@@ -38,6 +38,8 @@ pub struct FilesState {
     pub(super) places: HashMap<String, Placement>,
     /// The Quick Look slots open, by slot key, with what each shows and where it was placed.
     looks: HashMap<String, (Embedded, Option<Placement>)>,
+    /// Remote files copied to this Mac to open in another app, and their saves back.
+    pub(super) opened: super::open_file::Opened,
 }
 
 impl FilesState {
@@ -169,7 +171,6 @@ struct OpenFile {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Then {
     Preview,
-    Open,
     Download,
 }
 
@@ -233,11 +234,13 @@ fn extension(path: &str) -> String {
 /// What one read of a remote copy asks for at most, so a large file never sits whole in memory.
 const COPY_CHUNK: u64 = 8 * 1024 * 1024;
 
-/// Copy `path` of pane `pane` to `target` through `fetch`, `COPY_CHUNK` bytes a read, into a
+/// Copy the file `asked` names to `target` through `fetch`, `COPY_CHUNK` bytes a read, into a
 /// part file of its own renamed into place at the end, so two copies of one file never write
 /// the same part. Returns the version read; a version that changes between reads fails the
-/// copy, so the copy never mixes two versions.
-fn copy_in_ranges(fetch: &dyn Fn(&wheel_proto::fetch::Ask) -> Result<wheel_proto::fetch::Reply, String>, pane: String, path: &str, target: &str) -> Result<Option<String>, String> {
+/// copy, so the copy never mixes two versions. When `target` already holds version `held` and
+/// the file is still at it, nothing is read or written. The copy goes into place only while
+/// `untouched` says `target` is as it was when the copy began.
+pub(super) fn copy_in_ranges(fetch: &dyn Fn(&wheel_proto::fetch::Ask) -> Result<wheel_proto::fetch::Reply, String>, asked: wheel_proto::fetch::Ask, held: Option<&str>, target: &str, untouched: &dyn Fn() -> bool) -> Result<Option<String>, String> {
     use std::io::Write as _;
     static PARTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let part = format!("{target}.{}.part", PARTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
@@ -248,12 +251,18 @@ fn copy_in_ranges(fetch: &dyn Fn(&wheel_proto::fetch::Ask) -> Result<wheel_proto
         let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
         let (mut at, mut version) = (0u64, None);
         loop {
-            let ask = wheel_proto::fetch::Ask { path: path.to_owned(), pane: Some(pane.clone()), range: Some((at, at + COPY_CHUNK - 1)), ..Default::default() };
+            let unless = if at == 0 { held.filter(|_| std::path::Path::new(target).exists()).map(str::to_owned) } else { None };
+            let ask = wheel_proto::fetch::Ask { range: Some((at, at + COPY_CHUNK - 1)), unless, ..asked.clone() };
             let reply = match fetch(&ask)? {
                 // An empty file has no first byte to range over: it is read whole.
                 reply if reply.status == 416 && at == 0 => fetch(&wheel_proto::fetch::Ask { range: None, ..ask })?,
                 reply => reply,
             };
+            if reply.status == 304 {
+                drop(out);
+                let _ = std::fs::remove_file(&part);
+                return Ok(held.map(str::to_owned));
+            }
             if !matches!(reply.status, 200 | 206) {
                 return Err(format!("{} ({})", reply.error(), reply.status));
             }
@@ -269,6 +278,9 @@ fn copy_in_ranges(fetch: &dyn Fn(&wheel_proto::fetch::Ask) -> Result<wheel_proto
             }
         }
         drop(out);
+        if !untouched() {
+            return Err("the copy on this Mac was saved while the new one was read".into());
+        }
         std::fs::rename(&part, target).map_err(|e| e.to_string())?;
         Ok(version)
     })();
@@ -465,70 +477,70 @@ impl Client {
     }
 
     /// Put the open file on this Mac, then `then`: a file on this Mac's wheeld is already there;
-    /// one on another machine's is read whole into `~/Library/Caches/Wheel/remote/<server>/`.
+    /// one on another machine's is copied by [`Client::copy_to_mac`], the copy Open opens too.
     fn files_copy(&mut self, pane: &str, then: Then, cx: &mut Context<Self>) {
         let remote = self.daemon_is_remote();
-        let server = self.endpoint.server().to_owned();
         let Some(p) = self.files.panes.get_mut(pane) else { return };
         let root = p.root.clone();
         let Some(open) = p.open.as_mut() else { return };
         let (path, etag) = (open.path.clone(), open.etag.clone());
         if !remote {
             open.local = Some((join(&root, &path), etag));
-            self.files_copied(pane, then, cx);
+            self.files_copied(pane, then);
             return;
         }
         if open.local.as_ref().is_some_and(|(_, version)| *version == etag) {
-            self.files_copied(pane, then, cx);
+            self.files_copied(pane, then);
             return;
         }
         open.copying = true;
-        let home = std::env::var("HOME").unwrap_or_default();
-        let target = format!("{home}/Library/Caches/Wheel/remote/{}/{}", server.replace('/', "_"), join(root.trim_start_matches('/'), &path));
-        let (endpoint, connection, key) = (self.endpoint.clone(), self.files.connection, pane.to_owned());
-        let (done, answer) = futures::channel::oneshot::channel();
-        let (written, asked, key_for_thread) = (target.clone(), path.clone(), pane.to_owned());
-        std::thread::spawn(move || done.send(copy_in_ranges(&|ask| endpoint.fetch(ask), key_for_thread, &asked, &written)));
-        cx.spawn(async move |this, cx| {
-            let Ok(answer) = answer.await else { return };
-            let _ = this.update(cx, |this, cx| {
-                if this.files.connection != connection {
-                    return;
+        let (connection, key) = (self.files.connection, pane.to_owned());
+        let held = super::open_file::FileAt::Pane { pane: pane.to_owned(), root, path: path.clone() };
+        self.copy_to_mac(held, move |this, answer, _| {
+            if this.files.connection != connection {
+                return;
+            }
+            let Some(open) = this.files.panes.get_mut(&key).and_then(|p| p.open.as_mut()).filter(|o| o.path == path) else { return };
+            open.copying = false;
+            open.copy_failed = answer.as_ref().err().map(|_| open.etag.clone());
+            match answer {
+                // The Mac's copy holds a save its host has not taken: it is not the host's file, so
+                // neither Quick Look nor Download takes it for that.
+                Ok((target, false)) => {
+                    open.copy_failed = Some(open.etag.clone());
+                    open.note = Some(format!("This Mac's copy of {path}, at {target}, holds edits its host has not taken."));
+                    this.log(format!("files {key}: copy {path} kept: unsent edits at {target}"));
                 }
-                let Some(open) = this.files.panes.get_mut(&key).and_then(|p| p.open.as_mut()).filter(|o| o.path == path) else { return };
-                open.copying = false;
-                open.copy_failed = answer.as_ref().err().map(|_| open.etag.clone());
-                match answer {
-                    Ok(version) => {
-                        open.local = Some((target.clone(), version));
-                        this.log(format!("files {key}: copied {path} to {target}"));
-                        this.files_copied(&key, then, cx);
-                    }
-                    Err(error) => {
-                        open.note = Some(format!("Could not copy {path} to this Mac: {error}"));
-                        this.log(format!("files {key}: copy {path} failed: {error}"));
-                    }
+                Ok((target, true)) => {
+                    let version = open.etag.clone();
+                    open.local = Some((target.clone(), version));
+                    this.log(format!("files {key}: copied {path} to {target}"));
+                    this.files_copied(&key, then);
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+                Err(error) => {
+                    open.note = Some(format!("Could not copy {path} to this Mac: {error}"));
+                    this.log(format!("files {key}: copy {path} failed: {error}"));
+                }
+            }
+        }, cx);
     }
 
-    /// The open file is on this Mac: open it in its app, or copy it to Downloads.
-    fn files_copied(&mut self, pane: &str, then: Then, cx: &mut Context<Self>) {
-        let hidden = self.hidden;
+    /// Open the pane's open file in its app, through the one open-file route.
+    fn files_open_in_app(&mut self, pane: &str, cx: &mut Context<Self>) {
+        let Some(p) = self.files.panes.get(pane) else { return };
+        let Some(open) = p.open.as_ref() else { return };
+        let held = super::open_file::FileAt::Pane { pane: pane.to_owned(), root: p.root.clone(), path: open.path.clone() };
+        let mut record = serde_json::json!({});
+        self.open_wheeld_file(held, super::open_file::How::Default, &mut record, cx);
+        self.log(format!("files {pane}: open: {record}"));
+    }
+
+    /// The open file is on this Mac: copy it to Downloads.
+    fn files_copied(&mut self, pane: &str, then: Then) {
         let Some(open) = self.files.panes.get_mut(pane).and_then(|p| p.open.as_mut()) else { return };
         let Some((local, _)) = open.local.clone() else { return };
         match then {
             Then::Preview => {}
-            Then::Open => {
-                // The test app opens nothing in the person's apps.
-                if !hidden {
-                    cx.open_url(&format!("file://{}", file_url_path(&local)));
-                }
-                self.log(format!("files {pane}: open {local} in its app{}", if hidden { " skipped: hidden" } else { "" }));
-            }
             Then::Download => {
                 let name = local.rsplit('/').next().unwrap_or(&local).to_owned();
                 let home = std::env::var("HOME").unwrap_or_default();
@@ -1179,7 +1191,7 @@ impl Client {
             card = card.child(row("Modified", crate::appkit::quick_look::date(ms)));
         }
         card = card.child(div().pt_2().flex().gap_2()
-            .child(self.files_button(pane, "files-card-open", "Open", !open.copying, cx, |this, pane, cx| this.files_copy(pane, Then::Open, cx)))
+            .child(self.files_button(pane, "files-card-open", "Open", !open.copying, cx, |this, pane, cx| this.files_open_in_app(pane, cx)))
             .child(self.files_button(pane, "files-card-download", "Download", !open.copying, cx, |this, pane, cx| this.files_copy(pane, Then::Download, cx))));
         match &open.downloaded {
             Some(Ok(path)) => card.child(div().pt_1().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(format!("Downloaded to {path}"))),
@@ -1469,10 +1481,23 @@ mod tests {
                 Ok(wheel_proto::fetch::Reply { status: 206, path: None, mime: None, etag: Some(tag.into()), total: Some(data.len() as u64), body: data[a as usize..end as usize].to_vec() })
             }
         };
-        assert_eq!(copy_in_ranges(&serve("still"), "p1".into(), "b.bin", &target), Ok(Some("\"v1\"".into())));
+        let ask = wheel_proto::fetch::Ask { path: "b.bin".into(), pane: Some("p1".into()), ..Default::default() };
+        assert_eq!(copy_in_ranges(&serve("still"), ask.clone(), None, &target, &|| true), Ok(Some("\"v1\"".into())));
         assert_eq!(reads.get(), 3, "three reads of at most 8 MB");
         assert_eq!(std::fs::read(&target).unwrap(), data);
-        assert!(copy_in_ranges(&serve("moves"), "p1".into(), "b.bin", &target).is_err());
+        // A copy still at the host's version is not read again.
+        let unchanged = |ask: &wheel_proto::fetch::Ask| {
+            reads.set(reads.get() + 1);
+            assert_eq!(ask.unless.as_deref(), Some("\"v1\""));
+            Ok(wheel_proto::fetch::Reply { status: 304, path: None, mime: None, etag: Some("\"v1\"".into()), total: None, body: vec![] })
+        };
+        assert_eq!(copy_in_ranges(&unchanged, ask.clone(), Some("\"v1\""), &target, &|| true), Ok(Some("\"v1\"".into())));
+        assert_eq!((reads.get(), std::fs::read(&target).unwrap() == data), (4, true));
+        // A save to the copy while the new one is read keeps the save.
+        std::fs::write(&target, "saved meanwhile").unwrap();
+        assert!(copy_in_ranges(&serve("still"), ask.clone(), None, &target, &|| false).is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "saved meanwhile");
+        assert!(copy_in_ranges(&serve("moves"), ask, None, &target, &|| true).is_err());
         let parts: Vec<_> = std::fs::read_dir(dir.join("a")).unwrap().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().ends_with(".part")).collect();
         assert!(parts.is_empty(), "a failed copy leaves no part file: {parts:?}");
         let _ = std::fs::remove_dir_all(&dir);

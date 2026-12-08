@@ -320,7 +320,7 @@ impl Client {
                 return Answer::Click(self.native(), under, point, kind, clicks);
             }
             "/link" => {
-                let (Some(agent), Some(label)) = (q("agent"), q("label")) else { return refuse(BAD, "agent=, label= and do=hover|click|reveal|open are required") };
+                let (Some(agent), Some(label)) = (q("agent"), q("label")) else { return refuse(BAD, "agent=, label= and do=hover|click|reveal|open|menu are required") };
                 let found = self.drawn.borrow().iter().filter(|d| d.agent == agent).find_map(|d| {
                     let (range, address) = d.links.iter().find(|(r, _)| d.text[r.clone()] == label)?;
                     Some(super::links::Hover { agent: d.agent.clone(), row: d.row, block: d.block, range: range.clone(), address: address.clone() })
@@ -336,7 +336,19 @@ impl Client {
                     }
                     Some("click") => self.open_link(&agent, &hover.address, held, cx),
                     Some(action @ ("reveal" | "open")) => self.file_card_action(&agent, &hover.address, action == "reveal", cx),
-                    _ => return refuse(BAD, "do is hover, click, reveal or open"),
+                    // The link's menu, as a right-click opens it; `item=` then runs that row.
+                    Some("menu") => {
+                        if !self.open_link_menu(&agent, &hover.address, 10., 10.) {
+                            return refuse(MISSING, "that link has no menu");
+                        }
+                        if let Some(item) = q("item")
+                            && !self.run_link_action(&item, cx)
+                        {
+                            return refuse(MISSING, "the link menu has no such item");
+                        }
+                        cx.notify();
+                    }
+                    _ => return refuse(BAD, "do is hover, click, reveal, open or menu (with item=)"),
                 }
                 None
             }
@@ -1160,7 +1172,9 @@ impl Client {
         out["link_settings"] = json!(self.links.settings.iter().map(|(space, l)| json!({"space": space, "open_os": l.open_os, "modifier": format!("{:?}", l.modifier)})).collect::<Vec<_>>());
         out["link_hover"] = json!(self.links.hover.as_ref().map(|h| {
             let card = self.card_rect(h).map(|r| [f32::from(r.origin.x), f32::from(r.origin.y), f32::from(r.size.width), f32::from(r.size.height)]);
-            json!({"agent": h.agent, "row": h.row, "block": h.block, "address": h.address, "card": card, "text": super::links::card_text(&h.address)})
+            let file = matches!(crate::chat_links::Target::from_address(&h.address), Some(crate::chat_links::Target::File { .. }));
+            let buttons: Vec<&str> = if file { self.card_buttons().into_iter().map(|b| b.0).collect() } else { vec![] };
+            json!({"agent": h.agent, "row": h.row, "block": h.block, "address": h.address, "card": card, "text": super::links::card_text(&h.address), "buttons": buttons})
         }));
         out["links"] = json!({"generation": self.links.generation(), "relinked": self.links.relinked.get(), "remeasured": self.links.remeasured.get(), "asked": self.links.asked, "sweeps": self.links.sweeps});
         out["card_views"] = self.card_views_json();
@@ -1192,6 +1206,7 @@ impl Client {
         out["composer_errors"] = json!(self.composer_errors);
         out["message_menu"] = self.message_menu_json();
         out["link_menu"] = self.link_menu_json();
+        out["opened_files"] = self.files.opened.json();
         out["reply_ends"] = json!(self.columns.iter().map(|(a, c)| (a.clone(), json!(c.reply_ends))).collect::<serde_json::Map<_, _>>());
         let (d, v) = (&self.speech.dictation, &self.speech.voice);
         let last_user = self.voice.as_ref().and_then(|s| self.transcripts.get(&s.agent)).and_then(|t| t.rows.iter().rev().find_map(|r| match &r.kind {

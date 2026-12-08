@@ -1,6 +1,6 @@
 //! What a right-click on a transcript link offers. A file link: Attach as context, Copy ▸
 //! (absolute path, relative path, filename), Open in ▸ (the code editors macOS offers for the
-//! file, then its default app) and Show in Finder. A page link: Attach as context, Copy link and
+//! file, then its default app) and, for a file on this Mac, Show in Finder. A page link: Attach as context, Copy link and
 //! Open in ▸ Default browser.
 
 /// One row of the link menu's first level.
@@ -17,12 +17,19 @@ pub enum LinkItem {
 }
 
 const FILE_ITEMS: [LinkItem; 4] = [LinkItem::Attach, LinkItem::Copy, LinkItem::OpenIn, LinkItem::Reveal];
+/// A file on another machine's wheeld, which Finder cannot show.
+const REMOTE_FILE_ITEMS: [LinkItem; 3] = [LinkItem::Attach, LinkItem::Copy, LinkItem::OpenIn];
 const WEB_ITEMS: [LinkItem; 3] = [LinkItem::Attach, LinkItem::CopyLink, LinkItem::OpenIn];
 
 impl LinkItem {
-    /// The first level's rows, for a page link when `web`, else for a file link.
-    pub fn all(web: bool) -> &'static [LinkItem] {
-        if web { &WEB_ITEMS } else { &FILE_ITEMS }
+    /// The first level's rows, for a page link when `web`, else for a file link, on another
+    /// machine when `remote`.
+    pub fn all(web: bool, remote: bool) -> &'static [LinkItem] {
+        match (web, remote) {
+            (true, _) => &WEB_ITEMS,
+            (false, false) => &FILE_ITEMS,
+            (false, true) => &REMOTE_FILE_ITEMS,
+        }
     }
     pub fn id(self) -> &'static str {
         match self {
@@ -163,9 +170,10 @@ mod tests {
 
     #[test]
     fn menus_in_order() {
-        let titles = |web| LinkItem::all(web).iter().map(|i| i.title()).collect::<Vec<_>>();
-        assert_eq!(titles(false), ["Attach as context", "Copy", "Open in", "Show in Finder"]);
-        assert_eq!(titles(true), ["Attach as context", "Copy link", "Open in"]);
+        let titles = |web, remote| LinkItem::all(web, remote).iter().map(|i| i.title()).collect::<Vec<_>>();
+        assert_eq!(titles(false, false), ["Attach as context", "Copy", "Open in", "Show in Finder"]);
+        assert_eq!(titles(false, true), ["Attach as context", "Copy", "Open in"], "Finder cannot show another machine's file");
+        assert_eq!(titles(true, false), ["Attach as context", "Copy link", "Open in"]);
         assert!(is_code_editor("dev.zed.Zed") && is_code_editor("com.jetbrains.rustrover") && !is_code_editor("com.apple.Preview"));
     }
 }

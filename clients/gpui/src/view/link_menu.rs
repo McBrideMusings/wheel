@@ -4,7 +4,8 @@
 //! it records what Open in, Default app and Show in Finder would have done (`skipped`).
 use super::*;
 use crate::appkit::workspace::{self, App};
-use crate::chat_links::{self, Target};
+use super::open_file::{FileAt, How};
+use crate::chat_links::Target;
 use crate::link_menu::{CopyItem, LinkItem};
 use serde_json::{Value, json};
 
@@ -31,6 +32,8 @@ pub struct LinkMenu {
     pub folder: String,
     /// The code editors macOS offers for the file, read when the menu opened.
     pub editors: Vec<App>,
+    /// The file is on another machine's wheeld.
+    pub remote: bool,
     pub x: f32,
     pub y: f32,
     /// The submenu shown beside it: Copy or Open in.
@@ -50,7 +53,7 @@ impl LinkMenu {
         matches!(self.linked, Linked::Web(_))
     }
     fn items(&self) -> &'static [LinkItem] {
-        LinkItem::all(self.web())
+        LinkItem::all(self.web(), self.remote)
     }
     fn height(&self) -> f32 {
         let items = self.items();
@@ -120,7 +123,7 @@ impl Client {
         let dir = self.agent_place(agent).map(|p| p.2).unwrap_or_default();
         let linked = match Target::from_address(address) {
             Some(Target::Web(url)) => Linked::Web(url),
-            Some(Target::File { path, .. }) => Linked::File(crate::link_menu::absolute(&path, &dir)),
+            Some(Target::File { path, .. }) => Linked::File(self.on_host(&path, &dir)),
             _ => return false,
         };
         self.open_linked(agent, linked, x, y)
@@ -128,7 +131,15 @@ impl Client {
     /// Open the link menu for the file an edit tool row changed, `path` as the row names it.
     pub fn open_edit_menu(&mut self, agent: &str, path: &str, x: f32, y: f32) -> bool {
         let dir = self.agent_place(agent).map(|p| p.2).unwrap_or_default();
-        self.open_linked(agent, Linked::File(crate::link_menu::absolute(path, &dir)), x, y)
+        self.open_linked(agent, Linked::File(self.on_host(path, &dir)), x, y)
+    }
+    /// `path` made absolute against `dir` on wheeld's machine: a `~/` path on another machine
+    /// keeps its `~`, which that wheeld reads as its own home.
+    fn on_host(&self, path: &str, dir: &str) -> String {
+        if self.daemon_is_remote() && (path == "~" || path.starts_with("~/")) {
+            return path.to_owned();
+        }
+        crate::link_menu::absolute(path, dir)
     }
     fn open_linked(&mut self, agent: &str, linked: Linked, x: f32, y: f32) -> bool {
         let place = self.agent_place(agent);
@@ -141,7 +152,8 @@ impl Client {
         self.close_pane_menu();
         self.close_title_menu();
         self.message_menu = None;
-        let mut menu = LinkMenu { agent: agent.to_owned(), linked, folder, editors, x: 0., y: 0., sub: None };
+        let remote = self.daemon_is_remote();
+        let mut menu = LinkMenu { agent: agent.to_owned(), linked, folder, editors, remote, x: 0., y: 0., sub: None };
         menu.x = x.min(self.win.viewport.0 - MENU_W - 4.).max(0.);
         menu.y = y.min(self.win.viewport.1 - menu.height() - 4.).max(0.);
         self.log(format!("transcript {agent}: link menu: {}", self.link_menu_lines(&menu).join(" | ")));
@@ -198,28 +210,26 @@ impl Client {
             }
             "copy-link" => copy(&mut record, address.clone(), cx),
             "reveal" => {
-                record["skipped"] = json!(hidden);
-                if !hidden && let Some(p) = path {
-                    cx.reveal_path(std::path::Path::new(p));
+                if let Some(p) = path {
+                    self.open_wheeld_file(FileAt::Path(p.to_owned()), How::Reveal, &mut record, cx);
                 }
             }
-            "open-default" => {
-                let url = match path { Some(p) => chat_links::file_url(p, None), None => address.clone() };
-                record["url"] = json!(url);
-                record["skipped"] = json!(hidden);
-                if !hidden {
-                    cx.open_url(&url);
+            "open-default" => match path {
+                Some(p) => self.open_wheeld_file(FileAt::Path(p.to_owned()), How::Default, &mut record, cx),
+                None => {
+                    record["url"] = json!(address);
+                    record["skipped"] = json!(hidden);
+                    if !hidden {
+                        cx.open_url(&address);
+                    }
                 }
-            }
+            },
             other => {
                 if let Some(c) = CopyItem::ALL.into_iter().find(|c| c.id() == other) {
                     copy(&mut record, c.text(&address, &menu.folder), cx);
                 } else if let Some(app) = other.strip_prefix("open-app:").and_then(|b| menu.editors.iter().find(|a| a.bundle == b)) {
                     record["app"] = json!({"name": app.name, "bundle": app.bundle, "path": app.path});
-                    record["skipped"] = json!(hidden);
-                    if !hidden {
-                        workspace::open_with(&address, &app.path);
-                    }
+                    self.open_wheeld_file(FileAt::Path(address.clone()), How::App(app.path.clone()), &mut record, cx);
                 }
             }
         }
@@ -295,7 +305,7 @@ impl Client {
                 (i.id().to_owned(), json!(lines))
             }).collect();
             let r = m.bounds(self.win.viewport);
-            json!({"agent": m.agent, "kind": if m.web() { "web" } else { "file" }, "link": match &m.linked { Linked::File(p) | Linked::Web(p) => p }, "folder": m.folder,
+            json!({"agent": m.agent, "kind": if m.web() { "web" } else { "file" }, "remote": m.remote, "link": match &m.linked { Linked::File(p) | Linked::Web(p) => p }, "folder": m.folder,
                 "frame": [m.x, m.y, MENU_W, m.height()], "bounds": [r.x, r.y, r.w, r.h], "sub": m.sub.map(|s| s.id()), "items": self.link_menu_lines(m), "submenus": subs,
                 "editors": m.editors.iter().map(|a| json!({"name": a.name, "bundle": a.bundle})).collect::<Vec<_>>()})
         });
