@@ -28,9 +28,9 @@ pub const COMPONENTS: &[&str] = &[
 
 /// Every modifier name `Draw::modifier` applies; any other draws the warning marker.
 pub const MODIFIERS: &[&str] = &[
-    "accessibilityLabel", "animation", "background", "clipShape", "disabled", "dragGesture", "fixedSize", "focusable", "focused", "font", "fontWeight", "foregroundStyle", "frame",
+    "accessibilityLabel", "animation", "aspectRatio", "background", "clipShape", "disabled", "dragGesture", "fixedSize", "focusable", "focused", "font", "fontWeight", "foregroundStyle", "frame",
     "help", "hoverEffect", "layoutPriority", "lineLimit", "monospacedDigit", "multilineTextAlignment", "offset", "onHover", "opacity",
-    "overlay", "padding", "pointerStyle", "textCase", "textFieldStyle", "textSelection", "tint", "tracking", "truncationMode",
+    "overlay", "padding", "pointerStyle", "resizable", "scaledToFill", "scaledToFit", "textCase", "textFieldStyle", "textSelection", "tint", "tracking", "truncationMode",
 ];
 
 /// A colour name a modifier may give (`paneColor`, Modifiers.swift), as RGBA in the dark
@@ -134,6 +134,8 @@ pub(super) struct Env {
     pub in_form: bool,
     /// A `textFieldStyle` of `plain` around it: a TextField draws no bezel.
     pub plain_fields: bool,
+    /// Laid out with nothing proposed, as a ViewThatFits measures its children: a frame takes its ideal size.
+    pub ideal: bool,
 }
 
 /// One draw of one pane's tree.
@@ -166,12 +168,13 @@ pub(super) fn tall(d: gpui::Div, env: Env) -> gpui::Div {
 }
 
 /// Whether node `n` takes the width it is offered, as its SwiftUI view does: a Column or ZStack holding a
-/// child that does, a Card, a Canvas, an embed of a pane, a field, a horizontal Divider, a List, a bar, and a Row
+/// child that does, a `resizable` Image, a Card, a Canvas, an embed of a pane, a field, a horizontal Divider, a List, a bar, and a Row
 /// holding a justify spacer.
 pub(super) fn takes_width(tree: &ViewTree, n: &ViewNode) -> bool {
     match n.component.as_str() {
         "Column" | "ZStack" => n.parts().into_iter().filter_map(|id| tree.node(id)).any(|k| wide(tree, k)),
-        "Card" | "Canvas" | "Image" | "Terminal" | "AgentChat" | "WebView" | "Map" | "Video" | "VideoStream" | "TextField" | "List" | "ViewThatFits" | "Table" | "Form" | "Section" | "LabeledContent" | "Slider" | "Tabs" | "Chart" | "Toolbar" | "NavigationSplitView" | "NavigationStack" | "HSplitView" | "VSplitView" => true,
+        "Image" => resizable(n),
+        "Card" | "Canvas" | "Terminal" | "AgentChat" | "WebView" | "Map" | "Video" | "VideoStream" | "TextField" | "List" | "ViewThatFits" | "Table" | "Form" | "Section" | "LabeledContent" | "Slider" | "Tabs" | "Chart" | "Toolbar" | "NavigationSplitView" | "NavigationStack" | "HSplitView" | "VSplitView" => true,
         "Button" => n.parts().first().and_then(|id| tree.node(id)).is_some_and(|k| wide(tree, k)),
         "Gauge" => !matches!(n.string("style"), Some("accessoryCircular" | "accessoryCircularCapacity")),
         "Divider" => n.string("axis") != Some("vertical"),
@@ -207,7 +210,7 @@ impl Client {
         host.viewport.set(h);
         host.drew.frames.set(host.drew.frames.get() + 1);
         let d = Draw { pane, tree: &host.pane.tree, host, controls: &self.controls, symbols: &self.symbols, width: w, images: &self.images };
-        let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false };
+        let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false };
         let mut page = div().flex().flex_col().w(px(w)).text_size(px(BODY)).line_height(gpui::relative(1.23)).text_color(rgba(env.color));
         if let Some(error) = host.pane.error() {
             page = page.child(div().p_2().text_color(rgba(pane_color("red").unwrap())).child(error.to_owned()));
@@ -389,24 +392,30 @@ impl Draw<'_> {
                 title::symbol(self.symbols, name, inner.size, inner.color >> 8).unwrap_or_else(|| div().into_any_element())
             }
             "Image" => {
-                // Its size and shape are the page's `frame` and `clipShape`.
+                // SwiftUI's Image: its own pixel size, or with `resizable` the size it is offered, which `aspectRatio`,
+                // `scaledToFit` and `scaledToFill` shape and `frame` bounds.
                 let Some(url) = n.string("url") else { return div().into_any_element() };
-                let fit = if n.string("fit") == Some("cover") { gpui::ObjectFit::Cover } else { gpui::ObjectFit::Contain };
-                let Some(path) = file_url_path(url) else {
-                    return greedy(div().child(gpui::img(url.to_owned()).object_fit(fit).w_full()), outer).into_any_element();
+                let (src, natural): (gpui::ImageSource, _) = match file_url_path(url) {
+                    None => (url.to_owned().into(), None),
+                    // A file is on wheeld's machine, which may not be this one: wheeld sends its bytes.
+                    Some(path) => match self.images.page(&path) {
+                        super::images::Load::Loaded { image, width, height, .. } => (super::images::source(image), Some((width as f32, height as f32))),
+                        super::images::Load::Failed { error, .. } => return div().text_color(rgba(SECONDARY)).child(format!("\u{1F5BC} {error}")).into_any_element(),
+                        super::images::Load::Waiting => return div().into_any_element(),
+                    },
                 };
-                // A file is on wheeld's machine, which may not be this one: wheeld sends its bytes.
-                match self.images.page(&path) {
-                    // The width offered, never past its own, and the height its shape gives that width.
-                    super::images::Load::Loaded { image, width, height, .. } => greedy(div(), outer).child(
-                        // Placed against the box, whose size is known by then: in flow, a percentage height of a box
-                        // sized by its shape resolves to nothing, and an img with no size of its own takes its pixels'.
-                        div().relative().w_full().max_w(px(width as f32)).aspect_ratio(width as f32 / height.max(1) as f32)
-                            .child(gpui::img(super::images::source(image)).object_fit(fit).absolute().inset_0().size_full()),
-                    ).into_any_element(),
-                    super::images::Load::Failed { error, .. } => div().text_color(rgba(SECONDARY)).child(format!("\u{1F5BC} {error}")).into_any_element(),
-                    super::images::Load::Waiting => div().into_any_element(),
+                if !resizable(n) {
+                    return gpui::img(src).into_any_element();
                 }
+                // A web image's pixel size is known only once GPUI has loaded it: an img of its own size measures it.
+                let natural = match natural {
+                    Some(s) => Natural::Known(s),
+                    None => Natural::Measure(gpui::img(src.clone()).into_any_element()),
+                };
+                // `<id>#image` records where the picture drew, for a check.
+                let picture = div().size_full().relative().child(gpui::img(src).object_fit(gpui::ObjectFit::Fill).size_full())
+                    .child(recorded(self.pane, &format!("{}#image", n.id), self.controls));
+                Proportioned { id: el_id(self.pane, &n.id, "image"), key: None, child: Some(picture.into_any_element()), natural, ratio: None, mode: ContentMode::Stretch, naturals: self.host.naturals.clone() }.into_any_element()
             }
             "Link" => {
                 let Some(dest) = n.string("destination").filter(|d| has_scheme(d)) else { return div().into_any_element() };
@@ -678,6 +687,13 @@ impl Draw<'_> {
                 let at = |k: &str| arg.get(k).and_then(Json::as_f64).unwrap_or(0.) as f32;
                 wrap().relative().left(px(at("x"))).top(px(at("y"))).child(el).into_any_element()
             }
+            // The Image drew itself resizable (`resizable`); on any other view SwiftUI has no such modifier.
+            "resizable" => match arg.as_bool() { Some(true) if n.component == "Image" => el, _ => return Err(el) },
+            "scaledToFit" | "scaledToFill" => match arg.as_bool() {
+                Some(true) => self.proportioned(n, i, el, None, if name == "scaledToFit" { ContentMode::Fit } else { ContentMode::Fill }, wide, fills),
+                _ => return Err(el),
+            },
+            "aspectRatio" => match aspect_ratio(arg) { Some((ratio, mode)) => self.proportioned(n, i, el, ratio, mode, wide, fills), None => return Err(el) },
             "dragGesture" if arg.is_object() => self.drag_move(n, i, wrap(), el, cx),
             "focusable" => match arg.as_bool() {
                 Some(true) => self.focusable(n, i, wrap(), el, cx),
@@ -709,6 +725,28 @@ impl Draw<'_> {
             "monospacedDigit" | "truncationMode" | "multilineTextAlignment" | "textCase" | "textSelection" | "tracking" | "accessibilityLabel" | "layoutPriority" | "animation" => el,
             _ => return Err(el),
         })
+    }
+
+    /// Modifier `i` of node `n`, an `aspectRatio` of `ratio` (None: its content's own) in `mode`, around `el`, whose
+    /// content takes the width (`wide`) and the height (`fills`) it is offered or not. SwiftUI proposes the shaped size
+    /// and the content answers it: content that takes the offer (a resizable Image, a frame of infinity) becomes that
+    /// size, and content with a size of its own keeps it, so it is drawn as it is. A resizable Image's own size is its
+    /// pixels' when only `resizable` comes before; any other content's is measured.
+    #[allow(clippy::too_many_arguments)]
+    fn proportioned(&self, n: &ViewNode, i: usize, el: gpui::AnyElement, ratio: Option<f32>, mode: ContentMode, wide: bool, fills: bool) -> gpui::AnyElement {
+        let own = n.component == "Image" && resizable(n) && n.modifiers().take(i).all(|m| m.contains_key("resizable"));
+        if !own && !(wide && fills) {
+            return el;
+        }
+        let pixels = || match self.images.page(&file_url_path(n.string("url")?)?) {
+            super::images::Load::Loaded { width, height, .. } => Some((width as f32, height as f32)),
+            _ => None,
+        };
+        let natural = own.then(pixels).flatten().map_or(Natural::Child, Natural::Known);
+        // A column as large as the size chosen, so content that takes the offer (a frame of infinity) fills it and the
+        // rest sits in its centre; with nothing proposed it hugs the content, which is the size measured.
+        let child = div().size_full().flex().flex_col().items_center().justify_center().child(el).into_any_element();
+        Proportioned { id: el_id(self.pane, &n.id, &format!("ratio{i}")), key: Some(format!("{}#{i}", n.id)), child: Some(child), natural, ratio, mode, naturals: self.host.naturals.clone() }.into_any_element()
     }
 
     /// Modifier `i` of node `n`, `focusable = true`, around `el` in wrapper `d`, as SwiftUI's `focusable()`: a click
@@ -866,6 +904,9 @@ fn frame(d: &Map<String, Json>, el: gpui::AnyElement, env: Env, in_row: bool, wi
     if wide && len("width").is_none() { b = greedy(b, env) }
     if let Some(w) = len("width") { b = b.w(px(w)).flex_none() }
     if let Some(h) = len("height") { b = b.h(px(h)) }
+    // SwiftUI sizes a frame to its ideal where nothing is proposed, which here is a ViewThatFits' measure.
+    if env.ideal && len("width").is_none() && let Some(w) = len("idealWidth") { b = b.w(px(w)) }
+    if env.ideal && len("height").is_none() && let Some(h) = len("idealHeight") { b = b.h(px(h)) }
     if let Some(w) = len("minWidth") { b = b.min_w(px(w)) }
     if let Some(h) = len("minHeight") { b = b.min_h(px(h)) }
     match len("maxWidth") {
@@ -917,9 +958,231 @@ fn has_scheme(s: &str) -> bool {
     s.split_once(':').is_some_and(|(scheme, rest)| !rest.is_empty() && scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c)))
 }
 
+/// Whether Image node `n` is `resizable`: it takes the size it is offered rather than its pixels'.
+fn resizable(n: &ViewNode) -> bool {
+    n.modifiers().any(|m| m.get("resizable").and_then(Json::as_bool) == Some(true))
+}
+
+/// `aspectRatio`'s argument, `{ratio?, contentMode}`: the ratio (None: the content's own) and the mode, fit when absent;
+/// None for a ratio that is not a positive number or a mode SwiftUI does not name.
+fn aspect_ratio(arg: &Json) -> Option<(Option<f32>, ContentMode)> {
+    let d = arg.as_object()?;
+    let ratio = match d.get("ratio") {
+        None => None,
+        Some(r) => Some(r.as_f64().filter(|r| r.is_finite() && *r > 0.)? as f32),
+    };
+    let mode = match d.get("contentMode").map(Json::as_str) {
+        None | Some(Some("fit")) => ContentMode::Fit,
+        Some(Some("fill")) => ContentMode::Fill,
+        _ => return None,
+    };
+    Some((ratio, mode))
+}
+
+/// How a view of a set shape takes what it is offered, as SwiftUI's `ContentMode`, and `Stretch`, a `resizable`
+/// Image's: the whole offer, whatever its shape.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum ContentMode {
+    Stretch,
+    Fit,
+    Fill,
+}
+
+/// The size a view takes when offered `w` × `h` (None: nothing proposed on that axis), as SwiftUI sizes a resizable
+/// Image or an `aspectRatio`: `natural` is its size with nothing proposed, `ratio` its width over height (None: the
+/// natural one's). Fit is the largest of that shape inside the offer, fill the smallest that covers it.
+pub(super) fn proportion(w: Option<f32>, h: Option<f32>, natural: (f32, f32), ratio: Option<f32>, mode: ContentMode) -> (f32, f32) {
+    let (nw, nh) = natural;
+    let r = ratio.or_else(|| (nw > 0. && nh > 0.).then(|| nw / nh));
+    match (mode, r) {
+        (ContentMode::Stretch, _) | (_, None) => (w.unwrap_or(nw), h.unwrap_or(nh)),
+        (_, Some(r)) => match (w, h) {
+            (Some(w), Some(h)) => {
+                // The height bounds a fit when the offer is wider than the shape, the width bounds a fill.
+                if (w / h > r) == (mode == ContentMode::Fit) { (h * r, h) } else { (w, w / r) }
+            }
+            (Some(w), None) => (w, w / r),
+            (None, Some(h)) => (h * r, h),
+            (None, None) => (nw, nw / r),
+        },
+    }
+}
+
+/// Where a `Proportioned` view's size with nothing proposed comes from.
+enum Natural {
+    Known((f32, f32)),
+    /// An element of that size, laid out only to measure it.
+    Measure(gpui::AnyElement),
+    /// Its child's, as the last frame measured it: a change draws once more.
+    Child,
+}
+
+/// A view sized as SwiftUI proposes, through GPUI's measured layout: the space the parent offers is the proposal, and
+/// `proportion` answers it. Its child is laid out at the size chosen.
+struct Proportioned {
+    id: gpui::ElementId,
+    /// Where `naturals` keeps the child's measured size, for `Natural::Child`.
+    key: Option<String>,
+    child: Option<gpui::AnyElement>,
+    natural: Natural,
+    ratio: Option<f32>,
+    mode: ContentMode,
+    naturals: Rc<RefCell<HashMap<String, (f32, f32)>>>,
+}
+
+impl IntoElement for Proportioned {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+const UNPROPOSED: gpui::Size<gpui::AvailableSpace> = gpui::Size { width: gpui::AvailableSpace::MaxContent, height: gpui::AvailableSpace::MaxContent };
+
+impl gpui::Element for Proportioned {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>, window: &mut Window, cx: &mut App) -> (gpui::LayoutId, ()) {
+        let natural = match &mut self.natural {
+            Natural::Known(s) => Some(*s),
+            Natural::Measure(el) => {
+                let s = el.layout_as_root(UNPROPOSED, window, cx);
+                Some((f32::from(s.width), f32::from(s.height)))
+            }
+            Natural::Child => self.key.as_ref().and_then(|k| self.naturals.borrow().get(k).copied()),
+        }
+        .unwrap_or((0., 0.));
+        let (ratio, mode) = (self.ratio, self.mode);
+        // A flex box first sizes it with nothing proposed along its axis; no minimum lets the box shrink it to the
+        // offer. A fill keeps its size and overflows, as SwiftUI's does.
+        let mut style = gpui::Style::default();
+        if self.mode == ContentMode::Fill {
+            style.flex_shrink = 0.;
+        } else {
+            style.min_size = gpui::size(px(0.).into(), px(0.).into());
+        }
+        let layout = window.request_measured_layout(style, move |known, space, _, _| {
+            // A min-content or max-content offer proposes nothing on that axis: the size follows from the other, as a
+            // picture's does. The zero minimum above is what lets a flex box shrink it.
+            let offer = |k: Option<Pixels>, s: gpui::AvailableSpace| k.map(f32::from).or(match s {
+                gpui::AvailableSpace::Definite(p) => Some(f32::from(p)),
+                gpui::AvailableSpace::MinContent | gpui::AvailableSpace::MaxContent => None,
+            });
+            let (w, h) = proportion(offer(known.width, space.width), offer(known.height, space.height), natural, ratio, mode);
+            gpui::size(known.width.unwrap_or(px(w)), known.height.unwrap_or(px(h)))
+        });
+        (layout, ())
+    }
+
+    fn prepaint(&mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>, bounds: gpui::Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) {
+        let Some(child) = self.child.as_mut() else { return };
+        if let (Natural::Child, Some(key)) = (&self.natural, &self.key) {
+            let s = child.layout_as_root(UNPROPOSED, window, cx);
+            let measured = (f32::from(s.width), f32::from(s.height));
+            let old = self.naturals.borrow_mut().insert(key.clone(), measured);
+            if old.is_none_or(|(w, h)| (w - measured.0).abs() >= 0.5 || (h - measured.1).abs() >= 0.5) {
+                window.request_animation_frame();
+            }
+        }
+        child.layout_as_root(gpui::Size { width: gpui::AvailableSpace::Definite(bounds.size.width), height: gpui::AvailableSpace::Definite(bounds.size.height) }, window, cx);
+        child.prepaint_at(bounds.origin, window, cx);
+    }
+
+    fn paint(&mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>, _: gpui::Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
+        if let Some(child) = self.child.as_mut() {
+            child.paint(window, cx);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shape_fits_inside_or_covers_the_offer() {
+        // A 486x1018 image offered a 600x400 pane: fit draws it whole, 400 tall; fill covers the width.
+        let tall = (486., 1018.);
+        let (w, h) = proportion(Some(600.), Some(400.), tall, None, ContentMode::Fit);
+        assert!((h - 400.).abs() < 0.01 && (w - 400. * 486. / 1018.).abs() < 0.01, "{w}x{h}");
+        let (w, h) = proportion(Some(600.), Some(400.), tall, None, ContentMode::Fill);
+        assert!((w - 600.).abs() < 0.01 && (h - 600. * 1018. / 486.).abs() < 0.01, "{w}x{h}");
+        // A wide shape in the same offer: the width bounds the fit.
+        assert_eq!(proportion(Some(600.), Some(400.), (0., 0.), Some(3.), ContentMode::Fit), (600., 200.));
+        assert_eq!(proportion(Some(600.), Some(400.), (0., 0.), Some(3.), ContentMode::Fill), (1200., 400.));
+        // Only a width offered: the shape gives the height. Nothing offered: its own size.
+        assert_eq!(proportion(Some(300.), None, (100., 50.), None, ContentMode::Fit), (300., 150.));
+        assert_eq!(proportion(None, None, (100., 50.), None, ContentMode::Fit), (100., 50.));
+        assert_eq!(proportion(None, None, (100., 50.), Some(1.), ContentMode::Fit), (100., 100.));
+        // A resizable image takes the offer whatever its shape, and its own size where nothing is offered.
+        assert_eq!(proportion(Some(600.), Some(400.), tall, None, ContentMode::Stretch), (600., 400.));
+        // A zero offer on one axis (a flex box's min-content) fits nothing and fills by the other axis.
+        assert_eq!(proportion(Some(240.), Some(0.), (100., 200.), None, ContentMode::Fit), (0., 0.));
+        assert_eq!(proportion(Some(240.), Some(0.), (100., 200.), None, ContentMode::Fill), (240., 480.));
+        assert_eq!(proportion(Some(600.), None, tall, None, ContentMode::Stretch), (600., 1018.));
+    }
+
+    /// Pictures laid out by GPUI as a scrolling page lays them out: a 256 px one, resizable and scaledToFit in a frame of
+    /// maxWidth 64, and its node, are 64 tall; a 486x1018 one in frame maxWidth and maxHeight infinity inside a 240x160
+    /// box draws whole, 160 tall.
+    #[gpui::test]
+    fn a_fitted_image_and_its_frame_take_the_fitted_size(cx: &mut gpui::TestAppContext) {
+        type Seen = Rc<RefCell<HashMap<&'static str, (f32, f32)>>>;
+        struct Page(Seen);
+        fn probe(seen: &Seen, name: &'static str) -> impl IntoElement {
+            let seen = seen.clone();
+            gpui::canvas(move |b, _, _| { seen.borrow_mut().insert(name, (f32::from(b.size.width), f32::from(b.size.height))); }, |_, _, _, _| {}).absolute().top_0().left_0().size_full()
+        }
+        const ENV: Env = Env { color: 0, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false };
+        /// The Image as `Draw` builds it, `resizable` then `scaledToFit`, in a frame of `d`, in its node's wrapper.
+        fn picture(seen: &Seen, name: &'static str, natural: (f32, f32), d: serde_json::Value) -> gpui::Div {
+            let naturals = Rc::new(RefCell::new(HashMap::new()));
+            let stretch = Proportioned { id: name.into(), key: None, child: Some(div().size_full().relative().child(probe(seen, name)).into_any_element()),
+                natural: Natural::Known(natural), ratio: None, mode: ContentMode::Stretch, naturals: naturals.clone() };
+            let fit = Proportioned { id: format!("{name}-fit").into(), key: Some(name.into()), child: Some(div().size_full().flex().flex_col().items_center().justify_center().child(stretch).into_any_element()),
+                natural: Natural::Known(natural), ratio: None, mode: ContentMode::Fit, naturals };
+            let fills = d.get("maxHeight").is_some();
+            let framed = frame(d.as_object().unwrap(), fit.into_any_element(), ENV, false, true, fills);
+            let node = greedy(div().relative().flex().flex_col().items_start(), ENV);
+            if fills { tall(node, ENV) } else { node }.child(framed)
+        }
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let icon = picture(&self.0, "icon", (256., 256.), serde_json::json!({"maxWidth": 64})).child(probe(&self.0, "node"));
+                let tall_one = div().w(px(240.)).h(px(160.)).flex().flex_col().items_start()
+                    .child(picture(&self.0, "tall", (486., 1018.), serde_json::json!({"maxWidth": "infinity", "maxHeight": "infinity", "alignment": "center"})));
+                // In a scrolling page, as the gallery is, its column has no height to offer.
+                div().id("page").size_full().overflow_y_scroll().child(div().w(px(400.)).flex().flex_col().items_start().child(icon).child(tall_one))
+            }
+        }
+        let seen: Seen = Rc::default();
+        let (_, cx) = cx.add_window_view(|_, _| Page(seen.clone()));
+        for _ in 0..3 {
+            cx.update(|window, cx| window.draw(cx).clear());
+        }
+        let seen = seen.borrow();
+        assert_eq!(seen.get("icon"), Some(&(64., 64.)), "{seen:?}");
+        assert_eq!(seen.get("node").map(|s| s.1), Some(64.), "{seen:?}");
+        let (w, h) = seen["tall"];
+        assert!((h - 160.).abs() < 0.5 && (w - 160. * 486. / 1018.).abs() < 0.5, "{seen:?}");
+    }
+
+    #[test]
+    fn aspect_ratio_reads_swiftuis_arguments() {
+        assert_eq!(aspect_ratio(&serde_json::json!({"contentMode": "fill"})), Some((None, ContentMode::Fill)));
+        assert_eq!(aspect_ratio(&serde_json::json!({"ratio": 1.5, "contentMode": "fit"})), Some((Some(1.5), ContentMode::Fit)));
+        assert_eq!(aspect_ratio(&serde_json::json!({"ratio": 0})), None);
+        assert_eq!(aspect_ratio(&serde_json::json!({"contentMode": "cover"})), None);
+    }
 
     #[test]
     fn a_button_takes_the_width_when_its_label_does() {
@@ -929,7 +1192,11 @@ mod tests {
             b.props.insert("child".into(), child.to_json());
             b
         };
-        for (label, wide_label) in [(node("Image", serde_json::json!({ "url": "file:///a.png" })), true), (node("Text", serde_json::json!({ "text": "Delete" })), false)] {
+        for (label, wide_label) in [
+            (node("Image", serde_json::json!({ "url": "file:///a.png", "modifiers": [{ "resizable": true }] })), true),
+            (node("Image", serde_json::json!({ "url": "file:///a.png" })), false),
+            (node("Text", serde_json::json!({ "text": "Delete" })), false),
+        ] {
             let mut tree = ViewTree::new();
             tree.reconcile(&button(label));
             let root = tree.root().unwrap();
@@ -946,7 +1213,7 @@ mod tests {
     #[test]
     fn a_lazy_list_keeps_its_rows_by_id_and_splices_the_rest() {
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let mut l = LazyList { state: gpui::ListState::new(0, gpui::ListAlignment::Top, px(OVERDRAW)), ids: vec![], target: None, spacing: 0., env: Env { color: 0, size: 0., disabled: false, in_row: false, in_form: false, plain_fields: false }, revision: None };
+        let mut l = LazyList { state: gpui::ListState::new(0, gpui::ListAlignment::Top, px(OVERDRAW)), ids: vec![], target: None, spacing: 0., env: Env { color: 0, size: 0., disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false }, revision: None };
         l.sync(ids(&["a", "b", "c"]), (1, 0));
         assert_eq!(l.state.item_count(), 3);
         l.sync(ids(&["a", "x", "y", "c"]), (2, 0));

@@ -7,6 +7,7 @@ import SwiftUI
 // font: a text style name ("caption") or {size, weight, design}; fontWeight; monospacedDigit; foregroundStyle and background: a
 // colour name; padding: n | [v, h] | [top, right, bottom, left] | {horizontal|vertical|top|bottom|leading|trailing: n};
 // frame: {width, height, minWidth, idealWidth, maxWidth, minHeight, idealHeight, maxHeight ("infinity" or n), alignment};
+// resizable (an Image's), scaledToFit, scaledToFill: true; aspectRatio: {ratio?, contentMode: fit | fill};
 // fixedSize: true | {horizontal, vertical}; overlay: {stroke: colour,
 // cornerRadius}; clipShape: {cornerRadius} or {topLeadingRadius, topTrailingRadius, bottomLeadingRadius, bottomTrailingRadius} (each absent one 0); textFieldStyle: automatic, plain or roundedBorder; opacity; lineLimit; truncationMode (head, middle, tail); multilineTextAlignment; textSelection; textCase; tracking; help;
 // disabled, accessibilityLabel; hoverEffect: "highlight" (a rounded fill while the pointer is over an enabled control: SwiftUI's own
@@ -227,6 +228,18 @@ struct PaneModifiers: ViewModifier {
         case "truncationMode":
             return AnyView(v.truncationMode(arg.stringValue == "head" ? .head : arg.stringValue == "middle" ? .middle : .tail))
         case "layoutPriority": if let n = arg.numberValue { return AnyView(v.layoutPriority(n)) }
+        // The Image applied it (`PaneImage`); SwiftUI has it on no other view.
+        case "resizable": if arg.boolValue == true, node.component == "Image" { return v }
+        case "scaledToFit": if arg.boolValue == true { return AnyView(v.scaledToFit()) }
+        case "scaledToFill": if arg.boolValue == true { return AnyView(v.scaledToFill()) }
+        case "aspectRatio":
+            if let d = arg.dictionaryValue {
+                let mode: ContentMode? = switch d["contentMode"].map(\.stringValue) { case .none, .some("fit"): .fit; case .some("fill"): .fill; default: nil }
+                let ratio = d["ratio"]?.numberValue
+                if let mode, ratio.map({ $0.isFinite && $0 > 0 }) ?? (d["ratio"] == nil) {
+                    return AnyView(v.aspectRatio(ratio.map { CGFloat($0) }, contentMode: mode))
+                }
+            }
         case "fixedSize":
             if let d = arg.dictionaryValue {
                 return AnyView(v.fixedSize(horizontal: d["horizontal"]?.boolValue ?? false, vertical: d["vertical"]?.boolValue ?? false))
