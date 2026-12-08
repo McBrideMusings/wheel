@@ -41,7 +41,7 @@ use std::{
         mpsc,
     },
 };
-use wheel_gpui_core::native::{Embedded, Relay};
+use wheel_gpui_core::native::{BrowserEvent, Embedded, Frame as HostFrame, Relay};
 
 /// What a stream's reader counts, read on the main thread for the check's state.
 #[derive(Default)]
@@ -574,12 +574,12 @@ pub struct StreamEmbed {
     note: RefCell<Option<String>>,
     input: Cell<bool>,
     gain: Cell<f32>,
-    frames: UnboundedSender<String>,
+    frames: UnboundedSender<HostFrame>,
 }
 
 impl StreamEmbed {
     /// The stream embed under slot `key`; a connection's end goes to the client through `frames`.
-    pub fn new(key: &str, frames: UnboundedSender<String>) -> Rc<Self> {
+    pub fn new(key: &str, frames: UnboundedSender<HostFrame>) -> Rc<Self> {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let e = Rc::new(Self {
             id,
@@ -664,7 +664,7 @@ impl StreamEmbed {
                 *self.socket.borrow_mut() = None;
                 *self.error.borrow_mut() = Some(why.clone());
                 self.set_note(Some(why.clone()));
-                let _ = self.frames.unbounded_send(json!({"event": "stream_ended", "pane": self.key, "socket": path, "why": why, "shown": shown}).to_string());
+                let _ = self.frames.unbounded_send(HostFrame::Event(BrowserEvent::StreamEnded { pane: self.key.clone(), socket: path.to_string(), why: why.to_string(), shown }));
             }
         }
     }

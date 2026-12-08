@@ -279,7 +279,14 @@ public final class ChatLinkResolver {
                 self?.waitingDiagram.removeValue(forKey: sent)?.resume(returning: nil)
             }
         }
-        guard let drawing else { return nil }
+        guard var drawing else { return nil }
+        // The reply names the PNG on the daemon's machine; its bytes come over HTTP.
+        if let path = drawing.path {
+            guard let files = daemonFiles() else { return nil }
+            let image = await files.image(path: path, cwd: nil)
+            guard image.found, let data = image.data else { return DiagramDrawing(error: image.error ?? "the drawing could not be read") }
+            drawing.png = data
+        }
         if diagrams.count > 64 { diagrams.removeAll() }
         diagrams[key] = drawing
         return drawing

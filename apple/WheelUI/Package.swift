@@ -25,6 +25,6 @@ let package = Package(
                 .product(name: "FluidAudio", package: "FluidAudio", condition: .when(platforms: [.iOS])),
             ]
         ),
-        .testTarget(name: "WheelUITests", dependencies: ["WheelUI"]),
+        .testTarget(name: "WheelUITests", dependencies: ["WheelUI", .product(name: "WheelLuau", package: "WheelLuau")]),
     ]
 )

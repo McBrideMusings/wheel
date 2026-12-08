@@ -45,9 +45,25 @@ pub struct ViewNode {
     given: Option<Json>,
     /// A Table row's own `id` field, read when a selection names rows.
     pub row_id: String,
+    /// The Canvas images its properties name, held while it names them ([`crate::images`]).
+    images: Held,
+}
+
+/// Images a node holds; its `Debug` says how many, not their bytes.
+#[derive(Clone, Default)]
+struct Held(Vec<std::sync::Arc<[u8]>>);
+impl std::fmt::Debug for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} images", self.0.len())
+    }
 }
 
 impl ViewNode {
+    /// Hold the images its properties name now.
+    fn hold_images(&mut self) {
+        self.images = Held(crate::images::held_in(self.props.values()));
+    }
+
     fn new(id: String, component: String, serial: u64) -> Self {
         Self {
             id,
@@ -60,6 +76,7 @@ impl ViewNode {
             draft: None,
             given: None,
             row_id: String::new(),
+            images: Held::default(),
         }
     }
 
@@ -259,6 +276,7 @@ impl ViewTree {
         }
         if !map_eq(&node.props, &props) {
             node.props = props;
+            node.hold_images();
             self.touched.insert(node.id.clone());
         }
         if node.rows != rows {
@@ -481,6 +499,7 @@ impl ViewTree {
                 Some(v) => node.props.insert(prop.to_owned(), v),
                 None => node.props.remove(prop),
             };
+            node.hold_images();
             self.touched.insert(node.id.clone());
         }
         self.nodes.insert(id.to_owned(), node);

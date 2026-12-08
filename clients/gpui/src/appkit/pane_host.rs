@@ -26,7 +26,7 @@ use std::{
     ptr::NonNull,
     rc::Rc,
 };
-use wheel_gpui_core::native::{EmbedPicture, Embedded, Host, Mouse, MouseKind, StreamTouch};
+use wheel_gpui_core::native::{BrowserEvent, EmbedPicture, Embedded, Frame, Host, Mouse, MouseKind, StreamTouch};
 
 /// A page's `ui.Map` in its slot: where it was asked to look (latitude, longitude, span), whether
 /// it has looked there yet, and the markers it shows.
@@ -189,7 +189,7 @@ pub struct PaneHost {
     root: Retained<NSView>,
     /// The window's key routing.
     keys: Rc<super::keys::Keys>,
-    frames: UnboundedSender<String>,
+    frames: UnboundedSender<Frame>,
     slots: RefCell<HashMap<String, Retained<Slot>>>,
     /// The rect cut out of every slot while the palette or a sheet is open, the root's coordinates.
     overlay: Cell<Option<NSRect>>,
@@ -211,7 +211,7 @@ pub struct PaneHost {
 impl PaneHost {
     /// The host of GPUI's content view `root`; a press in a slot goes to `frames`. `hidden` is the
     /// test mode: no Dock icon, never active, deaf to the pointer.
-    pub fn new(root: *mut c_void, frames: UnboundedSender<String>, hidden: bool) -> Rc<Self> {
+    pub fn new(root: *mut c_void, frames: UnboundedSender<Frame>, hidden: bool) -> Rc<Self> {
         // SAFETY: GPUI's content view of a live window, retained while the host lives.
         let root = unsafe { Retained::retain(root.cast::<NSView>()) }.expect("the window's content view");
         let host = Rc::new(Self {
@@ -290,7 +290,7 @@ impl PaneHost {
     fn pressed(&self, hit: Option<&NSView>, point: NSPoint) {
         let Some(pane) = hit.and_then(|v| self.owner(v)) else { return };
         let y = if self.root.isFlipped() { point.y } else { self.root.bounds().size.height - point.y };
-        let _ = self.frames.unbounded_send(json!({"event": "pressed", "pane": pane, "point": [point.x, y]}).to_string());
+        let _ = self.frames.unbounded_send(Frame::Event(BrowserEvent::Pressed { pane: pane.to_owned(), point: [point.x as f32, y as f32] }));
     }
 
     /// The pane whose slot `view` is or lies inside.

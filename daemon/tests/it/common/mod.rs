@@ -44,3 +44,37 @@ impl Daemon {
         self.state.stop_agents();
     }
 }
+
+/// A raw HTTP request to the daemon with a body: the status code and the response body.
+#[allow(dead_code)]
+pub async fn http(
+    addr: std::net::SocketAddr,
+    method: &str,
+    target: &str,
+    headers: &str,
+    body: &[u8],
+) -> (u16, String) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let head = format!(
+        "{method} {target} HTTP/1.1\r\nHost: {addr}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes()).await.unwrap();
+    // A refusal can come before the body is read and close the connection; that is the answer.
+    let _ = stream.write_all(body).await;
+    let mut response = Vec::new();
+    let _ = stream.read_to_end(&mut response).await;
+    let text = String::from_utf8_lossy(&response).into_owned();
+    let status = text.get(9..12).and_then(|s| s.parse().ok()).unwrap_or(0);
+    let body = text.split_once("\r\n\r\n").map(|(_, b)| b.to_string()).unwrap_or_default();
+    (status, body)
+}
+
+/// `PUT target` with `body` and `token` to the wheeld whose socket is at `url` (`ws://host:port/ws…`),
+/// as a client answers a render (`PUT /render/<id>`): the status and the body.
+#[allow(dead_code)]
+pub async fn put(url: &str, token: &str, target: &str, body: &[u8]) -> (u16, String) {
+    let addr = url.trim_start_matches("ws://").split('/').next().unwrap().parse().unwrap();
+    http(addr, "PUT", target, &format!("Authorization: Bearer {token}\r\n"), body).await
+}

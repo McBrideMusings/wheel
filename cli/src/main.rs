@@ -1258,8 +1258,11 @@ enum PaneCommand {
     /// Write a PNG of what a pane shows to a file and print the absolute path written.
     ///
     /// The daemon asks a connected client that draws its panes (the Mac app) for the pane's own
-    /// view, so no screen-recording permission and no window focus is needed. Exits after the
-    /// file is complete; fails when no client is connected or none shows the pane.
+    /// view, so no screen-recording permission and no window focus is needed. Any pane can be
+    /// shot: in any space, in a window or not, popped out or in the tray. A pane no window draws
+    /// is drawn alone in a window that is never shown, at the size it last had, so nothing on
+    /// screen changes. Exits after the file is complete; fails when no client that draws panes is
+    /// connected.
     ///
     /// With `--selector`, a browser pane's page is cropped to the first element the CSS selector
     /// matches; no match fails.
@@ -1284,8 +1287,8 @@ enum PaneCommand {
     ///
     /// The Mac app takes the page's own snapshots for `--seconds` and writes them with
     /// AVFoundation, so no screen-recording permission and no window focus is needed. The picture
-    /// is the page alone, without the pane's header. Fails like `pane shot` when no client is
-    /// connected or none shows the pane, or when the pane is not a browser pane.
+    /// is the page alone, without the pane's header. Fails when no client is connected, when no
+    /// window shows the pane, or when the pane is not a browser pane.
     Record {
         pane: String,
         /// The .mov file to write; a relative path is taken from this shell's directory.

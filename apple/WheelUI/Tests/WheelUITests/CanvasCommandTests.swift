@@ -3,6 +3,7 @@ import SwiftUI
 import Testing
 import WheelKit
 @testable import WheelUI
+import WheelLuau
 
 private func cmds(_ json: String) throws -> [JSONValue] {
     try JSONDecoder().decode([JSONValue].self, from: Data(json.utf8))
@@ -37,13 +38,13 @@ private func close(_ a: (Double, Double, Double, Double)?, _ b: (Double, Double,
         [["set","fillStyle","red"],["set","strokeStyle","#fff"],["set","lineWidth",3],["set","font","12px serif"],["set","globalAlpha",0.5],
          ["beginPath"],["moveTo",1,2],["lineTo",3,4],["bezierCurveTo",1,2,3,4,5,6],["quadraticCurveTo",1,2,3,4],
          ["arc",1,2,3,0,6.28,false],["rect",1,2,3,4],["roundRect",1,2,3,4,5],["closePath"],["fill"],["stroke"],["save"],["restore"],
-         ["translate",1,2],["scale",1,2],["rotate",0.5],["fillText","hi",1,2],["drawImage","AAAAAA==",1,1,0,0,1,1]]
+         ["translate",1,2],["scale",1,2],["rotate",0.5],["fillText","hi",1,2],["drawImage",{"image":"k"},1,1,0,0,1,1]]
         """#)
         #expect(canvasCommands(list) == [
             .fillStyle("red"), .strokeStyle("#fff"), .lineWidth(3), .font("12px serif"), .globalAlpha(0.5),
             .beginPath, .moveTo(1, 2), .lineTo(3, 4), .bezierCurveTo(1, 2, 3, 4, 5, 6), .quadraticCurveTo(1, 2, 3, 4),
             .arc(1, 2, 3, 0, 6.28, false), .rect(1, 2, 3, 4), .roundRect(1, 2, 3, 4, 5), .closePath, .fill, .stroke, .save, .restore,
-            .translate(1, 2), .scale(1, 2), .rotate(0.5), .fillText("hi", 1, 2), .drawImage("AAAAAA==", 1, 1, 0, 0, 1, 1),
+            .translate(1, 2), .scale(1, 2), .rotate(0.5), .fillText("hi", 1, 2), .drawImage("k", 1, 1, 0, 0, 1, 1),
         ])
     }
 
@@ -51,7 +52,7 @@ private func close(_ a: (Double, Double, Double, Double)?, _ b: (Double, Double,
         let list = try cmds(#"""
         [["moveTo",1],["moveTo",1,2,3],["moveTo","a",2],["lineTo"],["rect",1,2,3],["arc",1,2,3,0,1],["arc",1,2,3,0,1,"no"],
          ["fillText",1,2,3],["fillText","t","x",2],["fillStyle","red"],["set","fillStyle",3],["set","lineWidth","3"],["set","bogus",1],
-         ["set","fillStyle"],["beginPath",1],["save",0],["drawImage","AA==",0,1,0,0,1,1],["drawImage","AA==",1,1,0,0],["nope"],[],"text",
+         ["set","fillStyle"],["beginPath",1],["save",0],["drawImage",{"image":"k"},0,1,0,0,1,1],["drawImage",{"image":"k"},1,1,0,0],["drawImage","AA==",1,1,0,0,1,1],["nope"],[],"text",
          ["fill"]]
         """#)
         #expect(canvasCommands(list) == [.fill])
@@ -113,13 +114,15 @@ private func close(_ a: (Double, Double, Double, Double)?, _ b: (Double, Double,
         #expect(abs(width - 6) < 1e-9)
     }
 
-    @Test func drawImageNeedsAMatchingPayload() throws {
-        let pixel = Data([255, 0, 0, 255]).base64EncodedString()
-        let good = try play(#"[["drawImage","\#(pixel)",1,1,2,3,4,5]]"#)
+    @Test func drawImageNeedsHeldBytesOfTheRightSize() throws {
+        let (pixel, held) = CanvasImages.put(Data([255, 0, 0, 255]))
+        let good = try play(#"[["drawImage",{"image":"\#(pixel)"},1,1,2,3,4,5]]"#)
         guard case let .image(_, rect, _, _)? = good.paints.first else { Issue.record("no image paint"); return }
         #expect(rect == CGRect(x: 2, y: 3, width: 4, height: 5))
-        let wrong = Data([255, 0, 0]).base64EncodedString()
-        #expect(try play(#"[["drawImage","\#(wrong)",1,1,0,0,1,1]]"#).paints.isEmpty)
+        let (wrong, short) = CanvasImages.put(Data([255, 0, 0]))
+        #expect(try play(#"[["drawImage",{"image":"\#(wrong)"},1,1,0,0,1,1]]"#).paints.isEmpty)
+        #expect(try play(#"[["drawImage",{"image":"\#(CanvasImages.key(of: Data([9])))"},1,1,0,0,1,1]]"#).paints.isEmpty, "bytes nothing holds")
+        withExtendedLifetime((held, short)) {}
     }
 }
 

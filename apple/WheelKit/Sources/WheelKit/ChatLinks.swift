@@ -246,12 +246,16 @@ public struct DiagramPalette: Sendable, Hashable {
 
 /// A picture as `diagram` or `svg_image` answered: the PNG and its natural size in points, or the error.
 public struct DiagramDrawing: Sendable, Equatable {
+    /// The PNG on the daemon's machine, as the reply names it.
+    public var path: String?
+    /// Its bytes, once read from the daemon.
     public var png: Data?
     public var width: Double
     public var height: Double
     public var error: String?
 
-    public init(png: Data? = nil, width: Double = 0, height: Double = 0, error: String? = nil) {
+    public init(path: String? = nil, png: Data? = nil, width: Double = 0, height: Double = 0, error: String? = nil) {
+        self.path = path
         self.png = png
         self.width = width
         self.height = height

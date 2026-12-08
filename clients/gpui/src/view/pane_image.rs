@@ -6,7 +6,6 @@
 use super::*;
 use super::settings::now_ms;
 use crate::toasts::{Level, Toast};
-use base64::Engine;
 use wheel_gpui_core::native::EmbedPicture;
 
 /// The notice's id, and how long it stays.
@@ -55,19 +54,20 @@ impl PaneImages {
     pub fn render_plugin(&mut self, id: Option<u64>, pane: &str) {
         self.plugin_shots.push((id, pane.to_owned()));
     }
-    /// Keep the answer to render or script `id` when it was asked here; false when it is wheeld's.
-    pub fn answered(&mut self, id: u64, result: Result<String, String>) -> bool {
-        if let Some(waiter) = self.evals.remove(&id) {
+    /// Keep the answer to script `id` when it was asked here; false when it is wheeld's.
+    pub fn answered_text(&mut self, id: u64, result: Result<String, String>) -> bool {
+        let Some(waiter) = self.evals.remove(&id) else { return false };
+        let _ = waiter.send(result);
+        true
+    }
+    /// Keep the picture answering render `id` when it was asked here; false when it is wheeld's.
+    pub fn answered_png(&mut self, id: u64, result: Result<Vec<u8>, String>) -> bool {
+        if let Some(waiter) = self.snapshots.remove(&id) {
             let _ = waiter.send(result);
             return true;
         }
-        let decode = |result: Result<String, String>| result.and_then(|b64| base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| format!("the picture was not a PNG ({e})")));
-        if let Some(waiter) = self.snapshots.remove(&id) {
-            let _ = waiter.send(decode(result));
-            return true;
-        }
         let Some(pane) = self.asked.remove(&id) else { return false };
-        self.ready.push((pane, decode(result)));
+        self.ready.push((pane, result));
         true
     }
 }
@@ -88,7 +88,7 @@ impl Client {
             self.pane_images.next += 1;
             self.pane_images.snapshots.insert(id, send);
             if !self.native.render(id, &pane, false) {
-                self.pane_images.answered(id, Err("its view holds no page".into()));
+                self.pane_images.answered_png(id, Err("its view holds no page".into()));
             }
             (pane, Some((id, receive)))
         }).collect();
@@ -145,11 +145,34 @@ impl Client {
         self.pane_images.next += 1;
         self.pane_images.asked.insert(id, pane.to_owned());
         if !self.native.render(id, pane, false) {
-            self.pane_images.answered(id, Err("its view holds no page".into()));
+            self.pane_images.answered_png(id, Err("its view holds no page".into()));
+        }
+    }
+    /// Render `pane`'s native view (its whole page with `full`) for this client itself: its PNG comes
+    /// down the channel, never to wheeld.
+    pub(super) fn render_native_owned(&mut self, pane: &str, full: bool) -> futures::channel::oneshot::Receiver<Result<Vec<u8>, String>> {
+        let (send, receive) = futures::channel::oneshot::channel();
+        let id = OWN | self.pane_images.next;
+        self.pane_images.next += 1;
+        self.pane_images.snapshots.insert(id, send);
+        if !self.native.render(id, pane, full) {
+            self.pane_images.answered_png(id, Err("its view holds no page".into()));
+        }
+        receive
+    }
+    /// Answer wheeld's render `id` (`render_pane`, or an `inspect_pane` shot): the PNG's bytes over
+    /// HTTP, or the refusal on the socket.
+    pub(super) fn answer_render(&self, id: u64, result: Result<Vec<u8>, String>) {
+        if self.link != Link::Up {
+            return;
+        }
+        match result {
+            Ok(png) => self.out.put_render(id, None, png),
+            Err(message) => self.send(&ClientMsg::RenderRefused { id, message }),
         }
     }
     /// `pane`'s rectangle of the window's last frame as a PNG, in the frame's own pixels.
-    fn cut_pane(&self, pane: &str, window: &Window) -> Result<Vec<u8>, String> {
+    pub(super) fn cut_pane(&self, pane: &str, window: &Window) -> Result<Vec<u8>, String> {
         let rect = self.scene().0.into_iter().find(|p| p.leaf.id == pane).map(|p| p.rect).ok_or("the pane is not shown")?;
         let (cut, _) = self.cut_rect([rect.x, rect.y, rect.w, rect.h], window)?;
         encode(cut)
@@ -189,11 +212,8 @@ impl Client {
             cx.spawn_in(window, async move |this, cx| {
                 cx.update(|window, cx| window.draw(cx).clear()).ok();
                 this.update_in(cx, |this, window, _| {
-                    let msg = match this.cut_pane(&pane, window) {
-                        Ok(png) => ClientMsg::Rendered { id, png: base64::engine::general_purpose::STANDARD.encode(png) },
-                        Err(message) => ClientMsg::RenderRefused { id, message },
-                    };
-                    this.send(&msg);
+                    let result = this.cut_pane(&pane, window);
+                    this.answer_render(id, result);
                 })
                 .ok();
             })
@@ -201,23 +221,10 @@ impl Client {
         }
         for (id, pane) in std::mem::take(&mut self.pane_images.plugin_shots) {
             cx.spawn_in(window, async move |this, cx| {
-                cx.update(|window, cx| window.draw(cx).clear()).ok();
-                let Ok(cut) = this.update_in(cx, |this, window, _| this.cut_plugin(&pane, window)) else { return };
-                let result = match cut {
-                    Ok((page, at, scale)) => {
-                        let (send, receive) = futures::channel::oneshot::channel();
-                        this.update(cx, |this, _| this.native.embed_pictures(&pane, Box::new(move |pictures| { let _ = send.send(pictures); }))).ok();
-                        let pictures = receive.await.unwrap_or_default();
-                        encode(draw_embeds(page, at, scale, &pictures))
-                    }
-                    Err(message) => Err(message),
-                };
+                let Some(result) = plugin_png(&this, &pane, cx).await else { return };
                 this.update(cx, |this, cx| {
                     match id {
-                        Some(id) => this.send(&match result {
-                            Ok(png) => ClientMsg::Rendered { id, png: base64::engine::general_purpose::STANDARD.encode(png) },
-                            Err(message) => ClientMsg::RenderRefused { id, message },
-                        }),
+                        Some(id) => this.answer_render(id, result),
                         None => this.pane_images.ready.push((pane, result)),
                     }
                     cx.notify();
@@ -248,6 +255,22 @@ impl Client {
             }
         }
     }
+}
+
+/// Plugin pane `pane`'s page as a PNG, drawn now and cut from the window, each embed's native view
+/// drawn in. None when the client is gone.
+pub(super) async fn plugin_png(this: &gpui::WeakEntity<Client>, pane: &str, cx: &mut gpui::AsyncWindowContext) -> Option<Result<Vec<u8>, String>> {
+    cx.update(|window, cx| window.draw(cx).clear()).ok();
+    let cut = this.update_in(cx, |this, window, _| this.cut_plugin(pane, window)).ok()?;
+    Some(match cut {
+        Ok((page, at, scale)) => {
+            let (send, receive) = futures::channel::oneshot::channel();
+            this.update(cx, |this, _| this.native.embed_pictures(pane, Box::new(move |pictures| { let _ = send.send(pictures); }))).ok();
+            let pictures = receive.await.unwrap_or_default();
+            encode(draw_embeds(page, at, scale, &pictures))
+        }
+        Err(message) => Err(message),
+    })
 }
 
 fn encode(image: image::RgbaImage) -> Result<Vec<u8>, String> {

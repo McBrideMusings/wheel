@@ -46,10 +46,19 @@ pub const DEFAULT_INSTANCE: &str = "wheel";
 /// The protocol this build speaks, which `status` reports as `protocol` (1 when absent): a label
 /// for logs and reports. No client decides anything from it; what a client may send is the
 /// server's `ops`, and whether it can connect is `compat` (ADR-0050).
-pub const PROTOCOL_VERSION: u32 = 54;
+pub const PROTOCOL_VERSION: u32 = 55;
 
 /// The largest file `PUT /uploads/<pane>/<name>` takes (protocol 3): 100 MB.
 pub const UPLOAD_MAX_BYTES: u64 = 100 << 20;
+
+/// Where a client puts its answer to `render_pane` or `inspect_pane` `id` (a PNG, or with `film`
+/// the movie's frames and milliseconds and the movie), as the raw body of a `PUT` with its token.
+pub fn render_target(id: u64, film: Option<(u64, u64)>) -> String {
+    match film {
+        Some((frames, millis)) => format!("/render/{id}?frames={frames}&millis={millis}"),
+        None => format!("/render/{id}"),
+    }
+}
 
 fn first_protocol() -> u32 {
     1
@@ -1599,15 +1608,6 @@ pub enum ClientMsg {
     RenderOffer {},
     /// The answer to `inspect_pane` `id` for `eval` and `dom`: the text the page produced.
     Inspected { id: u64, text: String },
-    /// The answer to `render_pane` `id`: the pane drawn as a PNG, base64.
-    Rendered { id: u64, png: String },
-    /// The answer to `inspect_pane` `id` for `record`: the movie (base64) and what it holds.
-    Recorded {
-        id: u64,
-        mov: String,
-        frames: u64,
-        millis: u64,
-    },
     /// The answer to `render_pane` `id` when this client cannot draw the pane: it does not show it,
     /// or the drawing failed. `message` says which.
     RenderRefused { id: u64, message: String },
@@ -2326,6 +2326,10 @@ pub struct ConfigChoice {
     pub description: Option<String>,
 }
 
+fn is_zero_u16(n: &u16) -> bool {
+    *n == 0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "ev", rename_all = "snake_case")]
 pub enum ServerMsg {
@@ -2443,6 +2447,12 @@ pub enum ServerMsg {
         req: Option<u64>,
         id: String,
         replay_bytes: usize,
+        /// The terminal's size when the replay was written, 0 when wheeld could not read it: a
+        /// client that draws the replay without sizing the terminal itself draws it at this size.
+        #[serde(default, skip_serializing_if = "is_zero_u16")]
+        cols: u16,
+        #[serde(default, skip_serializing_if = "is_zero_u16")]
+        rows: u16,
     },
     TermOutput {
         id: String,
@@ -2963,12 +2973,13 @@ pub enum ServerMsg {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         watched: bool,
     },
-    /// A picture as PNG (base64) with its natural size in points, in reply to `diagram` or
-    /// `svg_image`; `error` (and no `png`) when the source did not lay out or draw.
+    /// A picture with its natural size in points, in reply to `diagram` or `svg_image`: `path` is
+    /// the PNG on wheeld's machine, read with `GET /file`; `error` (and no `path`) when the source
+    /// did not lay out or draw.
     Diagram {
         req: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        png: Option<String>,
+        path: Option<String>,
         #[serde(default)]
         width: f32,
         #[serde(default)]
@@ -3160,8 +3171,8 @@ pub enum ServerMsg {
         path: String,
         bytes: u64,
     },
-    /// Sent to one connection that sent `render_offer`: draw `pane` as a PNG and answer with
-    /// `rendered` or `render_refused`, naming this `id`.
+    /// Sent to one connection that sent `render_offer`: draw `pane` as a PNG and answer with its
+    /// bytes in `PUT /render/<id>` ([`render_target`]) or with `render_refused`, naming this `id`.
     RenderPane {
         id: u64,
         pane: String,
@@ -3181,7 +3192,8 @@ pub enum ServerMsg {
     },
     /// Sent to one connection that sent `render_offer`: run `action` (`eval`, `dom`, `shot`, `record` or `open`, see
     /// `pane_inspect`) on browser pane `pane` with `arg`, and answer with `inspected` (`eval`,
-    /// `dom`), `recorded` (`record`), `rendered` (`shot`) or `render_refused`, naming this `id`.
+    /// `dom`), the PNG (`shot`) or movie (`record`) in `PUT /render/<id>` ([`render_target`]), or
+    /// `render_refused`, naming this `id`.
     InspectPane {
         id: u64,
         pane: String,

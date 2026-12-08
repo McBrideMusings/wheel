@@ -6,7 +6,6 @@ use crate::common;
 
 use std::time::Duration;
 
-use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
@@ -38,6 +37,11 @@ fn scratch(name: &str) -> std::path::PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+/// Answer render `id` as a client does, the PNG's bytes in `PUT /render/<id>`: wheeld's status.
+async fn answer(url: &str, id: u64, png: &[u8]) -> u16 {
+    common::put(url, TOKEN, &wheel_proto::render_target(id, None), png).await.0
 }
 
 async fn connect(url: &str) -> Ws {
@@ -150,16 +154,15 @@ async fn a_shot_asks_the_newest_renderer_and_writes_the_file_whole() {
     .await;
     let (id, pane) = render_request(&mut older).await;
     assert_eq!(pane, "p1");
-    send(
-        &mut older,
-        ClientMsg::Rendered {
-            id,
-            png: base64::engine::general_purpose::STANDARD.encode(PNG),
-        },
-    )
-    .await;
+    assert_eq!(
+        common::put(&url, "not the token", &wheel_proto::render_target(id, None), PNG).await.0,
+        401,
+        "bytes without the token answer nothing"
+    );
+    assert_eq!(answer(&url, id, PNG).await, 204);
     assert_eq!(shot_reply(&mut cli).await, Ok(PNG.len() as u64));
     assert_eq!(std::fs::read(&out).unwrap(), PNG);
+    assert_eq!(answer(&url, id, PNG).await, 404, "a render answered once takes no second answer");
 
     // Every client refusing as "not shown" is one message naming the pane; any other refusal is
     // passed on.
@@ -204,17 +207,124 @@ async fn a_shot_asks_the_newest_renderer_and_writes_the_file_whole() {
     let before = std::fs::read(&out).unwrap();
     shot(&mut cli, "p1", out_text).await;
     let (id, _) = render_request(&mut newer).await;
-    send(
-        &mut newer,
-        ClientMsg::Rendered {
-            id,
-            png: base64::engine::general_purpose::STANDARD.encode(b"GIF89a"),
-        },
-    )
-    .await;
+    assert_eq!(answer(&url, id, b"GIF89a").await, 204);
     let message = shot_reply(&mut cli).await.unwrap_err();
     assert!(message.contains("not a PNG"), "{message}");
     assert_eq!(std::fs::read(&out).unwrap(), before);
+
+    daemon.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The reply to request `req`, skipping every other frame.
+async fn reply(ws: &mut Ws, req: u64) -> ServerMsg {
+    loop {
+        let msg = recv(ws).await;
+        if msg.req() == Some(req) {
+            return msg;
+        }
+    }
+}
+
+/// What `wheel client ls` lists.
+async fn client_ls(cli: &mut Ws, req: u64) -> Vec<wheel_proto::ClientInfo> {
+    send(cli, ClientMsg::ClientLs { req: Some(req) }).await;
+    let ServerMsg::Clients { clients, .. } = reply(cli, req).await else {
+        panic!("no client list")
+    };
+    clients
+}
+
+/// A shot names any pane: wheeld asks the clients that render whatever their windows show, so a
+/// pane in a space no window shows is shot, and no client's view moves for it.
+#[tokio::test]
+async fn a_pane_in_a_space_no_window_shows_is_shot_and_no_view_changes() {
+    let dir = scratch("unshown");
+    for space in ["a", "b"] {
+        std::fs::create_dir_all(dir.join(space)).unwrap();
+    }
+    let (url, daemon) = start(&dir).await;
+    let mut mac = renderer(&url).await;
+    let mut cli = connect(&url).await;
+    let mut ids = vec![];
+    for (req, space) in [(20, "a"), (21, "b")] {
+        let create = ClientMsg::SpaceCreate {
+            req: Some(req),
+            cwd: dir.join(space).to_str().unwrap().into(),
+            name: None,
+            focus: false,
+            background: false,
+            pane: None,
+            session: None,
+        };
+        send(&mut cli, create).await;
+        let ServerMsg::Created { id, .. } = reply(&mut cli, req).await else {
+            panic!("space {space} not created")
+        };
+        ids.push(id);
+    }
+    send(&mut cli, ClientMsg::Status { req: Some(22) }).await;
+    let ServerMsg::Status { spaces, .. } = reply(&mut cli, 22).await else {
+        panic!("no status")
+    };
+    let pane_of = |space: &str| {
+        wheeld::spaces::first_pane(&spaces.iter().find(|s| s.id == space).unwrap().root).to_string()
+    };
+    let (pane_a, pane_b) = (pane_of(&ids[0]), pane_of(&ids[1]));
+
+    // The Mac's one window shows space A.
+    let view = ClientMsg::View {
+        req: Some(23),
+        window: "w1".into(),
+        session: None,
+        space: Some(ids[0].clone()),
+        pane: Some(pane_a.clone()),
+    };
+    send(&mut mac, view).await;
+    assert!(matches!(reply(&mut mac, 23).await, ServerMsg::Ok { .. }));
+    let before = client_ls(&mut cli, 24).await;
+    assert_eq!(
+        before
+            .iter()
+            .flat_map(|c| &c.windows)
+            .filter_map(|w| w.space.clone())
+            .collect::<Vec<_>>(),
+        [ids[0].clone()]
+    );
+
+    let out = dir.join("b.png");
+    shot(&mut cli, &pane_b, out.to_str().unwrap()).await;
+    let (id, pane) = render_request(&mut mac).await;
+    assert_eq!(pane, pane_b, "the window showing A is asked for B's pane");
+    assert_eq!(answer(&url, id, PNG).await, 204);
+    assert_eq!(shot_reply(&mut cli).await, Ok(PNG.len() as u64));
+    assert_eq!(std::fs::read(&out).unwrap(), PNG);
+    assert_eq!(
+        client_ls(&mut cli, 25).await,
+        before,
+        "the shot moved no client's view"
+    );
+
+    daemon.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_drawn_svg_is_a_png_file_the_client_reads_over_http() {
+    let dir = scratch("svg");
+    let (url, daemon) = start(&dir).await;
+    let mut cli = connect(&url).await;
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="#c00"/></svg>"##;
+    send(&mut cli, ClientMsg::SvgImage { req: Some(5), svg: svg.into(), scale: 2. }).await;
+    let ServerMsg::Diagram { path: Some(path), width, height, error: None, .. } = reply(&mut cli, 5).await else {
+        panic!("the svg was not drawn");
+    };
+    assert_eq!((width, height), (20., 10.));
+    let addr = url.trim_start_matches("ws://").split('/').next().unwrap().parse().unwrap();
+    let target = format!("/file?path={}", path.replace('/', "%2F"));
+    let (status, _) = common::http(addr, "GET", &target, &format!("Authorization: Bearer {TOKEN}\r\n"), b"").await;
+    assert_eq!(status, 200, "GET /file serves the drawing at {path}");
+    assert!(std::fs::read(&path).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
 
     daemon.abort();
     let _ = std::fs::remove_dir_all(&dir);

@@ -6,7 +6,6 @@
 //! Every WKWebView in a slot (an artifact page's too) is drawn here for `render_pane` and the
 //! check's snapshots; `inspect_pane` runs in a browser's page.
 use super::{main_thread, page_scheme::PageScheme};
-use base64::Engine as _;
 use block2::{DynBlock, RcBlock};
 use dispatch2::{DispatchObject as _, DispatchQueue, DispatchRetained, DispatchSource, DispatchTime, _dispatch_source_type_timer};
 use futures::channel::mpsc::UnboundedSender;
@@ -25,6 +24,7 @@ use objc2_web_kit::{
     WKNavigationResponsePolicy, WKNavigationType, WKScriptMessage, WKScriptMessageHandler, WKSnapshotConfiguration, WKUIDelegate,
     WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
 };
+use wheel_gpui_core::native::{Answer, Frame};
 use wheel_gpui_core::{artifact_page, chat_links::Held};
 use serde_json::{Map, Value, json};
 use std::{
@@ -122,7 +122,7 @@ struct Page {
 /// The browser and web pages of one window, by pane id.
 pub struct Pages {
     me: Weak<Pages>,
-    frames: UnboundedSender<String>,
+    frames: UnboundedSender<Frame>,
     pages: RefCell<HashMap<String, Page>>,
     /// What the browsers logged, the last 200 lines, for the check's report.
     logs: RefCell<VecDeque<String>>,
@@ -416,7 +416,7 @@ pub fn shot_page(view: &WKWebView, full: bool, done: impl FnOnce(Result<Vec<u8>,
 }
 
 impl Pages {
-    pub fn new(frames: UnboundedSender<String>) -> Rc<Self> {
+    pub fn new(frames: UnboundedSender<Frame>) -> Rc<Self> {
         let pages = Rc::new_cyclic(|me| Self {
             me: me.clone(),
             frames,
@@ -494,7 +494,17 @@ impl Pages {
     }
 
     fn emit(&self, value: Value) {
-        let _ = self.frames.unbounded_send(value.to_string());
+        match Frame::event(value) {
+            Ok(frame) => {
+                let _ = self.frames.unbounded_send(frame);
+            }
+            Err(error) => eprintln!("wheel-gpui: the pane host made an event it cannot read: {error}"),
+        }
+    }
+
+    /// Answer a daemon request the view relayed; a picture or movie stays bytes.
+    fn answer(&self, answer: Answer) {
+        let _ = self.frames.unbounded_send(Frame::Answer(answer));
     }
 
     fn view(&self, pane: &str) -> Option<Retained<WKWebView>> {
@@ -1011,6 +1021,7 @@ impl Pages {
                 self.log(format!("browser pane {pane} loaded {}, status {status}, title \"{title}\"", page.url));
             }
         }
+        self.emit(json!({"event": "loaded", "pane": pane}));
         let me = self.me.clone();
         let pane = pane.to_owned();
         evaluate_text(&view, "document.body ? document.body.innerText : ''", move |r| {
@@ -1115,13 +1126,13 @@ impl Pages {
     /// also runs in a web pane's page, for the debug server's `/web/eval`.
     pub fn inspect(&self, id: u64, pane: &str, action: &str, arg: Option<&str>) {
         let me = self.me.clone();
-        let answer = move |value: Value| {
+        let answer = move |answer: Answer| {
             if let Some(me) = me.upgrade() {
-                me.emit(value);
+                me.answer(answer);
             }
         };
-        let text = move |text: String| json!({"answer": "inspected", "id": id, "text": text});
-        let refused = move |message: String| json!({"answer": "refused", "id": id, "message": message});
+        let text = move |text: String| Answer::Inspected { id, text };
+        let refused = move |message: String| Answer::Refused { id, message };
         let (Some(view), true) = (self.view(pane), action == "eval" || self.is_browser(pane)) else { return answer(refused("not shown".into())) };
         match action {
             "where" => {
@@ -1182,7 +1193,7 @@ impl Pages {
                     unsafe { c.setRect(NSRect::new(NSPoint::new(x0, y0), NSSize::new(x1 - x0, y1 - y0))) };
                     snapshot_image(&view2, Some(&c), move |r| {
                         answer(match r.and_then(|i| image_png(&i).ok_or_else(|| "the drawing could not be encoded as a PNG".to_owned())) {
-                            Ok(png) => json!({"answer": "rendered", "id": id, "png": base64::engine::general_purpose::STANDARD.encode(png)}),
+                            Ok(png) => Answer::Rendered { id, png },
                             Err(message) => refused(message),
                         });
                     });
@@ -1191,7 +1202,7 @@ impl Pages {
             "record" => match arg.and_then(|a| a.parse::<f64>().ok()).filter(|s| *s > 0.) {
                 Some(seconds) => super::film::record(&view, seconds, move |r| {
                     answer(match r {
-                        Ok(film) => json!({"answer": "recorded", "id": id, "mov": base64::engine::general_purpose::STANDARD.encode(film.mov), "frames": film.frames, "millis": film.millis}),
+                        Ok(film) => Answer::Recorded { id, mov: film.mov, frames: film.frames, millis: film.millis },
                         Err(message) => refused(format!("recording failed: {message}")),
                     });
                 }),
@@ -1206,9 +1217,9 @@ impl Pages {
         let me = self.me.clone();
         shot_page(view, full, move |r| {
             let Some(me) = me.upgrade() else { return };
-            me.emit(match r {
-                Ok(png) => json!({"answer": "rendered", "id": id, "png": base64::engine::general_purpose::STANDARD.encode(png)}),
-                Err(message) => json!({"answer": "refused", "id": id, "message": message}),
+            me.answer(match r {
+                Ok(png) => Answer::Rendered { id, png },
+                Err(message) => Answer::Refused { id, message },
             });
         });
     }

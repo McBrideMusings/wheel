@@ -45,7 +45,7 @@ impl Client {
     /// Measure which display this window is on and where, and write it to the app's list, which
     /// saves it (saved.rs); a window off every display keeps its last place.
     pub fn measure_place(&self, window: &Window, cx: &App) {
-        if self.parked {
+        if self.parked || self.solo.is_some() {
             return;
         }
         let Some(display) = window.display(cx).and_then(|d| d.uuid().ok()) else { return };
@@ -73,7 +73,7 @@ impl Client {
     }
     /// Write this window's record to the app's list.
     pub fn publish(&self) {
-        if self.parked {
+        if self.parked || self.solo.is_some() {
             return;
         }
         match self.little_record() {

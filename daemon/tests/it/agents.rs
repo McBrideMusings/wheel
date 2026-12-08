@@ -6074,31 +6074,6 @@ async fn a_chat_agent_sees_the_spaces_artifacts_in_its_brief_up_to_twenty() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A raw HTTP request to the daemon with a body: the status code and the response body.
-async fn http(
-    addr: std::net::SocketAddr,
-    method: &str,
-    target: &str,
-    headers: &str,
-    body: &[u8],
-) -> (u16, String) {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let mut stream = TcpStream::connect(addr).await.unwrap();
-    let head = format!(
-        "{method} {target} HTTP/1.1\r\nHost: {addr}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    stream.write_all(head.as_bytes()).await.unwrap();
-    // A refusal can come before the body is read and close the connection; that is the answer.
-    let _ = stream.write_all(body).await;
-    let mut response = Vec::new();
-    let _ = stream.read_to_end(&mut response).await;
-    let text = String::from_utf8_lossy(&response).into_owned();
-    let status = text.get(9..12).and_then(|s| s.parse().ok()).unwrap_or(0);
-    let body = text.split_once("\r\n\r\n").map(|(_, b)| b.to_string()).unwrap_or_default();
-    (status, body)
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_put_to_an_agent_pane_is_stored_for_its_agent_and_goes_with_the_pane() {
     let (url, addr) = start_daemon_at().await;
@@ -6106,7 +6081,7 @@ async fn a_file_put_to_an_agent_pane_is_stored_for_its_agent_and_goes_with_the_p
     let bearer = format!("Authorization: Bearer {TOKEN}\r\n");
 
     // Stored under the pane's own directory, named after what was sent, the path in the answer.
-    let (status, body) = http(addr, "PUT", &format!("/uploads/{pane}/My%20Photo.jpg"), &bearer, b"jpeg bytes").await;
+    let (status, body) = common::http(addr, "PUT", &format!("/uploads/{pane}/My%20Photo.jpg"), &bearer, b"jpeg bytes").await;
     assert_eq!(status, 201, "{body}");
     let first: serde_json::Value = serde_json::from_str(&body).unwrap();
     let path = std::path::PathBuf::from(first["path"].as_str().unwrap());
@@ -6115,7 +6090,7 @@ async fn a_file_put_to_an_agent_pane_is_stored_for_its_agent_and_goes_with_the_p
     assert_eq!(std::fs::read(&path).unwrap(), b"jpeg bytes");
 
     // The same name again takes the next number and leaves the first alone.
-    let (status, body) = http(addr, "PUT", &format!("/uploads/{pane}/My%20Photo.jpg"), &bearer, b"other").await;
+    let (status, body) = common::http(addr, "PUT", &format!("/uploads/{pane}/My%20Photo.jpg"), &bearer, b"other").await;
     assert_eq!(status, 201, "{body}");
     let second: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(second["name"], "2-My_Photo.jpg");
@@ -6124,8 +6099,8 @@ async fn a_file_put_to_an_agent_pane_is_stored_for_its_agent_and_goes_with_the_p
     // Two at once never share a name.
     let same = format!("/uploads/{pane}/same.txt");
     let (a, b) = tokio::join!(
-        http(addr, "PUT", &same, &bearer, b"a"),
-        http(addr, "PUT", &same, &bearer, b"b"),
+        common::http(addr, "PUT", &same, &bearer, b"a"),
+        common::http(addr, "PUT", &same, &bearer, b"b"),
     );
     assert_eq!((a.0, b.0), (201, 201), "{a:?} {b:?}");
     let (a, b): (serde_json::Value, serde_json::Value) =
@@ -6133,12 +6108,12 @@ async fn a_file_put_to_an_agent_pane_is_stored_for_its_agent_and_goes_with_the_p
     assert_ne!(a["name"], b["name"]);
 
     // No token, a wrong one, or a browser's Origin is refused; so is a pane that is not an agent's.
-    assert_eq!(http(addr, "PUT", &format!("/uploads/{pane}/x"), "", b"x").await.0, 401);
-    assert_eq!(http(addr, "PUT", &format!("/uploads/{pane}/x"), "Authorization: Bearer nope\r\n", b"x").await.0, 401);
+    assert_eq!(common::http(addr, "PUT", &format!("/uploads/{pane}/x"), "", b"x").await.0, 401);
+    assert_eq!(common::http(addr, "PUT", &format!("/uploads/{pane}/x"), "Authorization: Bearer nope\r\n", b"x").await.0, 401);
     let origin = format!("{bearer}Origin: http://{addr}\r\n");
-    assert_eq!(http(addr, "PUT", &format!("/uploads/{pane}/x"), &origin, b"x").await.0, 403);
-    assert_eq!(http(addr, "PUT", "/uploads/p999/x", &bearer, b"x").await.0, 404);
-    assert_eq!(http(addr, "PUT", "/uploads/..%2Fetc/x", &bearer, b"x").await.0, 400);
+    assert_eq!(common::http(addr, "PUT", &format!("/uploads/{pane}/x"), &origin, b"x").await.0, 403);
+    assert_eq!(common::http(addr, "PUT", "/uploads/p999/x", &bearer, b"x").await.0, 404);
+    assert_eq!(common::http(addr, "PUT", "/uploads/..%2Fetc/x", &bearer, b"x").await.0, 400);
 
     // A body declared over the limit is refused before a byte is read.
     let head = &bearer;
@@ -6158,24 +6133,24 @@ async fn a_file_put_to_an_agent_pane_is_stored_for_its_agent_and_goes_with_the_p
     assert!(!path.parent().unwrap().join("1-big.bin").exists());
 
     // DELETE takes one back; a name that leaves the directory is refused.
-    let (status, _) = http(addr, "DELETE", &format!("/uploads/{pane}/2-My_Photo.jpg"), &bearer, b"").await;
+    let (status, _) = common::http(addr, "DELETE", &format!("/uploads/{pane}/2-My_Photo.jpg"), &bearer, b"").await;
     assert_eq!(status, 204);
     assert!(!path.parent().unwrap().join("2-My_Photo.jpg").exists());
-    assert_eq!(http(addr, "DELETE", &format!("/uploads/{pane}/2-My_Photo.jpg"), &bearer, b"").await.0, 404);
-    assert_eq!(http(addr, "DELETE", &format!("/uploads/{pane}/..%2F..%2Ftoken"), &bearer, b"").await.0, 400);
+    assert_eq!(common::http(addr, "DELETE", &format!("/uploads/{pane}/2-My_Photo.jpg"), &bearer, b"").await.0, 404);
+    assert_eq!(common::http(addr, "DELETE", &format!("/uploads/{pane}/..%2F..%2Ftoken"), &bearer, b"").await.0, 400);
 
     // A pane's uploads hold at most 1 GiB together: past it an upload is refused and saying so,
     // and nothing already there is removed. A sparse file stands in for the rest of the gigabyte.
     let held: u64 = std::fs::read_dir(path.parent().unwrap()).unwrap().flatten().map(|e| e.metadata().unwrap().len()).sum();
     let filler = path.parent().unwrap().join("9-filler.bin");
     std::fs::File::create(&filler).unwrap().set_len((1 << 30) - held - 4).unwrap();
-    let (status, body) = http(addr, "PUT", &format!("/uploads/{pane}/five.txt"), &bearer, b"12345").await;
+    let (status, body) = common::http(addr, "PUT", &format!("/uploads/{pane}/five.txt"), &bearer, b"12345").await;
     assert_eq!(status, 413, "{body}");
     assert!(body.contains(&format!("{pane}'s uploads hold 1023 MB of the 1024 MB a pane keeps")), "{body}");
     assert!(path.exists() && filler.exists());
-    let (status, body) = http(addr, "PUT", &format!("/uploads/{pane}/four.txt"), &bearer, b"1234").await;
+    let (status, body) = common::http(addr, "PUT", &format!("/uploads/{pane}/four.txt"), &bearer, b"1234").await;
     assert_eq!(status, 201, "{body}");
-    assert_eq!(http(addr, "DELETE", &format!("/uploads/{pane}/1-four.txt"), &bearer, b"").await.0, 204);
+    assert_eq!(common::http(addr, "DELETE", &format!("/uploads/{pane}/1-four.txt"), &bearer, b"").await.0, 204);
 
     // A chunked body, with no length to refuse up front, is cut off once it passes the room left.
     let (head, end) = (format!("{bearer}Transfer-Encoding: chunked\r\n"), "Connection: close\r\n\r\n");
@@ -6201,7 +6176,7 @@ async fn a_file_put_to_an_agent_pane_is_stored_for_its_agent_and_goes_with_the_p
     // An upload measured before another to the same pane finished is checked again as it is placed.
     let slow = tokio::spawn(send(chunked("slow.txt"), vec![b"xy"], Duration::from_millis(500)));
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let (status, body) = http(addr, "PUT", &format!("/uploads/{pane}/fast.txt"), &bearer, b"abcd").await;
+    let (status, body) = common::http(addr, "PUT", &format!("/uploads/{pane}/fast.txt"), &bearer, b"abcd").await;
     assert_eq!(status, 201, "{body}");
     let slow = slow.await.unwrap();
     assert!(slow.starts_with("HTTP/1.1 413") && slow.contains("uploads hold 1024 MB"), "{slow}");
@@ -6244,7 +6219,7 @@ async fn an_agent_may_read_the_upload_directory_which_exists_when_it_starts() {
     assert_eq!(std::fs::read_to_string(&existed).unwrap_or_default().trim(), "yes", "--add-dir named a directory missing at start");
     // An upload once the agent runs lands inside the directory it was given.
     let bearer = format!("Authorization: Bearer {TOKEN}\r\n");
-    let (status, body) = http(addr, "PUT", &format!("/uploads/{pane}/a.txt"), &bearer, b"a").await;
+    let (status, body) = common::http(addr, "PUT", &format!("/uploads/{pane}/a.txt"), &bearer, b"a").await;
     assert_eq!(status, 201, "{body}");
     let stored: serde_json::Value = serde_json::from_str(&body).unwrap();
     let given = std::fs::read_to_string(&args).unwrap();
@@ -6722,11 +6697,11 @@ async fn a_card_names_a_pane_or_an_artifact_and_lands_in_the_transcript() {
     // The card's page is served under its own id, as a web pane's is.
     std::fs::write(dir.join(".wheel/artifacts/board/index.html"), "<p>card page</p>").unwrap();
     let bearer = format!("Authorization: Bearer {TOKEN}\r\n");
-    let (status, body) = http(addr, "GET", &format!("/artifacts/{id}/"), &bearer, b"").await;
+    let (status, body) = common::http(addr, "GET", &format!("/artifacts/{id}/"), &bearer, b"").await;
     assert_eq!((status, body.as_str()), (200, "<p>card page</p>"));
-    let (status, _) = http(addr, "GET", &format!("/artifacts/{id}/.wheel/wheel.css"), &bearer, b"").await;
+    let (status, _) = common::http(addr, "GET", &format!("/artifacts/{id}/.wheel/wheel.css"), &bearer, b"").await;
     assert_eq!(status, 200);
-    let (status, _) = http(addr, "GET", "/artifacts/k999999/", &bearer, b"").await;
+    let (status, _) = common::http(addr, "GET", "/artifacts/k999999/", &bearer, b"").await;
     assert_eq!(status, 404);
     // The card's page is watched as a web pane's is: a change to its files reloads it.
     std::fs::write(dir.join(".wheel/artifacts/board/index.html"), "<p>changed</p>").unwrap();
@@ -6745,7 +6720,7 @@ async fn a_card_names_a_pane_or_an_artifact_and_lands_in_the_transcript() {
     for n in 0..8 {
         card_reply(&mut ws, 810 + n, &agent, None, Some("board")).await.unwrap();
     }
-    let (status, _) = http(addr, "GET", &format!("/artifacts/{id}/"), &bearer, b"").await;
+    let (status, _) = common::http(addr, "GET", &format!("/artifacts/{id}/"), &bearer, b"").await;
     assert_eq!(status, 404, "the ninth card ends the first card's page");
 
     assert_eq!(card_reply(&mut ws, 803, &agent, Some("p999999"), None).await, Err("no pane p999999".into()));

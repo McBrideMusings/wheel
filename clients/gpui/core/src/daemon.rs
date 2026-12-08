@@ -99,6 +99,12 @@ impl Endpoint {
     pub fn fetch(&self, ask: &wheel_proto::fetch::Ask) -> Result<wheel_proto::fetch::Reply, String> {
         fetch(&self.ws, self.pin(), &self.token, ask)
     }
+    /// Send `body` as `PUT target` to this wheeld, secured as its socket is: wheeld's status and
+    /// the text it answered with. Blocks until answered.
+    pub fn put(&self, target: &str, body: Vec<u8>) -> Result<(u16, String), String> {
+        let config = tls(self.pin(), self.ws.starts_with("wss://")).map_err(|e| e.to_string())?;
+        wheel_proto::fetch::put_blocking(&self.ws, config, &self.token, target, body)
+    }
     /// The certificate pinned for this wheeld, when it has one.
     pub fn pin(&self) -> Option<&str> {
         self.remote.as_ref().map(|r| r.fingerprint.as_str()).filter(|f| !f.is_empty())
@@ -264,6 +270,9 @@ fn unopened(error: &anyhow::Error, endpoint: &Endpoint, enroll: impl FnOnce(&str
 /// What a subscriber hands the connection thread.
 enum Out {
     Frame(u32, String),
+    /// Subscriber `n`'s answer to render `id`: `body` (a PNG, or a movie with `film`'s frames and
+    /// milliseconds) goes to wheeld as `PUT /render/<id>`; a refusal goes back through `back`.
+    Put { n: u32, id: u64, film: Option<(u64, u64)>, body: Vec<u8>, back: Outbox },
     Join(u32, fmpsc::UnboundedSender<Event>),
     Leave(u32),
     /// Close the socket and read the server list again: its server was taken off the app's
@@ -288,6 +297,13 @@ impl Outbox {
             Out::Frame(_, text) => mpsc::SendError(text),
             _ => mpsc::SendError(String::new()),
         })
+    }
+
+    /// Answer wheeld's render `id` with `body`, a PNG (or with `film`, a movie and its frames and
+    /// milliseconds): the bytes go over HTTP, never in a socket frame. When they cannot be
+    /// delivered, wheeld hears `render_refused` with why.
+    pub fn put_render(&self, id: u64, film: Option<(u64, u64)>, body: Vec<u8>) {
+        let _ = self.put(Out::Put { n: self.n, id, film, body, back: self.clone() });
     }
 
     /// This subscriber is done: what only it held on wheeld (an agent stream, a feed, a process
@@ -343,6 +359,9 @@ pub enum Event {
     /// checking `Offer::has` first. The connection answers the request itself with an `error`
     /// carrying `req`, as wheeld would.
     Refused { op: String },
+    /// wheeld's `render_pane` `id` that no window draws now: this subscriber draws `pane` alone,
+    /// in a window nobody sees, and answers it (`rendered` or `render_refused` with this `id`).
+    DrawAlone { id: u64, pane: String, full: bool },
 }
 
 /// A window's events, held from `Up` until the `status` that follows it (or the link going down)
@@ -457,11 +476,32 @@ fn take(hub: &mut Hub, out: Out, live: Option<(&mut Socket, &wheel_proto::Offer,
         Out::Close(why) => return Err(Ended::Lost { was_up: true, reason: Event::Down(why) }),
         Out::Leave(n) => {
             let undo = hub.router.leave(n);
+            tell_owed(hub);
             if let Some((ws, _, unsent)) = live {
                 for text in undo {
                     write(ws, unsent, text)?;
                 }
             }
+        }
+        Out::Put { n, id, film, body, back } => {
+            hub.router.answered(id);
+            let up = hub.up.clone();
+            std::thread::spawn(move || {
+                let target = wheel_proto::render_target(id, film);
+                let bytes = body.len();
+                let delivered = match up {
+                    None => Err("the link to wheeld is down".to_owned()),
+                    Some(endpoint) => match endpoint.put(&target, body) {
+                        Ok((204, _)) => Ok(()),
+                        Ok((status, why)) => Err(format!("wheeld refused the picture ({status}): {why}")),
+                        Err(why) => Err(format!("the picture did not reach wheeld: {why}")),
+                    },
+                };
+                if let Err(message) = delivered {
+                    eprintln!("wheel-gpui: render {id} of subscriber {n}, {bytes} bytes: {message}");
+                    let _ = back.send(frame(&ClientMsg::RenderRefused { id, message }));
+                }
+            });
         }
         Out::Frame(n, text) => {
             let Some((ws, offer, unsent)) = live else { return Ok(()) };
@@ -474,9 +514,17 @@ fn take(hub: &mut Hub, out: Out, live: Option<(&mut Socket, &wheel_proto::Offer,
                 crate::route::Outgoing::Hold => {}
                 crate::route::Outgoing::Answer(message) => hub.tell(n, Event::Message(message)),
             }
+            tell_owed(hub);
         }
     }
     Ok(())
+}
+
+/// Hand each subscriber the events the router owes it.
+fn tell_owed(hub: &mut Hub) {
+    for (n, event) in hub.router.take_tells() {
+        hub.tell(n, event);
+    }
 }
 
 fn json_status(req: u64) -> String {

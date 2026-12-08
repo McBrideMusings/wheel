@@ -273,6 +273,8 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                 entry.group.lose_link();
             }
             Event::Refused { op } => log(format!("server {key}: refused `{op}`")),
+            // Only a window that offered to render is handed one.
+            Event::DrawAlone { .. } => {}
             Event::Message(message) => {
                 if let ServerMsg::Status { host, .. } = message.as_ref() {
                     if !host.name.is_empty() {

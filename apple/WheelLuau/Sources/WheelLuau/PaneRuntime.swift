@@ -117,6 +117,11 @@ public final class PaneRuntime {
     public private(set) var mounted = false
     /// Times `view` ran.
     public private(set) var viewRuns = 0
+    /// The Canvas images the last `view` or `flush` named, held until the next one: the caller's tree holds them from when it
+    /// takes the result (`CanvasImages`).
+    private var images: [CanvasImage] = []
+    /// Whether the value being converted is a view tree, whose buffers become `CanvasImages` keys.
+    private var drawing = false
     /// The feed keys the mounted view's live computations read, after the last `view` or `flush`.
     public private(set) var feeds: [String] = []
     /// Entries the measure cache holds before it is cleared.
@@ -184,6 +189,7 @@ public final class PaneRuntime {
     /// A view that binds a `ui.state`, `ui.computed` or `ui.each` is mounted: it runs once, every node it returned carries a
     /// handle, and later changes come from `flush`. Calling `view` again mounts it again from the top.
     public func view(_ data: JSONValue = .object([:])) throws -> PaneNode {
+        images = []
         pushInternal("mount")
         guard push(function: "view") else {
             pop(1)
@@ -200,6 +206,8 @@ public final class PaneRuntime {
         pop(1)
         let value: JSONValue
         do {
+            drawing = true
+            defer { drawing = false }
             value = try json(at: -1)
         } catch {
             pop(1)
@@ -211,7 +219,11 @@ public final class PaneRuntime {
         }
         mounted = bound
         feeds = []
-        if bound { feeds = try flush().feeds }
+        if bound {
+            let drawn = images
+            feeds = try flush().feeds
+            images = drawn + images
+        }
         return node
     }
 
@@ -219,6 +231,7 @@ public final class PaneRuntime {
     /// names an outside source first marked changed: `feed:<FeedRead.key>` or `size:<canvas key>`.
     public func flush(changed source: String? = nil) throws -> Changes {
         guard mounted else { return Changes(ops: [], feeds: []) }
+        images = []
         pushInternal("flush")
         if let source { push(.string(source)) } else { lua_pushnil(L) }
         try call(args: 1, results: 2)
@@ -226,6 +239,8 @@ public final class PaneRuntime {
         let ops: JSONValue
         let live: JSONValue
         do {
+            drawing = true
+            defer { drawing = false }
             ops = try json(at: -2)
             live = try json(at: -1)
         } catch {
@@ -1337,6 +1352,20 @@ public final class PaneRuntime {
         return found
     }
 
+    /// The buffer at `index`: a view tree names it by its bytes' hash and holds the bytes beside it; any other value (a state, an
+    /// action's arguments) holds base64, the one way JSON holds bytes. Kept out of `json(at:)` so its locals do not grow every
+    /// frame of that recursion.
+    @inline(never)
+    private func buffer(at index: Int32) -> JSONValue {
+        var length = 0
+        guard let bytes = lua_tobuffer(L, index, &length) else { return .null }
+        let data = Data(bytes: bytes, count: length)
+        guard drawing else { return .string(data.base64EncodedString()) }
+        let (key, image) = CanvasImages.put(data)
+        images.append(image)
+        return .object(["image": .string(key)])
+    }
+
     private func json(at index: Int32, depth: Int, visited: inout Int, limit: Int, inCanvas: Bool) throws -> JSONValue {
         visited += 1
         guard visited <= limit else { throw inCanvas ? TooLarge(canvas: true) : TooLarge() }
@@ -1345,10 +1374,7 @@ public final class PaneRuntime {
         case LUA_TBOOLEAN.rawValue: return .bool(lua_toboolean(L, index) != 0)
         case LUA_TNUMBER.rawValue: return .number(lua_tonumberx(L, index, nil))
         case LUA_TSTRING.rawValue: return string(at: index, in: L).map(JSONValue.string) ?? .null
-        case LUA_TBUFFER.rawValue:
-            var length = 0
-            guard let bytes = lua_tobuffer(L, index, &length) else { return .null }
-            return .string(Data(bytes: bytes, count: length).base64EncodedString())
+        case LUA_TBUFFER.rawValue: return buffer(at: index)
         case LUA_TTABLE.rawValue:
             guard depth < Self.maxDepth else { throw TooLarge() }
             lua_checkstack(L, 4)

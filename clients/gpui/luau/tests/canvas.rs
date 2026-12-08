@@ -2,7 +2,6 @@ mod common;
 
 use std::collections::HashMap;
 
-use base64::Engine;
 use common::*;
 use serde_json::{Value as Json, json};
 use wheel_luau::{CanvasFont, Design};
@@ -184,25 +183,32 @@ fn set_canvas_size_changes_what_draw_gets_and_reports_change() {
 }
 
 #[test]
-fn draw_image_sends_the_buffer_as_base64() {
-    let node = pane(
+fn draw_image_names_the_buffer_by_its_hash_and_holds_its_bytes() {
+    let mut runtime = pane(
         r#"
         local data = buffer.create(8)
         for i = 0, 7 do buffer.writeu8(data, i, i * 10) end
         ctx:drawImage({ width = 2, height = 1, data = data }, 3, 4)
         ctx:drawImage({ width = 2, height = 1, data = data }, 3, 4, 20, 10)
         "#,
-    )
-    .view(&null())
-    .unwrap();
-    let bytes = base64::engine::general_purpose::STANDARD.encode([0u8, 10, 20, 30, 40, 50, 60, 70]);
+    );
+    let node = runtime.view(&null()).unwrap();
+    let pixels = [0u8, 10, 20, 30, 40, 50, 60, 70];
+    let image = json!({"image": wheel_luau::images::key_of(&pixels)});
     same(
         &Json::Array(commands(&node)),
         json!([
-            ["drawImage", bytes, 2, 1, 3, 4, 2, 1],
-            ["drawImage", bytes, 2, 1, 3, 4, 20, 10],
+            ["drawImage", image, 2, 1, 3, 4, 2, 1],
+            ["drawImage", image, 2, 1, 3, 4, 20, 10],
         ]),
     );
+    let key = image["image"].as_str().unwrap();
+    let mut tree = wheel_luau::tree::ViewTree::default();
+    tree.reconcile(&node);
+    drop(runtime);
+    assert_eq!(wheel_luau::images::get(key).as_deref(), Some(&pixels[..]), "the tree holds the bytes the commands name");
+    drop(tree);
+    assert!(wheel_luau::images::get(key).is_none(), "nothing draws them, so they are gone");
 }
 
 #[test]
