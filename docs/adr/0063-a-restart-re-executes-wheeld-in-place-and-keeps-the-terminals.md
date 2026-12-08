@@ -9,3 +9,5 @@ The alternative was a separate process holding the PTYs, as tmux, Zellij and shp
 The Linux host's `wheeld` (ADR-0058) still restarts its `systemd --user` unit, which ends the terminals there.
 
 Supersedes ADR-0020 where it says a restart ends every terminal: a restart now ends only agents and connections.
+
+ADR-0069 supersedes the Linux host's sentence: its `wheeld` re-executes in place too, unless its unit changed.

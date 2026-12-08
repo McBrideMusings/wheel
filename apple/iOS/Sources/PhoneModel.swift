@@ -42,6 +42,11 @@ final class PhoneModel {
     /// The address being dialled has answered since it was picked; one that never did makes way for the next.
     @ObservationIgnored private var addressAnswered = false
     private(set) var connection: DaemonClient.Connection = .connecting
+    /// The server said it is stopping and has not answered again: home reads it as restarting,
+    /// not unreachable, for `restartGrace`, the 30 s a staged version gets before it is rolled back
+    /// and a few more.
+    private(set) var restarting = false
+    private static let restartGrace: Duration = .seconds(45)
     /// Set when the Mac presented a certificate other than the one the pairing pins.
     private(set) var certificateMismatch = false
     /// Set when the Mac refused the saved credential (the device was revoked there); the phone
@@ -636,6 +641,7 @@ final class PhoneModel {
                 voice.end("Voice mode ended: the connection to the Mac dropped.")
             }
             if case .connected = state {
+                restarting = false
                 settingListReq = nil
                 settingChangeReqs = [:]
                 for tray in trays.values { tray.connected() }
@@ -845,8 +851,17 @@ final class PhoneModel {
             Log.info("pane \(pane) info (\(kind)): \(fields.count) fields")
         case let .toast(id, level, _, _):
             Log.info("toast \(id) (\(level.rawValue)) not shown: the phone has no toast surface")
-        case .toastClear, .stopping:
+        case .toastClear:
             break
+        case .stopping:
+            Log.info("server is stopping; read as restarting for \(Self.restartGrace)")
+            restarting = true
+            Task { [weak self] in
+                try? await Task.sleep(for: Self.restartGrace)
+                guard let self, restarting, !isConnected else { return }
+                Log.info("server did not answer within \(Self.restartGrace) of stopping")
+                restarting = false
+            }
         case let .agentNotice(agent, notice):
             chats[agent]?.notice = notice
         case let .agent(agent, event):

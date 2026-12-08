@@ -1622,6 +1622,7 @@ impl Client {
         for (key, rect) in placed.hosts.iter().filter(|(_, rect)| sidebar::in_list(*rect, r)) {
             let group = groups.iter().find(|g| &g.key == key);
             let up = group.is_none_or(|g| g.up);
+            let restarting = group.is_some_and(|g| g.restarting);
             let colour = if up { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY };
             let name = host_name(&groups, key);
             let folded = self.win.sidebar_collapsed.contains(key);
@@ -1629,11 +1630,18 @@ impl Client {
             let [new, fold] = sidebar::heading_buttons(*rect);
             let button = |id: String, at: Rect, tip: &'static str| div().id(gpui::SharedString::from(id)).tooltip(crate::tooltip::tip(tip)).absolute().left(px(at.x - rect.x)).top(px(at.y - rect.y)).w(px(at.w)).h(px(at.h))
                 .flex().items_center().justify_center().rounded(px(at.w / 2.)).cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)));
-            let (new_host, fold_host) = (key.clone(), key.clone());
+            let (new_host, fold_host, menu_host) = (key.clone(), key.clone(), key.clone());
             inner = inner.child(div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).group(hover.clone())
+                // A right press offers the host's menu: Restart Server and Remove Host.
+                .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.open_space_menu(&format!("host:{menu_host}"), f32::from(e.position.x), f32::from(e.position.y));
+                    cx.notify();
+                }))
                 .child(div().size_full().px(px(10.)).pr(px(2. * sidebar::HEAD_BUTTON + 8.)).flex().items_center().gap(px(8.))
                     .child(div().w(px(racks::desktop::SIDEBAR_TILE)).flex_none().flex().justify_center().children(self.symbol(group.map_or("laptopcomputer", |g| g.icon()), 14., colour)))
-                    .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(colour)).child(lit(&name, &query))))
+                    .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(colour)).child(lit(&name, &query)))
+                    .when(restarting, |d| d.child(div().flex_none().text_size(px(11.5)).text_color(rgb(racks::TEXT_TERTIARY)).child("Restarting…"))))
                 .when(up, |d| d.child(button(format!("sidebar-host-new-{key}"), new, "New Session")
                     .invisible().group_hover(hover.clone(), |s| s.visible())
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {

@@ -63,6 +63,17 @@ actions!(
         MoveEnd,
         MovePageUp,
         MovePageDown,
+        SelectPageUp,
+        SelectPageDown,
+        ScrollToBeginningOfDocument,
+        ScrollToEndOfDocument,
+        MoveToBeginningOfParagraph,
+        MoveToEndOfParagraph,
+        SelectToBeginningOfParagraph,
+        SelectToEndOfParagraph,
+        Transpose,
+        OpenLine,
+        Yank,
         SelectAll,
         SelectToStartOfLine,
         SelectToEndOfLine,
@@ -99,10 +110,43 @@ pub enum InputEvent {
 
 pub(super) const CONTEXT: &str = "Input";
 
+/// The text the last kill (⌃K, ⌘⌫) took, which Yank (⌃Y) puts back; one for the whole app, as in AppKit.
+#[derive(Clone)]
+struct KillBuffer(String);
+
+impl gpui::Global for KillBuffer {}
+
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, Some(CONTEXT)),
         KeyBinding::new("delete", Delete, Some(CONTEXT)),
+        // A binding matches its modifiers exactly, so held Shift needs its own; AppKit's
+        // StandardKeyBinding.dict maps ⇧⌫ and ⇧⌦ to the plain deletes, and the Control keys below
+        // to its Emacs moves.
+        KeyBinding::new("shift-backspace", Backspace, Some(CONTEXT)),
+        KeyBinding::new("shift-delete", Delete, Some(CONTEXT)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("ctrl-backspace", Backspace, Some(CONTEXT)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("ctrl-h", Backspace, Some(CONTEXT)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("ctrl-d", Delete, Some(CONTEXT)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("ctrl-k", DeleteToEndOfLine, Some(CONTEXT)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("ctrl-y", Yank, Some(CONTEXT)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("ctrl-t", Transpose, Some(CONTEXT)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("ctrl-o", OpenLine, Some(CONTEXT)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("ctrl-b", MoveLeft, Some(CONTEXT)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("ctrl-f", MoveRight, Some(CONTEXT)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("ctrl-p", MoveUp, Some(CONTEXT)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("ctrl-n", MoveDown, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-backspace", DeleteToBeginningOfLine, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
@@ -124,6 +168,8 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("right", MoveRight, Some(CONTEXT)),
         KeyBinding::new("pageup", MovePageUp, Some(CONTEXT)),
         KeyBinding::new("pagedown", MovePageDown, Some(CONTEXT)),
+        KeyBinding::new("shift-pageup", SelectPageUp, Some(CONTEXT)),
+        KeyBinding::new("shift-pagedown", SelectPageDown, Some(CONTEXT)),
         KeyBinding::new("tab", IndentInline, Some(CONTEXT)),
         KeyBinding::new("shift-tab", OutdentInline, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
@@ -138,7 +184,14 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("shift-right", SelectRight, Some(CONTEXT)),
         KeyBinding::new("shift-up", SelectUp, Some(CONTEXT)),
         KeyBinding::new("shift-down", SelectDown, Some(CONTEXT)),
+        // AppKit's Home and End scroll the document and leave the caret where it is.
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("home", ScrollToBeginningOfDocument, Some(CONTEXT)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("end", ScrollToEndOfDocument, Some(CONTEXT)),
+        #[cfg(not(target_os = "macos"))]
         KeyBinding::new("home", MoveHome, Some(CONTEXT)),
+        #[cfg(not(target_os = "macos"))]
         KeyBinding::new("end", MoveEnd, Some(CONTEXT)),
         KeyBinding::new("shift-home", SelectToStartOfLine, Some(CONTEXT)),
         KeyBinding::new("shift-end", SelectToEndOfLine, Some(CONTEXT)),
@@ -200,6 +253,14 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("ctrl-left", MoveToPreviousWord, Some(CONTEXT)),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-right", MoveToNextWord, Some(CONTEXT)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("alt-up", MoveToBeginningOfParagraph, Some(CONTEXT)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("alt-down", MoveToEndOfParagraph, Some(CONTEXT)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("alt-shift-up", SelectToBeginningOfParagraph, Some(CONTEXT)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("alt-shift-down", SelectToEndOfParagraph, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-shift-up", SelectToStart, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
@@ -275,6 +336,8 @@ pub struct InputState {
     pub(super) searchable: bool,
     /// Range for save the selected word, use to keep word range when drag move.
     pub(super) selected_word_range: Option<Selection>,
+    /// A triple-click's drag, which extends the selection by whole paragraphs.
+    pub(super) selecting_paragraphs: bool,
     pub(super) selection_reversed: bool,
     /// The marked range is the temporary insert text on IME typing.
     pub(super) ime_marked_range: Option<Selection>,
@@ -376,6 +439,7 @@ impl InputState {
             search_panel: None,
             searchable: false,
             selected_word_range: None,
+            selecting_paragraphs: false,
             selection_reversed: false,
             ime_marked_range: None,
             input_bounds: Bounds::default(),
@@ -1051,6 +1115,7 @@ impl InputState {
         cx: &mut Context<Self>,
     ) {
         if !self.selected_range.is_empty() {
+            self.kill(self.selected_range.start..self.selected_range.end, cx);
             self.replace_text_in_range(None, "", window, cx);
             self.pause_blink_cursor(cx);
             return;
@@ -1060,6 +1125,7 @@ impl InputState {
         if offset == self.cursor() {
             offset = offset.saturating_sub(1);
         }
+        self.kill(offset..self.cursor(), cx);
         self.replace_text_in_range_silent(
             Some(self.range_to_utf16(&(offset..self.cursor()))),
             "",
@@ -1076,6 +1142,7 @@ impl InputState {
         cx: &mut Context<Self>,
     ) {
         if !self.selected_range.is_empty() {
+            self.kill(self.selected_range.start..self.selected_range.end, cx);
             self.replace_text_in_range(None, "", window, cx);
             self.pause_blink_cursor(cx);
             return;
@@ -1085,6 +1152,7 @@ impl InputState {
         if offset == self.cursor() {
             offset = (offset + 1).clamp(0, self.text.len());
         }
+        self.kill(self.cursor()..offset, cx);
         self.replace_text_in_range_silent(
             Some(self.range_to_utf16(&(self.cursor()..offset))),
             "",
@@ -1092,6 +1160,52 @@ impl InputState {
             cx,
         );
         self.pause_blink_cursor(cx);
+    }
+
+    /// Keep `range`'s text for Yank, in the app-wide kill buffer AppKit keeps apart from the
+    /// clipboard.
+    fn kill(&self, range: Range<usize>, cx: &mut Context<Self>) {
+        if !range.is_empty() {
+            cx.set_global(KillBuffer(self.text.slice(range).to_string()));
+        }
+    }
+
+    /// Put back the text the last kill took (AppKit's yank:), over the selection.
+    pub(super) fn yank(&mut self, _: &Yank, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(KillBuffer(text)) = cx.try_global::<KillBuffer>().cloned() else {
+            return;
+        };
+        self.replace_text_in_range(None, &text, window, cx);
+        self.pause_blink_cursor(cx);
+    }
+
+    /// Swap the characters on each side of the caret, a line break included, or the two before
+    /// it at the end of a line, and leave the caret after both (AppKit's transpose:).
+    pub(super) fn transpose(&mut self, _: &Transpose, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.selected_range.is_empty() {
+            return;
+        }
+        let cursor = self.cursor();
+        let at_line_end = matches!(self.text.char_at(cursor), None | Some('\n') | Some('\r'));
+        let (mid, end) = if at_line_end {
+            (self.previous_boundary(cursor), cursor)
+        } else {
+            (cursor, self.next_boundary(cursor))
+        };
+        let start = self.previous_boundary(mid);
+        if start == mid || mid == end {
+            return;
+        }
+        let swapped = format!("{}{}", self.text.slice(mid..end), self.text.slice(start..mid));
+        self.replace_text_in_range(Some(self.range_to_utf16(&(start..end))), &swapped, window, cx);
+        self.pause_blink_cursor(cx);
+    }
+
+    /// Put a line break after the caret and leave the caret before it (AppKit's ⌃O).
+    pub(super) fn open_line(&mut self, _: &OpenLine, window: &mut Window, cx: &mut Context<Self>) {
+        let start = self.selected_range.start;
+        self.replace_text_in_range(None, "\n", window, cx);
+        self.move_to(start, None, cx);
     }
 
     pub(super) fn delete_previous_word(
@@ -1228,6 +1342,12 @@ impl InputState {
             return;
         }
 
+        // Triple click selects the paragraph, as AppKit's text views do.
+        if event.button == MouseButton::Left && event.click_count >= 3 {
+            self.select_paragraph(offset, cx);
+            return;
+        }
+
         // Show Mouse context menu
         if event.button == MouseButton::Right {
             self.handle_right_click_menu(event, offset, window, cx);
@@ -1252,6 +1372,7 @@ impl InputState {
         }
         self.selecting = false;
         self.selected_word_range = None;
+        self.selecting_paragraphs = false;
     }
 
     pub(super) fn on_mouse_move(
@@ -1635,6 +1756,9 @@ impl InputState {
             if self.selected_range.end < word_range.end {
                 self.selected_range.end = word_range.end;
             }
+        }
+        if self.selecting_paragraphs {
+            self.extend_to_paragraphs();
         }
         if self.selected_range.is_empty() {
             self.update_preferred_column();

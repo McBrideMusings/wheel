@@ -292,8 +292,11 @@ impl RenderOnce for Input {
                     .on_action(window.listener_for(&self.state, InputState::cut))
                     .on_action(window.listener_for(&self.state, InputState::undo))
                     .on_action(window.listener_for(&self.state, InputState::redo))
+                    .on_action(window.listener_for(&self.state, InputState::yank))
+                    .on_action(window.listener_for(&self.state, InputState::transpose))
                     .when(state.mode.is_multi_line(), |this| {
-                        this.on_action(window.listener_for(&self.state, InputState::indent_inline))
+                        this.on_action(window.listener_for(&self.state, InputState::open_line))
+                            .on_action(window.listener_for(&self.state, InputState::indent_inline))
                             .on_action(window.listener_for(&self.state, InputState::outdent_inline))
                             .on_action(window.listener_for(&self.state, InputState::indent_block))
                             .on_action(window.listener_for(&self.state, InputState::outdent_block))
@@ -313,6 +316,28 @@ impl RenderOnce for Input {
                     .on_action(window.listener_for(&self.state, InputState::select_down))
                     .on_action(window.listener_for(&self.state, InputState::page_up))
                     .on_action(window.listener_for(&self.state, InputState::page_down))
+                    .on_action(window.listener_for(&self.state, InputState::select_page_up))
+                    .on_action(window.listener_for(&self.state, InputState::select_page_down))
+                    .on_action(window.listener_for(
+                        &self.state,
+                        InputState::scroll_to_beginning_of_document,
+                    ))
+                    .on_action(
+                        window.listener_for(&self.state, InputState::scroll_to_end_of_document),
+                    )
+                    .on_action(
+                        window.listener_for(&self.state, InputState::move_to_beginning_of_paragraph),
+                    )
+                    .on_action(
+                        window.listener_for(&self.state, InputState::move_to_end_of_paragraph),
+                    )
+                    .on_action(window.listener_for(
+                        &self.state,
+                        InputState::select_to_beginning_of_paragraph,
+                    ))
+                    .on_action(
+                        window.listener_for(&self.state, InputState::select_to_end_of_paragraph),
+                    )
                     .on_action(
                         window.listener_for(&self.state, InputState::on_action_go_to_definition),
                     )

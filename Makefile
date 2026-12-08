@@ -6,7 +6,7 @@ ROOT := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 PROJECT_TOOLS := $(ROOT)/.claude/skills/project-verify/tools
 
 .PHONY: help build-server dev test chat-lib test-rust test-fast test-wheelkit test-wheelui test-wheelluau test-scripts vet fmt kill \
-	deploy-client deploy-dev restart-server restart-server-dev deploy-linux restart-server-linux deploy-linux-plugins deploy-phone deploy-phone-ota ios-check \
+	deploy-client deploy-dev restart-server restart-server-dev deploy-linux add-linux-host restart-server-linux deploy-linux-plugins deploy-phone deploy-phone-ota ios-check \
 	grid-motion idle-chat lsregister-prune icon-render \
 	snapshot-deploy-client snapshot-deploy-dev snapshot-deploy-linux
 
@@ -90,6 +90,9 @@ snapshot-deploy-linux:
 
 deploy-linux-plugins: ## Build this Mac's machine plugins (~/.wheel/plugins) for the Linux host and install them there
 	bash $(ROOT)/tools/linux-server.sh plugins
+
+add-linux-host: ## Put Wheel on a new Linux host over ssh (HOST=user@box): deploy and start wheeld there, give it this Mac's plugins, list it in the CLI and the Mac app
+	bash $(ROOT)/tools/snapshot-run.sh release bash tools/add-linux-host.sh "$(HOST)"
 
 restart-server-linux: ## Run the staged wheeld on each Linux host: a running one re-executes in place and keeps its terminals; one that does not answer as the new version is rolled back
 	bash $(ROOT)/tools/linux-server.sh restart

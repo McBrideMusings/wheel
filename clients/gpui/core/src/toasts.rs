@@ -166,6 +166,9 @@ pub struct Sources {
     pub rolled_back_to: Option<String>,
     /// wheeld is unreachable for this reason and no restart is expected.
     pub unreachable: Option<String>,
+    /// The name of the remote server this window shows, which said it is stopping and has not
+    /// answered again within `directory::RESTART_GRACE`.
+    pub restarting: Option<String>,
     /// wheeld's last refusal of a layout op this window sent.
     pub layout_error: Option<String>,
 }
@@ -198,6 +201,8 @@ pub fn stack(sources: &Sources, posted: &[Toast], pane_exists: impl Fn(&str) -> 
             countdown: Some((offer.from, offer.deadline)),
             ..Toast::notice("rollback", Level::Warning, "Rolling back", Dismiss::Posted, false)
         });
+    } else if let Some(name) = &sources.restarting {
+        list.push(Toast::notice("restarting", Level::Notice, format!("{name} is restarting"), Dismiss::Posted, false));
     } else if let Some(reason) = &sources.unreachable {
         list.push(Toast::notice("unreachable", Level::Warning, format!("wheeld unreachable: {reason}. Retrying every 2 seconds."), Dismiss::Posted, false));
     }
@@ -284,6 +289,9 @@ mod tests {
         assert_eq!(list.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["rollback", "rolled-back"]);
         assert_eq!((list[0].text.as_str(), list[0].actions[0].title, list[0].closable, list[0].countdown), ("Rolling back", "Cancel", false, Some((10, 20))));
         assert_eq!((list[1].text.as_str(), list[1].closable), ("Rolled back to v0", true));
+        let restarting = Sources { restarting: Some("dev".into()), ..Sources::default() };
+        let list = stack(&restarting, &[], |_| false);
+        assert_eq!((list[0].id.as_str(), list[0].text.as_str(), list[0].closable), ("restarting", "dev is restarting", false));
         let down = Sources { unreachable: Some("refused".into()), ..Sources::default() };
         let list = stack(&down, &[], |_| false);
         assert_eq!((list[0].id.as_str(), list[0].text.as_str(), list[0].closable), ("unreachable", "wheeld unreachable: refused. Retrying every 2 seconds.", false));

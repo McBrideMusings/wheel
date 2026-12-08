@@ -957,7 +957,10 @@ impl Client {
                         // wheeld is restarting, or stopping for good: a stop this app asked for is
                         // the second; anything else is waited for instead of being called a crash.
                         ServerMsg::Stopping => {
-                            server::stopping();
+                            // Another machine's wheeld is followed by the directory instead.
+                            if self.on_local_server() {
+                                server::stopping();
+                            }
                             return false;
                         }
                         ServerMsg::AgentQueued { req, agent, turn } => self.on_queued(*req, agent, *turn),

@@ -634,6 +634,15 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
     },
+    /// Run the version a deploy staged on this host: its own restart step moves `current` to it,
+    /// re-executes wheeld in place (every client hears `stopping` first) and rolls back when the
+    /// new version does not answer within 30 s. Replies `ok` once the step has started, before it
+    /// stops wheeld; refused on a host with no staged version beside wheeld (a Mac, whose app
+    /// restarts its own). Local clients only, an ssh tunnel's included.
+    ServerUpdate {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+    },
     /// Ask only what the daemon offers (ADR-0050): its protocol, compatibility level and ops, as
     /// `status` carries them, without the state `status` gathers. A client checks it can talk to
     /// the daemon with this.
@@ -4686,6 +4695,10 @@ pub struct HostAccess {
     /// `<os>_<arch>` in Go's words, such as `darwin_arm64` or `linux_amd64`.
     #[serde(default)]
     pub platform: String,
+    /// The source hash of the version a deploy staged beside this wheeld and `server_update`
+    /// would run; None on a host that stages none (a Mac). Equal to `source` once it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staged: Option<String>,
     /// The process id. A restart that re-executes wheeld in place keeps it.
     #[serde(default)]
     pub pid: u32,

@@ -177,12 +177,17 @@ impl Client {
             self.toast_sources.server_restart_available = false;
             self.toast_sources.rollback_offer = None;
             self.toast_sources.rolled_back_to = None;
+            // The directory follows the same connection: it heard `stopping` and keeps the server
+            // drawn as restarting until it answers or `RESTART_GRACE` runs out.
+            let restarting = crate::directory::groups().into_iter().find(|g| g.key == self.server() && g.restarting).map(|g| g.name);
             self.toast_sources.unreachable = match &self.link {
-                Link::Down(reason) => Some(reason.clone()),
+                Link::Down(reason) if restarting.is_none() => Some(reason.clone()),
                 _ => None,
             };
+            self.toast_sources.restarting = restarting;
             return;
         }
+        self.toast_sources.restarting = None;
         let Some((offer, rolled, expected, available, busy)) = super::server::with(|s| {
             (s.watch.rollback_offer.clone(), s.watch.rolled_back_to.clone(), s.watch.restart_expected, s.control.available(), s.busy.is_some())
         }) else {
