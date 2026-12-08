@@ -10,4 +10,4 @@ The Linux host's `wheeld` (ADR-0058) still restarts its `systemd --user` unit, w
 
 Supersedes ADR-0020 where it says a restart ends every terminal: a restart now ends only agents and connections.
 
-ADR-0068 supersedes the Linux host's sentence: its `wheeld` re-executes in place too, unless its unit changed.
+ADR-0069 supersedes the Linux host's sentence: its `wheeld` re-executes in place too, unless its unit changed.

@@ -1,4 +1,4 @@
-# ADR-0068: A remote server restarts from the app, and every client sees it restarting
+# ADR-0069: A remote server restarts from the app, and every client sees it restarting
 
 A Linux host's `wheeld` (ADR-0058) restarts through one step that ships with each staged version, `daemon/linux/wheel-restart`: it points `current` at `staged`, re-executes the running `wheeld` in place (ADR-0063), waits 30 s for `wheel status` to report the staged source, and otherwise moves `current` back and starts the version that ran before. `make restart-server-linux` runs it over ssh after a deploy. `wheeld` runs it too, for the `server_update` op, in a transient `systemd --user` unit (`<instance>-update`), so the step outlives the process it re-executes, and the unit's fixed name refuses a second update while one runs. `wheel restart --staged` sends the op, and so does the Mac app's Restart Server, from a remote host's menu in the sidebar or the session picker. The menu item reads Restart to Update when `status`'s `host.staged` differs from `host.source`.
 
