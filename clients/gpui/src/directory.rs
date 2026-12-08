@@ -141,8 +141,9 @@ fn sync(cx: &mut App) {
         gone
     });
     for key in &gone {
-        log(format!("server {key}: no longer listed; dropped"));
-        crate::close_connection(key);
+        let why = if list.iter().any(|s| &s.id == key) { "this server was turned off in the app" } else { "this server was removed from the app" };
+        log(format!("server {key}: {why}; dropped"));
+        crate::close_connection(key, why);
     }
     // A server listed already keeps its connection, so its Keychain credential is not read again.
     let listed = |id: &str| ENTRIES.with(|e| e.borrow().iter().any(|e| e.group.key == id));

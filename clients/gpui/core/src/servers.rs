@@ -123,6 +123,21 @@ fn credential_get(store: &Store, id: &str) -> Result<String> {
     }
 }
 
+/// Security.framework's `errSecItemNotFound`.
+const ITEM_NOT_FOUND: i32 = -25300;
+
+/// The credential kept under `id`, None when none is; any other failure to read it is an error.
+fn credential_find(store: &Store, id: &str) -> Result<Option<String>> {
+    match store {
+        Store::Keychain => match security_framework::passwords::get_generic_password(KEYCHAIN_SERVICE, id) {
+            Ok(bytes) => String::from_utf8(bytes).map(Some).context("the credential is not text"),
+            Err(e) if e.code() == ITEM_NOT_FOUND => Ok(None),
+            Err(e) => Err(e).with_context(|| format!("reading {id}'s credential from the Keychain")),
+        },
+        Store::File(file) => Ok(read_map(file)?.remove(id)),
+    }
+}
+
 fn credential_set(store: &Store, id: &str, credential: &str) -> Result<()> {
     match store {
         Store::Keychain => security_framework::passwords::set_generic_password(KEYCHAIN_SERVICE, id, credential.as_bytes()).context("keeping the credential in the Keychain"),
@@ -205,7 +220,7 @@ pub fn endpoint(server: &Server, current: Option<&str>) -> Result<Endpoint> {
         Route::Ssh => Ok(Endpoint::ssh(&address.url, &server.id)),
         Route::Tailnet => {
             // With no credential the dial is refused, and a refused tailnet dial enrolls again.
-            let credential = credential_get(&store(), &Route::tailnet_credential(&server.id)).unwrap_or_default();
+            let credential = credential_find(&store(), &Route::tailnet_credential(&server.id))?.unwrap_or_default();
             Endpoint::tailnet(&address.url, &server.id, &credential).with_context(|| format!("{} is not a tailnet address", address.url))
         }
         Route::Https => {
@@ -239,7 +254,7 @@ pub fn pair(file: &std::path::Path, code: &str, device_name: &str, address: Opti
     }
     let fingerprint = code.cert_sha256.to_ascii_lowercase();
     let ws = socket(&format!("{url}?pair={}&name={}", escape(&code.token), escape(device_name)), Some(&fingerprint))?;
-    keep_paired(file, ws, Address { route: Route::Https, url, fingerprint, device: String::new() })
+    keep_paired(file, ws, Address { route: Route::Https, url, fingerprint, device: String::new() }, false)
 }
 
 /// Take the server `id` off the list in `file` and forget its credentials. The server still lists
@@ -260,7 +275,9 @@ pub fn remove(file: &std::path::Path, id: &str) -> Result<()> {
 /// `id`: Tailscale vouches for this machine, so the node gives a fresh credential with no code.
 /// Blocks on the network: run it off the main thread.
 pub fn enroll_tailnet(id: &str, url: &str) -> Result<()> {
-    let server = add_tailnet(&default_file(), url, &device_name())?;
+    let file = default_file();
+    anyhow::ensure!(load(&file).iter().any(|s| s.id == id), "server {id} is no longer listed");
+    let server = add_tailnet(&file, url, &device_name(), true)?;
     anyhow::ensure!(server.id == id, "{url} now answers as server {}, not {id}", server.id);
     Ok(())
 }
@@ -277,14 +294,16 @@ pub fn device_name() -> String {
 
 /// Add the wheeld at the tailnet address `url` as `device_name`: it asks for no code, since
 /// Tailscale says who this is. Blocks on the network: run it off the main thread.
-fn add_tailnet(file: &std::path::Path, url: &str, device_name: &str) -> Result<Server> {
+fn add_tailnet(file: &std::path::Path, url: &str, device_name: &str, only_listed: bool) -> Result<Server> {
     let socket_url = Route::tailnet_socket(url).with_context(|| format!("{url} is not a tailnet address"))?;
     let ws = socket(&format!("{socket_url}?pair=&name={}", escape(device_name)), None)?;
-    keep_paired(file, ws, Address { route: Route::Tailnet, url: url.to_owned(), fingerprint: String::new(), device: String::new() })
+    keep_paired(file, ws, Address { route: Route::Tailnet, url: url.to_owned(), fingerprint: String::new(), device: String::new() }, only_listed)
 }
 
 /// Take the credential the pairing connection `ws` is sent and list its server under `address`.
-fn keep_paired(file: &std::path::Path, mut ws: crate::daemon::Socket, mut address: Address) -> Result<Server> {
+/// `only_listed`: update a server the list holds and never add one (an enroll again, which a
+/// removal may have overtaken).
+fn keep_paired(file: &std::path::Path, mut ws: crate::daemon::Socket, mut address: Address, only_listed: bool) -> Result<Server> {
     let url = address.url.clone();
     if let Some(stream) = match ws.get_ref() {
         tungstenite::stream::MaybeTlsStream::Rustls(s) => Some(&s.sock),
@@ -351,6 +370,10 @@ fn keep_paired(file: &std::path::Path, mut ws: crate::daemon::Socket, mut addres
             held.pair_again(address);
             held.enabled = true;
             held.clone()
+        }
+        None if only_listed => {
+            credential_delete(&store, &key);
+            bail!("server {id} was removed while it enrolled again");
         }
         None => {
             let server = Server { id: id.clone(), label: host.name.clone(), addresses: vec![address], answered: Some(url), enabled: true };
@@ -430,7 +453,7 @@ pub fn typed(list: &[Server], text: &str) -> std::result::Result<Typed, String> 
 /// on the network: run it off the main thread.
 pub fn add(file: &std::path::Path, url: &str, device_name: &str) -> Result<Server> {
     match Route::of(url) {
-        Some(Route::Tailnet) => add_tailnet(file, url, device_name),
+        Some(Route::Tailnet) => add_tailnet(file, url, device_name, false),
         _ => add_ssh(file, url),
     }
 }

@@ -3017,7 +3017,11 @@ async fn remote_revoke(conn: &mut Conn, id: String) -> Result<(), Fail> {
     )
     .await?;
     let after = device_list(conn).await?;
-    for line in stopped(&before, &after) {
+    let lines = stopped(&before, &after);
+    if lines.is_empty() {
+        println!("{id} was already revoked: refused until `wheel remote allow {id}`");
+    }
+    for line in lines {
         println!("{line}");
     }
     Ok(())
