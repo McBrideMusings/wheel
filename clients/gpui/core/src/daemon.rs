@@ -197,10 +197,13 @@ pub fn socket(url: &str, pin: Option<&str>) -> Result<Socket> {
     // the ordinary ones.
     let config = tls(pin, secure)?;
     let failed = |e: tungstenite::HandshakeError<_>| match &e {
-        tungstenite::HandshakeError::Failure(tungstenite::Error::Http(reply)) => match wheel_proto::hosts::refusal(reply.body().as_deref()) {
-            Some(why) => anyhow::anyhow!("wheeld at {shown} refused: {why}"),
-            None => anyhow::anyhow!("connecting to wheeld at {shown}: {e}"),
-        },
+        tungstenite::HandshakeError::Failure(tungstenite::Error::Http(reply)) => {
+            let text = match wheel_proto::hosts::refusal(reply.body().as_deref()) {
+                Some(why) => format!("wheeld at {shown} refused: {why}"),
+                None => format!("connecting to wheeld at {shown}: {e}"),
+            };
+            anyhow::Error::new(Refused { status: reply.status().as_u16(), text })
+        }
         _ => anyhow::anyhow!("connecting to wheeld at {shown}: {e}"),
     };
     let limits = tungstenite::protocol::WebSocketConfig::default()
@@ -222,6 +225,19 @@ pub fn socket(url: &str, pin: Option<&str>) -> Result<Socket> {
     Ok(ws)
 }
 
+/// wheeld answered the handshake with an HTTP error: `status` 401 means it refused the credential.
+#[derive(Debug)]
+pub struct Refused {
+    pub status: u16,
+    text: String,
+}
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+impl std::error::Error for Refused {}
+
 /// The TCP socket under a plain or TLS WebSocket.
 fn tcp(ws: &Socket) -> Option<&TcpStream> {
     match ws.get_ref() {
@@ -236,6 +252,9 @@ enum Out {
     Frame(u32, String),
     Join(u32, fmpsc::UnboundedSender<Event>),
     Leave(u32),
+    /// Close the socket and read the server list again: its server was taken off the app's
+    /// list, so the connection waits, every subscriber still joined, until it is listed again.
+    Close(String),
 }
 
 /// Where one subscriber (a window, the menu bar) queues frames for wheeld. Each one also wakes the
@@ -353,6 +372,12 @@ impl Connection {
         Self { hub: Outbox { frames, wake: Some(std::sync::Arc::new(wake)), n: 0 }, next: std::sync::Arc::new(1.into()) }
     }
 
+    /// Close the socket, telling every subscriber `why`, and dial again once the server list
+    /// holds this server; the subscribers stay joined throughout.
+    pub fn close(&self, why: String) {
+        let _ = self.hub.put(Out::Close(why));
+    }
+
     /// A new subscriber: its outbox and what the connection tells it. One that joins a link
     /// already up hears `Up` and then a `status` of its own.
     pub fn subscribe(&self) -> (Outbox, Events) {
@@ -415,6 +440,7 @@ fn take(hub: &mut Hub, out: Out, live: Option<(&mut Socket, &wheel_proto::Offer,
                 }
             }
         }
+        Out::Close(why) => return Err(Ended::Lost { was_up: true, reason: Event::Down(why) }),
         Out::Leave(n) => {
             let undo = hub.router.leave(n);
             if let Some((ws, _, unsent)) = live {
@@ -560,7 +586,19 @@ fn session(endpoint: &Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os:
     let pin = endpoint.remote.as_ref().map(|r| r.fingerprint.as_str()).filter(|f| !f.is_empty());
     let mut ws = match socket(&endpoint.ws, pin) {
         Ok(ws) => ws,
-        Err(error) => return lost(false, format!("{error:#}")),
+        Err(error) => {
+            // A tailnet node that refuses the credential (revoked and allowed back, or never
+            // stored) gives a fresh one to the machine Tailscale vouches for; the next round
+            // reads it.
+            let refused = error.downcast_ref::<Refused>().is_some_and(|r| r.status == 401);
+            if let Some(remote) = endpoint.remote.as_ref().filter(|r| refused && r.route == wheel_proto::hosts::Route::Tailnet) {
+                return match crate::servers::enroll_tailnet(&remote.id, endpoint.url()) {
+                    Ok(()) => lost(false, format!("{error:#}; enrolled again")),
+                    Err(again) => lost(false, format!("{error:#}; enrolling again failed: {again:#}")),
+                };
+            }
+            return lost(false, format!("{error:#}"));
+        }
     };
     if let Some(Err(error)) = tcp(&ws).map(|s| s.set_nonblocking(true)) {
         return lost(false, format!("{error}"));
@@ -861,6 +899,18 @@ pub(crate) mod tests {
         std::fs::write(&file, "two").unwrap();
         assert!(matches!(next(&mut connection), Event::Up(e) if e.token == "two"));
         assert_eq!(*tokens.lock().unwrap(), ["token=one", "token=two"]);
+    }
+
+    #[test]
+    fn a_closed_connection_tells_its_subscriber_and_brings_it_back_up() {
+        let (port, tokens) = serve(vec![(COMPAT, true), (COMPAT, true)]);
+        let (endpoint, _) = endpoint(port, "t");
+        let (held, _out, mut events) = open(endpoint);
+        assert!(matches!(next(&mut events), Event::Up(_)));
+        held.close("removed".into());
+        while !matches!(next(&mut events), Event::Down(why) if why == "removed") {}
+        while !matches!(next(&mut events), Event::Up(_)) {}
+        assert_eq!(tokens.lock().unwrap().len(), 2, "the same subscriber hears the second socket");
     }
 
     #[test]

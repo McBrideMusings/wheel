@@ -1,4 +1,4 @@
-# ADR-0066: Chat logic is one Rust library, and each app draws it itself
+# ADR-0067: Chat logic is one Rust library, and each app draws it itself
 
 The logic that decides what an agent chat shows lives once, in the Rust crate `wheel-chat` (`chat/` in the root workspace), and both the Mac and iPhone apps call it. That logic is: folding transcript rows into work lines, runs and cards; the words on each line; durations; edited-file counts and diffs; the `chat.*` and `code.*` layout settings; the event fold that turns wheeld's agent events into rows; reply-fence and rich-fence parsing; and the spacing and size numbers (font sizes, gaps, line height, paragraph spacing) both apps read from one table. A change to any of it is made in the crate and reaches both apps.
 

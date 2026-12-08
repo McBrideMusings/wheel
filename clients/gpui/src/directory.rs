@@ -77,6 +77,8 @@ pub enum Ask {
     Pair { window: String, attempt: u64, code: String, address: Option<String> },
     /// Add the host at `url`, an ssh:// login or a tailnet address; `window` hears how it went.
     Add { window: String, attempt: u64, url: String },
+    /// Take `server` off the app's list; the list's watcher drops its connection.
+    Remove { server: String },
 }
 
 struct Entry {
@@ -94,6 +96,8 @@ struct Entry {
 thread_local! {
     static ENTRIES: RefCell<Vec<Entry>> = RefCell::default();
     static ASKS: RefCell<Option<mpsc::UnboundedSender<Ask>>> = RefCell::default();
+    /// Watches the server list's folder for as long as the app runs.
+    static WATCHER: RefCell<Option<notify::RecommendedWatcher>> = RefCell::default();
 }
 
 fn log(line: String) {
@@ -106,15 +110,82 @@ pub fn start(cx: &mut App, local: Endpoint) {
     let (asks, mut asked) = mpsc::unbounded();
     ASKS.with(|a| *a.borrow_mut() = Some(asks));
     add(cx, local, "This Mac".into());
-    for server in servers::load(&servers::default_file()).into_iter().filter(|s| s.enabled) {
-        match servers::endpoint(&server, None) {
+    sync(cx);
+    watch(cx);
+    cx.spawn(async move |cx| {
+        while let Some(ask) = asked.next().await {
+            cx.update(|cx| run(cx, ask));
+        }
+    })
+    .detach();
+}
+
+/// Match the directory to the server list: connect to each enabled server not listed yet, drop
+/// each listed remote that was removed or turned off, and take each label.
+fn sync(cx: &mut App) {
+    // A list that cannot be read (a hand edit half done) is not an empty one: keep every server.
+    let list = match servers::read(&servers::default_file()) {
+        Ok(list) => list,
+        Err(e) => return log(format!("server list not read, servers unchanged: {e:#}")),
+    };
+    let wanted = |key: &str| key == crate::daemon::LOCAL || list.iter().any(|s| s.enabled && s.id == key);
+    let gone: Vec<String> = ENTRIES.with(|e| {
+        let mut entries = e.borrow_mut();
+        let gone = entries.iter().filter(|e| !wanted(&e.group.key)).map(|e| e.group.key.clone()).collect();
+        entries.retain(|e| wanted(&e.group.key));
+        for entry in entries.iter_mut() {
+            if let Some(server) = list.iter().find(|s| s.id == entry.group.key) {
+                entry.group.name = server.label.clone();
+            }
+        }
+        gone
+    });
+    for key in &gone {
+        let why = if list.iter().any(|s| &s.id == key) { "this server was turned off in the app" } else { "this server was removed from the app" };
+        log(format!("server {key}: {why}; dropped"));
+        crate::close_connection(key, why);
+    }
+    // A server listed already keeps its connection, so its Keychain credential is not read again.
+    let listed = |id: &str| ENTRIES.with(|e| e.borrow().iter().any(|e| e.group.key == id));
+    for server in list.iter().filter(|s| s.enabled && !listed(&s.id)) {
+        match servers::endpoint(server, None) {
             Ok(endpoint) => add(cx, endpoint, server.label.clone()),
             Err(e) => log(format!("server {} ({}): no endpoint: {e:#}", server.id, server.label)),
         }
     }
+    crate::refresh_windows(cx);
+}
+
+/// Run [`sync`] whenever the server list's file changes, whoever wrote it (`wheel server app`,
+/// another window's Add Remote Host).
+fn watch(cx: &mut App) {
+    use notify::Watcher as _;
+    let file = servers::default_file();
+    let Some(dir) = file.parent().map(std::path::Path::to_path_buf) else { return };
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        log(format!("server list folder {}: {e}", dir.display()));
+        return;
+    }
+    let (changed, mut heard) = mpsc::unbounded::<()>();
+    let name = file.file_name().map(std::ffi::OsStr::to_os_string);
+    let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        if event.is_ok_and(|event| event.paths.iter().any(|p| p.file_name() == name.as_deref())) {
+            let _ = changed.unbounded_send(());
+        }
+    });
+    let mut watcher = match watcher {
+        Ok(watcher) => watcher,
+        Err(e) => return log(format!("watching the server list: {e}")),
+    };
+    if let Err(e) = watcher.watch(&dir, notify::RecursiveMode::NonRecursive) {
+        return log(format!("watching {}: {e}", dir.display()));
+    }
+    WATCHER.with(|w| *w.borrow_mut() = Some(watcher));
     cx.spawn(async move |cx| {
-        while let Some(ask) = asked.next().await {
-            cx.update(|cx| run(cx, ask));
+        while heard.next().await.is_some() {
+            // One write is several events: take them all, then read the list once.
+            while heard.try_recv().is_ok() {}
+            cx.update(sync);
         }
     })
     .detach();
@@ -262,13 +333,20 @@ fn run(cx: &mut App, ask: Ask) {
         Ask::NewSession { window, server } => new_session(cx, window, server),
         Ask::Reorder { server, session, up } => reorder(server, session, up),
         Ask::Pair { window, attempt, code, address } => {
-            let task = pair(cx, code, device_name(), address);
+            let task = pair(cx, code, servers::device_name(), address);
             added(cx, window, attempt, task);
         }
         Ask::Add { window, attempt, url } => {
-            let task = add_host(cx, url, device_name());
+            let task = add_host(cx, url, servers::device_name());
             added(cx, window, attempt, task);
         }
+        Ask::Remove { server } => match servers::remove(&servers::default_file(), &server) {
+            Ok(()) => {
+                log(format!("server {server}: removed"));
+                sync(cx);
+            }
+            Err(e) => log(format!("server {server}: not removed: {e:#}")),
+        },
     }
 }
 
@@ -397,12 +475,3 @@ fn tell(cx: &mut App, window: &str, text: String) {
     }
 }
 
-/// The name this Mac pairs as: its host name without `.local`.
-fn device_name() -> String {
-    let mut buf = [0u8; 256];
-    // SAFETY: the buffer is writable and its length is passed.
-    let ok = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0;
-    let name = if ok { String::from_utf8_lossy(&buf[..buf.iter().position(|b| *b == 0).unwrap_or(buf.len())]).into_owned() } else { String::new() };
-    let name = name.trim_end_matches(".local").to_owned();
-    if name.is_empty() { "Wheel app".to_owned() } else { name }
-}

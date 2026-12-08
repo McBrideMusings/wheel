@@ -677,6 +677,11 @@ pub fn session_menu(index: usize, count: usize, up: bool) -> Vec<MenuItem> {
     ]
 }
 
+/// A remote host's menu in the session picker: Remove Host takes it off this app's list.
+pub fn host_menu() -> Vec<MenuItem> {
+    vec![MenuItem { id: "remove".into(), title: "Remove Host".into(), enabled: true, section: 0, destructive: true }]
+}
+
 /// The menu's width and the height of each of its rows.
 pub const MENU_W: f32 = 240.0;
 pub const MENU_ROW_H: f32 = 24.0;

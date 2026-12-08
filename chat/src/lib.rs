@@ -1,4 +1,4 @@
-//! The logic that decides what an agent chat shows, shared by the Mac and iPhone apps (ADR-0066).
+//! The logic that decides what an agent chat shows, shared by the Mac and iPhone apps (ADR-0067).
 //! The Mac links this crate directly; the iPhone calls it through the Swift UniFFI generates
 //! (`tools/build-chat-lib.sh`).
 

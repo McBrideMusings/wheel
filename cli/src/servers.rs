@@ -26,6 +26,51 @@ pub fn path() -> Result<PathBuf, String> {
     Ok(Path::new(&home).join(".wheel").join("servers.toml"))
 }
 
+/// Where the Mac app keeps its own list (`clients/gpui/core/src/servers.rs`): its
+/// `WHEEL_GPUI_SERVERS_FILE`, else `~/Library/Application Support/wheel-gpui/servers.json`.
+pub fn app_path() -> Result<PathBuf, String> {
+    if let Some(path) = std::env::var_os("WHEEL_GPUI_SERVERS_FILE").filter(|p| !p.is_empty()) {
+        return Ok(PathBuf::from(path));
+    }
+    let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
+    Ok(Path::new(&home).join("Library/Application Support/wheel-gpui/servers.json"))
+}
+
+/// The Mac app's list; empty when the file does not exist.
+pub fn app_load(path: &Path) -> Result<Vec<Server>, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("read {}: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(format!("read {}: {e}", path.display())),
+    }
+}
+
+/// Write the Mac app's list whole, through a temporary file and a rename; the running app sees
+/// the change and connects or drops at once.
+pub fn app_save(path: &Path, servers: &[Server]) -> Result<(), String> {
+    let text = serde_json::to_vec_pretty(servers).map_err(|e| e.to_string())?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+/// What the Mac app takes of a server this `wheel` lists: its ssh and tailnet addresses, which
+/// need no credential from this `wheel` (the app opens its own ssh, and enrolls itself on a
+/// tailnet node). None when it has neither.
+pub fn for_app(server: &Server) -> Option<Server> {
+    let addresses: Vec<Address> = server
+        .addresses
+        .iter()
+        .filter(|a| matches!(a.route, Route::Ssh | Route::Tailnet))
+        .map(|a| Address { device: String::new(), ..a.clone() })
+        .collect();
+    let answered = server.answered.clone().filter(|url| addresses.iter().any(|a| &a.url == url));
+    (!addresses.is_empty()).then(|| Server { id: server.id.clone(), label: server.label.clone(), addresses, answered, enabled: true })
+}
+
 /// The list; empty when the file does not exist.
 pub fn load(path: &Path) -> Result<Vec<Server>, String> {
     match std::fs::read_to_string(path) {
@@ -220,6 +265,28 @@ pub fn selector_in(args: &[String]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_app_takes_only_ssh_and_tailnet_addresses_without_a_device() {
+        let addr = |route, url: &str, device: &str| Address { route, url: url.into(), fingerprint: String::new(), device: device.into() };
+        let held = Server {
+            id: "id1".into(),
+            label: "dev".into(),
+            addresses: vec![
+                addr(Route::Https, "wss://10.0.0.2:7430/ws", "d1"),
+                addr(Route::Ssh, "ssh://me@dev", ""),
+                addr(Route::Tailnet, "https://wheel-dev.t.ts.net", "d4"),
+            ],
+            answered: Some("wss://10.0.0.2:7430/ws".into()),
+            enabled: false,
+        };
+        let app = for_app(&held).unwrap();
+        assert_eq!(app.addresses.iter().map(|a| (a.url.as_str(), a.device.as_str())).collect::<Vec<_>>(), [("ssh://me@dev", ""), ("https://wheel-dev.t.ts.net", "")]);
+        assert_eq!(app.answered, None, "the https address that answered is not the app's");
+        assert!(app.enabled);
+        let only_https = Server { addresses: held.addresses[..1].to_vec(), ..held };
+        assert!(for_app(&only_https).is_none());
+    }
 
     fn server(label: &str, id: &str) -> Server {
         Server {

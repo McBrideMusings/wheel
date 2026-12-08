@@ -19,6 +19,8 @@ name = "wheel-gpui"
 path = "src/bin/wheel-gpui.rs"
 
 [dependencies]
+# Watches the server list `wheel server app` edits, so the app connects without a relaunch.
+notify = { version = "7", default-features = false, features = ["macos_fsevent"] }
 anyhow = "1"
 base64 = "0.22"
 libc = "0.2"

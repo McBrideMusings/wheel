@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the shared chat library (crate wheel-chat, ADR-0066) for the iPhone, the simulator and the
+# Builds the shared chat library (crate wheel-chat, ADR-0067) for the iPhone, the simulator and the
 # Mac, generates its Swift with UniFFI, and writes apple/WheelChat/Generated: the Swift source the
 # WheelChat package compiles and WheelChatFFI.xcframework, the static libraries it links.
 # Every script that builds the iPhone app or tests WheelKit runs this first. Each checkout builds
