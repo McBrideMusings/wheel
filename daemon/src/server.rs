@@ -1790,6 +1790,24 @@ async fn handle(
             tracing::warn!(%peer, ?caller, "refused: a restart is asked from this machine");
             Some(failed(req, "wheeld is restarted from the machine it runs on".to_string()))
         }
+        ClientMsg::ServerUpdate { req } if *caller != Caller::Local => {
+            tracing::warn!(%peer, ?caller, "refused: an update is asked from this machine");
+            Some(failed(req, "wheeld is updated from the machine it runs on or over ssh".to_string()))
+        }
+        ClientMsg::ServerUpdate { req } => {
+            // systemd takes the step in well under a second; it re-executes this wheeld later.
+            let started = tokio::task::spawn_blocking(crate::host::start_update).await.unwrap_or_else(|e| Err(e.to_string()));
+            match started {
+                Ok(()) => {
+                    tracing::info!(%peer, "update to the staged version started");
+                    req.map(|req| ServerMsg::Ok { req })
+                }
+                Err(why) => {
+                    tracing::warn!(%peer, %why, "update refused");
+                    Some(failed(req, why))
+                }
+            }
+        }
         ClientMsg::ServerReexec { req } => {
             tracing::info!(%peer, "re-exec asked");
             // The same path as `kill -USR1`: main stops serving, freezes the terminals and execs.

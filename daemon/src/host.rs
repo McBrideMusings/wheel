@@ -164,15 +164,100 @@ impl Probe {
                 .map(|p| p.display().to_string())
                 .unwrap_or_default(),
             source: env!("WHEELD_SOURCE_HASH").to_string(),
+            staged: program().as_deref().and_then(staged_source),
             folders,
             ..Default::default()
         }
     }
 }
 
+/// The program this wheeld was started as: `argv[0]` when absolute, as a restart re-executes it.
+fn program() -> Option<PathBuf> {
+    std::env::args_os().next().map(PathBuf::from).filter(|p| p.is_absolute())
+}
+
+/// The folder a Linux deploy keeps versions in (`<root>/current/wheeld`, ADR-0058), when `program`
+/// runs from one: the parent of a folder named `current`.
+fn server_root(program: &Path) -> Option<&Path> {
+    let dir = program.parent()?;
+    (dir.file_name()? == "current").then(|| dir.parent()).flatten()
+}
+
+/// The source hash of the version `<root>/staged` names (`versions/<source hash>-<cli digest>`).
+fn staged_source(program: &Path) -> Option<String> {
+    let staged = std::fs::read_link(server_root(program)?.join("staged")).ok()?;
+    let name = staged.file_name()?.to_str()?;
+    Some(name.split('-').next()?.to_owned())
+}
+
+/// The command `server_update` runs: the staged version's `wheel-restart`, in a transient
+/// systemd unit of its own, so the step outlives the wheeld it re-executes and the `systemctl
+/// restart` a rollback runs. The unit's fixed name refuses a second update while one runs.
+pub fn update_command(args: &[String]) -> Result<Vec<String>, String> {
+    let program = args.first().map(PathBuf::from).filter(|p| p.is_absolute()).ok_or("wheeld was not started by an absolute path")?;
+    let root = server_root(&program).ok_or_else(|| {
+        format!("{} does not run from a deployed version's current/ folder; on a Mac, the app restarts its wheeld", program.display())
+    })?;
+    let script = root.join("staged").join("wheel-restart");
+    if !script.is_file() {
+        return Err(format!("{} is missing: nothing staged to update to (make deploy-linux stages one)", script.display()));
+    }
+    let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    let instance = flag("--instance").unwrap_or_else(|| "wheel".into());
+    let listen = flag("--listen").ok_or("wheeld was started with no --listen, which the restart step dials")?;
+    Ok(vec![
+        "systemd-run".into(),
+        "--user".into(),
+        "--collect".into(),
+        "--quiet".into(),
+        format!("--unit={instance}-update"),
+        "bash".into(),
+        script.display().to_string(),
+        instance,
+        listen,
+        String::new(),
+        // Re-execute even when the staged source is the running one: Restart Server restarts.
+        "1".into(),
+    ])
+}
+
+/// Start [`update_command`] for this wheeld and wait for systemd to take it.
+pub fn start_update() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().collect();
+    let command = update_command(&args)?;
+    let out = std::process::Command::new(&command[0]).args(&command[1..]).output().map_err(|e| format!("{}: {e}", command[0]))?;
+    if !out.status.success() {
+        return Err(format!("{} failed: {}", command[0], String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_update_runs_the_staged_restart_step_beside_a_deployed_wheeld() {
+        let root = crate::test_support::scratch();
+        std::fs::create_dir_all(root.join("versions/abc123-11112222")).unwrap();
+        std::fs::write(root.join("versions/abc123-11112222/wheel-restart"), "").unwrap();
+        std::os::unix::fs::symlink("versions/abc123-11112222", root.join("staged")).unwrap();
+        std::os::unix::fs::symlink("versions/abc123-11112222", root.join("current")).unwrap();
+        let program = root.join("current/wheeld");
+        assert_eq!(staged_source(&program).as_deref(), Some("abc123"));
+        let args: Vec<String> = [program.to_str().unwrap(), "--instance", "wheel-x", "--listen", "127.0.0.1:7499"].map(String::from).to_vec();
+        let command = update_command(&args).unwrap();
+        assert_eq!(command[4], "--unit=wheel-x-update");
+        assert_eq!(command[6], root.join("staged/wheel-restart").display().to_string());
+        assert_eq!(command[7..], ["wheel-x", "127.0.0.1:7499", "", "1"]);
+        // A Mac's wheeld runs from its app's server bundle, which stages nothing.
+        let mac = ["/Applications/Wheel.app/Contents/MacOS/wheeld".to_string(), "--listen".into(), "x".into()];
+        assert!(update_command(&mac).unwrap_err().contains("current/"));
+        assert_eq!(staged_source(Path::new("/Applications/Wheel.app/Contents/MacOS/wheeld")), None);
+        // Nothing staged yet.
+        std::fs::remove_file(root.join("versions/abc123-11112222/wheel-restart")).unwrap();
+        assert!(update_command(&args).unwrap_err().contains("nothing staged"));
+    }
     use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::{AtomicUsize, Ordering};
 

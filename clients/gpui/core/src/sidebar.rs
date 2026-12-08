@@ -678,8 +678,17 @@ pub fn session_menu(index: usize, count: usize, up: bool) -> Vec<MenuItem> {
 }
 
 /// A remote host's menu in the session picker: Remove Host takes it off this app's list.
-pub fn host_menu() -> Vec<MenuItem> {
-    vec![MenuItem { id: "remove".into(), title: "Remove Host".into(), enabled: true, section: 0, destructive: true }]
+/// A remote host's menu. `update` is None when this app cannot run the host's staged version (see
+/// `directory::Group::update`); else whether that version differs from the running one, which
+/// names the item for what it does. Restart Server waits while the host is down or restarting.
+pub fn host_menu(update: Option<bool>, up: bool, restarting: bool) -> Vec<MenuItem> {
+    let mut items = vec![];
+    if let Some(differs) = update {
+        let title = if restarting { "Restarting…" } else if differs { "Restart to Update" } else { "Restart Server" };
+        items.push(MenuItem { id: "update".into(), title: title.into(), enabled: up && !restarting, section: 0, destructive: false });
+    }
+    items.push(MenuItem { id: "remove".into(), title: "Remove Host".into(), enabled: true, section: 1, destructive: true });
+    items
 }
 
 /// The menu's width and the height of each of its rows.
@@ -714,6 +723,16 @@ pub fn rename_check(text: &str, connected: bool, pane: bool) -> Result<String, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_host_menu_offers_restart_only_where_the_app_can_run_the_staged_version() {
+        let titles = |items: Vec<MenuItem>| items.into_iter().map(|i| (i.title, i.enabled)).collect::<Vec<_>>();
+        assert_eq!(titles(host_menu(None, true, false)), [("Remove Host".to_owned(), true)]);
+        assert_eq!(titles(host_menu(Some(true), true, false))[0], ("Restart to Update".to_owned(), true));
+        assert_eq!(titles(host_menu(Some(false), true, false))[0], ("Restart Server".to_owned(), true));
+        assert_eq!(titles(host_menu(Some(true), true, true))[0], ("Restarting…".to_owned(), false));
+        assert_eq!(titles(host_menu(Some(true), false, false))[0], ("Restart to Update".to_owned(), false));
+    }
 
     fn ids(n: usize) -> Vec<String> {
         (1..=n).map(|i| format!("s{i}")).collect()

@@ -247,6 +247,20 @@ fn tcp(ws: &Socket) -> Option<&TcpStream> {
     }
 }
 
+/// Why a socket to `endpoint` did not open, after the one repair it gets: a tailnet node that
+/// refuses the credential (revoked and allowed back, or never stored) has `enroll` give a fresh one
+/// to the machine Tailscale vouches for (`servers::enroll_tailnet`), and the next round reads it.
+fn unopened(error: &anyhow::Error, endpoint: &Endpoint, enroll: impl FnOnce(&str, &str) -> Result<()>) -> String {
+    let refused = error.downcast_ref::<Refused>().is_some_and(|r| r.status == 401);
+    match endpoint.remote.as_ref().filter(|r| refused && r.route == wheel_proto::hosts::Route::Tailnet) {
+        Some(remote) => match enroll(&remote.id, endpoint.url()) {
+            Ok(()) => format!("{error:#}; enrolled again"),
+            Err(again) => format!("{error:#}; enrolling again failed: {again:#}"),
+        },
+        None => format!("{error:#}"),
+    }
+}
+
 /// What a subscriber hands the connection thread.
 enum Out {
     Frame(u32, String),
@@ -586,19 +600,7 @@ fn session(endpoint: &Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os:
     let pin = endpoint.remote.as_ref().map(|r| r.fingerprint.as_str()).filter(|f| !f.is_empty());
     let mut ws = match socket(&endpoint.ws, pin) {
         Ok(ws) => ws,
-        Err(error) => {
-            // A tailnet node that refuses the credential (revoked and allowed back, or never
-            // stored) gives a fresh one to the machine Tailscale vouches for; the next round
-            // reads it.
-            let refused = error.downcast_ref::<Refused>().is_some_and(|r| r.status == 401);
-            if let Some(remote) = endpoint.remote.as_ref().filter(|r| refused && r.route == wheel_proto::hosts::Route::Tailnet) {
-                return match crate::servers::enroll_tailnet(&remote.id, endpoint.url()) {
-                    Ok(()) => lost(false, format!("{error:#}; enrolled again")),
-                    Err(again) => lost(false, format!("{error:#}; enrolling again failed: {again:#}")),
-                };
-            }
-            return lost(false, format!("{error:#}"));
-        }
+        Err(error) => return lost(false, unopened(&error, endpoint, crate::servers::enroll_tailnet)),
     };
     if let Some(Err(error)) = tcp(&ws).map(|s| s.set_nonblocking(true)) {
         return lost(false, format!("{error}"));
@@ -715,6 +717,43 @@ fn refuse(hub: &mut Hub, n: u32, text: &str, refused: wheel_proto::Refused) {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn a_tailnet_node_refusing_the_credential_enrolls_again_and_nothing_else_does() {
+        // A server that answers every upgrade with 401, as a node does to a refused device.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(1) {
+                use std::io::{Read as _, Write as _};
+                let mut stream = stream.unwrap();
+                let mut head = [0u8; 2048];
+                let _ = stream.read(&mut head);
+                let _ = stream.write_all(b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+            }
+        });
+        let error = socket(&format!("ws://127.0.0.1:{port}/ws?token=old"), None).err().expect("a 401 opens no socket");
+        assert_eq!(error.downcast_ref::<Refused>().map(|r| r.status), Some(401));
+
+        let node = Endpoint::tailnet("https://wheel-dev.example.ts.net", "dev-id", "old").unwrap();
+        let mut asked = vec![];
+        let why = unopened(&error, &node, |id, url| {
+            asked.push((id.to_owned(), url.to_owned()));
+            Ok(())
+        });
+        assert_eq!(asked, [("dev-id".to_owned(), "https://wheel-dev.example.ts.net".to_owned())]);
+        assert!(why.ends_with("; enrolled again"), "{why}");
+        let why = unopened(&error, &node, |_, _| Err(anyhow::anyhow!("no tailnet")));
+        assert!(why.ends_with("; enrolling again failed: no tailnet"), "{why}");
+
+        // A pinned https address keeps its credential: a 401 there is reported, never repaired.
+        let https = Endpoint::remote("wss://dev:7430/ws", "dev-id", "old", "ab");
+        let why = unopened(&error, &https, |_, _| panic!("only a tailnet node enrolls again"));
+        assert!(!why.contains("enrolled"), "{why}");
+        // Nor does a tailnet node that failed some other way.
+        let other = anyhow::anyhow!("connection refused");
+        assert_eq!(unopened(&other, &node, |_, _| panic!("only a 401 enrolls again")), "connection refused");
+    }
+
     use super::*;
     use wheel_proto::COMPAT;
     use serde_json::json;

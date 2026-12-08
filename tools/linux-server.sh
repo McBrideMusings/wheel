@@ -3,9 +3,11 @@
 # (ADR-0020):
 #   linux-server.sh deploy    cross-compile wheeld, wheel and wheel-commands and stage them on the
 #                             host as ~/.local/share/<instance>/server/versions/<source hash>-<cli>/
-#                             (<cli> is 8 hex of the sha256 of `wheel`, so a CLI-only change
-#                             stages a version of its own), never running them
-#   linux-server.sh restart   point `current` at the staged version and run it, confirming the
+#                             (<cli> is 8 hex of the sha256 of `wheel` and `wheel-restart`, so a
+#                             change to either stages a version of its own), never running them
+#   linux-server.sh restart   run the staged version's daemon/linux/wheel-restart, the step wheeld
+#                             runs for `server_update` too: point `current` at the staged version
+#                             and run it, confirming the
 #                             source hash `wheel status` reports. A running wheeld with an unchanged
 #                             unit re-executes itself in place (`wheel restart`, ADR-0063): the pid
 #                             stays and every terminal keeps running; agents restart. Only a
@@ -93,7 +95,7 @@ rm -rf "$root"/versions/.staging.*
 staging="$(mktemp -d "$root/versions/.staging.XXXXXX")"
 trap 'rm -rf "$staging"' EXIT
 tar -xf - -C "$staging"
-hash="$("$staging/wheeld" --source-hash)-$(sha256sum "$staging/wheel" | cut -c1-8)"
+hash="$("$staging/wheeld" --source-hash)-$(cat "$staging/wheel" "$staging/wheel-restart" | sha256sum | cut -c1-8)"
 [ -e "$root/versions/$hash" ] || mv -T "$staging" "$root/versions/$hash"
 ln -sfn "versions/$hash" "$root/staged.new" && mv -T "$root/staged.new" "$root/staged"
 echo "staged=$hash"
@@ -101,7 +103,7 @@ echo "current=$(basename "$(readlink "$root/current" 2>/dev/null || echo none)")
 echo "pid=$(systemctl --user show -p MainPID --value "$1.service" 2>/dev/null || echo 0)"
 EOF
 )"
-  report="$(tar -C "$ROOT/target/$TARGET/release" -cf - wheeld wheel wheel-commands | remote "$stage")" ||
+  report="$(COPYFILE_DISABLE=1 tar --no-xattrs -cf - -C "$ROOT/target/$TARGET/release" wheeld wheel wheel-commands -C "$ROOT/daemon/linux" wheel-restart | remote "$stage")" ||
     fail "staging on the host failed; nothing new was staged"
   staged="$(sed -n 's/^staged=//p' <<<"$report")"
   current="$(sed -n 's/^current=//p' <<<"$report")"
@@ -172,91 +174,8 @@ EOF
 fi
 
 UNIT="$(sed -e "s|@INSTANCE@|$INSTANCE|g" -e "s|@LISTEN@|$LISTEN|g" -e "s|@ARGS@|${ARGS:+ $ARGS}|g" "$ROOT/daemon/linux/wheeld.service.in")"
-restart="$(cat <<'EOF'
-set -e
-root="$HOME/.local/share/$1/server"
-unit="$HOME/.config/systemd/user/$1.service"
-[ -L "$root/staged" ] || { echo "error=nothing staged in $root; make deploy-linux first"; exit 0; }
-if [ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null)" != yes ]; then
-  echo "warning=lingering is off for $USER, so wheeld stops when the last session ends (loginctl enable-linger)"
-fi
-mkdir -p "$(dirname "$unit")"
-unit_changed=
-if [ "$(cat "$unit" 2>/dev/null)" != "$3" ]; then
-  unit_changed=1
-  printf '%s\n' "$3" >"$unit.new" && mv -T "$unit.new" "$unit"
-  systemctl --user daemon-reload
-  echo "unit=installed $unit"
-fi
-before="$(systemctl --user show -p MainPID --value "$1.service")"
-old="$(readlink "$root/current" 2>/dev/null || true)"
-new="$(readlink "$root/staged")"
-if [ -n "$old" ] && [ "$old" != "$new" ]; then ln -sfn "$old" "$root/previous.new" && mv -T "$root/previous.new" "$root/previous"; fi
-ln -sfn "$new" "$root/current.new" && mv -T "$root/current.new" "$root/current"
-# The host's own instance puts `wheeld` on the login PATH (Debian's ~/.profile adds ~/.local/bin),
-# so `wheeld pair` and `wheeld tailnet up` work as typed; the link follows `current`.
-if [ "$1" = wheel ]; then
-  mkdir -p "$HOME/.local/bin"
-  ln -sfn "$root/current/wheeld" "$HOME/.local/bin/wheeld.new" && mv -T "$HOME/.local/bin/wheeld.new" "$HOME/.local/bin/wheeld"
-fi
-systemctl --user enable --quiet "$1.service"
-# `wheel <instance> <listen> <args>`: the CLI `current` names, aimed at this host's wheeld.
-wheel() { local i="$1" l="$2"; shift 2; "$root/current/wheel" --url "ws://$l/ws" --token-file "$HOME/.local/share/$i/token" "$@"; }
-# What `wheel status` says: the source hash and uptime of the wheeld that answered, or nothing.
-probe() { wheel "$1" "$2" status --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["host"]["source"], d["uptime_secs"])' 2>/dev/null; }
-# A version is <source hash>-<cli digest>; one named by the source hash alone predates the digest.
-old_source="$(basename "$old")"; old_source="${old_source%%-*}"
-new_source="$(basename "$new")"; new_source="${new_source%%-*}"
-# Wait until wheeld answers as $3, started after the request ($4: the uptime it had before, or "").
-answered() {
-  local got up
-  for _ in $(seq 300); do
-    read -r got up <<<"$(probe "$1" "$2")"
-    if [ "$got" = "$3" ] && { [ -z "$4" ] || [ "${up:-999999}" -lt "$4" ] || [ "$4" = 0 ]; }; then return 0; fi
-    sleep 0.1
-  done
-  echo "waited=${got:-no answer}"
-  return 1
-}
-how=
-if [ "$before" != 0 ] && [ -z "$unit_changed" ] && [ "$old_source" = "$new_source" ] && [ -z "$4" ]; then
-  how=kept
-elif [ "$before" != 0 ] && [ -z "$unit_changed" ]; then
-  read -r _ up_before <<<"$(probe "$1" "$2")"
-  # The running version's own CLI asks, since a newer one refuses a wheeld at an older compatibility
-  # level. `wheel restart` answers before the exec; a wheeld too old for the op refuses it.
-  case "$old" in /*) ran="$old" ;; *) ran="$root/$old" ;; esac
-  if [ -n "$old" ] && "$ran/wheel" --url "ws://$2/ws" --token-file "$HOME/.local/share/$1/token" restart >/dev/null 2>&1; then
-    sleep 1
-    how=reexec
-  fi
-fi
-if [ -z "$how" ]; then
-  systemctl --user restart "$1.service"
-  how=systemd
-fi
-echo "how=$how"
-echo "before=$before"
-echo "version=$(basename "$new")"
-if [ "$how" = kept ] || answered "$1" "$2" "$new_source" "$([ "$how" = reexec ] && echo "${up_before:-0}")"; then
-  echo "after=$(systemctl --user show -p MainPID --value "$1.service")"
-  echo "status=$(wheel "$1" "$2" status --json 2>/dev/null | tr -d '\n')"
-  exit 0
-fi
-echo "after=$(systemctl --user show -p MainPID --value "$1.service")"
-if [ -n "$old" ] && [ "$old" != "$new" ]; then
-  ln -sfn "$old" "$root/current.new" && mv -T "$root/current.new" "$root/current"
-  # `staged` follows, so the next restart does not run the broken version again.
-  ln -sfn "$old" "$root/staged.new" && mv -T "$root/staged.new" "$root/staged"
-  systemctl --user restart "$1.service"
-  if answered "$1" "$2" "$old_source" ""; then
-    echo "error=the staged $(basename "$new") did not answer as $new_source within 30 s ($how); rolled back to $(basename "$old"), now pid $(systemctl --user show -p MainPID --value "$1.service"); journalctl --user -u $1.service"
-    exit 0
-  fi
-fi
-echo "error=wheel status got no answer as $new_source on $2 30 s after the restart ($how), and no earlier version answered; journalctl --user -u $1.service"
-EOF
-)"
+# The staged version's own restart step (daemon/linux/wheel-restart), the one `server_update` runs.
+restart='s="$HOME/.local/share/$1/server/staged/wheel-restart"; [ -f "$s" ] || { echo "error=$s is missing; make deploy-linux stages it"; exit 0; }; exec bash "$s" "$@"'
 report="$(remote "$restart" "$LISTEN" "$UNIT" "$REEXEC" </dev/null)" || fail "restart failed on the host"
 field() { sed -n "s/^$1=//p" <<<"$report"; }
 [ -z "$(field warning)" ] || say "warning: $(field warning)"

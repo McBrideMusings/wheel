@@ -15,6 +15,11 @@ use wheel_proto::{ClientMsg, PaneStatus, ServerMsg};
 /// How long a New Session asked on another server waits for its `created`.
 const NEW_SESSION_WAIT: Duration = Duration::from_secs(15);
 
+/// How long a server that said it is stopping is drawn as restarting before it is drawn as down:
+/// a staged version gets 30 s to answer before its restart step rolls back, and the rollback a
+/// few more.
+pub const RESTART_GRACE: Duration = Duration::from_secs(45);
+
 /// One server as the menus draw it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Group {
@@ -26,6 +31,13 @@ pub struct Group {
     /// `<os>_<arch>`, such as `darwin_arm64`.
     pub platform: String,
     pub up: bool,
+    /// The server said it is stopping and has not answered again: it is taken as restarting for
+    /// [`RESTART_GRACE`], and drawn so, rather than as down.
+    pub restarting: bool,
+    /// Whether this app may run the version a deploy staged on the server (`server_update`: the
+    /// connection is its own machine's, over ssh, and wheeld stages versions), and if so whether
+    /// that version differs from the one running.
+    pub update: Option<bool>,
     /// (id, name) of each session, in wheeld's order.
     pub sessions: Vec<(String, String)>,
     /// (session id, its tabs in order).
@@ -79,6 +91,8 @@ pub enum Ask {
     Add { window: String, attempt: u64, url: String },
     /// Take `server` off the app's list; the list's watcher drops its connection.
     Remove { server: String },
+    /// Run the version a deploy staged on `server` (`server_update`); `window` hears a refusal.
+    Update { window: String, server: String },
 }
 
 struct Entry {
@@ -89,6 +103,8 @@ struct Entry {
     layout_sessions: Vec<layout::Session>,
     /// `session_new` requests in flight: req, the window that asked.
     pending: Vec<(u64, String)>,
+    /// `server_update` requests in flight: req, the window that asked.
+    updating: Vec<(u64, String)>,
     next_req: u64,
     _pump: Task<()>,
 }
@@ -225,8 +241,8 @@ fn add(cx: &mut App, endpoint: Endpoint, name: String) {
         }
     });
     log(format!("server {key} ({name}): connecting to {}", endpoint.url()));
-    let group = Group { key, name, color: None, platform: String::new(), up: false, sessions: vec![], tabs: vec![] };
-    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], next_req: 100, _pump: pump }));
+    let group = Group { key, name, color: None, platform: String::new(), up: false, restarting: false, update: None, sessions: vec![], tabs: vec![] };
+    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], next_req: 100, _pump: pump }));
     crate::refresh_windows(cx);
 }
 
@@ -234,6 +250,7 @@ fn add(cx: &mut App, endpoint: Endpoint, name: String) {
 fn on_event(cx: &mut App, key: &str, event: Event) {
     let mut made: Option<(String, String)> = None;
     let mut failed: Option<(String, String)> = None;
+    let mut stopping = false;
     let changed = ENTRIES.with(|e| {
         let mut entries = e.borrow_mut();
         let Some(entry) = entries.iter_mut().find(|e| e.group.key == key) else { return false };
@@ -243,6 +260,7 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                 log(format!("server {key}: up"));
                 entry.endpoint = *endpoint;
                 entry.group.up = true;
+                entry.group.restarting = false;
             }
             Event::Down(reason) => {
                 if entry.group.up {
@@ -262,6 +280,13 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                     }
                     entry.group.color = Some(host.color.clone()).filter(|c| !c.is_empty());
                     entry.group.platform = host.platform.clone();
+                    let updates = entry.endpoint.manages() && message.offer().is_some_and(|o| o.has("server_update"));
+                    entry.group.update = host.staged.as_ref().filter(|_| updates).map(|staged| *staged != host.source);
+                }
+                if matches!(message.as_ref(), ServerMsg::Stopping) {
+                    log(format!("server {key}: stopping; drawn as restarting for {} s", RESTART_GRACE.as_secs()));
+                    entry.group.restarting = true;
+                    stopping = true;
                 }
                 if let Some(mut layout) = layout::parse_layout(&message) {
                     if matches!(message.as_ref(), ServerMsg::Spaces { .. }) {
@@ -288,9 +313,16 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                         if let Some(i) = entry.pending.iter().position(|(r, _)| r == req) {
                             let (_, window) = entry.pending.remove(i);
                             log(format!("server {key}: New Session for window {window} failed: {message}"));
-                            failed = Some((window, message.clone()));
+                            failed = Some((window, format!("New Session on {} failed: {message}", entry.group.name)));
+                        }
+                        if let Some(i) = entry.updating.iter().position(|(r, _)| r == req) {
+                            let (_, window) = entry.updating.remove(i);
+                            log(format!("server {key}: Restart Server for window {window} refused: {message}"));
+                            entry.group.restarting = false;
+                            failed = Some((window, format!("Restart Server on {} refused: {message}", entry.group.name)));
                         }
                     }
+                    ServerMsg::Ok { req } => entry.updating.retain(|(r, _)| r != req),
                     _ => {}
                 }
             }
@@ -301,7 +333,10 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
         switch(cx, &window, key, &session);
     }
     if let Some((window, message)) = failed {
-        tell(cx, &window, format!("New Session on {} failed: {message}", name_of(key)));
+        tell(cx, &window, message);
+    }
+    if stopping {
+        expire_restarting(cx, key.to_owned());
     }
     if changed {
         crate::refresh_windows(cx);
@@ -347,7 +382,51 @@ fn run(cx: &mut App, ask: Ask) {
             }
             Err(e) => log(format!("server {server}: not removed: {e:#}")),
         },
+        Ask::Update { window, server } => update(cx, window, server),
     }
+}
+
+/// After [`RESTART_GRACE`], stop drawing `key` as restarting: a server still down is drawn as down,
+/// and one that took a Restart Server and never stopped as it is.
+fn expire_restarting(cx: &mut App, key: String) {
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(RESTART_GRACE).await;
+        cx.update(|cx| {
+            let expired = ENTRIES.with(|e| {
+                let mut entries = e.borrow_mut();
+                let entry = entries.iter_mut().find(|e| e.group.key == key && e.group.restarting)?;
+                entry.group.restarting = false;
+                Some(entry.group.up)
+            });
+            if let Some(up) = expired {
+                log(format!("server {key}: {} within {} s", if up { "never stopped" } else { "did not answer" }, RESTART_GRACE.as_secs()));
+                crate::refresh_windows(cx);
+            }
+        });
+    })
+    .detach();
+}
+
+/// Restart Server on a remote `server` for `window`: it runs the version its deploy staged.
+fn update(cx: &mut App, window: String, server: String) {
+    let sent = ENTRIES.with(|e| {
+        let mut entries = e.borrow_mut();
+        let entry = entries.iter_mut().find(|e| e.group.key == server && e.group.up && e.group.update.is_some())?;
+        let req = entry.next_req;
+        entry.next_req += 1;
+        entry.out.send(daemon::frame(&ClientMsg::ServerUpdate { req: Some(req) })).ok()?;
+        entry.updating.push((req, window.clone()));
+        entry.group.restarting = true;
+        Some(req)
+    });
+    match sent {
+        Some(req) => {
+            log(format!("server {server}: asked to run its staged version (req {req}) for window {window}"));
+            expire_restarting(cx, server);
+        }
+        None => log(format!("window {window}: Restart Server on {server} not sent: the server is not up or does not stage versions")),
+    }
+    crate::refresh_windows(cx);
 }
 
 /// Tell `window` how its add `attempt` went once `task` ends.
