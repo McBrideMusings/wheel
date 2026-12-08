@@ -10123,7 +10123,7 @@ async fn older_server(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
     ensure!(older_view == json!({"server_offer": null, "connection": "incompatible", "spaces": []}), "the older window's state reads {older_view}");
     draw(older_window, Some(output.join("client-server-updated.png")), cx)?;
     let (stop_file, start_file) = (output.join("server.stop"), output.join("server.start"));
-    older_window.update(cx, |c, _, _| c.run_toast_action(&server_toast.actions[0].act))?;
+    older_window.update(cx, |c, _, cx| c.run_toast_action(&server_toast.actions[0].act, cx))?;
     let mut restart_log = None;
     for _ in 0..50 {
         pump(&mut older_connection, 100, &mut older_layouts, older_window, cx).await?;

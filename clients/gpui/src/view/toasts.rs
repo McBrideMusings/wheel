@@ -43,13 +43,15 @@ impl Client {
         }
         self.remove_toast(&toast.id);
     }
-    pub fn run_toast_action(&mut self, act: &Act) {
+    pub fn run_toast_action(&mut self, act: &Act, cx: &mut Context<Self>) {
         match act {
             Act::Relaunch => self.relaunch_client(),
             Act::RestartServer => self.restart_server(),
             Act::CancelRollback => super::server::cancel_rollback(),
             Act::FocusPane(pane) => self.show_pane(pane),
             Act::ClosePane(pane) => self.ask_close_pane(pane),
+            Act::TakeHostCopy(local) => self.take_host_copy(local, cx),
+            Act::KeepMacCopy(local) => self.keep_mac_copy(local, cx),
         }
     }
     /// Show the space holding `pane` and give it the keyboard.
@@ -498,13 +500,14 @@ impl Client {
 fn toast_view(toast: Toast, width: f32, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
     let tint = toast.level.colour();
     let badge = div().w(px(18.)).h(px(18.)).rounded_full().bg(rgb(tint)).flex_none().flex().items_center().justify_center().text_xs().font_weight(FontWeight::BOLD).text_color(rgb(crate::racks::BG_LIST)).child(toast.level.symbol());
-    let pill = |label: String, cx: &mut Context<Client>, act: Box<dyn Fn(&mut Client)>| {
-        pill_base(label, tint).on_mouse_down(MouseButton::Left, click(cx, move |this| act(this)))
-    };
     let mut actions = div().flex().gap(px(6.)).items_center();
     for action in &toast.actions {
         let act = action.act.clone();
-        actions = actions.child(pill(action.title.to_owned(), cx, Box::new(move |this| this.run_toast_action(&act))));
+        actions = actions.child(pill_base(action.title.to_owned(), tint).on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+            this.run_toast_action(&act, cx);
+            cx.stop_propagation();
+            cx.notify();
+        })));
     }
     let copied = toast.text.clone();
     let copy = pill_base("Copy".into(), tint)

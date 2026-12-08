@@ -187,7 +187,7 @@ check "a file of no known type gets the card" wait_st "$F.open.path == \"blob\" 
 check "the Quick Look view is gone" wait_st "$F.quick_look == null" 10
 shot card
 click files-card-open
-check "Open asks for the file's app (skipped in the test app)" wait_st "[.log[] | select(contains(\"open $D/blob in its app skipped: hidden\"))] | length > 0" 10
+check "Open asks for the file's app (skipped in the test app)" wait_st "[.log[] | select(contains(\"files $P: open: \") and contains(\"\\\"opened\\\":\\\"system\\\"\") and contains(\"$D/blob\\\"\") and contains(\"\\\"skipped\\\":true\"))] | length > 0" 10
 click files-card-download
 check "Download copies it to Downloads" wait_st "$F.open.downloaded.path == \"$APP_HOME/Downloads/blob\"" 10
 check "the download holds the file's bytes" cmp "$D/blob" "$APP_HOME/Downloads/blob"

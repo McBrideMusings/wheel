@@ -35,6 +35,26 @@ pub fn editors_for(path: &str) -> Vec<App> {
     apps
 }
 
+/// The app macOS opens a file with extension `extension` in by default, by its bundle's path.
+pub fn default_app_for(extension: &str) -> Option<String> {
+    let name = NSString::from_str(&format!("file.{extension}"));
+    let url = NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&NSURL::fileURLWithPath(&name))?;
+    url.path().map(|p| p.to_string())
+}
+
+/// Open web address `url` with the app bundle at `app`, or the system's handler for it when `app`
+/// is empty.
+pub fn open_url_with(url: &str, app: &str) {
+    let ws = NSWorkspace::sharedWorkspace();
+    let Some(url) = NSURL::URLWithString(&NSString::from_str(url)) else { return };
+    if app.is_empty() {
+        ws.openURL(&url);
+        return;
+    }
+    let urls = NSArray::from_retained_slice(&[url]);
+    ws.openURLs_withApplicationAtURL_configuration_completionHandler(&urls, &file_url(app), &NSWorkspaceOpenConfiguration::configuration(), None);
+}
+
 /// Open `path` with the app bundle at `app`.
 pub fn open_with(path: &str, app: &str) {
     let ws = NSWorkspace::sharedWorkspace();

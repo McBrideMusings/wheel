@@ -314,9 +314,9 @@ fn changes(files: &Watched, paths: &HashSet<PathBuf>) -> Vec<ServerMsg> {
 /// The extensions `GET /file` serves: the pictures and videos a client draws.
 const MEDIA: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "svg", "mp4", "m4v", "mov"];
 
-/// `path` as a media file on this machine, a relative one read against `cwd`: the file with its
+/// `path` as a file on this machine, a relative one read against `cwd`: the file with its
 /// symlinks followed, or why it is not served.
-pub(crate) fn media(path: &str, cwd: Option<&str>) -> Result<PathBuf, (StatusCode, String)> {
+pub(crate) fn any_file(path: &str, cwd: Option<&str>) -> Result<PathBuf, (StatusCode, String)> {
     let expanded = expand_home(path.trim());
     let missing = || (StatusCode::NOT_FOUND, format!("no file at {expanded}"));
     let joined = if Path::new(&expanded).is_absolute() {
@@ -329,6 +329,12 @@ pub(crate) fn media(path: &str, cwd: Option<&str>) -> Result<PathBuf, (StatusCod
     if !real.is_file() {
         return Err(missing());
     }
+    Ok(real)
+}
+
+/// `path` as a media file on this machine, as [`any_file`] finds it.
+pub(crate) fn media(path: &str, cwd: Option<&str>) -> Result<PathBuf, (StatusCode, String)> {
+    let real = any_file(path, cwd)?;
     let extension = real.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
     if !extension.is_some_and(|e| MEDIA.contains(&e.as_str())) {
         return Err((StatusCode::UNSUPPORTED_MEDIA_TYPE, "not an image or video file".into()));
@@ -336,19 +342,72 @@ pub(crate) fn media(path: &str, cwd: Option<&str>) -> Result<PathBuf, (StatusCod
     Ok(real)
 }
 
+/// The file a `GET`, `PUT` or `POST /file/link` query names: a Files pane's (`pane=`), any file
+/// (`any=1`, which a client opens in another app), else a picture or video (`path=`, `cwd=`).
+fn named(state: &AppState, query: &HashMap<String, String>, must_exist: bool) -> Result<PathBuf, (StatusCode, String)> {
+    if query.contains_key("pane") {
+        return crate::fs_pane::asked(state, query, must_exist).map_err(|r| (r.0, r.1));
+    }
+    let asked = query.get("path").map(String::as_str).unwrap_or_default();
+    let cwd = query.get("cwd").map(String::as_str);
+    if query.get("any").is_some_and(|a| a == "1") {
+        any_file(asked, cwd)
+    } else {
+        media(asked, cwd)
+    }
+}
+
+/// How long a signed link lasts after its last request: a player asks for ranges all through
+/// playback, so each one keeps the link alive, and one left alone stops working soon.
+const LINK_IDLE: Duration = Duration::from_secs(10 * 60);
+
+/// The files signed links serve, by link id, with the time each was last asked for.
+static LINKS: Mutex<BTreeMap<String, (PathBuf, std::time::Instant)>> = Mutex::new(BTreeMap::new());
+
+/// A new link id for `file`, dropping every link that has gone idle.
+fn sign(file: PathBuf) -> String {
+    let mut raw = [0u8; 16];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut raw))
+        .expect("the system's random source is readable");
+    let id: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+    let mut links = LINKS.lock().unwrap();
+    links.retain(|_, (_, last)| last.elapsed() < LINK_IDLE);
+    links.insert(id.clone(), (file, std::time::Instant::now()));
+    id
+}
+
+/// The file link `id` serves, when it has not gone idle; asking keeps it alive.
+fn signed(id: &str) -> Option<PathBuf> {
+    let mut links = LINKS.lock().unwrap();
+    let (file, last) = links.get_mut(id)?;
+    if last.elapsed() >= LINK_IDLE {
+        links.remove(id);
+        return None;
+    }
+    *last = std::time::Instant::now();
+    Some(file.clone())
+}
+
 /// The largest file `PUT /file` takes: an editor saves text of at most 10 MB (ADR-0068), and a
 /// file opened in another app from a copy is saved back whole, whatever its kind.
 const PUT_MOST: usize = 64 * 1024 * 1024;
 
 /// `GET /file?pane=…&path=…`: any file under a Files pane's folder; `PUT` the same writes one
-/// (`crate::fs_pane`). `GET /file?path=…&cwd=…`: an image or video file's bytes, with the token of the socket as a
-/// bearer token. Ranges and `If-None-Match` work as for any file.
+/// (`crate::fs_pane`). `GET /file?path=…&cwd=…`: an image or video file's bytes, with the token of
+/// the socket as a bearer token; with `any=1`, any file, and `PUT /file?path=…` writes one back
+/// (a copy opened in another app, ADR-0068). Ranges and `If-None-Match` work as for any file.
+/// `POST /file/link?…` signs a link to the file the same query names, `/file/link/<id>/<name>`,
+/// which serves it with no token until it goes unasked for [`LINK_IDLE`]: a player streams
+/// from it.
 pub(crate) fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route(
             "/file",
             get(get_file).put(crate::fs_pane::put_file).layer(axum::extract::DefaultBodyLimit::max(PUT_MOST)),
         )
+        .route("/file/link", axum::routing::post(post_link))
+        .route("/file/link/{id}/{name}", get(get_link))
         .with_state(state)
 }
 
@@ -362,24 +421,53 @@ async fn get_file(
     if let Err(status) = state.admit("file", &headers, crate::uploads::bearer(&headers), listener) {
         return status.into_response();
     }
-    if query.contains_key("pane") {
-        return crate::fs_pane::get_file(&state, &query, &headers, req).await;
-    }
-    let asked = query.get("path").map(String::as_str).unwrap_or_default();
-    let cwd = query.get("cwd").map(String::as_str);
-    let file = match media(asked, cwd) {
+    let file = match named(&state, &query, true) {
         Ok(file) => file,
         Err((status, why)) => {
-            tracing::info!(path = asked, ?cwd, status = status.as_u16(), %why, "file refused");
+            tracing::info!(query = ?query, status = status.as_u16(), %why, "file refused");
             return (status, why).into_response();
         }
     };
-    tracing::info!(path = asked, ?cwd, resolved = %file.display(), "file asked");
+    tracing::info!(query = ?query, resolved = %file.display(), "file asked");
     let mut response = crate::web::serve_file("file", &file, &headers, req).await;
     if let Ok(path) = HeaderValue::from_str(&query_value(&file.to_string_lossy())) {
         response.headers_mut().insert(FILE_PATH_HEADER, path);
     }
     response
+}
+
+async fn post_link(
+    State(state): State<Arc<AppState>>,
+    axum::Extension(listener): axum::Extension<Listener>,
+    Query(query): Query<HashMap<String, String>>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    if let Err(status) = state.admit("file link", &headers, crate::uploads::bearer(&headers), listener) {
+        return status.into_response();
+    }
+    match named(&state, &query, true) {
+        Ok(file) => {
+            let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let id = sign(file.clone());
+            tracing::info!(file = %file.display(), "file link signed");
+            format!("/file/link/{id}/{}", query_value(&name)).into_response()
+        }
+        Err((status, why)) => {
+            tracing::info!(query = ?query, status = status.as_u16(), %why, "file link refused");
+            (status, why).into_response()
+        }
+    }
+}
+
+async fn get_link(
+    axum::extract::Path((id, _name)): axum::extract::Path<(String, String)>,
+    req: axum::extract::Request,
+) -> Response {
+    let Some(file) = signed(&id) else {
+        return (StatusCode::NOT_FOUND, "no such link, or it went unused too long").into_response();
+    };
+    let headers = req.headers().clone();
+    crate::web::serve_file("file link", &file, &headers, req).await
 }
 
 #[cfg(test)]
@@ -444,6 +532,25 @@ mod tests {
         assert!(matches!(back, wheel_proto::ServerMsg::FileChanged { found: true, .. }), "{back:?}");
     }
     use super::*;
+
+    #[test]
+    fn a_signed_link_serves_its_file_and_an_idle_one_is_dropped() {
+        let id = sign(PathBuf::from("/tmp/a.mp4"));
+        assert_eq!(signed(&id), Some(PathBuf::from("/tmp/a.mp4")));
+        assert_eq!(signed("nope"), None);
+        LINKS.lock().unwrap().get_mut(&id).unwrap().1 = std::time::Instant::now() - LINK_IDLE;
+        assert_eq!(signed(&id), None);
+        assert!(!LINKS.lock().unwrap().contains_key(&id), "an idle link is dropped when asked");
+    }
+
+    #[test]
+    fn any_file_serves_a_file_of_any_kind_and_no_folder() {
+        let dir = crate::test_support::scratch();
+        std::fs::write(dir.join("notes.txt"), "hi").unwrap();
+        let cwd = dir.to_string_lossy().into_owned();
+        assert!(any_file("notes.txt", Some(&cwd)).is_ok_and(|p| p.ends_with("notes.txt")));
+        assert_eq!(any_file(&cwd, None).unwrap_err().0, StatusCode::NOT_FOUND, "a folder");
+    }
 
     #[test]
     fn media_names_pictures_and_videos_and_nothing_else() {

@@ -18,6 +18,8 @@ unsafe extern "C" {}
 pub struct FileType {
     pub name: String,
     pub previews: bool,
+    /// Video or audio, which plays from a stream.
+    pub streams: bool,
 }
 
 /// The file type for extension `extension` (no dot), or None when the system does not know it.
@@ -38,7 +40,8 @@ pub fn file_type(extension: &str) -> Option<FileType> {
     let previews = ["public.content", "public.archive", "public.font"].into_iter().any(conforms);
     let name: Option<Retained<NSString>> = unsafe { msg_send![&*ty, localizedDescription] };
     let name = name.map(|n| n.to_string()).unwrap_or_else(|| extension.to_uppercase());
-    Some(FileType { name, previews })
+    let streams = conforms("public.audiovisual-content");
+    Some(FileType { name, previews, streams })
 }
 
 /// `ms` since the Unix epoch as Finder writes a date: medium date, short time, in this Mac's locale.
