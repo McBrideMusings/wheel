@@ -172,6 +172,7 @@ pub(super) fn takes_width(tree: &ViewTree, n: &ViewNode) -> bool {
     match n.component.as_str() {
         "Column" | "ZStack" => n.parts().into_iter().filter_map(|id| tree.node(id)).any(|k| wide(tree, k)),
         "Card" | "Canvas" | "Image" | "Terminal" | "AgentChat" | "WebView" | "Map" | "Video" | "VideoStream" | "TextField" | "List" | "ViewThatFits" | "Table" | "Form" | "Section" | "LabeledContent" | "Slider" | "Tabs" | "Chart" | "Toolbar" | "NavigationSplitView" | "NavigationStack" | "HSplitView" | "VSplitView" => true,
+        "Button" => n.parts().first().and_then(|id| tree.node(id)).is_some_and(|k| wide(tree, k)),
         "Gauge" => !matches!(n.string("style"), Some("accessoryCircular" | "accessoryCircularCapacity")),
         "Divider" => n.string("axis") != Some("vertical"),
         "ProgressView" => n.number("value").is_some(),
@@ -360,7 +361,7 @@ impl Draw<'_> {
                 let line = div().bg(rgba(pane_color("separator").unwrap()));
                 if n.string("axis") == Some("vertical") { line.w(px(1.)).h(px(18.)) } else { greedy(line.h(px(1.)), outer) }.into_any_element()
             }
-            "Button" => self.button(n, inner, cx),
+            "Button" => self.button(n, inner, outer, cx),
             "TextField" => {
                 let field = match self.host.fields.get(&n.id) {
                     Some((_, input, _)) => Input::new(input).appearance(false).p_0().into_any_element(),
@@ -477,17 +478,21 @@ impl Draw<'_> {
         s.into_any_element()
     }
 
-    fn button(&self, n: &ViewNode, inner: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
-        let label = n.parts().first().and_then(|id| self.tree.node(id)).map(|k| self.node(k, Env { in_row: false, ..inner }, cx));
+    fn button(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+        let label_node = n.parts().first().and_then(|id| self.tree.node(id));
+        // A label that takes the width (an Image) gets it, as SwiftUI's Button sizes to its label.
+        let wide_label = label_node.is_some_and(|k| wide(self.tree, k));
+        let label = label_node.map(|k| self.node(k, Env { in_row: false, ..inner }, cx));
         let copied = self.host.copied.get(&n.id).is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(1500));
-        let mut b = div().id(el_id(self.pane, &n.id, "button")).relative().flex().flex_row().items_center().justify_center();
+        let base = div().relative().flex().flex_row().items_center().justify_center();
+        let mut b = if wide_label { greedy(base, outer) } else { base }.id(el_id(self.pane, &n.id, "button"));
         b = match n.string("variant") {
             Some("primary") => b.px(px(8.)).py(px(3.)).rounded(px(5.)).bg(rgb(ACCENT)).text_color(rgb(0xffffff)),
             Some("borderless") => b.text_color(rgb(ACCENT)),
             _ => b.px(px(8.)).py(px(3.)).rounded(px(5.)).bg(rgba(0xffffff2e)),
         };
         if let Some(label) = label {
-            b = b.child(div().when(copied, |d| d.opacity(0.)).child(label));
+            b = b.child(div().when(copied, |d| d.opacity(0.)).when(wide_label, |d| d.flex_1().min_w_0()).child(label));
         }
         if copied && let Some(check) = title::symbol(self.symbols, "checkmark", inner.size, inner.color >> 8) {
             b = b.child(div().absolute().inset_0().flex().items_center().justify_center().child(check));
@@ -883,6 +888,22 @@ fn has_scheme(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_button_takes_the_width_when_its_label_does() {
+        let node = |component: &str, props: serde_json::Value| wheel_luau::PaneNode { component: component.into(), props: props.as_object().unwrap().clone(), children: vec![] };
+        let button = |child: wheel_luau::PaneNode| {
+            let mut b = node("Button", serde_json::json!({ "action": { "type": "open" } }));
+            b.props.insert("child".into(), child.to_json());
+            b
+        };
+        for (label, wide_label) in [(node("Image", serde_json::json!({ "url": "file:///a.png" })), true), (node("Text", serde_json::json!({ "text": "Delete" })), false)] {
+            let mut tree = ViewTree::new();
+            tree.reconcile(&button(label));
+            let root = tree.root().unwrap();
+            assert_eq!(takes_width(&tree, root), wide_label, "{root:?}");
+        }
+    }
 
     #[test]
     fn a_clip_shape_names_each_corner_or_none() {
