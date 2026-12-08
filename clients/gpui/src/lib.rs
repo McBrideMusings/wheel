@@ -861,6 +861,9 @@ fn deliver_to(cx: &mut App, window: view::ClientWindow, via: &gpui::Entity<view:
     window.read(cx)?;
     let (layout, plugins_due) = via.update(cx, |client, cx| {
         let layout = client.on_event(event);
+        if let Some(text) = client.terms.clipboard.take() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
         cx.notify();
         (layout, client.take_plugins_due())
     });
