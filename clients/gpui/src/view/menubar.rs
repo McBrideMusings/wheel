@@ -490,10 +490,12 @@ impl MenuBar {
 
     /// Settings… (`openSettings`): the focused window's Settings, brought front.
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {
-        self.in_window(None, (None, None), true, |c, _| {
-            if !c.settings_open {
-                c.open_settings();
+        self.in_window(None, (None, None), false, |c, cx| {
+            c.open_settings();
+            if !c.hidden {
+                cx.activate(true);
             }
+            c.sync_settings_window(cx);
         }, cx);
     }
 
@@ -639,11 +641,11 @@ impl MenuBar {
     }
 
     /// Tell the item what it counts now, when that changed, and resize an open popover to its cards.
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
         let waiting = menubar::waiting(&self.perms, &self.spaces);
         let (background, unseen) = crate::windows::with(|r| (menubar::windowless(r, self.endpoint.server(), &self.sessions, &self.spaces).len(), menubar::unseen(r, self.endpoint.server(), &waiting)));
         let update = self.restart_waiting();
-        let told = (background, menubar::accessibility(background, unseen, update), (unseen > 0).then(|| unseen.to_string()), update);
+        let told = (background, menubar::accessibility(background, unseen, update), (unseen > 0 && crate::saved::badges_dock()).then(|| unseen.to_string()), update);
         if self.told.as_ref() != Some(&told) {
             if self.told.as_ref().map(|t| t.0) != Some(background) {
                 self.log(format!("menu bar badge: {}", if background == 0 { "none".to_owned() } else { background.to_string() }));

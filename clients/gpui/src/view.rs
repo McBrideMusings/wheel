@@ -103,8 +103,10 @@ impl ClientWindow {
         Ok(Self(handle))
     }
     /// The window `any` is, when it is a client window.
-    pub fn from_any(any: gpui::AnyWindowHandle) -> Option<Self> {
-        any.downcast::<Root>().map(Self)
+    pub fn from_any(any: gpui::AnyWindowHandle, cx: &App) -> Option<Self> {
+        let handle = any.downcast::<Root>()?;
+        handle.read(cx).ok()?.view().clone().downcast::<Shell>().ok()?;
+        Some(Self(handle))
     }
     fn shell(root: &Root) -> gpui::Entity<Shell> {
         root.view().clone().downcast::<Shell>().unwrap_or_else(|_| unreachable!("a client window's root wraps a Shell"))
@@ -495,6 +497,10 @@ pub struct Client {
     close_window_requested: bool,
     /// The Settings window (⌘,) is over the window, and what it shows.
     pub settings_open: bool,
+    settings_window: Option<gpui::WindowHandle<Root>>,
+    settings_present: bool,
+    settings_query: String,
+    settings_confirmation: Option<commands::Confirmation>,
     pub settings: crate::settings::Model,
     settings_reqs: SettingsReqs,
     /// The Settings window's 5 s `status` loop is running.
@@ -737,7 +743,7 @@ impl Client {
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_menu: Default::default(), plugin_panels: Default::default(), agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, recent_dirs: vec![], palette_artifacts: vec![], palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, asking: None, routed: vec![], actions_log: vec![], close_window_requested: false,
-            settings_open: false, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), settings_status_poll: false, settings_edit: None, settings_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, running: Default::default(),
+            settings_open: false, settings_window: None, settings_present: false, settings_query: String::new(), settings_confirmation: None, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), settings_status_poll: false, settings_edit: None, settings_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, running: Default::default(),
             posted: vec![], toast_sources, title_buttons: HashMap::new(), views: HashMap::new(), view_pins: crate::view_pins::Store::shared((!hidden).then(crate::view_pins::Store::default_file)), view_badges: HashMap::new(), view_drawn: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), surface, usage_open: false, usage_refreshing: false,
             session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
@@ -2201,16 +2207,6 @@ impl Client {
             }
             return self.command_palette_key(&k.key, cx);
         }
-        // The Settings window takes every key while it is open, except its own chord, which closes it.
-        if self.settings_open {
-            if (k.modifiers.platform || k.modifiers.control) && let Some(chord) = crate::keymap::KeyChord::from_keystroke(k) && self.keymap.action(&chord) == Some("settings") {
-                self.close_settings();
-                return true;
-            }
-            if self.confirmation.is_none() {
-                return self.settings_key(&k.key);
-            }
-        }
         // The sheet's own chord closes it, as the Swift app's toggle does.
         if self.shortcuts_open && let Some(chord) = crate::keymap::KeyChord::from_keystroke(k) && self.keymap.action(&chord) == Some("shortcuts") {
             self.close_shortcuts();
@@ -3392,13 +3388,10 @@ impl Render for Client {
         if self.usage_open {
             root = root.child(self.usage_overlay(w, h, cx));
         }
-        if self.settings_open {
-            self.poll_settings(cx);
-            root = root.child(self.settings_overlay(w, h, cx));
-        }
+        self.sync_settings_window(cx);
         if let Some(c) = &self.confirmation {
             let marks = c.rows.iter().map(|(pane, _)| self.leaf(pane).map(|l| self.pane_tile(crate::header::tile(&l), 14., 4., 8., cx))).collect();
-            root = root.child(commands::confirmation_overlay(c, marks, w, h, cx));
+            root = root.child(commands::confirmation_overlay(c, marks, w, h, Client::answer_confirmation, cx));
         }
         if let Some(card) = self.session_name_overlay(w, h, cx) {
             root = root.child(card);

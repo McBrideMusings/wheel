@@ -94,6 +94,9 @@ pub struct Saved {
     /// "Restore windows at launch"; on until the person turns it off.
     #[serde(default = "yes")]
     pub restore: bool,
+    /// Whether unseen permission requests badge the macOS Dock icon.
+    #[serde(default = "yes")]
+    pub badge_dock: bool,
     #[serde(default)]
     pub windows: Vec<SavedWindow>,
     #[serde(default)]
@@ -120,7 +123,7 @@ fn yes() -> bool {
 
 impl Default for Saved {
     fn default() -> Self {
-        Self { restore: true, windows: vec![], littles: vec![], closed: None, placed: vec![] }
+        Self { restore: true, badge_dock: true, windows: vec![], littles: vec![], closed: None, placed: vec![] }
     }
 }
 
@@ -181,7 +184,7 @@ impl Saved {
             zoomed: l.zoomed.clone(),
         });
         let placed = registry.placed.iter().map(|(server, space)| SavedPlaced { server: remote(server), space: space.clone() }).collect();
-        Self { restore, windows: windows.collect(), littles: littles.collect(), closed: registry.closed.clone(), placed }
+        Self { restore, windows: windows.collect(), littles: littles.collect(), closed: registry.closed.clone(), placed, ..Self::default() }
     }
     /// These windows with `held` after them; a held window is never the focused one.
     pub fn keeping(mut self, held: &Held) -> Self {
@@ -222,6 +225,7 @@ pub fn default_file(ws: &str, hidden: bool) -> Option<PathBuf> {
 struct Writer {
     file: Option<PathBuf>,
     restore: bool,
+    badge_dock: bool,
     quitting: bool,
     started: bool,
     held: Held,
@@ -233,13 +237,14 @@ thread_local! {
 
 /// Point the writer at `file` with the setting `restore` as the file had it; true the first time
 /// in the app, when the caller wires the writer to the app's changes.
-pub fn begin(file: Option<PathBuf>, restore: bool) -> bool {
+pub fn begin(file: Option<PathBuf>, restore: bool, badge_dock: bool) -> bool {
     WRITER.with(|w| {
         let mut w = w.borrow_mut();
         let first = !w.started;
         w.started = true;
         w.file = file;
         w.restore = restore;
+        w.badge_dock = badge_dock;
         w.quitting = false;
         first
     })
@@ -247,13 +252,14 @@ pub fn begin(file: Option<PathBuf>, restore: bool) -> bool {
 
 /// Write the windows now, unless the app is quitting or keeps no file.
 pub fn save() {
-    let Some((file, restore, held)) = WRITER.with(|w| {
+    let Some((file, restore, badge_dock, held)) = WRITER.with(|w| {
         let w = w.borrow();
-        (!w.quitting).then(|| w.file.clone().map(|f| (f, w.restore, w.held.clone()))).flatten()
+        (!w.quitting).then(|| w.file.clone().map(|f| (f, w.restore, w.badge_dock, w.held.clone()))).flatten()
     }) else {
         return;
     };
-    let saved = crate::windows::with(|r| Saved::of(r, restore).keeping(&held));
+    let mut saved = crate::windows::with(|r| Saved::of(r, restore).keeping(&held));
+    saved.badge_dock = badge_dock;
     if let Err(error) = saved.write(&file) {
         eprintln!("wheel-gpui: the windows were not saved to {}: {error}", file.display());
     }
@@ -281,6 +287,18 @@ pub fn restores() -> bool {
 pub fn set_restores(on: bool) {
     WRITER.with(|w| w.borrow_mut().restore = on);
     eprintln!("wheel-gpui: restore windows at launch: {on}");
+    save();
+}
+
+pub fn badges_dock() -> bool {
+    WRITER.with(|w| {
+        let w = w.borrow();
+        !w.started || w.badge_dock
+    })
+}
+
+pub fn set_badges_dock(on: bool) {
+    WRITER.with(|w| w.borrow_mut().badge_dock = on);
     save();
 }
 

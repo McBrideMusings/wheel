@@ -20,7 +20,14 @@ pub enum FieldId {
     ProcessFilter,
     SidebarFilter,
     SettingsSearch(Topic),
+    SettingsFilter,
     SettingValue(SettingField),
+}
+
+impl FieldId {
+    pub(super) fn is_settings(&self) -> bool {
+        matches!(self, Self::SettingsFilter | Self::SettingsSearch(_) | Self::SettingValue(_))
+    }
 }
 
 /// Whether `k` edits a field's text: typed text, Backspace and Delete, the caret's moves, and
@@ -63,13 +70,6 @@ impl Client {
         if self.switcher_open() {
             open.push((FieldId::SwitcherFilter, self.switcher.filter.clone(), super::switcher::PLACEHOLDER.to_owned()));
         }
-        if self.settings_open {
-            match &self.settings_edit {
-                Some(SettingsEdit::Field(f)) => open.push((FieldId::SettingValue(f.clone()), self.settings.text(f), String::new())),
-                Some(SettingsEdit::Search(t)) => open.push((FieldId::SettingsSearch(*t), self.settings.page(*t).query.clone(), "Search settings".into())),
-                None => {}
-            }
-        }
         if self.procs.open.is_some() {
             open.push((FieldId::ProcessFilter, self.procs.filter.clone(), "Filter".into()));
         }
@@ -85,6 +85,17 @@ impl Client {
         if let Some((pane, draft)) = &self.address_edit {
             open.push((FieldId::Address(pane.clone()), draft.clone(), crate::browser::PLACEHOLDER.into()));
         }
+        open
+    }
+
+    pub(super) fn settings_fields(&self) -> Vec<(FieldId, String, String)> {
+        let mut open = Vec::new();
+        match &self.settings_edit {
+            Some(SettingsEdit::Field(f)) => open.push((FieldId::SettingValue(f.clone()), self.settings.text(f), String::new())),
+            Some(SettingsEdit::Search(t)) => open.push((FieldId::SettingsSearch(*t), self.settings.page(*t).query.clone(), "Search section".into())),
+            None => {}
+        }
+        open.push((FieldId::SettingsFilter, self.settings_query.clone(), "Search Settings".into()));
         open
     }
 
@@ -117,6 +128,11 @@ impl Client {
             }
             FieldId::ProcessFilter => self.procs.filter = text,
             FieldId::SidebarFilter => self.filter_sidebar(text),
+            FieldId::SettingsFilter => {
+                self.settings_query = text;
+                self.settings_edit = None;
+                self.settings_scroll.set_offset(gpui::point(px(0.), px(0.)));
+            }
             FieldId::SettingsSearch(topic) => self.settings.page_mut(*topic).query = text,
             FieldId::SettingValue(field) => {
                 self.settings.type_text(field, &text);
@@ -131,8 +147,18 @@ impl Client {
     /// the input's own text is never overwritten by a copy its change has not reached yet. Runs
     /// each frame, before anything draws a field.
     pub(super) fn sync_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let open = self.open_fields();
-        self.fields.retain(|id, _| open.iter().any(|(o, _, _)| o == id));
+        self.sync_field_group(self.open_fields(), false, window, cx);
+    }
+
+    pub(super) fn sync_settings_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_field_group(self.settings_fields(), true, window, cx);
+    }
+
+    fn sync_field_group(&mut self, open: Vec<(FieldId, String, String)>, settings: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.fields.retain(|id, _| {
+            let settings_field = id.is_settings();
+            settings_field != settings || open.iter().any(|(o, _, _)| o == id)
+        });
         for (id, text, placeholder) in open {
             let (input, shown, synced) = match self.fields.get(&id) {
                 Some(f) => (f.input.clone(), f.placeholder.clone(), f.synced.clone()),
@@ -170,7 +196,7 @@ impl Client {
 
     /// Each open field and the text the client holds for it, keyboard holder first, for `/state`.
     pub fn fields_json(&self) -> serde_json::Value {
-        serde_json::Value::Array(self.open_fields().into_iter().map(|(id, text, _)| serde_json::json!({"field": format!("{id:?}"), "text": text})).collect())
+        serde_json::Value::Array(self.open_fields().into_iter().chain(self.settings_open.then(|| self.settings_fields()).into_iter().flatten()).map(|(id, text, _)| serde_json::json!({"field": format!("{id:?}"), "text": text})).collect())
     }
 
     /// The input of the field that holds the keyboard, when a field is open.

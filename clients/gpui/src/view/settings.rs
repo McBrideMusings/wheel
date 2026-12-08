@@ -1,8 +1,6 @@
-//! The Settings window, drawn
-//! as a window-wide overlay: a tab bar across the top and the chosen tab's page under it. Every
-//! page reads and writes the daemon's settings (`settings_ls`, `setting_set`, `setting_unset`), so
-//! a change here shows in every other client, and theirs here, through the `settings` broadcast.
+//! The standalone macOS Settings window and its daemon-backed preference pages.
 use super::*;
+use gpui::Focusable as _;
 use crate::settings::{self as model, BuiltinAction, Field, Layer, Model, Tab, Topic};
 use wheel_proto::{OnEdited, SettingKind};
 
@@ -48,34 +46,118 @@ pub(super) fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
+/// The preference window borrows its workspace's model without keeping that workspace alive.
+struct SettingsWindow {
+    client: gpui::WeakEntity<Client>,
+    focus: FocusHandle,
+}
+
+impl Render for SettingsWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focus = self.focus.clone();
+        self.client.update(cx, |client, cx| {
+            client.settings_page(window, &focus, cx)
+        }).unwrap_or_else(|_| div())
+    }
+}
+
 impl Client {
     // Opening and closing
 
-    pub fn toggle_settings(&mut self) {
-        if self.settings_open { self.close_settings() } else { self.open_settings() }
-    }
-
-    /// The window comes up: the Project tab starts on the space being shown, and the daemon is
-    /// asked for the settings, its status (log shipping, folder access, the PATH), how devices
-    /// reach it and the `wheel` link is checked.
+    /// Open from the active workspace so Project and Devices have the right context.
     pub fn open_settings(&mut self) {
+        self.settings_present = true;
+        if self.settings_open {
+            return;
+        }
         self.settings_open = true;
         self.settings.project = self.space_id.clone().or_else(|| self.spaces.first().map(|s| s.id.clone()));
         self.ask_settings();
         self.ask_settings_status();
         self.ask_remote();
         self.check_command_line();
-        self.sync_overlay();
     }
 
     pub fn close_settings(&mut self) {
         self.settings_open = false;
+        self.settings_present = false;
         self.settings_edit = None;
-        self.sync_overlay();
+        self.settings_query.clear();
+        self.fields.retain(|id, _| !id.is_settings());
+        self.settings.builtins.edited = None;
+        self.settings_confirmation = None;
+    }
+
+    pub fn settings_handle(&self) -> Option<gpui::AnyWindowHandle> {
+        self.settings_window.map(Into::into)
+    }
+
+    pub(super) fn sync_settings_window(&mut self, cx: &mut Context<Self>) {
+        let present = std::mem::take(&mut self.settings_present);
+        if self.settings_open {
+            self.poll_settings(cx);
+        }
+        if let Some(handle) = self.settings_window {
+            if !self.settings_open {
+                self.settings_window = None;
+                cx.defer(move |cx| { let _ = handle.update(cx, |_, window, _| window.remove_window()); });
+            } else if present && !self.hidden {
+                cx.defer(move |cx| { let _ = handle.update(cx, |_, window, _| window.activate_window()); });
+            }
+        } else if self.settings_open && present {
+            let client = cx.weak_entity();
+            let hidden = self.hidden;
+            cx.defer(move |cx| {
+                let Some(owner) = client.upgrade().filter(|owner| owner.read(cx).settings_open) else { return };
+                let title = owner.read(cx).settings_title().0;
+                let options = gpui::WindowOptions {
+                    window_bounds: Some(gpui::WindowBounds::centered(gpui::size(px(900.), px(690.)), cx)),
+                    window_min_size: Some(gpui::size(px(760.), px(480.))),
+                    titlebar: Some(gpui::TitlebarOptions { title: Some(title.into()), ..Default::default() }),
+                    focus: !hidden,
+                    show: !hidden,
+                    ..Default::default()
+                };
+                let result = cx.open_window(options, |window, cx| {
+                    let content = cx.new(|cx| {
+                        cx.observe(&owner, |_, _, cx| cx.notify()).detach();
+                        cx.observe_release_in(&owner, window, |_, _, window, _| window.remove_window()).detach();
+                        SettingsWindow { client: client.clone(), focus: cx.focus_handle() }
+                    });
+                    let owner = client.clone();
+                    let id = window.window_handle();
+                    window.on_window_should_close(cx, move |_, cx| {
+                        let _ = owner.update(cx, |client, cx| {
+                            if client.settings_handle() == Some(id) {
+                                client.settings_window = None;
+                                client.close_settings();
+                                cx.notify();
+                            }
+                        });
+                        true
+                    });
+                    cx.new(|cx| Root::new(content, window, cx))
+                });
+                owner.update(cx, |owner, cx| {
+                    match result {
+                        Ok(handle) => owner.settings_window = Some(handle),
+                        Err(error) => {
+                            eprintln!("could not open Settings: {error}");
+                            owner.close_settings();
+                        }
+                    }
+                    cx.notify();
+                });
+            });
+        }
     }
 
     pub fn settings_tab(&mut self, tab: Tab) {
+        if self.settings.tab != tab || !self.settings_query.is_empty() {
+            self.settings_scroll.set_offset(gpui::point(px(0.), px(0.)));
+        }
         self.settings.tab = tab;
+        self.settings_query.clear();
         self.settings_edit = None;
         match tab {
             Tab::Artifacts => self.ask_builtins(),
@@ -760,10 +842,7 @@ impl Client {
 
     /// The window's keys the field and the search leave to it: Esc puts a field back then closes
     /// the window, Return saves the field.
-    pub fn settings_key(&mut self, key: &str) -> bool {
-        if !self.settings_open {
-            return false;
-        }
+    fn settings_key(&mut self, key: &str) {
         match self.settings_edit.clone() {
             Some(SettingsEdit::Field(field)) => match key {
                 "escape" => {
@@ -787,7 +866,6 @@ impl Client {
                 }
             }
         }
-        true
     }
 
     /// A topic control's write: a switch, a choice, a number, an ordered list.
@@ -814,44 +892,211 @@ impl Client {
 
     // Drawing
 
-    /// The window over the client: a card with the tab bar and the chosen page.
-    pub fn settings_overlay(&mut self, width: f32, height: f32, cx: &mut Context<Self>) -> gpui::Div {
-        let card_w = 760f32.min(width - 32.);
-        let card_h = 600f32.min(height - 32.);
-        let mut tabs = div().flex().gap_1().px_3().py_2().border_b_1().border_color(rgb(LINE)).flex_wrap();
+    fn settings_page(&mut self, window: &mut Window, focus: &FocusHandle, cx: &mut Context<Self>) -> gpui::Div {
+        use super::fields::FieldId;
+        self.sync_settings_fields(window, cx);
+        if let Some((id, _, _)) = self.settings_fields().first()
+            && *id != FieldId::SettingsFilter
+            && let Some(field) = self.fields.get(id)
+        {
+            let input = field.input.read(cx).focus_handle(cx);
+            if !input.is_focused(window) {
+                input.focus(window, cx);
+            }
+        } else if self.focused_input(window, cx).is_none() && !focus.is_focused(window) {
+            // A section switch can remove the focused field. Put focus on the
+            // window so Escape and the window shortcuts still have a target.
+            focus.focus(window, cx);
+        }
+
+        let search = self.fields[&FieldId::SettingsFilter].input.clone();
+        let search_focus = search.read(cx).focus_handle(cx);
+        let mut nav = div().flex().flex_col().gap_1();
         for tab in Tab::ALL {
-            let active = self.settings.tab == tab;
-            tabs = tabs.child(div().px_2().py(px(3.)).rounded_sm().cursor_pointer().bg(rgb(if active { SELECTED } else { BOX })).text_xs()
-                .on_mouse_down(MouseButton::Left, click(cx, move |this| {
-                    this.settings_tab(tab);
+            let (icon, tint) = match tab {
+                Tab::General => ("gearshape", 0x67788a),
+                Tab::Interface => ("macwindow", 0x426baa),
+                Tab::Agents => ("sparkles", 0x7654a8),
+                Tab::Usage => ("chart.bar", 0x3f796e),
+                Tab::Keys => ("command", 0x715a7b),
+                Tab::Chat => ("bubble.left", 0x3b71a6),
+                Tab::Terminal => ("terminal", 0x4f7158),
+                Tab::Artifacts => ("shippingbox", 0x996735),
+                Tab::Guidance => ("book", 0x5e65a3),
+                Tab::Project => ("folder", 0x3d7795),
+                Tab::Speech => ("waveform", 0x88537a),
+                Tab::Devices => ("desktopcomputer", 0x467784),
+            };
+            let active = self.settings.tab == tab && self.settings_query.trim().is_empty();
+            if matches!(tab, Tab::Agents | Tab::Artifacts | Tab::Speech) {
+                nav = nav.child(div().mx_2().my_1().child(divider()));
+            }
+            nav = nav.child(div().id(tab.id()).flex().gap_2().items_center().px_2().py_1().rounded_md()
+                .cursor_pointer().hover(|d| d.bg(rgb(BOX)))
+                .when(active, |d| d.bg(rgb(SELECTED)).font_weight(FontWeight::SEMIBOLD))
+                .child(div().size(px(23.)).rounded_md().bg(rgb(tint)).flex().items_center().justify_center()
+                    .children(self.symbol(icon, 13., 0xffffff)))
+                .child(if tab == Tab::Keys { "Shortcuts" } else { tab.title() })
+                .on_mouse_down(MouseButton::Left, click(cx, move |this| this.settings_tab(tab))));
+        }
+        let sidebar = div().w(px(216.)).flex_none().h_full().flex().flex_col().bg(rgb(PANEL))
+            .border_r_1().border_color(rgb(LINE)).p_3().gap_3()
+            .child(div().flex().items_center().gap_2().bg(rgb(BOX)).border_1().border_color(rgb(LINE)).rounded_md().px_2()
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                    this.settings_edit = None;
+                    search_focus.focus(window, cx);
+                    cx.notify();
                 }))
-                .child(tab.title()));
-        }
-        let page = match self.settings.tab {
-            Tab::General | Tab::Agents | Tab::Usage | Tab::Keys => self.topic_page(self.settings.tab.topic().unwrap(), cx),
-            Tab::Chat | Tab::Terminal => self.chat_like_page(self.settings.tab.topic().unwrap(), cx),
-            Tab::Artifacts => self.builtins_page(cx),
-            Tab::Guidance => self.guidance_page(cx),
-            Tab::Project => self.project_page(cx),
-            Tab::Speech => self.speech_page(cx),
-            Tab::Devices => self.devices_page(cx),
+                .children(self.symbol("magnifyingglass", 13., DIM))
+                .child(div().flex_1().min_w_0().child(Input::new(&search).appearance(false).p_0()))
+                .children((!self.settings_query.is_empty()).then(|| {
+                    div().flex_none().cursor_pointer().text_color(rgb(DIM)).child("×")
+                        .on_mouse_down(MouseButton::Left, click(cx, |this| this.settings_query.clear()))
+                })))
+            .child(div().id("settings-sidebar").flex_1().min_h_0().overflow_y_scroll().child(nav));
+        let searching = !self.settings_query.trim().is_empty();
+        let page = if searching {
+            self.settings_search_results(cx)
+        } else {
+            match self.settings.tab {
+                Tab::General | Tab::Agents | Tab::Usage | Tab::Keys => self.topic_page(self.settings.tab.topic().unwrap(), cx),
+                Tab::Interface => div().flex().flex_col().gap_4().child(self.views_box(cx)).child(self.pane_header_box(cx)),
+                Tab::Chat | Tab::Terminal => self.chat_like_page(self.settings.tab.topic().unwrap(), cx),
+                Tab::Artifacts => self.builtins_page(cx),
+                Tab::Guidance => self.guidance_page(cx),
+                Tab::Project => self.project_page(cx),
+                Tab::Speech => self.speech_page(cx),
+                Tab::Devices => self.devices_page(cx),
+            }
         };
-        let mut card = div().w(px(card_w)).h(px(card_h)).flex().flex_col().rounded_md().bg(rgb(PANEL)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).text_color(rgb(TEXT)).text_sm().overflow_hidden()
-            .on_mouse_down(MouseButton::Left, click(cx, |this| {
-                // A press on the card outside a field ends the field's edit.
-                this.settings_edit = None;
+        let heading = match (searching, self.settings.tab) {
+            (true, _) => "Search Results",
+            (false, Tab::Keys) => "Shortcuts",
+            (false, tab) => tab.title(),
+        };
+        let mut root = div().size_full().relative().flex().bg(rgb(crate::racks::BG_PANE)).text_color(rgb(TEXT)).text_sm()
+            .track_focus(focus)
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+                if this.settings_window_key(&e.keystroke, window, cx) {
+                    this.sync_settings_window(cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                }
             }))
-            .child(div().flex().justify_between().items_center().px_3().pt_2().child(self.settings_title_element()).child(div().text_xs().text_color(rgb(DIM)).child("Esc closes")))
-            .child(tabs)
-            .child(div().id("settings-page").overflow_y_scroll().track_scroll(&self.settings_scroll).flex_1().min_h_0().p_4().child(page));
+            .on_action(|_: &crate::main_menu::Cut, window, cx| window.dispatch_action(Box::new(gpui_component::input::Cut), cx))
+            .on_action(|_: &crate::main_menu::Copy, window, cx| window.dispatch_action(Box::new(gpui_component::input::Copy), cx))
+            .on_action(|_: &crate::main_menu::Paste, window, cx| window.dispatch_action(Box::new(gpui_component::input::Paste), cx))
+            .child(sidebar)
+            .child(div().flex_1().min_w_0().flex().flex_col()
+                .child(div().px_6().py_3().border_b_1().border_color(rgb(LINE)).text_lg().font_weight(FontWeight::SEMIBOLD).child(heading))
+                .child(div().id("settings-page").overflow_y_scroll().track_scroll(&self.settings_scroll).flex_1().min_h_0().px_6().py_4().child(page)));
         if let Some((name, files)) = self.settings.builtins.edited.clone() {
-            card = card.child(self.edited_sheet(&name, &files, cx));
+            root = root.child(self.edited_sheet(&name, &files, cx));
         }
-        div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA)).flex().justify_center().items_center()
-            .on_mouse_down(MouseButton::Left, click(cx, |this| {
-                this.close_settings();
-            }))
-            .child(card)
+        if let Some(c) = &self.settings_confirmation {
+            let size = window.viewport_size();
+            root = root.child(super::commands::confirmation_overlay(c, vec![], size.width.into(), size.height.into(), Client::answer_settings_confirmation, cx));
+        }
+        root
+    }
+
+    fn settings_window_key(&mut self, key: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        use super::fields::FieldId;
+        if key.modifiers.platform {
+            match key.key.as_str() {
+                "w" => self.close_settings(),
+                "f" => {
+                    self.settings_edit = None;
+                    if let Some(field) = self.fields.get(&FieldId::SettingsFilter) {
+                        field.input.read(cx).focus_handle(cx).focus(window, cx);
+                    }
+                }
+                _ => return false,
+            }
+            return true;
+        }
+        if !matches!(key.key.as_str(), "escape" | "enter") {
+            return false;
+        }
+        if self.settings_confirmation.is_some() {
+            self.answer_settings_confirmation(key.key == "enter");
+        } else if self.settings.builtins.edited.is_some() && key.key == "escape" {
+            self.settings.builtins.edited = None;
+        } else if let Some(input) = self.focused_input(window, cx) {
+            self.catch_up_field(&input, cx);
+            if self.settings_edit.is_some() {
+                self.settings_key(&key.key);
+            } else if key.key == "escape" {
+                if self.settings_query.is_empty() {
+                    self.close_settings();
+                } else {
+                    self.settings_query.clear();
+                }
+            } else {
+                return false;
+            }
+        } else {
+            self.settings_key(&key.key);
+        }
+        true
+    }
+
+    fn answer_settings_confirmation(&mut self, yes: bool) {
+        if let Some(confirmation) = self.settings_confirmation.take()
+            && yes
+        {
+            self.run_pending(confirmation.run);
+        }
+    }
+
+    fn settings_search_results(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        let words: Vec<String> = self.settings_query.split_whitespace().map(str::to_lowercase).collect();
+        let matches = |text: &str| {
+            let text = text.to_lowercase();
+            words.iter().all(|word| text.contains(word))
+        };
+        let mut results = div().flex().flex_col().gap_4();
+        let mut found = false;
+        for (tab, keywords) in [
+            (Tab::General, "launch restore windows at launch dock badge permissions server restart command line folder access"),
+            (Tab::Interface, "views pins title row pane header split interface layout buttons"),
+            (Tab::Agents, "agent homes"),
+            (Tab::Usage, "usage labels agents"),
+            (Tab::Keys, "shortcuts keyboard key bindings keymap"),
+            (Tab::Chat, "chat code"),
+            (Tab::Terminal, "terminal"),
+            (Tab::Artifacts, "built-in artifacts install update remove"),
+            (Tab::Guidance, "guidance instructions"),
+            (Tab::Project, "project space wheel.toml"),
+            (Tab::Speech, "speech dictation voice synthesis microphone models"),
+            (Tab::Devices, "devices pairing tailnet remote network"),
+        ] {
+            let settings: Vec<_> = tab.topic().into_iter().flat_map(|topic| self.settings.settings_in(Layer::Global, topic))
+                .filter(|s| matches(&format!("{} {} {}", model::topic_title(&s.key), s.key, s.help)))
+                .cloned().collect();
+            let restore = tab == Tab::General && matches("restore windows at launch");
+            let dock = tab == Tab::General && matches("badge Dock icon unseen agent permission requests");
+            if settings.is_empty() && !restore && !dock && !matches(&format!("{} {keywords}", tab.title())) {
+                continue;
+            }
+            found = true;
+            let mut section = div().flex().flex_col()
+                .child(div().flex().items_center().justify_between().px_3().py_2()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(tab.title()))
+                    .child(button("Open Section", click(cx, move |this| this.settings_tab(tab)))));
+            if restore {
+                section = section.child(divider()).child(self.restore_windows_row(cx));
+            }
+            if dock {
+                section = section.child(divider()).child(self.dock_badge_row(cx));
+            }
+            for setting in settings {
+                let field = self.settings.field(Layer::Global, &setting.key);
+                section = section.child(divider()).child(self.topic_row(&setting, field, cx));
+            }
+            results = results.child(boxed(section));
+        }
+        if found { results } else { notice("No matching settings", Some("Try a shorter search or a section name.")) }
     }
 
     /// The rows, or why there are none: the daemon is out of reach, refused the list, or has not
@@ -884,11 +1129,11 @@ impl Client {
     fn topic_page(&mut self, topic: Topic, cx: &mut Context<Self>) -> gpui::Div {
         let form = self.settings_form(Layer::Global, topic, cx);
         let content = self.content(Layer::Global, form, cx);
-        // The pane header is this client's own drawing, so its box shows whether or not wheeld answers.
-        if topic == Topic::General { div().flex().flex_col().gap_4().child(self.windows_box(cx)).child(self.views_box(cx)).child(self.pane_header_box(cx)).child(content) } else { content }
+        // This Mac's preferences are available while wheeld is disconnected.
+        if topic == Topic::General { div().flex().flex_col().gap_4().child(self.windows_box(cx)).child(self.dock_box(cx)).child(content) } else { content }
     }
 
-    /// Settings › General › Views (ADR-0064): how many pins the title row draws, 0 to 8, and the
+    /// Settings › Interface › Views (ADR-0064): how many pins the title row draws, 0 to 8, and the
     /// Pinned and More lists a view is dragged between; the order of Pinned is the pins' order and
     /// their ⌥⌘ keys'. One list for every window of this Mac.
     fn views_box(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -950,7 +1195,7 @@ impl Client {
         titled("Views", boxed(rows))
     }
 
-    /// Settings › General › Pane header (PaneHeaderSettings): a kind picker, Reset, and for each
+    /// Settings › Interface › Pane header (PaneHeaderSettings): a kind picker, Reset, and for each
     /// control that kind has, where it goes: the top bar, the ⋯ menu, or nowhere.
     fn pane_header_box(&self, cx: &mut Context<Self>) -> gpui::Div {
         use crate::pane_header::{Control, KINDS, Placement};
@@ -1225,11 +1470,30 @@ impl Client {
     /// Settings › General: Restore windows at launch (WindowsSettings), this Mac's own preference,
     /// kept with the saved windows (saved.rs).
     fn windows_box(&self, cx: &mut Context<Self>) -> gpui::Div {
+        titled("Launch", boxed(self.restore_windows_row(cx)))
+    }
+
+    fn restore_windows_row(&self, cx: &mut Context<Self>) -> gpui::Div {
         let on = crate::saved::restores();
-        div().flex().flex_col().gap_1()
-            .child(div().id("restore-windows").flex().items_center().gap_2().cursor_pointer().child(checkbox(on)).child("Restore windows at launch")
-                .on_mouse_down(MouseButton::Left, click(cx, move |_| crate::saved::set_restores(!on))))
-            .child(div().text_xs().text_color(rgb(DIM)).child("On, Wheel reopens the windows as you left them. Off, it opens one window holding every space."))
+        preference_switch("Restore windows at launch", "Reopen your previous windows when you launch Wheel.", on,
+            click(cx, move |_| crate::saved::set_restores(!on)))
+    }
+
+    fn dock_box(&self, cx: &mut Context<Self>) -> gpui::Div {
+        titled("Dock", boxed(self.dock_badge_row(cx)))
+    }
+
+    fn dock_badge_row(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let on = crate::saved::badges_dock();
+        preference_switch("Badge Dock icon", "Show a count of unseen agent permission requests on the Wheel icon.", on,
+            cx.listener(move |_, _: &MouseDownEvent, _, cx| {
+                crate::saved::set_badges_dock(!on);
+                if let Some(menu) = super::menu_bar() {
+                    menu.update(cx, |menu, cx| menu.refresh(cx));
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }))
     }
 
     /// What the strip prints beside each login's bars (`usage.labels`).
@@ -1879,6 +2143,14 @@ pub(super) fn checkbox(on: bool) -> gpui::Div {
     div().w(px(14.)).h(px(14.)).rounded_sm().border_1().border_color(rgb(crate::racks::TEXT_TERTIARY)).bg(rgb(if on { crate::racks::ACCENT } else { PANEL })).flex().items_center().justify_center().text_xs().text_color(rgb(crate::racks::BG_PANE)).child(if on { "✓" } else { "" })
 }
 
+fn preference_switch(label: &'static str, detail: &'static str, on: bool, press: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static) -> gpui::Div {
+    div().flex().items_center().justify_between().gap_4().px_3().py_3().cursor_pointer()
+        .child(div().flex().flex_col().gap_1().child(label)
+            .child(div().text_xs().text_color(rgb(DIM)).child(detail)))
+        .child(switch(on))
+        .on_mouse_down(MouseButton::Left, press)
+}
+
 fn switch(on: bool) -> gpui::Div {
     div().w(px(30.)).h(px(16.)).rounded_full().bg(rgb(if on { crate::racks::ACCENT } else { crate::racks::LINE_DIVIDER })).flex().items_center().child(div().w(px(12.)).h(px(12.)).rounded_full().bg(rgb(crate::racks::TEXT_PRIMARY)).ml(px(if on { 16. } else { 2. })))
 }
@@ -1963,13 +2235,10 @@ impl Client {
             None => ("Settings".to_owned(), None),
         }
     }
-    fn settings_title_element(&self) -> gpui::Div {
-        let (title, color) = self.settings_title();
-        div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(super::title::tint(color.as_deref()).unwrap_or(TEXT))).child(title)
-    }
+
 }
 
-/// A view dragged in Settings › General › Views, and the chip that follows the pointer.
+/// A view dragged in Settings › Interface › Views, and the chip that follows the pointer.
 #[derive(Clone)]
 struct PinDrag {
     mode: String,

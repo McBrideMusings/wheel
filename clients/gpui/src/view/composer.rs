@@ -283,7 +283,7 @@ impl Client {
     /// The agent whose composer takes typed keys: the focused pane's, while nothing else that
     /// reads typed keys is open over it.
     pub fn composer_agent(&self) -> Option<String> {
-        let typing_elsewhere = self.name_edit.is_some() || self.rename.is_some() || self.command_palette.is_some() || self.settings_open
+        let typing_elsewhere = self.name_edit.is_some() || self.rename.is_some() || self.command_palette.is_some()
             || self.procs.open.is_some() || self.conversations.open.is_some() || self.confirmation.is_some() || self.shortcuts_open;
         if typing_elsewhere {
             return None;

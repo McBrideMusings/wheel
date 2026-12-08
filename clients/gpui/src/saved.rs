@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 /// Start writing the windows to `file` after every change, once per app; `restore` is the
 /// setting as the file had it.
-pub fn start(cx: &mut gpui::App, file: Option<PathBuf>, restore: bool) {
-    if !begin(file, restore) {
+pub fn start(cx: &mut gpui::App, file: Option<PathBuf>, restore: bool, badge_dock: bool) {
+    if !begin(file, restore, badge_dock) {
         return;
     }
     // GPUI runs the quit observers, then drops every window: the drop must not empty the file.

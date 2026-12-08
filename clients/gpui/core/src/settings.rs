@@ -60,6 +60,7 @@ impl Topic {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tab {
     General,
+    Interface,
     Agents,
     Usage,
     Keys,
@@ -73,11 +74,12 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 11] = [Tab::General, Tab::Agents, Tab::Usage, Tab::Keys, Tab::Chat, Tab::Terminal, Tab::Artifacts, Tab::Guidance, Tab::Project, Tab::Speech, Tab::Devices];
+    pub const ALL: [Tab; 12] = [Tab::General, Tab::Interface, Tab::Agents, Tab::Usage, Tab::Keys, Tab::Chat, Tab::Terminal, Tab::Artifacts, Tab::Guidance, Tab::Project, Tab::Speech, Tab::Devices];
 
     pub fn title(self) -> &'static str {
         match self {
             Tab::General => "General",
+            Tab::Interface => "Interface",
             Tab::Agents => "Agents",
             Tab::Usage => "Usage",
             Tab::Keys => "Keys",
@@ -94,6 +96,7 @@ impl Tab {
     pub fn id(self) -> &'static str {
         match self {
             Tab::General => "general",
+            Tab::Interface => "interface",
             Tab::Agents => "agents",
             Tab::Usage => "usage",
             Tab::Keys => "keys",

@@ -192,7 +192,6 @@ impl Client {
             && !matches!(id.as_str(), "close-pane" | "close-space")
             && self.command_palette.is_none()
             && !self.shortcuts_open
-            && !self.settings_open
             && self.confirmation.is_none()
         {
             self.native.focus(&held);
@@ -236,7 +235,7 @@ impl Client {
             "usage" => self.toggle_usage(),
             "command-palette" => self.open_command_palette(Mode::Root),
             "shortcuts" => self.toggle_shortcuts(),
-            "settings" => self.toggle_settings(),
+            "settings" => self.open_settings(),
             "split-right" | "split-down" => {
                 if let Some(pane) = focused {
                     let dir = if id == "split-right" { Dir::Right } else { Dir::Down };
@@ -494,7 +493,14 @@ impl Client {
         } else {
             format!("Its folder goes, with your edits to {}.", edited.join(", "))
         };
-        self.confirm(&format!("Remove “{name}”?"), message, "Remove".into(), Pending::RemoveBuiltin(name.to_owned()));
+        self.settings_confirmation = Some(Confirmation {
+            title: format!("Remove “{name}”?"),
+            message,
+            button: "Remove".into(),
+            run: Pending::RemoveBuiltin(name.to_owned()),
+            rows: vec![],
+            anchor: None,
+        });
     }
     pub(super) fn run_pending(&mut self, run: Pending) {
         match run {
@@ -754,7 +760,7 @@ impl Client {
     /// Tell the pane host where the window-wide overlay is, so the native views leave it a hole and
     /// the GPUI view takes the keyboard while one is open.
     pub(super) fn sync_overlay(&mut self) {
-        let open = self.name_edit.is_some() || self.command_palette.is_some() || self.shortcuts_open || self.settings_open || self.confirmation.is_some() || self.pairing.open || self.procs.open.is_some() || self.conversations.open.is_some() || self.pane_info.is_some() || self.usage_open || self.title_menu.is_some();
+        let open = self.name_edit.is_some() || self.command_palette.is_some() || self.shortcuts_open || self.confirmation.is_some() || self.pairing.open || self.procs.open.is_some() || self.conversations.open.is_some() || self.pane_info.is_some() || self.usage_open || self.title_menu.is_some();
         if open {
             let (w, h) = self.win.viewport;
             self.native.overlay(Some([0., 0., f64::from(w), f64::from(h)]));
@@ -908,13 +914,13 @@ fn caret(at: f32) -> impl IntoElement {
 
 /// A confirmation, as a popover at its anchor or a centred sheet: the question, what happens or
 /// what runs, and Cancel beside the step's button.
-pub fn confirmation_overlay(c: &Confirmation, marks: Vec<Option<gpui::Div>>, width: f32, height: f32, cx: &mut Context<Client>) -> gpui::Div {
+pub fn confirmation_overlay(c: &Confirmation, marks: Vec<Option<gpui::Div>>, width: f32, height: f32, answer: fn(&mut Client, bool), cx: &mut Context<Client>) -> gpui::Div {
     use crate::racks;
     let button = |label: String, yes: bool, cx: &mut Context<Client>| {
         div().flex_1().h(px(28.)).flex().items_center().justify_center().rounded_full().cursor_pointer().font_weight(FontWeight::MEDIUM).bg(rgb(racks::SURFACE_CONTROL))
             .text_color(rgb(if yes { racks::STOPPED } else { racks::TEXT_PRIMARY }))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                this.answer_confirmation(yes);
+                answer(this, yes);
                 cx.stop_propagation();
                 cx.notify();
             }))
@@ -951,8 +957,8 @@ pub fn confirmation_overlay(c: &Confirmation, marks: Vec<Option<gpui::Div>>, wid
         Some((x, y)) => {
             let rows = c.rows.len() as f32;
             let high = 104. + rows * 28.;
-            backdrop.on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                this.answer_confirmation(false);
+            backdrop.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                answer(this, false);
                 cx.stop_propagation();
                 cx.notify();
             }))

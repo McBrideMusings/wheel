@@ -15,7 +15,7 @@
 //! a wheeld restart: the link reads down, comes back up on its own, and every native view is
 //! opened again on the new daemon.
 //! The window is never visible, key or active.
-use anyhow::{Result, ensure};
+use anyhow::{Context as _, Result, ensure};
 use gpui::AsyncApp;
 use serde_json::{Value, json};
 use std::{path::PathBuf, time::Duration};
@@ -72,7 +72,10 @@ async fn wait(native: &Native, what: &str, pred: impl Fn(&Value) -> bool, cx: &m
     anyhow::bail!("timed out waiting for {what}: {}", native.status())
 }
 fn draw(window: ClientWindow, path: Option<PathBuf>, cx: &mut AsyncApp) -> Result<()> {
-    let window: gpui::AnyWindowHandle = window.into();
+    draw_handle(window.into(), path, cx)
+}
+
+fn draw_handle(window: gpui::AnyWindowHandle, path: Option<PathBuf>, cx: &mut AsyncApp) -> Result<()> {
     window.update(cx, |_, window, cx| {
         window.draw(cx).clear();
         if let Some(path) = path {
@@ -82,15 +85,30 @@ fn draw(window: ClientWindow, path: Option<PathBuf>, cx: &mut AsyncApp) -> Resul
     })??;
     Ok(())
 }
+fn settings_handle(window: ClientWindow, cx: &mut AsyncApp) -> Result<gpui::AnyWindowHandle> {
+    draw(window, None, cx)?;
+    window.update(cx, |c, _, _| c.settings_handle())?.context("Settings has no window")
+}
+
+fn draw_settings(window: ClientWindow, path: Option<PathBuf>, cx: &mut AsyncApp) -> Result<()> {
+    draw_handle(settings_handle(window, cx)?, path, cx)
+}
+
 /// Each key through the window's own dispatch, as a typed key arrives: a frame first, so an open
 /// field's input holds the keyboard and takes the keys that edit text.
 fn press(window: ClientWindow, keys: &[gpui::Keystroke], cx: &mut AsyncApp) -> Result<()> {
+    press_handle(window.into(), keys, cx)
+}
+
+fn press_handle(window: gpui::AnyWindowHandle, keys: &[gpui::Keystroke], cx: &mut AsyncApp) -> Result<()> {
     for k in keys {
-        draw(window, None, cx)?;
-        let any: gpui::AnyWindowHandle = window.into();
-        any.update(cx, |_, window, cx| window.dispatch_keystroke(k.clone(), cx))?;
+        draw_handle(window, None, cx)?;
+        window.update(cx, |_, window, cx| window.dispatch_keystroke(k.clone(), cx))?;
     }
-    draw(window, None, cx)
+    if cx.update(|cx| cx.windows().contains(&window)) {
+        draw_handle(window, None, cx)?;
+    }
+    Ok(())
 }
 /// The keystroke a chord such as `cmd-v`, `a` or `shift-d` names, with the character a plain or
 /// shifted letter types.
@@ -555,16 +573,13 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
     Ok(report)
 }
 
-/// Layout from wheeld, one native view per web and browser pane on its body, each terminal pane
-/// drawn by GPUI on its body with its own session, keyboard focus by a click, a dropped path and
-/// the `terminal.*` settings restyling the terminal.
-async fn layout_and_terminals(output: PathBuf, cx: &mut AsyncApp) -> Result<(Run, Value, Vec<(String, String)>, Vec<String>, Value, Value, Value, Vec<(String, Rect)>, Vec<(String, bool)>, Vec<(String, bool, bool)>, [f64; 2], Value, Value, bool, Value, PathBuf)> {
+async fn connect_fixture(output: PathBuf, cx: &mut AsyncApp) -> Result<(Run, PathBuf)> {
     let endpoint = Endpoint::new(&default_url(), &default_token_file())?;
     let mut connection = Connection::shared(&endpoint);
     // The windows are saved as the app saves them (saved.rs), to a file of the check's own.
     let saved_file = output.join("saved-windows.json");
     let _ = std::fs::remove_file(&saved_file);
-    cx.update(|app| wheel_gpui::saved::start(app, Some(saved_file.clone()), true));
+    cx.update(|app| wheel_gpui::saved::start(app, Some(saved_file.clone()), true, true));
     let window = cx.update(|app| wheel_gpui::create_window(app, connection.send.clone(), endpoint, None, std::env::var("WHEEL_CLIENT_SPACE").ok(), true, wheel_gpui::Opening::Main, None))?;
     let native = window.update(cx, |c, _, _| c.native())?;
     let markers: Value = serde_json::from_str(&std::env::var("WHEEL_CLIENT_MARKERS")?)?;
@@ -572,6 +587,21 @@ async fn layout_and_terminals(output: PathBuf, cx: &mut AsyncApp) -> Result<(Run
     pump(&mut connection, 1500, &mut layouts, window, cx).await?;
     ensure!(layouts > 0, "no layout received from wheeld");
     draw(window, None, cx)?;
+    Ok((Run { connection, layouts, window, native, markers, output }, saved_file))
+}
+
+async fn check_settings(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
+    let (run, _) = connect_fixture(output, cx).await?;
+    let cli = std::env::var("WHEEL_CLIENT_CLI")?;
+    let (_, report) = settings_window(run, cli, cx).await?;
+    Ok(report)
+}
+
+/// Layout from wheeld, one native view per web and browser pane on its body, each terminal pane
+/// drawn by GPUI on its body with its own session, keyboard focus by a click, a dropped path and
+/// the `terminal.*` settings restyling the terminal.
+async fn layout_and_terminals(output: PathBuf, cx: &mut AsyncApp) -> Result<(Run, Value, Vec<(String, String)>, Vec<String>, Value, Value, Value, Vec<(String, Rect)>, Vec<(String, bool)>, Vec<(String, bool, bool)>, [f64; 2], Value, Value, bool, Value, PathBuf)> {
+    let (Run { mut connection, mut layouts, window, native, markers, output }, saved_file) = connect_fixture(output, cx).await?;
     let snapshot = |cx: &mut AsyncApp| window.update(cx, |c, _, _| {
         let (leaves, dividers) = c.scene();
         json!({"leaves":leaves.iter().map(|p| json!({"id":p.leaf.id,"kind":p.leaf.kind,"label":p.leaf.label,"rect":[p.rect.x,p.rect.y,p.rect.w,p.rect.h],
@@ -3007,9 +3037,9 @@ async fn speech_settings(run: Run, cx: &mut AsyncApp) -> Result<(Run, Value)> {
         c.open_settings();
         c.settings_tab(wheel_gpui::settings::Tab::General);
     })?;
-    draw(window, Some(output.join("settings-general.png")), cx)?;
+    draw_settings(window, Some(output.join("settings-general.png")), cx)?;
     window.update(cx, |c, _, _| c.settings_tab(wheel_gpui::settings::Tab::Speech))?;
-    draw(window, Some(output.join("settings-speech-empty.png")), cx)?;
+    draw_settings(window, Some(output.join("settings-speech-empty.png")), cx)?;
     let listed = state(cx)?;
     let models = listed["models"].as_array().cloned().unwrap_or_default();
     ensure!(models.len() == 3 && models.iter().all(|m| m["on_disk"] == false), "Settings › Speech listed {listed}");
@@ -3027,12 +3057,12 @@ async fn speech_settings(run: Run, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     speech::send(Cmd::ModelChoose(PARAKEET_V2.folder));
     let chose = until(window, cx, |s| s["chosen"] == PARAKEET_V2.folder).await?;
     ensure!(chose["chosen"] == PARAKEET_V2.folder && speech_models::chosen(&root) == PARAKEET_V2, "picking v2 on disk did not choose it: {chose}");
-    draw(window, Some(output.join("settings-speech-v2.png")), cx)?;
+    draw_settings(window, Some(output.join("settings-speech-v2.png")), cx)?;
     // v3 is not on disk: picking it offers its download and keeps v2; Cancel withdraws the offer.
     speech::send(Cmd::ModelChoose(PARAKEET.folder));
     let offered = until(window, cx, |s| s["offered"] == PARAKEET.folder).await?;
     ensure!(offered["offered"] == PARAKEET.folder && offered["chosen"] == PARAKEET_V2.folder, "picking v3 off disk offered nothing: {offered}");
-    draw(window, Some(output.join("settings-speech-offer.png")), cx)?;
+    draw_settings(window, Some(output.join("settings-speech-offer.png")), cx)?;
     speech::send(Cmd::ModelCancel);
     let withdrawn = until(window, cx, |s| s["offered"].is_null()).await?;
     ensure!(withdrawn["offered"].is_null() && withdrawn["chosen"] == PARAKEET_V2.folder, "Cancel left {withdrawn}");
@@ -3040,7 +3070,7 @@ async fn speech_settings(run: Run, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     speech::send(Cmd::ModelDownload(SILERO_VAD.folder));
     let vad = until(window, cx, |s| s["downloading"].is_null() && s["models"][2]["on_disk"] == true).await?;
     ensure!(vad["models"][2]["on_disk"] == true && vad["problem"].is_null() && SILERO_VAD.on_disk(&root), "Silero VAD did not land: {vad}");
-    draw(window, Some(output.join("settings-speech-downloaded.png")), cx)?;
+    draw_settings(window, Some(output.join("settings-speech-downloaded.png")), cx)?;
     // Remove frees the folder.
     speech::send(Cmd::ModelRemove(SILERO_VAD.folder));
     let removed = until(window, cx, |s| s["models"][2]["on_disk"] == false).await?;
@@ -5064,13 +5094,13 @@ async fn second_window_and_space_drags(run: Run, saved_file: PathBuf, native_pan
     wait(&native, "the first space's views shown again", |st| native_panes.iter().all(|(id, _)| st["panes"][id.as_str()]["hidden"] == false), cx).await?;
     // New Window opens a second window with a connection of its own, showing the same space.
     // A drag's chip and card are app windows too; only the main windows count.
-    let before_windows = cx.update(|app| app.windows().into_iter().filter_map(ClientWindow::from_any).count());
+    let before_windows = cx.update(|app| app.windows().into_iter().filter_map(|window| ClientWindow::from_any(window, app)).count());
     window.update(cx, |c, _, cx| c.run_action("new-window", cx))?;
     for _ in 0..3 {
         tick(cx, 100).await;
         draw(window, None, cx)?;
     }
-    let windows: Vec<ClientWindow> = cx.update(|app| app.windows().into_iter().filter_map(ClientWindow::from_any).collect());
+    let windows: Vec<ClientWindow> = cx.update(|app| app.windows().into_iter().filter_map(|window| ClientWindow::from_any(window, app)).collect());
     ensure!(windows.len() == before_windows + 1, "New Window opened no window: {before_windows} -> {}", windows.len());
     let second = *windows.iter().find(|w| w.window_id() != window.window_id()).unwrap();
     let id2 = second.update(cx, |c, _, _| c.window_id().to_owned())?;
@@ -5672,12 +5702,12 @@ async fn window_commands(run: Run, first_session: Option<String>, id1: String, c
     let (ok, _, err) = run_pumped(&["window", "rename", "Nowhere", "x"], &mut connection, &mut layouts, window, cx).await?;
     ensure!(!ok && err.contains("no window Nowhere; the windows are"), "renaming a window that is not there said {err:?}");
     // A new window, named, on the session the focused window shows.
-    let before_new = cx.update(|app| app.windows().into_iter().filter_map(ClientWindow::from_any).count());
+    let before_new = cx.update(|app| app.windows().into_iter().filter_map(|window| ClientWindow::from_any(window, app)).count());
     let (ok, out, err) = run_pumped(&["window", "new", "--name", "Second"], &mut connection, &mut layouts, window, cx).await?;
     ensure!(ok, "wheel window new failed: {err}");
     let new_id = out.trim().to_owned();
     let made = cx.update(|_| wheel_gpui::window_handle(&new_id)).ok_or_else(|| anyhow::anyhow!("wheel window new printed {new_id:?}, which is no window"))?;
-    ensure!(cx.update(|app| app.windows().into_iter().filter_map(ClientWindow::from_any).count()) == before_new + 1, "wheel window new opened no window");
+    ensure!(cx.update(|app| app.windows().into_iter().filter_map(|window| ClientWindow::from_any(window, app)).count()) == before_new + 1, "wheel window new opened no window");
     for _ in 0..30 {
         if made.update(cx, |c, _, _| c.session_id().is_some())? {
             break;
@@ -7902,34 +7932,29 @@ async fn text_fields(run: Run, native_panes: Vec<(String, String)>, agent_pane: 
     let mut report = Vec::new();
     for (name, opener) in open {
         window.update(cx, |c, _, cx| opener(c, cx))?;
-        draw(window, None, cx)?;
+        let any = if name.starts_with("Setting") { settings_handle(window, cx)? } else { window.into() };
+        draw_handle(any, None, cx)?;
         let fields = window.update(cx, |c, _, _| c.fields_json())?;
         ensure!(fields[0]["field"].as_str().is_some_and(|f| f.starts_with(name)), "opening {name} left the fields {fields}");
         let pasted = format!("pasted into {name}");
         window.update(cx, |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(pasted.clone())))?;
-        press(window, &["cmd-a", "backspace", "cmd-v"].map(chord), cx)?;
+        press_handle(any, &["cmd-a", "backspace", "cmd-v"].map(chord), cx)?;
         let after_paste = window.update(cx, |c, _, _| c.fields_json())?[0]["text"].as_str().unwrap_or_default().to_owned();
         window.update(cx, |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("nothing copied yet".into())))?;
-        press(window, &["cmd-a", "cmd-c"].map(chord), cx)?;
+        press_handle(any, &["cmd-a", "cmd-c"].map(chord), cx)?;
         let copied = window.update(cx, |_, _, cx| cx.read_from_clipboard().and_then(|c| c.text()))?.unwrap_or_default();
         // Edit › Paste, the action a hardware ⌘V reaches through the main menu.
         let menu_pasted = format!("menu paste into {name}");
         window.update(cx, |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(menu_pasted.clone())))?;
-        press(window, &["cmd-a", "backspace"].map(chord), cx)?;
-        let any: gpui::AnyWindowHandle = window.into();
+        press_handle(any, &["cmd-a", "backspace"].map(chord), cx)?;
         any.update(cx, |_, window, cx| window.dispatch_action(Box::new(wheel_gpui::main_menu::Paste), cx))?;
-        draw(window, None, cx)?;
+        draw_handle(any, None, cx)?;
         let after_menu = window.update(cx, |c, _, _| c.fields_json())?[0]["text"].as_str().unwrap_or_default().to_owned();
         if after_menu != menu_pasted {
-            let (fields, focused) = any.update(cx, |_, window, cx| -> Result<(Value, bool)> {
-                let client = wheel_gpui::view::ClientWindow::client_of(window, cx).ok_or_else(|| anyhow::anyhow!("no client"))?;
-                let c = client.read(cx);
-                Ok((c.fields_json(), c.focused_input(window, cx).is_some()))
-            })??;
-            anyhow::bail!("Edit › Paste in {name} left {after_menu:?}, wanted {menu_pasted:?}; open fields {fields}, an input focused {focused}");
+            anyhow::bail!("Edit › Paste in {name} left {after_menu:?}, wanted {menu_pasted:?}; open fields {fields}");
         }
-        draw(window, Some(output.join(format!("client-field-{name}.png"))), cx)?;
-        press(window, &[chord("escape")], cx)?;
+        draw_handle(any, Some(output.join(format!("client-field-{name}.png"))), cx)?;
+        press_handle(any, &[chord("escape")], cx)?;
         if name == "SettingValue" || name == "SettingsSearch" {
             window.update(cx, |c, _, _| { c.settings_edit = None; c.close_settings(); })?;
             draw(window, None, cx)?;
@@ -8199,7 +8224,7 @@ async fn settings_window(run: Run, cli_path: String, cx: &mut AsyncApp) -> Resul
     let config = |args: &[&str]| -> Result<std::process::Output> {
         Ok(std::process::Command::new(&cli_path).args(["--url", &default_url(), "--token-file", &default_token_file().to_string_lossy(), "config"]).args(args).output()?)
     };
-    // The Settings window (SettingsWindow.swift and its tabs): ⌘, opens it over the window with
+    // The standalone Settings window: ⌘, opens it with
     // the daemon's rows; a field typed and typed_saved reaches wheeld's wheel.toml and `wheel config`
     // reads it; a write from another client (the CLI here) shows in the open window; the Chat
     // page's controls, search and toml; a project's own file; the built-ins, guidance, keys and
@@ -8213,14 +8238,6 @@ async fn settings_window(run: Run, cli_path: String, cx: &mut AsyncApp) -> Resul
         let out = config(&args)?;
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
     };
-    // A typed character that needs Shift on a Mac keyboard (`:`, an uppercase letter) is posted with it.
-    let type_text = |native: &Native, text: &str| {
-        for ch in text.chars() {
-            let shifted = ch.is_ascii_uppercase() || ":\"<>?{}|~!@#$%^&*()_+".contains(ch);
-            native.call(json!({"op":"post_key","text":ch.to_string(),"code":keycode(ch),"shift":shifted}));
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    };
     post(&native, ',', true);
     let mut settings_loaded = false;
     for _ in 0..100 {
@@ -8232,6 +8249,24 @@ async fn settings_window(run: Run, cli_path: String, cx: &mut AsyncApp) -> Resul
         }
     }
     ensure!(settings_loaded, "⌘, opened no Settings window or it never loaded: (open, actions) {:?}", window.update(cx, |c, _, _| (c.settings_open, c.actions_log.clone()))?);
+    let settings = settings_handle(window, cx)?;
+    ensure!(settings != window.into(), "Settings shares the workspace window");
+    let type_text = |text: &str, cx: &mut AsyncApp| {
+        let keys: Vec<_> = text.chars().map(|ch| {
+            let mut key = chord("a");
+            key.key = if ch == ' ' { "space".into() } else { ch.to_string() };
+            key.key_char = Some(ch.to_string());
+            key
+        }).collect();
+        press_handle(settings, &keys, cx)
+    };
+    press_handle(settings, &[chord("cmd-f")], cx)?;
+    type_text("restore windows", cx)?;
+    ensure!(window.update(cx, |c, _, _| c.fields_json())?.as_array().is_some_and(|fields| {
+        fields.iter().any(|f| f["field"] == "SettingsFilter" && f["text"] == "restore windows")
+    }), "Settings search did not take keyboard input");
+    draw_handle(settings, Some(output.join("client-settings-search.png")), cx)?;
+    press_handle(settings, &[chord("escape")], cx)?;
     let (tab_at_open, global_file, project_at_open, rows_per_topic) = window.update(cx, |c, _, _| {
         let per_topic: Vec<(String, usize)> = Topic::ALL.iter().map(|t| (t.title().to_owned(), c.settings.settings_in(Layer::Global, *t).len())).collect();
         (c.settings.tab, c.settings.file(Layer::Global), c.settings.project.clone(), per_topic)
@@ -8248,16 +8283,16 @@ async fn settings_window(run: Run, cli_path: String, cx: &mut AsyncApp) -> Resul
     }
     let (folder_title, logs_title, command_line_state) = window.update(cx, |c, _, _| (c.settings.host.as_ref().map(wheel_gpui::settings::folder_access_title), wheel_gpui::settings::log_shipping_title(c.settings.log_shipping.as_ref()), c.settings.command_line.state.clone()))?;
     ensure!(folder_title.is_some(), "the General page never heard wheeld's status");
-    draw(window, Some(output.join("client-settings-general.png")), cx)?;
+    draw_settings(window, Some(output.join("client-settings-general.png")), cx)?;
     // A text field: typed, typed_saved with Return, read back by `wheel config get`.
     let homepage = window.update(cx, |c, _, _| c.settings.field(Layer::Global, "browser.homepage"))?;
     let homepage_before = config_get("browser.homepage", None)?;
     window.update(cx, |c, _, _| c.edit_setting(homepage.clone()))?;
-    type_text(&native, "https://typed.test");
+    type_text("https://typed.test", cx)?;
     draw(window, None, cx)?;
     let (typed_text, typed_dirty) = window.update(cx, |c, _, _| (c.settings.text(&homepage), c.settings.dirty(&homepage)))?;
     ensure!(typed_text == "https://typed.test" && typed_dirty, "typing into the field left {typed_text:?} (dirty {typed_dirty})");
-    native.call(json!({"op":"post_key","text":"\r","code":36}));
+    press_handle(settings, &[chord("enter")], cx)?;
     let mut typed_saved = String::new();
     for _ in 0..100 {
         pump(&mut connection, 100, &mut layouts, window, cx).await?;
@@ -8282,9 +8317,13 @@ async fn settings_window(run: Run, cli_path: String, cx: &mut AsyncApp) -> Resul
     // A refused value shows under the field and stays in it.
     let int_field = window.update(cx, |c, _, _| c.settings.settings.iter().find(|s| matches!(s.kind, wheel_proto::SettingKind::Int | wheel_proto::SettingKind::Float)).map(|s| c.settings.field(Layer::Global, &s.key)))?
         .ok_or_else(|| anyhow::anyhow!("the daemon lists no number key to refuse a word for"))?;
-    window.update(cx, |c, _, _| c.edit_setting(int_field.clone()))?;
-    type_text(&native, "big");
-    native.call(json!({"op":"post_key","text":"\r","code":36}));
+    window.update(cx, |c, _, _| {
+        let tab = Tab::ALL.into_iter().find(|tab| tab.topic() == Some(Topic::of(&int_field.key))).unwrap();
+        c.settings_tab(tab);
+        c.edit_setting(int_field.clone());
+    })?;
+    type_text("big", cx)?;
+    press_handle(settings, &[chord("enter")], cx)?;
     let mut refusal = None;
     for _ in 0..100 {
         pump(&mut connection, 100, &mut layouts, window, cx).await?;
@@ -8331,11 +8370,8 @@ async fn settings_window(run: Run, cli_path: String, cx: &mut AsyncApp) -> Resul
     })?;
     ensure!(chat_changed >= 1 && chat_toml.contains(&format!("= {flipped}")), "the Chat footer counts {chat_changed} changed and the toml reads {chat_toml:?}");
     window.update(cx, |c, _, _| c.settings_edit = Some(wheel_gpui::view::SettingsEdit::Search(Topic::Chat)))?;
-    for ch in "font".chars() {
-        post(&native, ch, false);
-        tick(cx, 20).await;
-    }
-    draw(window, Some(output.join("client-settings-chat.png")), cx)?;
+    type_text("font", cx)?;
+    draw_settings(window, Some(output.join("client-settings-chat.png")), cx)?;
     let (chat_query, chat_rows, chat_all) = window.update(cx, |c, _, _| (c.settings.page(Topic::Chat).query.clone(), c.settings.topic_rows(Topic::Chat).iter().map(|s| s.key.clone()).collect::<Vec<_>>(), c.settings.settings_in(Layer::Global, Topic::Chat).len()))?;
     ensure!(chat_query == "font" && !chat_rows.is_empty() && chat_rows.len() < chat_all, "searching `font` on Chat left query {chat_query:?} and rows {chat_rows:?} of {chat_all}");
     // Reset all over two set keys: two unsets in flight, both answered, both gone from the file.
@@ -8382,8 +8418,8 @@ async fn settings_window(run: Run, cli_path: String, cx: &mut AsyncApp) -> Resul
     let project_field = window.update(cx, |c, _, _| c.settings.field(Layer::Project, "browser.homepage"))?;
     ensure!(project_field.project.as_deref() == Some(project_space.as_str()), "the project field names {:?}", project_field.project);
     window.update(cx, |c, _, _| c.edit_setting(project_field.clone()))?;
-    type_text(&native, "https://project.test");
-    native.call(json!({"op":"post_key","text":"\r","code":36}));
+    type_text("https://project.test", cx)?;
+    press_handle(settings, &[chord("enter")], cx)?;
     let mut project_value = String::new();
     for _ in 0..100 {
         pump(&mut connection, 100, &mut layouts, window, cx).await?;
@@ -8395,7 +8431,7 @@ async fn settings_window(run: Run, cli_path: String, cx: &mut AsyncApp) -> Resul
     ensure!(project_value == "https://project.test", "the project's value did not land: config get --space reads {project_value:?}");
     let machine_value_under_project = config_get("browser.homepage", None)?;
     ensure!(machine_value_under_project == homepage_before, "writing the project's file changed the machine's value to {machine_value_under_project:?}");
-    draw(window, Some(output.join("client-settings-project.png")), cx)?;
+    draw_settings(window, Some(output.join("client-settings-project.png")), cx)?;
     window.update(cx, |c, _, _| c.clear_setting(&project_field))?;
     for _ in 0..100 {
         pump(&mut connection, 100, &mut layouts, window, cx).await?;
@@ -8415,7 +8451,7 @@ async fn settings_window(run: Run, cli_path: String, cx: &mut AsyncApp) -> Resul
         }
     }
     ensure!(!builtins.is_empty(), "the Artifacts tab listed no built-ins: {:?}", window.update(cx, |c, _, _| c.settings.builtins.clone())?);
-    draw(window, Some(output.join("client-settings-artifacts.png")), cx)?;
+    draw_settings(window, Some(output.join("client-settings-artifacts.png")), cx)?;
     // Guidance: the brief and the files, and Open in Editor answered with the path (not launched here).
     window.update(cx, |c, _, _| c.settings_tab(Tab::Guidance))?;
     let mut guidance_segments = Vec::new();
@@ -8437,7 +8473,7 @@ async fn settings_window(run: Run, cli_path: String, cx: &mut AsyncApp) -> Resul
         }
     }
     ensure!(guidance_opened.as_ref().is_some_and(|(_, how)| how == "not launched"), "Open in Editor on a hidden window: {guidance_opened:?}");
-    draw(window, Some(output.join("client-settings-guidance.png")), cx)?;
+    draw_settings(window, Some(output.join("client-settings-guidance.png")), cx)?;
     // Keys: the keybind field and the actions table; Devices: what wheeld says about remote access.
     window.update(cx, |c, _, _| c.settings_tab(Tab::Keys))?;
     draw(window, None, cx)?;
@@ -8456,9 +8492,9 @@ async fn settings_window(run: Run, cli_path: String, cx: &mut AsyncApp) -> Resul
     let qr_rows = wheel_gpui::appkit::images::qr_rows("{\"url\":\"wss://127.0.0.1:7430/ws\"}").len();
     ensure!(qr_rows >= 21, "CoreImage drew {qr_rows} QR rows");
     let devices_state = window.update(cx, |c, _, _| json!({"listen": c.settings.devices.info.as_ref().and_then(|i| i.listen.clone()), "unavailable": c.settings.devices.unavailable(), "paired": c.settings.devices.paired.len(), "qr_rows": qr_rows}))?;
-    draw(window, Some(output.join("client-settings-devices.png")), cx)?;
+    draw_settings(window, Some(output.join("client-settings-devices.png")), cx)?;
     // Esc closes the window and the keyboard goes back.
-    native.call(json!({"op":"post_key","text":"\u{1b}","code":53}));
+    press_handle(settings, &[chord("escape")], cx)?;
     for _ in 0..50 {
         pump(&mut connection, 100, &mut layouts, window, cx).await?;
         draw(window, None, cx)?;
@@ -10841,6 +10877,7 @@ fn keycode(ch: char) -> u16 {
 
 fn main() -> Result<()> {
     let output = PathBuf::from(std::env::var("WHEEL_CLIENT_RESULTS")?);
+    let settings_only = std::env::args().any(|arg| arg == "--settings-only");
     std::fs::create_dir_all(&output)?;
     let passed = std::sync::Arc::new(std::sync::Mutex::new(false));
     let done = passed.clone();
@@ -10851,7 +10888,12 @@ fn main() -> Result<()> {
     app.run(move |cx| {
         wheel_gpui::init(cx);
         cx.spawn(async move |cx| {
-            match experiment(output.clone(), cx).await {
+            let result = if settings_only {
+                check_settings(output.clone(), cx).await
+            } else {
+                experiment(output.clone(), cx).await
+            };
+            match result {
                 Ok(report) => {
                     std::fs::write(output.join("report.json"), serde_json::to_vec_pretty(&report).unwrap()).unwrap();
                     *done.lock().unwrap() = true;
