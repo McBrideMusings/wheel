@@ -16,10 +16,10 @@ use futures_util::{SinkExt, StreamExt};
 use tokio::net::TcpListener;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
-use wheel_proto::{decode_bytes, encode_bytes, AgentPermissions, ClientMsg, ContextUse, ServerMsg};
+use wheel_proto::{AgentPermissions, ClientMsg, ContextUse, ServerMsg};
 
 use crate::perms::Perms;
-use crate::pty::{Attachment, Term, TermEvent};
+use crate::pty::Term;
 use crate::render::Side;
 use crate::resume::Harness;
 use crate::agent::{Restart, Agent, AgentAttachment, AgentConfig};
@@ -52,13 +52,9 @@ pub(crate) struct CarriedView {
     pub visited: Vec<String>,
 }
 
-/// Messages queued for one client. When a client stops reading, its terminal forwarders block
-/// here, fall behind the broadcast, and resync with a fresh replay instead of growing memory.
+/// Messages queued for one client. When a client stops reading, its agent forwarders block here,
+/// fall behind the broadcast, and resync with a fresh transcript instead of growing memory.
 const OUTBOX: usize = 256;
-
-/// The most replay bytes one `term_output` frame carries; a longer replay arrives as several
-/// frames, so a large scrollback never becomes one WebSocket frame.
-const REPLAY_CHUNK: usize = 64 * 1024;
 
 /// Who ends a terminal. A re-exec's handoff carries it.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -147,7 +143,7 @@ pub struct AppState {
     pub(crate) revoked: broadcast::Sender<String>,
     /// Told once, when wheeld receives SIGTERM or SIGINT: every connection sends its client
     /// `stopping` and closes. See [`AppState::announce_stopping`].
-    stopping: broadcast::Sender<()>,
+    pub(crate) stopping: broadcast::Sender<()>,
     /// One token per open websocket connection; `announce_stopping` waits for them all to drop.
     connections: tokio_util::task::TaskTracker,
     /// The Mac app that owns the windows, once it has attached (ADR-0014).
@@ -1163,7 +1159,7 @@ impl AppState {
 
     /// Forget a `term_open` terminal whose exit a client has just been sent. Clients already
     /// streaming it hold their own reference and get the exit too; attaching later finds nothing.
-    fn exit_delivered(&self, id: &str) {
+    pub(crate) fn exit_delivered(&self, id: &str) {
         let mut terms = self.terms.lock().unwrap();
         if terms.get(id).is_some_and(|h| h.owner == Owner::Client) {
             terms.remove(id);
@@ -1387,6 +1383,7 @@ pub(crate) fn app(state: Arc<AppState>, listener: Listener) -> Router {
         .merge(crate::web::router(state.clone()))
         .merge(crate::uploads::router(state.clone()))
         .merge(crate::render::router(state.clone()))
+        .merge(crate::term_stream::router(state.clone()))
         .merge(crate::files::router(state.clone()));
     // The rewrite runs before `routes` routes, so a mirror's page requests reach its source's.
     let routed = Router::new()
@@ -3724,40 +3721,11 @@ async fn handle(
             }
             req.map(|req| ServerMsg::Ok { req })
         }
-        ClientMsg::TermAttach { req, id, whole_lines } => match state.term(&id) {
-            Some(term) => {
-                if let Some(old) = forwards.insert(
-                    id,
-                    forward(state.clone(), term, req, whole_lines, out.clone(), peer),
-                )
-                {
-                    old.abort();
-                }
-                None
-            }
-            None => term_done(req, &id, Err(format!("no terminal {id}"))),
-        },
         ClientMsg::TermClose { req, id } => term_done(req, &id, state.term_close(&id)),
         ClientMsg::TermDetach { id } => {
-            if let Some(task) = forwards.remove(&id) {
-                task.abort();
-                tracing::info!(%peer, term = %id, "detach");
-            }
+            tracing::info!(%peer, term = %id, "detach");
             state.release_sizes(peer, Some(&id));
             None
-        }
-        ClientMsg::TermInput { req, id, data } => {
-            let result = state
-                .term(&id)
-                .ok_or_else(|| anyhow::anyhow!("no terminal {id}"))
-                .and_then(|t| {
-                    let bytes = decode_bytes(&data)?;
-                    state.term_input_answers_prompt(&id, &bytes);
-                    t.write(bytes)
-                });
-            // Input is logged by size only: it carries whatever the user types, passwords included.
-            tracing::debug!(term = %id, bytes = data.len(), "input");
-            term_done(req, &id, result.map_err(|e| e.to_string()))
         }
         ClientMsg::TermResize {
             req,
@@ -4088,108 +4056,6 @@ fn created(req: Option<u64>, result: Result<String, String>) -> Option<ServerMsg
             placed_by: None,
         }),
         Err(message) => Some(failed(req, message)),
-    }
-}
-
-/// Stream one terminal to one client: replay, then live output. When the client falls far
-/// enough behind that output was dropped, start over with a fresh replay.
-fn forward(
-    state: Arc<AppState>,
-    term: Arc<Term>,
-    req: Option<u64>,
-    whole_lines: bool,
-    out: mpsc::Sender<ServerMsg>,
-    peer: SocketAddr,
-) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut req = req;
-        let mut resync = false;
-        loop {
-            let Some(Attachment {
-                replay,
-                exited,
-                mut rx,
-            }) = term.attach(whole_lines).await
-            else {
-                tracing::warn!(%peer, term = %term.id, "attach failed; the terminal's screen is gone");
-                let message = format!("terminal {}'s screen is gone", term.id);
-                if let Some(error) = term_done(req.take(), &term.id, Err(message)) {
-                    let _ = out.send(error).await;
-                }
-                return;
-            };
-            tracing::info!(%peer, term = %term.id, replay_bytes = replay.len(), resync, "attach");
-            let id = term.id.clone();
-            let size = term.info();
-            if out
-                .send(ServerMsg::TermAttached {
-                    req: req.take(),
-                    id: id.clone(),
-                    replay_bytes: replay.len(),
-                    cols: size.cols,
-                    rows: size.rows,
-                })
-                .await
-                .is_err()
-            {
-                return;
-            }
-            for chunk in replay.chunks(REPLAY_CHUNK) {
-                if out
-                    .send(ServerMsg::TermOutput {
-                        id: id.clone(),
-                        data: encode_bytes(chunk),
-                    })
-                    .await
-                    .is_err()
-                {
-                    return;
-                }
-            }
-            if let Some(code) = exited {
-                exit(&state, &out, id, code).await;
-                return;
-            }
-            loop {
-                match rx.recv().await {
-                    Ok(TermEvent::Output(bytes)) => {
-                        if out
-                            .send(ServerMsg::TermOutput {
-                                id: id.clone(),
-                                data: encode_bytes(&bytes),
-                            })
-                            .await
-                            .is_err()
-                        {
-                            return;
-                        }
-                    }
-                    Ok(TermEvent::Exited(code)) => {
-                        exit(&state, &out, id, code).await;
-                        return;
-                    }
-                    Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                        tracing::warn!(%peer, term = %id, skipped, "client fell behind; resyncing");
-                        resync = true;
-                        break;
-                    }
-                    Err(broadcast::error::RecvError::Closed) => return,
-                }
-            }
-        }
-    })
-}
-
-/// Tell one client a terminal exited; once it has the message, the terminal can go.
-async fn exit(state: &AppState, out: &mpsc::Sender<ServerMsg>, id: String, code: Option<u32>) {
-    let sent = out
-        .send(ServerMsg::TermExited {
-            id: id.clone(),
-            code,
-        })
-        .await;
-    if sent.is_ok() {
-        state.exit_delivered(&id);
     }
 }
 

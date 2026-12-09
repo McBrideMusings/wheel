@@ -9,11 +9,11 @@ public enum ClientMsg: Sendable, Equatable {
     /// `iphone` or `ipad`. Answered `ok` once wheeld has them.
     case log(req: UInt64?, client: String, inode: UInt64, lines: [AppLogLine])
     case termOpen(req: UInt64?, cwd: String?, cols: Int, rows: Int)
-    case termAttach(req: UInt64?, id: String)
+    /// This connection no longer shows the terminal: the size it asked for is let go. Its stream
+    /// (`TermStream`) closes on its own.
     case termDetach(id: String)
     /// End a terminal from `termOpen`; the daemon refuses a pane's terminal.
     case termClose(req: UInt64?, id: String)
-    case termInput(req: UInt64?, id: String, data: Data)
     case termResize(req: UInt64?, id: String, cols: Int, rows: Int)
     /// `agent` is the name an agent pane carries, or the pane's id.
     case agentAttach(req: UInt64?, agent: String)
@@ -271,14 +271,10 @@ public enum ClientMsg: Sendable, Equatable {
         case let .termOpen(req, cwd, cols, rows):
             o = ["op": "term_open", "cols": cols, "rows": rows]; put(req)
             if let cwd { o["cwd"] = cwd }
-        case let .termAttach(req, id):
-            o = ["op": "term_attach", "id": id]; put(req)
         case let .termDetach(id):
             o = ["op": "term_detach", "id": id]
         case let .termClose(req, id):
             o = ["op": "term_close", "id": id]; put(req)
-        case let .termInput(req, id, data):
-            o = ["op": "term_input", "id": id, "data": data.base64EncodedString()]; put(req)
         case let .termResize(req, id, cols, rows):
             o = ["op": "term_resize", "id": id, "cols": cols, "rows": rows]; put(req)
         case let .agentAttach(req, agent):
@@ -1376,9 +1372,6 @@ public enum ServerMsg: Sendable {
                 spaces: [SpaceInfo], agents: [AgentInfo], shellIntegration: String?, loginPath: LoginPath?,
                 logs: LogShipping?, host: HostAccess?, offer: ServerOffer, sessions: [SessionInfo])
     case termOpened(req: UInt64?, id: String, pid: UInt32?)
-    case termAttached(req: UInt64?, id: String, replayBytes: Int)
-    case termOutput(id: String, data: Data)
-    case termExited(id: String, code: UInt32?)
     case agentQueued(req: UInt64, agent: String, turn: UInt64)
     /// `agent_send` to a terminal pane's agent was pasted into its composer and submitted.
     case agentTyped(req: UInt64, agent: String)
@@ -1579,14 +1572,6 @@ extension ServerMsg: Decodable {
                                               ops: Set(try c.decodeIfPresent([String].self, forKey: .ops) ?? [])),
                            sessions: try c.decodeIfPresent([SessionInfo].self, forKey: .sessions) ?? [])
         case "term_opened": self = .termOpened(req: req, id: try c.decode(String.self, forKey: .id), pid: try c.decodeIfPresent(UInt32.self, forKey: .pid))
-        case "term_attached": self = .termAttached(req: req, id: try c.decode(String.self, forKey: .id), replayBytes: try c.decode(Int.self, forKey: .replay_bytes))
-        case "term_output":
-            let b64 = try c.decode(String.self, forKey: .data)
-            guard let data = Data(base64Encoded: b64) else {
-                throw DecodingError.dataCorruptedError(forKey: .data, in: c, debugDescription: "term_output data is not base64")
-            }
-            self = .termOutput(id: try c.decode(String.self, forKey: .id), data: data)
-        case "term_exited": self = .termExited(id: try c.decode(String.self, forKey: .id), code: try c.decodeIfPresent(UInt32.self, forKey: .code))
         case "agent_queued":
             self = .agentQueued(req: try c.decode(UInt64.self, forKey: .req), agent: try c.decode(String.self, forKey: .agent),
                                   turn: try c.decode(UInt64.self, forKey: .turn))

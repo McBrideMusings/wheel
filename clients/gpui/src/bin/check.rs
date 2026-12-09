@@ -357,6 +357,7 @@ async fn pump(connection: &mut Connection, ms: u64, layouts: &mut usize, window:
                 *layouts += 1;
             }
         }
+        cx.update(|app| wheel_gpui::deliver_terms(app, window))?;
         tick(cx, 50).await;
     }
     Ok(())

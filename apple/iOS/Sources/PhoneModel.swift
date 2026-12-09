@@ -281,9 +281,6 @@ final class PhoneModel {
     /// The carousel's paged TabView holds extra copies of a page for a moment while the space's tree changes, so one
     /// embed can be here more than once; the newest of a term sizes the shell.
     private var embeds: [PhoneTerminal] = []
-    /// For each term being attached, the replay bytes still to come and the surfaces they go to: only the surfaces
-    /// that were not yet drawing, so a surface already showing the screen is not reset when another embed comes up.
-    private var replays: [String: (bytes: Int, to: [PhoneTerminal])] = [:]
     /// The terms this connection streams: `shownTerm` and the shown plugin page's embedded terms.
     private var attachedTerms: Set<String> = []
     /// The pane the visible page shows. Every layout looks its terminal up again: a pane can turn
@@ -568,9 +565,9 @@ final class PhoneModel {
         pendingSession = nil
         pendingPane = nil
         reportedView = nil
+        for terminal in Array(terminals.values) + embeds { closeStream(terminal) }
         terminals = [:]
         embeds = []
-        replays = [:]
         attachedTerms = []
         terminalControllers = [:]
         terminalLooks = [:]
@@ -943,39 +940,6 @@ final class PhoneModel {
                 case let .success(png): await self?.answerRender(id: id, data: png)
                 case let .failure(refusal): self?.client?.send(.renderRefused(id: id, message: refusal.message))
                 }
-            }
-        case let .termAttached(_, id, replayBytes):
-            guard attachedTerms.contains(id) else { return }
-            // Every attach replays the screen from scratch. It goes to the surfaces not yet drawing, reset first; when
-            // every surface is drawing (the daemon's resync after the phone fell behind) it goes to all of them.
-            let all = surfaces(of: id)
-            let fresh = all.filter { !$0.attached }
-            let to = fresh.isEmpty ? all : fresh
-            replays[id] = (replayBytes, to)
-            for terminal in to {
-                terminal.session.receive(Data("\u{1b}c".utf8))
-                terminal.attached = true
-                terminal.replayBeforeLayout = !fitsPage(terminal)
-                settle(terminal)
-            }
-            Log.info("attached to \(id), replay \(replayBytes) bytes to \(to.count) of \(all.count) surfaces")
-        case let .termOutput(id, data):
-            var live = data
-            if let replay = replays[id] {
-                // The first `bytes` of output after an attach are its replay.
-                let n = min(replay.bytes, data.count)
-                for terminal in replay.to { terminal.session.receive(data.prefix(n)) }
-                live = data.dropFirst(n)
-                replays[id] = replay.bytes - n > 0 ? (replay.bytes - n, replay.to) : nil
-            }
-            if !live.isEmpty { for terminal in surfaces(of: id) { terminal.session.receive(live) } }
-        case let .termExited(id, code):
-            let shown = surfaces(of: id)
-            guard !shown.isEmpty else { return }
-            Log.info("terminal \(id) exited with \(code.map(String.init) ?? "?")")
-            for terminal in shown {
-                terminal.attached = false
-                terminal.session.receive(Data("\r\n[shell exited — close this pane and split for a new one]\r\n".utf8))
             }
         case .usage, .usageChanged:
             // A new reading changes the weekly figure of every login a header has asked about.
@@ -1802,12 +1766,11 @@ final class PhoneModel {
     /// `term`'s own page came up: make its surface the first time.
     func pageAppeared(_ term: String) {
         guard terminals[term] == nil else { return }
-        _ = makeSurface(term)
+        let surface = makeSurface(term)
         if attachedTerms.contains(term) {
-            // Already streamed for another surface (a mirror's or an embed's): attach again for the replay, which goes to
-            // this surface alone.
+            // Already streamed for another surface (a mirror's or an embed's): this one gets a stream of its own.
             Log.info("attaching to \(term) for a new surface")
-            client?.send(.termAttach(req: client?.req(), id: term))
+            openStream(surface)
         }
     }
 
@@ -1900,7 +1863,7 @@ final class PhoneModel {
         }
         for old in attachedTerms.subtracting(wanted) {
             client?.send(.termDetach(id: old))
-            for terminal in surfaces(of: old) { terminal.attached = false }
+            for terminal in surfaces(of: old) { closeStream(terminal) }
             Log.info("detached from \(old)")
         }
         let added = wanted.subtracting(attachedTerms)
@@ -1921,9 +1884,9 @@ final class PhoneModel {
         terminal.size = nil
         Log.info("\(embedKind(terminal)) embed terminal \(terminal.host ?? "?") shows \(terminal.term): \(embeds.count) embed surfaces")
         if attachedTerms.contains(terminal.term) {
-            // Already streamed (another embed of it): attach again for the replay, which goes to this surface alone.
+            // Already streamed (another embed of it): this surface gets a stream of its own.
             Log.info("attaching to \(terminal.term) for a new surface")
-            client?.send(.termAttach(req: client?.req(), id: terminal.term))
+            openStream(terminal)
         } else {
             syncAttachments()
         }
@@ -1932,8 +1895,7 @@ final class PhoneModel {
     func embedHidden(_ terminal: PhoneTerminal) {
         guard let i = embeds.firstIndex(where: { $0 === terminal }) else { return }
         embeds.remove(at: i)
-        terminal.attached = false
-        if let replay = replays[terminal.term] { replays[terminal.term] = (replay.bytes, replay.to.filter { $0 !== terminal }) }
+        closeStream(terminal)
         Log.info("\(embedKind(terminal)) embed terminal \(terminal.host ?? "?") hid \(terminal.term): \(embeds.count) embed surfaces")
         syncAttachments()
         // The next newest embed of the term, if one is left, sizes the shell now.
@@ -2054,14 +2016,73 @@ final class PhoneModel {
     private func attach(_ term: String) {
         // Made here, before the attach this sends, so it takes this attach's replay.
         if term == shownTerm || term == sheetTerm, terminals[term] == nil { _ = makeSurface(term) }
-        replays[term] = nil
-        for terminal in surfaces(of: term) {
-            terminal.attached = false
-            terminal.size = nil
-        }
         Log.info("attaching to \(term)")
-        client?.send(.termAttach(req: client?.req(), id: term))
-        for terminal in surfaces(of: term) { settle(terminal) }
+        for terminal in surfaces(of: term) {
+            terminal.size = nil
+            // A surface that drew this term before picks up where it stopped; wheeld redraws it whole when it no
+            // longer holds that output.
+            openStream(terminal, from: terminal.stream?.position ?? terminal.position)
+            settle(terminal)
+        }
+    }
+
+    /// Give `terminal` a stream of its own, replacing any it had, from `from` or, with none, from a fresh replay.
+    private func openStream(_ terminal: PhoneTerminal, from: TermPosition? = nil) {
+        closeStream(terminal)
+        let gen = terminal.streamGen
+        let term = terminal.term
+        Task { [weak self, weak terminal] in
+            guard let self, let client, let socket = await client.socket(at: TermStream.target(id: term, from: from)) else { return }
+            guard let terminal, terminal.streamGen == gen else {
+                socket.cancel(with: .normalClosure, reason: nil)
+                return
+            }
+            terminal.stream = TermStream(socket: socket, from: from) { [weak self, weak terminal] event in
+                guard let self, let terminal, terminal.streamGen == gen else { return }
+                streamEvent(terminal, event)
+            }
+        }
+    }
+
+    /// End `terminal`'s stream; it keeps where it stopped.
+    private func closeStream(_ terminal: PhoneTerminal) {
+        terminal.streamGen += 1
+        if let stream = terminal.stream {
+            terminal.position = stream.position ?? terminal.position
+            stream.close()
+        }
+        terminal.stream = nil
+        terminal.attached = false
+    }
+
+    /// What `terminal`'s own stream said.
+    private func streamEvent(_ terminal: PhoneTerminal, _ event: TermStream.Event) {
+        switch event {
+        case let .said(.attached(replayBytes, resumed, _, _, _)):
+            // A fresh replay draws the whole screen on a reset terminal; a resumed one is what this surface missed.
+            if !resumed { terminal.session.receive(Data("\u{1b}c".utf8)) }
+            terminal.attached = true
+            terminal.replayBeforeLayout = !resumed && !fitsPage(terminal)
+            settle(terminal)
+            Log.info("attached to \(terminal.term), \(resumed ? "resumed" : "replay") \(replayBytes) bytes")
+        case let .output(data):
+            terminal.session.receive(data)
+        case let .said(.exited(code)):
+            Log.info("terminal \(terminal.term) exited with \(code.map(String.init) ?? "?")")
+            closeStream(terminal)
+            terminal.session.receive(Data("\r\n[shell exited — close this pane and split for a new one]\r\n".utf8))
+        case let .lost(why):
+            Log.info("terminal \(terminal.term)'s stream was lost (\(why))")
+            closeStream(terminal)
+            // Dial again while the surface is still wanted; a reconnect of the whole connection opens it anyway.
+            let gen = terminal.streamGen
+            Task { [weak self, weak terminal] in
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, let terminal, terminal.streamGen == gen, attachedTerms.contains(terminal.term),
+                      surfaces(of: terminal.term).contains(where: { $0 === terminal }) else { return }
+                openStream(terminal, from: terminal.position)
+            }
+        }
     }
 
     private func dropGoneTerminals() {
@@ -2069,6 +2090,7 @@ final class PhoneModel {
             if case let .terminal(term, _) = pane.kind { term } else { nil }
         } })
         for term in terminals.keys where !held.contains(term) {
+            if let terminal = terminals[term] { closeStream(terminal) }
             terminals[term] = nil
             if shownTerm == term { shownTerm = nil }
             if sheetTerm == term { sheetTerm = nil }
@@ -2080,7 +2102,7 @@ final class PhoneModel {
     func typed(_ terminal: PhoneTerminal, _ data: Data) {
         // A preview's surface answers the program's queries at its own grid; only a page's surface may.
         guard terminal.attached, terminal.host?.hasPrefix(Self.previewHost) != true else { return }
-        client?.send(.termInput(req: nil, id: terminal.term, data: data))
+        terminal.stream?.send(data)
     }
 
     func resized(_ terminal: PhoneTerminal, _ vp: InMemoryTerminalViewport) {
@@ -2126,8 +2148,7 @@ final class PhoneModel {
             // it draws the screen at this grid. It goes to this surface alone.
             Log.info("surface \(terminal.term) took its replay before layout: attaching again at \(cols)x\(rows)")
             terminal.replayBeforeLayout = false
-            terminal.attached = false
-            client?.send(.termAttach(req: client?.req(), id: terminal.term))
+            openStream(terminal)
         }
     }
     // MARK: Usage and settings

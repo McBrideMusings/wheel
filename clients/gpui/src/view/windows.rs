@@ -332,8 +332,12 @@ impl Client {
 // MARK: Servers
 
 impl Client {
-    pub fn set_pump(&mut self, task: gpui::Task<()>) {
+    /// The tasks feeding this client its connection's events and, once, its terms' streams' events.
+    pub fn set_pump(&mut self, task: gpui::Task<()>, streams: Option<gpui::Task<()>>) {
         self.pump = Some(task);
+        if streams.is_some() {
+            self.term_pump = streams;
+        }
     }
     /// A switch to `server` waits for that wheeld's first state, this client shown meanwhile.
     pub fn await_switch(&mut self, server: &str) {

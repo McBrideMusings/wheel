@@ -762,7 +762,29 @@ fn pump(cx: &mut App, window: view::ClientWindow, client: gpui::Entity<view::Cli
             }
         }
     });
-    client.update(cx, |client, _| client.set_pump(task));
+    // Each term's own stream reports on the client's channel; the window redraws after each event.
+    let terms = client.update(cx, |client, _| client.terms.events.receiver.take());
+    let weak = client.downgrade();
+    let streams = terms.map(|mut events| {
+        cx.spawn(async move |cx| {
+            while let Some(first) = events.next().await {
+                let mut batch = vec![first];
+                // Output that queued while the window drew goes in one update.
+                while let Ok(more) = events.try_recv() {
+                    batch.push(more);
+                }
+                let delivered = cx.update(|cx| {
+                    let client = weak.upgrade().ok_or_else(|| anyhow::anyhow!("the window is gone"))?;
+                    term_events(cx, &client, batch);
+                    anyhow::Ok(())
+                });
+                if delivered.is_err() {
+                    return;
+                }
+            }
+        })
+    });
+    client.update(cx, |client, _| client.set_pump(task, streams));
 }
 
 /// Show `session` of `endpoint`'s wheeld in `window`. A wheeld the window has shown before is
@@ -798,6 +820,39 @@ pub fn switch_server(cx: &mut App, window: view::ClientWindow, endpoint: daemon:
 }
 
 /// Hand `window` one thing the connection of the client it shows reported.
+/// Hand `client` what its terms' streams reported; the window redraws once for the batch.
+fn term_events(cx: &mut App, client: &gpui::Entity<view::Client>, batch: Vec<(String, u64, wheel_gpui_core::term_stream::StreamEvent)>) {
+    client.update(cx, |client, cx| {
+        for (term, stream, event) in batch {
+            client.term_event(&term, stream, event);
+        }
+        if let Some(text) = client.terms.clipboard.take() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
+        cx.notify();
+    });
+}
+
+/// Hand the window's client what its terms' streams have reported so far, for a caller that
+/// delivers its connection's events itself ([`deliver`]) and so runs no [`pump`].
+pub fn deliver_terms(cx: &mut App, window: view::ClientWindow) -> Result<usize> {
+    let client = window.shown(cx)?;
+    let batch: Vec<_> = client.update(cx, |client, _| {
+        let mut batch = vec![];
+        if let Some(events) = client.terms.events.receiver.as_mut() {
+            while let Ok(event) = events.try_recv() {
+                batch.push(event);
+            }
+        }
+        batch
+    });
+    let count = batch.len();
+    if count > 0 {
+        term_events(cx, &client, batch);
+    }
+    Ok(count)
+}
+
 pub fn deliver(cx: &mut App, window: view::ClientWindow, event: daemon::Event) -> Result<bool> {
     let client = window.shown(cx)?;
     deliver_to(cx, window, &client, event)

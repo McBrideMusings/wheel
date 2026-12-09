@@ -21,6 +21,7 @@ pub const BREAKS: &[(u32, &str)] = &[
     (8, "file bytes go over HTTP: file_image and its reply are removed, and GET /file serves a picture or video"),
     (9, "pictures go over HTTP: rendered and recorded are removed, a client PUTs its shot or movie to /render/<id>, and diagram's reply names a PNG GET /file serves"),
     (10, "render_offer carries the client's kind (mac or phone), required: a paired device is no longer taken for a phone"),
+    (11, "terminal bytes go on a stream of their own: term_attach and term_input, and term_attached, term_output and term_exited, are removed; GET /term/<id> streams one terminal"),
 ];
 
 /// This build's compatibility level: the last entry of [`BREAKS`].

@@ -195,6 +195,20 @@ public final class DaemonClient {
         }
     }
 
+    /// A socket, not yet resumed, for `target` (a path and query, such as `TermStream.target`'s) on
+    /// the wheeld this client is connected to, with the same credential and the same pin. Nil while
+    /// not connected.
+    public func socket(at target: String) async -> (any DaemonSocket)? {
+        guard connection == .connected, let token = try? await endpoint.token(),
+              var components = URLComponents(url: endpoint.url, resolvingAgainstBaseURL: false) else { return nil }
+        let parts = target.split(separator: "?", maxSplits: 1)
+        components.path = String(parts.first ?? "")
+        let asked = parts.dropFirst().first.flatMap { URLComponents(string: "?" + $0)?.queryItems } ?? []
+        components.queryItems = asked + [URLQueryItem(name: "token", value: token)]
+        guard let url = components.url else { return nil }
+        return makeSocket(url)
+    }
+
     private func connect() {
         generation += 1
         let gen = generation
