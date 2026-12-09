@@ -643,12 +643,43 @@ impl Draw<'_> {
                     continue;
                 }
             }
+            // An `opacity`, `offset` or `frame` that an `animation` after it follows draws a tween between its values.
+            let spec = matches!(name.as_str(), "opacity" | "offset" | "frame").then(|| n.modifiers().skip(i + 1).find_map(|m| m.get("animation").and_then(Json::as_object))).flatten();
+            let (tweened, moving) = spec.map_or((None, false), |s| self.tween(&format!("{}#{i}", n.id), name.as_str(), arg, s));
+            let arg = tweened.as_ref().unwrap_or(arg);
             el = match self.modifier(n, i, name, arg, el, env, inner_wide, inner_fills, cx) {
                 Ok(e) => e,
                 Err(e) => div().relative().when(wide, |d| greedy(d, Env { in_row: false, ..env })).when(fills, |d| tall(d, env)).child(e).child(div().absolute().top_0().right_0().text_size(px(10.)).text_color(rgba(pane_color("red").unwrap())).child(format!("⚠︎ {name}"))).into_any_element(),
             };
+            // A tween in progress asks for the next frame, which draws the next step of it.
+            if moving {
+                let probe = gpui::canvas(|_, _, _| (), |_, _, window, _| window.request_animation_frame()).absolute().top_0().left_0().size_full();
+                el = div().relative().when(wide, |d| greedy(d, Env { in_row: false, ..env })).when(fills, |d| tall(d, env)).child(el).child(probe).into_any_element();
+            }
         }
         (el, wide, fills)
+    }
+
+    /// The tween of modifier `key`: `arg` with its numbers (an opacity, an offset's x and y, a frame's width and height) where
+    /// the `animation` `spec` has them now, and whether it is still moving. The first draw, a change of shape and a change the
+    /// animation's `value` did not come with all draw the target at once.
+    fn tween(&self, key: &str, name: &str, arg: &Json, spec: &Map<String, Json>) -> (Option<Json>, bool) {
+        let Some((shape, to)) = tween_numbers(name, arg) else { return (None, false) };
+        let now = std::time::Instant::now();
+        let value = spec.get("value").cloned().unwrap_or(Json::Null);
+        let mut tweens = self.host.tweens.borrow_mut();
+        let t = tweens.entry(key.to_owned()).or_insert_with(|| Tween::at_rest(&shape, &to, &value));
+        let (shown, _) = t.value(now);
+        if t.shape != shape {
+            *t = Tween::at_rest(&shape, &to, &value);
+        } else if t.value != value {
+            let num = |k: &str, d: f64| spec.get(k).and_then(Json::as_f64).unwrap_or(d) as f32;
+            *t = Tween { shape, from: shown, to, value, start: now, delay: num("delay", 0.), dur: num("duration", 0.35), curve: spec.get("curve").and_then(Json::as_str).unwrap_or("easeInOut").to_owned() };
+        } else if t.to != to {
+            *t = Tween::at_rest(&shape, &to, &value);
+        }
+        let (now_values, moving) = t.value(now);
+        (Some(tween_arg(name, arg, &t.shape, &now_values)), moving)
     }
 
     /// One modifier around `el`; Err gives `el` back when the name or its argument is unknown.
@@ -808,7 +839,19 @@ impl Draw<'_> {
                 Some("highlight") => self.highlight(n, &format!("hl{i}"), wrap(), env.disabled, cx).child(el).into_any_element(),
                 _ => return Err(el),
             },
-            "pointerStyle" => match arg.as_str() { Some("link") => wrap().id(el_id(self.pane, &n.id, &format!("ptr{i}"))).cursor_pointer().child(el).into_any_element(), _ => return Err(el) },
+            // zoomIn and zoomOut ride on the two cursor styles Wheel draws nowhere else (`DragCopy`, `DragLink`), which the
+            // vendored gpui_macos draws as AppKit's zoom cursors: gpui's own enum has none.
+            "pointerStyle" => {
+                let style = match arg.as_str() {
+                    Some("link") => gpui::CursorStyle::PointingHand,
+                    Some("grabIdle") => gpui::CursorStyle::OpenHand,
+                    Some("grabActive") => gpui::CursorStyle::ClosedHand,
+                    Some("zoomIn") => gpui::CursorStyle::DragCopy,
+                    Some("zoomOut") => gpui::CursorStyle::DragLink,
+                    _ => return Err(el),
+                };
+                wrap().id(el_id(self.pane, &n.id, &format!("ptr{i}"))).cursor(style).child(el).into_any_element()
+            }
             // What SwiftUI applies to text inside that this slice draws as it is; none marks.
             "monospacedDigit" | "truncationMode" | "multilineTextAlignment" | "textCase" | "textSelection" | "tracking" | "layoutPriority" | "animation" => el,
             _ => return Err(el),
@@ -1336,15 +1379,44 @@ fn corner_radii(arg: &Json) -> Option<[f32; 4]> {
     r.iter().any(Option::is_some).then(|| r.map(|v| v.unwrap_or(0.) as f32))
 }
 
+/// Where a frame puts its content along an axis.
+#[derive(Debug, PartialEq)]
+enum Edge {
+    Start,
+    Center,
+    End,
+}
+
+/// A SwiftUI `Alignment`'s horizontal and then vertical edge.
+fn alignment_edges(name: &str) -> Option<(Edge, Edge)> {
+    use Edge::{Center, End, Start};
+    Some(match name {
+        "center" => (Center, Center),
+        "leading" => (Start, Center),
+        "trailing" => (End, Center),
+        "top" => (Center, Start),
+        "bottom" => (Center, End),
+        "topLeading" => (Start, Start),
+        "topTrailing" => (End, Start),
+        "bottomLeading" => (Start, End),
+        "bottomTrailing" => (End, End),
+        _ => return None,
+    })
+}
+
 fn frame(d: &Map<String, Json>, el: gpui::AnyElement, env: Env, in_row: bool, wide: bool, fills: bool) -> gpui::AnyElement {
     let len = |k: &str| d.get(k).and_then(|v| if v.as_str() == Some("infinity") { Some(f32::INFINITY) } else { v.as_f64().map(|f| f as f32) });
     let mut b = div().flex().flex_col();
-    b = match d.get("alignment").and_then(Json::as_str) {
-        Some("trailing") => b.items_end().justify_center(),
-        Some("top") => b.items_center().justify_start(),
-        Some("bottom") => b.items_center().justify_end(),
-        Some("center") => b.items_center().justify_center(),
-        _ => b.items_start().justify_center(),
+    let (across, down) = d.get("alignment").and_then(Json::as_str).and_then(alignment_edges).unwrap_or((Edge::Start, Edge::Center));
+    b = match across {
+        Edge::Start => b.items_start(),
+        Edge::Center => b.items_center(),
+        Edge::End => b.items_end(),
+    };
+    b = match down {
+        Edge::Start => b.justify_start(),
+        Edge::Center => b.justify_center(),
+        Edge::End => b.justify_end(),
     };
     if wide && len("width").is_none() { b = greedy(b, env) }
     if let Some(w) = len("width") { b = b.w(px(w)).flex_none() }
@@ -1618,6 +1690,62 @@ impl gpui::Element for Proportioned {
     }
 }
 
+/// A tween between two lists of numbers, drawn while its `animation`'s `value` stays the one it started with.
+pub(super) struct Tween {
+    shape: Vec<&'static str>,
+    from: Vec<f32>,
+    to: Vec<f32>,
+    value: Json,
+    start: std::time::Instant,
+    delay: f32,
+    dur: f32,
+    curve: String,
+}
+
+impl Tween {
+    fn at_rest(shape: &[&'static str], to: &[f32], value: &Json) -> Self {
+        Tween { shape: shape.to_vec(), from: to.to_vec(), to: to.to_vec(), value: value.clone(), start: std::time::Instant::now(), delay: 0., dur: 0., curve: String::new() }
+    }
+
+    /// The numbers drawn at `now`, and whether the tween has not ended.
+    pub(super) fn value(&self, now: std::time::Instant) -> (Vec<f32>, bool) {
+        let t = (now.saturating_duration_since(self.start).as_secs_f32() - self.delay) / self.dur.max(f32::EPSILON);
+        let moving = self.dur > 0. && t < 1.;
+        let t = t.clamp(0., 1.);
+        let e = match self.curve.as_str() {
+            "linear" => t,
+            "easeIn" => t * t,
+            "easeOut" => 1. - (1. - t) * (1. - t),
+            _ => if t < 0.5 { 2. * t * t } else { 1. - (-2. * t + 2.).powi(2) / 2. },
+        };
+        (self.from.iter().zip(&self.to).map(|(a, b)| a + (b - a) * e).collect(), moving)
+    }
+}
+
+/// The numbers modifier `name` animates in `arg` and what each is called, or None when it has none.
+fn tween_numbers(name: &str, arg: &Json) -> Option<(Vec<&'static str>, Vec<f32>)> {
+    let keys: &[&'static str] = match name {
+        "opacity" => return arg.as_f64().map(|o| (vec!["opacity"], vec![o as f32])),
+        "offset" => &["x", "y"],
+        "frame" => &["width", "height"],
+        _ => return None,
+    };
+    let present: Vec<(&'static str, f32)> = keys.iter().filter_map(|k| arg.get(*k).and_then(Json::as_f64).map(|v| (*k, v as f32))).collect();
+    (!present.is_empty()).then(|| present.into_iter().unzip())
+}
+
+/// `arg` with the numbers `tween_numbers` read replaced by `values`.
+fn tween_arg(name: &str, arg: &Json, shape: &[&'static str], values: &[f32]) -> Json {
+    if name == "opacity" {
+        return Json::from(f64::from(values[0]));
+    }
+    let mut out = arg.clone();
+    for (k, v) in shape.iter().zip(values) {
+        out[*k] = Json::from(f64::from(*v));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1720,6 +1848,27 @@ mod tests {
         assert_eq!(seen.get("node").map(|s| s.1), Some(64.), "{seen:?}");
         let (w, h) = seen["tall"];
         assert!((h - 160.).abs() < 0.5 && (w - 160. * 486. / 1018.).abs() < 0.5, "{seen:?}");
+    }
+
+    #[test]
+    fn a_frame_alignment_names_both_edges() {
+        assert_eq!(alignment_edges("topLeading"), Some((Edge::Start, Edge::Start)));
+        assert_eq!(alignment_edges("bottomTrailing"), Some((Edge::End, Edge::End)));
+        assert_eq!(alignment_edges("top"), Some((Edge::Center, Edge::Start)));
+        assert_eq!(alignment_edges("nowhere"), None);
+    }
+
+    #[test]
+    fn a_tween_runs_from_the_old_numbers_to_the_new_and_ends() {
+        let start = std::time::Instant::now();
+        let t = Tween { shape: vec!["opacity"], from: vec![0.], to: vec![1.], value: Json::Null, start, delay: 0.5, dur: 1., curve: "linear".into() };
+        let at = |s: f32| t.value(start + std::time::Duration::from_secs_f32(s));
+        assert_eq!(at(0.25), (vec![0.], true), "it waits out its delay");
+        let (v, moving) = at(1.0);
+        assert!((v[0] - 0.5).abs() < 1e-3 && moving, "half way at the delay plus half the duration: {v:?}");
+        assert_eq!(at(2.0), (vec![1.], false));
+        assert_eq!(tween_numbers("frame", &serde_json::json!({"width": 10, "maxHeight": "infinity"})), Some((vec!["width"], vec![10.])));
+        assert_eq!(tween_arg("offset", &serde_json::json!({"x": 1, "y": 2}), &["x", "y"], &[3., 4.]), serde_json::json!({"x": 3.0, "y": 4.0}));
     }
 
     #[test]

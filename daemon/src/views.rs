@@ -71,19 +71,24 @@ impl AppState {
         Ok((view, conversation, switch_ms))
     }
 
-    /// The pane's kind, and its space's directory.
+    /// The pane's kind, and its directory.
     fn kind_and_space(&self, pane: &str) -> Result<(PaneKind, String), String> {
         let spaces = self.spaces.lock().unwrap();
         let space = &spaces.spaces[spaces.holding(pane)?];
         let kind = space_find(space, pane)
             .cloned()
             .ok_or_else(|| format!("no pane {pane}"))?;
-        Ok((kind, space.cwd.clone()))
+        Ok((
+            kind,
+            space
+                .pane_cwd(pane)
+                .map_or_else(crate::spaces::home_dir, str::to_string),
+        ))
     }
 
     /// Turn a terminal running Claude Code, Codex or pi into an agent pane on the same conversation.
     async fn view_as_agent(&self, pane: &str) -> Result<(), String> {
-        let (kind, space_cwd) = self.kind_and_space(pane)?;
+        let (kind, _) = self.kind_and_space(pane)?;
         let (term_id, previous, picked) = match kind {
             PaneKind::Agent { .. } => return Ok(()),
             PaneKind::Terminal { term, agent, env, .. } => (term, agent.map(|a| *a), env),
@@ -186,7 +191,7 @@ impl AppState {
         self.spawn_agent(
             &name,
             (pane, kind.name()),
-            (&cwd, &space_cwd),
+            &cwd,
             AgentStart {
                 conversation: Some(agent.conversation.clone()),
                 home: claude_dir.clone(),
@@ -205,7 +210,7 @@ impl AppState {
             context: None,
             // The home Claude Code ran the conversation in is picked, so a restart finds it there;
             // the terminal's other picks stay the pane's.
-            place: AgentPlace::boxed((cwd != space_cwd).then_some(cwd), {
+            place: AgentPlace::boxed({
                 let mut picked = picked;
                 picked.insert(kind.home_var().to_string(), claude_dir.unwrap_or_default());
                 picked
@@ -215,6 +220,7 @@ impl AppState {
             extra: Extra::default(),
         };
         self.install(pane, new, None)?;
+        self.put_pane_cwd(pane, &cwd);
         self.view_options.lock().unwrap().remove(pane);
         if !options.is_empty() {
             self.carry_options(pane, &name, options);
@@ -225,8 +231,8 @@ impl AppState {
 
     /// Turn an agent pane into a terminal running the same agent on the same conversation.
     async fn view_as_terminal(&self, pane: &str) -> Result<(), String> {
-        let (kind, space_cwd) = self.kind_and_space(pane)?;
-        let (name, kind, cwd, picked, visited) = match kind {
+        let (kind, pane_cwd) = self.kind_and_space(pane)?;
+        let (name, kind, picked, visited) = match kind {
             PaneKind::Terminal { .. } => return Ok(()),
             PaneKind::Agent {
                 agent,
@@ -241,8 +247,12 @@ impl AppState {
                 let place = place.map(|p| *p).unwrap_or_default();
                 // The agent's picks are the pane's: its shell starts with them. An empty one
                 // picks no override for an agent, so the shell is not given it.
-                let picked = place.env.into_iter().filter(|(_, v)| !v.is_empty()).collect::<std::collections::BTreeMap<_, _>>();
-                (agent, kind, place.cwd, picked, visited)
+                let picked = place
+                    .env
+                    .into_iter()
+                    .filter(|(_, v)| !v.is_empty())
+                    .collect::<std::collections::BTreeMap<_, _>>();
+                (agent, kind, picked, visited)
             }
             other => return Err(not_switchable(pane, &other)),
         };
@@ -256,14 +266,14 @@ impl AppState {
         let permissions = agent.permissions();
         // The directory the agent ran with; none means it inherited the daemon's environment.
         let home = agent.home().map(|h| h.display().to_string());
-        let dir = cwd.unwrap_or_else(|| space_cwd.clone());
+        let dir = pane_cwd;
         let term = self
             .open_term(
                 dir.clone(),
-                self.shell_in(&space_cwd),
+                self.shell_in(&dir),
                 (PANE_COLS, PANE_ROWS),
                 Owner::Pane,
-                Some((pane, &space_cwd)),
+                Some((pane, &dir)),
                 &picked,
             )
             .await?;
@@ -288,7 +298,6 @@ impl AppState {
             .ok_or_else(|| format!("no resume command for {}", kind.name()))?;
         let new = PaneKind::Terminal {
             term: term.id.clone(),
-            cwd: Some(dir),
             agent: Some(Box::new(agent)),
             env: picked,
             command: None,

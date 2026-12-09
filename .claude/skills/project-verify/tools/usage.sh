@@ -71,7 +71,7 @@ use_fake_agent
 printf 'home = "%s/"\n' "$WORK" >>"$INST/wheel.toml"
 start_daemon --state-file "$STATE" --usage-fixture "$FIX"
 w config set usage.labels folder --machine >/dev/null
-w space new /tmp >/dev/null
+w space new --dir /tmp >/dev/null
 LOGIN_PANE="$(w space ls | jget spaces.0.root.id)"
 w pane start "$LOGIN_PANE" agent >/dev/null
 # No `wheel usage` first (wheel-32cu.7): wheeld reads every login once when it starts.
@@ -80,7 +80,7 @@ check "status --json names the billing before any client asks for usage" poll 5 
 eq "status --json: login.home is the agent.claude.home setting, trailing / dropped" "$(w status --json | jget spaces.0.root.login.home)" "$WORK"
 eq "status --json: login.billing comes from the reading of that home" "$(w status --json | jget spaces.0.root.login.billing)" "Max 20x"
 eq "status --json: login.email too, with usage.labels naming only folder" "$(w status --json | jget spaces.0.root.login.email)" "pat@work.example"
-w space new /tmp >/dev/null
+w space new --dir /tmp >/dev/null
 eq "the second space's pane runs no agent" "$(w status --json | jget spaces.1.root.kind)" "empty"
 eq "...and has no login" "$(w status --json | python3 -c 'import json,sys; print("login" in json.load(sys.stdin)["spaces"][1]["root"])')" "False"
 printf '{"accounts":[{"name":".claude","dirs":["%s"],"five_hour":{"utilization":3},"seven_day":{"utilization":86},"billing":"Pro","email":"a@b.c"}]}\n' "$SCR/h/.claude" >"$FIX"

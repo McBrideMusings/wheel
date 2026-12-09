@@ -24,7 +24,7 @@ has_log "tailnet node stopped"
 w config set server.tailnet.enabled true --machine >/dev/null
 check "on again" poll 30 is needs_login
 mkdir -p "$SCR/a"
-space="$(w space new "$SCR/a")"
+space="$(w space new --dir "$SCR/a")"
 pane="$(w space ls | jq -r --arg s "$space" '[.spaces[] | select(.id==$s) | .root | .. | select(.node? == "pane")][0].id')"
 w pane start "$pane" terminal >/dev/null
 answers() { w term send "$pane" "echo $1-\$((40+2))" --enter >/dev/null 2>&1; sleep 1; w term read "$pane" | grep -q "^$1-42"; }

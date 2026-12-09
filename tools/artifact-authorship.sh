@@ -51,7 +51,7 @@ as_pane() { local pane=$1; shift; WHEEL_PANE=$pane WHEEL_SPACE=$SPACE "$WHEEL" -
 w agent events --follow > "$T/events.jsonl" 2> "$T/events.err" &
 PIDS+=("$!")
 sleep 1
-SPACE=$(w space new "$T/proj")
+SPACE=$(w space new --dir "$T/proj")
 A=$(w pane ls | awk -v s="$SPACE" '$1 == s {print $2; exit}')
 B=$(w pane split "$A" right)
 w pane rename "$A" "Agent A" > /dev/null

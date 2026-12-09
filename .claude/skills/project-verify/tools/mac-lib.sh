@@ -67,7 +67,7 @@ mkspaces() {
   local i d
   for i in $(seq 1 "$1"); do
     d="$SCR/proj$i"; mkdir -p "$d"
-    w space new "$d"
+    w space new --dir "$d"
   done
 }
 

@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use wheel_proto::{PaneKind, ServerMsg, TermAgent};
+use crate::spaces::space_leaf_mut;
+use wheel_proto::{Node, PaneKind, ServerMsg, TermAgent};
 
 use crate::agent::{Agent, Handoff, ReloadTurn};
 use crate::pty::Term;
@@ -51,11 +52,9 @@ pub enum Reloaded {
 /// pane against a view switch until it drops.
 struct ReadyReload<'a> {
     _switching: Switching<'a>,
-    space_cwd: String,
     harness: String,
     model: Option<String>,
     context: Option<wheel_proto::ContextUse>,
-    place: wheel_proto::AgentPlace,
     cwd: String,
     picked: BTreeMap<String, String>,
     home: Option<String>,
@@ -264,7 +263,17 @@ impl AppState {
                 return Err(e);
             }
         };
-        let ReadyReload { _switching, space_cwd, harness, model, context, place, cwd, picked, home, conversation, kind } = ready;
+        let ReadyReload {
+            _switching,
+            harness,
+            model,
+            context,
+            cwd,
+            picked,
+            home,
+            conversation,
+            kind,
+        } = ready;
         let old = live.name.clone();
         let options = carried_options(&live.attach().config);
         let permissions = live.permissions();
@@ -275,7 +284,7 @@ impl AppState {
         let started = self.spawn_agent(
             &name,
             (pane, &harness),
-            (&cwd, &space_cwd),
+            &cwd,
             AgentStart {
                 conversation: conversation.clone(),
                 fork: None,
@@ -298,7 +307,7 @@ impl AppState {
                     if conversation.is_some() {
                         *saved = conversation.clone();
                     }
-                    *saved_place = wheel_proto::AgentPlace::boxed(place.cwd.clone(), picked.clone());
+                    *saved_place = wheel_proto::AgentPlace::boxed(picked.clone());
                 }
                 // The agent's program went missing: the pane keeps naming the agent it saved,
                 // which starts once the program is found, as a restored pane's does.
@@ -355,7 +364,7 @@ impl AppState {
     /// no home, or the carry would fail.
     async fn ready_reload(&self, pane: &str, change: &EnvChange, live: &Agent) -> Result<ReadyReload<'_>, String> {
         let _switching = Switching::begin(self, pane)?;
-        let (space_cwd, harness, model, context, place, pane_conversation) = {
+        let (cwd, harness, model, context, place, pane_conversation) = {
             let spaces = self.spaces.lock().unwrap();
             let space = &spaces.spaces[spaces.holding(pane)?];
             match space_find(space, pane) {
@@ -368,7 +377,9 @@ impl AppState {
                     conversation,
                     ..
                 }) if *agent == live.name => (
-                    space.cwd.clone(),
+                    space
+                        .pane_cwd(pane)
+                        .map_or_else(crate::spaces::home_dir, str::to_string),
                     harness.clone(),
                     model.clone(),
                     *context,
@@ -380,7 +391,6 @@ impl AppState {
         };
         let kind = Harness::parse(&harness).ok_or_else(|| format!("no agent {harness}"))?;
         self.agent_ready(&harness)?;
-        let cwd = place.cwd.clone().unwrap_or_else(|| space_cwd.clone());
         let picked = change.apply(&place.env);
         let home = match picked.get(kind.home_var()) {
             Some(picked) => (!picked.is_empty()).then(|| picked.clone()),
@@ -401,7 +411,17 @@ impl AppState {
                 log_carry(pane, conversation, old_home, new_home, &carried);
             }
         }
-        Ok(ReadyReload { _switching, space_cwd, harness, model, context, place, cwd, picked, home, conversation, kind })
+        Ok(ReadyReload {
+            _switching,
+            harness,
+            model,
+            context,
+            cwd,
+            picked,
+            home,
+            conversation,
+            kind,
+        })
     }
 
     /// End terminal pane `pane`'s shell and start a new one in the directory it was last in,
@@ -418,17 +438,27 @@ impl AppState {
         if let Some(state) = self.me.upgrade() {
             let _ = tokio::task::spawn_blocking(move || state.sample_terminals()).await;
         }
-        let (space_cwd, old, cwd, mut agent, command, picked) = {
+        let (old, cwd, mut agent, command, picked) = {
             let spaces = self.spaces.lock().unwrap();
             let space = &spaces.spaces[spaces.holding(pane)?];
             match space_find(space, pane) {
                 Some(PaneKind::Terminal {
-                    term, cwd, agent, env, command, ..
-                }) => (space.cwd.clone(), term.clone(), cwd.clone(), agent.clone(), command.clone(), change.apply(env)),
+                    term,
+                    agent,
+                    env,
+                    command,
+                    ..
+                }) => (
+                    term.clone(),
+                    space.pane_cwd(pane).map(str::to_string),
+                    agent.clone(),
+                    command.clone(),
+                    change.apply(env),
+                ),
                 _ => return Err(format!("{pane} no longer shows a terminal")),
             }
         };
-        let dir = cwd.clone().unwrap_or_else(|| space_cwd.clone());
+        let dir = cwd.clone().unwrap_or_else(crate::spaces::home_dir);
         // The home the shell's agent resumes in: the one set, else for one unset the login
         // shell's answer now, as a new agent pane asks it.
         let mut carry = None;
@@ -496,21 +526,41 @@ impl AppState {
             }
         }
         let shell = self
-            .reopen_shell(pane, &space_cwd, Before { cwd, agent, command, message: None }, &picked, &mut HashSet::new())
+            .reopen_shell(
+                pane,
+                Before {
+                    cwd,
+                    agent,
+                    command,
+                    message: None,
+                },
+                &picked,
+                &mut HashSet::new(),
+            )
             .await;
         let mut spaces = self.spaces.lock().unwrap();
         let index = spaces.holding(pane).ok();
-        let slot = index.and_then(|i| space_find_mut(&mut spaces.spaces[i], pane));
+        let leaf = index.and_then(|i| space_leaf_mut(&mut spaces.spaces[i], pane));
+        let (slot, leaf_cwd) = match leaf {
+            Some(Node::Pane { kind, cwd, .. }) => (Some(kind), Some(cwd)),
+            _ => (None, None),
+        };
         let result = match (slot, shell) {
             (
                 Some(PaneKind::Terminal {
-                    term, cwd, agent, env, command, ..
+                    term,
+                    agent,
+                    env,
+                    command,
+                    ..
                 }),
                 Ok(shell),
             ) if *term == old => {
                 tracing::info!(%pane, term = %shell.term.id, outcome = %shell.outcome, ?picked, "terminal reloaded");
                 *term = shell.term.id.clone();
-                *cwd = Some(shell.dir);
+                if let Some(leaf_cwd) = leaf_cwd {
+                    *leaf_cwd = Some(shell.dir);
+                }
                 *agent = shell.agent;
                 *command = shell.command;
                 *env = picked;
@@ -538,8 +588,8 @@ impl AppState {
         result
     }
 
-    /// Start a new shell for terminal pane `pane` of the space in `space_cwd`, with the environment
-    /// values `picked` for it: in `before.cwd` when it still exists, else the space's directory,
+    /// Start a new shell for terminal pane `pane`, with the environment
+    /// values `picked` for it: in `before.cwd` when it still exists, else the home directory,
     /// typing the resume command of `before.agent`'s conversation (with `before.message` as its
     /// first message) when the conversation is still there and `resumed` does not hold it already.
     /// A pane with no agent types `before.command` again; a pane that ran an agent leaves that to
@@ -547,30 +597,34 @@ impl AppState {
     pub(crate) async fn reopen_shell(
         &self,
         pane: &str,
-        space_cwd: &str,
-        Before { cwd, agent, command, message }: Before,
+        Before {
+            cwd,
+            agent,
+            command,
+            message,
+        }: Before,
         picked: &BTreeMap<String, String>,
         resumed: &mut HashSet<(String, String)>,
     ) -> Result<Shell, String> {
-        let mut outcome = "shell in the space's directory".to_string();
+        let mut outcome = "shell in the home directory".to_string();
         let dir = match cwd {
             Some(dir) if Path::new(&dir).is_dir() => {
                 outcome = format!("shell in {dir}");
                 dir
             }
             Some(dir) => {
-                tracing::warn!(%pane, %dir, "the pane's last directory is gone; its shell starts in the space's directory");
-                space_cwd.to_string()
+                tracing::warn!(%pane, %dir, "the pane's last directory is gone; its shell starts in the home directory");
+                crate::spaces::home_dir()
             }
-            None => space_cwd.to_string(),
+            None => crate::spaces::home_dir(),
         };
         let term = self
             .open_term(
                 dir.clone(),
-                self.shell_in(space_cwd),
+                self.shell_in(&dir),
                 (PANE_COLS, PANE_ROWS),
                 Owner::Pane,
-                Some((pane, space_cwd)),
+                Some((pane, &dir)),
                 picked,
             )
             .await?;

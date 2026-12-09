@@ -14,7 +14,7 @@ mkdir -p "$SHOTS"
 use_fake_agent
 start_daemon --state-file "$SCR/spaces.json"
 mkdir -p "$SCR/proj1"
-S1="$(w space new "$SCR/proj1")"
+S1="$(w space new --dir "$SCR/proj1")"
 P="$(w space ls | jq -r --arg s "$S1" '[.spaces[] | select(.id == $s)][0] | [.. | objects | select(.id? and .kind?) | .id] | first')"
 w pane start "$P" agent --message "hello" >/dev/null
 w agent wait "$P" --timeout 10 >/dev/null

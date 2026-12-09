@@ -13,7 +13,7 @@ D="$SCR/proj"
 mkdir -p "$D/ro"
 printf 'd original\n' >"$D/ro/d.txt"
 for f in a b c e; do printf '%s original\n' "$f" >"$D/$f.txt"; done
-w space new "$D" >/dev/null
+w space new --dir "$D" >/dev/null
 S="$(w space ls | jget spaces.0.id)"
 P="$(w space ls | jget spaces.0.root.id)"
 expect_exit 0 "the first pane shows a.txt" w pane kind "$P" files --file "$D/a.txt"

@@ -73,7 +73,7 @@ git -C "$P" diff > "$T/change.patch"
 cp "$T/change.patch" "$P/change.patch"
 sed -i '' 's/^b five$/b FIVE/' "$P/b.txt"
 
-SPACE=$(w space new "$P")
+SPACE=$(w space new --dir "$P")
 PANE=$(w pane ls | awk -v s="$SPACE" '$1 == s {print $2; exit}')
 w artifact builtin install diff > "$T/builtin.txt" 2>&1
 ( cd "$P/src" && env -u WHEEL_SPACE -u WHEEL_PANE "$WHEEL" --url "ws://127.0.0.1:$PORT/ws" --token-file "$T/support/token" \

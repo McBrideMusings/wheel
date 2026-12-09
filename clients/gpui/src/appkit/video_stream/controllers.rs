@@ -1,15 +1,30 @@
-//! Game controllers, read with GameController and sent to every stream that takes input in the key
-//! window, as WheelUI's `StreamControllers`. Everything here runs on the main thread, where
-//! GameController calls its handlers by default.
+//! Game controllers, read with GameController and sent to the one stream that takes input in the
+//! pane holding the keyboard (`wheel_gpui_core::stream_pads` decides which, and who is released).
+//! Everything here runs on the main thread, where GameController calls its handlers by default.
 use super::StreamEmbed;
 use objc2::rc::Retained;
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSOperationQueue};
 use objc2_game_controller::{GCController, GCControllerDidConnectNotification, GCControllerDidDisconnectNotification, GCControllerPlayerIndex, GCExtendedGamepad};
 use serde_json::{Value, json};
 use std::{cell::RefCell, ptr::NonNull, rc::Weak};
+use wheel_gpui_core::stream_pads::{self, Pads};
 
 thread_local! {
     static SESSIONS: RefCell<Option<Vec<Weak<StreamEmbed>>>> = const { RefCell::new(None) };
+    static PADS: RefCell<Pads> = RefCell::default();
+    /// The pane holding the keyboard in the focused window, as the last frame reported it.
+    static FOCUS: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// The focused pane changed (or lost the keyboard): pads driving a stream outside it are released there.
+pub fn set_focus(pane: Option<&str>) {
+    FOCUS.with_borrow_mut(|f| *f = pane.map(str::to_owned));
+    let live = live();
+    let target = focused(&live);
+    let gone = PADS.with_borrow_mut(|p| p.refocus(target.as_ref().map(|s| s.key())));
+    for (pad, key) in gone {
+        release(&key, pad);
+    }
 }
 
 /// Send controller events to `embed` while it takes input in the key window; the first call starts watching.
@@ -33,7 +48,7 @@ pub fn add(embed: Weak<StreamEmbed>) {
         let gone = block2::RcBlock::new(|note: NonNull<NSNotification>| {
             let pad = note.as_ref().object().and_then(|o| o.downcast::<GCController>().ok());
             if let Some(pad) = pad {
-                broadcast(&json!({"kind": "disconnected", "controller": pad.playerIndex().0}));
+                unplugged(pad.playerIndex().0);
             }
         });
         // The observers last as long as the app: nothing removes them.
@@ -60,9 +75,40 @@ fn watch(pad: &GCController) {
     }
 }
 
+fn live() -> Vec<std::rc::Rc<StreamEmbed>> {
+    SESSIONS.with_borrow(|s| s.iter().flatten().filter_map(Weak::upgrade).filter(|s| s.wants_controllers()).collect())
+}
+
+/// The live stream in the focused pane.
+fn focused(live: &[std::rc::Rc<StreamEmbed>]) -> Option<std::rc::Rc<StreamEmbed>> {
+    let keys: Vec<String> = live.iter().map(|s| s.key().to_owned()).collect();
+    let pane = FOCUS.with_borrow(Clone::clone);
+    let key = stream_pads::target(&keys, pane.as_deref())?.to_owned();
+    live.iter().find(|s| s.key() == key).cloned()
+}
+
+/// Tell stream `key` that `pad` is gone; it need not be live, a stream whose window lost the keyboard is told too.
+fn release(key: &str, pad: isize) {
+    let stream = SESSIONS.with_borrow(|s| s.iter().flatten().filter_map(Weak::upgrade).find(|s| s.key() == key));
+    if let Some(s) = stream {
+        s.send(super::frames::Input::Controller, &json!({"kind": "disconnected", "controller": pad}));
+    }
+}
+
+fn unplugged(pad: isize) {
+    let Some(key) = PADS.with_borrow_mut(|p| p.disconnected(pad)) else { return };
+    release(&key, pad);
+}
+
 fn broadcast(event: &Value) {
-    let sessions: Vec<_> = SESSIONS.with_borrow(|s| s.iter().flatten().filter_map(Weak::upgrade).collect());
-    for s in sessions.iter().filter(|s| s.wants_controllers()) {
+    let pad = event["controller"].as_i64().unwrap_or(0) as isize;
+    let live = live();
+    let target = focused(&live);
+    let route = PADS.with_borrow_mut(|p| p.state(pad, target.as_ref().map(|s| s.key())));
+    if let Some(key) = route.release {
+        release(&key, pad);
+    }
+    if let Some(s) = target {
         s.send(super::frames::Input::Controller, event);
     }
 }

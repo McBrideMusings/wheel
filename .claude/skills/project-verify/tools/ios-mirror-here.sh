@@ -25,7 +25,7 @@ printf '[remote]\nlisten = "127.0.0.1:%s"\n' "$RPORT" >>"$INST/wheel.toml"
 start_daemon --state-file "$SCR/spaces.json"
 
 mkdir -p "$SCR/work"
-WORK="$(w space new "$SCR/work")"
+WORK="$(w space new --dir "$SCR/work")"
 w space rename "$WORK" work >/dev/null
 P1="$(w space ls | jq -r --arg s "$WORK" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id')"
 w pane start "$P1" terminal >/dev/null

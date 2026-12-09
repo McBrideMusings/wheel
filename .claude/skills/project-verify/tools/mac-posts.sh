@@ -10,7 +10,7 @@ trap 'app_cleanup; cleanup' EXIT
 start_daemon --state-file "$SCR/spaces.json"
 LOOK=system
 mkdir -p "$SCR/proj"
-w space new "$SCR/proj" >/dev/null
+w space new --dir "$SCR/proj" >/dev/null
 launch_app
 wait_st '.connection == "connected"' 20
 P="$(w space ls | jget spaces.0.root.id)"

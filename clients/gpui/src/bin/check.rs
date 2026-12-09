@@ -453,6 +453,7 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
     let (run, message_menu_report, scroll_report) = message_menu_and_scroll(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), old_id.clone(), splits_above.clone(), click.clone(), fork_row.clone(), fork_text.clone(), cx).await?;
     let (run, running_report) = running_strip(run, agent_pane.clone(), agent_name.clone(), cx).await?;
     let (run, running_full_report) = running_full_view(run, agent_pane.clone(), agent_name.clone(), cx).await?;
+    let (run, running_workflow_report) = running_workflow(run, agent_pane.clone(), agent_name.clone(), cx).await?;
     let (run, plus_menu_report) = plus_menu(run, agent_name.clone(), cx)?;
     let conversations_report = json!({"plus_menu": plus_menu_report, "reply_buttons": reply_buttons, "recent": recent_report, "earlier": earlier_report, "listed": listed, "new_id_differs": new_id_differs, "resumed_rows": resumed_rows, "codex_pane_streams": codex_pane_streams, "old_id": old_id, "new_id": new_id, "opened_from": conversations_from, "paging": paging_report});
     let composer_report = json!({"commands_listed": commands_listed, "picked_by_arrows": by_arrows, "co_listed": co_listed, "picked_by_tab": by_tab, "picked_by_click": by_click,
@@ -567,6 +568,7 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
     report["conversations"]["fork"] = fork_report;
     report["running"] = running_report;
     report["running"]["full_view"] = running_full_report;
+    report["running"]["workflow"] = running_workflow_report;
     report["message_menu"] = message_menu_report;
     report["scroll"] = scroll_report;
     // Last: it closes every window.
@@ -1177,6 +1179,29 @@ async fn running_full_view(run: Run, agent_pane: String, agent_name: String, cx:
     Ok((run, json!({"open": open, "full": full, "escaped": escaped["full_task"], "revealed": revealed, "ended": ended})))
 }
 
+/// A dynamic workflow (`local_workflow`, no output file): its strip row reads its agents finished,
+/// the one running and its tokens, never "no output yet", and draws a progress bar; its open row
+/// lists each agent with its state.
+async fn running_workflow(run: Run, agent_pane: String, agent_name: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
+    let mut run = run;
+    let (window, native, output) = (run.window, run.native.clone(), run.output.clone());
+    agent_send(&agent_pane, "start workflow", cx).await?;
+    let shown = |f: &Value| f["tasks"].as_array().is_some_and(|t| t.len() == 1 && t[0]["progress_bar_drawn"] == true);
+    let footer = wait_pane(&mut run, &agent_pane, "the workflow's row with its progress bar", shown, cx).await?;
+    let wf = &footer["tasks"][0];
+    ensure!(wf["kind"] == "agent" && wf["latest"] == "2/4 agents \u{b7} Review: bugs \u{b7} 350.7k tokens" && wf["progress"] == json!({"done": 2, "total": 4}),
+        "the workflow's strip row: {wf}");
+    draw(window, Some(output.join("client-running-workflow.png")), cx)?;
+    press_named(&native, window, &agent_name, "task-row:wf-1", cx).await?;
+    let open = wait_pane(&mut run, &agent_pane, "the workflow's row open", |f| f["tasks"][0]["expanded"] == true, cx).await?;
+    ensure!(open["tasks"][0]["detail"] == json!(["\u{2713} Review: tracking", "\u{2713} Review: docs", "\u{25cf} Review: bugs", "\u{25cb} Land: commit"]),
+        "the open row's lines: {}", open["tasks"][0]["detail"]);
+    draw(window, Some(output.join("client-running-workflow-open.png")), cx)?;
+    agent_send(&agent_pane, "end background", cx).await?;
+    wait_pane(&mut run, &agent_pane, "the workflow ending", |f| f["tasks"].as_array().is_some_and(Vec::is_empty), cx).await?;
+    Ok((run, json!({"row": wf, "open": open["tasks"][0]["detail"]})))
+}
+
 /// A Markdown reply drawn as blocks, its first line selected with the pointer and copied.
 async fn markdown_reply(mut run: Run, agent_pane: String, agent_name: String, cli_path: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     // Zoomed, so the reply's first line shows above the composer's two rows.
@@ -1595,7 +1620,7 @@ async fn chat_links(run: Run, agent_pane: String, agent_name: String, cli_path: 
         ensure!(new.1 == "browser", "the pane {label} opened: {new:?}");
         opened.push(json!({"label": label, "pane": new.0, "kind": new.1, "url": new.2, "click": pressed}));
         let id = new.0.clone();
-        window.update(cx, |c, _, _| c.send_layout(|req| ClientMsg::PaneClose { req: Some(req), pane: id }))?;
+        window.update(cx, |c, _, _| c.send_layout(|req| ClientMsg::PaneClose { req: Some(req), pane: id, force: true }))?;
         for _ in 0..50 {
             pump(&mut run.connection, 100, &mut run.layouts, window, cx).await?;
             if !panes_now(cx)?.iter().any(|p| p.0 == new.0) {
@@ -4441,7 +4466,7 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
         let dir = output.join(format!("sidebar-space-{n}"));
         std::fs::create_dir_all(&dir)?;
         let name = format!("sb{n}");
-        let (ok, out, err) = run_pumped(&["space", "new", &dir.to_string_lossy(), "--name", &name, "--session", &first_session_id], &mut connection, &mut layouts, window, cx).await?;
+        let (ok, out, err) = run_pumped(&["space", "new", "--dir", &dir.to_string_lossy(), "--name", &name, "--session", &first_session_id], &mut connection, &mut layouts, window, cx).await?;
         ensure!(ok, "wheel space new {name} failed: {err}");
         made.push(out.lines().last().unwrap_or_default().trim().to_owned());
     }
@@ -5017,7 +5042,7 @@ async fn agents_surface(run: Run, agent_pane: String, agent_name: String, cli_pa
     let (ok, out, err) = run_pumped(&["session", "new", "Away"], &mut connection, &mut layouts, window, cx).await?;
     ensure!(ok, "wheel session new failed: {err}");
     let away_session = out.trim().to_owned();
-    let (ok, out, err) = run_pumped(&["space", "new", &away_dir.to_string_lossy(), "--name", "away", "--session", &away_session, "--background"], &mut connection, &mut layouts, window, cx).await?;
+    let (ok, out, err) = run_pumped(&["space", "new", "--dir", &away_dir.to_string_lossy(), "--name", "away", "--session", &away_session, "--background"], &mut connection, &mut layouts, window, cx).await?;
     ensure!(ok, "wheel space new in {away_session} failed: {err}");
     let away_space = out.trim().to_owned();
     let (ok, out, err) = run_pumped(&["space", "ls", "--json"], &mut connection, &mut layouts, window, cx).await?;
@@ -5232,7 +5257,7 @@ async fn second_window_and_space_drags(run: Run, saved_file: PathBuf, native_pan
     ensure!(frame_of(&native2).first().is_some_and(|x| (x - f2[0]).abs() <= 1.), "window 2 did not move back beside window 1: {:?}", frame_of(&native2));
     let drag_dir = std::env::temp_dir().join(format!("wheel-gpui-space-drag-{}", std::process::id()));
     std::fs::create_dir_all(&drag_dir)?;
-    let (ok, out, err) = run_pumped(&["space", "new", &drag_dir.to_string_lossy(), "--name", "dragged"], &mut connection, &mut layouts, window, cx).await?;
+    let (ok, out, err) = run_pumped(&["space", "new", "--dir", &drag_dir.to_string_lossy(), "--name", "dragged"], &mut connection, &mut layouts, window, cx).await?;
     ensure!(ok, "wheel space new for the drag failed: {err}");
     let dragged = out.trim().to_owned();
     let (ok, out, err) = run_pumped(&["space", "move", &dragged, &id1], &mut connection, &mut layouts, window, cx).await?;
@@ -5472,7 +5497,7 @@ async fn pane_drag_out_of_window(run: Run, f1: Vec<f32>, f2: Vec<f32>, id1: Stri
         let pane_lines = |h: ClientWindow, cx: &mut AsyncApp| -> Result<Vec<String>> { Ok(h.update(cx, |c, _, _| c.toast_log.iter().filter(|l| l.contains("pane drag") || l.contains("little window")).rev().take(12).cloned().collect())?) };
         let pane_dir = std::env::temp_dir().join(format!("wheel-gpui-pane-away-{}", std::process::id()));
         std::fs::create_dir_all(&pane_dir)?;
-        let (ok, out, err) = run_pumped(&["space", "new", &pane_dir.to_string_lossy(), "--name", "paneaway"], &mut connection, &mut layouts, window, cx).await?;
+        let (ok, out, err) = run_pumped(&["space", "new", "--dir", &pane_dir.to_string_lossy(), "--name", "paneaway"], &mut connection, &mut layouts, window, cx).await?;
         ensure!(ok, "wheel space new for the pane drag failed: {err}");
         let away_space = out.trim().to_owned();
         let (ok, out, err) = run_pumped(&["space", "move", &away_space, &id1], &mut connection, &mut layouts, window, cx).await?;
@@ -5780,7 +5805,7 @@ async fn window_commands(run: Run, first_session: Option<String>, id1: String, c
     // `wheel space move` puts a new space in the named window's session and shows it there.
     let dir = std::env::temp_dir().join(format!("wheel-gpui-window-move-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
-    let (ok, out, err) = run_pumped(&["space", "new", &dir.to_string_lossy(), "--name", "moved"], &mut connection, &mut layouts, window, cx).await?;
+    let (ok, out, err) = run_pumped(&["space", "new", "--dir", &dir.to_string_lossy(), "--name", "moved"], &mut connection, &mut layouts, window, cx).await?;
     ensure!(ok, "wheel space new failed: {err}");
     let moved = out.trim().to_owned();
     // wheeld forwards the move to one of the windows, which resolves the name against the spaces it holds: wait until each has the new one's broadcast.
@@ -8978,7 +9003,7 @@ async fn notices(run: Run, native_panes: Vec<(String, String)>, cx: &mut AsyncAp
     }
     ensure!(replaced, "the second notify did not replace the first");
     // A refused layout op is the layout-error notice, naming the pane the message names.
-    window.update(cx, |c, _, _| c.send_layout(|req| ClientMsg::PaneClose { req: Some(req), pane: "p999999".into() }))?;
+    window.update(cx, |c, _, _| c.send_layout(|req| ClientMsg::PaneClose { req: Some(req), pane: "p999999".into(), force: true }))?;
     let mut layout_error = None;
     for _ in 0..50 {
         pump(&mut connection, 100, &mut layouts, window, cx).await?;
@@ -9246,7 +9271,7 @@ async fn pane_grid(run: Run, first_session_id: String, mut debug: wheel_gpui::de
     }
     let grid_dir = std::env::temp_dir().join(format!("wheel-gpui-grid-{}", std::process::id()));
     std::fs::create_dir_all(&grid_dir)?;
-    let (ok, out, err) = run_pumped(&["space", "new", &grid_dir.to_string_lossy(), "--name", "grid", "--session", &first_session_id], &mut connection, &mut layouts, window, cx).await?;
+    let (ok, out, err) = run_pumped(&["space", "new", "--dir", &grid_dir.to_string_lossy(), "--name", "grid", "--session", &first_session_id], &mut connection, &mut layouts, window, cx).await?;
     ensure!(ok, "wheel space new grid failed: {err}");
     let grid = out.trim().to_owned();
     let (ok, _, err) = run_pumped(&["space", "focus", &grid], &mut connection, &mut layouts, window, cx).await?;
@@ -11389,7 +11414,7 @@ async fn pane_rig_open(side: &Side, pumper: ClientWindow, connection: &mut Conne
     let back = side.h.update(cx, |c, _, _| c.space_id().map(str::to_owned))?;
     let dir = std::env::temp_dir().join(format!("wheel-gpui-pane-rig-{}-{}", std::process::id(), side.id));
     std::fs::create_dir_all(&dir)?;
-    let (ok, out, err) = run_pumped(&["space", "new", &dir.to_string_lossy(), "--name", "panerig"], connection, layouts, pumper, cx).await?;
+    let (ok, out, err) = run_pumped(&["space", "new", "--dir", &dir.to_string_lossy(), "--name", "panerig"], connection, layouts, pumper, cx).await?;
     ensure!(ok, "wheel space new for the pane rig failed: {err}");
     let space = out.trim().to_owned();
     let (ok, out, err) = run_pumped(&["space", "move", &space, &side.id], connection, layouts, pumper, cx).await?;
@@ -11438,7 +11463,7 @@ async fn pane_rig_close(side: &Side, rig: PaneRig, pumper: ClientWindow, connect
 async fn pane_spare_open(side: &Side, pumper: ClientWindow, connection: &mut Connection, layouts: &mut usize, cx: &mut AsyncApp) -> Result<(String, PathBuf)> {
     let dir = std::env::temp_dir().join(format!("wheel-gpui-pane-spare-{}-{}", std::process::id(), side.id));
     std::fs::create_dir_all(&dir)?;
-    let (ok, out, err) = run_pumped(&["space", "new", &dir.to_string_lossy(), "--name", "panespare"], connection, layouts, pumper, cx).await?;
+    let (ok, out, err) = run_pumped(&["space", "new", "--dir", &dir.to_string_lossy(), "--name", "panespare"], connection, layouts, pumper, cx).await?;
     ensure!(ok, "wheel space new for the spare space failed: {err}");
     let space = out.trim().to_owned();
     let (ok, out, err) = run_pumped(&["space", "move", &space, &side.id], connection, layouts, pumper, cx).await?;

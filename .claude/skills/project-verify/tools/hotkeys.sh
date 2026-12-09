@@ -13,7 +13,7 @@ unset WHEEL_PANE
 use_fake_agent
 start_daemon --state-file "$SCR/spaces.json"
 mkdir -p "$SCR/alpha" "$SCR/beta"
-A="$(w space new "$SCR/alpha")" B="$(w space new "$SCR/beta")"
+A="$(w space new --dir "$SCR/alpha")" B="$(w space new --dir "$SCR/beta")"
 launch_app
 wait_st '.window_info.windows.windows | length == 1 and (.[0].spaces | length == 2)' 20
 

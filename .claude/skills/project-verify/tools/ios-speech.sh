@@ -23,7 +23,7 @@ PORT="$(pick_port)"; RPORT="$(PORT=$((PORT + 1)); while ! port_free "$PORT"; do 
 printf '[remote]\nlisten = "127.0.0.1:%s"\n' "$RPORT" >>"$INST/wheel.toml"
 start_daemon --state-file "$SCR/spaces.json"
 mkdir -p "$SCR/a"
-w space new "$SCR/a" >/dev/null
+w space new --dir "$SCR/a" >/dev/null
 
 UDID="$("$SIM" acquire)"
 xcrun simctl uninstall "$UDID" "$BUNDLE" >/dev/null 2>&1

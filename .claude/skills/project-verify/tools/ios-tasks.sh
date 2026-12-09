@@ -17,7 +17,7 @@ printf '[agent.claude]\ncommand = "%s"\n[remote]\nlisten = "127.0.0.1:%s"\n' "$F
 start_daemon --state-file "$SCR/spaces.json"
 
 mkdir -p "$SCR/proj"
-S="$(w space new "$SCR/proj")"
+S="$(w space new --dir "$SCR/proj")"
 PA="$(w space ls | jq -r --arg s "$S" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id')"
 w pane start "$PA" agent >/dev/null
 w agent send "$PA" "start background" >/dev/null

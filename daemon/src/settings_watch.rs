@@ -7,6 +7,7 @@
 //! told, so a write wheeld made itself (already broadcast by `setting_set`) and a save that changes
 //! nothing send nothing. A file that no longer parses keeps the values clients last saw and
 //! carries the parse error as each setting's `problem`.
+use crate::spaces::SpaceDir;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -52,7 +53,7 @@ impl AppState {
         let mut now: Vec<(String, String)> = spaces
             .spaces
             .iter()
-            .map(|s| (s.id.clone(), s.cwd.clone()))
+            .map(|s| (s.id.clone(), s.dir()))
             .collect();
         now.sort();
         let mut watch = self.settings_watch.lock().unwrap();

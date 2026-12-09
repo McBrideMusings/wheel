@@ -4,6 +4,7 @@
 //! names the pane it ran in; a `changed` line from an agent pane's finished file edit whose path
 //! lies in an artifact's folder, read from the agent's own events, so two agents working at once
 //! are never confused. Outside the artifact's folder, so writing it reloads no pane.
+use crate::spaces::SpaceDir;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -88,7 +89,7 @@ fn now_secs() -> u64 {
 }
 
 impl AppState {
-    /// An event naming who is in `pane` now, and the directory of the space holding it; none for
+    /// An event naming who is in `pane` now, and the project of the pane; none for
     /// a pane no space holds.
     fn author(&self, pane: &str, action: ArtifactAction) -> Option<(String, ArtifactEvent)> {
         let spaces = self.spaces.lock().unwrap();
@@ -113,7 +114,7 @@ impl AppState {
                 conversation,
                 file: None,
             };
-            Some((space.cwd.clone(), event))
+            Some((space.pane_project(pane), event))
         })
     }
 

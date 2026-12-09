@@ -9,7 +9,7 @@ trap 'app_cleanup; cleanup' EXIT
 use_fake_agent
 start_daemon --state-file "$SCR/spaces.json"
 mkdir -p "$SCR/alpha"
-S="$(w space new "$SCR/alpha")"
+S="$(w space new --dir "$SCR/alpha")"
 launch_app
 wait_st '.window_info.windows.windows | length == 1 and (.window_info.windows.windows[0].spaces | length == 1)' 20
 P="$(w space ls | jq -r --arg s "$S" '[.spaces[] | select(.id == $s)][0] | [.. | objects | select(.id? and .kind?) | .id] | first')"

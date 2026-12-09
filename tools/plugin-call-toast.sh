@@ -48,7 +48,7 @@ w() { env -u WHEEL_SPACE -u WHEEL_PANE "$WHEEL" --url "ws://127.0.0.1:$PORT/ws" 
 AUTH="Authorization: Bearer $(cat "$T/support/token")"
 state() { curl -s -H "$AUTH" "http://127.0.0.1:$DEBUG/state" > "$T/state.json" 2>/dev/null; }
 
-SPACE=$(w space new "$T/proj")
+SPACE=$(w space new --dir "$T/proj")
 PANE=$(w pane ls | awk -v s="$SPACE" '$1 == s {print $2; exit}')
 w pane kind "$PANE" plugin --plugin clock --plugin-pane main > /dev/null
 

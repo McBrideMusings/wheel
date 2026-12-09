@@ -6,7 +6,7 @@
 # this script's own daemon with 16 spaces. The pane picker is palette-description.sh.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 trap cleanup EXIT
-mkspaces() { local i; for i in $(seq 1 "$1"); do mkdir -p "$SCR/proj$i"; w space new "$SCR/proj$i"; done; }
+mkspaces() { local i; for i in $(seq 1 "$1"); do mkdir -p "$SCR/proj$i"; w space new --dir "$SCR/proj$i"; done; }
 
 use_fake_agent
 start_daemon --state-file "$SCR/spaces.json"

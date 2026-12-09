@@ -174,7 +174,7 @@ async fn new_space(ws: &mut Ws, base: &std::path::Path) {
         ws,
         ClientMsg::SpaceCreate {
             req: Some(3),
-            cwd: project.to_string_lossy().into(),
+            cwd: Some(project.to_string_lossy().into()),
             name: None,
             focus: false,
             background: false,

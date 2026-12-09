@@ -54,9 +54,9 @@ print(" ".join(win.get("session") or "-" for c in json.load(sys.stdin) for win i
 rm -rf "$T"; mkdir -p "$SHOTS"
 start alpha teal
 start beta orange
-for n in alpha beta; do w "$n" space new "$T" --name "$n-space" > /dev/null; done
+for n in alpha beta; do w "$n" space new --dir "$T" --name "$n-space" > /dev/null; done
 WORK=$(w beta session new work)
-w beta space new "$T" --name beta-work --session "$WORK" > /dev/null
+w beta space new --dir "$T" --name beta-work --session "$WORK" > /dev/null
 
 xcrun simctl uninstall "$UDID" "$BUNDLE" > /dev/null 2>&1
 xcrun simctl keychain "$UDID" reset > /dev/null 2>&1

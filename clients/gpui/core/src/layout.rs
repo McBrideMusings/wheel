@@ -94,8 +94,8 @@ impl Tree {
 pub struct Space {
     pub id: String,
     pub name: String,
-    /// The space's directory: a project artifact's page store is keyed by it.
-    pub cwd: String,
+    /// The directory each pane holds, by pane id. The space has none of its own.
+    pub dirs: HashMap<String, String>,
     pub root: Tree,
     /// The highest status among its panes, as the daemon computed it.
     pub status: Option<PaneStatus>,
@@ -112,7 +112,32 @@ pub struct Space {
     pub muted: bool,
 }
 
+/// The directory each pane of `space` holds, by pane id, the grid's, the popped trees' and the tray's.
+fn pane_dirs(space: &SpaceInfo) -> HashMap<String, String> {
+    fn walk(node: &Node, out: &mut HashMap<String, String>) {
+        match node {
+            Node::Pane { id, cwd: Some(cwd), .. } => {
+                out.insert(id.clone(), cwd.clone());
+            }
+            Node::Pane { .. } => {}
+            Node::Split { a, b, .. } => {
+                walk(a, out);
+                walk(b, out);
+            }
+        }
+    }
+    let mut out = HashMap::new();
+    for tree in space.trees() {
+        walk(tree, &mut out);
+    }
+    out
+}
+
 impl Space {
+    /// The directory `pane` holds; None for a pane that holds none (a browser, a mirror).
+    pub fn pane_dir(&self, pane: &str) -> Option<&str> {
+        self.dirs.get(pane).map(String::as_str)
+    }
     /// Every pane the space holds: the grid's, the popped trees' and the tray's.
     pub fn all(&self) -> impl Iterator<Item = &Leaf> {
         std::iter::once(&self.root).chain(&self.popped).chain(&self.backgrounded).flat_map(leaves_of)
@@ -156,9 +181,9 @@ impl From<&Node> for Tree {
                 a: Box::new(Tree::from(a.as_ref())),
                 b: Box::new(Tree::from(b.as_ref())),
             },
-            Node::Pane { id, kind, status, name, title, quiet, .. } => {
+            Node::Pane { id, kind, status, name, title, quiet, cwd, .. } => {
                 let mut leaf = Leaf { id: id.clone(), kind: String::new(), label: String::new(), term: None, url: None, scope: None, agent: None, harness: None, status: status.clone(), name: name.clone(), title: title.clone(), visited: vec![], mirror: None, quiet: *quiet, program: None, files: None };
-                leaf.show(kind);
+                leaf.show(kind, cwd.as_deref());
                 Tree::Pane(leaf)
             }
         }
@@ -168,18 +193,18 @@ impl From<&Node> for Tree {
 impl Leaf {
     /// Fill in what the pane shows from its kind. A mirror is `mirror` until [`resolve_mirrors`]
     /// fills it in from its source.
-    fn show(&mut self, kind: &PaneKind) {
+    fn show(&mut self, kind: &PaneKind, cwd: Option<&str>) {
         let leaf = self;
                 match kind {
                     PaneKind::Empty { .. } => leaf.kind = "empty".into(),
-                    PaneKind::Terminal { term, cwd, agent, program, .. } => {
+                    PaneKind::Terminal { term, agent, program, .. } => {
                         leaf.kind = "terminal".into();
                         leaf.term = Some(term.clone());
                         leaf.program = program.as_deref().cloned();
                         // The coding agent the shell runs, as its harness.
                         leaf.harness = agent.as_ref().map(|a| a.name.clone());
                         leaf.visited = agent.iter().map(|a| a.conversation.clone()).collect();
-                        leaf.label = cwd.clone().unwrap_or_default();
+                        leaf.label = cwd.unwrap_or_default().to_string();
                     }
                     PaneKind::Web { artifact, .. } => {
                         leaf.kind = "web".into();
@@ -226,7 +251,7 @@ fn resolve_mirrors(trees: &mut Tree, wire: &[SpaceInfo]) {
             let space = wire.iter().find(|s| s.site_of(source).is_some());
             let named = space.and_then(|s| s.trees().find_map(|t| named_in(t, source)));
             let shown = named.unwrap_or_else(|| wire_kind(kind));
-            leaf.show(kind);
+            leaf.show(kind, space.and_then(|s| s.pane_cwd(source)));
             leaf.mirror = Some(Mirror { source: source.to_owned(), title: format!("{} · {shown}", space.map(|s| s.name.as_str()).unwrap_or_default()) });
         }
         Tree::Pane(_) => {}
@@ -274,7 +299,7 @@ pub struct Layout {
 impl Layout {
     fn new(spaces: &[SpaceInfo], sessions: &[SessionInfo]) -> Self {
         let mut layout = Self {
-            spaces: spaces.iter().map(|s| Space { id: s.id.clone(), name: s.name.clone(), cwd: s.cwd.clone(), root: Tree::from(&s.root), status: s.status.clone(), popped: s.popped.iter().map(Tree::from).collect(), backgrounded: s.backgrounded.iter().map(Tree::from).collect(), frames: s.frames.iter().map(|(p, f)| (p.clone(), Rect { x: f.x as f32, y: f.y as f32, w: f.w as f32, h: f.h as f32 })).collect(), background: s.background, muted: s.muted }).collect(),
+            spaces: spaces.iter().map(|s| Space { id: s.id.clone(), name: s.name.clone(), dirs: pane_dirs(s), root: Tree::from(&s.root), status: s.status.clone(), popped: s.popped.iter().map(Tree::from).collect(), backgrounded: s.backgrounded.iter().map(Tree::from).collect(), frames: s.frames.iter().map(|(p, f)| (p.clone(), Rect { x: f.x as f32, y: f.y as f32, w: f.w as f32, h: f.h as f32 })).collect(), background: s.background, muted: s.muted }).collect(),
             sessions: sessions.iter().map(|s| Session { id: s.id.clone(), name: s.name.clone(), spaces: s.spaces.clone() }).collect(),
         };
         for space in &mut layout.spaces {

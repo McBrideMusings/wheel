@@ -23,9 +23,9 @@ menu() { sw "$@"; }
 
 start_daemon --state-file "$SCR/spaces.json"
 for n in wheel game-port logship; do mkdir -p "$SCR/$n"; done
-S1="$(w space new "$SCR/wheel" --name wheel)"
-S2="$(w space new "$SCR/game-port" --name game-port)"
-S3="$(w space new "$SCR/logship" --name logship)"
+S1="$(w space new --dir "$SCR/wheel" --name wheel)"
+S2="$(w space new --dir "$SCR/game-port" --name game-port)"
+S3="$(w space new --dir "$SCR/logship" --name logship)"
 # A terminal in each space's pane: an empty pane's picker takes ⌘1…⌘5 ahead of the space keys.
 pane_of() { w space ls | jq -r --arg s "$1" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id'; }
 for s in "$S1" "$S2" "$S3"; do w pane start "$(pane_of "$s")" terminal >/dev/null; done

@@ -211,8 +211,8 @@ pub struct PaneHost {
 }
 
 impl PaneHost {
-    /// The host of GPUI's content view `root`; a press in a slot goes to `frames`. `hidden` is the
-    /// test mode: no Dock icon, never active, deaf to the pointer.
+    /// The host of GPUI's content view `root`; a press in a slot goes to `frames`. a `hidden` window is
+    /// deaf to the pointer.
     pub fn new(root: *mut c_void, frames: UnboundedSender<Frame>, hidden: bool) -> Rc<Self> {
         // SAFETY: GPUI's content view of a live window, retained while the host lives.
         let root = unsafe { Retained::retain(root.cast::<NSView>()) }.expect("the window's content view");
@@ -717,6 +717,10 @@ impl Host for PaneHost {
             StreamTouch::Type(characters) => stream.type_characters(characters),
             StreamTouch::Click => stream.click_middle(),
         }
+    }
+
+    fn stream_focus(&self, pane: Option<&str>) {
+        super::video_stream::set_focus(pane);
     }
 
     fn keymap(&self, chords: Vec<String>) {

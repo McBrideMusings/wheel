@@ -885,10 +885,13 @@ enum SpaceCommand {
     /// Print each space's status (needs_you, stopped, working or idle) and its waiting count,
     /// then one indented line per pane.
     Status,
-    /// Make a space for a directory and print its id.
+    /// Make a space and print its id. Its first pane starts in the home folder of the machine
+    /// running wheeld, or in `--dir`.
     New {
-        cwd: PathBuf,
-        /// Defaults to the directory's name.
+        /// The folder the first pane starts in. Defaults to home.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Defaults to the first pane's folder name, else `Space N`.
         #[arg(long)]
         name: Option<String>,
         /// Ask every client to show the new space. Without it the Mac app adds the space to the
@@ -907,15 +910,14 @@ enum SpaceCommand {
         #[arg(long)]
         session: Option<String>,
     },
-    /// Print the directories spaces were made for, newest first.
+    /// Print the folders panes were opened in, newest first.
     Recent {
         /// Print them as a JSON array of {dir, opened_ms}.
         #[arg(long)]
         json: bool,
     },
-    /// List the folders a space can be made for: the subfolders of a path, marking any that is
-    /// open as a space with that space's id. With no path, each browsing root (the `spaces.roots`
-    /// setting) and its subfolders.
+    /// List the folders a pane can open in: the subfolders of a path. With no path, each browsing
+    /// root (the `spaces.roots` setting) and its subfolders.
     Browse {
         /// A folder on the daemon's machine; `~` is the daemon user's home.
         path: Option<String>,
@@ -995,7 +997,8 @@ enum PaneCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Split a pane and print the new (empty) pane's id. With no side, the `panes.placement`
+    /// Split a pane and print the new (empty) pane's id. The new pane starts in the split pane's
+    /// folder. With no side, the `panes.placement`
     /// setting chooses it and the output reads `<new pane> placed by <strategy>`.
     Split {
         pane: String,
@@ -1107,8 +1110,13 @@ enum PaneCommand {
         focus: bool,
     },
     /// Close a pane; closing a space's last pane closes the space, and a session left with no
-    /// space closes too.
-    Close { pane: String },
+    /// space closes too. A Files pane a client reports unsaved edits in is refused without --force.
+    Close {
+        pane: String,
+        /// Close a Files pane that holds unsaved edits, dropping them.
+        #[arg(long)]
+        force: bool,
+    },
     /// Make a mirror of a pane in a space: a pane that draws the source's live content, where
     /// typing and answering act on the source. It holds only the source's id and closes when the
     /// source does. Prints the mirror's id.
@@ -1153,7 +1161,7 @@ enum PaneCommand {
         #[arg(long)]
         sandbox: Option<String>,
         /// For an agent: the directory it runs in, an absolute path to an existing directory, such
-        /// as a git worktree. Without it, its space's directory. The pane keeps it across restarts.
+        /// as a git worktree. Without it, the pane's own folder. The pane keeps it across restarts.
         /// To start a worker in a worktree and message it: `wheel pane split <pane> right
         /// --background` prints a new pane id, `wheel pane start <new> agent --dir <worktree>
         /// --message "<task>"` starts the agent in it, `wheel agent send <new> "<text>"` messages
@@ -3475,6 +3483,12 @@ async fn default_space(conn: &mut Conn, space: Option<String>) -> Result<Option<
     }
 }
 
+/// The pane that runs this command: its folder names the project an artifact verb reads. A
+/// `--space` naming another space than the pane's wins at the daemon.
+fn calling_pane() -> Option<String> {
+    std::env::var("WHEEL_PANE").ok().filter(|p| !p.is_empty())
+}
+
 /// `--space` when it names one, else `WHEEL_SPACE` when it names one.
 fn given_space(flag: Option<String>, env: Option<String>) -> Option<String> {
     flag.filter(|s| !s.is_empty()).or_else(|| env.filter(|s| !s.is_empty()))
@@ -3811,12 +3825,13 @@ fn agent_rows(node: &wheel_proto::Node, space: &wheel_proto::SpaceInfo, out: &mu
             work,
             name,
             title,
-            kind: wheel_proto::PaneKind::Agent { agent, harness, model, place, .. },
+            cwd,
+            kind: wheel_proto::PaneKind::Agent { agent, harness, model, .. },
             ..
         } => out.push(serde_json::json!({
             "name": name.as_ref().or(title.as_ref()),
             "space": space.name,
-            "cwd": place.as_ref().and_then(|p| p.cwd.as_deref()).unwrap_or(&space.cwd),
+            "cwd": cwd,
             "pane": id,
             "agent": agent,
             "harness": harness,
@@ -4681,7 +4696,7 @@ async fn space_ls(conn: &mut Conn, flat: bool) -> Result<(), Fail> {
                     ids
                 };
                 serde_json::json!({
-                    "id": space.id, "name": space.name, "cwd": space.cwd,
+                    "id": space.id, "name": space.name, "cwd": space.first_cwd(),
                     "status": space.status, "panes": panes,
                     "popped": ids(&space.popped), "backgrounded": ids(&space.backgrounded),
                 })
@@ -4902,6 +4917,7 @@ async fn artifact_new(
         name,
         scope,
         space,
+        pane: calling_pane(),
         path: path.map(|p| p.display().to_string()),
         ends_with_pane,
         expires_in,
@@ -5223,6 +5239,7 @@ async fn artifact_add(
         name,
         scope,
         space,
+        pane: calling_pane(),
         title,
         description,
         command,
@@ -5253,6 +5270,7 @@ async fn artifact_remove(
         name,
         scope,
         space,
+        pane: calling_pane(),
     })
     .await?;
     println!("{}", was.dir);
@@ -5281,6 +5299,7 @@ async fn artifact_promote(
         to,
         scope,
         space,
+        pane: calling_pane(),
         from,
     };
     // A person answers the request, so wait as long as the daemon keeps it open.
@@ -5581,7 +5600,7 @@ fn print_changed(key: &str, all: &[SettingInfo], json: bool) -> Result<(), Fail>
 async fn plugin_ls(conn: &mut Conn, space: Option<String>, json: bool) -> Result<(), Fail> {
     let req = conn.req();
     let ServerMsg::Plugins { plugins, .. } = conn
-        .call(ClientMsg::PluginLs { req: Some(req), space }, req)
+        .call(ClientMsg::PluginLs { req: Some(req), space, pane: calling_pane(), dir: None }, req)
         .await?
     else {
         return Err(Fail::Other("unexpected reply to plugin_ls".into()));
@@ -5685,7 +5704,7 @@ async fn plugin_restart(conn: &mut Conn, plugin: String, space: Option<String>) 
     )
     .await?;
     let req = conn.req();
-    let pid = match conn.call(ClientMsg::PluginLs { req: Some(req), space }, req).await? {
+    let pid = match conn.call(ClientMsg::PluginLs { req: Some(req), space, pane: calling_pane(), dir: None }, req).await? {
         ServerMsg::Plugins { plugins, .. } => plugins
             .iter()
             .find(|p| p.id == plugin)
@@ -5803,6 +5822,8 @@ async fn artifact_ls(
             ClientMsg::ArtifactLs {
                 req: Some(req),
                 space,
+                pane: calling_pane(),
+                dir: None,
             },
             req,
         )
@@ -5841,6 +5862,7 @@ async fn artifact_show(
         name,
         scope,
         space,
+        pane: calling_pane(),
     })
     .await?;
     if json {
@@ -6142,14 +6164,14 @@ fn absolute(path: &std::path::Path) -> Result<String, Fail> {
 
 async fn space_new(
     conn: &mut Conn,
-    cwd: PathBuf,
+    dir: Option<PathBuf>,
     name: Option<String>,
     focus: bool,
     background: bool,
     pane: Option<String>,
     session: Option<String>,
 ) -> Result<(), Fail> {
-    let cwd = absolute(&cwd)?;
+    let cwd = dir.as_deref().map(absolute).transpose()?;
     create(conn, |req| ClientMsg::SpaceCreate {
         req: Some(req),
         cwd,
@@ -6162,11 +6184,11 @@ async fn space_new(
     .await
 }
 
-async fn space_recent(conn: &mut Conn, json: bool) -> Result<(), Fail> {
+async fn dir_recent(conn: &mut Conn, json: bool) -> Result<(), Fail> {
     let req = conn.req();
-    let msg = ClientMsg::SpaceRecent { req: Some(req) };
-    let ServerMsg::SpaceRecent { dirs, .. } = conn.call(msg, req).await? else {
-        return Err(Fail::Other("unexpected reply to space_recent".into()));
+    let msg = ClientMsg::DirRecent { req: Some(req) };
+    let ServerMsg::DirRecent { dirs, .. } = conn.call(msg, req).await? else {
+        return Err(Fail::Other("unexpected reply to dir_recent".into()));
     };
     if json {
         println!("{}", serde_json::to_string_pretty(&dirs).map_err(other)?);
@@ -6202,10 +6224,7 @@ async fn dir_list(
 
 fn print_dirs(dirs: &[DirEntry], indent: &str) {
     for d in dirs {
-        match &d.space {
-            Some(space) => println!("{indent}{}  (space {space})", d.path),
-            None => println!("{indent}{}", d.path),
-        }
+        println!("{indent}{}", d.path);
     }
 }
 
@@ -6262,14 +6281,14 @@ async fn space(conn: &mut Conn, command: SpaceCommand) -> Result<(), Fail> {
         SpaceCommand::Ls { json } => space_ls(conn, json).await,
         SpaceCommand::Status => space_status(conn).await,
         SpaceCommand::New {
-            cwd,
+            dir,
             name,
             focus,
             background,
             pane,
             session,
-        } => space_new(conn, cwd, name, focus, background, pane, session).await,
-        SpaceCommand::Recent { json } => space_recent(conn, json).await,
+        } => space_new(conn, dir, name, focus, background, pane, session).await,
+        SpaceCommand::Recent { json } => dir_recent(conn, json).await,
         SpaceCommand::Browse { path, json } => space_browse(conn, path, json).await,
         SpaceCommand::Close { id } => {
             simple(conn, |req| ClientMsg::SpaceClose {
@@ -7069,10 +7088,11 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
             }
             Ok(())
         }
-        PaneCommand::Close { pane } => {
+        PaneCommand::Close { pane, force } => {
             simple(conn, |req| ClientMsg::PaneClose {
                 req: Some(req),
                 pane,
+                force,
             })
             .await
         }
@@ -7944,7 +7964,7 @@ async fn run() -> ExitCode {
                     .ok_or_else(|| Fail::Other("title ls needs --space".into()))?;
                 let req = conn.req();
                 let ServerMsg::TitleButtons { buttons, .. } = conn
-                    .call(ClientMsg::TitleButtonLs { req: Some(req), space }, req)
+                    .call(ClientMsg::TitleButtonLs { req: Some(req), space, pane: calling_pane() }, req)
                     .await?
                 else {
                     return Err(Fail::Other("unexpected reply to title ls".into()));
@@ -7970,7 +7990,7 @@ async fn run() -> ExitCode {
                     .await?
                     .ok_or_else(|| Fail::Other("title press needs --space".into()))?;
                 let req = conn.req();
-                conn.call(ClientMsg::TitleButtonPress { req: Some(req), space, id }, req)
+                conn.call(ClientMsg::TitleButtonPress { req: Some(req), space, pane: calling_pane(), id }, req)
                     .await?;
                 Ok(())
             }

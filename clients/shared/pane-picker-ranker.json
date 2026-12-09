@@ -44,37 +44,37 @@
       "title": "Harness"
     },
     {
-      "id": "plugin:wheelhouse/beads",
+      "id": "plugin:work/beads",
       "kind": "plugin",
       "name": "Beads",
       "title": "Beads"
     },
     {
-      "id": "plugin:wheelhouse/graph",
+      "id": "plugin:work/graph",
       "kind": "plugin",
       "name": "Graph",
       "title": "Graph"
     },
     {
-      "id": "plugin:wheelhouse/repo",
+      "id": "plugin:work/repo",
       "kind": "plugin",
       "name": "Repo",
       "title": "Repo"
     },
     {
-      "id": "plugin:wheelhouse/diff",
+      "id": "plugin:work/diff",
       "kind": "plugin",
       "name": "Diff",
       "title": "Diff"
     },
     {
-      "id": "plugin:wheelhouse/prs",
+      "id": "plugin:work/prs",
       "kind": "plugin",
       "name": "PRs",
       "title": "PRs"
     },
     {
-      "id": "plugin:wheelhouse/issues",
+      "id": "plugin:work/issues",
       "kind": "plugin",
       "name": "Issues",
       "title": "Issues"
@@ -180,7 +180,7 @@
     {
       "query": "bead",
       "expect": [
-        "plugin:wheelhouse/beads",
+        "plugin:work/beads",
         "artifact:project/bead-description-flat",
         "artifact:project/beads-bulk-actions",
         "artifact:project/beads-card-stretch",
@@ -195,7 +195,7 @@
     {
       "query": "BEAD",
       "expect": [
-        "plugin:wheelhouse/beads",
+        "plugin:work/beads",
         "artifact:project/bead-description-flat",
         "artifact:project/beads-bulk-actions",
         "artifact:project/beads-card-stretch",

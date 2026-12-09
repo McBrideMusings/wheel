@@ -14,8 +14,8 @@ LOOK=gpui
 
 start_daemon --state-file "$SCR/spaces.json"
 mkdir -p "$SCR/one" "$SCR/two"
-w space new "$SCR/one" >/dev/null
-w space new "$SCR/two" >/dev/null
+w space new --dir "$SCR/one" >/dev/null
+w space new --dir "$SCR/two" >/dev/null
 S1="$(w space ls | jget spaces.0.id)"
 S2="$(w space ls | jget spaces.1.id)"
 w artifact new status --space "$S2" >/dev/null

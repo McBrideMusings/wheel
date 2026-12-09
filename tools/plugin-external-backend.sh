@@ -71,7 +71,7 @@ poll() {
   return 1
 }
 make_pane() {
-  SPACE=$(w space new "$1")
+  SPACE=$(w space new --dir "$1")
   PANE=$(w pane ls | awk -v s="$SPACE" '$1 == s {print $2; exit}')
   w pane kind "$PANE" plugin --plugin "${2:-clock}" --plugin-pane main > /dev/null
 }

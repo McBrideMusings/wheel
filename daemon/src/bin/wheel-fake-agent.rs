@@ -745,6 +745,21 @@ async fn answer(turn: &mut Turn, args: &Args, text: &str) {
         turn.tool_done("bg-call-2", "Async agent launched successfully.");
         turn.out.send(json!({"type": "system", "subtype": "task_progress", "task_id": "agent-1", "tool_use_id": "bg-call-2", "usage": {"total_tokens": 26666, "tool_uses": 2, "duration_ms": 12063}, "last_tool_name": "Bash", "session_id": turn.session}));
     }
+    if text.contains("start workflow") {
+        // A dynamic workflow as Claude Code 2.1.336 reports it: listed as `local_workflow` with no
+        // output file, then a `task_progress` carrying its agents and phases.
+        turn.out.send(json!({"type": "system", "subtype": "background_tasks_changed", "tasks": [{"task_id": "wf-1", "task_type": "local_workflow", "description": "wrap-up"}], "session_id": turn.session}));
+        turn.out.send(json!({"type": "system", "subtype": "task_progress", "task_id": "wf-1", "description": "Review: bugs", "summary": "Wrap up the branch",
+            "usage": {"total_tokens": 350700, "tool_uses": 40, "duration_ms": 192000}, "last_tool_name": "bugs",
+            "workflow_progress": [
+                {"type": "workflow_phase", "index": 0, "title": "Review"},
+                {"type": "workflow_phase", "index": 1, "title": "Land"},
+                {"type": "workflow_agent", "index": 0, "label": "tracking", "state": "done", "phaseIndex": 0, "tokens": 90000},
+                {"type": "workflow_agent", "index": 1, "label": "docs", "state": "done", "phaseIndex": 0, "tokens": 80000},
+                {"type": "workflow_agent", "index": 2, "label": "bugs", "state": "progress", "phaseIndex": 0, "startedAt": 1, "tokens": 120000},
+                {"type": "workflow_agent", "index": 3, "label": "commit", "state": "start", "phaseIndex": 1, "queuedAt": 2},
+            ], "session_id": turn.session}));
+    }
     if text.contains("end background") {
         // How each ended, as Claude Code says it: the command failed with its exit code in the
         // summary, the subagents completed.

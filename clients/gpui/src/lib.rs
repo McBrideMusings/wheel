@@ -268,6 +268,9 @@ pub fn create_window(
         .detach();
         window.on_window_should_close(cx, red_light);
     })?;
+    if hidden {
+        appkit::keys::never_active();
+    }
     attach_host(cx, window, client, hidden)?;
     let _ = window.update(cx, |client, window, cx| {
         // What AppKit gave the window, beside the place asked for above.
@@ -810,6 +813,9 @@ pub fn switch_server(cx: &mut App, window: view::ClientWindow, endpoint: daemon:
     let (send, incoming) = connection(&endpoint).subscribe();
     let client = new_client(cx, window_id, send, endpoint, Some(session), None, hidden, view::Client::start_parked);
     view::Client::observe_bodies(&client, cx);
+    if hidden {
+        appkit::keys::never_active();
+    }
     let made = attach_host(cx, window, client.clone(), hidden)
         .and_then(|()| window.hold(cx, client.clone()))
         .and_then(|()| window.update(cx, |current, _, _| current.await_switch(&server)));

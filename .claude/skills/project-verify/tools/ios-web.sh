@@ -28,7 +28,7 @@ SITE="$SCR/proj"
 mkdir -p "$SITE/site"
 printf '<!doctype html><title>t</title><body id=b>web-pane-%s</body>\n' '$((6*7))' >"$SITE/site/index.html"
 printf '[artifacts.site]\npath = "site"\n' >"$SITE/wheel.toml"
-SID="$(w space new "$SITE")"
+SID="$(w space new --dir "$SITE")"
 PANE="$(w space ls --json | jget 0.panes.0)"
 w pane kind "$PANE" web --artifact site >/dev/null
 

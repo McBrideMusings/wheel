@@ -117,7 +117,7 @@ async fn a_kept_agent_survives_a_start_during_the_restore() {
         &url,
         ClientMsg::SpaceCreate {
             req: Some(1),
-            cwd: dir.display().to_string(),
+            cwd: Some(dir.display().to_string()),
             name: None,
             focus: false,
             background: false,

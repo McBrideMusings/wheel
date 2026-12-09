@@ -7,6 +7,7 @@
 //! current by applying every patch, and a broadcast of the changes. A pane's subscription is a
 //! [`Subscription`], so the backend is told `feed/unsubscribe` when the last one drops. wheeld's
 //! own feeds (`wheel.spaces`, `wheel.panes`, `wheel.agents`) live in the same hub with no backend.
+use crate::spaces::SpaceDir;
 
 use std::collections::HashMap;
 use std::ops::ControlFlow;
@@ -86,6 +87,9 @@ struct CellState {
     value: Value,
     /// The backend that publishes the feed ended and has not sent an update since.
     stale: bool,
+    /// `value` is the feed's: set by its publisher, not the empty placeholder a backend feed
+    /// holds until the backend's first `feed/update`.
+    published: bool,
     tx: broadcast::Sender<Update>,
     subscribers: usize,
     /// The task that keeps a pumped feed current (an agent's transcript, status or requests),
@@ -111,17 +115,19 @@ pub(crate) struct Hub {
 impl Hub {
     /// Subscribe to a feed. The first subscriber sends the source's current backend
     /// `feed/subscribe`, and for a built-in feed sets the value to `initial`. Returns the guard,
-    /// the value now, whether it is stale and the changes after it.
-    fn subscribe(
+    /// the value now (None while a backend feed waits for its backend's first `feed/update`),
+    /// whether it is stale and the changes after it.
+    pub(crate) fn subscribe(
         self: &Arc<Self>,
         source: &str,
         feed: &str,
         params: &Value,
         initial: Option<Value>,
-    ) -> (Subscription, Value, bool, broadcast::Receiver<Update>) {
+    ) -> (Subscription, Option<Value>, bool, broadcast::Receiver<Update>) {
         self.subscribe_with(source, feed, params, |state, _| {
             if let Some(initial) = initial {
                 state.value = initial;
+                state.published = true;
             }
         })
     }
@@ -134,7 +140,7 @@ impl Hub {
         feed: &str,
         params: &Value,
         start: impl FnOnce(Publisher) -> (Value, tokio::task::JoinHandle<()>),
-    ) -> (Subscription, Value, bool, broadcast::Receiver<Update>) {
+    ) -> (Subscription, Option<Value>, bool, broadcast::Receiver<Update>) {
         let key = FeedKey {
             source: "wheel".into(),
             feed: feed.to_string(),
@@ -144,6 +150,7 @@ impl Hub {
         self.subscribe_with("wheel", feed, params, |state, cell| {
             let (value, task) = start(Publisher { hub, key, cell });
             state.value = value;
+            state.published = true;
             state.pump = Some(AbortOnDrop(task));
         })
     }
@@ -155,7 +162,7 @@ impl Hub {
         feed: &str,
         params: &Value,
         first: impl FnOnce(&mut CellState, Weak<Cell>),
-    ) -> (Subscription, Value, bool, broadcast::Receiver<Update>) {
+    ) -> (Subscription, Option<Value>, bool, broadcast::Receiver<Update>) {
         let key = FeedKey {
             source: source.to_string(),
             feed: feed.to_string(),
@@ -169,6 +176,7 @@ impl Hub {
                     state: Mutex::new(CellState {
                         value: Value::Null,
                         stale: false,
+                        published: false,
                         tx: broadcast::channel(256).0,
                         subscribers: 0,
                         pump: None,
@@ -182,7 +190,8 @@ impl Hub {
             first(&mut state, Arc::downgrade(&cell));
             self.send_feed::<FeedSubscribe>(source, feed, params);
         }
-        let value = state.value.clone();
+        // A stale feed's reader is told so now; a live one waits for the value it will get.
+        let value = (state.published || state.stale).then(|| state.value.clone());
         let stale = state.stale;
         let rx = state.tx.subscribe();
         drop(state);
@@ -224,7 +233,7 @@ impl Hub {
 
     /// An update with no backend instance behind it.
     #[cfg(test)]
-    fn apply(&self, source: &str, feed: &str, params: &Value, update: Update) -> Result<(), String> {
+    pub(crate) fn apply(&self, source: &str, feed: &str, params: &Value, update: Update) -> Result<(), String> {
         self.apply_from(None, source, feed, params, update)
     }
 
@@ -267,6 +276,7 @@ impl Hub {
             }
         }
         state.stale = false;
+        state.published = true;
         let _ = state.tx.send(update);
         Ok(())
     }
@@ -2019,7 +2029,7 @@ fn builtin_value(state: &AppState, spaces: &Spaces, name: &str, params: &Value) 
                         .iter()
                         .find(|s| s.spaces.contains(&space.id))
                         .map(|s| s.id.clone());
-                    json!({"id": space.id, "name": space.name, "cwd": space.cwd, "session": session})
+                    json!({"id": space.id, "name": space.name, "cwd": space.dir(), "session": session})
                 })
                 .collect(),
         ),
@@ -2194,7 +2204,7 @@ impl AppState {
         pane: &str,
         feed: &str,
         params: &Value,
-    ) -> Result<(Subscription, Value, bool, broadcast::Receiver<Update>), String> {
+    ) -> Result<(Subscription, Option<Value>, bool, broadcast::Receiver<Update>), String> {
         let ctx = self.feed_grant(pane, feed).await?;
         let cwd = ctx.cwd.clone();
         let (plugin, name) = feed
@@ -2424,15 +2434,32 @@ impl AppState {
 mod tests {
     use super::*;
 
-    fn subscribe(hub: &Arc<Hub>, feed: &str) -> (Subscription, Value, bool, broadcast::Receiver<Update>) {
+    fn subscribe(hub: &Arc<Hub>, feed: &str) -> (Subscription, Option<Value>, bool, broadcast::Receiver<Update>) {
         hub.subscribe("src", feed, &json!({}), None)
+    }
+
+    #[test]
+    fn a_backend_feed_has_no_value_until_its_backend_sends_one_unless_it_is_stale() {
+        let hub = Arc::new(Hub::default());
+        let (_first, value, _, _) = subscribe(&hub, "posts");
+        assert_eq!(value, None, "the empty placeholder is not the feed's value");
+        let (_second, value, _, _) = subscribe(&hub, "posts");
+        assert_eq!(value, None, "a second reader before the backend speaks waits too");
+        hub.apply("src", "posts", &json!({}), Update::Value(json!({"posts": []}))).unwrap();
+        let (_third, value, _, _) = subscribe(&hub, "posts");
+        assert_eq!(value, Some(json!({"posts": []})));
+
+        let (_down, _, _, _) = subscribe(&hub, "other");
+        hub.mark_stale("src");
+        let (_late, value, stale, _) = subscribe(&hub, "other");
+        assert_eq!((value, stale), (Some(Value::Null), true), "a reader of a feed whose backend is down is told so at once");
     }
 
     #[test]
     fn a_patch_keeps_the_value_current_and_a_late_reader_sees_it() {
         let hub = Arc::new(Hub::default());
         let (first, value, _, mut rx) = subscribe(&hub, "lines");
-        assert_eq!(value, Value::Null);
+        assert_eq!(value, None, "a backend feed has no value before its backend sends one");
         hub.apply("src", "lines", &json!({}), Update::Value(json!({"lines": []}))).unwrap();
         hub.apply(
             "src",
@@ -2444,9 +2471,9 @@ mod tests {
         assert!(matches!(rx.try_recv().unwrap(), Update::Value(_)));
         assert!(matches!(rx.try_recv().unwrap(), Update::Patch(_)));
         let (_second, value, _, mut rx2) = subscribe(&hub, "lines");
-        assert_eq!(value, json!({"lines": ["a"]}));
+        assert_eq!(value, Some(json!({"lines": ["a"]})));
         assert!(rx2.try_recv().is_err(), "no duplicate of what the snapshot holds");
-        assert_eq!(first.current(), value);
+        assert_eq!(Some(first.current()), value);
     }
 
     #[test]
@@ -2499,7 +2526,7 @@ mod tests {
             (json!({"events": [1]}), tokio::spawn(std::future::pending()))
         };
         let (sub, value, _, mut changes) = hub.subscribe_pumped("agent.transcript", &json!({"agent": "a"}), start);
-        assert_eq!(value, json!({"events": [1]}));
+        assert_eq!(value, Some(json!({"events": [1]})));
         let out = rx.recv().await.unwrap();
         let add = json!([{"op": "add", "path": "/events/-", "value": 2}]);
         assert!(out.apply(|v| {
@@ -2514,7 +2541,7 @@ mod tests {
         // A second reader joins the running pump: its start is never called.
         let (second, value, _, _) =
             hub.subscribe_pumped("agent.transcript", &json!({"agent": "a"}), |_| unreachable!());
-        assert_eq!(value, json!({"events": [1, 2]}));
+        assert_eq!(value, Some(json!({"events": [1, 2]})));
         assert!(!hub.has_builtin_readers(), "agent feeds do not wake the built-in publisher");
         drop(sub);
         assert!(out.set(json!({"events": []})));
@@ -2537,7 +2564,7 @@ mod tests {
         rx.recv().await.unwrap().close();
         assert!(matches!(changes.recv().await.unwrap(), Update::Stale(v) if v == json!(1)));
         let (_second, value, stale, _) = hub.subscribe_pumped("agent.status", &json!({"agent": "a"}), start(2));
-        assert_eq!((value, stale), (json!(2), false));
+        assert_eq!((value, stale), (Some(json!(2)), false));
     }
 
     #[test]
@@ -2551,7 +2578,7 @@ mod tests {
         drop(b);
         assert!(hub.cells.lock().unwrap().is_empty());
         let (_c, value, _, _) = subscribe(&hub, "f");
-        assert_eq!(value, Value::Null, "a feed read again starts empty");
+        assert_eq!(value, None, "a feed read again starts empty");
     }
 
     #[test]
@@ -2614,7 +2641,7 @@ mod tests {
         let hub = Arc::new(Hub::default());
         assert!(!hub.has_builtin_readers());
         let (_s, value, _, mut rx) = hub.subscribe("wheel", "spaces", &json!({}), Some(json!([1])));
-        assert_eq!(value, json!([1]));
+        assert_eq!(value, Some(json!([1])));
         assert!(hub.has_builtin_readers());
         hub.publish_builtin("spaces", |_| json!([1]));
         assert!(rx.try_recv().is_err(), "the same value is not sent again");
@@ -2636,11 +2663,11 @@ mod tests {
         let (value, stale, _) = sub.resync();
         assert!((value, stale) == (json!({"t": 1}), true), "a resync reports the flag");
         let (_late, value, stale, _) = subscribe(&hub, "now");
-        assert!(stale && value == json!({"t": 1}), "a subscribe reply carries the flag and the value");
+        assert!(stale && value == Some(json!({"t": 1})), "a subscribe reply carries the flag and the value");
         hub.apply("src", "now", &json!({}), Update::Value(json!({"t": 2}))).unwrap();
         assert!(matches!(rx.try_recv().unwrap(), Update::Value(_)), "the update itself is fresh");
         let (_next, value, stale, _) = subscribe(&hub, "now");
-        assert!(!stale && value == json!({"t": 2}));
+        assert!(!stale && value == Some(json!({"t": 2})));
         hub.mark_stale("src");
         hub.apply(
             "src",

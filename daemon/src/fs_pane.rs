@@ -140,6 +140,46 @@ pub(crate) struct FsWatches {
     panes: HashMap<String, (Shown, tokio::task::JoinHandle<()>)>,
 }
 
+/// The Files panes one connection reported unsaved edits in (`panes_dirty`); wheeld holds no
+/// editor text, so `pane_close` without `force` refuses these. The report ends with the connection.
+pub(crate) struct DirtyPanes {
+    state: Arc<AppState>,
+    id: u64,
+}
+
+impl DirtyPanes {
+    pub(crate) fn new(state: Arc<AppState>) -> Self {
+        let id = state.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self { state, id }
+    }
+
+    pub(crate) fn set(&self, panes: Vec<String>) {
+        let mut all = self.state.dirty_panes.lock().unwrap();
+        if panes.is_empty() {
+            all.remove(&self.id);
+        } else {
+            all.insert(self.id, panes.into_iter().collect());
+        }
+    }
+}
+
+impl Drop for DirtyPanes {
+    fn drop(&mut self) {
+        self.state.dirty_panes.lock().unwrap().remove(&self.id);
+    }
+}
+
+impl AppState {
+    /// `pane_close` for a request from a client: a pane some connection lists as holding unsaved
+    /// edits is refused unless `force`.
+    pub(crate) fn pane_close_held(&self, pane: &str, force: bool) -> Result<(), String> {
+        if !force && self.dirty_panes.lock().unwrap().values().any(|panes| panes.contains(pane)) {
+            return Err(format!("{pane} holds unsaved edits; close it with --force to drop them"));
+        }
+        self.pane_close(pane)
+    }
+}
+
 /// What a Files pane shows, as a watch compares it: its folder, and whether it is one file there.
 type Shown = (PathBuf, bool);
 

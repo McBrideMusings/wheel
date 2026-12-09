@@ -123,6 +123,8 @@ pub struct PluginHost {
     pub(super) presses: RefCell<HashMap<String, super::plugin_draw::Press>>,
     /// Each MagnifyGesture's pinch in progress, by `<node id>#<modifier index>`: the scale so far and where it began.
     pub(super) pinches: RefCell<HashMap<String, (f32, (f32, f32))>>,
+    /// Each `opacity`, `offset` or `frame` an `animation` follows, by `<node id>#<modifier index>`: the tween it draws.
+    pub(super) tweens: RefCell<HashMap<String, super::plugin_draw::Tween>>,
     /// The row each Table's last plain or ⌘ click selected, where a shift-click's range starts.
     pub(super) anchors: HashMap<String, String>,
     pub(super) fits: Rc<RefCell<HashMap<String, Fit>>>,
@@ -431,10 +433,9 @@ impl Client {
     /// A view's address (`view:<space>/<plugin>/<view>`) runs the view's script while the window shows it.
     fn pane_runs(&self, pane: &str) -> Option<(String, String)> {
         if let Some(view) = self.shown_view().filter(|v| v.address == pane) {
-            let space = self.spaces.iter().find(|s| Some(&s.id) == self.space_id.as_ref())?;
-            return Some((super::modes::view_mode(view), space.cwd.clone()));
+            return Some((super::modes::view_mode(view), self.focused_dir().unwrap_or_default()));
         }
-        self.spaces.iter().find_map(|s| s.all().find(|l| l.id == pane).map(|l| (s, l))).and_then(|(s, l)| Some((runs_of(l, self.agent_views.contains(pane))?, s.cwd.clone())))
+        self.spaces.iter().find_map(|s| s.all().find(|l| l.id == pane).map(|l| (s, l))).and_then(|(s, l)| Some((runs_of(l, self.agent_views.contains(pane))?, s.pane_dir(pane).unwrap_or_default().to_owned())))
     }
 
     /// Runs pane `pane`'s script in this client unless it runs it already: it asks wheeld for the
@@ -464,7 +465,7 @@ impl Client {
         // The context the script's `view` gets as `data`.
         let mut ids = runs.0.splitn(2, '/');
         let (plugin, plugin_pane) = (ids.next().map(str::to_owned), ids.next().map(str::to_owned));
-        let cwd = (!space.cwd.is_empty()).then(|| space.cwd.clone());
+        let cwd = self.pane_runs(pane).map(|r| r.1).filter(|d| !d.is_empty());
         for (k, v) in [("pane", Some(pane.to_owned())), ("space", Some(space.id.clone())), ("cwd", cwd), ("plugin", plugin), ("plugin_pane", plugin_pane)] {
             host.pane.context.insert(k.into(), v.map_or(Json::Null, Json::String));
         }

@@ -227,7 +227,7 @@ async fn space(url: &str, cwd: &str) -> (String, String) {
         9001,
         ClientMsg::SpaceCreate {
             req: Some(9001),
-            cwd: cwd.into(),
+            cwd: Some(cwd.into()),
             name: None,
             focus: true,
             background: false,
@@ -1049,6 +1049,27 @@ async fn footer_until(ws: &mut Ws, agent: &str, done: impl Fn(&wheel_proto::Agen
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_running_workflow_reaches_clients_with_its_agents() {
+    use wheel_proto::{StepState, TaskKind};
+    let url = start_daemon().await;
+    let mut ws = connect(&url).await;
+    let agent = ready_agent(&url).await;
+
+    attach_and_send(&mut ws, &agent, "start workflow").await;
+    let footer = footer_until(&mut ws, &agent, |f| f.tasks.first().is_some_and(|t| !t.steps.is_empty())).await;
+    let wf = &footer.tasks[0];
+    assert_eq!((wf.id.as_str(), wf.kind, wf.name.as_str()), ("wf-1", TaskKind::Agent, "wrap-up"));
+    assert_eq!((wf.tokens, wf.summary.as_deref()), (Some(350700), Some("Wrap up the branch")));
+    let steps: Vec<(&str, Option<&str>, StepState)> = wf.steps.iter().map(|s| (s.label.as_str(), s.phase.as_deref(), s.state)).collect();
+    assert_eq!(steps, [
+        ("tracking", Some("Review"), StepState::Done),
+        ("docs", Some("Review"), StepState::Done),
+        ("bugs", Some("Review"), StepState::Running),
+        ("commit", Some("Land"), StepState::Queued),
+    ]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn running_background_tasks_reach_clients_with_command_call_and_live_output() {
     use wheel_proto::TaskKind;
     let url = start_daemon().await;
@@ -1777,7 +1798,7 @@ async fn an_agent_asks_under_its_own_name_and_its_pane_closing_withdraws_the_req
     // Closing the agent's pane withdraws its request and leaves the other's.
     // The withdrawal can reach this connection before the close's own reply, so both are read in
     // one loop.
-    send(&mut ws, ClientMsg::PaneClose { req: Some(6), pane }).await;
+    send(&mut ws, ClientMsg::PaneClose { req: Some(6), pane, force: false }).await;
     let (mut closed, mut withdrawn) = (false, false);
     while !(closed && withdrawn) {
         match recv(&mut ws).await {
@@ -3744,12 +3765,15 @@ async fn a_pane_shows_a_claude_conversation_as_a_terminal_or_a_chat_one_program_
     let PaneKind::Agent { agent, place, .. } = pane_kind(&mut ws, &pane).await else {
         panic!("the pane is an agent pane")
     };
-    // The space's own directory is not repeated; the config directory Claude Code used is picked.
+    // The config directory Claude Code used is picked.
     assert_eq!(
         place.map(|p| *p),
         Some(wheel_proto::AgentPlace {
-            cwd: None,
-            env: [("CLAUDE_CONFIG_DIR".to_string(), home.to_string_lossy().into_owned())].into(),
+            env: [(
+                "CLAUDE_CONFIG_DIR".to_string(),
+                home.to_string_lossy().into_owned()
+            )]
+            .into(),
         })
     );
     let events = transcript_when(&mut ws, &agent, |e| e.len() >= 4).await;
@@ -4133,7 +4157,7 @@ fn lived(name: &str, ends_with_pane: Option<&str>, expires_in: Option<u64>) -> C
         req: Some(70),
         name: name.into(),
         scope: Some(wheel_proto::ArtifactScope::Project),
-        space: None,
+        space: None, pane: None,
         path: None,
         ends_with_pane: ends_with_pane.map(String::from),
         expires_in,
@@ -4237,6 +4261,7 @@ async fn an_artifact_lives_until_its_creator_ends_it_and_a_plain_one_never_ends(
         ClientMsg::PaneClose {
             req: Some(71),
             pane,
+            force: false,
         },
     )
     .await;
@@ -6158,7 +6183,7 @@ async fn a_file_put_to_an_agent_pane_is_stored_for_its_agent_and_goes_with_the_p
     // Closing the pane removes everything uploaded to it.
     let dir = path.parent().unwrap().to_path_buf();
     let mut ws = connect(&url).await;
-    client_op(&mut ws, 72, ClientMsg::PaneClose { req: Some(72), pane: pane.clone() }).await;
+    client_op(&mut ws, 72, ClientMsg::PaneClose { req: Some(72), pane: pane.clone(), force: false }).await;
     for _ in 0..100 {
         if !dir.exists() {
             break;
@@ -6570,7 +6595,7 @@ async fn a_voiced_claude_agent_gets_a_haiku_voice_agent_that_speaks_for_it() {
     // The voiced agent ending ends it.
     op_result(&mut phone, 266, voice(266, Some(&agent))).await.unwrap();
     let pid = voice_pid(&mut chat, 267).await;
-    client_op(&mut chat, 268, ClientMsg::PaneClose { req: Some(268), pane: pane.clone() }).await;
+    client_op(&mut chat, 268, ClientMsg::PaneClose { req: Some(268), pane: pane.clone(), force: false }).await;
     assert!(ended(pid).await, "the agent ending ends the voice agent");
     assert_eq!(status_voice(&mut chat, 269).await, (None, None));
 }
@@ -7311,15 +7336,24 @@ async fn a_mirror_shows_its_terminal_source_takes_input_and_closes_with_it() {
         .clone();
     assert_eq!(leaf["kind"], "mirror");
     assert_eq!(leaf["source"], source.as_str());
-    let fields: Vec<&str> = leaf.as_object().unwrap().keys().map(String::as_str).collect();
-    assert_eq!(fields, ["id", "kind", "node", "source"], "a mirror holds no screen, transcript or page");
+    let fields: Vec<&str> = leaf
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        fields,
+        ["cwd", "id", "kind", "node", "source"],
+        "a mirror holds its directory, no screen, transcript or page"
+    );
 
     // A mirror of a mirror is refused.
     let refused = mirror_reply(&mut ws, 3, &mirror, &other).await.unwrap_err();
     assert!(refused.contains("is a mirror"), "{refused}");
 
     // Case 8: closing the source closes the mirror.
-    client_op(&mut ws, 4, ClientMsg::PaneClose { req: Some(4), pane: source.clone() }).await;
+    client_op(&mut ws, 4, ClientMsg::PaneClose { req: Some(4), pane: source.clone(), force: false }).await;
     let spaces = spaces_now(&mut ws).await;
     assert!(
         spaces.iter().all(|s| !s.site_of(&mirror).is_some()),

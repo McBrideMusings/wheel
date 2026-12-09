@@ -38,7 +38,7 @@ sleep 3
 export WHEEL_URL=ws://127.0.0.1:$PORT/ws WHEEL_TOKEN_FILE=$SCR/run/inst/token
 unset WHEEL_PANE
 W=$T/wheel
-$W space new $SCR/run/space
+$W space new --dir $SCR/run/space
 $W space ls > ls.json
 P=$(python3 -I -c 'import json;d=json.load(open("ls.json"));print(d["spaces"][0]["focus"])')
 $W pane kind $P terminal

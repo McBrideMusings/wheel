@@ -80,6 +80,9 @@ pub trait Host {
     /// A check's stand-in for a person's input on the video stream in embed `key`'s slot, handed to
     /// the stream view's own handlers; false when the slot holds no stream taking input.
     fn stream_touch(&self, key: &str, touch: &StreamTouch) -> bool;
+    /// The pane holding the keyboard in this window (None while the window is not the focused one):
+    /// game controllers drive only the video stream in that pane.
+    fn stream_focus(&self, pane: Option<&str>);
 }
 
 /// One embed slot's picture for a plugin pane's `pane shot`: where the slot lies and the parts of it
@@ -440,6 +443,12 @@ impl Native {
     pub fn reload_embed(&self, key: &str) {
         if let Some(host) = self.host() {
             host.reload(key);
+        }
+    }
+    /// Tell the video streams which pane holds the keyboard ([`Host::stream_focus`]).
+    pub fn stream_focus(&self, pane: Option<&str>) {
+        if let Some(host) = self.host() {
+            host.stream_focus(pane);
         }
     }
     /// A check's input on the stream in embed `key`'s slot ([`Host::stream_touch`]).

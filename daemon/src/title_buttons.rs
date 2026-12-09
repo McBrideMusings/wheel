@@ -3,6 +3,7 @@
 //!
 //! wheeld parses the entries, runs `state` on its `every` timer, runs `command` on a press, and
 //! tells every client when a space's list changes. The client only draws it.
+use crate::spaces::SpaceDir;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -236,10 +237,11 @@ fn resolve_all(
 
 impl AppState {
     /// A space's buttons now: the merged entries with the state each last printed.
-    pub(crate) fn title_buttons(&self, space: &str) -> Result<Vec<TitleButtonInfo>, String> {
+    pub(crate) fn title_buttons(&self, space: &str, pane: Option<&str>) -> Result<Vec<TitleButtonInfo>, String> {
         let Some((id, cwd)) = self.settings_space(Some(space))? else {
             return Err(format!("no space {space}"));
         };
+        let cwd = self.project_of(&id, pane, cwd)?;
         let entries = resolve(&self.machine_file(), &cwd);
         let buttons = self.title_buttons.lock().unwrap();
         Ok(entries
@@ -250,8 +252,14 @@ impl AppState {
 
     /// Every space's buttons now, by space id, for the `status` reply.
     pub(crate) async fn title_button_lists(&self) -> BTreeMap<String, Vec<TitleButtonInfo>> {
-        let spaces: Vec<(String, String)> =
-            self.spaces.lock().unwrap().spaces.iter().map(|s| (s.id.clone(), s.cwd.clone())).collect();
+        let spaces: Vec<(String, String)> = self
+            .spaces
+            .lock()
+            .unwrap()
+            .spaces
+            .iter()
+            .map(|s| (s.id.clone(), s.dir()))
+            .collect();
         let machine = self.machine_file();
         // Reading a project folder can stall on a guarded or synced volume.
         let Ok(resolved) = tokio::task::spawn_blocking(move || resolve_all(&machine, &spaces)).await
@@ -271,7 +279,7 @@ impl AppState {
     /// Read the entries of a space about to be made in `cwd`, off the runtime's threads, for
     /// [`Self::announce_title_buttons`]. [`Self::forget_title_buttons_ahead`] drops them after.
     pub(crate) async fn read_title_buttons_ahead(&self, cwd: &str) {
-        let cwd = crate::spaces::real_dir(cwd);
+        let cwd = crate::spaces::project_root(cwd);
         let machine = self.machine_file();
         let dir = cwd.clone();
         // Reading a project folder can stall on a guarded or synced volume.
@@ -281,7 +289,7 @@ impl AppState {
     }
 
     pub(crate) fn forget_title_buttons_ahead(&self, cwd: &str) {
-        self.title_buttons.lock().unwrap().ahead.remove(&crate::spaces::real_dir(cwd));
+        self.title_buttons.lock().unwrap().ahead.remove(&crate::spaces::project_root(cwd));
     }
 
     /// Send `title_buttons_changed` for each of `spaces` its clients were never told about whose
@@ -295,7 +303,7 @@ impl AppState {
             if buttons.told.contains_key(&space.id) {
                 continue;
             }
-            let Some(entries) = buttons.ahead.remove(&space.cwd) else {
+            let Some(entries) = buttons.ahead.remove(&space.dir()) else {
                 continue;
             };
             let list: Vec<TitleButtonInfo> =
@@ -308,10 +316,11 @@ impl AppState {
     /// Run button `id`'s `command` in the space's directory, detached; its exit is logged. Refused
     /// for a button with no command, one its `state` printed `enabled: false` for, and one whose
     /// command is still running.
-    pub(crate) fn title_button_press(&self, space: &str, id: &str) -> Result<(), String> {
+    pub(crate) fn title_button_press(&self, space: &str, pane: Option<&str>, id: &str) -> Result<(), String> {
         let Some((space_id, cwd)) = self.settings_space(Some(space))? else {
             return Err(format!("no space {space}"));
         };
+        let cwd = self.project_of(&space_id, pane, cwd)?;
         let entry = resolve(&self.machine_file(), &cwd)
             .into_iter()
             .find(|e| e.id == id && !e.hidden)
@@ -437,7 +446,7 @@ impl AppState {
     fn title_button_files(&self) -> Vec<PathBuf> {
         let mut files = vec![self.machine_file()];
         let spaces = self.spaces.lock().unwrap();
-        files.extend(spaces.spaces.iter().map(|s| Path::new(&s.cwd).join(FILE)));
+        files.extend(spaces.spaces.iter().map(|s| Path::new(&s.dir()).join(FILE)));
         files.sort();
         files.dedup();
         files
@@ -452,7 +461,7 @@ impl AppState {
             .unwrap()
             .spaces
             .iter()
-            .map(|s| (s.id.clone(), s.cwd.clone()))
+            .map(|s| (s.id.clone(), s.dir()))
             .collect();
         let machine = self.machine_file();
         let read_spaces = spaces.clone();

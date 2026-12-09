@@ -48,14 +48,14 @@ eq "the controls sit inside the window, the pills left of the buttons" "$(inside
 ONE="$(frames)"
 shot 1-space
 
-for d in 2 3; do mkdir -p "$SCR/proj$d"; w space new "$SCR/proj$d" >/dev/null; done
+for d in 2 3; do mkdir -p "$SCR/proj$d"; w space new --dir "$SCR/proj$d" >/dev/null; done
 wait_st '.window_info.windows.windows[0].spaces | length == 3' 10
 sleep 0.4
 eq "three spaces move no control" "$(frames)" "$ONE"
 eq "three tabs, 240 pt each, 4 pt apart" "$(tabs | jq -c '[map(.[2] | floor), [range(1; length) as $i | (.[$i][0] - .[$i-1][0] - .[$i-1][2] | round)]]')" "[[240,240,240],[4,4]]"
 shot 3-spaces
 
-for d in 4 5 6 7 8 9 10; do mkdir -p "$SCR/proj$d"; w space new "$SCR/proj$d" >/dev/null; done
+for d in 4 5 6 7 8 9 10; do mkdir -p "$SCR/proj$d"; w space new --dir "$SCR/proj$d" >/dev/null; done
 wait_st '.window_info.windows.windows[0].spaces | length == 10' 10
 sleep 0.4
 eq "ten spaces move no control" "$(frames)" "$ONE"

@@ -16,7 +16,7 @@ b = "while :; do echo from-b; sleep 0.3; done"
 [streams.broken]
 bad = { tz = "Nowhere/Never", command = "true" }
 EOF
-w space new "$SCR/proj" >/dev/null
+w space new --dir "$SCR/proj" >/dev/null
 S="$(w space ls | jget spaces.0.id)"
 P="$(w space ls | jget spaces.0.root.id)"
 B="$(BASE)/artifacts/$P"
@@ -38,7 +38,7 @@ eq "the broken group's source carries its problem" "$(field "v['groups'][0]['sou
 eq "and nothing has run yet" "$(field "len(v['runs'])")" "0"
 
 # Another space becomes the active one, so a start that ignored the pane's space would land there.
-w space new "$SCR/other" >/dev/null
+w space new --dir "$SCR/other" >/dev/null
 START="$(page_run '{"command":"wheel stream start \"$GROUP\"","cwd":"/","env":{"GROUP":"pair"}}')"
 eq "the page's start command exits 0" "$(printf %s "$START" | jget exit)" "0"
 check "it printed the output file" sh -c "printf %s '$START' | grep -q 'wheel-streams'"

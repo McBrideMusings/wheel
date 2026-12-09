@@ -7,6 +7,7 @@
 //! survives a server restart; by macOS's responsible process, which names wheeld for anything a
 //! pane started while this wheeld ran, tag or no tag (Claude Code's Bash shells drop it); and by
 //! its working directory, which places an untagged or closed-pane process in a space.
+use crate::spaces::SpaceDir;
 
 use std::collections::{HashMap, HashSet};
 use std::process::Command;
@@ -308,7 +309,7 @@ impl AppState {
                     let all = space_panes(space);
                     SpaceRoots {
                         id: space.id.clone(),
-                        dir: space.cwd.clone(),
+                        dir: space.dir(),
                         panes: all.iter().map(|(id, _)| id.to_string()).collect(),
                         roots: all
                             .into_iter()

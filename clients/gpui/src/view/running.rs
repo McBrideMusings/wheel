@@ -138,6 +138,8 @@ impl Client {
             "id": task.id, "kind": match task.kind { TaskKind::Shell => "shell", TaskKind::Agent => "agent" }, "name": task.name, "command": task.command, "call": task.call,
             "started_ms": task.started_ms, "elapsed": running::clock(running::elapsed_secs(task, now)), "latest": running::latest(task), "tail": task.tail,
             "output_bytes": task.output_bytes, "quiet_secs": running::quiet_secs(task, now), "output_error": task.output_error,
+            "summary": task.summary, "progress": running::progress(task).map(|(done, total)| json!({"done": done, "total": total})),
+            "progress_bar_drawn": self.control_bounds(agent, &format!("task-progress:{}", task.id)).is_some(),
             "expanded": state.expanded.contains(&task.id), "output_read_bytes": state.outputs.get(&task.id).map(|(text, _)| text.len()),
             "output_read": state.outputs.get(&task.id).map(|(text, _)| text),
             "detail": state.expanded.contains(&task.id).then(|| running::detail_lines(task)),
@@ -187,6 +189,7 @@ impl Client {
                 .child(dot(if quiet { crate::racks::NEEDS_YOU } else { crate::racks::DONE }, 6.))
                 .child(div().flex_none().max_w(px(220.)).truncate().font_weight(FontWeight::SEMIBOLD).text_color(rgb(crate::racks::TEXT_PRIMARY)).child(task.name.clone()))
                 .child(div().flex_1().min_w_0().truncate().font_family("Menlo").text_color(rgb(if quiet { crate::racks::NEEDS_YOU } else { MUTED })).child(running::row_text(task, now, open)))
+                .when_some(running::progress(task), |d, (done, total)| d.child(progress_bar(done, total).child(recorded(agent, &format!("task-progress:{}", task.id), &self.controls))))
                 .child(div().flex_none().w(px(52.)).flex().justify_end().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(running::clock(running::elapsed_secs(task, now))))
                 .child(div().id(gpui::ElementId::Name(format!("task-full-{pane}-{}", task.id).into())).relative().flex_none().cursor_pointer().text_color(rgb(MUTED))
                     .tooltip(tip("Show this task's whole output over the transcript"))
@@ -279,4 +282,12 @@ impl Client {
             .child(div().flex_none().h(px(24.)).px_3().flex().items_center().text_xs().text_color(rgb(FAINT))
                 .child(div().flex_1().min_w_0().truncate().child(format!("{} \u{b7} following the end", running::facts(task, now)))))
     }
+}
+
+/// A workflow's finished agents as a filled share of a fixed-width track.
+fn progress_bar(done: usize, total: usize) -> gpui::Div {
+    const WIDTH: f32 = 56.;
+    let fill = if total == 0 { 0. } else { WIDTH * done.min(total) as f32 / total as f32 };
+    div().relative().flex_none().w(px(WIDTH)).h(px(4.)).rounded_full().bg(rgb(crate::racks::SURFACE_RAISED))
+        .child(div().absolute().left_0().top_0().h_full().w(px(fill)).rounded_full().bg(rgb(crate::racks::ACCENT)))
 }

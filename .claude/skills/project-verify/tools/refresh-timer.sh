@@ -10,7 +10,7 @@ entry() { printf '[artifacts.site]\npath = "site"\ncommand = "date +%%s >> \\"$W
 entry 2
 
 start_daemon
-w space new "$PROJ" >/dev/null
+w space new --dir "$PROJ" >/dev/null
 P="$(w space ls --json | plutil -extract 0.panes.0 raw -o - -- -)"
 w pane kind "$P" web --artifact site >/dev/null
 TICKS="$INST/panes/$P/ticks"

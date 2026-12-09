@@ -1165,8 +1165,6 @@ impl Client {
                 self.open_little(space, cx);
             }
             "rename" => self.begin_rename(space),
-            "copy-path" => cx.write_to_clipboard(ClipboardItem::new_string(info.cwd.clone())),
-            "reveal" => cx.reveal_path(Path::new(&info.cwd)),
             "new-pane" => {
                 // The space's focused pane while it is shown, else its first.
                 let first = leaves_of(&info.root).first().map(|l| l.id.clone());
@@ -1967,7 +1965,6 @@ impl Client {
         Some(div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).p(px(10.)).rounded_lg().bg(rgb(CARD_BG)).border_1().border_color(rgb(CARD_BORDER)).flex().flex_col().gap(px(8.))
             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).whitespace_nowrap().overflow_hidden().child(info.name.clone()))
             .child(grid)
-            .child(div().text_xs().text_color(rgb(DIM)).whitespace_nowrap().overflow_hidden().child(info.cwd.clone()))
             .child(list))
     }
 }

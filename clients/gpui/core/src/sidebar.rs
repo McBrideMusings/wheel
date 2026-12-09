@@ -620,7 +620,7 @@ pub struct MenuItem {
 }
 
 /// What right-clicking `space` offers (AppModel.spaceMenu): one flat item per other session,
-/// then Move to New Session, Move Left and Right, Rename, Copy Path, Reveal, New Pane, Close
+/// then Move to New Session, Move Left and Right, Rename, New Pane, Close
 /// Other Spaces and Close Space, with Open in Little Window (Go to Little Window while `little`,
 /// one is open) after the moves. `sessions` is (id, name); `held` is the home session's spaces in order.
 pub fn menu(space: &str, home: Option<&str>, sessions: &[(String, String)], held: &[String], little: bool) -> Vec<MenuItem> {
@@ -633,8 +633,6 @@ pub fn menu(space: &str, home: Option<&str>, sessions: &[(String, String)], held
     items.push(item("left", "Move Left".into(), index.is_some_and(|i| i > 0), 1, false));
     items.push(item("right", "Move Right".into(), index.is_some_and(|i| i + 1 < held.len()), 1, false));
     items.push(item("rename", "Rename Space…".into(), true, 2, false));
-    items.push(item("copy-path", "Copy Path".into(), true, 2, false));
-    items.push(item("reveal", "Reveal in Finder".into(), true, 2, false));
     items.push(item("new-pane", "New Pane".into(), true, 3, false));
     items.push(item("close-others", "Close Other Spaces in Window…".into(), held.len() > 1, 4, true));
     items.push(item("close", "Close Space".into(), true, 4, true));
@@ -1094,7 +1092,7 @@ mod tests {
         let sessions = vec![("n1".to_owned(), "Main".to_owned()), ("n2".to_owned(), "Other".to_owned())];
         let items = menu("s1", Some("n1"), &sessions, &ids(3), false);
         let got: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
-        assert_eq!(got, ["session:n2", "new-session", "little", "left", "right", "rename", "copy-path", "reveal", "new-pane", "close-others", "close"]);
+        assert_eq!(got, ["session:n2", "new-session", "little", "left", "right", "rename", "new-pane", "close-others", "close"]);
         assert_eq!(items[2].title, "Open in Little Window");
         assert_eq!(menu("s1", Some("n1"), &sessions, &ids(3), true)[2].title, "Go to Little Window");
         assert!(!items[3].enabled && items[4].enabled);
