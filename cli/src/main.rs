@@ -1024,8 +1024,13 @@ enum PaneCommand {
         focus: bool,
     },
     /// Close a pane; closing a space's last pane closes the space, and a session left with no
-    /// space closes too.
-    Close { pane: String },
+    /// space closes too. A Files pane a client reports unsaved edits in is refused without --force.
+    Close {
+        pane: String,
+        /// Close a Files pane that holds unsaved edits, dropping them.
+        #[arg(long)]
+        force: bool,
+    },
     /// Make a mirror of a pane in a space: a pane that draws the source's live content, where
     /// typing and answering act on the source. It holds only the source's id and closes when the
     /// source does. Prints the mirror's id.
@@ -6848,10 +6853,11 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
             }
             Ok(())
         }
-        PaneCommand::Close { pane } => {
+        PaneCommand::Close { pane, force } => {
             simple(conn, |req| ClientMsg::PaneClose {
                 req: Some(req),
                 pane,
+                force,
             })
             .await
         }

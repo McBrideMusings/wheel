@@ -516,7 +516,7 @@ impl Client {
     }
     pub(super) fn run_pending(&mut self, run: Pending) {
         match run {
-            Pending::ClosePane(pane) => self.send_layout(|req| ClientMsg::PaneClose { req: Some(req), pane }),
+            Pending::ClosePane(pane) => self.send_layout(|req| ClientMsg::PaneClose { req: Some(req), pane, force: true }),
             Pending::CloseSpace(id) => self.send_layout(|req| ClientMsg::SpaceClose { req: Some(req), id, if_empty: false }),
             Pending::CloseSpaces(ids) => {
                 for id in ids {

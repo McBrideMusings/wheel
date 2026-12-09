@@ -159,6 +159,9 @@ pub struct AppState {
     pub(crate) log_path: String,
     token: String,
     pub(crate) next_id: AtomicU64,
+    /// The Files panes each connection reported unsaved edits in (`panes_dirty`), by the id
+    /// [`crate::fs_pane::DirtyPanes`] took; a connection's entry goes with it.
+    pub(crate) dirty_panes: Mutex<HashMap<u64, HashSet<String>>>,
     /// The login shell's answers for agent home variables, per checkout.
     agent_homes: crate::agent_homes::AgentHomes,
     /// Each connection watching a space's processes (`procs_watch`), and whether the one sampler
@@ -423,6 +426,7 @@ impl AppState {
             problem: None,
         }));
         Arc::new_cyclic(|me| AppState {
+            dirty_panes: Default::default(),
             logship,
             started: Instant::now(),
             server_id,
@@ -1645,6 +1649,8 @@ async fn connection(
     let mut watches = crate::files::FileWatches::default();
     // The Files panes this connection has wheeld watching (`fs_watch`).
     let mut fs_watches = crate::fs_pane::FsWatches::default();
+    // The Files panes this connection reported unsaved edits in (`panes_dirty`).
+    let mut dirty = crate::fs_pane::DirtyPanes::new(state.clone());
 
     // Read apart from handling: the socket answers a client's ping only while it is being read, and
     // a client drops a link whose pings go unanswered, so a slow request must not stop the reading.
@@ -1685,7 +1691,7 @@ async fn connection(
         match ClientMsg::deserialize(&raw) {
             Ok(msg) => {
                 let started = Instant::now();
-                let reply = handle(&state, msg, &out, &mut forwards, (&mut watches, &mut fs_watches), peer, &caller).await;
+                let reply = handle(&state, msg, &out, &mut forwards, (&mut watches, &mut fs_watches, &mut dirty), peer, &caller).await;
                 // What the journal records: an error reply is a failure, any other reply a
                 // success, and no reply here (one sent later by a task of its own) is neither.
                 let outcome = match &reply {
@@ -1784,7 +1790,7 @@ async fn handle(
     msg: ClientMsg,
     out: &mpsc::Sender<ServerMsg>,
     forwards: &mut HashMap<String, JoinHandle<()>>,
-    (watches, fs_watches): (&mut crate::files::FileWatches, &mut crate::fs_pane::FsWatches),
+    (watches, fs_watches, dirty): (&mut crate::files::FileWatches, &mut crate::fs_pane::FsWatches, &mut crate::fs_pane::DirtyPanes),
     peer: SocketAddr,
     caller: &Caller,
 ) -> Option<ServerMsg> {
@@ -2641,7 +2647,11 @@ async fn handle(
             }
             done(req, moved)
         }
-        ClientMsg::PaneClose { req, pane } => done(req, state.pane_close(&pane)),
+        ClientMsg::PaneClose { req, pane, force } => done(req, state.pane_close_held(&pane, force)),
+        ClientMsg::PanesDirty { req, panes } => {
+            dirty.set(panes);
+            done(req, Ok(()))
+        }
         ClientMsg::PaneMirror { req, source, space } => created(req, state.pane_mirror(&source, &space)),
         ClientMsg::PaneSetKind {
             req,
