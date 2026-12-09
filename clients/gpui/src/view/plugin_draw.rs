@@ -28,7 +28,7 @@ pub const COMPONENTS: &[&str] = &[
 
 /// Every modifier name `Draw::modifier` applies; any other draws the warning marker.
 pub const MODIFIERS: &[&str] = &[
-    "accessibilityLabel", "animation", "aspectRatio", "background", "clipShape", "containerRelativeFrame", "disabled", "fixedSize", "focusable", "focused", "font", "fontWeight", "foregroundStyle", "frame",
+    "accessibilityAddTraits", "accessibilityLabel", "animation", "aspectRatio", "background", "clipShape", "containerRelativeFrame", "disabled", "fixedSize", "focusable", "focused", "font", "fontWeight", "foregroundStyle", "frame",
     "gesture", "help", "highPriorityGesture", "hoverEffect", "keyboardShortcut", "layoutPriority", "lineLimit", "monospacedDigit", "multilineTextAlignment", "offset", "onExitCommand", "onGeometryChange", "onHover",
     "onKeyPress", "onTapGesture", "opacity",
     "overlay", "padding", "pointerStyle", "resizable", "scaledToFill", "scaledToFit", "simultaneousGesture", "textCase", "textFieldStyle", "textSelection", "tint", "tracking", "truncationMode",
@@ -761,6 +761,19 @@ impl Draw<'_> {
                 Some(("RotateGesture", g)) if has_closure(g, &["onChanged", "onEnded"]) => el,
                 _ => return Err(el),
             },
+            // One accessibility node per view for its label and traits, placed where the first of them stands.
+            "accessibilityLabel" | "accessibilityAddTraits" => {
+                let valid = if name == "accessibilityLabel" { arg.is_string() } else { a11y_traits(arg).is_some() };
+                if !valid {
+                    return Err(el);
+                }
+                let valid_here = |m: &serde_json::Map<String, Json>| m.get("accessibilityLabel").is_some_and(Json::is_string) || m.get("accessibilityAddTraits").is_some_and(|t| a11y_traits(t).is_some());
+                if n.modifiers().position(valid_here) == Some(i) {
+                    self.accessible(n, i, wrap(), el)
+                } else {
+                    el
+                }
+            }
             "focusable" => match arg.as_bool() {
                 Some(true) => self.focusable(n, i, wrap(), el, cx),
                 Some(false) => el,
@@ -798,7 +811,7 @@ impl Draw<'_> {
             },
             "pointerStyle" => match arg.as_str() { Some("link") => wrap().id(el_id(self.pane, &n.id, &format!("ptr{i}"))).cursor_pointer().child(el).into_any_element(), _ => return Err(el) },
             // What SwiftUI applies to text inside that this slice draws as it is; none marks.
-            "monospacedDigit" | "truncationMode" | "multilineTextAlignment" | "textCase" | "textSelection" | "tracking" | "accessibilityLabel" | "layoutPriority" | "animation" => el,
+            "monospacedDigit" | "truncationMode" | "multilineTextAlignment" | "textCase" | "textSelection" | "tracking" | "layoutPriority" | "animation" => el,
             _ => return Err(el),
         })
     }
@@ -880,6 +893,32 @@ impl Draw<'_> {
         // NSColor.keyboardFocusIndicatorColor: the accent at half opacity, 3 pt outside the view.
         let d = if held { d.child(div().absolute().inset(px(-3.)).rounded(px(5.)).border(px(3.)).border_color(rgba((ACCENT << 8) | 0x80))) } else { d };
         d.child(recorded(self.pane, &format!("{}#focus", n.id), self.controls)).into_any_element()
+    }
+
+    /// Node `n`'s accessibility node, around `el` in wrapper `d`: the last `accessibilityLabel` as its label and the
+    /// `accessibilityAddTraits` together as its role (and selected state), as VoiceOver reads a SwiftUI view.
+    fn accessible(&self, n: &ViewNode, i: usize, d: gpui::Div, el: gpui::AnyElement) -> gpui::AnyElement {
+        let label = n.modifiers().filter_map(|m| m.get("accessibilityLabel").and_then(Json::as_str)).last().map(str::to_owned);
+        let traits: Vec<&str> = n.modifiers().filter_map(|m| m.get("accessibilityAddTraits")).filter_map(a11y_traits).flatten().collect();
+        let mut d = d.id(el_id(self.pane, &n.id, &format!("a11y{i}")));
+        // Every node reported needs a role; a label on a view with none is a group.
+        // A control keeps the role it has under a label alone, as SwiftUI's accessibilityLabel leaves its traits.
+        let own = match n.component.as_str() {
+            "Button" => Some(gpui::Role::Button),
+            "Link" => Some(gpui::Role::Link),
+            "Toggle" => Some(gpui::Role::Switch),
+            "TextField" => Some(gpui::Role::TextInput),
+            "Image" | "Icon" => Some(gpui::Role::Image),
+            _ => None,
+        };
+        d = d.role(a11y_role(&traits).or(own).unwrap_or(gpui::Role::Group));
+        if let Some(label) = label {
+            d = d.aria_label(label);
+        }
+        if traits.contains(&"isSelected") {
+            d = d.aria_selected(true);
+        }
+        d.child(el).into_any_element()
     }
 
     /// Modifier `i` of node `n`, a tap of `count` clicks around `el` in wrapper `d`, as SwiftUI's `onTapGesture(count:)`
@@ -1117,6 +1156,33 @@ fn drag_value(start: (f32, f32), at: (f32, f32), by: (f32, f32), velocity: (f32,
         "translation": {"width": by.0, "height": by.1},
         "velocity": {"width": velocity.0, "height": velocity.1},
     })
+}
+
+/// SwiftUI's `AccessibilityTraits` names.
+const A11Y_TRAITS: &[&str] = &[
+    "allowsDirectInteraction", "causesPageTurn", "isButton", "isHeader", "isImage", "isKeyboardKey", "isLink", "isModal", "isSearchField", "isSelected",
+    "isStaticText", "isSummaryElement", "isTabBar", "isToggle", "playsSound", "startsMediaSession", "updatesFrequently",
+];
+
+/// `accessibilityAddTraits`' argument, one trait name or a list; None when any name is not SwiftUI's.
+fn a11y_traits(arg: &Json) -> Option<Vec<&str>> {
+    let names: Vec<&str> = match arg {
+        Json::String(s) => vec![s.as_str()],
+        Json::Array(a) => a.iter().map(Json::as_str).collect::<Option<_>>()?,
+        _ => return None,
+    };
+    names.iter().all(|t| A11Y_TRAITS.contains(t)).then_some(names)
+}
+
+/// The accessibility role the traits give: the first that has one, in the order VoiceOver would announce it. The
+/// other traits (`playsSound`, `isSummaryElement` and the rest) have no AccessKit role and change nothing here.
+/// `isModal` is the nearest role, a dialog: gpui sets no modal flag.
+fn a11y_role(traits: &[&str]) -> Option<gpui::Role> {
+    [
+        ("isModal", gpui::Role::Dialog), ("isHeader", gpui::Role::Heading), ("isButton", gpui::Role::Button), ("isLink", gpui::Role::Link),
+        ("isImage", gpui::Role::Image), ("isSearchField", gpui::Role::SearchInput), ("isToggle", gpui::Role::Switch), ("isTabBar", gpui::Role::TabList),
+        ("isStaticText", gpui::Role::Label),
+    ].into_iter().find(|(t, _)| traits.contains(t)).map(|(_, r)| r)
 }
 
 /// A gesture modifier's argument `{<Gesture> = {...}}`: the gesture's name and its table.
@@ -1720,6 +1786,18 @@ mod tests {
         assert!(has(serde_json::json!({"onChanged": {"type": "c"}})) && has(serde_json::json!({"onEnded": {"type": "e"}})));
         assert!(!has(serde_json::json!({"minimumDistance": 4})), "no closure");
         assert!(!has(serde_json::json!({"onChanged": {"type": "c"}, "onEnded": 3})), "a closure that is not an action");
+    }
+
+    /// Traits are SwiftUI's names, alone or in a list, and give the role of the first one VoiceOver announces.
+    #[test]
+    fn accessibility_traits_are_swiftuis() {
+        let t = |v: Json| super::a11y_traits(&v).map(|t| t.into_iter().map(str::to_owned).collect::<Vec<_>>());
+        assert_eq!(t(serde_json::json!("isButton")), Some(vec!["isButton".to_owned()]));
+        assert_eq!(t(serde_json::json!(["isHeader", "isSelected"])), Some(vec!["isHeader".to_owned(), "isSelected".to_owned()]));
+        assert_eq!(t(serde_json::json!(["isButton", "isFancy"])), None, "a name SwiftUI lacks");
+        assert_eq!(t(serde_json::json!(3)), None);
+        assert_eq!(super::a11y_role(&["isButton", "isModal"]), Some(gpui::Role::Dialog));
+        assert_eq!(super::a11y_role(&["isSelected", "playsSound"]), None, "no role in those");
     }
 
     /// A tap gesture reads SwiftUI's count (1 when absent) and refuses an argument SwiftUI has no overload for.

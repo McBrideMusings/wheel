@@ -10,7 +10,7 @@ import SwiftUI
 // resizable (an Image's), scaledToFit, scaledToFill: true; aspectRatio: {ratio?, contentMode: fit | fill};
 // fixedSize: true | {horizontal, vertical}; overlay: {stroke: colour,
 // cornerRadius}; clipShape: {cornerRadius} or {topLeadingRadius, topTrailingRadius, bottomLeadingRadius, bottomTrailingRadius} (each absent one 0); textFieldStyle: automatic, plain or roundedBorder; opacity; lineLimit; truncationMode (head, middle, tail); multilineTextAlignment; textSelection; textCase; tracking; help;
-// disabled, accessibilityLabel; hoverEffect: "highlight" (a rounded fill while the pointer is over an enabled control: SwiftUI's own
+// disabled, accessibilityLabel; accessibilityAddTraits: one trait name or a list, SwiftUI's; hoverEffect: "highlight" (a rounded fill while the pointer is over an enabled control: SwiftUI's own
 // effect on iOS, drawn here on macOS, where SwiftUI has none) or "none" (no hover feedback, the default one included: see
 // `paneHover`); pointerStyle: "link" (the pointing-hand cursor, macOS); onHover: a table raised with `hovering` each time the
 // pointer enters or leaves the view; animation: {curve (linear, easeIn, easeOut, easeInOut), duration, delay, value} animates
@@ -386,6 +386,7 @@ struct PaneModifiers: ViewModifier {
         case "tracking": if let n = arg.numberValue { return AnyView(v.tracking(n)) }
         case "help": if let s = arg.stringValue { return AnyView(v.help(s)) }
         case "accessibilityLabel": if let s = arg.stringValue { return AnyView(v.accessibilityLabel(s)) }
+        case "accessibilityAddTraits": if let traits = paneTraits(arg) { return AnyView(v.accessibilityAddTraits(traits)) }
         case "hoverEffect":
             if arg.stringValue == "highlight" {
                 #if os(macOS)
@@ -529,6 +530,24 @@ func paneShortcut(_ arg: JSONValue) -> KeyboardShortcut? {
     guard let d = arg.dictionaryValue, let key = paneKey(d["key"]?.stringValue) else { return nil }
     guard let mods = d["modifiers"] else { return KeyboardShortcut(key, modifiers: .command) }
     return paneEventModifiers(mods).map { KeyboardShortcut(key, modifiers: $0) }
+}
+
+/// `accessibilityAddTraits`' argument, one SwiftUI trait name or a list; nil when any name is not SwiftUI's.
+func paneTraits(_ arg: JSONValue) -> AccessibilityTraits? {
+    let known: [String: AccessibilityTraits] = [
+        "allowsDirectInteraction": .allowsDirectInteraction, "causesPageTurn": .causesPageTurn, "isButton": .isButton, "isHeader": .isHeader,
+        "isImage": .isImage, "isKeyboardKey": .isKeyboardKey, "isLink": .isLink, "isModal": .isModal, "isSearchField": .isSearchField,
+        "isSelected": .isSelected, "isStaticText": .isStaticText, "isSummaryElement": .isSummaryElement, "isTabBar": .isTabBar,
+        "isToggle": .isToggle, "playsSound": .playsSound, "startsMediaSession": .startsMediaSession, "updatesFrequently": .updatesFrequently,
+    ]
+    let names: [String]
+    if let one = arg.stringValue { names = [one] } else if case let .array(list) = arg { names = list.compactMap(\.stringValue); if names.count != list.count { return nil } } else { return nil }
+    var set: AccessibilityTraits = []
+    for name in names {
+        guard let t = known[name] else { return nil }
+        set.formUnion(t)
+    }
+    return set
 }
 
 /// A gesture modifier's `{<Gesture> = {...}}`: the gesture's name and its table; nil unless it holds exactly one.

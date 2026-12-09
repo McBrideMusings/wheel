@@ -573,6 +573,8 @@ local function modifiers_class(state, data)
         mrow("disabled", "true", put("Button", nil, { child = txt("Disabled button"), action = act(), modifiers = { { disabled = true } } })),
         mrow("tint", "a colour name", put("Button", nil, { child = txt("Confirm"), variant = "primary", action = act(), modifiers = { { tint = "green" } } })),
         mrow("help, accessibilityLabel", "a string", put("Button", nil, { child = put("Icon", nil, { name = "play.fill" }), action = act(), modifiers = { { help = "Run build" }, { accessibilityLabel = "Run build" } } })),
+        mrow("accessibilityAddTraits", "one SwiftUI trait name or a list (isButton, isHeader, isImage, isLink, isModal, isSelected, isToggle and the rest): what VoiceOver announces the view as; on the Mac a role, isModal the nearest one (a dialog), and the traits with no role (playsSound, updatesFrequently and the like) change nothing",
+            mod("Section title", { accessibilityAddTraits = "isHeader" }, { accessibilityLabel = "Gallery section" })),
         mrow("(no hoverEffect)", "every control shows hover, pressed and focus with no call to the script; a borderless Button lights a rounded fill on macOS", row({
             put("Button", nil, { key = "hover-default", child = txt("Hover me"), variant = "borderless", action = act(), modifiers = { { padding = { 2, 5 } } } }),
             put("Button", nil, { child = txt("Bordered"), action = act() }),
