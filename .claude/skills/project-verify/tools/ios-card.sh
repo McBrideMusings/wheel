@@ -23,7 +23,7 @@ printf '[remote]\nlisten = "127.0.0.1:%s"\n' "$RPORT" >>"$INST/wheel.toml"
 start_daemon --state-file "$SCR/spaces.json"
 
 mkdir -p "$SCR/proj"
-S="$(w space new "$SCR/proj")"
+S="$(w space new --dir "$SCR/proj")"
 PA="$(w space ls | jq -r --arg s "$S" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id')"
 w pane start "$PA" agent >/dev/null
 PB="$(w pane split "$PA" right)"

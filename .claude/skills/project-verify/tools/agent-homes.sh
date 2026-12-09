@@ -15,7 +15,7 @@ asks() { [ -f "$RUNS" ] && wc -l <"$RUNS" | tr -d ' ' || echo 0; }
 use_fake_agent
 DAEMON_SHELL="$FAKE_SHELL" start_daemon
 
-S="$(w space new "$PROJ")"
+S="$(w space new --dir "$PROJ")"
 P1="$(w space ls --json | plutil -extract 0.panes.0 raw -o - -- -)"
 P2="$(w pane split "$P1" right)"
 P3="$(w pane split "$P2" down)"

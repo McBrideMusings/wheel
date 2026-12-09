@@ -13,7 +13,7 @@ start_daemon --state-file "$SCR/spaces.json"
 mkdir -p "$SCR/alpha/site" "$SCR/beta"
 printf '<html><body style="margin:0;height:100vh">page</body></html>\n' >"$SCR/alpha/site/index.html"
 printf '[artifacts.site]\npath = "site"\n' >"$SCR/alpha/wheel.toml"
-A="$(w space new "$SCR/alpha")"
+A="$(w space new --dir "$SCR/alpha")"
 launch_app
 wait_st --arg s "$A" '.active == $s' 20
 AGENT="$(st --arg s "$A" '.spaces[] | select(.id==$s) | .panes[0]')"
@@ -69,7 +69,7 @@ app_post "/action?id=zoom-pane" >/dev/null
 wait_st '.grid_motion.zoomed == null and (.grid_motion.moving | not)' 5
 
 # A little window: a click in its other pane focuses that pane there.
-B="$(w space new "$SCR/beta")"
+B="$(w space new --dir "$SCR/beta")"
 BT="$(w space ls | jq -r --arg s "$B" '[.spaces[] | select(.id==$s) | .root | .. | select(.node? == "pane")][0].id')"
 w pane kind "$BT" terminal >/dev/null
 BW="$(w pane split "$BT" right)"

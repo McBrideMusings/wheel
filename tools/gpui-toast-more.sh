@@ -41,7 +41,7 @@ for _ in $(seq 1 100); do
 done
 w() { env -u WHEEL_SPACE -u WHEEL_PANE "$WHEEL" --url "ws://127.0.0.1:$PORT/ws" --token-file "$T/support/token" "$@"; }
 AUTH="Authorization: Bearer $(cat "$T/support/token")"
-SPACE=$(w space new "$T/proj")
+SPACE=$(w space new --dir "$T/proj")
 
 env -u WHEEL_SPACE -u WHEEL_PANE WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$PORT/ws" \
   WHEEL_TOKEN_FILE="$T/support/token" WHEEL_CLIENT_SPACE="$SPACE" \

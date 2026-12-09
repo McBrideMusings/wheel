@@ -14,7 +14,7 @@ export HOME="$SCR/home"
 export WHEEL_SPACE_DIR=/stale/space/dir
 use_fake_agent
 start_daemon
-w space new "$SCR" >/dev/null
+w space new --dir "$SCR" >/dev/null
 SPACE="$(w status | jget spaces.0.id)"
 P="$(w status | jget spaces.0.root.id)"
 

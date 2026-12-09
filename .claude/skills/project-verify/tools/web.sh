@@ -20,7 +20,7 @@ start_daemon --state-file "$STATE"
 
 http() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 
-w space new "$PROJ" >/dev/null
+w space new --dir "$PROJ" >/dev/null
 # The artifact verbs resolve a project artifact against a space, and the daemon has no active one
 # (ADR-0022): outside a pane the CLI takes the space from WHEEL_SPACE, as a page's run does.
 export WHEEL_SPACE="$(w space ls | jget spaces.0.id)"

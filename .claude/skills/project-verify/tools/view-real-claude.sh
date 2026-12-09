@@ -22,7 +22,7 @@ PROJ="$SCR/proj"
 mkdir -p "$PROJ"
 start_daemon --state-file "$SCR/state.json"
 
-w space new "$PROJ" >/dev/null
+w space new --dir "$PROJ" >/dev/null
 P="$(w space ls | jget spaces.0.root.id)"
 w pane start "$P" terminal >/dev/null
 

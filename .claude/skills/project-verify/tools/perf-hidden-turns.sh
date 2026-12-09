@@ -24,7 +24,7 @@ use_fake_agent
 start_daemon --state-file "$SCR/spaces.json"
 for s in $(seq 1 "$SPACES"); do
   mkdir -p "$SCR/proj$s"
-  S="$(w space new "$SCR/proj$s")"
+  S="$(w space new --dir "$SCR/proj$s")"
   [ "$s" = 1 ] && FIRST_SPACE="$S"
   ALL+=("$S")
   A="$(w space ls | jq -r --arg s "$S" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id')"

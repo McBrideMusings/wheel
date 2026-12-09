@@ -10,7 +10,7 @@ trap cleanup EXIT
 start_daemon --state-file "$SCR/spaces.json"
 mkspaces() {
   local i d
-  for i in $(seq 1 "$1"); do d="$SCR/proj$i"; mkdir -p "$d"; w space new "$d"; done
+  for i in $(seq 1 "$1"); do d="$SCR/proj$i"; mkdir -p "$d"; w space new --dir "$d"; done
 }
 IDS=($(mkspaces 2))
 A=${IDS[0]} B=${IDS[1]}

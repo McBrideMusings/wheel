@@ -81,7 +81,7 @@ printf 'return { init = function() return {} end, update = function(s) return s 
   > "$T/proj/.wheel/plugins/board/views/main.luau"
 printf 'return { init = function() return {} end, update = function(s) return s end, view = function() return ui.Text("clock view") end }\n' \
   > "$T/proj/.wheel/plugins/clock/views/main.luau"
-SPACE=$(w space new "$T/proj")
+SPACE=$(w space new --dir "$T/proj")
 AGENT=$(w pane ls | awk -v s="$SPACE" '$1 == s {print $2; exit}')
 w pane start "$AGENT" agent --agent claude > "$T/start.txt" 2>&1
 

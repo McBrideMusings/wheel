@@ -14,7 +14,7 @@ LOOK=gpui
 
 start_daemon --state-file "$SCR/spaces.json"
 mkdir -p "$SCR/proj1"
-S1="$(w space new "$SCR/proj1")"
+S1="$(w space new --dir "$SCR/proj1")"
 LONG="Shows every build the swarm has run today with its result, the worker that ran it, how long it took and the commit it built, refreshed each minute."
 
 w artifact new described --space "$S1" --description "Shows the swarm's builds." >/dev/null

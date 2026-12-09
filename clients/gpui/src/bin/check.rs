@@ -4466,7 +4466,7 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
         let dir = output.join(format!("sidebar-space-{n}"));
         std::fs::create_dir_all(&dir)?;
         let name = format!("sb{n}");
-        let (ok, out, err) = run_pumped(&["space", "new", &dir.to_string_lossy(), "--name", &name, "--session", &first_session_id], &mut connection, &mut layouts, window, cx).await?;
+        let (ok, out, err) = run_pumped(&["space", "new", "--dir", &dir.to_string_lossy(), "--name", &name, "--session", &first_session_id], &mut connection, &mut layouts, window, cx).await?;
         ensure!(ok, "wheel space new {name} failed: {err}");
         made.push(out.lines().last().unwrap_or_default().trim().to_owned());
     }
@@ -5042,7 +5042,7 @@ async fn agents_surface(run: Run, agent_pane: String, agent_name: String, cli_pa
     let (ok, out, err) = run_pumped(&["session", "new", "Away"], &mut connection, &mut layouts, window, cx).await?;
     ensure!(ok, "wheel session new failed: {err}");
     let away_session = out.trim().to_owned();
-    let (ok, out, err) = run_pumped(&["space", "new", &away_dir.to_string_lossy(), "--name", "away", "--session", &away_session, "--background"], &mut connection, &mut layouts, window, cx).await?;
+    let (ok, out, err) = run_pumped(&["space", "new", "--dir", &away_dir.to_string_lossy(), "--name", "away", "--session", &away_session, "--background"], &mut connection, &mut layouts, window, cx).await?;
     ensure!(ok, "wheel space new in {away_session} failed: {err}");
     let away_space = out.trim().to_owned();
     let (ok, out, err) = run_pumped(&["space", "ls", "--json"], &mut connection, &mut layouts, window, cx).await?;
@@ -5257,7 +5257,7 @@ async fn second_window_and_space_drags(run: Run, saved_file: PathBuf, native_pan
     ensure!(frame_of(&native2).first().is_some_and(|x| (x - f2[0]).abs() <= 1.), "window 2 did not move back beside window 1: {:?}", frame_of(&native2));
     let drag_dir = std::env::temp_dir().join(format!("wheel-gpui-space-drag-{}", std::process::id()));
     std::fs::create_dir_all(&drag_dir)?;
-    let (ok, out, err) = run_pumped(&["space", "new", &drag_dir.to_string_lossy(), "--name", "dragged"], &mut connection, &mut layouts, window, cx).await?;
+    let (ok, out, err) = run_pumped(&["space", "new", "--dir", &drag_dir.to_string_lossy(), "--name", "dragged"], &mut connection, &mut layouts, window, cx).await?;
     ensure!(ok, "wheel space new for the drag failed: {err}");
     let dragged = out.trim().to_owned();
     let (ok, out, err) = run_pumped(&["space", "move", &dragged, &id1], &mut connection, &mut layouts, window, cx).await?;
@@ -5497,7 +5497,7 @@ async fn pane_drag_out_of_window(run: Run, f1: Vec<f32>, f2: Vec<f32>, id1: Stri
         let pane_lines = |h: ClientWindow, cx: &mut AsyncApp| -> Result<Vec<String>> { Ok(h.update(cx, |c, _, _| c.toast_log.iter().filter(|l| l.contains("pane drag") || l.contains("little window")).rev().take(12).cloned().collect())?) };
         let pane_dir = std::env::temp_dir().join(format!("wheel-gpui-pane-away-{}", std::process::id()));
         std::fs::create_dir_all(&pane_dir)?;
-        let (ok, out, err) = run_pumped(&["space", "new", &pane_dir.to_string_lossy(), "--name", "paneaway"], &mut connection, &mut layouts, window, cx).await?;
+        let (ok, out, err) = run_pumped(&["space", "new", "--dir", &pane_dir.to_string_lossy(), "--name", "paneaway"], &mut connection, &mut layouts, window, cx).await?;
         ensure!(ok, "wheel space new for the pane drag failed: {err}");
         let away_space = out.trim().to_owned();
         let (ok, out, err) = run_pumped(&["space", "move", &away_space, &id1], &mut connection, &mut layouts, window, cx).await?;
@@ -5805,7 +5805,7 @@ async fn window_commands(run: Run, first_session: Option<String>, id1: String, c
     // `wheel space move` puts a new space in the named window's session and shows it there.
     let dir = std::env::temp_dir().join(format!("wheel-gpui-window-move-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
-    let (ok, out, err) = run_pumped(&["space", "new", &dir.to_string_lossy(), "--name", "moved"], &mut connection, &mut layouts, window, cx).await?;
+    let (ok, out, err) = run_pumped(&["space", "new", "--dir", &dir.to_string_lossy(), "--name", "moved"], &mut connection, &mut layouts, window, cx).await?;
     ensure!(ok, "wheel space new failed: {err}");
     let moved = out.trim().to_owned();
     // wheeld forwards the move to one of the windows, which resolves the name against the spaces it holds: wait until each has the new one's broadcast.
@@ -9271,7 +9271,7 @@ async fn pane_grid(run: Run, first_session_id: String, mut debug: wheel_gpui::de
     }
     let grid_dir = std::env::temp_dir().join(format!("wheel-gpui-grid-{}", std::process::id()));
     std::fs::create_dir_all(&grid_dir)?;
-    let (ok, out, err) = run_pumped(&["space", "new", &grid_dir.to_string_lossy(), "--name", "grid", "--session", &first_session_id], &mut connection, &mut layouts, window, cx).await?;
+    let (ok, out, err) = run_pumped(&["space", "new", "--dir", &grid_dir.to_string_lossy(), "--name", "grid", "--session", &first_session_id], &mut connection, &mut layouts, window, cx).await?;
     ensure!(ok, "wheel space new grid failed: {err}");
     let grid = out.trim().to_owned();
     let (ok, _, err) = run_pumped(&["space", "focus", &grid], &mut connection, &mut layouts, window, cx).await?;
@@ -11414,7 +11414,7 @@ async fn pane_rig_open(side: &Side, pumper: ClientWindow, connection: &mut Conne
     let back = side.h.update(cx, |c, _, _| c.space_id().map(str::to_owned))?;
     let dir = std::env::temp_dir().join(format!("wheel-gpui-pane-rig-{}-{}", std::process::id(), side.id));
     std::fs::create_dir_all(&dir)?;
-    let (ok, out, err) = run_pumped(&["space", "new", &dir.to_string_lossy(), "--name", "panerig"], connection, layouts, pumper, cx).await?;
+    let (ok, out, err) = run_pumped(&["space", "new", "--dir", &dir.to_string_lossy(), "--name", "panerig"], connection, layouts, pumper, cx).await?;
     ensure!(ok, "wheel space new for the pane rig failed: {err}");
     let space = out.trim().to_owned();
     let (ok, out, err) = run_pumped(&["space", "move", &space, &side.id], connection, layouts, pumper, cx).await?;
@@ -11463,7 +11463,7 @@ async fn pane_rig_close(side: &Side, rig: PaneRig, pumper: ClientWindow, connect
 async fn pane_spare_open(side: &Side, pumper: ClientWindow, connection: &mut Connection, layouts: &mut usize, cx: &mut AsyncApp) -> Result<(String, PathBuf)> {
     let dir = std::env::temp_dir().join(format!("wheel-gpui-pane-spare-{}-{}", std::process::id(), side.id));
     std::fs::create_dir_all(&dir)?;
-    let (ok, out, err) = run_pumped(&["space", "new", &dir.to_string_lossy(), "--name", "panespare"], connection, layouts, pumper, cx).await?;
+    let (ok, out, err) = run_pumped(&["space", "new", "--dir", &dir.to_string_lossy(), "--name", "panespare"], connection, layouts, pumper, cx).await?;
     ensure!(ok, "wheel space new for the spare space failed: {err}");
     let space = out.trim().to_owned();
     let (ok, out, err) = run_pumped(&["space", "move", &space, &side.id], connection, layouts, pumper, cx).await?;

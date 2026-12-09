@@ -55,7 +55,7 @@ printf '# Heading\n\nSome **bold** text\n' >"$PROJ/notes.md"
 ffmpeg -loglevel error -f lavfi -i sine=frequency=440 -t 10 -c:a aac "$PROJ/tone.m4a"
 g() { git -C "$PROJ" -c user.name=t -c user.email=t@t "$@"; }
 g init -q -b main && g add -A && g commit -q -m first
-W="$(w space new "$PROJ")"
+W="$(w space new --dir "$PROJ")"
 P1="$(w space ls | jq -r --arg s "$W" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id')"
 w pane kind "$P1" files --dir "$PROJ" >/dev/null
 check "the pane is a Files pane" test "$(w space ls | jq -r --arg p "$P1" '.. | objects | select(.id? == $p) | .kind')" = files

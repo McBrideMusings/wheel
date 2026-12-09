@@ -1622,7 +1622,7 @@ impl AppState {
         match resolved {
             Some((_, cwd)) => Ok((Path::new(&cwd).join(FILE), Some(PathBuf::from(cwd)))),
             None => Err(
-                "no space to resolve a project setting against; make one with `wheel space new <dir>`, name one with --space, or write this machine's file with --machine"
+                "no space to resolve a project setting against; make one with `wheel space new [--dir <dir>]`, name one with --space, or write this machine's file with --machine"
                     .into(),
             ),
         }

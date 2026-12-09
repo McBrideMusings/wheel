@@ -37,7 +37,7 @@ start_daemon --state-file "$SCR/spaces.json" --usage-fixture "$FIX"
 w config set usage.agents claude,codex --machine >/dev/null
 w config set usage.labels folder,billing --machine >/dev/null
 mkdir -p "$SCR/a"
-w space new "$SCR/a" >/dev/null
+w space new --dir "$SCR/a" >/dev/null
 
 # strip_rows <agent> <account>: the ids of the rows the strip draws for that account.
 strip_rows() { st -c --arg a "$1" --arg n "$2" '[.usage.strip[] | select(.agent==$a and .account==$n) | .rows[] | .id]'; }

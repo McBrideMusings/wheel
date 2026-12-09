@@ -19,7 +19,7 @@ shown() { st '.window_info.windows.windows[0].active'; }
 focus_of() { st '.focus_key'; }
 
 # A background space: in no window, and the screen still shows what it showed.
-B="$(w space new "$SCR/proj1" --name "proj1 swarm" --background)"
+B="$(w space new --dir "$SCR/proj1" --name "proj1 swarm" --background)"
 sleep 1
 eq "the new space is a background space" "$(bg_has "$B")" "true"
 eq "the window still holds only the first space" "$(win_spaces)" "[\"$S1\"]"
@@ -43,7 +43,7 @@ w pane close "$P1" >/dev/null
 check "closing its last pane closes the background space" poll 10 gone "$B"
 
 # A background space whose one pane only became empty keeps it.
-B2="$(w space new "$SCR/proj1" --name "kind check" --background)"
+B2="$(w space new --dir "$SCR/proj1" --name "kind check" --background)"
 sleep 1
 P3="$(pane_of "$B2")"
 w pane start "$P3" terminal >/dev/null
@@ -52,7 +52,7 @@ sleep 2
 eq "a background space whose pane became empty stays" "$(gone "$B2" && echo gone || echo kept)" "kept"
 
 # Nothing but an explicit focus shows a space or focuses a pane (ADR-0014).
-T="$(w space new "$SCR/proj1" --name "tab check")"
+T="$(w space new --dir "$SCR/proj1" --name "tab check")"
 check "a new space joins the focused window as a tab" wait_st ".window_info.windows.windows[0].spaces | map(.id) | index(\"$T\") != null" 10
 eq "and the window still shows the first space" "$(shown)" "$S1"
 PT="$(pane_of "$T")"
@@ -64,7 +64,7 @@ eq "a split in another space leaves the first space shown" "$(shown)" "$S1"
 eq "and leaves its focused pane focused" "$(focus_of)" "$FOCUS1"
 eq "and the first space keeps its pane" "$(pane_of "$S1")" "$PS1"
 eq "and leaves the other space's first pane where it was" "$(pane_of "$T")" "$PT"
-F="$(w space new "$SCR/proj1" --name "focus check" --focus)"
+F="$(w space new --dir "$SCR/proj1" --name "focus check" --focus)"
 check "space new --focus shows the new space" wait_st ".window_info.windows.windows[0].active == \"$F\"" 10
 PF="$(pane_of "$F")"
 PF2="$(w pane split "$PF" right --focus)"

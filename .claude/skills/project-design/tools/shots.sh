@@ -46,24 +46,24 @@ setup() {
   FOCUS=""; FOLD_SESSION=""
   case "$state" in
     window:no-spaces) ;;
-    window:empty-pane) FOCUS="$(w space new "$d")" ;;
+    window:empty-pane) FOCUS="$(w space new --dir "$d")" ;;
     window:grid|window:sidebar-open|window:add-host|window:add-host-error|window:add-host-code)
-      s="$(w space new "$d")"; p="$(pane_of "$s")"
+      s="$(w space new --dir "$d")"; p="$(pane_of "$s")"
       w pane split "$p" right >/dev/null
       p2="$(w space ls | jq -r --arg s "$s" --arg p "$p" '[.spaces[] | select(.id==$s) | .root | .. | objects | select(.node=="pane") | .id | select(. != $p)] | first')"
       w pane start "$p" terminal >/dev/null
       w pane start "$p2" agent --message "hello" >/dev/null
       FOCUS="$s" ;;
     window:sidebar-sessions)
-      s="$(w space new "$d")"; w space new "$d" >/dev/null
+      s="$(w space new --dir "$d")"; w space new --dir "$d" >/dev/null
       n2="$(w session new second | tr -d '[:space:]')"
-      for _ in 1 2; do w session move "$(w space new "$d")" "$n2" >/dev/null; done
+      for _ in 1 2; do w session move "$(w space new --dir "$d")" "$n2" >/dev/null; done
       FOLD_SESSION="$n2"; FOCUS="$s" ;;
-    chat:empty)    s="$(w space new "$d")"; w pane start "$(pane_of "$s")" agent >/dev/null; FOCUS="$s" ;;
-    chat:finished) s="$(w space new "$d")"; w pane start "$(pane_of "$s")" agent --message "hello" >/dev/null; FOCUS="$s" ;;
-    chat:working)  s="$(w space new "$d")"; p="$(pane_of "$s")"; w pane start "$p" agent >/dev/null
+    chat:empty)    s="$(w space new --dir "$d")"; w pane start "$(pane_of "$s")" agent >/dev/null; FOCUS="$s" ;;
+    chat:finished) s="$(w space new --dir "$d")"; w pane start "$(pane_of "$s")" agent --message "hello" >/dev/null; FOCUS="$s" ;;
+    chat:working)  s="$(w space new --dir "$d")"; p="$(pane_of "$s")"; w pane start "$p" agent >/dev/null
                    bg w agent send "$p" "work slowly 600" >/dev/null 2>&1; FOCUS="$s" ;;
-    chat:request)  s="$(w space new "$d")"; p="$(pane_of "$s")"; w pane start "$p" agent >/dev/null
+    chat:request)  s="$(w space new --dir "$d")"; p="$(pane_of "$s")"; w pane start "$p" agent >/dev/null
                    bg w agent send "$p" "permission please" >/dev/null 2>&1; FOCUS="$s" ;;
   esac
 }

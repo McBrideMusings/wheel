@@ -7,7 +7,7 @@ trap cleanup EXIT
 
 start_daemon --state-file "$SCR/spaces.json"
 for n in plex-db-ex reddit-poker wheel; do mkdir -p "$SCR/$n"; done
-A="$(w space new "$SCR/plex-db-ex")" B="$(w space new "$SCR/reddit-poker")" C="$(w space new "$SCR/wheel")"
+A="$(w space new --dir "$SCR/plex-db-ex")" B="$(w space new --dir "$SCR/reddit-poker")" C="$(w space new --dir "$SCR/wheel")"
 
 # With no Mac app attached the window commands fail and say so; space commands do not need it.
 expect_exit_out 6 "no Mac app attached" "window ls fails with no app" w window ls

@@ -25,7 +25,7 @@ use_fake_agent
 printf '[remote]\nlisten = "%s:%s"\n' "$BIND" "$RPORT" >>"$INST/wheel.toml"
 start_daemon --state-file "$SCR/spaces.json"
 mkdir -p "$SCR/a"
-w space new "$SCR/a" >/dev/null
+w space new --dir "$SCR/a" >/dev/null
 
 UDID="$("$SIM" acquire)"
 xcrun simctl uninstall "$UDID" "$BUNDLE" >/dev/null 2>&1

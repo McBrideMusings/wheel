@@ -802,10 +802,13 @@ enum SpaceCommand {
     /// Print each space's status (needs_you, stopped, working or idle) and its waiting count,
     /// then one indented line per pane.
     Status,
-    /// Make a space for a directory and print its id.
+    /// Make a space and print its id. Its first pane starts in the home folder of the machine
+    /// running wheeld, or in `--dir`.
     New {
-        cwd: PathBuf,
-        /// Defaults to the directory's name.
+        /// The folder the first pane starts in. Defaults to home.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Defaults to the first pane's folder name, else `Space N`.
         #[arg(long)]
         name: Option<String>,
         /// Ask every client to show the new space. Without it the Mac app adds the space to the
@@ -824,7 +827,7 @@ enum SpaceCommand {
         #[arg(long)]
         session: Option<String>,
     },
-    /// Print the directories spaces were made for, newest first.
+    /// Print the folders panes were opened in, newest first.
     Recent {
         /// Print them as a JSON array of {dir, opened_ms}.
         #[arg(long)]
@@ -912,7 +915,8 @@ enum PaneCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Split a pane and print the new (empty) pane's id. With no side, the `panes.placement`
+    /// Split a pane and print the new (empty) pane's id. The new pane starts in the split pane's
+    /// folder. With no side, the `panes.placement`
     /// setting chooses it and the output reads `<new pane> placed by <strategy>`.
     Split {
         pane: String,
@@ -1075,7 +1079,7 @@ enum PaneCommand {
         #[arg(long)]
         sandbox: Option<String>,
         /// For an agent: the directory it runs in, an absolute path to an existing directory, such
-        /// as a git worktree. Without it, its space's directory. The pane keeps it across restarts.
+        /// as a git worktree. Without it, the pane's own folder. The pane keeps it across restarts.
         /// To start a worker in a worktree and message it: `wheel pane split <pane> right
         /// --background` prints a new pane id, `wheel pane start <new> agent --dir <worktree>
         /// --message "<task>"` starts the agent in it, `wheel agent send <new> "<text>"` messages
@@ -5955,17 +5959,17 @@ fn absolute(path: &std::path::Path) -> Result<String, Fail> {
 
 async fn space_new(
     conn: &mut Conn,
-    cwd: PathBuf,
+    dir: Option<PathBuf>,
     name: Option<String>,
     focus: bool,
     background: bool,
     pane: Option<String>,
     session: Option<String>,
 ) -> Result<(), Fail> {
-    let cwd = absolute(&cwd)?;
+    let cwd = dir.as_deref().map(absolute).transpose()?;
     create(conn, |req| ClientMsg::SpaceCreate {
         req: Some(req),
-        cwd: Some(cwd),
+        cwd,
         name,
         focus,
         background,
@@ -6075,13 +6079,13 @@ async fn space(conn: &mut Conn, command: SpaceCommand) -> Result<(), Fail> {
         SpaceCommand::Ls { json } => space_ls(conn, json).await,
         SpaceCommand::Status => space_status(conn).await,
         SpaceCommand::New {
-            cwd,
+            dir,
             name,
             focus,
             background,
             pane,
             session,
-        } => space_new(conn, cwd, name, focus, background, pane, session).await,
+        } => space_new(conn, dir, name, focus, background, pane, session).await,
         SpaceCommand::Recent { json } => dir_recent(conn, json).await,
         SpaceCommand::Browse { path, json } => space_browse(conn, path, json).await,
         SpaceCommand::Close { id } => {

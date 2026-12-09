@@ -25,9 +25,9 @@ print("" if d is None else str(d.get(sys.argv[2], "")).lower())' "$1" "$2"
 }
 first_pane() { w space ls --json | python3 -c 'import json,sys; print([s for s in json.load(sys.stdin) if s["id"]==sys.argv[1]][0]["panes"][0])' "$1"; }
 
-HOME_SPACE="$(w space new /tmp)"
+HOME_SPACE="$(w space new --dir /tmp)"
 OTHER="$(w session new other)"
-AWAY="$(w space new /tmp)"
+AWAY="$(w space new --dir /tmp)"
 w session move "$AWAY" "$OTHER" >/dev/null
 SOURCE="$(first_pane "$AWAY")"
 w pane start "$SOURCE" terminal >/dev/null

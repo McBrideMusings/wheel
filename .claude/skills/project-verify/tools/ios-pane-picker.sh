@@ -15,7 +15,7 @@ start_daemon --state-file "$SCR/spaces.json"
 
 mkdir -p "$SCR/wheel/.wheel/plugins"
 ln -s "$REPO/plugins/gallery" "$SCR/wheel/.wheel/plugins/gallery"
-S="$(w space new "$SCR/wheel")"
+S="$(w space new --dir "$SCR/wheel")"
 P="$(w space ls | jq -r --arg s "$S" '[.spaces[] | select(.id==$s) | .root | .. | select(.node? == "pane")][0].id')"
 for a in bead-board voice-beads dash; do (cd "$SCR/wheel" && w artifact new "$a" --space "$S" >/dev/null); done
 

@@ -101,8 +101,8 @@ mkdir -p "$T/bhome"
 printf 'in B home\n' > "$T/bhome/home-notes.txt"
 HOME="$T/bhome" start "$T/b" "$BL" "$BR"
 B_ID=$(on "$T/b" "$BL" status --json | field "d['host']['id']")
-SA=$(on "$T/a" "$AL" space new "$T" --name on-a)
-SB=$(on "$T/b" "$BL" space new "$P" --name on-b)
+SA=$(on "$T/a" "$AL" space new --dir "$T" --name on-a)
+SB=$(on "$T/b" "$BL" space new --dir "$P" --name on-b)
 PF=$(on "$T/b" "$BL" pane ls | awk -v s="$SB" '$1 == s {print $2; exit}')
 on "$T/b" "$BL" pane kind "$PF" files --dir "$P" > /dev/null
 PG=$(on "$T/b" "$BL" pane split "$PF" right)

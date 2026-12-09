@@ -13,7 +13,7 @@ LOOK=system
 use_fake_agent
 start_daemon --state-file "$SCR/spaces.json"
 mkdir -p "$SCR/alpha"
-w space new "$SCR/alpha" >/dev/null
+w space new --dir "$SCR/alpha" >/dev/null
 launch_app
 wait_st '.windows | length == 1 and (.windows[0].spaces | length == 1)' 20
 

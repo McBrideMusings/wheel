@@ -90,8 +90,8 @@ AL=$(port); BL=$(port); BR=$(port); DEBUG=$(port)
 start "$T/a" "$AL"
 start "$T/b" "$BL" "$BR"
 B_ID=$(on "$T/b" "$BL" status --json | field "d['host']['id']")
-SA=$(on "$T/a" "$AL" space new "$T" --name only-on-a)
-SB=$(on "$T/b" "$BL" space new "$T" --name only-on-b)
+SA=$(on "$T/a" "$AL" space new --dir "$T" --name only-on-a)
+SB=$(on "$T/b" "$BL" space new --dir "$T" --name only-on-b)
 
 # launch_app <log> [args…]: the hidden app on A, its pid in APP_PID, waited on until its debug server answers.
 launch_app() {
@@ -281,7 +281,7 @@ PY
 B_PID=${PIDS[1]}
 kill -STOP "$B_PID"
 debug POST "/sidebarpress?window=$W1&host=$B_ID&space=$SB" > /dev/null
-SA2=$(on "$T/a" "$AL" space new "$T" --name made-while-waiting)
+SA2=$(on "$T/a" "$AL" space new --dir "$T" --name made-while-waiting)
 for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "'$SA2' in [s['id'] for s in d['spaces']]")" = True ] && break; sleep 0.2; done
 [ "$(debug GET "/state?window=$W1" | field "(d['window_server'], '$SA2' in [s['id'] for s in d['spaces']])")" = "('local', True)" ] && pass "waiting on B, the window still hears A (a new space reached it)" || fail "waiting on B: $(debug GET "/state?window=$W1" | field "(d['window_server'], [s['id'] for s in d['spaces']])")"
 debug POST "/sidebarpress?window=$W1&host=local&space=$SA" > /dev/null
@@ -291,7 +291,7 @@ sleep 2
 # A focus request on A while the switch waits is not the person's choice: the switch goes on. A
 # second window, which has not loaded B either; it presses B's second space, so a first visit lands
 # on the space pressed.
-SB2=$(on "$T/b" "$BL" space new "$T" --name second-on-b)
+SB2=$(on "$T/b" "$BL" space new --dir "$T" --name second-on-b)
 debug POST "/action?id=new-window" > /dev/null
 W4=
 for _ in $(seq 1 50); do
@@ -520,7 +520,7 @@ fi
 
 # A little window is recorded as one, never also as a main window that a relaunch would open.
 saved_counts() { python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(len(d.get('windows', [])), len(d.get('littles', [])))" "$T/windows.json" 2>/dev/null; }
-SL=$(on "$T/a" "$AL" space new "$T" --name in-a-little-window)
+SL=$(on "$T/a" "$AL" space new --dir "$T" --name in-a-little-window)
 W=$(debug GET /state | field "d['window']")
 sleep 1
 read -r MAINS _ <<< "$(saved_counts)"

@@ -7,7 +7,7 @@ trap 'app_cleanup; cleanup' EXIT
 
 PROJ="$SCR/proj"; mkdir -p "$PROJ"
 start_daemon --state-file "$SCR/spaces.json"
-S="$(w space new "$PROJ")"
+S="$(w space new --dir "$PROJ")"
 P="$(w space ls | jget spaces.0.root.id)"
 w pane kind "$P" terminal >/dev/null
 T="$(w space ls | jget spaces.0.root.term)"

@@ -6,7 +6,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 P1="$SCR/proj1"; mkdir -p "$P1"
 start_daemon --state-file "$SCR/spaces.json"
-S="$(w space new "$P1")"
+S="$(w space new --dir "$P1")"
 
 cat >"$INST/wheel.toml" <<'EOF'
 [[title.button]]

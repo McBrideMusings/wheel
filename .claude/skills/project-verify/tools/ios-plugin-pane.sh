@@ -24,7 +24,7 @@ PROJ="$SCR/proj"
 PKG="$PROJ/.wheel/plugins/sample"
 mkdir -p "$PKG"
 cp "$REPO/daemon/plugins/sample/wheel-plugin.toml" "$REPO/daemon/plugins/sample/main.luau" "$PKG/"
-w space new "$PROJ" >/dev/null
+w space new --dir "$PROJ" >/dev/null
 PANE="$(w space ls --json | jget 0.panes.0)"
 w pane kind "$PANE" plugin --plugin sample --plugin-pane counter >/dev/null
 

@@ -64,7 +64,7 @@ FOLLOW_PID=$!
 PIDS+=("$FOLLOW_PID")
 sleep 1
 
-SPACE=$(w space new "$T/proj")
+SPACE=$(w space new --dir "$T/proj")
 PANE=$(w pane ls | awk -v s="$SPACE" '$1 == s {print $2; exit}')
 w pane start "$PANE" agent --agent claude --message hello > "$T/start.txt" 2>&1
 has_event 10 "$T/events.jsonl" turn_start && pass "turn_start printed" || fail "turn_start printed: $(cat "$T/events.jsonl")"

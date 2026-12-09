@@ -25,7 +25,7 @@ FAKEHOME="$(cd "$SCR" && pwd -P)/home"
 mkdir -p "$FAKEHOME/Projects/wheel/daemon" "$FAKEHOME/Projects/wharf" "$FAKEHOME/Projects/notes"
 HOME="$FAKEHOME" start_daemon --state-file "$SCR/spaces.json"
 w config set --machine spaces.roots "~/Projects" >/dev/null
-w space new "$FAKEHOME/Projects/notes" >/dev/null
+w space new --dir "$FAKEHOME/Projects/notes" >/dev/null
 
 UDID="$("$SIM" acquire)"
 xcrun simctl uninstall "$UDID" "$BUNDLE" >/dev/null 2>&1

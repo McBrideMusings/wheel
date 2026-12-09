@@ -46,7 +46,7 @@ settle
 eq "tab completes the query with the way it was typed" "$(st .palette.query)" "~/Projects/wheel/"
 
 # An open folder is still listed, and running it shows that space.
-SP="$(w space new "$FAKEHOME/Projects/wharf")"
+SP="$(w space new --dir "$FAKEHOME/Projects/wharf")"
 wait_st '.spaces | length >= 1' 10
 palette "action=type&text=~/Projects/wha"
 settle

@@ -30,8 +30,8 @@ eq "...carrying no terminal" "$(carried)" "0"
 has_log "re-exec requested"
 
 # Two spaces, a terminal pane in each, plus one in a split: a shell, a job, vim, an exited shell.
-S1="$(w space new "$PROJ")"
-S2="$(w space new "$SCR")"
+S1="$(w space new --dir "$PROJ")"
+S2="$(w space new --dir "$SCR")"
 P1="$(w space ls | jget spaces.0.root.id)"
 P2="$(w space ls | jget spaces.1.root.id)"
 w pane kind "$P1" terminal >/dev/null
