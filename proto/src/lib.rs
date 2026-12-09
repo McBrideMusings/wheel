@@ -6,7 +6,8 @@
 //!
 //! A client sends [`ClientMsg`]; the daemon answers with [`ServerMsg`]. A request may carry a
 //! `req` id, which the daemon copies onto the reply so a client can match them.
-//! Terminal bytes travel base64-encoded.
+//! A terminal's bytes never travel on this socket: each terminal streams on a WebSocket of its own
+//! (`GET /term/<id>`, [`term_stream_target`]), its output and input as binary frames.
 
 #[cfg(feature = "fetch")]
 pub mod fetch;
@@ -23,7 +24,6 @@ pub mod tls;
 pub use finder::{TermText, TextFinder};
 pub use ops::{offered, op_of, ops, Mismatch, Offer, Refused, BREAKS, COMPAT, EVENTS};
 
-use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:7420";
@@ -58,6 +58,89 @@ pub fn render_target(id: u64, film: Option<(u64, u64)>) -> String {
         Some((frames, millis)) => format!("/render/{id}?frames={frames}&millis={millis}"),
         None => format!("/render/{id}"),
     }
+}
+
+/// Where a client opens terminal `id`'s stream, a WebSocket of its own, with the same token as
+/// `/ws`. wheeld sends [`TermStreamMsg::Attached`] as a text frame, then the replay and live output
+/// as binary frames (where one frame ends has no meaning), and [`TermStreamMsg::Exited`] when the
+/// shell ends; every binary frame the client sends is input. `from`, the [`TermPosition`] a
+/// client had reached on an earlier stream, asks for only the output since then, which wheeld
+/// sends while it still holds it (`resumed`). `whole_lines` writes each soft-wrapped line of the
+/// replay whole, for a reader matching text rather than a terminal drawing it.
+pub fn term_stream_target(id: &str, from: Option<&TermPosition>, whole_lines: bool) -> String {
+    let mut query = vec![];
+    if let Some(from) = from {
+        query.push(format!("from={}.{}", from.epoch, from.offset));
+    }
+    if whole_lines {
+        query.push("whole_lines=1".to_owned());
+    }
+    match query.is_empty() {
+        true => format!("/term/{id}"),
+        false => format!("/term/{id}?{}", query.join("&")),
+    }
+}
+
+/// Terminal `id`'s stream for input alone: wheeld sends nothing on it, so a client that only types
+/// (`wheel term send`) is not sent a replay it would drop.
+pub fn term_input_target(id: &str) -> String {
+    format!("/term/{id}?output=none")
+}
+
+/// The WebSocket URL of `target` (a path and query, such as [`term_stream_target`]'s) on the
+/// wheeld whose control socket is `ws` (`ws[s]://<authority>/ws?token=<token>`), with the same
+/// token. None when `ws` has no authority.
+pub fn sibling_socket(ws: &str, target: &str) -> Option<String> {
+    let (scheme, rest) = ws.split_once("://")?;
+    let authority = rest.split(['/', '?']).next().filter(|a| !a.is_empty())?;
+    let token = rest.split_once("?token=").map(|(_, t)| t.split('&').next().unwrap_or(t));
+    let joiner = if target.contains('?') { '&' } else { '?' };
+    Some(match token {
+        Some(token) => format!("{scheme}://{authority}{target}{joiner}token={token}"),
+        None => format!("{scheme}://{authority}{target}"),
+    })
+}
+
+/// A place in one terminal's output: `epoch` names the screen it was written on (a new one each
+/// time wheeld starts it, as hex so no JSON number rounds it), `offset` the bytes written before it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct TermPosition {
+    pub epoch: String,
+    pub offset: u64,
+}
+
+impl TermPosition {
+    /// Reads `from`'s `<epoch>.<offset>`.
+    pub fn parse(text: &str) -> Option<TermPosition> {
+        let (epoch, offset) = text.split_once('.')?;
+        (!epoch.is_empty() && epoch.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| Some(TermPosition { epoch: epoch.to_owned(), offset: offset.parse().ok()? }))?
+    }
+}
+
+/// What a terminal's stream says besides its bytes, each a text frame.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TermStreamMsg {
+    /// The `replay_bytes` binary bytes that follow come first; live output follows them. Unless
+    /// `resumed`, they redraw the whole screen (its history, cells, modes and cursor) on a reset
+    /// terminal, and the client resets its view first; a resumed replay is the output since the
+    /// asked position and goes on the screen as it is. Sent on open and again whenever this stream
+    /// fell behind and output was dropped. `at` is where the output stands after the replay.
+    Attached {
+        replay_bytes: usize,
+        #[serde(default)]
+        resumed: bool,
+        at: TermPosition,
+        /// The terminal's size when the replay was written, 0 when wheeld could not read it.
+        #[serde(default)]
+        cols: u16,
+        #[serde(default)]
+        rows: u16,
+    },
+    /// The shell ended; also sent right after the replay for a terminal that had already ended.
+    /// wheeld closes the stream after it.
+    Exited { code: Option<u32> },
 }
 
 fn first_protocol() -> u32 {
@@ -681,17 +764,8 @@ pub enum ClientMsg {
         cols: u16,
         rows: u16,
     },
-    /// Stream a terminal's output to this connection. Attaching again replaces the earlier stream.
-    TermAttach {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        req: Option<u64>,
-        id: String,
-        /// Replay the screen with each soft-wrapped line written whole, for a reader matching
-        /// text (`wheel term read --until`) rather than a terminal drawing the screen at its size.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        whole_lines: bool,
-    },
-    /// Stop streaming a terminal to this connection. The terminal keeps running.
+    /// This connection no longer shows a terminal: the size it asked for with `term_resize` is let
+    /// go. The terminal keeps running; its stream (`GET /term/<id>`) closes on its own.
     TermDetach { id: String },
     /// End a terminal opened with `term_open`: hang up its shell and forget it. A pane's terminal
     /// ends with its pane, so closing one here is refused.
@@ -699,13 +773,6 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
         id: String,
-    },
-    /// Type into a terminal. With a `req`, the daemon replies `ok` once the input is queued.
-    TermInput {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        req: Option<u64>,
-        id: String,
-        data: String,
     },
     /// Stream an agent's conversation to this connection: `agent_attached` carries the
     /// transcript so far, then `agent` events follow live. `agent` is the name an agent pane
@@ -2340,10 +2407,6 @@ pub struct ConfigChoice {
     pub description: Option<String>,
 }
 
-fn is_zero_u16(n: &u16) -> bool {
-    *n == 0
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "ev", rename_all = "snake_case")]
 pub enum ServerMsg {
@@ -2452,32 +2515,6 @@ pub enum ServerMsg {
         req: Option<u64>,
         id: String,
         pid: Option<u32>,
-    },
-    /// Reset the terminal view, then apply the `replay_bytes` of output that follow as
-    /// `term_output`; live output comes after them. The daemon sends this on every attach and
-    /// again whenever this connection fell behind and output was dropped. The replay is the
-    /// daemon's copy of the screen written out as output: its history, cells, modes and cursor.
-    TermAttached {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        req: Option<u64>,
-        id: String,
-        replay_bytes: usize,
-        /// The terminal's size when the replay was written, 0 when wheeld could not read it: a
-        /// client that draws the replay without sizing the terminal itself draws it at this size.
-        #[serde(default, skip_serializing_if = "is_zero_u16")]
-        cols: u16,
-        #[serde(default, skip_serializing_if = "is_zero_u16")]
-        rows: u16,
-    },
-    TermOutput {
-        id: String,
-        data: String,
-    },
-    /// The shell exited. Also sent right after the replay when attaching to a terminal that had
-    /// already exited.
-    TermExited {
-        id: String,
-        code: Option<u32>,
     },
     /// Every coding agent's usage as the strip and the Usage window show it, in reply to `usage`.
     Usage {
@@ -2856,7 +2893,9 @@ pub enum ServerMsg {
     },
     /// A change to a feed a pane reads (`feed_subscribe`): the whole new `value`, or `patch`, an
     /// RFC 6902 JSON Patch to apply to the value the pane holds. The reply to `feed_subscribe`
-    /// (with its `req`) always carries `value`. `stale: true` (with `value`, the last one the
+    /// (with its `req`) always carries `value`: the feed's value, so for a backend feed nobody
+    /// read yet it comes when the backend sends its first `feed/update`, or at once, stale, while
+    /// the backend is down. `stale: true` (with `value`, the last one the
     /// backend sent) says the backend that publishes the feed is down; a `feed_update` without
     /// `stale` is fresh. `PROTOCOL_VERSION` 36; `stale` 38.
     FeedUpdate {
@@ -3239,7 +3278,7 @@ pub enum ServerMsg {
         req: u64,
     },
     /// A request failed. `term` names the terminal when the request was a terminal op
-    /// (`term_attach`, `term_input`, `term_resize`, `term_close`), so a failure with no `req`
+    /// (`term_resize`, `term_close`), so a failure with no `req`
     /// still ties to its terminal.
     Error {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3276,7 +3315,6 @@ impl ServerMsg {
             ServerMsg::Hello { req, .. }
             | ServerMsg::Status { req, .. }
             | ServerMsg::TermOpened { req, .. }
-            | ServerMsg::TermAttached { req, .. }
             | ServerMsg::AgentAttached { req, .. }
             | ServerMsg::Settings { req, .. }
             | ServerMsg::PluginSource { req, .. }
@@ -3336,9 +3374,7 @@ impl ServerMsg {
             | ServerMsg::PaneRecorded { req, .. }
             | ServerMsg::Inspected { req, .. }
             | ServerMsg::Ok { req } => Some(*req),
-            ServerMsg::TermOutput { .. }
-            | ServerMsg::TermExited { .. }
-            | ServerMsg::ProcsSample { .. }
+            ServerMsg::ProcsSample { .. }
             | ServerMsg::PageData { .. }
             | ServerMsg::UsageChanged { .. }
             | ServerMsg::TitleButtonsChanged { .. }
@@ -5594,14 +5630,6 @@ pub fn from_wire<T: serde::de::DeserializeOwned>(name: &str) -> Result<T, String
         .map_err(|_| format!("{name:?} is not one of the accepted values"))
 }
 
-pub fn encode_bytes(bytes: &[u8]) -> String {
-    base64::engine::general_purpose::STANDARD.encode(bytes)
-}
-
-pub fn decode_bytes(data: &str) -> Result<Vec<u8>, base64::DecodeError> {
-    base64::engine::general_purpose::STANDARD.decode(data)
-}
-
 /// The turns of `user` and `reload` events still waiting to start: no `turn_start` for them yet.
 /// The one rule text transcripts use to mark a message `(queued)`.
 pub fn queued_turns(events: &[StampedEvent]) -> std::collections::HashSet<u64> {
@@ -5622,6 +5650,27 @@ pub fn queued_turns(events: &[StampedEvent]) -> std::collections::HashSet<u64> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn a_term_stream_names_its_terminal_and_the_position_it_resumes_from() {
+        assert_eq!(term_stream_target("t1", None, false), "/term/t1");
+        let at = TermPosition { epoch: "9f00".into(), offset: 1234 };
+        assert_eq!(term_stream_target("t1", Some(&at), true), "/term/t1?from=9f00.1234&whole_lines=1");
+        assert_eq!(TermPosition::parse("9f00.1234"), Some(at));
+        for bad in ["", "9f00", ".12", "zz.1", "9f00.x", "9f00.-1"] {
+            assert_eq!(TermPosition::parse(bad), None, "{bad}");
+        }
+        let attached = TermStreamMsg::Attached { replay_bytes: 5, resumed: true, at: TermPosition { epoch: "a".into(), offset: 7 }, cols: 80, rows: 24 };
+        let text = serde_json::to_string(&attached).unwrap();
+        assert_eq!(text, r#"{"type":"attached","replay_bytes":5,"resumed":true,"at":{"epoch":"a","offset":7},"cols":80,"rows":24}"#);
+        assert_eq!(serde_json::from_str::<TermStreamMsg>(&text).unwrap(), attached);
+        assert_eq!(serde_json::to_string(&TermStreamMsg::Exited { code: Some(3) }).unwrap(), r#"{"type":"exited","code":3}"#);
+        assert_eq!(sibling_socket("ws://127.0.0.1:7420/ws?token=abc", "/term/t1").as_deref(), Some("ws://127.0.0.1:7420/term/t1?token=abc"));
+        assert_eq!(sibling_socket("wss://h.ts.net/ws?token=abc", "/term/t1?whole_lines=1").as_deref(), Some("wss://h.ts.net/term/t1?whole_lines=1&token=abc"));
+        assert_eq!(sibling_socket("ws://h:1/ws", "/term/t1").as_deref(), Some("ws://h:1/term/t1"));
+        assert_eq!(sibling_socket("nonsense", "/term/t1"), None);
+    }
     #[test]
     fn a_view_address_names_its_space_plugin_and_view_and_nothing_else_parses() {
         let address = super::view_address("s1", "board", "main");
@@ -5793,8 +5842,6 @@ mod tests {
             serde_json::json!({"kind": "needs_you", "waiting": 1, "reason": "Bash: make"})
         );
     }
-
-    use super::*;
 
     #[test]
     fn a_user_message_is_queued_until_its_turn_starts() {

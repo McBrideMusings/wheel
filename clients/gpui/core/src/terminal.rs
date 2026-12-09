@@ -1,9 +1,8 @@
-//! A terminal pane's state, held by the client itself: a term attached over the client's own
-//! wheeld connection, fed into ghostty-vt, read back as styled rows, and the keys, pastes, mouse
+//! A terminal pane's state, held by the client itself: a term streamed on a WebSocket of its own
+//! (`crate::term_stream`), fed into ghostty-vt, read back as styled rows, and the keys, pastes, mouse
 //! and focus events a program in it reads, encoded as Ghostty encodes them. The look a space's
 //! `terminal.*` settings give it (`Look`) restyles a model in place, without a new attach.
 
-use base64::Engine as _;
 use ghostty_vt::key::{self, Mods, OptionAsAlt};
 use ghostty_vt::render::{CellIterator, RenderState, RowIterator};
 pub use ghostty_vt::render::CursorVisualStyle;
@@ -13,7 +12,8 @@ use ghostty_vt::style::Palette as VtPalette;
 use ghostty_vt::selection::{FormatOptions, Selection};
 use ghostty_vt::terminal::{ClipboardLocation, CursorStyle, Event, Mode, Options, Point, PointCoordinate, ScrollViewport, Terminal};
 use ghostty_vt::{focus, mouse, paste};
-use wheel_proto::{ClientMsg, ServerMsg, SettingInfo};
+use crate::term_stream::{StreamEvent, TermStream};
+use wheel_proto::{ClientMsg, SettingInfo, TermPosition, TermStreamMsg};
 
 /// Points of the terminal's own background around the grid, on the left and right, as the Swift
 /// terminal's `window-padding-x`.
@@ -427,8 +427,18 @@ pub struct TermModel {
     attached: bool,
     /// What `received` reaches once the last attach's replay is all in.
     replay_end: u64,
-    /// The bytes of `term_output` fed since the model was made, replays included.
+    /// The bytes of output fed since the model was made, replays included.
     pub received: u64,
+    /// Where the output stood after the last `attached`'s replay: the position a new stream
+    /// resumes from is that place plus the live bytes read since the replay.
+    at: Option<TermPosition>,
+    /// The position while a replay is still coming: where a resumed one started, none for a fresh
+    /// one, whose screen is only whole once all of it is in.
+    before_replay: Option<TermPosition>,
+    /// The term's own stream to wheeld, once connected, and its number: events of a stream this
+    /// model has replaced are dropped.
+    stream: Option<TermStream>,
+    pub stream_id: u64,
     /// Whether a mouse button is held, which button-event mouse reports (mode 1002) follow.
     button_down: bool,
     /// The size the mouse encoder was last given; setting it again forgets the last cell reported.
@@ -468,6 +478,10 @@ impl TermModel {
             attached: false,
             replay_end: 0,
             received: 0,
+            at: None,
+            before_replay: None,
+            stream: None,
+            stream_id: 0,
             button_down: false,
             mouse_size: None,
             mouse_modes: None,
@@ -478,10 +492,23 @@ impl TermModel {
         Ok(model)
     }
 
-    /// Ask wheeld to stream this term to the connection; no grid goes until it answers.
-    pub fn attach(&mut self) -> ClientMsg {
+    /// Stream this term from `endpoint`'s wheeld on a socket of its own, replacing any stream it
+    /// had, from where the last one stopped; no grid goes until wheeld answers. Its events go to
+    /// `events` for [`TermModel::receive`].
+    pub fn connect(&mut self, endpoint: &crate::daemon::Endpoint, events: crate::term_stream::Events) {
         self.attached = false;
-        ClientMsg::TermAttach { req: None, id: self.id.clone(), whole_lines: false }
+        self.stream = None;
+        self.stream_id = crate::term_stream::next_stream();
+        self.stream = Some(TermStream::open(endpoint, &self.id, self.stream_id, self.position(), events));
+    }
+
+    /// Where the output this model has drawn ends: the place a new stream resumes from.
+    pub fn position(&self) -> Option<TermPosition> {
+        if self.received < self.replay_end {
+            return self.before_replay.clone();
+        }
+        let at = self.at.as_ref()?;
+        Some(TermPosition { epoch: at.epoch.clone(), offset: at.offset + self.received.saturating_sub(self.replay_end) })
     }
 
     /// wheeld answered the last attach and its whole replay has been drawn.
@@ -489,36 +516,34 @@ impl TermModel {
         self.attached && self.received >= self.replay_end
     }
 
+    /// Let go of the size this connection asked for; dropping the model ends its stream.
     pub fn detach(&self) -> ClientMsg {
         ClientMsg::TermDetach { id: self.id.clone() }
     }
 
-    /// Take in a message from wheeld; whether it was this term's.
-    pub fn receive(&mut self, msg: &ServerMsg) -> bool {
-        match msg {
-            // The replay that follows draws the whole screen on a reset terminal.
-            ServerMsg::TermAttached { id, replay_bytes, .. } if *id == self.id => {
+    /// Take in what the term's stream said.
+    pub fn receive(&mut self, event: &StreamEvent) {
+        match event {
+            StreamEvent::Said(TermStreamMsg::Attached { replay_bytes, resumed, at, .. }) => {
+                self.before_replay = if *resumed { self.position() } else { None };
                 self.replay_end = self.received + *replay_bytes as u64;
-                self.terminal.reset();
-                self.title = None;
-                self.exited = None;
+                self.at = Some(at.clone());
+                // A fresh replay draws the whole screen on a reset terminal; a resumed one is the
+                // output since this model's position and goes on the screen as it is.
+                if !resumed {
+                    self.terminal.reset();
+                    self.title = None;
+                    self.exited = None;
+                }
                 // Another client may have sized the term since: the next resize goes whatever it is.
                 self.sent = None;
                 self.attached = true;
-                true
             }
-            ServerMsg::TermOutput { id, data } if *id == self.id => {
-                if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data) {
-                    self.received += bytes.len() as u64;
-                    self.feed(&bytes);
-                }
-                true
+            StreamEvent::Said(TermStreamMsg::Exited { code }) => self.exited = Some(*code),
+            StreamEvent::Bytes(bytes) => {
+                self.received += bytes.len() as u64;
+                self.feed(bytes);
             }
-            ServerMsg::TermExited { id, code } if *id == self.id => {
-                self.exited = Some(*code);
-                true
-            }
-            _ => false,
         }
     }
 
@@ -549,17 +574,16 @@ impl TermModel {
         self.clipboard.take()
     }
 
-    /// The terminal's answers to the program's queries, as one `term_input`, when it wrote any.
-    pub fn take_replies(&mut self) -> Option<ClientMsg> {
-        (!self.replies.is_empty()).then(|| {
-            let bytes = std::mem::take(&mut self.replies);
-            self.input(&bytes)
-        })
+    /// The terminal's answers to the program's queries, when it wrote any.
+    pub fn take_replies(&mut self) -> Option<Vec<u8>> {
+        (!self.replies.is_empty()).then(|| std::mem::take(&mut self.replies))
     }
 
-    /// `bytes` typed into the term.
-    pub fn input(&self, bytes: &[u8]) -> ClientMsg {
-        ClientMsg::TermInput { req: None, id: self.id.clone(), data: base64::engine::general_purpose::STANDARD.encode(bytes) }
+    /// Type `bytes` into the term, on its stream.
+    pub fn input(&self, bytes: &[u8]) {
+        if let Some(stream) = &self.stream {
+            stream.send(bytes.to_vec());
+        }
     }
 
     /// Size the screen to `cols` x `rows`; the `term_resize` to send when the grid changed and
@@ -907,8 +931,12 @@ mod tests {
     use super::*;
     use ghostty_vt::fmt::{Format, Formatter, FormatterOptions};
 
-    fn b64(bytes: &[u8]) -> String {
-        base64::engine::general_purpose::STANDARD.encode(bytes)
+    fn attached(replay_bytes: usize, resumed: bool, offset: u64) -> StreamEvent {
+        StreamEvent::Said(TermStreamMsg::Attached { replay_bytes, resumed, at: TermPosition { epoch: "e".into(), offset }, cols: 0, rows: 0 })
+    }
+
+    fn bytes(b: &[u8]) -> StreamEvent {
+        StreamEvent::Bytes(b.to_vec())
     }
 
     fn model(cols: u16, rows: u16) -> TermModel {
@@ -950,12 +978,41 @@ mod tests {
         let mut m = model(40, 6);
         m.feed(b"before");
         assert!(!m.replayed(), "not attached yet");
-        m.receive(&ServerMsg::TermAttached { req: None, id: "t1".into(), replay_bytes: 10, cols: 40, rows: 6 });
+        m.receive(&attached(10, false, 500));
         assert!(!m.replayed());
-        m.receive(&ServerMsg::TermOutput { id: "t1".into(), data: b64(b"01234") });
+        m.receive(&bytes(b"01234"));
         assert!(!m.replayed());
-        m.receive(&ServerMsg::TermOutput { id: "t1".into(), data: b64(b"56789") });
+        m.receive(&bytes(b"56789"));
         assert!(m.replayed());
+    }
+
+    #[test]
+    fn a_models_position_is_where_its_last_attach_stood_plus_the_live_bytes_since() {
+        let mut m = model(40, 6);
+        assert_eq!(m.position(), None, "nothing read, nothing to resume from");
+        // A fresh replay draws the screen: its bytes move no position.
+        m.receive(&attached(4, false, 500));
+        m.receive(&bytes(b"scrn"));
+        assert_eq!(m.position(), Some(TermPosition { epoch: "e".into(), offset: 500 }));
+        m.receive(&bytes(b"live!"));
+        assert_eq!(m.position().unwrap().offset, 505);
+        // A resume keeps the screen and lands where wheeld says, its replay being what was missed.
+        m.feed(b"\x1b]2;kept\x07");
+        m.receive(&attached(3, true, 520));
+        m.receive(&bytes(b"gap"));
+        assert_eq!(m.title.as_deref(), Some("kept"), "a resumed replay resets nothing");
+        assert!(m.replayed());
+        m.receive(&bytes(b"xy"));
+        assert_eq!(m.position().unwrap().offset, 522);
+        // A replay cut off part way: a resumed one resumes from where it began, a fresh one from nowhere.
+        m.receive(&attached(10, true, 600));
+        m.receive(&bytes(b"part"));
+        assert_eq!(m.position().unwrap().offset, 522);
+        m.receive(&attached(10, false, 700));
+        m.receive(&bytes(b"part"));
+        assert_eq!(m.position(), None);
+        m.receive(&bytes(b"of-it!"));
+        assert_eq!(m.position().unwrap().offset, 700);
     }
 
     #[test]
@@ -964,16 +1021,16 @@ mod tests {
         daemon.vt_write(FIXTURE);
         let mut m = model(40, 6);
         m.feed(b"stale text from before the attach");
-        assert!(m.receive(&ServerMsg::TermAttached { req: None, id: "t1".into(), replay_bytes: 0, cols: 0, rows: 0 }));
-        assert!(m.receive(&ServerMsg::TermOutput { id: "t1".into(), data: b64(&replay(&daemon)) }));
-        assert!(!m.receive(&ServerMsg::TermOutput { id: "t2".into(), data: b64(b"other") }));
+        let replay = replay(&daemon);
+        m.receive(&attached(replay.len(), false, 0));
+        m.receive(&bytes(&replay));
         let cursor = |t: &Terminal| Some((t.cursor_x().unwrap(), t.cursor_y().unwrap()));
         let frame = m.frame().unwrap();
         assert_eq!(frame.text(), plain(&daemon));
         assert_eq!(frame.cursor.at, cursor(&daemon));
         // Live output: a full-screen program on the alternate screen, then back to the shell.
         daemon.vt_write(FULL_SCREEN);
-        m.receive(&ServerMsg::TermOutput { id: "t1".into(), data: b64(FULL_SCREEN) });
+        m.receive(&bytes(FULL_SCREEN));
         let full = m.frame().unwrap();
         assert_eq!(full.text(), plain(&daemon));
         assert!(full.text().contains("full screen"), "{}", full.text());
@@ -1024,17 +1081,15 @@ mod tests {
         let mut m = model(20, 4);
         m.feed(b"\x1b]2;vim notes.md\x07");
         assert_eq!(m.title.as_deref(), Some("vim notes.md"));
-        assert!(m.receive(&ServerMsg::TermExited { id: "t1".into(), code: Some(3) }));
+        m.receive(&StreamEvent::Said(TermStreamMsg::Exited { code: Some(3) }));
         assert_eq!(m.exited, Some(Some(3)));
     }
 
     #[test]
-    fn a_query_is_answered_through_term_input() {
+    fn a_query_is_answered_as_input() {
         let mut m = model(20, 4);
         m.feed(b"\x1b[6n");
-        let Some(ClientMsg::TermInput { id, data, .. }) = m.take_replies() else { panic!("no reply") };
-        assert_eq!(id, "t1");
-        assert_eq!(base64::engine::general_purpose::STANDARD.decode(data).unwrap(), b"\x1b[1;1R");
+        assert_eq!(m.take_replies().as_deref(), Some(b"\x1b[1;1R".as_slice()));
         assert!(m.take_replies().is_none());
     }
 
@@ -1178,15 +1233,14 @@ mod tests {
         let cell = CellMetrics { width: 8.0, height: 17.0 };
         // Before wheeld answers the attach the screen takes the grid and nothing is sent, since
         // the answer would make the grid go a second time.
-        let _ = m.attach();
         assert!(m.resize(97, 34, cell).is_none());
         assert_eq!(m.frame().unwrap().cols, 97);
-        m.receive(&ServerMsg::TermAttached { req: None, id: "t1".into(), replay_bytes: 0, cols: 0, rows: 0 });
+        m.receive(&attached(0, false, 0));
         assert!(matches!(m.resize(97, 34, cell), Some(ClientMsg::TermResize { cols: 97, rows: 34, .. })));
         assert!(m.resize(97, 34, cell).is_none());
         assert_eq!(m.frame().unwrap().cols, 97);
         // After a new attach wheeld's term may be any size: the grid goes again.
-        m.receive(&ServerMsg::TermAttached { req: None, id: "t1".into(), replay_bytes: 0, cols: 0, rows: 0 });
+        m.receive(&attached(0, true, 0));
         assert!(m.resize(97, 34, cell).is_some());
     }
 

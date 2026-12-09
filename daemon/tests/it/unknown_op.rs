@@ -66,7 +66,7 @@ async fn malformed_req_gets_a_plain_bad_message_error() {
 
 #[tokio::test]
 async fn known_op_with_bad_fields_keeps_its_req_and_is_not_called_unsupported() {
-    let (req, message) = error_reply("badfield", r#"{"op":"term_input","req":3,"id":5}"#).await;
+    let (req, message) = error_reply("badfield", r#"{"op":"term_resize","req":3,"id":5,"cols":80,"rows":24}"#).await;
     assert_eq!(req, Some(3));
     assert!(message.starts_with("bad message:"), "{message}");
 }

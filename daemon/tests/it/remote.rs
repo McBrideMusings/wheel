@@ -76,12 +76,17 @@ type Remote = tokio_tungstenite::WebSocketStream<tokio_rustls::client::TlsStream
 
 /// Connect over TLS pinning `fingerprint` and upgrade to a WebSocket at `/ws?<query>`.
 async fn remote_ws(port: u16, fingerprint: &str, query: &str) -> anyhow::Result<Remote> {
+    remote_socket(port, fingerprint, &format!("/ws?{query}")).await
+}
+
+/// The same at `target`, a path and its query.
+async fn remote_socket(port: u16, fingerprint: &str, target: &str) -> anyhow::Result<Remote> {
     let config = wheel_proto::tls::pinned(fingerprint)?;
     let tcp = TcpStream::connect(("127.0.0.1", port)).await?;
     let tls = TlsConnector::from(Arc::new(config))
         .connect(ServerName::try_from("localhost")?, tcp)
         .await?;
-    let url = format!("wss://localhost:{port}/ws?{query}");
+    let url = format!("wss://localhost:{port}{target}");
     let (ws, _) = tokio_tungstenite::client_async(url, tls).await?;
     Ok(ws)
 }
@@ -269,6 +274,14 @@ async fn a_pairing_token_works_once_and_a_revoke_ends_only_that_device() {
     assert_eq!(list.len(), 2, "{devices}");
     assert_eq!(list[0]["name"], "One");
     let one_id = list[0]["id"].as_str().unwrap().to_string();
+    // A terminal stream device One holds ends with the device too.
+    let term = local_call(local, token, r#"{"op":"term_open","req":1,"cols":80,"rows":24}"#, "term_opened").await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut one_term = remote_socket(remote, &fingerprint, &format!("/term/{term}?token={one_credential}")).await.unwrap();
+    let attached = one_term.next().await.unwrap().unwrap();
+    assert!(attached.to_text().unwrap().contains(r#""type":"attached""#), "{attached:?}");
 
     local_call(
         local,
@@ -289,6 +302,15 @@ async fn a_pairing_token_works_once_and_a_revoke_ends_only_that_device() {
         closed.is_ok(),
         "the revoked device's connection stayed open"
     );
+    let term_closed = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(Ok(frame)) = one_term.next().await {
+            if frame.is_close() {
+                break;
+            }
+        }
+    })
+    .await;
+    assert!(term_closed.is_ok(), "the revoked device's terminal stream stayed open");
     assert!(remote_status(remote, &fingerprint, &one_credential)
         .await
         .is_err());

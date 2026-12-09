@@ -12,8 +12,14 @@ final class PhoneTerminal: ObservableObject {
     let host: String?
     let view: TerminalViewState
     let session: InMemoryTerminalSession
-    /// The daemon is streaming this terminal to this connection.
+    /// This surface's stream has said `attached`: its replay is on the screen or coming.
     @Published var attached = false
+    /// This surface's own stream of the terminal (`GET /term/<id>`).
+    var stream: TermStream?
+    /// Counts the streams opened for this surface, so an answer for one replaced since is dropped.
+    var streamGen = 0
+    /// Where the output this surface drew ends, kept when its stream is lost: the next resumes there.
+    var position: TermPosition?
     /// The grid size last sent to the daemon; cleared on every attach so the phone's size goes again.
     var size: (cols: Int, rows: Int)?
     /// The page's laid-out size in points and the display scale, from SwiftUI.
