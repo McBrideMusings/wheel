@@ -28,10 +28,10 @@ pub const COMPONENTS: &[&str] = &[
 
 /// Every modifier name `Draw::modifier` applies; any other draws the warning marker.
 pub const MODIFIERS: &[&str] = &[
-    "accessibilityLabel", "animation", "aspectRatio", "background", "clipShape", "containerRelativeFrame", "disabled", "dragGesture", "fixedSize", "focusable", "focused", "font", "fontWeight", "foregroundStyle", "frame",
-    "gesture", "help", "hoverEffect", "keyboardShortcut", "layoutPriority", "lineLimit", "monospacedDigit", "multilineTextAlignment", "offset", "onExitCommand", "onGeometryChange", "onHover",
+    "accessibilityLabel", "animation", "aspectRatio", "background", "clipShape", "containerRelativeFrame", "disabled", "fixedSize", "focusable", "focused", "font", "fontWeight", "foregroundStyle", "frame",
+    "gesture", "help", "highPriorityGesture", "hoverEffect", "keyboardShortcut", "layoutPriority", "lineLimit", "monospacedDigit", "multilineTextAlignment", "offset", "onExitCommand", "onGeometryChange", "onHover",
     "onKeyPress", "onTapGesture", "opacity",
-    "overlay", "padding", "pointerStyle", "resizable", "scaledToFill", "scaledToFit", "textCase", "textFieldStyle", "textSelection", "tint", "tracking", "truncationMode",
+    "overlay", "padding", "pointerStyle", "resizable", "scaledToFill", "scaledToFit", "simultaneousGesture", "textCase", "textFieldStyle", "textSelection", "tint", "tracking", "truncationMode",
 ];
 
 /// A colour name a modifier may give (`paneColor`, Modifiers.swift), as RGBA in the dark
@@ -744,14 +744,22 @@ impl Draw<'_> {
                 _ => return Err(el),
             },
             "aspectRatio" => match aspect_ratio(arg) { Some((ratio, mode)) => self.proportioned(n, i, el, ratio, mode, wide, fills), None => return Err(el) },
-            "dragGesture" if arg.is_object() => self.drag_move(n, i, wrap(), el, cx),
             "onTapGesture" => match tap_count(arg, "action") {
                 Some(count) => self.tap(n, i, count, tap_counts(n), format!("modifiers.{i}.onTapGesture.action"), false, wrap(), el, cx),
                 None => return Err(el),
             },
-            "gesture" => match arg.as_object().filter(|g| g.len() == 1).and_then(|g| g.get("SpatialTapGesture")).and_then(|g| tap_count(g, "onEnded")) {
-                Some(count) => self.tap(n, i, count, tap_counts(n), format!("modifiers.{i}.gesture.SpatialTapGesture.onEnded"), true, wrap(), el, cx),
-                None => return Err(el),
+            // SwiftUI's three ways to attach a gesture. A control inside keeps its own press and drag under `gesture`,
+            // as SwiftUI's child gesture wins there; the other two take the press as well.
+            "gesture" | "simultaneousGesture" | "highPriorityGesture" => match gesture_of(arg) {
+                Some(("SpatialTapGesture", g)) => match tap_count(g, "onEnded") {
+                    Some(count) => self.tap(n, i, count, tap_counts(n), format!("modifiers.{i}.{name}.SpatialTapGesture.onEnded"), true, wrap(), el, cx),
+                    None => return Err(el),
+                },
+                Some(("DragGesture", g)) if has_closure(g, &["onChanged", "onEnded"]) => self.drag(n, i, name, g, wrap(), el, cx),
+                Some(("LongPressGesture", g)) if has_closure(g, &["onEnded"]) => self.long_press(n, i, name, g, wrap(), el, cx),
+                // The Mac has no rotation event to hear (gpui reports pinches, not rotations), so a RotateGesture draws and never fires.
+                Some(("RotateGesture", g)) if has_closure(g, &["onChanged", "onEnded"]) => el,
+                _ => return Err(el),
             },
             "focusable" => match arg.as_bool() {
                 Some(true) => self.focusable(n, i, wrap(), el, cx),
@@ -902,95 +910,224 @@ impl Draw<'_> {
             .into_any_element()
     }
 
-    /// Modifier `i` of node `n`, a `dragGesture`, around `el` in wrapper `d`: a drag moves the view with the pointer
-    /// and its release raises `{x, y}`, the points moved, for the script to add to the view's `offset`. The view keeps
-    /// its moved place until the script's modifiers change, so it does not jump back while the answer is on its way.
-    fn drag_move(&self, n: &ViewNode, i: usize, d: gpui::Div, el: gpui::AnyElement, cx: &mut Context<Client>) -> gpui::AnyElement {
-        let mods = n.props.get("modifiers").cloned();
-        let by = {
-            let mut drags = self.host.drags.borrow_mut();
-            match drags.get(&n.id) {
-                Some(m) if m.answered_by(&mods) => {
-                    drags.remove(&n.id);
-                    gpui::Point::default()
-                }
-                Some(m) => m.by,
-                None => gpui::Point::default(),
-            }
-        };
-        let (pane, id) = (self.pane.to_owned(), n.id.clone());
-        let press = (pane.clone(), id.clone());
-        let drag = (pane.clone(), id.clone());
-        // Ends a press: raises the move when the view was dragged, and says whether it did.
-        let end = Rc::new(move |this: &mut Client, cx: &mut Context<Client>| -> bool {
-            let Some(host) = this.plugins.get(&pane) else { return false };
-            let raised = {
-                let mut drags = host.drags.borrow_mut();
-                let Some(m) = drags.get_mut(&id) else { return false };
-                // A press that never dragged (a click on a Button inside) raises nothing, as a DragGesture does.
-                if m.from.take().is_none() || !m.moved {
-                    return false;
-                }
-                m.moved = false;
-                m.answered = mods.clone();
-                serde_json::json!({"x": f32::from(m.by.x), "y": f32::from(m.by.y)})
-            };
-            this.plugin_raise(&pane, &id, &format!("modifiers.{i}.dragGesture"), &raised, cx);
-            cx.notify();
-            true
-        });
-        let up_out = end.clone();
-        d.relative().left(by.x).top(by.y).id(el_id(self.pane, &n.id, &format!("drag{i}"))).child(el)
-            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, _| {
-                if let Some(host) = this.plugins.get(&press.0) {
-                    host.drags.borrow_mut().insert(press.1.clone(), DragMove { from: Some(e.position), ..Default::default() });
-                }
-            }))
-            // Tracked here rather than with `on_drag`, whose 2 px start cancels a Button's click inside; SwiftUI's
-            // DragGesture starts at 10 pt. A child control's own drag (a Slider's) is active first and keeps it.
-            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
-                if e.pressed_button != Some(MouseButton::Left) || cx.has_active_drag() {
-                    return;
-                }
-                let Some(host) = this.plugins.get(&drag.0) else { return };
-                if let Some(m) = host.drags.borrow_mut().get_mut(&drag.1) && let Some(from) = m.from {
-                    let delta = e.position - from;
-                    if m.moved || drag_started(delta) {
-                        m.by = delta;
-                        m.moved = true;
-                        cx.notify();
+    /// Modifier `i` (`name`: gesture, simultaneousGesture or highPriorityGesture) of node `n`, a `DragGesture` around
+    /// `el` in wrapper `d`, as SwiftUI's: past `minimumDistance` (10 pt when absent) each move raises `onChanged` and the
+    /// release raises `onEnded`, both with `location`, `startLocation`, `translation` and `velocity`. It moves nothing:
+    /// the script moves the view by its own modifiers. A press that never passes the distance raises nothing. Moves and
+    /// the release are heard from the window, so the drag goes on where the pointer leaves the view, as SwiftUI's does.
+    #[allow(clippy::too_many_arguments)]
+    fn drag(&self, n: &ViewNode, i: usize, name: &str, spec: &Json, d: gpui::Div, el: gpui::AnyElement, cx: &mut Context<Client>) -> gpui::AnyElement {
+        let min = spec.get("minimumDistance").and_then(Json::as_f64).filter(|m| *m >= 0.).unwrap_or(f64::from(DRAG_START)) as f32;
+        let has = |c: &str| spec.get(c).is_some_and(Json::is_object);
+        let (changed, ended) = (has("onChanged"), has("onEnded"));
+        let base = format!("modifiers.{i}.{name}.DragGesture");
+        let (pane, id, key) = (self.pane.to_owned(), n.id.clone(), format!("{}#{i}", n.id));
+        let origin = Rc::new(std::cell::Cell::new(gpui::Point::<Pixels>::default()));
+        let (drawn, me) = (origin.clone(), cx.entity());
+        let press = (pane.clone(), key.clone(), origin.clone(), self.pane.to_owned());
+        let listen = (pane, id, key, origin, base, min);
+        d.relative().id(el_id(self.pane, &n.id, &format!("drag{i}"))).child(el)
+            .child(gpui::canvas(move |b, _, _| drawn.set(b.origin), move |_, _, window, _| {
+                let (pane, id, key, origin, base, min) = listen.clone();
+                let (moves, ups) = (me.clone(), me.clone());
+                let (pane_up, id_up, key_up, origin_up, base_up) = (pane.clone(), id.clone(), key.clone(), origin.clone(), base.clone());
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                    if phase != gpui::DispatchPhase::Bubble || e.pressed_button != Some(MouseButton::Left) {
+                        return;
+                    }
+                    moves.update(cx, |this, cx| {
+                        let value = {
+                            let Some(host) = this.plugins.get(&pane) else { return };
+                            let mut presses = host.presses.borrow_mut();
+                            let Some(p) = presses.get_mut(&key) else { return };
+                            let Some(from) = p.from else { return };
+                            if !p.began && !drag_started(e.position - from, min) {
+                                return;
+                            }
+                            p.began = true;
+                            let now = std::time::Instant::now();
+                            p.track(e.position, now);
+                            p.value(from, e.position, origin.get(), now)
+                        };
+                        if changed {
+                            this.plugin_raise(&pane, &id, &format!("{base}.onChanged"), &value, cx);
+                            cx.notify();
+                        }
+                    });
+                });
+                // Before the children: a release that ends a drag is not also a click on what lies under the pointer.
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+                    if phase != gpui::DispatchPhase::Capture || e.button != MouseButton::Left {
+                        return;
+                    }
+                    let began = ups.update(cx, |this, cx| {
+                        let value = {
+                            let Some(host) = this.plugins.get(&pane_up) else { return false };
+                            let mut presses = host.presses.borrow_mut();
+                            let Some(p) = presses.get_mut(&key_up) else { return false };
+                            let Some(from) = p.from.take() else { return false };
+                            if !std::mem::take(&mut p.began) {
+                                return false;
+                            }
+                            p.value(from, e.position, origin_up.get(), std::time::Instant::now())
+                        };
+                        if ended {
+                            this.plugin_raise(&pane_up, &id_up, &format!("{base_up}.onEnded"), &value, cx);
+                            cx.notify();
+                        }
+                        true
+                    });
+                    if began {
+                        cx.stop_propagation();
+                    }
+                });
+            }).absolute().top_0().left_0().size_full())
+            .child(recorded(self.pane, &format!("{}#drag{i}", n.id), self.controls))
+            // The press that reaches the outermost gesture view first is unclaimed; the innermost `gesture` then takes
+            // it alone, as SwiftUI gives a press to the child's gesture, while the other two kinds take it as well.
+            .capture_any_mouse_down(cx.listener({
+                let pane = self.pane.to_owned();
+                move |this, _: &MouseDownEvent, _, _| {
+                    if let Some(h) = this.plugins.get(&pane) {
+                        h.claimed.set(false);
                     }
                 }
             }))
-            // Before the children: a release that ends a drag is not also a click on what lies under the pointer.
-            .capture_any_mouse_up(cx.listener(move |this, e: &MouseUpEvent, _, cx| {
-                if e.button == MouseButton::Left && end(this, cx) {
-                    cx.stop_propagation();
+            .on_mouse_down(MouseButton::Left, cx.listener({
+                let child_first = name == "gesture";
+                move |this, e: &MouseDownEvent, _, _| {
+                    let Some(host) = this.plugins.get(&press.0) else { return };
+                    if child_first && host.claimed.replace(true) {
+                        return;
+                    }
+                    host.presses.borrow_mut().insert(press.1.clone(), Press::down(e.position, press.2.get()));
                 }
             }))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(move |this, _: &MouseUpEvent, _, cx| {
-                up_out(this, cx);
+            .into_any_element()
+    }
+
+    /// Modifier `i` of node `n`, a `LongPressGesture` around `el` in wrapper `d`, as SwiftUI's: a press held
+    /// `minimumDuration` seconds (0.5 when absent) without moving past `maximumDistance` points (10 when absent)
+    /// raises `onEnded`, at the moment the duration is up, while the button is still down. A move past the distance
+    /// anywhere in the window, or the release, ends the press.
+    #[allow(clippy::too_many_arguments)]
+    fn long_press(&self, n: &ViewNode, i: usize, name: &str, spec: &Json, d: gpui::Div, el: gpui::AnyElement, cx: &mut Context<Client>) -> gpui::AnyElement {
+        let secs = spec.get("minimumDuration").and_then(Json::as_f64).filter(|m| *m >= 0.).unwrap_or(0.5);
+        let reach = spec.get("maximumDistance").and_then(Json::as_f64).filter(|m| *m >= 0.).unwrap_or(10.) as f32;
+        let raised = format!("modifiers.{i}.{name}.LongPressGesture.onEnded");
+        let (pane, id, key) = (self.pane.to_owned(), n.id.clone(), format!("{}#{i}", n.id));
+        let me = cx.entity();
+        let press = (pane.clone(), id, key.clone());
+        let listen = (pane, key);
+        d.relative().id(el_id(self.pane, &n.id, &format!("press{i}"))).child(el)
+            .child(gpui::canvas(|_, _, _| {}, move |_, _, window, _| {
+                let (pane, key) = listen.clone();
+                let (moves, ups) = (me.clone(), me.clone());
+                let (pane_up, key_up) = (pane.clone(), key.clone());
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                    if phase != gpui::DispatchPhase::Bubble || e.pressed_button != Some(MouseButton::Left) {
+                        return;
+                    }
+                    moves.update(cx, |this, _| {
+                        let Some(host) = this.plugins.get(&pane) else { return };
+                        if let Some(p) = host.presses.borrow_mut().get_mut(&key) && let Some(from) = p.from && drag_started(e.position - from, reach.max(f32::MIN_POSITIVE)) {
+                            p.from = None;
+                        }
+                    });
+                });
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Bubble && e.button == MouseButton::Left {
+                        ups.update(cx, |this, _| {
+                            if let Some(h) = this.plugins.get(&pane_up) {
+                                h.presses.borrow_mut().remove(&key_up);
+                            }
+                        });
+                    }
+                });
+            }).absolute().top_0().left_0().size_full())
+            .child(recorded(self.pane, &format!("{}#press{i}", n.id), self.controls))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                let token = PRESS_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let (pane, id, key) = press.clone();
+                let Some(host) = this.plugins.get(&pane) else { return };
+                host.presses.borrow_mut().insert(key.clone(), Press { token, ..Press::down(e.position, gpui::Point::default()) });
+                let raised = raised.clone();
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_secs_f64(secs)).await;
+                    let _ = this.update(cx, |this, cx| {
+                        let held = this.plugins.get(&pane).is_some_and(|h| h.presses.borrow_mut().get_mut(&key).is_some_and(|p| p.token == token && p.from.is_some() && !std::mem::replace(&mut p.began, true)));
+                        if held {
+                            this.plugin_raise(&pane, &id, &raised, &serde_json::json!({}), cx);
+                            cx.notify();
+                        }
+                    });
+                }).detach();
             }))
             .into_any_element()
     }
 }
 
-/// A `dragGesture` view's drag: where the press began while the button is down, how far the view has moved, whether
-/// it has moved since the press, and the modifiers its last release raised under (None until one has).
+/// Counts presses so a long press's timer knows the press it was started for is the one still held.
+static PRESS_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// One press on a gesture view, by `<node id>#<modifier index>`: where it began while the button is down (global),
+/// where that is in the view's own points, whether it has become a drag (or, for a long press, fired), the last
+/// velocity sample and its pointer speed.
 #[derive(Default)]
-pub(super) struct DragMove {
+pub(super) struct Press {
     from: Option<gpui::Point<Pixels>>,
-    by: gpui::Point<Pixels>,
-    moved: bool,
-    answered: Option<Json>,
+    start: gpui::Point<Pixels>,
+    began: bool,
+    sample: Option<(gpui::Point<Pixels>, std::time::Instant)>,
+    velocity: (f32, f32),
+    token: u64,
 }
 
-impl DragMove {
-    /// Whether the script has answered the last release: no press is down, a release was raised, and the node's
-    /// modifiers `mods` now differ from those it was raised under. The view then drops its own move for the script's.
-    fn answered_by(&self, mods: &Option<Json>) -> bool {
-        self.from.is_none() && self.answered.is_some() && self.answered != *mods
+impl Press {
+    /// A press at `at`, on a view drawn at `origin`.
+    fn down(at: gpui::Point<Pixels>, origin: gpui::Point<Pixels>) -> Self {
+        Press { from: Some(at), start: at - origin, sample: Some((at, std::time::Instant::now())), ..Default::default() }
     }
+
+    /// Notes the pointer at `at` at `now`; the speed is taken over at least 16 ms, so a burst of moves in one frame is not noise.
+    fn track(&mut self, at: gpui::Point<Pixels>, now: std::time::Instant) {
+        if let Some((was, when)) = self.sample {
+            let dt = now.duration_since(when).as_secs_f32();
+            if dt >= 0.016 {
+                self.velocity = (f32::from(at.x - was.x) / dt, f32::from(at.y - was.y) / dt);
+                self.sample = Some((at, now));
+            }
+        }
+    }
+
+    /// SwiftUI's DragGesture value for the pointer at `at` at `now`, a press begun at `from`, on a view drawn at
+    /// `origin`: the speed is zero when the pointer has rested for 100 ms.
+    fn value(&self, from: gpui::Point<Pixels>, at: gpui::Point<Pixels>, origin: gpui::Point<Pixels>, now: std::time::Instant) -> Json {
+        let resting = self.sample.is_some_and(|(_, when)| now.duration_since(when) > std::time::Duration::from_millis(100));
+        let v = if resting { (0., 0.) } else { self.velocity };
+        drag_value((f32::from(self.start.x), f32::from(self.start.y)), (f32::from((at - origin).x), f32::from((at - origin).y)), (f32::from((at - from).x), f32::from((at - from).y)), v)
+    }
+}
+
+/// A DragGesture's value as the script reads it: points in the view's own space, `translation` and `velocity` as sizes.
+fn drag_value(start: (f32, f32), at: (f32, f32), by: (f32, f32), velocity: (f32, f32)) -> Json {
+    serde_json::json!({
+        "location": {"x": at.0, "y": at.1},
+        "startLocation": {"x": start.0, "y": start.1},
+        "translation": {"width": by.0, "height": by.1},
+        "velocity": {"width": velocity.0, "height": velocity.1},
+    })
+}
+
+/// A gesture modifier's argument `{<Gesture> = {...}}`: the gesture's name and its table.
+fn gesture_of(arg: &Json) -> Option<(&str, &Json)> {
+    let g = arg.as_object().filter(|g| g.len() == 1)?;
+    g.iter().next().map(|(k, v)| (k.as_str(), v))
+}
+
+/// Whether gesture table `g` has at least one of `closures`, each of which must be an action table when present.
+fn has_closure(g: &Json, closures: &[&str]) -> bool {
+    closures.iter().any(|c| g.get(c).is_some_and(Json::is_object)) && closures.iter().all(|c| g.get(c).is_none_or(Json::is_object))
 }
 
 /// A tap gesture's count from its argument, `{count?, <closure>}` with `closure` an action table: SwiftUI's
@@ -1005,10 +1142,12 @@ fn tap_count(arg: &Json, closure: &str) -> Option<usize> {
 
 /// The count of every tap gesture (`onTapGesture`, `SpatialTapGesture`) on node `n`.
 fn tap_counts(n: &ViewNode) -> Vec<usize> {
-    n.modifiers().filter_map(|m| match (m.get("onTapGesture"), m.get("gesture")) {
-        (Some(t), _) => tap_count(t, "action"),
-        (_, Some(g)) => g.get("SpatialTapGesture").and_then(|g| tap_count(g, "onEnded")),
-        _ => None,
+    n.modifiers().filter_map(|m| {
+        if let Some(t) = m.get("onTapGesture") {
+            return tap_count(t, "action");
+        }
+        let g = ["gesture", "simultaneousGesture", "highPriorityGesture"].iter().find_map(|k| m.get(*k))?;
+        gesture_of(g).filter(|(k, _)| *k == "SpatialTapGesture").and_then(|(_, g)| tap_count(g, "onEnded"))
     }).collect()
 }
 
@@ -1018,12 +1157,12 @@ fn taps(clicks: usize, count: usize) -> bool {
     clicks % count == 0
 }
 
-/// SwiftUI's `DragGesture()` minimum distance: a press moves its view only past it.
+/// SwiftUI's `DragGesture()` default minimum distance.
 const DRAG_START: f32 = 10.;
 
-/// Whether a press that has moved `delta` from where it began is a drag yet.
-fn drag_started(delta: gpui::Point<Pixels>) -> bool {
-    f32::from(delta.x).hypot(f32::from(delta.y)) >= DRAG_START
+/// Whether a press that has moved `delta` from where it began is past `min` points, a drag yet.
+fn drag_started(delta: gpui::Point<Pixels>, min: f32) -> bool {
+    f32::from(delta.x).hypot(f32::from(delta.y)) >= min
 }
 
 /// `font`'s argument as a size and a weight: a text style's name, or `{size, weight, design}` /
@@ -1553,16 +1692,34 @@ mod tests {
         (comps, mods)
     }
 
-    /// A dropped view keeps its move while the script's answer is on its way, and gives it up once the modifiers change.
+    /// A drag's value carries SwiftUI's location, start location, translation and velocity; the speed is over 16 ms or more and zero after a rest.
     #[test]
-    fn a_dragged_view_keeps_its_move_until_the_script_answers() {
-        let raised_under = Some(serde_json::json!([{"offset": {"x": 0, "y": 0}}]));
-        let m = super::DragMove { by: gpui::point(px(40.), px(12.)), answered: raised_under.clone(), ..Default::default() };
-        assert!(!m.answered_by(&raised_under), "the same modifiers: no answer yet");
-        assert!(m.answered_by(&Some(serde_json::json!([{"offset": {"x": 40, "y": 12}}]))), "a new offset answers");
-        let pressed = super::DragMove { from: Some(gpui::point(px(5.), px(5.))), ..m };
-        assert!(!pressed.answered_by(&None), "a press that is down keeps its move");
-        assert!(!super::DragMove::default().answered_by(&None), "a view never released has nothing to give up");
+    fn a_drag_value_is_swiftuis() {
+        let at = |x: f32, y: f32| gpui::point(px(x), px(y));
+        let mut p = super::Press::down(at(30., 40.), at(10., 10.));
+        let t0 = p.sample.unwrap().1;
+        p.track(at(30., 40.), t0 + std::time::Duration::from_millis(5));
+        assert_eq!(p.velocity, (0., 0.), "under 16 ms is not sampled");
+        p.track(at(80., 40.), t0 + std::time::Duration::from_millis(50));
+        let v = p.value(at(30., 40.), at(80., 60.), at(10., 10.), t0 + std::time::Duration::from_millis(60));
+        assert_eq!(v["startLocation"], serde_json::json!({"x": 20.0, "y": 30.0}));
+        assert_eq!(v["location"], serde_json::json!({"x": 70.0, "y": 50.0}));
+        assert_eq!(v["translation"], serde_json::json!({"width": 50.0, "height": 20.0}));
+        assert!((v["velocity"]["width"].as_f64().unwrap() - 1000.).abs() < 1., "50 pt over 50 ms: {v}");
+        let rested = p.value(at(30., 40.), at(80., 60.), at(10., 10.), t0 + std::time::Duration::from_millis(300));
+        assert_eq!(rested["velocity"], serde_json::json!({"width": 0.0, "height": 0.0}), "a rest of over 100 ms stops it");
+    }
+
+    /// A gesture modifier is one gesture whose closures are action tables.
+    #[test]
+    fn a_gesture_reads_swiftui_arguments() {
+        let g = |v: Json| super::gesture_of(&v).map(|(k, g)| (k.to_owned(), g.clone()));
+        assert_eq!(g(serde_json::json!({"DragGesture": {"onEnded": {"type": "e"}}})).map(|g| g.0).as_deref(), Some("DragGesture"));
+        assert!(g(serde_json::json!({"DragGesture": {}, "RotateGesture": {}})).is_none(), "two gestures in one modifier");
+        let has = |v: Json| super::has_closure(&v, &["onChanged", "onEnded"]);
+        assert!(has(serde_json::json!({"onChanged": {"type": "c"}})) && has(serde_json::json!({"onEnded": {"type": "e"}})));
+        assert!(!has(serde_json::json!({"minimumDistance": 4})), "no closure");
+        assert!(!has(serde_json::json!({"onChanged": {"type": "c"}, "onEnded": 3})), "a closure that is not an action");
     }
 
     /// A tap gesture reads SwiftUI's count (1 when absent) and refuses an argument SwiftUI has no overload for.
@@ -1582,9 +1739,10 @@ mod tests {
     /// A press moves its view only past SwiftUI's 10 pt, so a click that wobbles a few points stays a click.
     #[test]
     fn a_press_drags_only_past_ten_points() {
-        assert!(!super::drag_started(gpui::point(px(3.), px(4.))), "5 pt is still a click");
-        assert!(!super::drag_started(gpui::point(px(-7.), px(7.))), "9.9 pt is still a click");
-        assert!(super::drag_started(gpui::point(px(6.), px(8.))), "10 pt starts the drag");
+        assert!(!super::drag_started(gpui::point(px(3.), px(4.)), 10.), "5 pt is still a click");
+        assert!(!super::drag_started(gpui::point(px(-7.), px(7.)), 10.), "9.9 pt is still a click");
+        assert!(super::drag_started(gpui::point(px(6.), px(8.)), 10.), "10 pt starts the drag");
+        assert!(super::drag_started(gpui::point(px(3.), px(4.)), 5.), "a minimumDistance of 5 starts at 5 pt");
     }
 
     /// The gallery shows every component and modifier this client draws, and names nothing else

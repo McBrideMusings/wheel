@@ -198,7 +198,7 @@ The fixture `tools/fixtures/plugins/embed` shows a list of this space's terminal
 
 ### Moving a view
 
-The modifier `offset = {x, y}` moves a view from where layout put it, as SwiftUI's `offset`. `dragGesture = <table>` lets the person drag the view: it follows the pointer, and on release the table goes to `update` with `x` and `y`, the points it moved, for the script to add to its `offset`. Until the script's modifiers change, the view stays where it was dropped. A control inside the view keeps its own drags (a Slider's thumb), since the view's drag gesture runs only where no child's does.
+The modifier `offset = {x, y}` moves a view from where layout put it, as SwiftUI's `offset`. `gesture`, `simultaneousGesture` and `highPriorityGesture` each take one gesture as SwiftUI's modifiers do, `{<Gesture> = {...}}`, and each closure is an action table raised to `update` with the gesture's value merged in. `DragGesture = {minimumDistance?, onChanged?, onEnded?}` raises both closures with `location`, `startLocation`, `translation` (`width`, `height`) and `velocity` (points per second), in the view's own points; it moves nothing, so the script adds the translation to the view's `offset`. `LongPressGesture = {minimumDuration?, maximumDistance?, onEnded}` raises `onEnded` once the press has been held. `RotateGesture = {onChanged?, onEnded?}` raises `rotation`, in degrees; the Mac client has no rotation event to hear, so there it never fires. `SpatialTapGesture = {count?, onEnded}` raises `x` and `y`. A control inside the view keeps its own drags (a Slider's thumb) under `gesture`.
 
 ### Sizing an image
 

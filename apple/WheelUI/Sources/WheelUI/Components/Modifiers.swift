@@ -213,10 +213,6 @@ struct PaneModifiers: ViewModifier {
         var view = AnyView(content)
         for (i, entry) in list.enumerated() {
             guard let d = entry.dictionaryValue, let (name, arg) = d.first else { continue }
-            if name == "dragGesture" {
-                view = AnyView(view.modifier(PaneDragMove(node: node, tree: tree, keyPath: "modifiers.\(i).dragGesture", moved: list)))
-                continue
-            }
             if name == "onHover" {
                 let keyPath = "modifiers.\(i).onHover"
                 view = AnyView(view.onHover { over in tree.raise(node, keyPath, ["hovering": .bool(over)]) })
@@ -250,12 +246,38 @@ struct PaneModifiers: ViewModifier {
                 view = AnyView(view.onTapGesture(count: count) { tree.raise(node, keyPath) })
                 continue
             }
-            if name == "gesture", let spatial = arg.dictionaryValue?["SpatialTapGesture"], arg.dictionaryValue?.count == 1,
-               let count = paneTapCount(spatial, closure: "onEnded") {
-                let keyPath = "modifiers.\(i).gesture.SpatialTapGesture.onEnded"
-                view = AnyView(view.gesture(SpatialTapGesture(count: count).onEnded { tap in
-                    tree.raise(node, keyPath, ["x": .number(tap.location.x), "y": .number(tap.location.y)])
-                }))
+            if ["gesture", "simultaneousGesture", "highPriorityGesture"].contains(name), let (kind, spec) = paneGesture(arg) {
+                let base = "modifiers.\(i).\(name).\(kind)"
+                func attach<G: Gesture>(_ g: G) -> AnyView {
+                    switch name {
+                    case "simultaneousGesture": AnyView(view.simultaneousGesture(g))
+                    case "highPriorityGesture": AnyView(view.highPriorityGesture(g))
+                    default: AnyView(view.gesture(g))
+                    }
+                }
+                let has = { (c: String) in spec.dictionaryValue?[c]?.dictionaryValue != nil }
+                switch kind {
+                case "SpatialTapGesture":
+                    if let count = paneTapCount(spec, closure: "onEnded") {
+                        view = attach(SpatialTapGesture(count: count).onEnded { tap in
+                            tree.raise(node, "\(base).onEnded", ["x": .number(tap.location.x), "y": .number(tap.location.y)])
+                        })
+                    }
+                case "DragGesture" where paneHasClosure(spec, ["onChanged", "onEnded"]):
+                    let distance = spec.dictionaryValue?["minimumDistance"]?.numberValue.flatMap { $0 >= 0 ? $0 : nil } ?? 10
+                    view = attach(DragGesture(minimumDistance: distance)
+                        .onChanged { drag in if has("onChanged") { tree.raise(node, "\(base).onChanged", paneDragValue(drag)) } }
+                        .onEnded { drag in if has("onEnded") { tree.raise(node, "\(base).onEnded", paneDragValue(drag)) } })
+                case "LongPressGesture" where paneHasClosure(spec, ["onEnded"]):
+                    let seconds = spec.dictionaryValue?["minimumDuration"]?.numberValue.flatMap { $0 >= 0 ? $0 : nil } ?? 0.5
+                    let reach = spec.dictionaryValue?["maximumDistance"]?.numberValue.flatMap { $0 >= 0 ? $0 : nil } ?? 10
+                    view = attach(LongPressGesture(minimumDuration: seconds, maximumDistance: reach).onEnded { _ in tree.raise(node, "\(base).onEnded") })
+                case "RotateGesture" where paneHasClosure(spec, ["onChanged", "onEnded"]):
+                    view = attach(RotateGesture()
+                        .onChanged { r in if has("onChanged") { tree.raise(node, "\(base).onChanged", ["rotation": .number(r.rotation.degrees)]) } }
+                        .onEnded { r in if has("onEnded") { tree.raise(node, "\(base).onEnded", ["rotation": .number(r.rotation.degrees)]) } })
+                default: break
+                }
                 continue
             }
             if name == "onExitCommand", arg.dictionaryValue != nil {
@@ -509,6 +531,28 @@ func paneShortcut(_ arg: JSONValue) -> KeyboardShortcut? {
     return paneEventModifiers(mods).map { KeyboardShortcut(key, modifiers: $0) }
 }
 
+/// A gesture modifier's `{<Gesture> = {...}}`: the gesture's name and its table; nil unless it holds exactly one.
+func paneGesture(_ arg: JSONValue) -> (String, JSONValue)? {
+    guard let d = arg.dictionaryValue, d.count == 1, let (kind, spec) = d.first else { return nil }
+    return (kind, spec)
+}
+
+/// Whether gesture table `spec` has at least one of `closures`, each an action table when present.
+func paneHasClosure(_ spec: JSONValue, _ closures: [String]) -> Bool {
+    let d = spec.dictionaryValue ?? [:]
+    return closures.contains { d[$0]?.dictionaryValue != nil } && closures.allSatisfy { d[$0] == nil || d[$0]?.dictionaryValue != nil }
+}
+
+/// A DragGesture's value as the script reads it, in the view's own points.
+func paneDragValue(_ drag: DragGesture.Value) -> [String: JSONValue] {
+    [
+        "location": .object(["x": .number(drag.location.x), "y": .number(drag.location.y)]),
+        "startLocation": .object(["x": .number(drag.startLocation.x), "y": .number(drag.startLocation.y)]),
+        "translation": .object(["width": .number(drag.translation.width), "height": .number(drag.translation.height)]),
+        "velocity": .object(["width": .number(drag.velocity.width), "height": .number(drag.velocity.height)]),
+    ]
+}
+
 /// A tap gesture's `{count?, <closure>}`, `closure` an action table: SwiftUI's `count`, 1 when absent. Nil with no
 /// closure, or a count that is not a whole number of at least 1.
 func paneTapCount(_ arg: JSONValue, closure: String) -> Int? {
@@ -621,32 +665,5 @@ struct PaneFocus: ViewModifier {
             }
             isFocused = v
         }
-    }
-}
-
-/// `{dragGesture = <table>}`: a drag on the view moves it with the pointer, and on release raises the table with `x` and `y`,
-/// the points it moved, for the script to add to the view's `offset`. The view keeps its moved place until the script's
-/// modifiers change, so it does not jump back while the script's answer is on its way.
-struct PaneDragMove: ViewModifier {
-    let node: ViewNode
-    let tree: ViewTree
-    let keyPath: String
-    /// The modifiers the drag ended under; a new list means the script answered.
-    let moved: [JSONValue]
-    @State private var translation: CGSize = .zero
-    @State private var answered: [JSONValue] = []
-
-    func body(content: Content) -> some View {
-        content
-            .offset(translation)
-            .gesture(
-                DragGesture()
-                    .onChanged { translation = $0.translation }
-                    .onEnded { drag in
-                        answered = moved
-                        tree.raise(node, keyPath, ["x": .number(drag.translation.width), "y": .number(drag.translation.height)])
-                    }
-            )
-            .onChange(of: moved) { if moved != answered { translation = .zero } }
     }
 }

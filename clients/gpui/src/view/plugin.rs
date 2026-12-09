@@ -119,8 +119,8 @@ pub struct PluginHost {
     /// keep in proportion; and the divider press a drag moves from.
     pub(super) splits: HashMap<String, Vec<f32>>,
     split_press: Option<SplitPress>,
-    /// Each `dragGesture` view's drag, by node id, as WheelUI's `PaneDragMove` keeps it.
-    pub(super) drags: RefCell<HashMap<String, super::plugin_draw::DragMove>>,
+    /// Each drag or long-press gesture's press, by `<node id>#<modifier index>`.
+    pub(super) presses: RefCell<HashMap<String, super::plugin_draw::Press>>,
     /// The row each Table's last plain or ⌘ click selected, where a shift-click's range starts.
     pub(super) anchors: HashMap<String, String>,
     pub(super) fits: Rc<RefCell<HashMap<String, Fit>>>,
@@ -131,6 +131,8 @@ pub struct PluginHost {
     pub(super) geometries: Rc<RefCell<HashMap<String, (f32, f32)>>>,
     /// Whether a control took the click now going up the page, so a tap gesture around it raises nothing.
     pub(super) taken: std::cell::Cell<bool>,
+    /// Whether a `gesture` DragGesture has taken the press now going down, so an outer one leaves it alone.
+    pub(super) claimed: std::cell::Cell<bool>,
     pub(super) containers: Rc<RefCell<HashMap<String, (f32, f32)>>>,
     /// Each Table's list scroll, by node id.
     tables: RefCell<HashMap<String, gpui::UniformListScrollHandle>>,

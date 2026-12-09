@@ -1,7 +1,7 @@
 -- The component gallery pane: one page with a table per class of control. It draws the basic components with every
 -- option, the SwiftUI controls, the Table, the modifiers, then Wheel's own components. Nothing on it is wired to a
 -- backend; every control raises `{ type = "act" }`, which `update` ignores, except the Bound state class's Add and Reverse,
--- the Modifiers class's dragGesture, focused, onKeyPress, onHover and onGeometryChange rows and the drawn Canvas, which set ui.state values. Those bindings
+-- the Modifiers class's gesture, focused, onKeyPress, onHover and onGeometryChange rows and the drawn Canvas, which set ui.state values. Those bindings
 -- mount the page: `view` runs once, and each change writes only the properties that read it.
 --
 -- Every change to how the client draws a component, a property or a modifier updates this file in the same change.
@@ -496,9 +496,29 @@ local function modifiers_class(state, data)
             mod("top corners 12", { padding = 10 }, { background = "controlBackground" }, { clipShape = { topLeadingRadius = 12, topTrailingRadius = 12 } })),
         mrow("opacity", "0 to 1", mod("faded", { opacity = 0.4 })),
         mrow("offset", "{x, y}: points to move the view from where layout put it", mod("moved 20 right, 4 down", { offset = { x = 20, y = 4 } })),
-        mrow("dragGesture", "a table raised on release with x, y (points moved); the view follows the pointer until the script answers",
-            mod("drag me", { padding = 8 }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } },
-                { offset = state.moved }, { dragGesture = { type = "moved" } })),
+        mrow("gesture, simultaneousGesture, highPriorityGesture", "each takes one gesture, as SwiftUI's: DragGesture {minimumDistance, onChanged, onEnded}: both closures raised with location, startLocation, translation and velocity, in the view's own points, and nothing is moved for the script, which moves the view with offset; LongPressGesture {minimumDuration, maximumDistance, onEnded}: raised once the press has been held; RotateGesture {onChanged, onEnded}: raised with rotation in degrees from the trackpad (the Mac has no rotation event, so it never fires there); SpatialTapGesture is in the tap row",
+            col({
+                row({
+                    mod("drag me", { padding = 8 }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } },
+                        { offset = ui.computed(function()
+                            local d = state.drag:get()
+                            return { x = d.x + d.dx, y = d.y + d.dy }
+                        end) },
+                        { gesture = { DragGesture = { onChanged = { type = "drag_changed" }, onEnded = { type = "drag_ended" } } } }),
+                    col({ secondary("LongPressGesture: hold 1 s", "caption") }, { key = "long-box", modifiers = {
+                        { frame = { width = 160, height = 36 } }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } },
+                        { simultaneousGesture = { LongPressGesture = { minimumDuration = 1, onEnded = { type = "long_pressed" } } } },
+                    } }),
+                    col({ secondary("RotateGesture: rotate here", "caption") }, { key = "rotate-box", modifiers = {
+                        { frame = { width = 160, height = 36 } }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } },
+                        { highPriorityGesture = { RotateGesture = { onChanged = { type = "rotated" }, onEnded = { type = "rotated" } } } },
+                    } }),
+                }, { justify = "start" }),
+                secondary(ui.computed(function()
+                    local d, g = state.drag:get(), state.gestures:get()
+                    return string.format("dragged to %g, %g (velocity %g, %g), long presses: %d, rotation: %g degrees", d.x + d.dx, d.y + d.dy, d.vx, d.vy, g.long, g.rotation)
+                end), "caption"),
+            }, { align = "start" })),
         mrow("onHover, animation", "onHover: a table raised with hovering on enter and leave; animation {curve, duration, delay, value}: animates the modifiers before it when value changes",
             mod(ui.computed(function() return if state.hovered:get() then "pointer on me" else "fades 2 s after the pointer leaves" end),
                 { padding = 8 }, { background = "controlBackground" },
@@ -932,7 +952,9 @@ local function init(previous)
     if not is_state(s.order) then s.order = ui.state({ "a", "b", "c" }) end
     if not is_state(s.count) then s.count = ui.state(0) end
     if not is_state(s.hovered) then s.hovered = ui.state(false) end
-    if not is_state(s.moved) then s.moved = ui.state({ x = 0, y = 0 }) end
+    -- The gesture row: where the drag box rests (x, y), how far the drag in progress has moved it (dx, dy) and its speed.
+    if not is_state(s.drag) then s.drag = ui.state({ x = 0, y = 0, dx = 0, dy = 0, vx = 0, vy = 0 }) end
+    if not is_state(s.gestures) then s.gestures = ui.state({ long = 0, rotation = 0 }) end
     -- The focus row's binding: the box holding the keyboard, as the client reports it and as Focus Second sets it.
     if not is_state(s.focus) then s.focus = ui.state("none") end
     -- The key row: the last key its box took, and how often its shortcut Buttons were pressed.
@@ -973,9 +995,19 @@ local function update(state, msg)
         state.bumps:set(state.bumps:get() + 1)
     elseif msg.type == "geometry" then
         state.geometry:set({ width = msg.width, height = msg.height })
-    elseif msg.type == "moved" then
-        local m = state.moved:get()
-        state.moved:set({ x = m.x + msg.x, y = m.y + msg.y })
+    elseif msg.type == "drag_changed" or msg.type == "drag_ended" then
+        local d, t, v = state.drag:get(), msg.translation, msg.velocity
+        if msg.type == "drag_changed" then
+            state.drag:set({ x = d.x, y = d.y, dx = t.width, dy = t.height, vx = v.width, vy = v.height })
+        else
+            state.drag:set({ x = d.x + t.width, y = d.y + t.height, dx = 0, dy = 0, vx = v.width, vy = v.height })
+        end
+    elseif msg.type == "long_pressed" then
+        local g = state.gestures:get()
+        state.gestures:set({ long = g.long + 1, rotation = g.rotation })
+    elseif msg.type == "rotated" then
+        local g = state.gestures:get()
+        state.gestures:set({ long = g.long, rotation = msg.rotation })
     elseif msg.type == "reverse" then
         local flipped = {}
         local order = state.order:get()

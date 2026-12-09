@@ -33428,7 +33428,7 @@
                                         "fontWeight" : "semibold"
                                       }
                                     ],
-                                    "text" : "dragGesture"
+                                    "text" : "gesture, simultaneousGesture, highPriorityGesture"
                                   }
                                 ],
                                 "component" : "Column",
@@ -33465,7 +33465,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "a table raised on release with x, y (points moved); the view follows the pointer until the script answers"
+                                    "text" : "each takes one gesture, as SwiftUI's: DragGesture {minimumDistance, onChanged, onEnded}: both closures raised with location, startLocation, translation and velocity, in the view's own points, and nothing is moved for the script, which moves the view with offset; LongPressGesture {minimumDuration, maximumDistance, onEnded}: raised once the press has been held; RotateGesture {onChanged, onEnded}: raised with rotation in degrees from the trackpad (the Mac has no rotation event, so it never fires there); SpatialTapGesture is in the tap row"
                                   }
                                 ],
                                 "component" : "Column",
@@ -33488,32 +33488,168 @@
                                 "align" : "start",
                                 "children" : [
                                   {
-                                    "component" : "Text",
-                                    "modifiers" : [
+                                    "align" : "start",
+                                    "children" : [
                                       {
-                                        "padding" : 8
+                                        "children" : [
+                                          {
+                                            "component" : "Text",
+                                            "modifiers" : [
+                                              {
+                                                "padding" : 8
+                                              },
+                                              {
+                                                "background" : "controlBackground"
+                                              },
+                                              {
+                                                "clipShape" : {
+                                                  "cornerRadius" : 6
+                                                }
+                                              },
+                                              {
+                                                "offset" : {
+                                                  "x" : 0,
+                                                  "y" : 0
+                                                }
+                                              },
+                                              {
+                                                "gesture" : {
+                                                  "DragGesture" : {
+                                                    "onChanged" : {
+                                                      "type" : "drag_changed"
+                                                    },
+                                                    "onEnded" : {
+                                                      "type" : "drag_ended"
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            ],
+                                            "text" : "drag me"
+                                          },
+                                          {
+                                            "children" : [
+                                              {
+                                                "component" : "Text",
+                                                "modifiers" : [
+                                                  {
+                                                    "font" : {
+                                                      "size" : 12
+                                                    }
+                                                  },
+                                                  {
+                                                    "foregroundStyle" : "secondary"
+                                                  },
+                                                  {
+                                                    "foregroundStyle" : "secondary"
+                                                  }
+                                                ],
+                                                "text" : "LongPressGesture: hold 1 s"
+                                              }
+                                            ],
+                                            "component" : "Column",
+                                            "key" : "long-box",
+                                            "modifiers" : [
+                                              {
+                                                "frame" : {
+                                                  "height" : 36,
+                                                  "width" : 160
+                                                }
+                                              },
+                                              {
+                                                "background" : "controlBackground"
+                                              },
+                                              {
+                                                "clipShape" : {
+                                                  "cornerRadius" : 6
+                                                }
+                                              },
+                                              {
+                                                "simultaneousGesture" : {
+                                                  "LongPressGesture" : {
+                                                    "minimumDuration" : 1,
+                                                    "onEnded" : {
+                                                      "type" : "long_pressed"
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "children" : [
+                                              {
+                                                "component" : "Text",
+                                                "modifiers" : [
+                                                  {
+                                                    "font" : {
+                                                      "size" : 12
+                                                    }
+                                                  },
+                                                  {
+                                                    "foregroundStyle" : "secondary"
+                                                  },
+                                                  {
+                                                    "foregroundStyle" : "secondary"
+                                                  }
+                                                ],
+                                                "text" : "RotateGesture: rotate here"
+                                              }
+                                            ],
+                                            "component" : "Column",
+                                            "key" : "rotate-box",
+                                            "modifiers" : [
+                                              {
+                                                "frame" : {
+                                                  "height" : 36,
+                                                  "width" : 160
+                                                }
+                                              },
+                                              {
+                                                "background" : "controlBackground"
+                                              },
+                                              {
+                                                "clipShape" : {
+                                                  "cornerRadius" : 6
+                                                }
+                                              },
+                                              {
+                                                "highPriorityGesture" : {
+                                                  "RotateGesture" : {
+                                                    "onChanged" : {
+                                                      "type" : "rotated"
+                                                    },
+                                                    "onEnded" : {
+                                                      "type" : "rotated"
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        ],
+                                        "component" : "Row",
+                                        "justify" : "start"
                                       },
                                       {
-                                        "background" : "controlBackground"
-                                      },
-                                      {
-                                        "clipShape" : {
-                                          "cornerRadius" : 6
-                                        }
-                                      },
-                                      {
-                                        "offset" : {
-                                          "x" : 0,
-                                          "y" : 0
-                                        }
-                                      },
-                                      {
-                                        "dragGesture" : {
-                                          "type" : "moved"
-                                        }
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "font" : {
+                                              "size" : 12
+                                            }
+                                          },
+                                          {
+                                            "foregroundStyle" : "secondary"
+                                          },
+                                          {
+                                            "foregroundStyle" : "secondary"
+                                          }
+                                        ],
+                                        "text" : "dragged to 0, 0 (velocity 0, 0), long presses: 0, rotation: 0 degrees"
                                       }
                                     ],
-                                    "text" : "drag me"
+                                    "component" : "Column"
                                   }
                                 ],
                                 "component" : "Column",
@@ -33554,7 +33690,7 @@
                                     "fontWeight" : "semibold"
                                   }
                                 ],
-                                "text" : "dragGesture"
+                                "text" : "gesture, simultaneousGesture, highPriorityGesture"
                               },
                               {
                                 "component" : "Text",
@@ -33571,35 +33707,171 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "a table raised on release with x, y (points moved); the view follows the pointer until the script answers"
+                                "text" : "each takes one gesture, as SwiftUI's: DragGesture {minimumDistance, onChanged, onEnded}: both closures raised with location, startLocation, translation and velocity, in the view's own points, and nothing is moved for the script, which moves the view with offset; LongPressGesture {minimumDuration, maximumDistance, onEnded}: raised once the press has been held; RotateGesture {onChanged, onEnded}: raised with rotation in degrees from the trackpad (the Mac has no rotation event, so it never fires there); SpatialTapGesture is in the tap row"
                               },
                               {
-                                "component" : "Text",
-                                "modifiers" : [
+                                "align" : "start",
+                                "children" : [
                                   {
-                                    "padding" : 8
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "padding" : 8
+                                          },
+                                          {
+                                            "background" : "controlBackground"
+                                          },
+                                          {
+                                            "clipShape" : {
+                                              "cornerRadius" : 6
+                                            }
+                                          },
+                                          {
+                                            "offset" : {
+                                              "x" : 0,
+                                              "y" : 0
+                                            }
+                                          },
+                                          {
+                                            "gesture" : {
+                                              "DragGesture" : {
+                                                "onChanged" : {
+                                                  "type" : "drag_changed"
+                                                },
+                                                "onEnded" : {
+                                                  "type" : "drag_ended"
+                                                }
+                                              }
+                                            }
+                                          }
+                                        ],
+                                        "text" : "drag me"
+                                      },
+                                      {
+                                        "children" : [
+                                          {
+                                            "component" : "Text",
+                                            "modifiers" : [
+                                              {
+                                                "font" : {
+                                                  "size" : 12
+                                                }
+                                              },
+                                              {
+                                                "foregroundStyle" : "secondary"
+                                              },
+                                              {
+                                                "foregroundStyle" : "secondary"
+                                              }
+                                            ],
+                                            "text" : "LongPressGesture: hold 1 s"
+                                          }
+                                        ],
+                                        "component" : "Column",
+                                        "key" : "long-box",
+                                        "modifiers" : [
+                                          {
+                                            "frame" : {
+                                              "height" : 36,
+                                              "width" : 160
+                                            }
+                                          },
+                                          {
+                                            "background" : "controlBackground"
+                                          },
+                                          {
+                                            "clipShape" : {
+                                              "cornerRadius" : 6
+                                            }
+                                          },
+                                          {
+                                            "simultaneousGesture" : {
+                                              "LongPressGesture" : {
+                                                "minimumDuration" : 1,
+                                                "onEnded" : {
+                                                  "type" : "long_pressed"
+                                                }
+                                              }
+                                            }
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "children" : [
+                                          {
+                                            "component" : "Text",
+                                            "modifiers" : [
+                                              {
+                                                "font" : {
+                                                  "size" : 12
+                                                }
+                                              },
+                                              {
+                                                "foregroundStyle" : "secondary"
+                                              },
+                                              {
+                                                "foregroundStyle" : "secondary"
+                                              }
+                                            ],
+                                            "text" : "RotateGesture: rotate here"
+                                          }
+                                        ],
+                                        "component" : "Column",
+                                        "key" : "rotate-box",
+                                        "modifiers" : [
+                                          {
+                                            "frame" : {
+                                              "height" : 36,
+                                              "width" : 160
+                                            }
+                                          },
+                                          {
+                                            "background" : "controlBackground"
+                                          },
+                                          {
+                                            "clipShape" : {
+                                              "cornerRadius" : 6
+                                            }
+                                          },
+                                          {
+                                            "highPriorityGesture" : {
+                                              "RotateGesture" : {
+                                                "onChanged" : {
+                                                  "type" : "rotated"
+                                                },
+                                                "onEnded" : {
+                                                  "type" : "rotated"
+                                                }
+                                              }
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    ],
+                                    "component" : "Row",
+                                    "justify" : "start"
                                   },
                                   {
-                                    "background" : "controlBackground"
-                                  },
-                                  {
-                                    "clipShape" : {
-                                      "cornerRadius" : 6
-                                    }
-                                  },
-                                  {
-                                    "offset" : {
-                                      "x" : 0,
-                                      "y" : 0
-                                    }
-                                  },
-                                  {
-                                    "dragGesture" : {
-                                      "type" : "moved"
-                                    }
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "dragged to 0, 0 (velocity 0, 0), long presses: 0, rotation: 0 degrees"
                                   }
                                 ],
-                                "text" : "drag me"
+                                "component" : "Column"
                               }
                             ],
                             "component" : "Column",

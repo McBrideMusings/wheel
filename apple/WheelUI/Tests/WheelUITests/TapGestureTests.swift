@@ -17,4 +17,12 @@ struct TapGestureTests {
         #expect(paneTapCount(json(#"{"count": 2}"#), closure: "action") == nil, "no action")
         #expect(paneTapCount(json(#"{"count": 2, "action": {}}"#), closure: "onEnded") == nil, "the wrong closure")
     }
+
+    @Test func aGestureIsOneGestureWithActionClosures() {
+        #expect(paneGesture(json(#"{"DragGesture": {"onEnded": {"type": "e"}}}"#))?.0 == "DragGesture")
+        #expect(paneGesture(json(#"{"DragGesture": {}, "RotateGesture": {}}"#)) == nil, "two gestures in one modifier")
+        #expect(paneHasClosure(json(#"{"onChanged": {"type": "c"}}"#), ["onChanged", "onEnded"]))
+        #expect(!paneHasClosure(json(#"{"minimumDistance": 4}"#), ["onChanged", "onEnded"]), "no closure")
+        #expect(!paneHasClosure(json(#"{"onChanged": {"type": "c"}, "onEnded": 3}"#), ["onChanged", "onEnded"]), "a closure that is not an action")
+    }
 }
