@@ -1974,6 +1974,15 @@ extern "C" fn dealloc_view(this: &Object, _: Sel) {
     }
 }
 
+/// AppKit's private zoom cursor `which` names, or the pointing hand when this macOS does not answer it.
+unsafe fn zoom_cursor(which: Sel) -> id {
+    unsafe {
+        let class = class!(NSCursor);
+        let known: BOOL = msg_send![class, respondsToSelector: which];
+        if known == YES { msg_send![class, performSelector: which] } else { msg_send![class, pointingHandCursor] }
+    }
+}
+
 extern "C" fn reset_cursor_rects(this: &Object, _: Sel) {
     // SAFETY: AppKit invokes cursor-rect updates on the main thread for GPUIView instances,
     // whose WINDOW_STATE_IVAR is initialized when the view is created. The cursor registered
@@ -2015,8 +2024,10 @@ extern "C" fn reset_cursor_rects(this: &Object, _: Sel) {
             CursorStyle::OperationNotAllowed => {
                 msg_send![class!(NSCursor), operationNotAllowedCursor]
             }
-            CursorStyle::DragLink => msg_send![class!(NSCursor), dragLinkCursor],
-            CursorStyle::DragCopy => msg_send![class!(NSCursor), dragCopyCursor],
+            // Wheel's change: these two draw AppKit's zoom cursors (private class methods, the pointing hand where a macOS lacks
+            // one), because gpui's CursorStyle has no zoom; a plugin's `pointerStyle` zoomOut and zoomIn name them.
+            CursorStyle::DragLink => zoom_cursor(sel!(_zoomOutCursor)),
+            CursorStyle::DragCopy => zoom_cursor(sel!(_zoomInCursor)),
             CursorStyle::ContextualMenu => msg_send![class!(NSCursor), contextualMenuCursor],
         };
 
