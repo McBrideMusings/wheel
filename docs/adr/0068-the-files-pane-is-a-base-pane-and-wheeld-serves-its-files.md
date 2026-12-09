@@ -26,7 +26,7 @@ The Mac editor is gpui-component's code editor (`InputState::code_editor`), the 
 The files belong to the pane's wheeld, whichever machine it runs on. wheeld plays the part a VS Code Server or a Zed headless server plays for those editors: the client reads and writes through it, and nothing is mounted or synced.
 
 - `fs_list { pane, path }` lists a folder's files and folders with kind, size and modified time.
-- `fs_watch { pane }` sends `fs_changed` while the connection lasts, for any change under the pane's folder.
+- `fs_watch { pane }` watches the pane's folder, subfolders included, and sends `fs_changed` once for each settled batch of changes. The watch ends when the connection closes or the pane no longer shows that folder.
 - `GET /file?pane=…&path=…` returns any file under that pane's folder over HTTP, with ranges, as raw bytes.
 - `PUT /file?pane=…&path=…` with `If-Match` on the version it read writes a file. A stale version is refused with 412, so a save never overwrites a write the editor has not seen.
 
@@ -39,7 +39,7 @@ The editor holds the text in memory. A save sends the whole text back. When the 
 Open and Show in Finder go through one client function, which the chat's file links use too:
 
 - A file on this Mac's wheeld opens at its own path.
-- A file on another machine's wheeld is downloaded to `~/Library/Caches/Wheel/remote/<server>/<path>` and that copy opens. Each save to that copy goes back to the host through `PUT /file`.
+- A file on another machine's wheeld is downloaded to `~/Library/Caches/Wheel/remote/<server>/<path>` and that copy opens. Each save to that copy goes back to the host through `PUT /file`. When the host refuses a save because the file changed there, a notice offers Keep Mine, which saves the copy over the host's file, or Take Theirs, which replaces the copy with the host's file. If the host has deleted the file, both buttons say it is gone and the copy keeps its edits.
 - Video and audio on another machine open as a stream, through a URL wheeld signs for a short time, so the app plays from the start without the whole file being copied.
 
 Show in Finder appears only for a file on this Mac.
