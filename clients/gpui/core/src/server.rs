@@ -185,6 +185,25 @@ pub fn restart_waiting(connected: bool, running: Option<&str>, bundled: Option<&
     connected && (matches!((running, bundled), (Some(r), Some(b)) if r != b) || lacks > 0)
 }
 
+/// What the Restart Server button in the server box does for the window's server: restart this
+/// machine's launch agent, ask a remote host to run the version its deploy staged, or nothing
+/// (then the box has no button). `remote_update` is the host's `update`: None when this app may
+/// not run its staged version.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RestartVia {
+    Local,
+    Remote,
+    Nothing,
+}
+
+pub fn restart_via(local: bool, control_available: bool, remote_update: Option<bool>) -> RestartVia {
+    match (local, control_available, remote_update) {
+        (true, true, _) => RestartVia::Local,
+        (false, _, Some(_)) => RestartVia::Remote,
+        _ => RestartVia::Nothing,
+    }
+}
+
 /// What a dismissed notice was about: the bundled source, or the protocol when there is none
 /// (AppModel.serverBannerKey). The same key for the same server keeps the notice closed.
 pub fn banner_key(bundled: Option<&str>, server_protocol: Option<u32>) -> String {
@@ -464,6 +483,15 @@ impl Watch {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_restart_button_goes_where_it_can_act() {
+        assert_eq!(restart_via(true, true, None), RestartVia::Local);
+        assert_eq!(restart_via(true, false, None), RestartVia::Nothing);
+        assert_eq!(restart_via(false, true, Some(true)), RestartVia::Remote, "a remote window never restarts this machine's server");
+        assert_eq!(restart_via(false, true, Some(false)), RestartVia::Remote);
+        assert_eq!(restart_via(false, true, None), RestartVia::Nothing);
+    }
+
     use super::*;
 
     fn fake_bundle(name: &str, body: &str) -> (PathBuf, Service) {

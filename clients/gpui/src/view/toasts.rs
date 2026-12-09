@@ -165,10 +165,17 @@ impl Client {
     }
     /// Restart wheeld from what is installed, in one click; the app's one server control runs it.
     pub fn restart_server(&mut self) {
-        if !self.on_local_server() {
-            return;
+        match self.restart_via() {
+            crate::server::RestartVia::Local => super::server::restart(self.spaces.len()),
+            crate::server::RestartVia::Remote => crate::directory::ask(crate::directory::Ask::Update { window: self.window_id().to_owned(), server: self.server().to_owned() }),
+            crate::server::RestartVia::Nothing => self.log("Restart Server: this window's server cannot be restarted from here".into()),
         }
-        super::server::restart(self.spaces.len());
+    }
+    /// What Restart Server does for the server this window shows.
+    fn restart_via(&self) -> crate::server::RestartVia {
+        let available = super::server::with(|s| s.control.available()).unwrap_or(false);
+        let update = crate::directory::groups().into_iter().find(|g| g.key == self.server() && g.up).and_then(|g| g.update);
+        crate::server::restart_via(self.on_local_server(), available, update)
     }
     /// Each render and each timer: the notices follow the app's server control (the restart
     /// window, the rollback countdown, what it rolled back to), and a timer redraws the countdown
@@ -220,8 +227,10 @@ impl Client {
             }
             _ => col.child(div().text_color(rgb(crate::server::ORANGE)).child(crate::server::UPDATED)),
         };
-        let (available, restarting, problem) = super::server::with(|s| (s.control.available(), s.busy == Some(crate::server::Op::Restart), s.problem.clone())).unwrap_or((false, false, None));
-        if available {
+        let (restarting, problem) = super::server::with(|s| (s.busy == Some(crate::server::Op::Restart), s.problem.clone())).unwrap_or((false, None));
+        let via = self.restart_via();
+        let restarting = restarting || (via == crate::server::RestartVia::Remote && crate::directory::groups().iter().any(|g| g.key == self.server() && g.restarting));
+        if via != crate::server::RestartVia::Nothing {
             col = col.child(div().flex().child(button(if restarting { "Restarting…" } else { "Restart Server" }, click(cx, |this| {
                 this.restart_server();
             }))));
