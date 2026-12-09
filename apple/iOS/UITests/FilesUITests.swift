@@ -83,6 +83,22 @@ final class FilesUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["files editor"].waitForExistence(timeout: 15), "app.ts opens in the editor")
         shot("ts")
         sync("ts")
+
+        // 9. A video plays in the player, streamed from wheeld rather than copied whole.
+        app.buttons["files back"].tap()
+        app.buttons["file clip.mp4"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["files player"].waitForExistence(timeout: 15), "clip.mp4 opens in the player")
+        Thread.sleep(forTimeInterval: 2)
+        shot("video")
+        sync("video")
+
+        // 10. An audio file plays the same way.
+        app.buttons["files back"].tap()
+        app.buttons["file tone.m4a"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["files player"].waitForExistence(timeout: 15), "tone.m4a opens in the player")
+        Thread.sleep(forTimeInterval: 2)
+        shot("audio")
+        sync("audio")
     }
 
     private func waitFor(_ timeout: TimeInterval = 10, _ condition: () -> Bool) -> Bool {

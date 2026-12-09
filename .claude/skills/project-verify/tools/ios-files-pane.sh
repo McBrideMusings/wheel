@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # § iPhone Files pane (wheel-vta02.5, ADR-0068): the phone lists a Files pane's folder, opens a folder in the tree,
 # opens a text file in the Runestone editor, saves an edit back through PUT /file, reloads the file when the Mac writes
-# it, and shows a PDF in Quick Look. Driven with real taps and typing by apple/iOS/UITests/FilesUITests.swift against
+# it, shows a PDF in Quick Look, and plays a video and an audio file streamed in byte ranges (wheel-vta02.10). Driven with real taps and typing by apple/iOS/UITests/FilesUITests.swift against
 # this script's own wheeld; the test writes `$SYNC/step-<name>` after each step and waits for `$SYNC/ack-<name>`.
 # Shots go to $WHEEL_SHOTS (default $SCR/shots).
 #
@@ -45,6 +45,9 @@ open(sys.argv[1], "wb").write(out)
 EOF
 }
 make_pdf "$PROJ/doc.pdf" "Wheel PDF"
+# Ten seconds each, so a player that reads them whole is told apart from one that reads ranges by wheeld's log.
+ffmpeg -loglevel error -f lavfi -i testsrc=size=320x240:rate=30 -t 10 -pix_fmt yuv420p -movflags +faststart "$PROJ/clip.mp4"
+ffmpeg -loglevel error -f lavfi -i sine=frequency=440 -t 10 -c:a aac "$PROJ/tone.m4a"
 W="$(w space new "$PROJ")"
 P1="$(w space ls | jq -r --arg s "$W" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id')"
 w pane kind "$P1" files --dir "$PROJ" >/dev/null
@@ -53,7 +56,7 @@ check "the pane is a Files pane" test "$(w space ls | jq -r --arg p "$P1" '.. | 
 ios_ui_start FilesUITests/testFilesPane
 
 if step tree; then
-  check "phone.log records the folder listed" plog "files pane $P1: listed \"\": 5 entries"
+  check "phone.log records the folder listed" plog "files pane $P1: listed \"\": 7 entries"
   check "phone.log records sub listed" plog "files pane $P1: listed \"sub\": 1 entries"
   ack tree
 fi
@@ -96,5 +99,21 @@ fi
 if step ts; then
   check "phone.log records app.ts opened as text" plog "files pane $P1: opened app.ts as text"
   ack ts
+fi
+if step video; then
+  check "phone.log records clip.mp4 streaming to the player" plog "files pane $P1: playing clip.mp4"
+  check "the player read clip.mp4 and found its length" poll 15 plog "files pane $P1: clip.mp4: player ready, 10.0 s"
+  # A write elsewhere in the folder while the clip plays neither copies it nor swaps the player for Quick Look.
+  printf 'x' >"$PROJ/other.txt"
+  sleep 3
+  plog . # sets PLOG here: check runs plog in a subshell
+  check "no copy of clip.mp4 went to Quick Look" bash -c "! grep -q 'quick look clip.mp4' '$PLOG'"
+  check "a write beside the clip did not restart the player" bash -c "[ \$(grep -c 'playing clip.mp4' '$PLOG') = 1 ]"
+  ack video
+fi
+if step audio; then
+  check "phone.log records tone.m4a streaming to the player" plog "files pane $P1: playing tone.m4a"
+  check "the player read tone.m4a and found its length" poll 15 plog "files pane $P1: tone.m4a: player ready, 10.0 s"
+  ack audio
 fi
 ios_ui_finish files

@@ -189,7 +189,7 @@ local function content_class(data)
                 put("Image", nil, { key = "dock", url = "file:///System/Library/CoreServices/Dock.app/Contents/Resources/url@2x.png", modifiers = { { resizable = true }, { scaledToFit = true }, { frame = { maxWidth = 64 } } } }) },
             { "an animated GIF, PNG or WebP plays at its own frame delays; this one is the gallery's spinner.webp (12 frames, 80 ms each), read from the project's .wheel/plugins/gallery link",
                 put("Image", nil, { url = "file://" .. (data.cwd or "") .. "/.wheel/plugins/gallery/spinner.webp", modifiers = { { resizable = true }, { scaledToFit = true }, { frame = { maxWidth = 48 } } } }) },
-            { "Video plays an http(s) url, or a file:// MP4 or MOV on wheeld's machine, fetched in byte ranges as it plays, with the player's own controls; this one is the gallery's demo.mp4 (3 s), `height` points tall",
+            { "Video plays an http(s) url, or a file:// video or audio file AVFoundation plays (MP4, MOV, M4A, MP3) on wheeld's machine, fetched in byte ranges as it plays, with the player's own controls; this one is the gallery's demo.mp4 (3 s), `height` points tall",
                 put("Video", nil, { url = "file://" .. (data.cwd or "") .. "/.wheel/plugins/gallery/demo.mp4", height = 180 }) },
         } },
     })
