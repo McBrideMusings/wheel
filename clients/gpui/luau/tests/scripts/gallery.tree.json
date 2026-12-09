@@ -34226,6 +34226,414 @@
                                         "fontWeight" : "semibold"
                                       }
                                     ],
+                                    "text" : "onKeyPress, onExitCommand, keyboardShortcut"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "onKeyPress: {keys or characters, phases, action}, as SwiftUI's onKeyPress: action raised with key, characters, modifiers and phase while the view or one inside it holds the keyboard, and the key goes no further; onExitCommand: a table raised on Escape (macOS); keyboardShortcut: \"defaultAction\", \"cancelAction\", a character with Command, or {key, modifiers}, pressing the Button while its pane holds the keyboard; a defaultAction Button draws in the accent on macOS"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "align" : "start",
+                                    "children" : [
+                                      {
+                                        "children" : [
+                                          {
+                                            "component" : "Text",
+                                            "modifiers" : [
+                                              {
+                                                "padding" : 8
+                                              },
+                                              {
+                                                "background" : "controlBackground"
+                                              },
+                                              {
+                                                "clipShape" : {
+                                                  "cornerRadius" : 6
+                                                }
+                                              },
+                                              {
+                                                "focusable" : true
+                                              },
+                                              {
+                                                "onKeyPress" : {
+                                                  "action" : {
+                                                    "type" : "key"
+                                                  },
+                                                  "keys" : [
+                                                    "leftArrow",
+                                                    "rightArrow"
+                                                  ]
+                                                }
+                                              },
+                                              {
+                                                "onKeyPress" : {
+                                                  "action" : {
+                                                    "type" : "key"
+                                                  },
+                                                  "characters" : "letters",
+                                                  "phases" : "down"
+                                                }
+                                              },
+                                              {
+                                                "onExitCommand" : {
+                                                  "type" : "exit"
+                                                }
+                                              }
+                                            ],
+                                            "text" : "Keys"
+                                          },
+                                          {
+                                            "action" : {
+                                              "type" : "bump"
+                                            },
+                                            "child" : {
+                                              "component" : "Text",
+                                              "text" : "Bump ⌘B"
+                                            },
+                                            "component" : "Button",
+                                            "modifiers" : [
+                                              {
+                                                "keyboardShortcut" : {
+                                                  "key" : "b",
+                                                  "modifiers" : [
+                                                    "command"
+                                                  ]
+                                                }
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "action" : {
+                                              "type" : "bump"
+                                            },
+                                            "child" : {
+                                              "component" : "Text",
+                                              "text" : "Help ⌘?"
+                                            },
+                                            "component" : "Button",
+                                            "modifiers" : [
+                                              {
+                                                "keyboardShortcut" : "?"
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "action" : {
+                                              "type" : "bump"
+                                            },
+                                            "child" : {
+                                              "component" : "Text",
+                                              "text" : "Default"
+                                            },
+                                            "component" : "Button",
+                                            "modifiers" : [
+                                              {
+                                                "keyboardShortcut" : "defaultAction"
+                                              }
+                                            ]
+                                          }
+                                        ],
+                                        "component" : "Row",
+                                        "justify" : "start"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "font" : {
+                                              "size" : 12
+                                            }
+                                          },
+                                          {
+                                            "foregroundStyle" : "secondary"
+                                          },
+                                          {
+                                            "foregroundStyle" : "secondary"
+                                          }
+                                        ],
+                                        "text" : "last key: none, bumps: 0"
+                                      }
+                                    ],
+                                    "component" : "Column"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "onKeyPress, onExitCommand, keyboardShortcut"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "onKeyPress: {keys or characters, phases, action}, as SwiftUI's onKeyPress: action raised with key, characters, modifiers and phase while the view or one inside it holds the keyboard, and the key goes no further; onExitCommand: a table raised on Escape (macOS); keyboardShortcut: \"defaultAction\", \"cancelAction\", a character with Command, or {key, modifiers}, pressing the Button while its pane holds the keyboard; a defaultAction Button draws in the accent on macOS"
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "padding" : 8
+                                          },
+                                          {
+                                            "background" : "controlBackground"
+                                          },
+                                          {
+                                            "clipShape" : {
+                                              "cornerRadius" : 6
+                                            }
+                                          },
+                                          {
+                                            "focusable" : true
+                                          },
+                                          {
+                                            "onKeyPress" : {
+                                              "action" : {
+                                                "type" : "key"
+                                              },
+                                              "keys" : [
+                                                "leftArrow",
+                                                "rightArrow"
+                                              ]
+                                            }
+                                          },
+                                          {
+                                            "onKeyPress" : {
+                                              "action" : {
+                                                "type" : "key"
+                                              },
+                                              "characters" : "letters",
+                                              "phases" : "down"
+                                            }
+                                          },
+                                          {
+                                            "onExitCommand" : {
+                                              "type" : "exit"
+                                            }
+                                          }
+                                        ],
+                                        "text" : "Keys"
+                                      },
+                                      {
+                                        "action" : {
+                                          "type" : "bump"
+                                        },
+                                        "child" : {
+                                          "component" : "Text",
+                                          "text" : "Bump ⌘B"
+                                        },
+                                        "component" : "Button",
+                                        "modifiers" : [
+                                          {
+                                            "keyboardShortcut" : {
+                                              "key" : "b",
+                                              "modifiers" : [
+                                                "command"
+                                              ]
+                                            }
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "action" : {
+                                          "type" : "bump"
+                                        },
+                                        "child" : {
+                                          "component" : "Text",
+                                          "text" : "Help ⌘?"
+                                        },
+                                        "component" : "Button",
+                                        "modifiers" : [
+                                          {
+                                            "keyboardShortcut" : "?"
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "action" : {
+                                          "type" : "bump"
+                                        },
+                                        "child" : {
+                                          "component" : "Text",
+                                          "text" : "Default"
+                                        },
+                                        "component" : "Button",
+                                        "modifiers" : [
+                                          {
+                                            "keyboardShortcut" : "defaultAction"
+                                          }
+                                        ]
+                                      }
+                                    ],
+                                    "component" : "Row",
+                                    "justify" : "start"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "last key: none, bumps: 0"
+                                  }
+                                ],
+                                "component" : "Column"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
                                     "text" : "disabled"
                                   }
                                 ],

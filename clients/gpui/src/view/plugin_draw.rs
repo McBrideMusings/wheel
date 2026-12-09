@@ -29,7 +29,8 @@ pub const COMPONENTS: &[&str] = &[
 /// Every modifier name `Draw::modifier` applies; any other draws the warning marker.
 pub const MODIFIERS: &[&str] = &[
     "accessibilityLabel", "animation", "aspectRatio", "background", "clipShape", "containerRelativeFrame", "disabled", "dragGesture", "fixedSize", "focusable", "focused", "font", "fontWeight", "foregroundStyle", "frame",
-    "help", "hoverEffect", "layoutPriority", "lineLimit", "monospacedDigit", "multilineTextAlignment", "offset", "onGeometryChange", "onHover", "opacity",
+    "help", "hoverEffect", "keyboardShortcut", "layoutPriority", "lineLimit", "monospacedDigit", "multilineTextAlignment", "offset", "onExitCommand", "onGeometryChange", "onHover",
+    "onKeyPress", "opacity",
     "overlay", "padding", "pointerStyle", "resizable", "scaledToFill", "scaledToFit", "textCase", "textFieldStyle", "textSelection", "tint", "tracking", "truncationMode",
 ];
 
@@ -210,6 +211,7 @@ impl Client {
         self.sync_plugin_embeds(pane, w, cx);
         let host = self.plugins.get(pane)?;
         host.lit.borrow_mut().clear();
+        host.shortcuts.borrow_mut().clear();
         host.drawn.set(w);
         host.viewport.set(h);
         host.drew.frames.set(host.drew.frames.get() + 1);
@@ -508,7 +510,9 @@ impl Draw<'_> {
         let copied = self.host.copied.get(&n.id).is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(1500));
         let base = div().relative().flex().flex_row().items_center().justify_center();
         let mut b = if wide_label { greedy(base, outer) } else { base }.id(el_id(self.pane, &n.id, "button"));
-        b = match n.string("variant") {
+        // SwiftUI's macOS default button, `keyboardShortcut(.defaultAction)`, draws in the accent as a primary one does.
+        let variant = n.string("variant").or_else(|| super::plugin_keys::is_default_button(n).then_some("primary"));
+        b = match variant {
             Some("primary") => b.px(px(8.)).py(px(3.)).rounded(px(5.)).bg(rgb(ACCENT)).text_color(rgb(0xffffff)),
             Some("borderless") => b.text_color(rgb(ACCENT)),
             _ => b.px(px(8.)).py(px(3.)).rounded(px(5.)).bg(rgba(0xffffff2e)),
@@ -747,6 +751,16 @@ impl Draw<'_> {
             },
             // Its value and action are the pane's to act on (`Client::sync_plugin_focus`); it draws nothing.
             "focused" if arg.is_object() => el,
+            // Keys are the pane's to route (`Client::plugin_key`); these draw nothing.
+            "onKeyPress" if super::plugin_keys::KeyPress::parse(arg).is_some() => el,
+            "onExitCommand" if arg.is_object() => el,
+            "keyboardShortcut" if super::plugin_keys::Shortcut::parse(arg).is_some() => {
+                // A ViewThatFits' measuring pass is not where the view draws.
+                if !env.ideal {
+                    self.host.shortcuts.borrow_mut().insert(n.id.clone());
+                }
+                el
+            }
             "lineLimit" => match arg.as_f64().filter(|f| *f >= 1.) { Some(l) => wrap().line_clamp(l as usize).text_ellipsis().child(el).into_any_element(), None => return Err(el) },
             "fixedSize" => wrap().flex_none().whitespace_nowrap().child(el).into_any_element(),
             "help" => match arg.as_str() {

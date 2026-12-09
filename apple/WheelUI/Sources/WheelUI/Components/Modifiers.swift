@@ -232,6 +232,31 @@ struct PaneModifiers: ViewModifier {
                 })
                 continue
             }
+            if name == "onKeyPress", let press = PaneKeyPress(arg) {
+                let keyPath = "modifiers.\(i).onKeyPress.action"
+                let raise: (KeyPress) -> KeyPress.Result = { key in
+                    tree.raise(node, keyPath, PaneKeyPress.fields(key))
+                    return .handled
+                }
+                switch press.keys {
+                case .all: view = AnyView(view.onKeyPress(phases: press.phases, action: raise))
+                case let .these(keys): view = AnyView(view.onKeyPress(keys: keys, phases: press.phases, action: raise))
+                case let .characters(set): view = AnyView(view.onKeyPress(characters: set, phases: press.phases, action: raise))
+                }
+                continue
+            }
+            if name == "onExitCommand", arg.dictionaryValue != nil {
+                // SwiftUI has onExitCommand on macOS alone; the iPhone takes Escape through onKeyPress.
+                #if os(macOS)
+                let keyPath = "modifiers.\(i).onExitCommand"
+                view = AnyView(view.onExitCommand { tree.raise(node, keyPath) })
+                #endif
+                continue
+            }
+            if name == "keyboardShortcut", let shortcut = paneShortcut(arg) {
+                view = AnyView(view.keyboardShortcut(shortcut))
+                continue
+            }
             // `focusable` and `focused` are one PaneFocus, placed where the first of them stands.
             if name == "focusable" || name == "focused" {
                 if !list[..<i].contains(where: { $0.dictionaryValue?["focusable"] != nil || $0.dictionaryValue?["focused"] != nil }) {
@@ -424,6 +449,113 @@ func paneDefaultHighlight(_ component: String, _ props: [String: JSONValue]) -> 
     return mods.contains { $0["disabled"]?.boolValue == true }
 }
 
+
+/// SwiftUI's `KeyEquivalent` names a script writes; any other key is one character.
+let paneKeyNames: [(String, KeyEquivalent)] = [
+    ("escape", .escape), ("return", .return), ("tab", .tab), ("space", .space), ("delete", .delete), ("deleteForward", .deleteForward),
+    ("upArrow", .upArrow), ("downArrow", .downArrow), ("leftArrow", .leftArrow), ("rightArrow", .rightArrow), ("home", .home), ("end", .end),
+    ("pageUp", .pageUp), ("pageDown", .pageDown), ("clear", .clear),
+]
+
+/// The key a name stands for: a `KeyEquivalent` name, or one character.
+func paneKey(_ name: String?) -> KeyEquivalent? {
+    guard let name else { return nil }
+    if let (_, key) = paneKeyNames.first(where: { $0.0 == name }) { return key }
+    return name.count == 1 ? KeyEquivalent(Character(name.lowercased())) : nil
+}
+
+/// A list of `EventModifiers` names; nil for a name SwiftUI does not have.
+func paneEventModifiers(_ v: JSONValue) -> EventModifiers? {
+    guard let names = v.arrayValue else { return nil }
+    var m: EventModifiers = []
+    for name in names {
+        switch name.stringValue {
+        case "command": m.insert(.command)
+        case "shift": m.insert(.shift)
+        case "option": m.insert(.option)
+        case "control": m.insert(.control)
+        case "function": m.insert(.function)
+        default: return nil
+        }
+    }
+    return m
+}
+
+/// `keyboardShortcut`, as SwiftUI's: `"defaultAction"`, `"cancelAction"`, one character with Command, or `{key, modifiers}`
+/// (Command when `modifiers` is absent).
+func paneShortcut(_ arg: JSONValue) -> KeyboardShortcut? {
+    if let s = arg.stringValue {
+        switch s {
+        case "defaultAction": return .defaultAction
+        case "cancelAction": return .cancelAction
+        default: return s.count == 1 ? paneKey(s).map { KeyboardShortcut($0, modifiers: .command) } : nil
+        }
+    }
+    guard let d = arg.dictionaryValue, let key = paneKey(d["key"]?.stringValue) else { return nil }
+    guard let mods = d["modifiers"] else { return KeyboardShortcut(key, modifiers: .command) }
+    return paneEventModifiers(mods).map { KeyboardShortcut(key, modifiers: $0) }
+}
+
+/// `onKeyPress = {keys?, characters?, phases?, action}`, as SwiftUI's `onKeyPress(keys:phases:action:)`,
+/// `onKeyPress(characters:phases:action:)` and `onKeyPress(phases:action:)`: `keys` is one key name or a list, `characters` a
+/// `CharacterSet` name, `phases` `down`, `repeat`, `up`, `all` or a list (`[.down, .repeat]` when absent). Nil for an
+/// argument SwiftUI has no overload for, or with no action.
+struct PaneKeyPress {
+    enum Keys { case all, these(Set<KeyEquivalent>), characters(CharacterSet) }
+    let keys: Keys
+    let phases: KeyPress.Phases
+
+    static let sets: [String: CharacterSet] = [
+        "letters": .letters, "lowercaseLetters": .lowercaseLetters, "uppercaseLetters": .uppercaseLetters, "decimalDigits": .decimalDigits,
+        "alphanumerics": .alphanumerics, "whitespaces": .whitespaces, "whitespacesAndNewlines": .whitespacesAndNewlines,
+        "punctuationCharacters": .punctuationCharacters, "symbols": .symbols,
+    ]
+
+    init?(_ arg: JSONValue) {
+        guard let d = arg.dictionaryValue, d["action"]?.dictionaryValue != nil else { return nil }
+        switch (d["keys"], d["characters"]) {
+        case (.some, .some): return nil
+        case let (.some(k), nil):
+            let names = k.stringValue.map { [$0] } ?? k.arrayValue?.map(\.stringValue) ?? []
+            let keys = names.map(paneKey)
+            guard !keys.isEmpty, keys.allSatisfy({ $0 != nil }) else { return nil }
+            self.keys = .these(Set(keys.compactMap { $0 }))
+        case let (nil, .some(c)):
+            guard let set = c.stringValue.flatMap({ Self.sets[$0] }) else { return nil }
+            self.keys = .characters(set)
+        case (nil, nil): self.keys = .all
+        }
+        func phase(_ v: JSONValue) -> KeyPress.Phases? {
+            switch v.stringValue { case "down": .down; case "repeat": .repeat; case "up": .up; default: nil }
+        }
+        switch d["phases"] {
+        case nil: phases = [.down, .repeat]
+        case let p? where p.stringValue == "all": phases = .all
+        case let p? where p.stringValue != nil:
+            guard let one = phase(p) else { return nil }
+            phases = one
+        case let p?:
+            guard let list = p.arrayValue, !list.isEmpty else { return nil }
+            var all: KeyPress.Phases = []
+            for v in list {
+                guard let one = phase(v) else { return nil }
+                all.formUnion(one)
+            }
+            phases = all
+        }
+    }
+
+    /// What the action is raised with: the key's name, its characters, the modifiers held and the phase.
+    static func fields(_ press: KeyPress) -> [String: JSONValue] {
+        let name = paneKeyNames.first(where: { $0.1 == press.key })?.0 ?? String(press.key.character)
+        let mods: [(EventModifiers, String)] = [(.command, "command"), (.shift, "shift"), (.option, "option"), (.control, "control"), (.function, "function")]
+        let phase = press.phase == .up ? "up" : press.phase == .repeat ? "repeat" : "down"
+        return [
+            "key": .string(name), "characters": .string(press.characters),
+            "modifiers": .array(mods.filter { press.modifiers.contains($0.0) }.map { .string($0.1) }), "phase": .string(phase),
+        ]
+    }
+}
 
 /// `{focusable = true}` and `{focused = {value, action}}`, as SwiftUI's `focusable()` and `focused($binding)`: a
 /// focusable view takes the keyboard when tapped or clicked; `action` is raised with `focused` whenever the view

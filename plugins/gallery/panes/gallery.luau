@@ -1,7 +1,7 @@
 -- The component gallery pane: one page with a table per class of control. It draws the basic components with every
 -- option, the SwiftUI controls, the Table, the modifiers, then Wheel's own components. Nothing on it is wired to a
 -- backend; every control raises `{ type = "act" }`, which `update` ignores, except the Bound state class's Add and Reverse,
--- the Modifiers class's dragGesture, focused, onHover and onGeometryChange rows and the drawn Canvas, which set ui.state values. Those bindings
+-- the Modifiers class's dragGesture, focused, onKeyPress, onHover and onGeometryChange rows and the drawn Canvas, which set ui.state values. Those bindings
 -- mount the page: `view` runs once, and each change writes only the properties that read it.
 --
 -- Every change to how the client draws a component, a property or a modifier updates this file in the same change.
@@ -519,6 +519,21 @@ local function modifiers_class(state, data)
                 }, { justify = "start" }),
                 secondary(ui.computed(function() return "holds the keyboard: " .. state.focus:get() end), "caption"),
             }, { align = "start" })),
+        mrow("onKeyPress, onExitCommand, keyboardShortcut", "onKeyPress: {keys or characters, phases, action}, as SwiftUI's onKeyPress: action raised with key, characters, modifiers and phase while the view or one inside it holds the keyboard, and the key goes no further; onExitCommand: a table raised on Escape (macOS); keyboardShortcut: \"defaultAction\", \"cancelAction\", a character with Command, or {key, modifiers}, pressing the Button while its pane holds the keyboard; a defaultAction Button draws in the accent on macOS",
+            col({
+                row({
+                    mod("Keys", { padding = 8 }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } }, { focusable = true },
+                        { onKeyPress = { keys = { "leftArrow", "rightArrow" }, action = { type = "key" } } },
+                        { onKeyPress = { characters = "letters", phases = "down", action = { type = "key" } } },
+                        { onExitCommand = { type = "exit" } }),
+                    put("Button", nil, { child = txt("Bump ⌘B"), action = { type = "bump" }, modifiers = { { keyboardShortcut = { key = "b", modifiers = { "command" } } } } }),
+                    put("Button", nil, { child = txt("Help ⌘?"), action = { type = "bump" }, modifiers = { { keyboardShortcut = "?" } } }),
+                    put("Button", nil, { child = txt("Default"), action = { type = "bump" }, modifiers = { { keyboardShortcut = "defaultAction" } } }),
+                }, { justify = "start" }),
+                secondary(ui.computed(function()
+                    return "last key: " .. state.last_key:get() .. ", bumps: " .. tostring(state.bumps:get())
+                end), "caption"),
+            }, { align = "start" })),
         mrow("disabled", "true", put("Button", nil, { child = txt("Disabled button"), action = act(), modifiers = { { disabled = true } } })),
         mrow("tint", "a colour name", put("Button", nil, { child = txt("Confirm"), variant = "primary", action = act(), modifiers = { { tint = "green" } } })),
         mrow("help, accessibilityLabel", "a string", put("Button", nil, { child = put("Icon", nil, { name = "play.fill" }), action = act(), modifiers = { { help = "Run build" }, { accessibilityLabel = "Run build" } } })),
@@ -904,6 +919,9 @@ local function init(previous)
     if not is_state(s.moved) then s.moved = ui.state({ x = 0, y = 0 }) end
     -- The focus row's binding: the box holding the keyboard, as the client reports it and as Focus Second sets it.
     if not is_state(s.focus) then s.focus = ui.state("none") end
+    -- The key row: the last key its box took, and how often its shortcut Buttons were pressed.
+    if not is_state(s.last_key) then s.last_key = ui.state("none") end
+    if not is_state(s.bumps) then s.bumps = ui.state(0) end
     -- The onGeometryChange row's box: the size the client last reported.
     if not is_state(s.geometry) then s.geometry = ui.state({ width = 0, height = 0 }) end
     if type(s.canvas) ~= "table" then s.canvas = { ox = 0, oy = 0, layout = { box = { x = POINTER_BOX.x, y = POINTER_BOX.y } } } end
@@ -922,6 +940,13 @@ local function update(state, msg)
         end
     elseif msg.type == "want_focus" then
         state.focus:set(msg.box)
+    elseif msg.type == "key" then
+        local mods = table.concat(msg.modifiers or {}, "+")
+        state.last_key:set(msg.key .. (if mods == "" then "" else " with " .. mods) .. " (" .. msg.phase .. ")")
+    elseif msg.type == "exit" then
+        state.last_key:set("exit command")
+    elseif msg.type == "bump" then
+        state.bumps:set(state.bumps:get() + 1)
     elseif msg.type == "geometry" then
         state.geometry:set({ width = msg.width, height = msg.height })
     elseif msg.type == "moved" then

@@ -152,6 +152,11 @@ pub struct PluginHost {
     /// script last gave it (`Client::sync_plugin_focus`).
     pub(super) focus_heard: Option<String>,
     pub(super) focus_given: HashMap<String, bool>,
+    /// The views whose `keyboardShortcut` the last build drew: a shortcut in content not shown (a closed sheet, an
+    /// unchosen tab) takes no key, as SwiftUI never sees it.
+    pub(super) shortcuts: RefCell<std::collections::BTreeSet<String>>,
+    /// The keys whose press went to the page, so their release goes there too and no other.
+    pub(super) keys_down: std::collections::HashSet<String>,
     /// Where each ZStack layer over the first last drew, by node id: cut out of the native embeds under it.
     pub(super) overlays: HashMap<String, super::plugin_embeds::Overlay>,
     /// The embeds' bodies built for this frame's draw (`sync_plugin_embeds`), which every build of the node draws.
@@ -387,12 +392,15 @@ fn focused_entry(n: &wheel_luau::tree::ViewNode) -> Option<(usize, &serde_json::
 
 /// Whether node `id` lies in the child each ViewThatFits around it chose at its last layout: a ViewThatFits keeps
 /// its other children, bindings and all, in the tree. True before a ViewThatFits around it has laid out.
-fn fits_shows(tree: &wheel_luau::tree::ViewTree, fits: &HashMap<String, Fit>, id: &str) -> bool {
-    // A child's id adds `/<name>`, a component inside a property's `@<path>`.
-    let inside = |id: &str, of: &str| id == of || id.strip_prefix(of).is_some_and(|rest| rest.starts_with('/') || rest.starts_with('@'));
+pub(super) fn fits_shows(tree: &wheel_luau::tree::ViewTree, fits: &HashMap<String, Fit>, id: &str) -> bool {
     fits.iter().filter(|(f, _)| inside(id, f) && id != f.as_str()).all(|(f, fit)| {
         tree.node(f).and_then(|n| n.children.get(fit.choice)).is_none_or(|chosen| inside(id, &chosen.id))
     })
+}
+
+/// Whether node `id` is node `of` or lies inside it: a child's id adds `/<name>`, a component inside a property's `@<path>`.
+pub(super) fn inside(id: &str, of: &str) -> bool {
+    id == of || id.strip_prefix(of).is_some_and(|rest| rest.starts_with('/') || rest.starts_with('@'))
 }
 
 /// Whether node `n` can hold the keyboard inside its pane: `focusable = true`. A `focused` binding alone

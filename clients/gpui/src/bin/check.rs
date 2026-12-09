@@ -7815,6 +7815,42 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
         window.update(cx, |c, _, cx| { c.focus_pane(pane); cx.notify() })?;
         json!({"first": first, "second": second, "captions": seen, "ring": ring_png})
     };
+    // Case 6e (wheel-kldeg.4): onKeyPress, onExitCommand and keyboardShortcut. With the key row's box clicked, Left
+    // reaches its keys onKeyPress, a letter its characters onKeyPress, a digit neither, Escape its onExitCommand,
+    // ⌘B presses Bump, ⌘? (⇧/) presses Help and Return presses the defaultAction Button.
+    let keys = {
+        let caption = |p: &Value| p["components"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).find(|t| t.starts_with("last key: ")).map(str::to_owned).unwrap_or_default();
+        let label = ours.iter().find(|(_, k, t)| k == "Text" && t == "Keys").map(|(id, ..)| id.clone()).ok_or_else(|| anyhow::anyhow!("the gallery has no Keys box"))?;
+        scroll_to(window, 0., cx)?;
+        let at = window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{label}#focus")))?.ok_or_else(|| anyhow::anyhow!("GPUI drew no {label}#focus"))?;
+        scroll_to(window, (at.1 - body.1 - 60.).max(0.), cx)?;
+        press_recorded(window, pane, &format!("{label}#focus"), cx)?;
+        draw(window, None, cx)?;
+        let held = preview(window, cx)?["focus"]["held"].clone();
+        ensure!(held == json!(label), "a click on the Keys box should give it the keyboard: held {held}");
+        let mut seen = vec![];
+        for (typed, char, want) in [
+            ("left", None, "last key: leftArrow (down), bumps: 0"),
+            ("a", Some("a"), "last key: a (down), bumps: 0"),
+            ("5", Some("5"), "last key: a (down), bumps: 0"),
+            ("escape", None, "last key: exit command, bumps: 0"),
+            ("cmd-b", None, "last key: exit command, bumps: 1"),
+            ("cmd-shift-/", None, "last key: exit command, bumps: 2"),
+            ("enter", None, "last key: exit command, bumps: 3"),
+        ] {
+            let mut keystroke = gpui::Keystroke::parse(typed)?;
+            keystroke.key_char = char.map(str::to_owned);
+            window.update(cx, |c, _, cx| { c.key(&gpui::KeyDownEvent { keystroke, is_held: false, prefer_character_input: false }, cx); cx.notify() })?;
+            draw(window, None, cx)?;
+            let p = preview(window, cx)?;
+            ensure!(caption(&p) == want, "after {typed} with the Keys box holding the keyboard the row should read {want:?}: {:?}", caption(&p));
+            seen.push(caption(&p));
+        }
+        let keys_png = output.join("gpui-gallery-keys.png");
+        let row = window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{label}#focus")))?.ok_or_else(|| anyhow::anyhow!("GPUI drew no {label}#focus"))?;
+        cut(window, (body.0, row.1 - 12., body.2, row.3 + 40.), &keys_png, cx)?;
+        json!({"box": label, "captions": seen, "picture": keys_png})
+    };
     // Case 6c (wheel-kldeg.1): the gallery's 486x1018 picture, resizable, in frame maxWidth and maxHeight infinity in a
     // 240x160 box. scaledToFit draws it whole and centred, 160 tall and 160 * 486 / 1018 wide; scaledToFill covers the box.
     let sizing = {
@@ -8087,7 +8123,7 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     window.update(cx, |c, _, _| c.end_plugin(pane))?;
     draw(window, None, cx)?;
     eprintln!("wheel-gpui: the gallery in GPUI: {} components, {pages} pages, {} classes", ours.len(), classes.len());
-    Ok(json!({"components": ours.len(), "pages": pages, "classes": classes, "field": field, "pressed": pressed, "focus": focus, "sizing": sizing, "geometry": geometry, "restarts": reloaded["restarts"],
+    Ok(json!({"components": ours.len(), "pages": pages, "classes": classes, "field": field, "pressed": pressed, "focus": focus, "keys": keys, "sizing": sizing, "geometry": geometry, "restarts": reloaded["restarts"],
         "sorted": {"table": viewed, "by_title": sorted, "page_sorted": paged}, "modal": {"id": modal, "trigger": trigger, "sheet": sheet_png},
         "fits": {"rows": fit_rows.len(), "pane_width": body.2, "at_420": fits_png},
         "color_picker": {"id": color, "opened": opened, "picked": picked}, "share_link": {"id": share, "picker": shared},

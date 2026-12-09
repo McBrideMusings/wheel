@@ -1106,11 +1106,11 @@ impl gpui::Element for Fits {
 
 
 /// A Modal opened by its own trigger, drawn as a sheet over the page.
-fn is_open_sheet(n: &ViewNode, host: &super::plugin::PluginHost) -> bool {
+pub(super) fn is_open_sheet(n: &ViewNode, host: &super::plugin::PluginHost) -> bool {
     n.component == "Modal" && n.bool("presented").is_none() && host.open.contains(&n.id) && n.parts().len() >= 2
 }
 
-fn is_presented_alert(n: &ViewNode) -> bool {
+pub(super) fn is_presented_alert(n: &ViewNode) -> bool {
     matches!(n.component.as_str(), "Alert" | "ConfirmationDialog") && n.bool("presented") == Some(true)
 }
 
