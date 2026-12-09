@@ -141,7 +141,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_linked_worktree_is_not_listed_unless_a_space_is_open_on_it() {
+    fn a_linked_worktree_is_not_listed_unless_a_pane_is_open_on_it() {
         let root = crate::test_support::scratch();
         let (plain, tree) = (root.join("plain"), root.join("tree"));
         std::fs::create_dir_all(&plain).unwrap();
@@ -149,9 +149,9 @@ mod tests {
         std::fs::write(tree.join(".git"), "gitdir: /p/.git/worktrees/tree\n").unwrap();
         let names = |dirs: Vec<DirEntry>| dirs.into_iter().map(|d| d.name).collect::<Vec<_>>();
         let r = root.to_string_lossy().into_owned();
-        assert_eq!(names(list(&r, &root, |_| None).unwrap()), vec!["plain"]);
+        assert_eq!(names(list(&r, &root, |_| false).unwrap()), vec!["plain"]);
         let t = tree.to_string_lossy().into_owned();
-        let shown = list(&r, &root, |p| (p == t).then(|| "s1".to_string())).unwrap();
+        let shown = list(&r, &root, |p| p == t).unwrap();
         assert_eq!(names(shown), vec!["plain", "tree"]);
     }
 }

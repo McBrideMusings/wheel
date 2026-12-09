@@ -4449,10 +4449,10 @@ mod tests {
         let dir = settings.iter().find(|s| s.key == "agent.claude.home").unwrap();
         assert_eq!(dir.value, real.display().to_string());
         assert_eq!(dir.machine.as_deref(), Some(link.display().to_string().as_str()), "the file's own text stays as written");
-        // A folder listed through the link is marked as the space open on it.
+        // A folder listed through the link is listed under its own path.
         let (_, dirs, _) = state.dir_list(&base.display().to_string());
         let listed = dirs.iter().find(|d| d.name == "link").unwrap();
-        assert_eq!(listed.space.as_deref(), Some(space.id.as_str()));
+        assert_eq!(listed.path, link.display().to_string());
     }
 
     /// A feed forward ends with the refusal when the pane that held the grant changes kind. The
