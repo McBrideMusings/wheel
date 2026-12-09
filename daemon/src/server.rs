@@ -2898,12 +2898,12 @@ async fn handle(
             reset,
             entries,
         } => {
-            // Whose copy of the page wrote it is the connection's to say, never the message's.
-            let side = match caller {
-                Caller::Local => Side::Mac,
-                Caller::Device(_) => Side::Phone,
-            };
-            match state.pane_console(&pane, side, reset, entries) {
+            // Whose copy of the page wrote it is the connection's to say, never the message's: the
+            // kind its render offer named.
+            let side = state.renderers.side_of(peer).ok_or_else(|| {
+                "a console report comes from a client that offered to render (render_offer)".to_string()
+            });
+            match side.and_then(|side| state.pane_console(&pane, side, reset, entries)) {
                 Ok(()) => req.map(|req| ServerMsg::Ok { req }),
                 Err(message) => {
                     tracing::warn!(%peer, %pane, %message, "pane console report failed");
@@ -3034,12 +3034,14 @@ async fn handle(
             });
             None
         }
-        ClientMsg::RenderOffer {} => {
-            let (device, phone) = match caller {
-                Caller::Device(id) => (Some(id.clone()), Some(state.devices.name(id).unwrap_or_else(|| id.clone()))),
-                Caller::Local => (None, None),
+        ClientMsg::RenderOffer { kind } => {
+            // What the client is comes from the offer: a Mac attached remotely is a paired device too.
+            let side = Side::of(kind);
+            let (device, name) = match caller {
+                Caller::Device(id) => (Some(id.clone()), state.devices.name(id).unwrap_or_else(|| id.clone())),
+                Caller::Local => (None, side.as_str().to_string()),
             };
-            state.renderers.offer(peer, out.clone(), device, phone);
+            state.renderers.offer(peer, out.clone(), device, side, name);
             None
         }
         ClientMsg::Inspected { id, text } => {

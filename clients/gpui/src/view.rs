@@ -1069,7 +1069,7 @@ impl Client {
                 // eval|dom|record` in its browser panes: wheeld may send it `render_pane` and `inspect_pane`.
                 // A pane drawn alone answers only the shot that opened it, through the window that asked.
                 if self.solo.is_none() {
-                    self.send(&ClientMsg::RenderOffer {});
+                    self.send(&ClientMsg::RenderOffer { kind: wheel_proto::ClientKind::Mac });
                     // This app owns its windows: wheeld may forward `wheel window` commands to it.
                     self.send(&ClientMsg::WindowOffer {});
                 }

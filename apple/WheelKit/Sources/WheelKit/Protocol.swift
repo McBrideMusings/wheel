@@ -235,7 +235,7 @@ public enum ClientMsg: Sendable, Equatable {
     /// its own. Replies `started` with the new pane and agent. Needs protocol 28; Pi cannot.
     case agentFork(req: UInt64?, agent: String, turns: UInt32)
     /// This connection draws any pane it shows as a PNG, so the daemon may send it `renderPane`.
-    /// Sent once per connection. The picture (or a recording's movie) answering one goes over
+    /// Sent once per connection, as `kind` `phone`. The picture (or a recording's movie) answering one goes over
     /// HTTP (`Renders`), never in a frame.
     case renderOffer
     /// The answer to `inspectPane` `id` for `eval` and `dom`: the text the page produced.
@@ -510,7 +510,8 @@ public enum ClientMsg: Sendable, Equatable {
             if let data, let value = try? JSONSerialization.jsonObject(with: Data(data.utf8), options: [.fragmentsAllowed]) { o["data"] = value }
             if let error { o["error"] = error }
         case .renderOffer:
-            o = ["op": "render_offer"]
+            // This package's only render offer comes from the iPhone app.
+            o = ["op": "render_offer", "kind": "phone"]
         case let .inspected(id, text):
             o = ["op": "inspected", "id": id, "text": text]
         case let .renderRefused(id, message):

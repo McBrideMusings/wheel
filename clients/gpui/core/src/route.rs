@@ -511,8 +511,8 @@ mod tests {
     #[test]
     fn a_render_is_refused_only_when_every_window_refused() {
         let (mut r, _rx) = router(2);
-        sent(r.outgoing(1, r#"{"op":"render_offer"}"#));
-        sent(r.outgoing(2, r#"{"op":"render_offer"}"#));
+        sent(r.outgoing(1, r#"{"op":"render_offer","kind":"mac"}"#));
+        sent(r.outgoing(2, r#"{"op":"render_offer","kind":"mac"}"#));
         let (m, raw) = msg(json!({"ev":"render_pane","id":4,"pane":"p"}));
         assert_eq!(r.incoming(m, &raw).len(), 2);
         assert_eq!(r.outgoing(1, r#"{"op":"render_refused","id":4,"message":"the view has no size"}"#), Outgoing::Hold);
@@ -529,8 +529,8 @@ mod tests {
     #[test]
     fn a_pane_no_window_shows_is_drawn_alone_by_one_window_whose_answer_reaches_wheeld() {
         let (mut r, _rx) = router(2);
-        sent(r.outgoing(1, r#"{"op":"render_offer"}"#));
-        sent(r.outgoing(2, r#"{"op":"render_offer"}"#));
+        sent(r.outgoing(1, r#"{"op":"render_offer","kind":"mac"}"#));
+        sent(r.outgoing(2, r#"{"op":"render_offer","kind":"mac"}"#));
         let (m, raw) = msg(json!({"ev":"render_pane","id":4,"pane":"p","full":true}));
         assert_eq!(r.incoming(m, &raw).len(), 2);
         assert_eq!(r.outgoing(2, r#"{"op":"render_refused","id":4,"message":"not shown"}"#), Outgoing::Hold);
@@ -553,8 +553,8 @@ mod tests {
     #[test]
     fn a_drawer_that_leaves_refuses_and_a_window_leaving_last_hands_the_render_on() {
         let (mut r, _rx) = router(2);
-        sent(r.outgoing(1, r#"{"op":"render_offer"}"#));
-        sent(r.outgoing(2, r#"{"op":"render_offer"}"#));
+        sent(r.outgoing(1, r#"{"op":"render_offer","kind":"mac"}"#));
+        sent(r.outgoing(2, r#"{"op":"render_offer","kind":"mac"}"#));
         let (m, raw) = msg(json!({"ev":"render_pane","id":4,"pane":"p"}));
         r.incoming(m, &raw);
         r.outgoing(1, r#"{"op":"render_refused","id":4,"message":"not shown"}"#);
