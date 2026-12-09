@@ -60,6 +60,7 @@ struct SpaceCarousel: View {
                                 }
                             }
                             .tabViewStyle(.page(indexDisplayMode: .never))
+                            .ignoresSafeArea(.container, edges: bleeds(pages: pages) ? .vertical : [])
                             .background { pagesProbe(pages: pages) }
                         }
                     }
@@ -78,17 +79,18 @@ struct SpaceCarousel: View {
                     }
                 }
                 // The pill's place under the pages; the pill itself is the overlay below.
-                if showsPill(pages: pages) {
+                if showsPill(pages: pages), !bleeds(pages: pages) {
                     Color.clear.frame(height: Racks.Pill.top + Racks.Pill.height + Racks.Pill.bottom)
                 }
             }
             // The pill sits a fixed distance from the screen's bottom edge, whatever the safe area says, and never
             // rides up with a rising keyboard in the moment before the keyboard's notice hides it.
-            .ignoresSafeArea(.container, edges: showsPill(pages: pages) ? .bottom : [])
+            .ignoresSafeArea(.container, edges: bleeds(pages: pages) ? .vertical : (showsPill(pages: pages) ? .bottom : []))
             .overlay(alignment: .bottom) {
                 if showsPill(pages: pages) {
                     pill(pages: pages)
                         .padding(.bottom, Racks.Pill.bottom)
+                        .opacity(bleeds(pages: pages) && (SpikeBar.variant == 3 || SpikeState.shared.collapsed) ? 0 : 1)
                         .frame(maxHeight: .infinity, alignment: .bottom)
                         .ignoresSafeArea([.container, .keyboard], edges: .bottom)
                 }
@@ -170,11 +172,41 @@ struct SpaceCarousel: View {
         return goHome
     }
 
+    private func bleeds(pages: Pages) -> Bool {
+        guard SpikeBar.variant != nil, !panesOpen, let id = shownPane(pages: pages),
+              let pane = pages.panes.first(where: { $0.id == id }), case .browser = pane.kind else { return false }
+        return true
+    }
+
     /// A page: an agent chat draws its own header; any other pane gets the page header over it (a mirror's names what it
     /// shows).
     @ViewBuilder private func paneView(_ pane: (id: String, kind: PaneKind)) -> some View {
         if case .agent = pane.kind, model.mirror(pane.id) == nil {
             kindView(pane)
+        } else if case .browser = pane.kind, SpikeBar.variant != nil {
+            ZStack(alignment: .top) {
+                kindView(pane).ignoresSafeArea()
+                LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: SpikeBar.safeTop + 24).allowsHitTesting(false)
+                if SpikeBar.variant == 1 {
+                PageHeader(title: model.activeSpace.map { model.pageName(pane.id, in: $0) } ?? pane.id,
+                           subtitle: model.activeSpace?.name ?? "",
+                           kind: pane.kind,
+                           back: back(from: pane.id),
+                           switcher: openPanes,
+                           floating: true) {
+                    PaneMenu(model: model, pane: pane.id, kind: pane.kind, openSettings: { settingsShown = SettingsOpening(route: nil) }) {
+                        EmptyView()
+                    } label: {
+                        PageMore()
+                    }
+                }
+                .padding(.top, SpikeBar.safeTop)
+                .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+                .offset(y: SpikeState.shared.collapsed ? -(SpikeBar.safeTop + 70) : 0)
+                }
+            }
+            .ignoresSafeArea()
         } else {
             VStack(spacing: 0) {
                 PageHeader(title: model.activeSpace.map { model.pageName(pane.id, in: $0) } ?? pane.id,
@@ -326,7 +358,7 @@ struct SpaceCarousel: View {
             items.append(PillItem(id: Pages.trayID, glyph: .symbol("tray"), label: "Backgrounded panes", needsYou: trayNeedsYou(pages.tray)))
         }
         let shown = pages.pageIDs.contains(page ?? "") ? page : pages.pageIDs.first
-        return PanePill(items: items, selected: shown) { id in
+        return PanePill(items: items, selected: shown, floating: bleeds(pages: pages)) { id in
             Log.info("pane pill: tap \(id)")
             // Set without an animation: an animated jump in the paged TabView can come to rest a page past the target.
             page = id
@@ -530,6 +562,7 @@ struct PageHeader<Menu: View>: View {
     var kind: PaneKind?
     let back: () -> Void
     var switcher: (() -> Void)?
+    var floating = false
     @ViewBuilder var menu: () -> Menu
 
     var body: some View {
@@ -567,7 +600,7 @@ struct PageHeader<Menu: View>: View {
         }
         .padding(.horizontal, Racks.Chat.headerSide)
         .padding(.vertical, Racks.Space.gap)
-        .overlay(alignment: .bottom) { Racks.Tone.lineSeparator.color.frame(height: Racks.Chat.hairline) }
+        .overlay(alignment: .bottom) { if !floating { Racks.Tone.lineSeparator.color.frame(height: Racks.Chat.hairline) } }
     }
 
 }

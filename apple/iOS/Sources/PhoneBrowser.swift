@@ -286,6 +286,14 @@ struct BrowserPage: View {
     private var browser: PhoneBrowser? { model.browsers[pane] }
 
     var body: some View {
+        if let variant = SpikeBar.variant, let browser {
+            SpikeBar(model: model, pane: pane, browser: browser, variant: variant)
+        } else {
+            plain
+        }
+    }
+
+    private var plain: some View {
         VStack(spacing: 0) {
             if let browser {
                 row(browser)
@@ -322,7 +330,7 @@ struct BrowserPage: View {
 }
 
 /// The page under the row: the web view, and why it could not open when it could not.
-private struct BrowserContent: View {
+struct BrowserContent: View {
     let browser: PhoneBrowser?
 
     var body: some View {
