@@ -1049,6 +1049,27 @@ async fn footer_until(ws: &mut Ws, agent: &str, done: impl Fn(&wheel_proto::Agen
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_running_workflow_reaches_clients_with_its_agents() {
+    use wheel_proto::{StepState, TaskKind};
+    let url = start_daemon().await;
+    let mut ws = connect(&url).await;
+    let agent = ready_agent(&url).await;
+
+    attach_and_send(&mut ws, &agent, "start workflow").await;
+    let footer = footer_until(&mut ws, &agent, |f| f.tasks.first().is_some_and(|t| !t.steps.is_empty())).await;
+    let wf = &footer.tasks[0];
+    assert_eq!((wf.id.as_str(), wf.kind, wf.name.as_str()), ("wf-1", TaskKind::Agent, "wrap-up"));
+    assert_eq!((wf.tokens, wf.summary.as_deref()), (Some(350700), Some("Wrap up the branch")));
+    let steps: Vec<(&str, Option<&str>, StepState)> = wf.steps.iter().map(|s| (s.label.as_str(), s.phase.as_deref(), s.state)).collect();
+    assert_eq!(steps, [
+        ("tracking", Some("Review"), StepState::Done),
+        ("docs", Some("Review"), StepState::Done),
+        ("bugs", Some("Review"), StepState::Running),
+        ("commit", Some("Land"), StepState::Queued),
+    ]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn running_background_tasks_reach_clients_with_command_call_and_live_output() {
     use wheel_proto::TaskKind;
     let url = start_daemon().await;
