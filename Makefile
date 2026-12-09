@@ -66,9 +66,14 @@ kill: ## Stop a wheeld left running by `make dev`
 deploy-client: ## Build the GPUI client and install it as /Applications/Wheel.app, then deploy-linux; the Mac's wheeld keeps running
 	bash $(ROOT)/tools/snapshot-run.sh release $(MAKE) snapshot-deploy-client
 
+# The hosts are built and staged before the app is swapped and restarted right after it, so a
+# deploy that raises the compat level leaves the new app facing an old host for seconds, not for
+# the length of the Linux build (the app shows "incompatible" for that host's windows until then).
 snapshot-deploy-client:
+	bash $(ROOT)/tools/linux-server.sh deploy
 	bash $(ROOT)/tools/install-app.sh release
-	$(MAKE) snapshot-deploy-linux
+	bash $(ROOT)/tools/linux-server.sh restart
+	bash $(ROOT)/tools/linux-server.sh plugins
 
 deploy-dev: ## Build the dev GPUI client (DEV icon, .dev id, its own wheeld) and install it as /Applications/Wheel Dev.app
 	bash $(ROOT)/tools/snapshot-run.sh dev $(MAKE) snapshot-deploy-dev
