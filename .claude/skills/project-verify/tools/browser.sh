@@ -7,7 +7,7 @@ STATE="$SCR/spaces.json"
 PROJ="$SCR/proj"
 mkdir -p "$PROJ"
 start_daemon --state-file "$STATE"
-w space new "$PROJ" >/dev/null
+w space new --dir "$PROJ" >/dev/null
 P="$(w pane ls | awk '{print $2}')"
 fld() { w space ls | jget "$1"; }
 url_of() { w space ls | grep -A4 "\"id\": \"$1\"" | grep -m1 '"url"' | sed 's/.*"url": "\(.*\)".*/\1/'; }
@@ -100,7 +100,7 @@ eq "...it is empty" "$(w space ls | grep -A2 "\"id\": \"$P\"" | grep -c '"kind":
 stop_daemon
 rm -f "$STATE"
 start_daemon --state-file "$STATE"
-w space new "$PROJ" >/dev/null
+w space new --dir "$PROJ" >/dev/null
 BP="$(w pane ls | awk '{print $2}')"
 w pane kind "$BP" browser --page https://example.com >/dev/null
 stop_daemon

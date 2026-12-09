@@ -27,7 +27,7 @@ mkdir -p "$SCR/work/site" "$SCR/orch"
 printf '<!doctype html><title>t</title><body>mirrored-page</body>\n' >"$SCR/work/site/index.html"
 printf '[artifacts.site]\npath = "site"\n' >"$SCR/work/wheel.toml"
 first_pane() { w space ls | jq -r --arg s "$1" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id'; }
-WORK="$(w space new "$SCR/work")"
+WORK="$(w space new --dir "$SCR/work")"
 w space rename "$WORK" work >/dev/null
 P1="$(first_pane "$WORK")"
 w pane start "$P1" terminal >/dev/null
@@ -37,7 +37,7 @@ w pane start "$P2" agent >/dev/null
 P3="$(w pane split "$P2" down)"
 w pane kind "$P3" web --artifact site >/dev/null
 TERM_ID="$(w space ls | jq -r --arg p "$P1" '[.spaces[].root | .. | select(.id? == $p)][0].term')"
-ORCH="$(w space new "$SCR/orch")"
+ORCH="$(w space new --dir "$SCR/orch")"
 w space rename "$ORCH" orch >/dev/null
 M1="$(w pane mirror "$P1" --space "$ORCH")"
 M2="$(w pane mirror "$P2" --space "$ORCH")"

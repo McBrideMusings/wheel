@@ -320,6 +320,7 @@ fn rebuild(node: &mut Node, strategy: Placement, split_id: &str, new_id: &str) -
         name: None,
         title: None,
         quiet: false,
+        cwd: None,
         kind: PaneKind::empty(),
     });
     let n = leaves.len();
@@ -408,6 +409,7 @@ pub fn split(node: &mut Node, pane: &str, dir: Dir, split_id: &str, new_id: &str
         name: None,
         title: None,
         quiet: false,
+        cwd: None,
         kind: PaneKind::empty(),
     };
     insert_beside(node, pane, dir, split_id, new).is_ok()
@@ -483,6 +485,70 @@ pub(crate) fn real_dir(dir: &str) -> String {
     std::fs::canonicalize(dir).map_or_else(|_| dir.to_string(), |p| p.display().to_string())
 }
 
+/// The home directory of wheeld's machine.
+pub(crate) fn home_dir() -> String {
+    crate::dirs::expand_home("~")
+}
+
+/// The folders that hold a wheeld's machine-wide `wheel.toml` (the instance directory). That file is
+/// never a project's, so the walk up from a pane's folder passes it by.
+static MACHINE_FOLDERS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+pub(crate) fn note_machine_folder(dir: &Path) {
+    let mut folders = MACHINE_FOLDERS.lock().unwrap();
+    if !folders.iter().any(|d| d == dir) {
+        folders.push(dir.to_path_buf());
+    }
+}
+
+/// `path` with symlinks resolved as far as it exists: the nearest existing ancestor resolved, the
+/// rest kept, so a folder made later still compares equal to the resolved folders above it.
+fn resolve_existing(path: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    for ancestor in path.ancestors() {
+        if let Ok(real) = std::fs::canonicalize(ancestor) {
+            return rest.iter().rev().fold(real, |p, part| p.join(part));
+        }
+        if let Some(name) = ancestor.file_name() {
+            rest.push(name.to_owned());
+        }
+    }
+    path.to_path_buf()
+}
+
+/// The project a directory belongs to: the folder holding the nearest `wheel.toml` at or above it,
+/// else the git root above it, else the directory itself (which has no `wheel.toml`, so only the
+/// machine's artifacts and plugins apply there).
+pub(crate) fn project_root(dir: &str) -> String {
+    let resolved = resolve_existing(Path::new(dir));
+    let start = resolved.as_path();
+    let up = || start.ancestors();
+    let machine = MACHINE_FOLDERS.lock().unwrap().clone();
+    up().find(|d| d.join("wheel.toml").is_file() && !machine.iter().any(|m| m == d))
+        .or_else(|| up().find(|d| d.join(".git").exists()))
+        .unwrap_or(start)
+        .display()
+        .to_string()
+}
+
+/// The project a request reads. The space holds no directory: a request about the space as a whole
+/// reads the project of its first pane's folder (home when it has none), and a request about one
+/// pane reads that pane's.
+pub(crate) trait SpaceDir {
+    fn dir(&self) -> String;
+    fn pane_project(&self, pane: &str) -> String;
+}
+
+impl SpaceDir for SpaceInfo {
+    fn dir(&self) -> String {
+        project_root(self.first_cwd().unwrap_or(&home_dir()))
+    }
+
+    fn pane_project(&self, pane: &str) -> String {
+        self.pane_cwd(pane).map_or_else(|| self.dir(), project_root)
+    }
+}
+
 /// A space's name: `name` trimmed, else the last component of its directory, else the directory.
 fn space_name(name: Option<&str>, cwd: &str) -> String {
     name.map(|n| n.trim().to_string())
@@ -495,6 +561,21 @@ fn space_name(name: Option<&str>, cwd: &str) -> String {
         .unwrap_or_else(|| cwd.to_string())
 }
 
+fn next_space_name_in(spaces: &Spaces) -> String {
+    (1..)
+        .map(|n| format!("Space {n}"))
+        .find(|n| !spaces.spaces.iter().any(|s| &s.name == n))
+        .expect("an unused number exists")
+}
+
+/// The id of the first leaf of `node`, left to right and top to bottom.
+fn first_leaf(node: &Node) -> &str {
+    match node {
+        Node::Pane { id, .. } => id,
+        Node::Split { a, .. } => first_leaf(a),
+    }
+}
+
 fn leaf_placeholder() -> Node {
     Node::Pane {
         id: String::new(),
@@ -503,6 +584,7 @@ fn leaf_placeholder() -> Node {
         name: None,
         title: None,
         quiet: false,
+        cwd: None,
         kind: PaneKind::empty(),
     }
 }
@@ -550,6 +632,7 @@ pub(crate) fn take_leaf(
                     name: None,
                     title: None,
                     quiet: false,
+                    cwd: None,
                     kind: PaneKind::empty(),
                 },
             };
@@ -731,7 +814,7 @@ pub struct StartOptions {
     pub agent: Option<String>,
     pub model: Option<String>,
     pub permissions: AgentPermissions,
-    /// For an agent pane: the directory it runs in, instead of its space's.
+    /// The directory the pane starts in, instead of the one it holds.
     pub dir: Option<String>,
 }
 
@@ -756,6 +839,94 @@ pub struct Started {
 impl AppState {
     pub(crate) fn new_id(&self, prefix: char) -> String {
         format!("{prefix}{}", self.next_id.fetch_add(1, Ordering::SeqCst))
+    }
+
+    /// The directory `pane` is in: the one it holds, else the home directory of wheeld's machine
+    /// for a pane saved without one.
+    pub(crate) fn pane_dir(&self, pane: &str) -> Result<String, String> {
+        let spaces = self.spaces.lock().unwrap();
+        let space = &spaces.spaces[spaces.holding(pane)?];
+        Ok(space.pane_cwd(pane).map_or_else(home_dir, str::to_string))
+    }
+
+    /// The project `pane` is in: the nearest `wheel.toml`, else the git root, above its directory.
+    pub(crate) fn pane_project(&self, pane: &str) -> Result<String, String> {
+        self.pane_dir(pane).map(|d| project_root(&d))
+    }
+
+    /// Set the folder of empty pane `pane`.
+    pub(crate) fn pane_set_dir(&self, pane: &str, dir: &str) -> Result<(), String> {
+        {
+            let spaces = self.spaces.lock().unwrap();
+            let space = &spaces.spaces[spaces.holding(pane)?];
+            if !matches!(space_find(space, pane), Some(PaneKind::Empty { .. })) {
+                return Err(format!("{pane} is not an empty pane"));
+            }
+        }
+        let expanded = crate::dirs::expand_home(dir.trim());
+        let path = Path::new(&expanded);
+        if !path.is_absolute() || !path.is_dir() {
+            return Err(format!("no folder at {expanded}"));
+        }
+        self.set_pane_cwd(pane, &real_dir(&expanded));
+        Ok(())
+    }
+
+    /// The project of `pane` when it is one `space` holds, else `fallback`: a pane named beside
+    /// another space's id is not the one asked about.
+    pub(crate) fn project_of(&self, space: &str, pane: Option<&str>, fallback: String) -> Result<String, String> {
+        let Some(pane) = pane else { return Ok(fallback) };
+        let held = {
+            let spaces = self.spaces.lock().unwrap();
+            spaces.holding(pane).ok().map(|i| spaces.spaces[i].id == space)
+        };
+        if held == Some(true) { self.pane_project(pane) } else { Ok(fallback) }
+    }
+
+    /// Store `dir` as the directory of `pane`, which is where it already is: a terminal's shell
+    /// moved, an agent's conversation came over from a terminal. The recent list is left alone; a
+    /// space nobody renamed follows its first pane's folder.
+    pub(crate) fn put_pane_cwd(&self, pane: &str, dir: &str) {
+        let mut spaces = self.spaces.lock().unwrap();
+        if let Some(Node::Pane { cwd, .. }) = spaces
+            .spaces
+            .iter_mut()
+            .find_map(|s| space_leaf_mut(s, pane))
+        {
+            if cwd.as_deref() == Some(dir) {
+                return;
+            }
+            *cwd = Some(dir.to_string());
+        }
+        if let Ok(index) = spaces.holding(pane) {
+            let space = &mut spaces.spaces[index];
+            if !space.renamed && first_leaf(&space.root) == pane {
+                space.name = space_name(None, dir);
+            }
+        }
+        self.changed(&mut spaces);
+    }
+
+    /// Open `pane` in `dir`: store it, put it at the top of the recent list, and, when the pane is
+    /// the first of a space nobody renamed, name the space after the folder.
+    pub(crate) fn set_pane_cwd(&self, pane: &str, dir: &str) {
+        let mut spaces = self.spaces.lock().unwrap();
+        if let Some(Node::Pane { cwd, .. }) = spaces
+            .spaces
+            .iter_mut()
+            .find_map(|s| space_leaf_mut(s, pane))
+        {
+            *cwd = Some(dir.to_string());
+        }
+        if let Ok(index) = spaces.holding(pane) {
+            let space = &mut spaces.spaces[index];
+            if !space.renamed && first_leaf(&space.root) == pane {
+                space.name = space_name(None, dir);
+            }
+        }
+        self.changed(&mut spaces);
+        drop(spaces);
+        self.record_recent(dir);
     }
 
     pub fn spaces(&self) -> Spaces {
@@ -1061,23 +1232,31 @@ impl AppState {
     /// Make a space for `cwd`, with one empty pane. With `background` it runs with no window.
     pub fn space_create(
         &self,
-        cwd: String,
+        cwd: Option<String>,
         name: Option<String>,
         background: bool,
         from_pane: Option<&str>,
         session: Option<&str>,
     ) -> Result<SpaceInfo, String> {
-        let path = Path::new(&cwd);
-        if !path.is_absolute() || !path.is_dir() {
-            return Err(format!("{cwd} is not an absolute path to a directory"));
+        if let Some(cwd) = &cwd {
+            let path = Path::new(cwd);
+            if !path.is_absolute() || !path.is_dir() {
+                return Err(format!("{cwd} is not an absolute path to a directory"));
+            }
         }
-        let cwd = real_dir(&cwd);
-        let name = space_name(name.as_deref(), &cwd);
+        let asked = cwd.as_deref().map(real_dir);
+        let cwd = asked.clone().unwrap_or_else(home_dir);
+        let renamed = name.as_deref().is_some_and(|n| !n.trim().is_empty());
         let (id, pane) = (self.new_id('s'), self.new_id('p'));
+        let name = match (&asked, renamed) {
+            (_, true) => space_name(name.as_deref(), &cwd),
+            (Some(dir), false) => space_name(None, dir),
+            (None, false) => self.next_space_name(),
+        };
         let space = SpaceInfo {
             id: id.clone(),
             name: name.clone(),
-            cwd: cwd.clone(),
+            renamed,
             root: Node::Pane {
                 id: pane.clone(),
                 status: None,
@@ -1085,6 +1264,7 @@ impl AppState {
                 name: None,
                 title: None,
                 quiet: false,
+                cwd: Some(cwd.clone()),
                 kind: PaneKind::empty(),
             },
             status: None,
@@ -1099,7 +1279,9 @@ impl AppState {
         spaces.sessions[joined].spaces.push(id.clone());
         spaces.spaces.push(space.clone());
         tracing::info!(space = %id, %name, %cwd, background, "space created");
-        self.record_recent(&cwd);
+        if asked.is_some() {
+            self.record_recent(&cwd);
+        }
         self.changed(&mut spaces);
         Ok(space)
     }
@@ -1162,8 +1344,12 @@ impl AppState {
         };
         drop(spaces);
         let asked = crate::dirs::expand_home(dir);
-        let cwd = if Path::new(&asked).is_absolute() && Path::new(&asked).is_dir() { asked } else { crate::dirs::expand_home("~") };
-        if let Err(e) = self.space_create(cwd, None, false, None, Some(&id)) {
+        let cwd = if Path::new(&asked).is_absolute() && Path::new(&asked).is_dir() {
+            asked
+        } else {
+            crate::dirs::expand_home("~")
+        };
+        if let Err(e) = self.space_create(Some(cwd), None, false, None, Some(&id)) {
             let _ = self.session_close(&id);
             return Err(e);
         }
@@ -1237,6 +1423,11 @@ impl AppState {
         Ok(())
     }
 
+    /// `Space N` for the smallest N no open space is named.
+    fn next_space_name(&self) -> String {
+        next_space_name_in(&self.spaces.lock().unwrap())
+    }
+
     /// Put `dir` at the top of the recent list, dropping its older row and the rows past the limit.
     fn record_recent(&self, dir: &str) {
         // A linked worktree is a place work happens, not a project to come back to.
@@ -1268,6 +1459,7 @@ impl AppState {
         }
         let mut spaces = self.spaces.lock().unwrap();
         let index = spaces.index(id)?;
+        spaces.spaces[index].renamed = true;
         let from = std::mem::replace(&mut spaces.spaces[index].name, name.to_string());
         tracing::info!(space = %id, %from, to = %name, "space renamed");
         self.changed(&mut spaces);
@@ -1423,9 +1615,12 @@ impl AppState {
     fn close_locked(&self, spaces: &mut Spaces, index: usize) {
         let space = spaces.remove(index);
         self.streams.close_space(&space.id);
+        let mut gone = vec![(wheel_proto::StoreScope::Space, space.id.clone())];
         for (pane, kind) in space_panes(&space) {
             self.drop_content(pane, kind);
+            gone.push((wheel_proto::StoreScope::Pane, pane.to_string()));
         }
+        self.store_forget(gone);
         tracing::info!(space = %space.id, "space closed");
     }
 
@@ -1493,6 +1688,8 @@ impl AppState {
         let index = spaces.holding(pane)?;
         let (split_id, new_id) = (self.new_id('x'), self.new_id('p'));
         let space = &mut spaces.spaces[index];
+        // The new pane starts in the directory of the pane it was made from.
+        let inherited = space.pane_cwd(pane).map(str::to_string);
         if created_apart {
             let leaf = Node::Pane {
                 id: new_id.clone(),
@@ -1501,6 +1698,7 @@ impl AppState {
                 name: None,
                 title: None,
                 quiet: false,
+                cwd: inherited,
                 kind: PaneKind::empty(),
             };
             let placed = match site {
@@ -1533,6 +1731,9 @@ impl AppState {
                 .ok_or_else(|| format!("no pane {pane}"))?,
             (None, None) => unreachable!("a missing side always has a strategy"),
         };
+        if let Some(Node::Pane { cwd, .. }) = space_leaf_mut(space, &new_id) {
+            *cwd = inherited;
+        }
         let space_id = space.id.clone();
         tracing::info!(space = %space_id, %pane, ?dir, placed_by = strategy.map(Placement::name), ?size, split = %split_id, new = %new_id, "pane split");
         self.changed(&mut spaces);
@@ -1642,9 +1843,14 @@ impl AppState {
         }
         let new_space = match &to {
             MoveTarget::NewSpace { name, .. } => {
-                let cwd = spaces.spaces[from].cwd.clone();
-                let name = space_name(name.as_deref(), &cwd);
-                Some((self.new_id('s'), name, cwd))
+                let dir = spaces.spaces[from].pane_cwd(pane).map(str::to_string);
+                let renamed = name.as_deref().is_some_and(|n| !n.trim().is_empty());
+                let name = match (&dir, renamed) {
+                    (Some(dir), _) => space_name(name.as_deref(), dir),
+                    (None, true) => name.clone().unwrap_or_default().trim().to_string(),
+                    (None, false) => next_space_name_in(&spaces),
+                };
+                Some((self.new_id('s'), name, renamed))
             }
             _ => None,
         };
@@ -1690,13 +1896,13 @@ impl AppState {
                 }
                 space.id.clone()
             }
-            (None, Some((id, name, cwd))) => {
+            (None, Some((id, name, renamed))) => {
                 spaces.spaces.insert(
                     from + 1,
                     SpaceInfo {
                         id: id.clone(),
                         name,
-                        cwd,
+                        renamed,
                         root: leaf,
                         status: None,
                         background: false,
@@ -1762,6 +1968,7 @@ impl AppState {
         let fresh = self.new_id('p');
         take_leaf(space, pane, &mut || fresh.clone());
         self.drop_content(pane, &kind);
+        self.store_forget(vec![(wheel_proto::StoreScope::Pane, pane.to_string())]);
         tracing::info!(space = %space.id, %pane, site = site.name(), "pane closed");
         if close_space && last {
             let id = space.id.clone();
@@ -1871,10 +2078,7 @@ impl AppState {
         let mut watching = None;
         let new = match (kind, artifact) {
             (NewPaneKind::Web, Some(name)) => {
-                let cwd = {
-                    let spaces = self.spaces.lock().unwrap();
-                    spaces.spaces[spaces.holding(pane)?].cwd.clone()
-                };
+                let cwd = self.pane_project(pane)?;
                 let artifact = self.pane_artifact_ref(scope, &name, &cwd)?;
                 // An entry that names a page rather than a folder opens a browser pane on it; a
                 // web pane cannot show http from its own origin (ADR-0005).
@@ -1905,10 +2109,7 @@ impl AppState {
                 let Some(PluginPaneRef { plugin, pane: plugin_pane }) = plugin else {
                     return Err("a plugin pane needs plugin, a plugin's id and the id of its pane".into());
                 };
-                let cwd = {
-                    let spaces = self.spaces.lock().unwrap();
-                    spaces.spaces[spaces.holding(pane)?].cwd.clone()
-                };
+                let cwd = self.pane_project(pane)?;
                 let state = self.me.upgrade().ok_or("wheeld is shutting down")?;
                 let (check_plugin, check_pane) = (plugin.clone(), plugin_pane.clone());
                 tokio::task::spawn_blocking(move || state.plugin_check(&cwd, &check_plugin, &check_pane))
@@ -1944,11 +2145,9 @@ impl AppState {
             (NewPaneKind::Files, _) => return Err("a files pane is set with pane_set_files".into()),
             (NewPaneKind::Empty, _) => PaneKind::empty(),
             (NewPaneKind::Terminal, _) => {
-                let cwd = {
-                    let spaces = self.spaces.lock().unwrap();
-                    spaces.spaces[spaces.holding(pane)?].cwd.clone()
-                };
+                let cwd = self.pane_dir(pane)?;
                 let shell = self.shell_in(&cwd);
+                self.record_recent(&cwd);
                 PaneKind::Terminal {
                     term: self
                         .open_term(
@@ -1962,7 +2161,6 @@ impl AppState {
                         .await?
                         .id
                         .clone(),
-                    cwd: None,
                     agent: None,
                     env: Default::default(),
                     command: None,
@@ -1981,13 +2179,23 @@ impl AppState {
 
     /// Make `pane` a Files pane on `target`, a folder or one file, a relative path read against
     /// the space's directory (ADR-0068). Returns what the pane shows now.
-    pub(crate) fn pane_set_files(&self, pane: &str, target: &wheel_proto::FilesPath) -> Result<PaneKind, String> {
-        let cwd = {
-            let spaces = self.spaces.lock().unwrap();
-            spaces.spaces[spaces.holding(pane)?].cwd.clone()
-        };
+    pub(crate) fn pane_set_files(
+        &self,
+        pane: &str,
+        target: &wheel_proto::FilesPath,
+    ) -> Result<PaneKind, String> {
+        let cwd = self.pane_dir(pane)?;
         let (root, file) = crate::fs_pane::resolve_target(target, &cwd)?;
-        self.install(pane, PaneKind::Files { root, file, extra: Extra::default() }, None)
+        self.set_pane_cwd(pane, &root);
+        self.install(
+            pane,
+            PaneKind::Files {
+                root,
+                file,
+                extra: Extra::default(),
+            },
+            None,
+        )
     }
 
     /// Put `new` in `pane`, ending what it showed, and return what it shows now. `watching` is a
@@ -2054,9 +2262,6 @@ impl AppState {
             permissions,
             dir,
         } = options;
-        if kind == StartKind::Terminal && dir.is_some() {
-            return Err("a directory is only for an agent pane".into());
-        }
         if let Some(dir) = &dir {
             let path = std::path::Path::new(dir);
             if !path.is_absolute() {
@@ -2107,6 +2312,9 @@ impl AppState {
             Ok(pane) => (pane, false),
             Err(last) => (self.pane_split(&last, Some(Dir::Right), None)?.0, true),
         };
+        if let Some(dir) = &dir {
+            self.set_pane_cwd(&pane, dir);
+        }
         let started = match kind {
             StartKind::Terminal => self
                 .pane_set_kind(&pane, NewPaneKind::Terminal, None, None, None, None)
@@ -2114,7 +2322,7 @@ impl AppState {
                 .map(|_| None)
                 .map_err(|e| (e, false)),
             StartKind::Agent => self
-                .start_agent(space, &pane, &agent, message, model, permissions, dir, None)
+                .start_agent(space, &pane, &agent, message, model, permissions, None)
                 .await
                 .map(Some),
         };
@@ -2140,32 +2348,32 @@ impl AppState {
     /// The agent's own conversation goes on untouched. Refused for an agent whose harness cannot
     /// fork, or that has no conversation yet; a pane made for this that fails to start is closed.
     pub async fn pane_fork(&self, agent: &str, turns: usize) -> Result<Started, String> {
-        let (space, space_cwd, pane, agent, harness, model, permissions, place) = {
+        let (space, space_cwd, pane, agent, harness, model, permissions) = {
             let spaces = self.spaces.lock().unwrap();
             spaces
                 .spaces
                 .iter()
                 .find_map(|held| {
-                    space_panes(held).into_iter().find_map(|(pane, kind)| match kind {
-                        PaneKind::Agent {
-                            agent: a,
-                            harness,
-                            model,
-                            permissions,
-                            place,
-                            ..
-                        } if a == agent || pane == agent => Some((
-                            held.id.clone(),
-                            held.cwd.clone(),
-                            pane.to_string(),
-                            a.clone(),
-                            harness.clone(),
-                            model.clone(),
-                            permissions.as_deref().cloned().unwrap_or_default(),
-                            place.as_deref().cloned().unwrap_or_default(),
-                        )),
-                        _ => None,
-                    })
+                    space_panes(held)
+                        .into_iter()
+                        .find_map(|(pane, kind)| match kind {
+                            PaneKind::Agent {
+                                agent: a,
+                                harness,
+                                model,
+                                permissions,
+                                ..
+                            } if a == agent || pane == agent => Some((
+                                held.id.clone(),
+                                held.pane_cwd(pane).map_or_else(home_dir, str::to_string),
+                                pane.to_string(),
+                                a.clone(),
+                                harness.clone(),
+                                model.clone(),
+                                permissions.as_deref().cloned().unwrap_or_default(),
+                            )),
+                            _ => None,
+                        })
                 })
                 .ok_or_else(|| format!("no agent pane holds agent {agent}"))?
         };
@@ -2186,7 +2394,7 @@ impl AppState {
         if Harness::parse(&harness) == Some(Harness::Claude) {
             let home = crate::claude::store(source_home.as_deref().map(std::path::Path::new))
                 .ok_or("the agent's configuration directory is not known")?;
-            let cwd = place.cwd.clone().unwrap_or(space_cwd);
+            let cwd = space_cwd.clone();
             let source = conversation.clone();
             tokio::task::spawn_blocking(move || {
                 crate::claude::fork_point(&home, std::path::Path::new(&cwd), &source, turns)
@@ -2198,11 +2406,19 @@ impl AppState {
         let source = ForkSource {
             conversation,
             turns,
-            cwd: place.cwd,
+            cwd: Some(space_cwd),
             home: source_home,
         };
         match self
-            .start_agent(&space, &new, &harness, None, model, permissions, None, Some(source))
+            .start_agent(
+                &space,
+                &new,
+                &harness,
+                None,
+                model,
+                permissions,
+                Some(source),
+            )
             .await
         {
             Ok((started, state)) => Ok(Started {
@@ -2283,10 +2499,12 @@ impl AppState {
                         homes.insert(saved.pane, Ok(home));
                     }
                     None => {
-                        let cwd = saved_place(space, &saved.pane)
-                            .cwd
-                            .unwrap_or_else(|| space.cwd.clone());
-                        asks.entry((saved.harness, cwd)).or_default().push(saved.pane);
+                        let cwd = space
+                            .pane_cwd(&saved.pane)
+                            .map_or_else(home_dir, str::to_string);
+                        asks.entry((saved.harness, cwd))
+                            .or_default()
+                            .push(saved.pane);
                     }
                 }
             }
@@ -2318,11 +2536,10 @@ impl AppState {
     }
 
     /// Start the agent of a saved agent pane under its saved name, loading its saved conversation,
-    /// in a space whose directory is `space_cwd` and whose layout is `root`, with config directory
+    /// in the directory its pane holds, in a space whose layout is `root`, with config directory
     /// `home` ([`Self::saved_agent_homes`]).
     fn start_saved_agent(
         &self,
-        space_cwd: &str,
         root: &SpaceInfo,
         saved: AgentPane,
         home: Result<Option<String>, String>,
@@ -2330,7 +2547,9 @@ impl AppState {
         let home = home?;
         // A conversation switched over from a terminal runs where Claude Code ran it.
         let place = saved_place(root, &saved.pane);
-        let cwd = place.cwd;
+        let cwd = root
+            .pane_cwd(&saved.pane)
+            .map_or_else(home_dir, str::to_string);
         let permissions = match space_find(root, &saved.pane) {
             Some(PaneKind::Agent { permissions, .. }) => permissions.as_deref().cloned().unwrap_or_default(),
             _ => AgentPermissions::default(),
@@ -2347,7 +2566,7 @@ impl AppState {
         self.spawn_agent(
             &saved.agent,
             (&saved.pane, &saved.harness),
-            (cwd.as_deref().unwrap_or(space_cwd), space_cwd),
+            &cwd,
             AgentStart {
                 conversation: saved.conversation,
                 fork: None,
@@ -2396,7 +2615,7 @@ impl AppState {
     /// shell gave no answer for their home.
     pub(crate) async fn start_unstarted_agents(&self) -> usize {
         let kept = std::mem::take(&mut *self.kept_agents.lock().unwrap());
-        let waiting: Vec<(String, String, SpaceInfo, AgentPane)> = {
+        let waiting: Vec<(String, SpaceInfo, AgentPane)> = {
             let spaces = self.spaces.lock().unwrap();
             spaces
                 .spaces
@@ -2405,14 +2624,14 @@ impl AppState {
                     agent_panes(space)
                         .into_iter()
                         .filter(|a| kept.contains(&a.agent))
-                        .map(|a| (space.id.clone(), space.cwd.clone(), space.clone(), a))
+                        .map(|a| (space.id.clone(), space.clone(), a))
                 })
                 .collect()
         };
-        let roots: Vec<SpaceInfo> = waiting.iter().map(|(_, _, root, _)| root.clone()).collect();
+        let roots: Vec<SpaceInfo> = waiting.iter().map(|(_, root, _)| root.clone()).collect();
         let mut homes = self.saved_agent_homes(&roots).await;
         let mut no_home_left = 0;
-        for (space, cwd, root, saved) in waiting {
+        for (space, root, saved) in waiting {
             let (pane, agent) = (saved.pane.clone(), saved.agent.clone());
             // The shell was asked without the lock: a pane closed, or started by hand, meanwhile is
             // left as it is now.
@@ -2427,7 +2646,7 @@ impl AppState {
             }
             let home = homes.remove(&pane).unwrap_or(Ok(None));
             let no_home = home.is_err();
-            match self.start_saved_agent(&cwd, &root, saved, home) {
+            match self.start_saved_agent(&root, saved, home) {
                 Ok(()) => tracing::info!(%space, %pane, %agent, "kept agent started"),
                 Err(e) => {
                     tracing::warn!(%space, %pane, %agent, error = %e, "agent still cannot start");
@@ -2451,23 +2670,17 @@ impl AppState {
         message: Option<String>,
         model: Option<String>,
         permissions: AgentPermissions,
-        dir: Option<String>,
         fork: Option<ForkSource>,
     ) -> Result<(String, AgentState), (String, bool)> {
         // A second start on a pane whose first has not heard back from its agent would `install`
         // over that agent and end it, so it is refused; the claim is held through the wait for
         // the agent to be ready, because the second start of a double click lands in that wait.
         let _starting = StartClaim::take(&self.agent_starts, pane).map_err(|e| (e, false))?;
-        let space_cwd = {
-            let spaces = self.spaces.lock().unwrap();
-            spaces.spaces[spaces.holding(pane).map_err(|e| (e, false))?]
-                .cwd
-                .clone()
-        };
         // A fork runs where the conversation it copies was kept, with the account that kept it;
-        // otherwise in the directory the start named, else the space's.
-        let pane_cwd = fork.as_ref().and_then(|f| f.cwd.clone()).or(dir);
-        let cwd = pane_cwd.clone().unwrap_or_else(|| space_cwd.clone());
+        // otherwise in the pane's directory.
+        let named = fork.as_ref().and_then(|f| f.cwd.clone());
+        let held = self.pane_dir(pane).map_err(|e| (e, false))?;
+        let cwd = named.clone().unwrap_or_else(|| held.clone());
         let name = self.new_id('w');
         let home = match &fork {
             Some(fork) => fork.home.clone(),
@@ -2479,7 +2692,7 @@ impl AppState {
         self.spawn_agent(
             &name,
             (pane, harness),
-            (&cwd, &space_cwd),
+            &cwd,
             AgentStart {
                 fork: fork.as_ref().map(|f| (f.conversation.clone(), f.turns)),
                 home: home.clone(),
@@ -2503,13 +2716,21 @@ impl AppState {
             context: None,
             // A fork picks the account its conversation is kept in, so a restart finds it there;
             // a home the login shell gave is asked for again on restart.
-            place: wheel_proto::AgentPlace::boxed(pane_cwd, picked),
-            permissions: AgentPermissions::boxed(permissions.permission_mode, permissions.sandbox, permissions.approvals_reviewer, permissions.permission_profile),
+            place: wheel_proto::AgentPlace::boxed(picked),
+            permissions: AgentPermissions::boxed(
+                permissions.permission_mode,
+                permissions.sandbox,
+                permissions.approvals_reviewer,
+                permissions.permission_profile,
+            ),
             login: None,
             extra: Extra::default(),
         };
         // A pane that closed while the agent spawned ends the agent it was given.
         self.install(pane, new, None).map_err(|e| (e, false))?;
+        if cwd != held {
+            self.set_pane_cwd(pane, &cwd);
+        }
         let live = self.agent(&name).map_err(|e| (e, true))?;
         let could_not_start = |e: String| {
             tracing::warn!(%space, %pane, %name, error = %e, "agent could not start");
@@ -2892,7 +3113,18 @@ impl AppState {
             mid_turn,
             mut extra,
         } = match std::fs::read(&path) {
-            Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes).and_then(|mut layout| {
+                if crate::migrate_dirs::space_directories_to_panes(&mut layout) {
+                    // Kept beside the file once, so a wheeld that predates panes holding a
+                    // directory (a rollback) can be given the layout it can read.
+                    let before = path.with_extension("json.before-pane-directories");
+                    if !before.exists() {
+                        std::fs::write(&before, &bytes).map_err(serde::de::Error::custom)?;
+                    }
+                    tracing::info!(path = %path.display(), kept = %before.display(), "saved spaces moved from a directory each to a directory per pane");
+                }
+                serde_json::from_value(layout)
+            }) {
                 Ok(saved) => saved,
                 // Moved aside rather than fatal: a layout that never parses would stop every
                 // start, and launchd would restart wheeld forever.
@@ -2923,7 +3155,6 @@ impl AppState {
             .map(|(id, c)| (id.clone(), c.term.title.clone()))
             .collect();
         for space in &mut loaded.spaces {
-            space.cwd = real_dir(&space.cwd);
             for tree in space.trees_mut() {
                 each_leaf_mut(tree, &mut |leaf| {
                     if let Node::Pane { title, kind, .. } = leaf {
@@ -2986,7 +3217,8 @@ impl AppState {
             // A restored web pane keeps its artifact whether or not the folder is there: the watch
             // waits for a missing one to appear, as it does for a folder removed while watched.
             for (pane, artifact) in crate::web::web_panes(space) {
-                self.show_artifact(pane, artifact, &space.cwd);
+                let dir = space.pane_cwd(pane).map_or_else(home_dir, str::to_string);
+                self.show_artifact(pane, artifact, &dir);
             }
             let mut ids = Vec::new();
             collect_terminal_panes(space, &mut ids);
@@ -3006,9 +3238,14 @@ impl AppState {
                     }
                 }
                 let (before, picked) = match space_find(space, &pane) {
-                    Some(PaneKind::Terminal { cwd, agent, env, command, .. }) => (
+                    Some(PaneKind::Terminal {
+                        agent,
+                        env,
+                        command,
+                        ..
+                    }) => (
                         Before {
-                            cwd: cwd.clone(),
+                            cwd: space.pane_cwd(&pane).map(str::to_string),
                             agent: agent.clone(),
                             command: command.clone(),
                             message: self.turn_ended.lock().unwrap().remove(&pane),
@@ -3018,10 +3255,15 @@ impl AppState {
                     _ => Default::default(),
                 };
                 let opened = self
-                    .reopen_shell(&pane, &space.cwd, before, &picked, &mut resumed_conversations)
+                    .reopen_shell(&pane, before, &picked, &mut resumed_conversations)
                     .await;
                 let space_id = space.id.clone();
-                let Some(slot) = space_find_mut(space, &pane) else {
+                let Some(Node::Pane {
+                    kind: slot,
+                    cwd: leaf_cwd,
+                    ..
+                }) = space_leaf_mut(space, &pane)
+                else {
                     continue;
                 };
                 let outcome = match opened {
@@ -3029,7 +3271,6 @@ impl AppState {
                     Ok(shell) => {
                         if let PaneKind::Terminal {
                             term: id,
-                            cwd,
                             agent,
                             command,
                             ..
@@ -3037,7 +3278,7 @@ impl AppState {
                         {
                             respawned += 1;
                             *id = shell.term.id.clone();
-                            *cwd = Some(shell.dir);
+                            *leaf_cwd = Some(shell.dir);
                             *agent = shell.agent;
                             *command = shell.command;
                         }
@@ -3067,7 +3308,7 @@ impl AppState {
                     continue;
                 };
                 let told = self.turn_ended.lock().unwrap().contains_key(&pane);
-                match self.start_saved_agent(&space.cwd, space, saved, Ok(home)) {
+                match self.start_saved_agent(space, saved, Ok(home)) {
                     Ok(()) => {
                         agents += 1;
                         let told = if told { ", telling it its turn ended once ready" } else { "" };
@@ -3189,76 +3430,93 @@ impl AppState {
         let mut context_changed = false;
         let mut spaces = self.spaces.lock().unwrap();
         for space in &mut spaces.spaces {
-            each_space_kind_mut(space, &mut |kind| {
-                let PaneKind::Terminal {
-                    term, cwd, agent, command, program, ..
-                } = kind
-                else {
-                    return;
-                };
-                let Some((sample, settled, at_prompt, found)) = samples.get(term.as_str()) else {
-                    return;
-                };
-                // Live like a title: sent to clients for the pane's tile, never a reason to save.
-                if program.as_deref() != found.as_ref() {
-                    tracing::info!(%term, program = found.as_ref().map_or("-", |p| p.name.as_str()), "terminal program");
-                    *program = found.clone().map(Box::new);
-                    context_changed = true;
-                }
-                // The pane's command ended once the shell has its prompt back, read the way an
-                // agent's end is: after a program has held the terminal, or after the grace a new
-                // shell gets to read the line. A command that ended is not typed again on restore.
-                if *settled && *at_prompt {
-                    if let Some(ended) = command.take() {
-                        tracing::info!(%term, command = %ended, "terminal pane's command ended; a restore will not run it again");
+            for tree in space.trees_mut() {
+                each_leaf_mut(tree, &mut |leaf| {
+                    let Node::Pane { cwd, kind, .. } = leaf else {
+                        return;
+                    };
+                    let PaneKind::Terminal {
+                        term,
+                        agent,
+                        command,
+                        program,
+                        ..
+                    } = kind
+                    else {
+                        return;
+                    };
+                    let Some((sample, settled, at_prompt, found)) = samples.get(term.as_str())
+                    else {
+                        return;
+                    };
+                    // Live like a title: sent to clients for the pane's tile, never a reason to save.
+                    if program.as_deref() != found.as_ref() {
+                        tracing::info!(%term, program = found.as_ref().map_or("-", |p| p.name.as_str()), "terminal program");
+                        *program = found.clone().map(Box::new);
+                        context_changed = true;
+                    }
+                    // The pane's command ended once the shell has its prompt back, read the way an
+                    // agent's end is: after a program has held the terminal, or after the grace a new
+                    // shell gets to read the line. A command that ended is not typed again on restore.
+                    if *settled && *at_prompt {
+                        if let Some(ended) = command.take() {
+                            tracing::info!(%term, command = %ended, "terminal pane's command ended; a restore will not run it again");
+                            changed = true;
+                        }
+                    }
+                    let new_cwd = sample.cwd.clone().or_else(|| cwd.clone());
+                    let new_agent = match &sample.agent {
+                        Some(found) => Some(Box::new(found.clone())),
+                        None if *settled => None,
+                        None => agent.clone(),
+                    };
+                    // An agent's first report can beat the sampler to it, so a report waits through
+                    // the terminal's first seconds; once settled with no agent, it is stale.
+                    if *settled
+                        && sample.agent.is_none()
+                        && self.context_reports.lock().unwrap().remove(term).is_some()
+                    {
+                        tracing::info!(%term, "terminal agent context report dropped; no agent runs here");
+                    }
+                    if *settled
+                        && sample.agent.is_none()
+                        && self
+                            .conversation_reports
+                            .lock()
+                            .unwrap()
+                            .remove(term)
+                            .is_some()
+                    {
+                        tracing::info!(%term, "terminal agent report dropped; no agent runs here");
+                    }
+                    // The context figure moves with every turn; the save cares about where the pane
+                    // is and which conversation it is in.
+                    let without_context = |agent: &Option<Box<wheel_proto::TermAgent>>| {
+                        agent.as_ref().map(|agent| wheel_proto::TermAgent {
+                            context: None,
+                            ..(**agent).clone()
+                        })
+                    };
+                    if new_cwd == *cwd
+                        && new_agent != *agent
+                        && without_context(&new_agent) == without_context(agent)
+                    {
+                        *agent = new_agent;
+                        context_changed = true;
+                    } else if new_cwd != *cwd || new_agent != *agent {
+                        tracing::info!(%term, cwd = ?new_cwd, agent = ?new_agent, "terminal pane saves its directory and agent");
+                        // The agent quit: what it last reported goes with it.
+                        if new_agent.is_none()
+                            && self.reports.lock().unwrap().remove(term).is_some()
+                        {
+                            tracing::info!(%term, "terminal agent report dropped; the agent is gone");
+                        }
+                        *cwd = new_cwd;
+                        *agent = new_agent;
                         changed = true;
                     }
-                }
-                let new_cwd = sample.cwd.clone().or_else(|| cwd.clone());
-                let new_agent = match &sample.agent {
-                    Some(found) => Some(Box::new(found.clone())),
-                    None if *settled => None,
-                    None => agent.clone(),
-                };
-                // An agent's first report can beat the sampler to it, so a report waits through
-                // the terminal's first seconds; once settled with no agent, it is stale.
-                if *settled
-                    && sample.agent.is_none()
-                    && self.context_reports.lock().unwrap().remove(term).is_some()
-                {
-                    tracing::info!(%term, "terminal agent context report dropped; no agent runs here");
-                }
-                if *settled
-                    && sample.agent.is_none()
-                    && self.conversation_reports.lock().unwrap().remove(term).is_some()
-                {
-                    tracing::info!(%term, "terminal agent report dropped; no agent runs here");
-                }
-                // The context figure moves with every turn; the save cares about where the pane
-                // is and which conversation it is in.
-                let without_context = |agent: &Option<Box<wheel_proto::TermAgent>>| {
-                    agent.as_ref().map(|agent| wheel_proto::TermAgent {
-                        context: None,
-                        ..(**agent).clone()
-                    })
-                };
-                if new_cwd == *cwd
-                    && new_agent != *agent
-                    && without_context(&new_agent) == without_context(agent)
-                {
-                    *agent = new_agent;
-                    context_changed = true;
-                } else if new_cwd != *cwd || new_agent != *agent {
-                    tracing::info!(%term, cwd = ?new_cwd, agent = ?new_agent, "terminal pane saves its directory and agent");
-                    // The agent quit: what it last reported goes with it.
-                    if new_agent.is_none() && self.reports.lock().unwrap().remove(term).is_some() {
-                        tracing::info!(%term, "terminal agent report dropped; the agent is gone");
-                    }
-                    *cwd = new_cwd;
-                    *agent = new_agent;
-                    changed = true;
-                }
-            });
+                });
+            }
         }
         // A closed terminal's report goes with it.
         let live: std::collections::HashSet<&str> = spaces
@@ -3505,10 +3763,10 @@ fn saved_place(space: &SpaceInfo, pane: &str) -> wheel_proto::AgentPlace {
 /// Every pane of a space, wherever it is: the grid, a popped tree or the tray.
 /// The space and kind of what `pane` shows: its own, or for a mirror its source's. A plugin or
 /// agent view drawn in a mirror resolves its plugin in the source's space.
-pub(crate) fn shown_in<'a>(spaces: &'a Spaces, pane: &str) -> Option<(&'a SpaceInfo, &'a PaneKind)> {
+pub(crate) fn shown_in<'a>(spaces: &'a Spaces, pane: &str) -> Option<(&'a SpaceInfo, &'a PaneKind, String)> {
     let (shown, kind) = wheel_proto::shown_pane(&spaces.spaces, pane)?;
     let space = spaces.spaces.iter().find(|s| s.site_of(shown).is_some())?;
-    Some((space, kind))
+    Some((space, kind, space.pane_project(shown)))
 }
 
 /// Keep `space.frames` true to its trees: drop the frames of panes the space no longer holds, and
@@ -3539,7 +3797,7 @@ pub(crate) fn space_find_mut<'a>(space: &'a mut SpaceInfo, pane: &str) -> Option
     space.trees_mut().find_map(|tree| find_pane_mut(tree, pane))
 }
 
-fn space_leaf_mut<'a>(space: &'a mut SpaceInfo, pane: &str) -> Option<&'a mut Node> {
+pub(crate) fn space_leaf_mut<'a>(space: &'a mut SpaceInfo, pane: &str) -> Option<&'a mut Node> {
     space.trees_mut().find_map(|tree| find_leaf_mut(tree, pane))
 }
 
@@ -3616,6 +3874,27 @@ fn save(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_project_is_the_nearest_wheel_toml_else_the_git_root_else_the_folder() {
+        let root = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("wheel-project-{}", std::process::id()));
+        let repo = root.join("repo");
+        let nested = repo.join("a/b");
+        let apps = repo.join("apps/web");
+        let bare = root.join("bare");
+        for d in [&nested, &apps, &bare] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::write(repo.join("apps/wheel.toml"), "").unwrap();
+        let of = |d: &std::path::Path| super::project_root(&d.display().to_string());
+        assert_eq!(of(&nested), repo.display().to_string(), "the git root when no wheel.toml is above");
+        assert_eq!(of(&apps), repo.join("apps").display().to_string(), "the nearest wheel.toml wins over the git root");
+        std::fs::write(repo.join("wheel.toml"), "").unwrap();
+        assert_eq!(of(&nested), repo.display().to_string());
+        assert_eq!(of(&bare), bare.display().to_string(), "neither: the folder itself");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     use super::*;
 
     fn leaf(id: &str) -> Node {
@@ -3626,6 +3905,7 @@ mod tests {
             name: None,
             title: None,
             quiet: false,
+            cwd: None,
             kind: PaneKind::empty(),
         }
     }

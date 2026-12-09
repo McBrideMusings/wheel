@@ -11,6 +11,7 @@ struct PanePickerView: View {
     let shown: Bool
     @State private var picker = PanePicker()
     @State private var askingForAddress = false
+    @State private var choosingFolder = false
     @FocusState private var focused: Bool
 
     private static let side: CGFloat = 9
@@ -33,6 +34,7 @@ struct PanePickerView: View {
         VStack(spacing: Self.gap) {
             list(listing: listed.listing)
             buttons
+            folderLine
             field
         }
         .padding(.horizontal, Self.side)
@@ -55,7 +57,30 @@ struct PanePickerView: View {
             #endif
         }
         .addressAlert(isPresented: $askingForAddress) { model.openBrowser(pane, $0) }
+        .sheet(isPresented: $choosingFolder) { NewSpaceSheet(model: model) { model.setDir(ofPane: pane, to: $0) } }
     }
+
+    /// The folder the pane opens in; a tap chooses another.
+    private var folderLine: some View {
+        Button { choosingFolder = true } label: {
+            HStack(spacing: 6) {
+                Text(Self.tilde(model.dir(ofPane: pane))).lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.caption2)
+            }
+            .font(.subheadline)
+            .foregroundStyle(Racks.Tone.textPrimary.color)
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(Racks.Tone.surfaceControl.color, in: RoundedRectangle(cornerRadius: Self.radius))
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+        .disabled(!model.serverOffer.has("pane_set_dir"))
+        .accessibilityLabel("Folder")
+        .accessibilityIdentifier("picker folder")
+    }
+
+    private static func tilde(_ path: String) -> String { path.isEmpty ? "~" : path }
 
     /// The state a check reads from the log.
     private var logged: String {
@@ -268,6 +293,10 @@ struct PanePickerView: View {
     /// then opens as Return or a tap would. For screenshots; `PanePickerUITests` types and taps for real.
     private func drive() async {
         let env = ProcessInfo.processInfo.environment
+        if env["WHEEL_NEW_SPACE"] != nil {
+            Log.info("picker \(pane): open the folder sheet")
+            choosingFolder = true
+        }
         guard env["WHEEL_PICKER"] != nil || env["WHEEL_PICKER_OPEN"] != nil else { return }
         for _ in 0 ..< 40 where model.pickerListing(of: pane).artifacts == nil { try? await Task.sleep(for: .milliseconds(250)) }
         try? await Task.sleep(for: .seconds(1))

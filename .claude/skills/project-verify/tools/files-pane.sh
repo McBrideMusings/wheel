@@ -43,7 +43,7 @@ out = ''.join(line % i for i in range(5 * 1024 * 1024 // len(line % 0) + 1))
 open(sys.argv[1], 'w').write(out[:5 * 1024 * 1024])
 open(sys.argv[2], 'w').write('log line\n' * (11 * 1024 * 1024 // 9 + 1))
 " "$D/big.rs" "$D/huge.log"
-w space new "$D" >/dev/null
+w space new --dir "$D" >/dev/null
 P="$(w space ls | jget spaces.0.root.id)"
 expect_exit 0 "the pane shows the folder" w pane kind "$P" files --dir "$D"
 

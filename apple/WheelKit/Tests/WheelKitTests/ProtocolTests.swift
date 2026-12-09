@@ -213,10 +213,12 @@ struct ProtocolTests {
 
     @Test func encodesSpaceOps() throws {
         #expect(try ClientMsg.spaceCreate(req: 1, cwd: "/tmp", focus: false).json() == #"{"cwd":"\/tmp","op":"space_create","req":1}"#)
+        #expect(try ClientMsg.spaceCreate(req: 1, cwd: nil, focus: false).json() == #"{"op":"space_create","req":1}"#)
+        #expect(try ClientMsg.paneSetDir(req: 2, pane: "p3", dir: "/tmp").json() == #"{"dir":"\/tmp","op":"pane_set_dir","pane":"p3","req":2}"#)
         #expect(try ClientMsg.spaceCreate(req: 1, cwd: "/tmp", focus: true).json() == #"{"cwd":"\/tmp","focus":true,"op":"space_create","req":1}"#)
-        #expect(try ClientMsg.spaceRecent(req: 2).json() == #"{"op":"space_recent","req":2}"#)
-        let recent = try ServerMsg.decode(#"{"ev":"space_recent","req":2,"dirs":[{"dir":"/tmp/b","opened_ms":9},{"dir":"/tmp/a","opened_ms":4}]}"#)
-        guard case let .spaceRecent(2, dirs) = recent else { Issue.record("not space_recent: \(recent)"); return }
+        #expect(try ClientMsg.dirRecent(req: 2).json() == #"{"op":"dir_recent","req":2}"#)
+        let recent = try ServerMsg.decode(#"{"ev":"dir_recent","req":2,"dirs":[{"dir":"/tmp/b","opened_ms":9},{"dir":"/tmp/a","opened_ms":4}]}"#)
+        guard case let .dirRecent(2, dirs) = recent else { Issue.record("not dir_recent: \(recent)"); return }
         #expect(dirs == [RecentDir(dir: "/tmp/b", openedMs: 9), RecentDir(dir: "/tmp/a", openedMs: 4)])
         #expect(try ClientMsg.focus(req: nil, space: nil, pane: "p2").json() == #"{"op":"focus","pane":"p2"}"#)
         #expect(try ClientMsg.view(req: nil, window: "phone", space: "s1", pane: "p2").json() == #"{"op":"view","pane":"p2","space":"s1","window":"phone"}"#)

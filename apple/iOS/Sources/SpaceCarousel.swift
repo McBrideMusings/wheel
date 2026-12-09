@@ -11,7 +11,6 @@ struct SpaceCarousel: View {
     @State private var page: String?
     /// The backgrounded pane the last page shows in place; none shows the list.
     @State private var openTray: String?
-    @State private var newSpaceOpen = false
     /// The panes list, in place of the page: the space's panes, then its agents. A page header's title opens it.
     @State private var panesOpen = false
     /// The session overview, over the pages.
@@ -33,7 +32,11 @@ struct SpaceCarousel: View {
             // out inside the safe area. A pinned pane's sheet ends the pages above it instead.
             let browser = shownBrowser(pages: pages)
             let bleed = browser != nil && model.activeSpace.flatMap { model.sheet(in: $0.id) } == nil
-            let frame = PageFrame(bleed: bleed, top: geo.safeAreaInsets.top, pill: showsPill(pages: pages))
+            // A browser page has no pane pill, so its toolbar is the only bottom bar, as in Safari. Its neighbours in the
+            // pager still keep room for the pill.
+            let pillShown = showsPill(pages: pages) && browser == nil
+            let frame = PageFrame(bleed: bleed, top: geo.safeAreaInsets.top, bottom: KeyboardWatch.homeInset,
+                                  pill: showsPill(pages: pages))
             let tucked = browser?.collapsed == true
             VStack(spacing: 0) {
                 // The sheet lies over the pages, so moving it moves none. Its header never leaves the screen, so while a
@@ -100,15 +103,15 @@ struct SpaceCarousel: View {
                     }
                 }
                 // The pill's place under the pages; the pill itself is the overlay below.
-                if showsPill(pages: pages), !bleed {
+                if pillShown, !bleed {
                     Color.clear.frame(height: Racks.Pill.top + Racks.Pill.height + Racks.Pill.bottom)
                 }
             }
             // The pill sits a fixed distance from the screen's bottom edge, whatever the safe area says, and never
             // rides up with a rising keyboard in the moment before the keyboard's notice hides it.
-            .ignoresSafeArea(.container, edges: bleed ? .vertical : (showsPill(pages: pages) ? .bottom : []))
+            .ignoresSafeArea(.container, edges: bleed ? .vertical : (pillShown ? .bottom : []))
             .overlay(alignment: .bottom) {
-                if showsPill(pages: pages) {
+                if pillShown {
                     pill(pages: pages)
                         .opacity(tucked ? 0 : 1)
                         .allowsHitTesting(!tucked)
@@ -164,7 +167,6 @@ struct SpaceCarousel: View {
         } message: {
             Text(model.menuError ?? "")
         }
-        .sheet(isPresented: $newSpaceOpen) { NewSpaceSheet(model: model) }
         .alert("Could not change the space", isPresented: Binding(get: { model.spaceError != nil }, set: { if !$0 { model.spaceError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -208,7 +210,7 @@ struct SpaceCarousel: View {
     @ViewBuilder private func paneView(_ pane: (id: String, kind: PaneKind), _ frame: PageFrame) -> some View {
         if isBrowser(pane) {
             BrowserPage(model: model, pane: model.mirror(pane.id)?.source ?? pane.id, top: frame.bleed ? frame.top : 0,
-                        lift: frame.bleed && frame.pill ? Racks.Pill.bottom + Racks.Pill.height + Racks.Pill.top : Racks.Browser.gap,
+                        lift: frame.browserLift,
                         keyboardUp: keyboardUp) {
                 PaneMenu(model: model, pane: pane.id, kind: pane.kind, openSettings: { settingsShown = SettingsOpening(route: nil) }) {
                     browserItems(model.mirror(pane.id)?.source ?? pane.id)
@@ -485,10 +487,6 @@ struct SpaceCarousel: View {
             withAnimation { page = panes[n - 1].id }
             try? await Task.sleep(for: .seconds(2))
             model.logShownScreen()
-        }
-        if env["WHEEL_NEW_SPACE"] != nil {
-            Log.info("open new space sheet")
-            newSpaceOpen = true
         }
         if let spec = env["WHEEL_SETTINGS"] {
             Log.info("open settings\(spec == "speech" ? " on Speech and voice" : "")")
@@ -950,6 +948,12 @@ private struct KeyboardWatch: ViewModifier {
             .onChange(of: up) { _, up in Log.info("pane pill \(up ? "hidden: keyboard up" : "shown")") }
     }
 
+    /// The home indicator's inset. The window's, because a view's safe area also holds the keyboard's height.
+    static var homeInset: CGFloat {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.flatMap(\.windows).first(where: \.isKeyWindow)?.safeAreaInsets.bottom ?? 0
+    }
+
     /// The screen's size in points; zero before a scene connects.
     static var screenSize: CGSize {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
@@ -983,8 +987,11 @@ extension UIResponder {
 private struct PageFrame {
     let bleed: Bool
     let top: CGFloat
+    let bottom: CGFloat
     let pill: Bool
 
+    /// The browser toolbar rides on the home indicator's edge when the page fills the screen.
+    var browserLift: CGFloat { bleed ? max(bottom, Racks.Browser.gap) : Racks.Browser.gap }
     var keptTop: CGFloat { bleed ? top : 0 }
     var keptBottom: CGFloat { bleed && pill ? Racks.Pill.top + Racks.Pill.height + Racks.Pill.bottom : 0 }
 }
@@ -997,5 +1004,6 @@ private struct BrowserMore: View {
             .frame(width: Racks.Browser.bar, height: Racks.Browser.bar)
             .contentShape(Circle())
             .floating(Circle())
+            .accessibilityIdentifier("browser-more")
     }
 }

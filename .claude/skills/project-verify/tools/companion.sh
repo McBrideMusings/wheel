@@ -34,7 +34,7 @@ start_daemon --state-file "$SCR/spaces.json"
 
 # --- 1. source "wheel" ---------------------------------------------------------------------------
 mkdir -p "$SCR/proj"
-S="$(w space new "$SCR/proj")"
+S="$(w space new --dir "$SCR/proj")"
 PANE="$(w space ls | jq -r --arg s "$S" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id')"
 w pane start "$PANE" agent >/dev/null
 AGENT="$(w status --json | jq -r --arg p "$PANE" '[.spaces[].root | .. | objects | select(.id == $p)] | .[0].agent')"

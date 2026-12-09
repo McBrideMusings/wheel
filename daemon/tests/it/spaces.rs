@@ -143,7 +143,7 @@ async fn layout(ws: &mut Ws) -> (Vec<SpaceInfo>, Vec<wheel_proto::TermInfo>) {
 fn new_space(cwd: &str) -> ClientMsg {
     ClientMsg::SpaceCreate {
         req: Some(1),
-        cwd: cwd.into(),
+        cwd: Some(cwd.into()),
         name: None,
         focus: true,
         background: false,
@@ -212,7 +212,7 @@ async fn changes_reach_every_client_and_the_last_pane_takes_its_space() {
         panic!("watcher gets the new layout")
     };
     assert_eq!(
-        (spaces[0].name.as_str(), spaces[0].cwd.as_str()),
+        (spaces[0].name.as_str(), spaces[0].first_cwd().unwrap()),
         ("tmp", resolved("/tmp").as_str())
     );
     let Node::Pane {
@@ -261,6 +261,7 @@ async fn changes_reach_every_client_and_the_last_pane_takes_its_space() {
         ClientMsg::PaneClose {
             req: Some(4),
             pane: second.clone(),
+            force: false,
         },
     )
     .await;
@@ -273,14 +274,14 @@ async fn changes_reach_every_client_and_the_last_pane_takes_its_space() {
 
     let other = created(&mut ws, new_space("/")).await;
     ok(&mut ws, terminal(&first)).await;
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(6), pane: first }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(6), pane: first, force: false }).await;
     let (spaces, _) = layout(&mut ws).await;
     assert_eq!(spaces.iter().map(|s| s.id.clone()).collect::<Vec<_>>(), vec![other.clone()], "closing the last pane closes the space");
 
     // A lone empty pane is a pane: closing it closes its space too.
     let (spaces, _) = layout(&mut ws).await;
     let pane = first_pane(&spaces[0].root);
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(8), pane }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(8), pane, force: false }).await;
     assert!(layout(&mut ws).await.0.is_empty());
 }
 
@@ -295,10 +296,28 @@ async fn a_new_session_with_a_folder_holds_one_empty_pane_and_goes_with_it() {
     assert_eq!(session.spaces.len(), 1, "{session:?}");
     let (spaces, _) = layout(&mut ws).await;
     let space = spaces.iter().find(|s| s.id == session.spaces[0]).unwrap();
-    assert_eq!(space.cwd, resolved("/tmp"));
-    let Node::Pane { id, kind: PaneKind::Empty { .. }, .. } = space.root.clone() else { panic!("one empty pane: {space:?}") };
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(3), pane: id }).await;
-    assert!(sessions(&mut ws).await.iter().all(|s| s.id != made), "its last tab closed, so the session did");
+    assert_eq!(space.first_cwd(), Some(resolved("/tmp").as_str()));
+    let Node::Pane {
+        id,
+        kind: PaneKind::Empty { .. },
+        ..
+    } = space.root.clone()
+    else {
+        panic!("one empty pane: {space:?}")
+    };
+    ok(
+        &mut ws,
+        ClientMsg::PaneClose {
+            req: Some(3),
+            pane: id,
+            force: false,
+        },
+    )
+    .await;
+    assert!(
+        sessions(&mut ws).await.iter().all(|s| s.id != made),
+        "its last tab closed, so the session did"
+    );
 }
 
 async fn running_in(ws: &mut Ws, pane: &str) -> Vec<wheel_proto::RunningPane> {
@@ -465,7 +484,7 @@ async fn a_pane_keeps_its_exited_terminal_until_the_pane_goes() {
     let (_, terms) = layout(&mut ws).await;
     assert!(terms.iter().any(|t| t.id == term && !t.alive));
 
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(5), pane }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(5), pane, force: false }).await;
     let (_, terms) = layout(&mut ws).await;
     assert!(terms.is_empty(), "closing the pane forgot its terminal");
 }
@@ -565,6 +584,7 @@ async fn bad_requests_are_refused() {
         ClientMsg::PaneClose {
             req: Some(7),
             pane: "p404".into(),
+            force: false,
         },
         ClientMsg::SplitRatio {
             req: Some(8),
@@ -596,13 +616,13 @@ async fn recent_directories_list_newest_first_once_each_and_survive_a_restart() 
     let _ = std::fs::remove_dir_all(&dir);
     let state_file = dir.join("spaces.json");
     let recent = |msg: ServerMsg| match msg {
-        ServerMsg::SpaceRecent { dirs, .. } => dirs.into_iter().map(|d| d.dir).collect::<Vec<_>>(),
-        other => panic!("expected space_recent, got {other:?}"),
+        ServerMsg::DirRecent { dirs, .. } => dirs.into_iter().map(|d| d.dir).collect::<Vec<_>>(),
+        other => panic!("expected dir_recent, got {other:?}"),
     };
 
     let (url, first_daemon) = start_daemon(Some(state_file.clone())).await;
     let mut ws = connect(&url).await;
-    let ask = ClientMsg::SpaceRecent { req: Some(7) };
+    let ask = ClientMsg::DirRecent { req: Some(7) };
     assert!(recent(call(&mut ws, ask.clone()).await).is_empty());
     let (tmp, var) = (resolved("/tmp"), resolved("/var"));
     for cwd in [&tmp, &var, &tmp] {
@@ -625,6 +645,141 @@ async fn recent_directories_list_newest_first_once_each_and_survive_a_restart() 
     let (url, _) = start_daemon(Some(state_file)).await;
     let mut ws = connect(&url).await;
     assert_eq!(recent(call(&mut ws, ask).await), want);
+}
+
+/// The directory of `pane`, in whichever tree of `space` holds it.
+fn cwd_of(space: &SpaceInfo, pane: &str) -> Option<String> {
+    space.pane_cwd(pane).map(str::to_string)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_space_made_without_a_directory_is_in_home_and_named_space_n() {
+    let (url, _) = start_daemon(None).await;
+    let mut ws = connect(&url).await;
+    let none = |req| ClientMsg::SpaceCreate {
+        req: Some(req),
+        cwd: None,
+        name: None,
+        focus: false,
+        background: false,
+        pane: None,
+        session: None,
+    };
+    created(&mut ws, none(1)).await;
+    created(&mut ws, none(2)).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let home = std::env::var("HOME").unwrap();
+    assert_eq!(
+        spaces.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+        ["Space 1", "Space 2"]
+    );
+    for space in &spaces {
+        assert_eq!(space.first_cwd(), Some(home.as_str()), "{space:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_space_follows_its_first_pane_s_folder_until_renamed_and_a_split_starts_beside_it() {
+    let (url, _) = start_daemon(None).await;
+    let mut ws = connect(&url).await;
+    let (tmp, var) = (resolved("/tmp"), resolved("/var"));
+    let id = created(&mut ws, new_space(&tmp)).await;
+    let (spaces, _) = layout(&mut ws).await;
+    assert_eq!(spaces[0].name, "tmp");
+    let first = first_pane(&spaces[0].root);
+    let start = |pane: &str, dir: &str| ClientMsg::PaneStart {
+        req: Some(5),
+        pane: pane.into(),
+        kind: wheel_proto::StartKind::Terminal,
+        message: None,
+        agent: None,
+        model: None,
+        permission_mode: None,
+        sandbox: None,
+        dir: Some(dir.into()),
+    };
+    // A split copies the directory of the pane it names.
+    let beside = created(
+        &mut ws,
+        ClientMsg::PaneSplit {
+            req: Some(3),
+            pane: first.clone(),
+            dir: Some(Dir::Right),
+            focus: false,
+            site: None,
+        },
+    )
+    .await;
+    let (spaces, _) = layout(&mut ws).await;
+    assert_eq!(cwd_of(&spaces[0], &beside), Some(tmp.clone()));
+    // A folder picked for the first pane renames the space; one picked for another pane does not.
+    call(&mut ws, start(&beside, &var)).await;
+    let (spaces, _) = layout(&mut ws).await;
+    assert_eq!(
+        (spaces[0].name.as_str(), cwd_of(&spaces[0], &beside)),
+        ("tmp", Some(var.clone()))
+    );
+    call(&mut ws, start(&first, &var)).await;
+    let (spaces, _) = layout(&mut ws).await;
+    assert_eq!(spaces[0].name, "var");
+    // A renamed space keeps its name.
+    ok(
+        &mut ws,
+        ClientMsg::SpaceRename {
+            req: Some(6),
+            space: id,
+            name: "mine".into(),
+        },
+    )
+    .await;
+    call(&mut ws, start(&first, &tmp)).await;
+    let (spaces, _) = layout(&mut ws).await;
+    assert_eq!(
+        (spaces[0].name.as_str(), cwd_of(&spaces[0], &first)),
+        ("mine", Some(tmp))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_layout_with_a_directory_on_each_space_loads_with_one_on_each_pane() {
+    let dir = std::env::temp_dir().join(format!("wheel-migrate-dirs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let state_file = dir.join("spaces.json");
+    let old = serde_json::json!({
+        "spaces": [{"id": "s1", "name": "wheel", "cwd": "/tmp",
+            "root": {"node": "split", "id": "x1", "axis": "horizontal", "ratio": 0.5,
+                "a": {"node": "pane", "id": "p1", "kind": "empty"},
+                "b": {"node": "pane", "id": "p2", "kind": "browser", "url": "about:blank"}}}],
+        "next_id": 10
+    });
+    std::fs::write(&state_file, old.to_string()).unwrap();
+    let (url, _) = start_daemon(Some(state_file.clone())).await;
+    let mut ws = connect(&url).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let want = Some(resolved("/tmp"));
+    assert_eq!(
+        (cwd_of(&spaces[0], "p1"), cwd_of(&spaces[0], "p2")),
+        (want.clone(), want)
+    );
+    // The next save is the new shape, and the old file is kept beside it.
+    let mut saved = serde_json::Value::Null;
+    for _ in 0..100 {
+        saved = serde_json::from_slice(&std::fs::read(&state_file).unwrap()).unwrap();
+        if saved["spaces"][0].get("cwd").is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(saved["spaces"][0].get("cwd").is_none(), "{saved}");
+    assert_eq!(
+        saved["spaces"][0]["root"]["a"]["cwd"],
+        resolved("/tmp").as_str()
+    );
+    assert_eq!(
+        std::fs::read(dir.join("spaces.json.before-pane-directories")).unwrap(),
+        old.to_string().into_bytes()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -681,6 +836,7 @@ async fn a_restarted_daemon_restores_the_layout_with_fresh_shells() {
         ClientMsg::PaneClose {
             req: Some(6),
             pane: closed.clone(),
+            force: false,
         },
     )
     .await;
@@ -847,6 +1003,8 @@ async fn a_pane_of_unknown_kind_survives_restore_and_save() {
     std::fs::create_dir_all(&dir).unwrap();
     let state_file = dir.join("spaces.json");
     let hologram = serde_json::json!({"node": "pane", "id": "p9", "kind": "hologram", "depth": 3});
+    // The pane takes the directory its space had, and keeps every field it did not read.
+    let held = serde_json::json!({"node": "pane", "id": "p9", "kind": "hologram", "depth": 3, "cwd": resolved("/tmp")});
     let saved = serde_json::json!({
         "spaces": [{
             "id": "s1", "name": "tmp", "cwd": "/tmp", "focus": "p2",
@@ -864,13 +1022,13 @@ async fn a_pane_of_unknown_kind_survives_restore_and_save() {
     let Node::Split { b, .. } = &spaces[0].root else {
         panic!("split")
     };
-    assert_eq!(serde_json::to_value(&**b).unwrap(), hologram);
+    assert_eq!(serde_json::to_value(&**b).unwrap(), held);
 
     // Saving after another change writes it back unchanged.
     ok(&mut ws, terminal("p2")).await;
     let on_disk: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&state_file).unwrap()).unwrap();
-    assert_eq!(on_disk["spaces"][0]["root"]["b"], hologram);
+    assert_eq!(on_disk["spaces"][0]["root"]["b"], held);
 
     // It can be turned into a terminal, and closed.
     ok(&mut ws, terminal("p9")).await;
@@ -881,6 +1039,7 @@ async fn a_pane_of_unknown_kind_survives_restore_and_save() {
         ClientMsg::PaneClose {
             req: Some(3),
             pane: "p9".into(),
+            force: false,
         },
     )
     .await;
@@ -927,6 +1086,8 @@ async fn without_an_agent_program_agent_panes_neither_start_nor_vanish() {
     std::fs::create_dir_all(&dir).unwrap();
     let state_file = dir.join("spaces.json");
     let agent = serde_json::json!({"node": "pane", "id": "p2", "kind": "agent", "agent": "w5", "harness": "claude"});
+    // The pane takes the directory its space had.
+    let held = serde_json::json!({"node": "pane", "id": "p2", "kind": "agent", "agent": "w5", "harness": "claude", "cwd": resolved("/tmp")});
     let saved = serde_json::json!({
         "spaces": [{"id": "s1", "name": "tmp", "cwd": "/tmp", "focus": "p2", "root": agent}],
         "next_id": 10,
@@ -952,7 +1113,7 @@ async fn without_an_agent_program_agent_panes_neither_start_nor_vanish() {
     state.restore_spaces(state_file.clone()).await.unwrap();
     assert_eq!(
         serde_json::to_value(&state.spaces().spaces[0].root).unwrap(),
-        agent
+        held
     );
 
     // An agent that cannot start leaves no pane behind.
@@ -974,7 +1135,7 @@ async fn without_an_agent_program_agent_panes_neither_start_nor_vanish() {
     );
     assert_eq!(
         serde_json::to_value(&state.spaces().spaces[0].root).unwrap(),
-        agent
+        held
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1450,6 +1611,7 @@ async fn a_web_pane_serves_its_artifact_and_reloads_on_change() {
         ClientMsg::PaneClose {
             req: Some(13),
             pane: second.clone(),
+            force: false,
         },
     )
     .await;
@@ -1517,7 +1679,7 @@ async fn an_entry_serves_a_page_from_anywhere_and_nothing_outside_its_folder() {
             req: Some(11),
             name: "course".into(),
             scope: None,
-            space: None,
+            space: None, pane: None,
         },
     )
     .await;
@@ -1604,7 +1766,7 @@ async fn an_existing_page_is_registered_and_removed_without_touching_it() {
         path: path.display().to_string(),
         name: None,
         scope,
-        space: None,
+        space: None, pane: None,
         title: None,
         description: None,
         command: None,
@@ -1652,7 +1814,7 @@ async fn an_existing_page_is_registered_and_removed_without_touching_it() {
             path: course.join("sheet.html").display().to_string(),
             name: None,
             scope: None,
-            space: None,
+            space: None, pane: None,
             title: title.map(str::to_string),
             description: None,
             command: command.map(str::to_string),
@@ -1712,7 +1874,7 @@ async fn an_existing_page_is_registered_and_removed_without_touching_it() {
             path: course.join("sheet.html").display().to_string(),
             name: None,
             scope: Some(ArtifactScope::Machine),
-            space: None,
+            space: None, pane: None,
             title: Some("Interview sheet".into()),
             description: Some("  The interview sheet a candidate fills in.  ".into()),
             command: Some("true".into()),
@@ -1756,7 +1918,7 @@ async fn an_existing_page_is_registered_and_removed_without_touching_it() {
         req: Some(32),
         name: name.into(),
         scope: None,
-        space: None,
+        space: None, pane: None,
     };
     // Every connection is told the entry is gone, with the space directory a client needs to name
     // the browser storage the page kept.
@@ -1794,7 +1956,7 @@ async fn an_existing_page_is_registered_and_removed_without_touching_it() {
         req: Some(34),
         name: "site".into(),
         scope: Some(ArtifactScope::Machine),
-        space: None,
+        space: None, pane: None,
     };
     assert!(matches!(
         call(&mut ws, pinned).await,
@@ -1850,7 +2012,7 @@ fn make(name: &str, scope: Option<ArtifactScope>) -> ClientMsg {
         req: Some(20),
         name: name.into(),
         scope,
-        space: None,
+        space: None, pane: None,
         path: None,
         by: None,
     }
@@ -1861,7 +2023,7 @@ fn show(name: &str, scope: Option<ArtifactScope>) -> ClientMsg {
         req: Some(21),
         name: name.into(),
         scope,
-        space: None,
+        space: None, pane: None,
     }
 }
 
@@ -1896,12 +2058,12 @@ async fn every_artifact_is_offered_to_a_pane() {
     let (spaces, _) = layout(&mut ws).await;
     let second = spaces
         .iter()
-        .find(|s| s.cwd.ends_with("two"))
+        .find(|s| s.first_cwd().is_some_and(|c| c.ends_with("two")))
         .expect("the second space")
         .id
         .clone();
     let mut in_second = make("other", Some(ArtifactScope::Project));
-    if let ClientMsg::ArtifactNew { space, .. } = &mut in_second {
+    if let ClientMsg::ArtifactNew { space, pane: None, .. } = &mut in_second {
         *space = Some(second.clone());
     }
     artifact(&mut ws, in_second).await;
@@ -1918,9 +2080,8 @@ async fn every_artifact_is_offered_to_a_pane() {
     let (all, _) = artifacts_of(&mut ws, Some(&second)).await;
     assert_eq!(offered(all), ["project other", "machine viewer"]);
 
-    // An older client still sends `pane: true`; wheeld ignores the field it no longer has and
-    // lists everything, so removing it needs no protocol level.
-    let older = serde_json::json!({"op": "artifact_ls", "req": 27, "space": first, "pane": true});
+    // A field wheeld does not know is ignored, so a client that still sends one lists everything.
+    let older = serde_json::json!({"op": "artifact_ls", "req": 27, "space": first, "offered": true});
     match call_json(&mut ws, older).await {
         ServerMsg::Artifacts { artifacts, .. } => {
             assert_eq!(offered(artifacts), ["project dash", "project scratch", "machine viewer"])
@@ -1940,7 +2101,7 @@ async fn every_artifact_is_offered_to_a_pane() {
         req: Some(24),
         name: "scratch".into(),
         scope: None,
-        space: Some(first.clone()),
+        space: Some(first.clone()), pane: None,
     };
     let shown = artifact(&mut ws, in_first).await;
     assert_eq!(shown.problems, ["unknown key pane, which nothing reads"], "{shown:?}");
@@ -1950,7 +2111,7 @@ async fn every_artifact_is_offered_to_a_pane() {
     // `resolves` answers what a bare name means: a project artifact shadows a machine one of the
     // same name, and both are listed.
     let mut shadowing = make("viewer", Some(ArtifactScope::Project));
-    if let ClientMsg::ArtifactNew { space, .. } = &mut shadowing {
+    if let ClientMsg::ArtifactNew { space, pane: None, .. } = &mut shadowing {
         *space = Some(first.clone());
     }
     artifact(&mut ws, shadowing).await;
@@ -1973,7 +2134,7 @@ async fn artifacts_of(
 ) {
     let msg = ClientMsg::ArtifactLs {
         req: Some(23),
-        space: space.map(str::to_string),
+        space: space.map(str::to_string), pane: None, dir: None,
     };
     match call(ws, msg).await {
         ServerMsg::Artifacts {
@@ -2007,7 +2168,7 @@ async fn artifacts_are_made_listed_and_shown_from_their_entries() {
             &mut ws,
             ClientMsg::ArtifactLs {
                 req: Some(19),
-                space: None,
+                space: None, pane: None, dir: None,
             }
         )
         .await,
@@ -2069,7 +2230,7 @@ async fn artifacts_are_made_listed_and_shown_from_their_entries() {
             req: Some(27),
             name: "course".into(),
             scope: None,
-            space: None,
+            space: None, pane: None,
             path: Some(elsewhere.display().to_string()),
             by: None,
         },
@@ -2097,7 +2258,7 @@ async fn artifacts_are_made_listed_and_shown_from_their_entries() {
         req: Some(28),
         name: "rel".into(),
         scope: None,
-        space: None,
+        space: None, pane: None,
         path: Some("rel".into()),
         by: None,
     };
@@ -2123,6 +2284,7 @@ async fn artifacts_are_made_listed_and_shown_from_their_entries() {
             name: "ghost".into(),
             scope: None,
             space: None,
+            pane: None,
             path: Some(format!("{}/a/b/..", fresh.display())),
             by: None,
         },
@@ -2151,6 +2313,7 @@ async fn artifacts_are_made_listed_and_shown_from_their_entries() {
             name: "ghost".into(),
             scope: None,
             space: None,
+            pane: None,
             path: Some(format!("{}/gone/../kept/..", base.display())),
             by: None,
         },
@@ -2205,7 +2368,7 @@ async fn artifacts_are_made_listed_and_shown_from_their_entries() {
         &mut ws,
         ClientMsg::ArtifactLs {
             req: Some(22),
-            space: None,
+            space: None, pane: None, dir: None,
         },
     )
     .await;
@@ -2457,6 +2620,7 @@ async fn a_web_pane_watch_follows_its_folder_and_stops_with_the_pane() {
         ClientMsg::PaneClose {
             req: Some(3),
             pane: "p3".into(),
+            force: false,
         },
     )
     .await;
@@ -3326,7 +3490,7 @@ async fn settings_resolve_project_over_machine_over_default() {
     let (spaces, _) = layout(&mut ws).await;
     let elsewhere = spaces
         .iter()
-        .find(|s| s.cwd.ends_with("other"))
+        .find(|s| s.first_cwd().is_some_and(|c| c.ends_with("other")))
         .expect("the second space")
         .id
         .clone();
@@ -4361,7 +4525,11 @@ async fn a_pane_moves_into_a_new_space_after_its_own() {
     assert_eq!(spaces.len(), 3);
     assert_eq!([&spaces[0].id, &spaces[2].id], [&s1, &s2]);
     assert_eq!(spaces[1].name, "moved");
-    assert_eq!(spaces[1].cwd, resolved("/tmp"), "a space holds its folder resolved");
+    assert_eq!(
+        spaces[1].first_cwd(),
+        Some(resolved("/tmp").as_str()),
+        "a pane holds its folder resolved"
+    );
     assert_eq!(only_pane(&spaces[1]), a1);
     assert_eq!(term_of(&spaces[1], &a1).unwrap(), term);
     assert_eq!(only_pane(&spaces[0]), a2);
@@ -4613,8 +4781,8 @@ async fn a_terminal_restores_into_its_last_directory_and_resumes_its_agent() {
     }
     assert_eq!(
         cwd_of("p5"),
-        resolved("/tmp"),
-        "a directory that has gone falls back to the space's, resolved"
+        resolved(&std::env::var("HOME").unwrap()),
+        "a directory that has gone falls back to home"
     );
 
     let resume = format!("--resume {AGENT}");
@@ -5161,7 +5329,7 @@ async fn a_page_opens_a_file_of_its_folder_in_a_browser_pane() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn dir_list_names_subfolders_marks_open_spaces_and_says_why_it_cannot() {
+async fn dir_list_names_subfolders_and_says_why_it_cannot() {
     use std::os::unix::fs::PermissionsExt;
     let base = std::env::temp_dir().join(format!("wheel-dirlist-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
@@ -5173,7 +5341,6 @@ async fn dir_list_names_subfolders_marks_open_spaces_and_says_why_it_cannot() {
 
     let (url, _) = start_daemon(None).await;
     let mut ws = connect(&url).await;
-    let id = created(&mut ws, new_space(&base.join("beta").to_string_lossy())).await;
     let list = |path: String| ClientMsg::DirList { req: Some(5), path };
     let reply = |msg: ServerMsg| match msg {
         ServerMsg::DirList {
@@ -5183,18 +5350,11 @@ async fn dir_list_names_subfolders_marks_open_spaces_and_says_why_it_cannot() {
     };
     let base_str = base.to_string_lossy().into_owned();
 
-    // Sorted by name, files and the hidden folder left out, the open space's folder marked.
+    // Sorted by name, files and the hidden folder left out.
     let (path, dirs, error) = reply(call(&mut ws, list(base_str.clone())).await);
     assert_eq!((path.as_str(), error), (base_str.as_str(), None));
-    let rows: Vec<(String, Option<String>)> = dirs.into_iter().map(|d| (d.name, d.space)).collect();
-    assert_eq!(
-        rows,
-        vec![
-            ("alpha".to_string(), None),
-            ("beta".to_string(), Some(id)),
-            ("locked".to_string(), None),
-        ]
-    );
+    let names: Vec<String> = dirs.into_iter().map(|d| d.name).collect();
+    assert_eq!(names, ["alpha", "beta", "locked"]);
 
     // A path that names a hidden folder lists its hidden children too.
     let hidden = format!("{base_str}/.hidden");
@@ -5453,7 +5613,13 @@ async fn a_files_pane_lists_reads_writes_and_watches_its_folder_and_nothing_outs
     assert!(paths.iter().all(|p| !p.starts_with('/')), "{paths:?}");
 
     // One file: its folder is the pane's root, and the file is named.
-    ok(&mut ws, set(Some(wheel_proto::FilesPath::File("root/src/main.rs".into())))).await;
+    ok(
+        &mut ws,
+        set(Some(wheel_proto::FilesPath::File(format!(
+            "{real_root}/src/main.rs"
+        )))),
+    )
+    .await;
     let (spaces, _) = layout(&mut ws).await;
     let kind = wheeld::spaces::find_pane(&spaces[0].root, &pane).cloned();
     let want = format!("{real_root}/src/main.rs");
@@ -5476,9 +5642,26 @@ async fn a_files_pane_lists_reads_writes_and_watches_its_folder_and_nothing_outs
 
     // A watch whose pane left its folder ends with that layout change; watched again after the
     // pane comes back, the folder reports again, and a one-file pane hears nothing below its folder.
-    ok(&mut ws, set(Some(wheel_proto::FilesPath::Dir("root".into())))).await;
-    ok(&mut ws, set(Some(wheel_proto::FilesPath::File("root/src/main.rs".into())))).await;
-    ok(&mut ws, ClientMsg::FsWatch { req: Some(7), pane: pane.clone() }).await;
+    ok(
+        &mut ws,
+        set(Some(wheel_proto::FilesPath::Dir(real_root.clone()))),
+    )
+    .await;
+    ok(
+        &mut ws,
+        set(Some(wheel_proto::FilesPath::File(format!(
+            "{real_root}/src/main.rs"
+        )))),
+    )
+    .await;
+    ok(
+        &mut ws,
+        ClientMsg::FsWatch {
+            req: Some(7),
+            pane: pane.clone(),
+        },
+    )
+    .await;
     std::fs::create_dir_all(root.join("src/deep")).unwrap();
     std::fs::write(root.join("src/deep/x.rs"), "x").unwrap();
     std::fs::write(root.join("src/main.rs"), "fn main() { back() }\n").unwrap();
@@ -5704,7 +5887,7 @@ async fn a_project_wheel_toml_linking_outside_its_space_is_never_written() {
                 path: page.display().to_string(),
                 name: Some("other".into()),
                 scope: None,
-                space: Some(id.clone()),
+                space: Some(id.clone()), pane: None,
                 title: None,
                 description: None,
                 command: None,
@@ -5720,7 +5903,7 @@ async fn a_project_wheel_toml_linking_outside_its_space_is_never_written() {
                 req: Some(43),
                 name: "kept".into(),
                 scope: Some(ArtifactScope::Project),
-                space: Some(id.clone()),
+                space: Some(id.clone()), pane: None,
             },
         )
         .await,
@@ -5769,7 +5952,7 @@ async fn a_project_wheel_toml_linking_outside_its_space_is_never_written() {
             path: page.display().to_string(),
             name: Some("wide".into()),
             scope: Some(ArtifactScope::Machine),
-            space: None,
+            space: None, pane: None,
             title: None,
             description: None,
             command: None,
@@ -5828,7 +6011,7 @@ async fn a_post_is_drawn_by_its_renderers_page_from_its_own_files() {
         req: Some(30),
         name: name.into(),
         scope: None,
-        space: None,
+        space: None, pane: None,
     };
 
     for (name, problem) in [
@@ -6780,6 +6963,7 @@ async fn declared_work_shows_in_the_layout_survives_a_restart_and_goes_with_the_
         ClientMsg::PaneClose {
             req: Some(11),
             pane: left.clone(),
+            force: false,
         },
     )
     .await;
@@ -6909,7 +7093,7 @@ async fn promoting_an_ad_hoc_artifact_waits_for_a_person() {
         req: Some(40),
         name: "scratch".into(),
         scope: Some(ArtifactScope::Project),
-        space: None,
+        space: None, pane: None,
         path: None,
         by: None,
     };
@@ -6921,7 +7105,7 @@ async fn promoting_an_ad_hoc_artifact_waits_for_a_person() {
         name: "scratch".into(),
         to: ArtifactScope::Machine,
         scope: None,
-        space: None,
+        space: None, pane: None,
         from: None,
     };
     // Sends the request, answers the permission prompt it raises, and returns the reply.
@@ -7005,7 +7189,7 @@ async fn a_new_pane_or_space_is_shown_only_when_asked() {
 
     let space_msg = |req, focus, background| ClientMsg::SpaceCreate {
         req: Some(req),
-        cwd: dir.into(),
+        cwd: Some(dir.into()),
         name: None,
         focus,
         background,
@@ -7181,7 +7365,7 @@ async fn an_artifact_verb_with_no_space_is_refused_naming_space() {
             req: Some(70),
             name: "scratch".into(),
             scope: Some(wheel_proto::ArtifactScope::Project),
-            space: None,
+            space: None, pane: None,
             path: None,
             ends_with_pane: None,
             expires_in: None,
@@ -7373,7 +7557,7 @@ async fn a_popped_pane_keeps_the_frame_it_was_placed_at() {
     assert!(message.contains(&grid) && message.contains("not popped out"), "{message}");
 
     // A closed pane takes its frame with it.
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(10), pane: c.clone() }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(10), pane: c.clone(), force: false }).await;
     let (spaces, _) = layout(&mut ws).await;
     assert_eq!(spaces[0].frames.get(&c), None);
     assert_eq!(spaces[0].frames.get(&b), Some(&moved));
@@ -7474,8 +7658,8 @@ async fn a_pane_moves_between_the_grid_popped_trees_and_the_tray() {
 
     // A backgrounded pane pops out; closing the last pane of a popped tree removes the tree.
     ok(&mut ws, set_site(12, &f, Popped)).await;
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(13), pane: f.clone() }).await;
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(14), pane: e.clone() }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(13), pane: f.clone(), force: false }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(14), pane: e.clone(), force: false }).await;
     let (spaces, _) = layout(&mut ws).await;
     assert!(spaces[0].popped.is_empty());
     assert!(spaces[0].site_of(&e).is_none() && spaces[0].site_of(&f).is_none());
@@ -7728,7 +7912,11 @@ async fn a_plugin_pane_resolves_serves_its_script_and_pushes_a_save() {
     let (url, _daemon) = start_daemon(Some(inst.join("spaces.json"))).await;
     let mut ws = connect(&url).await;
     let id_of = |spaces: &[SpaceInfo], cwd: &std::path::Path| {
-        spaces.iter().find(|s| s.cwd == cwd.to_str().unwrap()).unwrap().clone()
+        spaces
+            .iter()
+            .find(|s| s.first_cwd() == cwd.to_str())
+            .unwrap()
+            .clone()
     };
     created(&mut ws, new_space(space_a.to_str().unwrap())).await;
     let (spaces, _) = layout(&mut ws).await;
@@ -7742,10 +7930,12 @@ async fn a_plugin_pane_resolves_serves_its_script_and_pushes_a_save() {
         ServerMsg::Plugins { plugins, .. } => plugins.into_iter().map(|p| p.id).collect::<Vec<_>>(),
         other => panic!("expected plugins, got {other:?}"),
     };
-    let in_a = ids(call(&mut ws, ClientMsg::PluginLs { req: Some(41), space: Some(a.id.clone()) }).await);
-    let in_b = ids(call(&mut ws, ClientMsg::PluginLs { req: Some(42), space: Some(b.id.clone()) }).await);
+    let in_a = ids(call(&mut ws, ClientMsg::PluginLs { req: Some(41), space: Some(a.id.clone()), pane: None, dir: None }).await);
+    let in_b = ids(call(&mut ws, ClientMsg::PluginLs { req: Some(42), space: Some(b.id.clone()), pane: None, dir: None }).await);
     assert_eq!(in_a, ["demo", "sample", "agent"]);
     assert_eq!(in_b, ["sample", "agent"]);
+    let by_pane = ids(call(&mut ws, ClientMsg::PluginLs { req: Some(43), space: None, pane: Some(first_pane(&a.root)), dir: None }).await);
+    assert_eq!(by_pane, ["demo", "sample", "agent"], "a pane alone names its project");
 
     // Setting the kind is checked against the pane's own space.
     let pane_a = first_pane(&a.root);
@@ -7789,7 +7979,7 @@ async fn a_plugin_pane_resolves_serves_its_script_and_pushes_a_save() {
         ServerMsg::PluginSource { chunk, .. } => assert_eq!(chunk, "demo/main.luau"),
         other => panic!("a mirror of a plugin pane got {other:?}"),
     }
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(48), pane: mirror }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(48), pane: mirror, force: false }).await;
     assert!(matches!(
         call(&mut ws, ClientMsg::PluginSource { req: Some(44), pane: pane_b.clone() }).await,
         ServerMsg::Error { .. }
@@ -7878,7 +8068,14 @@ async fn a_plugin_view_is_listed_per_space_and_runs_as_a_pane_script() {
     created(&mut ws, new_space(space_a.to_str().unwrap())).await;
     created(&mut ws, new_space(space_b.to_str().unwrap())).await;
     let (spaces, _) = layout(&mut ws).await;
-    let id_of = |cwd: &std::path::Path| spaces.iter().find(|s| s.cwd == cwd.to_str().unwrap()).unwrap().id.clone();
+    let id_of = |cwd: &std::path::Path| {
+        spaces
+            .iter()
+            .find(|s| s.first_cwd() == cwd.to_str())
+            .unwrap()
+            .id
+            .clone()
+    };
     let (a, b) = (id_of(&space_a), id_of(&space_b));
 
     // A package with a view, added to space a's project while wheeld runs, reaches the client.
@@ -8528,7 +8725,7 @@ async fn a_reload_starts_each_pane_again_on_what_it_is_on() {
     let mut moved = false;
     for _ in 0..100 {
         let (spaces, _) = layout(&mut ws).await;
-        if matches!(find_kind(&spaces[0].root, &term_pane), Some(PaneKind::Terminal { cwd: Some(cwd), .. }) if *cwd == inner) {
+        if spaces[0].pane_cwd(&term_pane) == Some(inner.as_str()) {
             moved = true;
             break;
         }
@@ -8718,7 +8915,15 @@ async fn a_mirror_shows_a_pane_of_another_session_and_closes_only_with_it() {
     let other = created(&mut ws, ClientMsg::SessionNew { req: Some(2), name: "other".into(), dir: None }).await;
     let away = created(
         &mut ws,
-        ClientMsg::SpaceCreate { req: Some(3), cwd: "/tmp".into(), name: None, focus: false, background: false, pane: None, session: Some(other.clone()) },
+        ClientMsg::SpaceCreate {
+            req: Some(3),
+            cwd: Some("/tmp".into()),
+            name: None,
+            focus: false,
+            background: false,
+            pane: None,
+            session: Some(other.clone()),
+        },
     )
     .await;
     let (spaces, _) = layout(&mut ws).await;
@@ -8740,7 +8945,7 @@ async fn a_mirror_shows_a_pane_of_another_session_and_closes_only_with_it() {
     assert!(spaces.iter().any(|s| s.site_of(&mirror).is_some()), "the mirror outlives its source's move");
 
     // Closing the source closes the mirror.
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(7), pane: source.clone() }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(7), pane: source.clone(), force: false }).await;
     let (spaces, _) = layout(&mut ws).await;
     assert!(spaces.iter().all(|s| s.site_of(&mirror).is_none()), "the mirror closed with its source");
 }
@@ -8904,4 +9109,51 @@ async fn any_program_in_a_terminal_reports_its_status_in_band() {
     typed(&mut ws, "\x03").await;
     until(&mut ws, &pane, None, "progress clears when its program is interrupted").await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_close_of_a_pane_a_client_reports_unsaved_edits_in_needs_force_and_the_report_ends_with_the_client() {
+    let (url, _) = start_daemon(None).await;
+    let mut editor = connect(&url).await;
+    let mut caller = connect(&url).await;
+    created(&mut editor, new_space("/tmp")).await;
+    let (spaces, _) = layout(&mut editor).await;
+    let Node::Pane { id: pane, .. } = spaces[0].root.clone() else { panic!("one pane: {spaces:?}") };
+    ok(&mut editor, ClientMsg::PanesDirty { req: Some(10), panes: vec![pane.clone()] }).await;
+    let refused = call(&mut caller, ClientMsg::PaneClose { req: Some(11), pane: pane.clone(), force: false }).await;
+    assert!(matches!(&refused, ServerMsg::Error { message, .. } if message.contains("unsaved edits")), "{refused:?}");
+    ok(&mut editor, ClientMsg::PanesDirty { req: Some(12), panes: vec![] }).await;
+    ok(&mut editor, ClientMsg::PanesDirty { req: Some(13), panes: vec![pane.clone()] }).await;
+    drop(editor);
+    // The editor's connection is gone, and its report with it.
+    for _ in 0..50 {
+        if matches!(call(&mut caller, ClientMsg::PaneClose { req: Some(14), pane: pane.clone(), force: false }).await, ServerMsg::Ok { .. }) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("the pane stayed held after its reporter disconnected");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_pane_takes_the_folder_it_is_set_to_and_a_terminal_refuses_it() {
+    let (url, _) = start_daemon(None).await;
+    let mut ws = connect(&url).await;
+    let id = created(&mut ws, new_space("/tmp")).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let space = spaces.iter().find(|s| s.id == id).unwrap();
+    let Node::Pane { id: pane, .. } = space.root.clone() else { panic!("one pane: {space:?}") };
+
+    ok(&mut ws, ClientMsg::PaneSetDir { req: Some(2), pane: pane.clone(), dir: "/usr".into() }).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let space = spaces.iter().find(|s| s.id == id).unwrap();
+    assert_eq!(space.pane_cwd(&pane), Some(resolved("/usr").as_str()));
+    assert_eq!(space.name, "usr", "a space nobody renamed follows its first pane's folder");
+
+    let refused = call(&mut ws, ClientMsg::PaneSetDir { req: Some(3), pane: pane.clone(), dir: "/no/such/folder".into() }).await;
+    assert!(matches!(refused, ServerMsg::Error { .. }), "a missing folder is refused: {refused:?}");
+
+    ok(&mut ws, terminal(&pane)).await;
+    let refused = call(&mut ws, ClientMsg::PaneSetDir { req: Some(5), pane, dir: "/tmp".into() }).await;
+    assert!(matches!(refused, ServerMsg::Error { .. }), "a terminal's folder is where its shell is: {refused:?}");
 }

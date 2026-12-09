@@ -5,6 +5,7 @@
 //!
 //! A plugin pane's embedded artifacts (`plugin_embed`) are pages of the same kind, kept per plugin
 //! pane instead of per agent.
+use crate::spaces::SpaceDir;
 
 use wheel_proto::{AgentEvent, ArtifactRef, ArtifactScope, CardRef};
 
@@ -44,7 +45,7 @@ impl AppState {
                 };
                 let (artifact, cwd, space) = match space {
                     Some(space) => {
-                        let cwd = self.artifact_space(Some(&space))?;
+                        let cwd = self.artifact_space(crate::artifacts::Place { space: Some(&space), ..Default::default() })?;
                         let artifact = self.artifact_ref(None, &name, &cwd)?;
                         let space = (artifact.scope() == ArtifactScope::Project).then_some(space);
                         (artifact, cwd, space)
@@ -98,12 +99,29 @@ impl AppState {
     /// What the page with id `id` shows and the directory of its space: a web pane's artifact, an
     /// artifact card's, or a plugin pane's embed. None for any other id.
     pub(crate) fn page_artifact(&self, id: &str) -> Option<(ArtifactRef, String)> {
-        let pane = self.spaces.lock().unwrap().spaces.iter().find_map(|s| match crate::spaces::space_find(s, id) {
-            Some(wheel_proto::PaneKind::Web { artifact, .. }) => Some((artifact.clone(), s.cwd.clone())),
-            _ => None,
-        });
-        pane.or_else(|| self.card_pages.lock().unwrap().get(id).map(|p| (p.artifact.clone(), p.cwd.clone())))
-            .or_else(|| self.embed_pages.lock().unwrap().get(id).map(|p| (p.artifact.clone(), p.cwd.clone())))
+        let pane =
+            self.spaces.lock().unwrap().spaces.iter().find_map(
+                |s| match crate::spaces::space_find(s, id) {
+                    Some(wheel_proto::PaneKind::Web { artifact, .. }) => {
+                        Some((artifact.clone(), s.pane_project(id)))
+                    }
+                    _ => None,
+                },
+            );
+        pane.or_else(|| {
+            self.card_pages
+                .lock()
+                .unwrap()
+                .get(id)
+                .map(|p| (p.artifact.clone(), p.cwd.clone()))
+        })
+        .or_else(|| {
+            self.embed_pages
+                .lock()
+                .unwrap()
+                .get(id)
+                .map(|p| (p.artifact.clone(), p.cwd.clone()))
+        })
     }
 
     /// The page plugin pane `pane` (or a view, by its address) shows artifact `name` in (`plugin_embed`, ADR-0047): the name

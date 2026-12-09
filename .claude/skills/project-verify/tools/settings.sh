@@ -18,8 +18,8 @@ expect_exit_out 6 'no space to resolve a project setting against' "config set wi
 expect_exit 6 "--space s999 on set exits 6" w config set browser.homepage https://x.example --space s999
 expect_exit_out 6 'no space s999' "...naming the space" w config set browser.homepage https://x.example --space s999
 
-w space new "$P1" >/dev/null
-S2="$(w space new "$P2")"
+w space new --dir "$P1" >/dev/null
+S2="$(w space new --dir "$P2")"
 
 # the three origins
 eq "default: about:blank" "$(value_of s1)" "about:blank"

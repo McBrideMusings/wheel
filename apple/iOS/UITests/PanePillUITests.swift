@@ -14,6 +14,13 @@ final class PanePillUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    /// Leaves the browser's page through its ⋯, Panes and the list's row for `pane`.
+    private func leaveBrowser(to pane: String) {
+        app.buttons["browser-more"].tap()
+        app.buttons["Panes"].tap()
+        app.buttons["pane row \(pane)"].tap()
+    }
+
     func testPanePill() throws {
         let pair = try XCTUnwrap(env["WHEEL_PAIR_JSON"], "WHEEL_PAIR_JSON")
         let panes = try XCTUnwrap(env["WHEEL_PANES"], "WHEEL_PANES").split(separator: ",").map(String.init)
@@ -29,11 +36,25 @@ final class PanePillUITests: XCTestCase {
         XCTAssertTrue(waitUntil { panes.allSatisfy { item($0).exists } }, "one item per pane")
         XCTAssertTrue(item(panes[0]).isSelected, "the first page's item is filled")
 
-        // Case 1: the same rect on the chat, terminal, browser and artifact pages, each reached by a tap on its item.
+        // Case 1: the same rect on the chat, terminal and artifact pages, each reached by a tap on its item. The browser's
+        // page has no pill: its toolbar is the only bottom bar, as in Safari, and the pager reaches it by a swipe.
         let screens = ["chat", "terminal", "browser", "artifact"]
         var rects: [String: CGRect] = [:]
         let plus = app.buttons["new pane"]
+        let address = app.textFields["browser-address"]
         for (i, id) in panes.enumerated() {
+            if screens[i] == "browser" {
+                // A swipe from the terminal's page does not move the pager, so the artifact's page swipes back to it.
+                item(panes[3]).tap()
+                XCTAssertTrue(waitUntil { item(panes[3]).isSelected })
+                app.swipeRight()
+                XCTAssertTrue(waitUntil { address.exists && !pill.exists }, "the browser's page shows its toolbar and no pill")
+                XCTAssertFalse(plus.exists, "the + is gone with it")
+                shot("browser")
+                sync("page-3")
+                leaveBrowser(to: panes[3])
+                continue
+            }
             item(id).tap()
             XCTAssertTrue(waitUntil { item(id).isSelected }, "a tap on \(screens[i])'s item shows its page")
             Thread.sleep(forTimeInterval: 1)
@@ -42,16 +63,17 @@ final class PanePillUITests: XCTestCase {
             sync("page-\(i + 1)")
         }
         let first = try XCTUnwrap(rects["chat"])
-        for screen in screens {
+        for screen in ["chat", "terminal", "artifact"] {
             XCTAssertEqual(rects[screen], first, "the pill sits at the chat's rect on the \(screen) page")
         }
         // The drawn position and size are the app's own (phone.log's `pane pill at` line, checked by the script): an
         // item's accessibility frame is its hit area, which reaches past what it draws.
-        print("pill rect \(first) on \(screens.joined(separator: ", "))")
+        print("pill rect \(first) on chat, terminal, artifact")
 
-        // A swipe moves the selected item: from the artifact page back to the browser's.
+        // A swipe moves the selected item: from the artifact page back to the terminal's.
         app.swipeRight()
-        XCTAssertTrue(waitUntil { item(panes[2]).isSelected }, "a swipe right selects the browser's item")
+        XCTAssertTrue(waitUntil { address.exists }, "a swipe right from the artifact's page reaches the browser's")
+        leaveBrowser(to: panes[0])
         item(panes[0]).tap()
         XCTAssertTrue(waitUntil { item(panes[0]).isSelected })
         sync("swiped")
@@ -76,17 +98,17 @@ final class PanePillUITests: XCTestCase {
         let below = item(panes[3]).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 0, dy: -1))
         below.tap()
         XCTAssertTrue(waitUntil { item(panes[3]).isSelected }, "a tap 7pt under the artifact's drawn item selects it")
-        let above = item(panes[2]).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 1))
+        let above = item(panes[0]).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 1))
         above.tap()
-        XCTAssertTrue(waitUntil { item(panes[2]).isSelected }, "a tap 7pt over the browser's drawn item selects it")
+        XCTAssertTrue(waitUntil { item(panes[0]).isSelected }, "a tap 7pt over the agent's drawn item selects it")
         // A tap 1pt inside an item's drawn right edge selects that item, not its neighbour: the hit area reaches 2pt past
         // the drawn 40pt item, so the drawn edge is 2pt in from the frame's.
         let edge = item(panes[1]).coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -3, dy: 0))
         edge.tap()
-        XCTAssertTrue(waitUntil { item(panes[1]).isSelected }, "a tap at the terminal item's right edge selects the terminal, not the browser")
+        XCTAssertTrue(waitUntil { item(panes[1]).isSelected }, "a tap at the terminal item's right edge selects the terminal, not its neighbour")
         XCTAssertEqual(item(panes[0]).frame.width, 44, accuracy: 0.5, "the hit area is 44 wide")
-        item(panes[2]).tap()
-        XCTAssertTrue(waitUntil { item(panes[2]).isSelected })
+        item(panes[3]).tap()
+        XCTAssertTrue(waitUntil { item(panes[3]).isSelected })
         sync("hit-area")
 
         // Case 5: + opens the new-pane menu; Terminal makes a terminal pane right of the shown one, and its page shows.

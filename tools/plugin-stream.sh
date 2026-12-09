@@ -47,7 +47,7 @@ w() { "$WHEEL" --url "ws://127.0.0.1:$PORT/ws" --token-file "$T/support/token" "
 
 # A gallery pane in a new space at $1: sets SPACE and PANE.
 gallery_pane() {
-  SPACE=$(w space new "$1")
+  SPACE=$(w space new --dir "$1")
   PANE=$(w pane ls | awk -v s="$SPACE" '$1 == s {print $2; exit}')
   w pane kind "$PANE" plugin --plugin gallery --plugin-pane gallery > /dev/null
 }

@@ -956,6 +956,72 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
     },
+    /// Save `value` (JSON) under `key` for `plugin` in a scope: `pane`, `space` or `folder` with
+    /// `scope_id` the pane id, space id or folder path, or `plugin` (its id is the plugin's, so
+    /// `scope_id` is left out). A write replaces the value the key held; nothing keeps the old one.
+    /// `secret` keeps the value from every pane and every client op: `store_get` and `store_list`
+    /// send it with a null value. `delete_after_secs` deletes it that many seconds from now.
+    /// Replies `ok`; a refusal names the plugin, scope and key.
+    StorePut {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        plugin: String,
+        scope: StoreScope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope_id: Option<String>,
+        key: String,
+        value: serde_json::Value,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        secret: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        delete_after_secs: Option<u64>,
+    },
+    /// The value `plugin` saved under `key` in a scope. Replies `store_value`, with no entry when
+    /// none is saved or it is past its delete-after time.
+    StoreGet {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        plugin: String,
+        scope: StoreScope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope_id: Option<String>,
+        key: String,
+    },
+    /// The values `plugin` saved in a scope whose keys start with `prefix` (every key when empty),
+    /// newest first, `limit` at a time (50 when absent, at most 500). Replies `store_values`; its
+    /// `cursor`, sent back here, gives the next page.
+    StoreList {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        plugin: String,
+        scope: StoreScope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope_id: Option<String>,
+        #[serde(default)]
+        prefix: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cursor: Option<String>,
+    },
+    /// Delete the value `plugin` saved under `key` in a scope. Replies `store_deleted`.
+    StoreDelete {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        plugin: String,
+        scope: StoreScope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope_id: Option<String>,
+        key: String,
+    },
+    /// How many values the store holds, and their bytes, for each plugin, scope and scope id
+    /// (only `plugin`'s when given). Replies `store_usage`.
+    StoreUsage {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plugin: Option<String>,
+    },
     /// Take the lease named `key` (`voice`: the one client talking to an agent): this connection holds it
     /// until it releases it or closes, and another connection's claim takes it over. Replies `lease_claimed`
     /// naming this connection, and every connection gets `lease`.
@@ -1030,14 +1096,17 @@ pub enum ClientMsg {
         cols: u16,
         rows: u16,
     },
-    /// Make a space for a project, holding one empty pane. `cwd` must be an absolute path to a
-    /// directory; `name` defaults to its last component. `focus` asks every client to show it
+    /// Make a space holding one empty pane in `cwd`. `name` defaults to the last component of
+    /// `cwd`, and to `Space N` when none is given. `focus` asks every client to show it
     /// (`space_focused`); the daemon keeps no space as the active one. `focus` with `background`
     /// is refused. Replies `created` with the space id.
     SpaceCreate {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
-        cwd: String,
+        /// The directory of the space's first pane: an absolute path to a directory. Home on
+        /// wheeld's machine when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
         /// Ask every client to show the new space.
@@ -1118,8 +1187,8 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         index: Option<usize>,
     },
-    /// The directories spaces were made for, newest first. Replies `space_recent`.
-    SpaceRecent {
+    /// The directories spaces were made for, newest first. Replies `dir_recent`.
+    DirRecent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
     },
@@ -1355,6 +1424,18 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
         pane: String,
+        /// Close a Files pane even though a client reported unsaved edits in it (`panes_dirty`).
+        /// Without it, such a close fails naming the pane.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        force: bool,
+    },
+    /// The Files panes this connection holds unsaved edits in, as a whole list that replaces the
+    /// connection's last one and ends with the connection. `pane_close` without `force` refuses a
+    /// pane any connection lists, because wheeld holds no editor text and cannot ask.
+    PanesDirty {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        panes: Vec<String>,
     },
     /// Change what a pane shows. The old content goes (a terminal is killed, an agent
     /// ended); `terminal` starts a shell in the space's directory; `web` shows the artifact named by `artifact`
@@ -1463,9 +1544,9 @@ pub enum ClientMsg {
         /// `danger-full-access`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sandbox: Option<String>,
-        /// For `agent` only: the directory the agent runs in, an absolute path to an existing
-        /// directory (a git worktree, say); the space's directory without one. The pane keeps it:
-        /// a restart, `agent conversations` and `status` use it, not the space's directory.
+        /// The directory the pane starts in, an absolute path to an existing directory (a git
+        /// worktree, say); the directory the pane already holds without one. The pane keeps it: a
+        /// restart, `agent conversations` and `status` use it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         dir: Option<String>,
     },
@@ -1720,6 +1801,15 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
     },
+    /// Set the folder empty pane `pane` is about to open in: `dir` is an absolute path or `~/..` to
+    /// an existing folder. The folder goes to the top of the recent list, and a space nobody renamed
+    /// follows its first pane's folder. Refused for a pane that is not empty.
+    PaneSetDir {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        pane: String,
+        dir: String,
+    },
     /// Give every pane of a space's grid and popped-out windows an even share, letting go of
     /// their placed dividers.
     SpaceEqualize {
@@ -1747,6 +1837,9 @@ pub enum ClientMsg {
         /// Whose directory the `project` root sits under; required unless the caller names it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         space: Option<String>,
+        /// The pane the request is about: its folder's project holds the entry, ahead of `space`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
         /// The folder to make, as an absolute path. With none, the scope's default: the space's
         /// `.wheel/artifacts/<name>`, or the instance directory's `artifacts/<name>`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1793,6 +1886,10 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
         space: String,
+        /// The pane the buttons are for (the focused one): its folder's project holds the file.
+        /// Without it, the space's first pane's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
     },
     /// A press of title-row button `id` in `space`: wheeld runs its `command` in the space's
     /// directory. Refused for an id with no command.
@@ -1800,6 +1897,9 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
         space: String,
+        /// The pane the press is for: its project's button runs in that project's folder.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
         id: String,
     },
     /// The groups a `[streams]` table names for `space`, project over machine, with each source,
@@ -1914,6 +2014,13 @@ pub enum ClientMsg {
         req: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         space: Option<String>,
+        /// The pane the list is for: its folder's project. Ahead of `space`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+        /// A folder the list is for, ahead of `pane` and `space`: what an empty pane lists for the
+        /// folder it is about to open in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dir: Option<String>,
     },
     /// The script the plugin pane or agent pane `pane` shows, read off disk now. Replies `plugin_source`.
     /// `pane` may be a view's address ([`ViewInfo::address`]) in place of a pane id, here and in
@@ -2021,6 +2128,12 @@ pub enum ClientMsg {
         req: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         space: Option<String>,
+        /// The pane the request is about: its folder's project holds the entry, ahead of `space`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+        /// A folder the list is for, ahead of `pane` and `space`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dir: Option<String>,
     },
     /// Register a page that already exists, wherever it is, as an artifact: write its entry into
     /// the scope's `wheel.toml` and touch nothing in its folder. `path` is absolute and names a
@@ -2039,6 +2152,9 @@ pub enum ClientMsg {
         /// Whose `wheel.toml` holds a `project` entry; required.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         space: Option<String>,
+        /// The pane the request is about: its folder's project holds the entry, ahead of `space`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
         /// One sentence saying what the page is for.
@@ -2062,6 +2178,9 @@ pub enum ClientMsg {
         scope: Option<ArtifactScope>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         space: Option<String>,
+        /// The pane the request is about: its folder's project holds the entry, ahead of `space`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
     },
     /// Make an ad hoc artifact permanent in scope `to`: its entry is rewritten there with no
     /// `ends_with_pane` and no `expires_at`, and a project-or-machine move
@@ -2078,6 +2197,9 @@ pub enum ClientMsg {
         scope: Option<ArtifactScope>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         space: Option<String>,
+        /// The pane the request is about: its folder's project holds the entry, ahead of `space`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
         /// The pane asking, so a client shows the request on it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<String>,
@@ -2123,6 +2245,9 @@ pub enum ClientMsg {
         scope: Option<ArtifactScope>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         space: Option<String>,
+        /// The pane the request is about: its folder's project holds the entry, ahead of `space`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
     },
     /// Run the refresh command of the artifact web pane `pane` shows, now. Waits for the run and
     /// replies `refresh` with the runner and that run. Refused when the pane shows no
@@ -2675,6 +2800,24 @@ pub enum ServerMsg {
         agent: String,
         id: String,
     },
+    /// The reply to `store_get`: the entry, or none when no value is saved under the key.
+    StoreValue {
+        req: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entry: Option<StoreEntry>,
+    },
+    /// The reply to `store_list`: one page of entries, newest first, and the cursor for the next
+    /// page, none on the last.
+    StoreValues {
+        req: u64,
+        entries: Vec<StoreEntry>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cursor: Option<String>,
+    },
+    /// The reply to `store_delete`: whether a value was there to delete.
+    StoreDeleted { req: u64, deleted: bool },
+    /// The reply to `store_usage`: one row per plugin, scope and scope id holding any value.
+    StoreUsage { req: u64, rows: Vec<StoreUsageRow> },
     /// The reply to `lease_claim`: the id of this connection, as `lease` names the holder.
     LeaseClaimed {
         req: u64,
@@ -2959,8 +3102,8 @@ pub enum ServerMsg {
         req: u64,
         refresh: RefreshInfo,
     },
-    /// The directories spaces were made for, newest first, in reply to `space_recent`.
-    SpaceRecent {
+    /// The directories spaces were made for, newest first, in reply to `dir_recent`.
+    DirRecent {
         req: u64,
         dirs: Vec<RecentDir>,
     },
@@ -3337,7 +3480,7 @@ impl ServerMsg {
             | ServerMsg::BuiltinEdited { req, .. }
             | ServerMsg::Refresh { req, .. }
             | ServerMsg::PageState { req, .. }
-            | ServerMsg::SpaceRecent { req, .. }
+            | ServerMsg::DirRecent { req, .. }
             | ServerMsg::DirList { req, .. }
             | ServerMsg::FsList { req, .. }
             | ServerMsg::DirRoots { req, .. }
@@ -3359,6 +3502,10 @@ impl ServerMsg {
             | ServerMsg::Console { req, .. }
             | ServerMsg::PaneShot { req, .. }
             | ServerMsg::LeaseClaimed { req, .. }
+            | ServerMsg::StoreValue { req, .. }
+            | ServerMsg::StoreValues { req, .. }
+            | ServerMsg::StoreDeleted { req, .. }
+            | ServerMsg::StoreUsage { req, .. }
             | ServerMsg::PaneRecorded { req, .. }
             | ServerMsg::Inspected { req, .. }
             | ServerMsg::Ok { req } => Some(*req),
@@ -3526,13 +3673,57 @@ pub struct AgentHome {
     pub state: HomeState,
 }
 
-/// One subfolder in a `dir_list` reply. `space` is the id of an open space for this folder.
+/// Where a plugin's stored value lives: its scope id is a pane id, a space id, a folder's path,
+/// or the plugin's own id.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum StoreScope {
+    Pane,
+    Space,
+    Folder,
+    Plugin,
+}
+
+impl StoreScope {
+    /// The name the protocol and the store's table use.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StoreScope::Pane => "pane",
+            StoreScope::Space => "space",
+            StoreScope::Folder => "folder",
+            StoreScope::Plugin => "plugin",
+        }
+    }
+}
+
+/// One stored value. `value` is null for a secret value sent to a client. Times are Unix
+/// milliseconds.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct StoreEntry {
+    pub key: String,
+    pub value: serde_json::Value,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secret: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delete_after: Option<u64>,
+    pub updated: u64,
+}
+
+/// What one plugin keeps in one scope: the number of values and the bytes of their JSON.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct StoreUsageRow {
+    pub plugin: String,
+    pub scope: StoreScope,
+    pub scope_id: String,
+    pub values: u64,
+    pub bytes: u64,
+}
+
+/// One subfolder in a `dir_list` reply.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DirEntry {
     pub name: String,
     pub path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub space: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -3993,7 +4184,10 @@ pub struct RunningPane {
 pub struct SpaceInfo {
     pub id: String,
     pub name: String,
-    pub cwd: String,
+    /// Someone gave the space its name (`space_rename`, or `name` on creation): it stays. Until
+    /// then the name is the folder of the first pane, kept current as that folder changes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub renamed: bool,
     pub root: Node,
     /// The highest status among its panes; none when no pane runs an agent. Filled in only in
     /// the layout listing (`status`) and never saved: `status_changed` carries changes.
@@ -4073,6 +4267,17 @@ impl SpaceInfo {
             .chain(self.backgrounded.iter())
     }
 
+    /// The directory of `pane`, in whichever of the space's trees it sits.
+    pub fn pane_cwd(&self, pane: &str) -> Option<&str> {
+        self.trees().find_map(|t| t.leaf_cwd(pane))
+    }
+
+    /// The directory of the space's first pane that has one: what names the space and where a
+    /// request about the space as a whole (its artifact list) looks. The space has none of its own.
+    pub fn first_cwd(&self) -> Option<&str> {
+        self.trees().find_map(Node::first_cwd)
+    }
+
     pub fn trees_mut(&mut self) -> impl Iterator<Item = &mut Node> {
         std::iter::once(&mut self.root)
             .chain(self.popped.iter_mut())
@@ -4119,6 +4324,30 @@ impl Node {
         match self {
             Node::Pane { id, kind, .. } => (id == pane).then_some((id.as_str(), kind)),
             Node::Split { a, b, .. } => a.leaf(pane).or_else(|| b.leaf(pane)),
+        }
+    }
+
+    /// The directory of the leaf `pane` in this tree; none when it is not here or holds none.
+    pub fn leaf_cwd(&self, pane: &str) -> Option<&str> {
+        match self {
+            Node::Pane { id, cwd, .. } => (id == pane).then_some(cwd.as_deref()).flatten(),
+            Node::Split { a, b, .. } => a.leaf_cwd(pane).or_else(|| b.leaf_cwd(pane)),
+        }
+    }
+
+    /// The directory of every leaf that holds one.
+    pub fn cwds(&self) -> Vec<&str> {
+        match self {
+            Node::Pane { cwd, .. } => cwd.as_deref().into_iter().collect(),
+            Node::Split { a, b, .. } => a.cwds().into_iter().chain(b.cwds()).collect(),
+        }
+    }
+
+    /// The directory of the first leaf, left to right and top to bottom, that holds one.
+    pub fn first_cwd(&self) -> Option<&str> {
+        match self {
+            Node::Pane { cwd, .. } => cwd.as_deref(),
+            Node::Split { a, b, .. } => a.first_cwd().or_else(|| b.first_cwd()),
         }
     }
 
@@ -4297,6 +4526,12 @@ pub enum Node {
         /// moves or changes kind.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         quiet: bool,
+        /// The directory the pane is in, whatever its kind: a terminal's live shell directory, the
+        /// directory an agent runs in, the folder an artifact or plugin pane was opened from, the
+        /// folder a Files pane shows; a browser or empty pane holds the one it inherited. The
+        /// space has none of its own. None only in a pane a newer or older build saved without one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
         #[serde(flatten)]
         kind: PaneKind,
     },
@@ -4566,6 +4801,13 @@ pub struct BackgroundTask {
     pub last_tool: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens: Option<u64>,
+    /// The agent's one-line status for the task's row, when it sends one (a subagent's progress
+    /// summary, an MCP task's status message).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    /// A workflow's agents in the order it started them, each with its state.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<TaskStep>,
     /// How it ended; none while it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<TaskEnd>,
@@ -4598,13 +4840,37 @@ pub enum TaskStatus {
     Ended,
 }
 
-/// What a background task is: a command, or a subagent.
+/// What a background task is: a command whose output goes to a file, or work an agent reports
+/// progress on (a subagent, a workflow, a remote agent).
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskKind {
     #[default]
     Shell,
     Agent,
+}
+
+/// One agent a workflow runs: its label, the phase it belongs to and how far it got.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TaskStep {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<String>,
+    pub state: StepState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<u64>,
+}
+
+/// How far a workflow's agent got.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum StepState {
+    /// Waiting for a slot to start in.
+    #[default]
+    Queued,
+    Running,
+    Done,
+    Failed,
 }
 
 /// How full an agent's context window is, as the agent last reported it: tokens in the
@@ -5111,7 +5377,6 @@ pub enum PaneKind {
     /// foreground, sampled with `cwd`; a client draws the pane's tile from it.
     Terminal {
         term: String,
-        cwd: Option<String>,
         agent: Option<Box<TermAgent>>,
         env: std::collections::BTreeMap<String, String>,
         command: Option<String>,
@@ -5192,22 +5457,20 @@ impl PaneKind {
     }
 }
 
-/// Where an agent pane's agent runs, saved flat in the pane as `cwd` and `env`: the directory, set
-/// only when it is not the space's, and the environment values that were picked for the agent (a
+/// The environment values picked for an agent pane's agent, saved flat in the pane as `env` (a
 /// fork's home, the home a conversation switched over from a terminal ran in). A value the login
 /// shell or the daemon gave is not saved: a restored pane asks the login shell again for every
 /// variable it did not pick. An empty value picks no override: the agent runs with the
 /// `agent.<name>.home` setting, else the daemon's own environment, and the shell is not asked.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AgentPlace {
-    pub cwd: Option<String>,
     pub env: std::collections::BTreeMap<String, String>,
 }
 
 impl AgentPlace {
-    /// The place, or none when neither is set.
-    pub fn boxed(cwd: Option<String>, env: std::collections::BTreeMap<String, String>) -> Option<Box<AgentPlace>> {
-        (cwd.is_some() || !env.is_empty()).then(|| Box::new(AgentPlace { cwd, env }))
+    /// The place, or none when no value was picked.
+    pub fn boxed(env: std::collections::BTreeMap<String, String>) -> Option<Box<AgentPlace>> {
+        (!env.is_empty()).then(|| Box::new(AgentPlace { env }))
     }
 }
 
@@ -5316,8 +5579,6 @@ enum KnownPaneKind {
     Terminal {
         term: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        cwd: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<Box<TermAgent>>,
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         env: std::collections::BTreeMap<String, String>,
@@ -5360,8 +5621,6 @@ enum KnownPaneKind {
         model: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         context: Option<ContextUse>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cwd: Option<String>,
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         env: std::collections::BTreeMap<String, String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5383,7 +5642,6 @@ impl Serialize for PaneKind {
             PaneKind::Empty { extra } => (KnownPaneKind::Empty, extra),
             PaneKind::Terminal {
                 term,
-                cwd,
                 agent,
                 env,
                 command,
@@ -5392,7 +5650,6 @@ impl Serialize for PaneKind {
             } => (
                 KnownPaneKind::Terminal {
                     term: term.clone(),
-                    cwd: cwd.clone(),
                     agent: agent.clone(),
                     env: env.clone(),
                     command: command.clone(),
@@ -5456,7 +5713,6 @@ impl Serialize for PaneKind {
                     state: state.as_deref().cloned(),
                     model: model.clone(),
                     context: *context,
-                    cwd: place.as_ref().and_then(|p| p.cwd.clone()),
                     env: place.as_ref().map(|p| p.env.clone()).unwrap_or_default(),
                     permission_mode: permissions.as_ref().and_then(|p| p.permission_mode.clone()),
                     sandbox: permissions.as_ref().and_then(|p| p.sandbox.clone()),
@@ -5516,9 +5772,14 @@ impl<'de> Deserialize<'de> for PaneKind {
         );
         Ok(match known {
             KnownPaneKind::Empty => PaneKind::Empty { extra },
-            KnownPaneKind::Terminal { term, cwd, agent, env, command, program } => PaneKind::Terminal {
+            KnownPaneKind::Terminal {
                 term,
-                cwd,
+                agent,
+                env,
+                command,
+                program,
+            } => PaneKind::Terminal {
+                term,
                 agent,
                 env,
                 command,
@@ -5552,7 +5813,6 @@ impl<'de> Deserialize<'de> for PaneKind {
                 state,
                 model,
                 context,
-                cwd,
                 env,
                 permission_mode,
                 sandbox,
@@ -5567,8 +5827,13 @@ impl<'de> Deserialize<'de> for PaneKind {
                 state: state.map(Box::new),
                 model,
                 context,
-                place: AgentPlace::boxed(cwd, env),
-                permissions: AgentPermissions::boxed(permission_mode, sandbox, approvals_reviewer, permission_profile),
+                place: AgentPlace::boxed(env),
+                permissions: AgentPermissions::boxed(
+                    permission_mode,
+                    sandbox,
+                    approvals_reviewer,
+                    permission_profile,
+                ),
                 login: login.map(Box::new),
                 extra,
             },
@@ -6166,8 +6431,10 @@ mod tests {
         let picked = serde_json::json!({"node": "pane", "id": "p6", "kind": "agent", "agent": "w7", "harness": "claude",
             "env": {"CLAUDE_CONFIG_DIR": "/h/.claude-work"}});
         let node: Node = serde_json::from_value(picked.clone()).unwrap();
-        assert!(matches!(&node, Node::Pane { kind: PaneKind::Agent { place: Some(p), .. }, .. }
-            if p.env.get("CLAUDE_CONFIG_DIR").map(String::as_str) == Some("/h/.claude-work") && p.cwd.is_none()));
+        assert!(
+            matches!(&node, Node::Pane { kind: PaneKind::Agent { place: Some(p), .. }, .. }
+            if p.env.get("CLAUDE_CONFIG_DIR").map(String::as_str) == Some("/h/.claude-work"))
+        );
         assert_eq!(serde_json::to_value(&node).unwrap(), picked);
         // A pane saved without an agent name ran Claude Code.
         let old = serde_json::json!({"node": "pane", "id": "p6", "kind": "agent", "agent": "w7"});

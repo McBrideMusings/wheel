@@ -14,7 +14,7 @@ cat >"$INST/devices.json" <<EOF
 EOF
 start_daemon --state-file "$SCR/spaces.json"
 mkdir -p "$SCR/a"
-w space new "$SCR/a" >/dev/null
+w space new --dir "$SCR/a" >/dev/null
 launch_app
 
 shot() {

@@ -38,7 +38,7 @@ codex_file cx-3 "$OTHER" "someone else's project" 202611091300
 printf '[agent.claude]\ncommand = "%s"\n[agent.codex]\ncommand = "%s"\n' "$FAKE_AGENT" "$FAKE_AGENT" >"$INST/wheel.toml"
 start_daemon --state-file "$SCR/spaces.json"
 
-S="$(w space new "$DIR")"
+S="$(w space new --dir "$DIR")"
 sp() { w space ls | jq -r --arg s "$S" '[.spaces[] | select(.id==$s) | .root | .. | objects | select(.node? == "pane") | .id] | .[]'; }
 while [ "$(sp | wc -l)" -lt 3 ]; do w pane split "$(sp | tail -1)" down >/dev/null; done
 read -r P1 P2 P3 < <(sp | tr '\n' ' ')

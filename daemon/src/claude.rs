@@ -1924,6 +1924,30 @@ mod tests {
     }
 
     #[test]
+    fn a_workflow_is_progress_work_with_its_agents_and_summary() {
+        use wheel_proto::{StepState, TaskKind};
+        let mut bg = Background::default();
+        bg.set(&json!({"tasks": [{"task_id": "w1", "task_type": "local_workflow", "description": "wrap-up"}, {"task_id": "b1", "description": "Sleep"}]}), 1);
+        let progress = json!({"subtype": "task_progress", "task_id": "w1", "summary": "Reviewing", "usage": {"total_tokens": 350700, "tool_uses": 40, "duration_ms": 1000},
+            "workflow_progress": [
+                {"type": "workflow_phase", "index": 0, "title": "Review"},
+                {"type": "workflow_agent", "index": 0, "label": "bugs", "state": "done", "phaseIndex": 0, "tokens": 9000},
+                {"type": "workflow_agent", "index": 1, "label": "perf", "state": "progress", "phaseTitle": "Verify", "startedAt": 5},
+                {"type": "workflow_agent", "index": 2, "label": "docs", "state": "error", "phaseIndex": 0},
+                {"type": "workflow_agent", "index": 3, "label": "land", "state": "start", "queuedAt": 7},
+            ]});
+        assert!(bg.update(&progress, 1));
+        let tasks = bg.list();
+        assert_eq!((tasks[0].kind, tasks[1].kind), (TaskKind::Agent, TaskKind::Shell));
+        assert_eq!((tasks[0].summary.as_deref(), tasks[0].tokens), (Some("Reviewing"), Some(350700)));
+        let steps: Vec<(&str, Option<&str>, StepState)> = tasks[0].steps.iter().map(|s| (s.label.as_str(), s.phase.as_deref(), s.state)).collect();
+        assert_eq!(steps, [("bugs", Some("Review"), StepState::Done), ("perf", Some("Verify"), StepState::Running), ("docs", Some("Review"), StepState::Failed), ("land", None, StepState::Queued)]);
+        // A later message without the list keeps it.
+        bg.update(&json!({"subtype": "task_progress", "task_id": "w1", "usage": {"total_tokens": 360000, "tool_uses": 41, "duration_ms": 2000}}), 1);
+        assert_eq!(bg.list()[0].steps.len(), 4);
+    }
+
+    #[test]
     fn the_output_file_is_read_to_the_end_of_its_sentence() {
         let said = "Command running in background with ID: b8. Output is being written to: /private/tmp/My Files/b8.output. You will be notified when it completes.";
         assert_eq!(output_file_named(said).as_deref(), Some("/private/tmp/My Files/b8.output"));
@@ -2361,7 +2385,12 @@ impl Background {
         for listed in live {
             let id = listed["task_id"].as_str().unwrap_or_default().to_string();
             let mut task = self.tasks.iter().find(|t| t.id == id && !id.is_empty()).cloned().unwrap_or_else(|| {
-                let kind = if listed["task_type"] == "local_agent" { wheel_proto::TaskKind::Agent } else { wheel_proto::TaskKind::Shell };
+                // Only a command writes its output to a file; every other kind (a subagent, a
+                // workflow, a remote agent) reports progress instead.
+                let kind = match listed["task_type"].as_str() {
+                    None | Some("local_bash") => wheel_proto::TaskKind::Shell,
+                    Some(_) => wheel_proto::TaskKind::Agent,
+                };
                 tracing::info!(pid, task = %id, ?kind, "background task started");
                 wheel_proto::BackgroundTask { id: id.clone(), kind, started_ms: now, ..Default::default() }
             });
@@ -2415,6 +2444,13 @@ impl Background {
         if let Some(tool) = message["last_tool_name"].as_str() {
             task.last_tool = Some(tool.to_string());
         }
+        if let Some(summary) = message["summary"].as_str().filter(|s| !s.is_empty()) {
+            task.summary = Some(summary.to_string());
+        }
+        // Sent only when it changed, so a message without it keeps the last one.
+        if let Some(rows) = message["workflow_progress"].as_array() {
+            task.steps = workflow_steps(rows);
+        }
         let call = task.call.clone();
         let mut changed = *task != before;
         if let Some(call) = call {
@@ -2425,6 +2461,35 @@ impl Background {
         }
         changed
     }
+}
+
+/// A workflow's agents from its `workflow_progress` rows: each `workflow_agent` row with the
+/// title of its phase (its own `phaseTitle`, else the `workflow_phase` row of its `phaseIndex`).
+fn workflow_steps(rows: &[Value]) -> Vec<wheel_proto::TaskStep> {
+    use wheel_proto::StepState;
+    let phase_title = |index: u64| {
+        rows.iter().find(|r| r["type"] == "workflow_phase" && r["index"].as_u64() == Some(index)).and_then(|r| r["title"].as_str()).map(String::from)
+    };
+    rows.iter()
+        .filter(|r| r["type"] == "workflow_agent")
+        .map(|r| {
+            // Claude Code counts an agent as started once it has a start time, has never queued,
+            // or has used tokens; until then a `start` row is waiting for a slot.
+            let started = !r["startedAt"].is_null() || r["queuedAt"].is_null() || r["tokens"].as_u64().unwrap_or(0) > 0;
+            let state = match r["state"].as_str() {
+                Some("done") => StepState::Done,
+                Some("error") => StepState::Failed,
+                Some("start") if !started => StepState::Queued,
+                _ => StepState::Running,
+            };
+            wheel_proto::TaskStep {
+                label: r["label"].as_str().unwrap_or_default().to_string(),
+                phase: r["phaseTitle"].as_str().map(String::from).or_else(|| r["phaseIndex"].as_u64().and_then(phase_title)),
+                state,
+                tokens: r["tokens"].as_u64(),
+            }
+        })
+        .collect()
 }
 
 /// How a `task_notification` says its task ended: its `status`, and the exit code its summary

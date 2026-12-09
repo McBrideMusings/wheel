@@ -17,7 +17,7 @@ mkdir -p "$SHOTS"
 use_fake_agent
 start_daemon --state-file "$SCR/spaces.json"
 mkdir -p "$SCR/a" "$SCR/b" "$SCR/d"
-A="$(w space new "$SCR/a")"; B="$(w space new "$SCR/b")"; D="$(w space new "$SCR/d")"
+A="$(w space new --dir "$SCR/a")"; B="$(w space new --dir "$SCR/b")"; D="$(w space new --dir "$SCR/d")"
 pane_of() { w space ls | jq -r --arg s "$1" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id'; }
 PA1="$(pane_of "$A")"
 w pane split "$PA1" right >/dev/null
@@ -35,7 +35,7 @@ bg w agent send "$PA2" "work slowly 600"
 # Twenty more spaces make more tab rows than the window is tall, so the list has to scroll.
 for n in $(seq 1 20); do
   mkdir -p "$SCR/m$n"
-  M="$(w space new "$SCR/m$n")"
+  M="$(w space new --dir "$SCR/m$n")"
   MP="$(pane_of "$M")"
   w pane start "$MP" agent >/dev/null
   extra=1; [ "$n" -le 3 ] && extra=2

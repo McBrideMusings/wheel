@@ -250,7 +250,7 @@ async fn a_pane_in_a_space_no_window_shows_is_shot_and_no_view_changes() {
     for (req, space) in [(20, "a"), (21, "b")] {
         let create = ClientMsg::SpaceCreate {
             req: Some(req),
-            cwd: dir.join(space).to_str().unwrap().into(),
+            cwd: Some(dir.join(space).to_str().unwrap().into()),
             name: None,
             focus: false,
             background: false,

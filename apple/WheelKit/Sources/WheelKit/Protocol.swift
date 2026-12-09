@@ -33,7 +33,9 @@ public enum ClientMsg: Sendable, Equatable {
     case agentVoice(req: UInt64?, agent: String?)
     case permAnswer(req: UInt64?, id: String, choice: String)
     /// `session` names the session the space joins (id or name); with none, wheeld picks it.
-    case spaceCreate(req: UInt64?, cwd: String, focus: Bool, session: String? = nil)
+    case spaceCreate(req: UInt64?, cwd: String?, focus: Bool, session: String? = nil)
+    /// Set the folder of an empty pane (an absolute path to a folder that exists); wheeld refuses a pane that is not empty.
+    case paneSetDir(req: UInt64?, pane: String, dir: String)
     /// `ifEmpty`: only while the space holds one empty pane; wheeld refuses it otherwise.
     case spaceClose(req: UInt64?, id: String, ifEmpty: Bool = false)
     /// Name a space; the daemon saves the name and tells every client. An empty name is refused.
@@ -51,8 +53,8 @@ public enum ClientMsg: Sendable, Equatable {
     case windowOffer
     /// The answer to `windowRequest` `id`: `data`, a JSON document, when it worked; `error` when not.
     case windowAnswer(id: UInt64, data: String?, error: String?)
-    /// The directories spaces were made for, newest first; the daemon answers `spaceRecent`.
-    case spaceRecent(req: UInt64?)
+    /// The directories spaces were made for, newest first; the daemon answers `dirRecent`.
+    case dirRecent(req: UInt64?)
     /// The immediate subfolders of `path` on the daemon's machine (`~` starts at its user's home);
     /// the daemon answers `dirList`.
     case dirList(req: UInt64?, path: String)
@@ -171,9 +173,9 @@ public enum ClientMsg: Sendable, Equatable {
     case activityRegister(req: UInt64?, token: String, session: String?)
     /// The artifacts of `space` (the machine's only, with none), project first then machine: what a
     /// pane picker offers. Replies `artifacts`.
-    case artifactLs(req: UInt64?, space: String?)
+    case artifactLs(req: UInt64?, space: String?, pane: String? = nil)
     /// Every plugin package `space` can use; replies `plugins`.
-    case pluginLs(req: UInt64?, space: String?)
+    case pluginLs(req: UInt64?, space: String?, pane: String? = nil)
     /// The script plugin pane `pane` shows, read off disk now; replies `pluginSource`.
     case pluginSource(req: UInt64?, pane: String)
     /// Plugin pane `pane` reads `feed` with `params`; replies `feedUpdate` with the current value, then
@@ -301,11 +303,14 @@ public enum ClientMsg: Sendable, Equatable {
         case let .permAnswer(req, id, choice):
             o = ["op": "perm_answer", "id": id, "choice": choice]; put(req)
         case let .spaceCreate(req, cwd, focus, session):
-            o = ["op": "space_create", "cwd": cwd]; put(req)
+            o = ["op": "space_create"]; put(req)
+            if let cwd { o["cwd"] = cwd }
             if focus { o["focus"] = true }
             if let session { o["session"] = session }
-        case let .spaceRecent(req):
-            o = ["op": "space_recent"]; put(req)
+        case let .paneSetDir(req, pane, dir):
+            o = ["op": "pane_set_dir", "pane": pane, "dir": dir]; put(req)
+        case let .dirRecent(req):
+            o = ["op": "dir_recent"]; put(req)
         case let .dirList(req, path):
             o = ["op": "dir_list", "path": path]; put(req)
         case let .fsList(req, pane, path):
@@ -422,12 +427,14 @@ public enum ClientMsg: Sendable, Equatable {
         case let .activityRegister(req, token, session):
             o = ["op": "activity_register", "token": token]; put(req)
             if let session { o["session"] = session }
-        case let .artifactLs(req, space):
+        case let .artifactLs(req, space, pane):
             o = ["op": "artifact_ls"]; put(req)
             if let space { o["space"] = space }
-        case let .pluginLs(req, space):
+            if let pane { o["pane"] = pane }
+        case let .pluginLs(req, space, pane):
             o = ["op": "plugin_ls"]; put(req)
             if let space { o["space"] = space }
+            if let pane { o["pane"] = pane }
         case let .pluginSource(req, pane):
             o = ["op": "plugin_source", "pane": pane]; put(req)
         case let .feedSubscribe(req, pane, feed, params):
@@ -1324,16 +1331,14 @@ public struct AgentHome: Decodable, Sendable, Equatable {
     }
 }
 
-/// One subfolder in a `dirList` reply; `space` is the id of the space open at it, if any.
+/// One subfolder in a `dirList` reply.
 public struct DirEntry: Decodable, Sendable, Equatable {
     public let name: String
     public let path: String
-    public let space: String?
 
-    public init(name: String, path: String, space: String? = nil) {
+    public init(name: String, path: String) {
         self.name = name
         self.path = path
-        self.space = space
     }
 }
 
@@ -1485,8 +1490,8 @@ public enum ServerMsg: Sendable {
     /// `builtinUpdate` with `ask` found files a person edited and changed nothing.
     case builtinEdited(req: UInt64, name: String, edited: [EditedFile])
     case created(req: UInt64, id: String)
-    /// The directories spaces were made for, newest first, in reply to `spaceRecent`.
-    case spaceRecent(req: UInt64, dirs: [RecentDir])
+    /// The directories spaces were made for, newest first, in reply to `dirRecent`.
+    case dirRecent(req: UInt64, dirs: [RecentDir])
     /// The subfolders of `path` (expanded, absolute), in reply to `dirList`; `error` says why there are none.
     case dirList(req: UInt64, path: String, dirs: [DirEntry], error: String?)
     /// The entries of `path` under Files pane `pane`'s folder, in reply to `fsList`.
@@ -1700,7 +1705,7 @@ extension ServerMsg: Decodable {
             self = .builtinEdited(req: try c.decode(UInt64.self, forKey: .req), name: try c.decode(String.self, forKey: .name),
                                   edited: try c.decode([EditedFile].self, forKey: .edited))
         case "created": self = .created(req: try c.decode(UInt64.self, forKey: .req), id: try c.decode(String.self, forKey: .id))
-        case "space_recent": self = .spaceRecent(req: try c.decode(UInt64.self, forKey: .req), dirs: try c.decode([RecentDir].self, forKey: .dirs))
+        case "dir_recent": self = .dirRecent(req: try c.decode(UInt64.self, forKey: .req), dirs: try c.decode([RecentDir].self, forKey: .dirs))
         case "dir_list":
             self = .dirList(req: try c.decode(UInt64.self, forKey: .req), path: try c.decode(String.self, forKey: .path),
                             dirs: try c.decode([DirEntry].self, forKey: .dirs), error: try c.decodeIfPresent(String.self, forKey: .error))

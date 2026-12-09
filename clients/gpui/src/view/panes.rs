@@ -236,7 +236,7 @@ impl Client {
             items.extend(browser_items("Browser ▸ "));
         }
         for control in [Control::Conversations, Control::Info, Control::Screenshot, Control::Pop, Control::Background, Control::SwitchView, Control::Duplicate, Control::Zoom] {
-            if !layout.in_menu(control, kind, level) {
+            if !layout.in_menu(control, kind, level) || self.pinned_control(pane) == Some(control) {
                 continue;
             }
             match control {
@@ -456,10 +456,14 @@ impl Client {
         let placed = leaves.iter().find(|p| p.leaf.id == pane).filter(|_| self.win.mode != "agents");
         placed.map_or(*pane_header::LEVELS.end(), |p| self.header_level_for(&p.leaf, p.rect.w))
     }
+    /// The control a header always draws: a popped pane keeps Pop, the way back into the grid, whatever the person set it to.
+    fn pinned_control(&self, pane: &str) -> Option<Control> {
+        (self.site_of(pane) == Some(PaneSite::Popped)).then_some(Control::Pop)
+    }
     /// The level of a header `width` points wide over `leaf`.
     pub(super) fn header_level_for(&self, leaf: &Leaf, width: f32) -> u8 {
         let drawn = |control: Control| control != Control::SwitchView || self.other_view(leaf).is_some();
-        self.header_layout.borrow().level(pane_header::kind_name(&leaf.kind), width - 2. * HEADER_PAD - DOT, TITLE_MIN, buttons_width, drawn)
+        self.header_layout.borrow().level(pane_header::kind_name(&leaf.kind), width - 2. * HEADER_PAD - DOT, TITLE_MIN, self.pinned_control(&leaf.id), buttons_width, drawn)
     }
     /// The buttons `pane`'s header draws at `level`, left to right: the controls its kind's layout
     /// puts in the bar, the pane menu, then Close.
@@ -469,7 +473,7 @@ impl Client {
         let (zoom_enabled, zoomed) = self.zoom_button(pane);
         let popped = self.site_of(pane) == Some(PaneSite::Popped);
         let mut out = vec![];
-        for control in self.header_layout.borrow().bar(kind, level) {
+        for control in self.header_layout.borrow().bar(kind, level, self.pinned_control(pane)) {
             // The switch is drawn only for a pane with another view.
             if control == Control::SwitchView && other_view.is_none() {
                 continue;

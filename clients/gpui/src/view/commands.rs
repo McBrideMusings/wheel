@@ -216,12 +216,12 @@ impl Client {
         let focused = self.focus.current.clone();
         match id {
             "open-folder" => {
-                self.close_command_palette();
-                self.choose_folder(cx);
+                self.open_new_space_palette();
+                self.command_palette_typed("~/");
             }
             "new-window" => self.new_window(cx),
             "new-session" => self.new_session_named(None),
-            "new-space" => self.open_new_space_palette(),
+            "new-space" => self.create_space_here(),
             "close-pane" => {
                 if let Some(pane) = focused {
                     self.ask_close_pane(&pane);
@@ -516,7 +516,7 @@ impl Client {
     }
     pub(super) fn run_pending(&mut self, run: Pending) {
         match run {
-            Pending::ClosePane(pane) => self.send_layout(|req| ClientMsg::PaneClose { req: Some(req), pane }),
+            Pending::ClosePane(pane) => self.send_layout(|req| ClientMsg::PaneClose { req: Some(req), pane, force: true }),
             Pending::CloseSpace(id) => self.send_layout(|req| ClientMsg::SpaceClose { req: Some(req), id, if_empty: false }),
             Pending::CloseSpaces(ids) => {
                 for id in ids {
@@ -537,9 +537,11 @@ impl Client {
         if self.command_palette.is_some() {
             return;
         }
+        self.folder_target = None;
         let mut palette = CommandPalette::new(mode);
         palette.set_finder(self.endpoint.server() == crate::daemon::LOCAL);
         self.command_palette = Some(palette);
+        self.palette_scroll = gpui::ScrollHandle::new();
         self.menu = None;
         self.refresh_command_palette();
         self.ask_recent_dirs();
@@ -553,7 +555,7 @@ impl Client {
         if self.command_palette.take().is_none() {
             return;
         }
-        // The listings' late answers still land, so the next opening starts from them.
+        // Pending directory replies belong to this opening of the picker.
         self.palette_reqs.roots = None;
         self.palette_reqs.dirs.clear();
         self.sync_overlay();
@@ -583,17 +585,17 @@ impl Client {
         }
         let req = self.req();
         self.palette_reqs.recent = Some(req);
-        self.send(&ClientMsg::SpaceRecent { req: Some(req) });
+        self.send(&ClientMsg::DirRecent { req: Some(req) });
     }
     fn ask_palette_artifacts(&mut self) {
         self.palette_artifacts.clear();
         let (true, Some(space)) = (self.link == Link::Up, self.space_id.clone()) else { return };
         let req = self.req();
         self.palette_reqs.artifacts = Some(req);
-        self.send(&ClientMsg::ArtifactLs { req: Some(req), space: Some(space) });
+        self.send(&ClientMsg::ArtifactLs { req: Some(req), space: Some(space), pane: self.focus.current.clone(), dir: None });
     }
     fn ask_roots(&mut self) {
-        if self.link != Link::Up {
+        if self.link != Link::Up || self.palette_reqs.roots.is_some() {
             return;
         }
         let req = self.req();
@@ -602,14 +604,19 @@ impl Client {
     }
     fn ask_dir_list(&mut self, path: Option<String>) {
         let (Some(path), true) = (path, self.link == Link::Up) else { return };
+        if self.palette_reqs.dirs.values().any(|pending| *pending == path) {
+            return;
+        }
         let req = self.req();
         self.palette_reqs.dirs.insert(req, path.clone());
+        // Keep a separator after a folder name that ends in whitespace, which dir_list trims.
+        let path = if path.ends_with(char::is_whitespace) { format!("{path}/") } else { path };
         self.send(&ClientMsg::DirList { req: Some(req), path });
     }
     /// A reply to one of the palette's requests. Returns false when `req` is none of its.
     pub fn on_palette_reply(&mut self, message: &ServerMsg) -> bool {
         match message {
-            ServerMsg::SpaceRecent { req, dirs } if self.palette_reqs.recent == Some(*req) => {
+            ServerMsg::DirRecent { req, dirs } if self.palette_reqs.recent == Some(*req) => {
                 self.recent_dirs = dirs.clone();
                 self.refresh_command_palette();
             }
@@ -626,10 +633,10 @@ impl Client {
                     self.ask_dir_list(Some(root));
                 }
             }
-            ServerMsg::DirList { req, dirs, error, .. } if self.palette_reqs.dirs.contains_key(req) => {
-                let path = self.palette_reqs.dirs.remove(req).unwrap_or_default();
+            ServerMsg::DirList { req, path, dirs, error } if self.palette_reqs.dirs.contains_key(req) => {
+                let requested = self.palette_reqs.dirs.remove(req).unwrap_or_default();
                 if let Some(p) = &mut self.command_palette {
-                    p.listed(&path, crate::command_palette::Listing { dirs: dirs.clone(), error: error.clone() });
+                    p.listed(&requested, crate::command_palette::Listing { path: path.clone(), dirs: dirs.clone(), error: error.clone() });
                 }
             }
             ServerMsg::Created { req, id, .. } if self.palette_reqs.artifact_after_split.contains_key(req) => {
@@ -646,7 +653,7 @@ impl Client {
         if self.command_palette.is_none() {
             return;
         }
-        let spaces: Vec<OpenSpace> = self.spaces.iter().map(|s| OpenSpace { id: s.id.clone(), name: s.name.clone(), dir: s.cwd.clone() }).collect();
+        let spaces: Vec<OpenSpace> = self.spaces.iter().map(|s| OpenSpace { id: s.id.clone(), name: s.name.clone() }).collect();
         let panes: Vec<OpenPane> = self.spaces.iter().flat_map(|s| leaves_of(&s.root).into_iter().map(|l| OpenPane { id: l.id.clone(), space: s.id.clone(), space_name: s.name.clone(), name: palette_name(l) })).collect();
         let actions: Vec<PaletteAction> = self.all_actions().into_iter().chain(actions::title_button_actions(&self.title_button_rows()))
             .filter(|a| self.action_enabled(&a.id))
@@ -668,12 +675,15 @@ impl Client {
                     self.close_command_palette();
                 }
             }
-            "up" => palette.move_by(-1),
-            "down" => palette.move_by(1),
+            "up" | "down" => {
+                palette.move_by(if key == "up" { -1 } else { 1 });
+                self.palette_scroll.scroll_to_item(palette.selected);
+            }
             "enter" => self.command_palette_run(cx),
             "tab" => {
                 let before = palette.browsed_parent();
                 palette.tab();
+                self.palette_scroll.scroll_to_item(palette.selected);
                 let after = palette.browsed_parent();
                 if after != before {
                     self.ask_dir_list(after);
@@ -688,10 +698,17 @@ impl Client {
     pub fn command_palette_typed(&mut self, text: &str) {
         let Some(palette) = &mut self.command_palette else { return };
         let before = palette.browsed_parent();
-        palette.type_text(text);
+        if palette.query != text {
+            palette.type_text(text);
+            self.palette_scroll.scroll_to_item(0);
+        }
         let after = palette.browsed_parent();
+        let needs_roots = palette.is_browsing() && after.is_none();
         if after != before {
             self.ask_dir_list(after);
+        }
+        if needs_roots {
+            self.ask_roots();
         }
     }
     pub fn command_palette_select(&mut self, index: usize) {
@@ -699,11 +716,26 @@ impl Client {
             p.select(index);
         }
     }
-    /// Return: close the palette and run the selected row.
+    /// Run the selected row, or enter it when browsing folders.
     pub fn command_palette_run(&mut self, cx: &mut App) {
-        let Some(item) = self.command_palette.as_ref().and_then(|p| p.selected_item().cloned()) else { return };
+        let Some(item) = self.command_palette.as_ref().and_then(|p| p.selected_item().cloned()) else {
+            self.open_browsed_folder();
+            return;
+        };
+        if let Item::Folder { path, .. } = &item
+            && let Some(palette) = &mut self.command_palette
+            && palette.is_browsing()
+        {
+            palette.browse_folder(path);
+            self.palette_scroll.scroll_to_item(0);
+            let parent = palette.browsed_parent();
+            self.ask_dir_list(parent);
+            return;
+        }
         // These keep the palette open: one changes its mode, one its stage, the other only explains.
         match &item {
+            Item::Category(category) => return self.command_palette_typed(&category.prefix()),
+            Item::OpenFolder => return self.run_action("open-folder", cx),
             Item::NewSpaceMode => return self.enter_new_space_mode(),
             Item::Verb(verb) => {
                 if let Some(p) = &mut self.command_palette {
@@ -718,7 +750,6 @@ impl Client {
         self.note_action(format!("palette: run {} {}", item.kind(), item.id()));
         match item {
             Item::Action { id, .. } => self.run_action(&id, cx),
-            Item::OpenFolder { .. } => self.run_action("open-folder", cx),
             Item::Space { id, .. } => self.show_space_anywhere(&id),
             Item::Pane { id, space, .. } => {
                 self.show_space_anywhere(&space);
@@ -733,24 +764,21 @@ impl Client {
                 self.unzoom_for(&split);
                 self.send(&split);
             }
-            Item::Folder { space: Some(id), .. } => self.show_space_anywhere(&id),
-            Item::Recent { dir } | Item::NewSpaceHere { dir, .. } | Item::Folder { path: dir, space: None } => self.create_space(&dir),
+            Item::Recent { dir } | Item::Folder { path: dir } => self.create_space(&dir),
             Item::Target { verb: Verb::CloseSpace, id, .. } => self.ask_close_space(&id),
             Item::Target { verb: Verb::ClosePane, id, .. } => self.ask_close_pane(&id),
-            Item::Target { .. } | Item::NewSpaceMode | Item::Verb(_) | Item::Missing { .. } => {}
+            Item::Target { .. } | Item::Category(_) | Item::OpenFolder | Item::NewSpaceMode | Item::Verb(_) | Item::Missing { .. } => {}
         }
     }
-    /// Open Folder: the system folder picker, and a space for the folder chosen. The panel shows this
-    /// Mac's folders, so a window on another wheeld browses that machine's in New Space mode
-    /// instead, from its home folder. A hidden app shows no picker.
-    fn choose_folder(&mut self, cx: &mut App) {
-        if self.endpoint.server() != crate::daemon::LOCAL {
-            self.open_new_space_palette();
-            self.command_palette_typed("~/");
-            return;
-        }
-        if self.hidden {
-            self.note_action("open-folder: no folder picker in a hidden app".into());
+    pub(super) fn open_browsed_folder(&mut self) {
+        let Some(palette) = &self.command_palette else { return };
+        let Some(path) = palette.folder_to_open().map(str::to_owned) else { return };
+        self.close_command_palette();
+        self.create_space(&path);
+    }
+    /// The native panel reads this Mac's filesystem.
+    fn choose_in_finder(&mut self, cx: &mut App) {
+        if self.endpoint.server() != crate::daemon::LOCAL || self.hidden {
             return;
         }
         let chosen = crate::appkit::dialogs::choose_folder();
@@ -759,15 +787,39 @@ impl Client {
             let Ok(path) = chosen.await else { return };
             let Some(window) = cx.update(|_| crate::window_handle(&id)) else { return };
             let _ = window.update(cx, |client, _, cx| {
-                client.create_space(&path);
-                cx.notify();
+                if client.endpoint.server() == crate::daemon::LOCAL {
+                    client.close_command_palette();
+                    client.create_space(&path);
+                    cx.notify();
+                }
             });
         })
         .detach();
     }
     /// Make a space for `dir` in the session shown, and show it.
     pub fn create_space(&mut self, dir: &str) {
-        self.send(&ClientMsg::SpaceCreate { req: None, cwd: dir.to_owned(), name: None, focus: true, background: false, pane: None, session: self.session_id.clone() });
+        if let Some(pane) = self.folder_target.take() {
+            self.send(&ClientMsg::PaneSetDir { req: None, pane, dir: dir.to_owned() });
+            return;
+        }
+        self.create_space_in(Some(dir));
+    }
+    /// Open the New Space folder picker to choose the folder empty pane `pane` is about to open in.
+    pub fn pick_pane_folder(&mut self, pane: &str) {
+        if !self.server_has("pane_set_dir") {
+            return;
+        }
+        self.open_new_space_palette();
+        self.folder_target = Some(pane.to_owned());
+    }
+    /// Make a space where the focused pane is, or in home when no pane is focused or it holds no
+    /// directory, and show it.
+    pub fn create_space_here(&mut self) {
+        let dir = self.focused_dir();
+        self.create_space_in(dir.as_deref());
+    }
+    fn create_space_in(&mut self, dir: Option<&str>) {
+        self.send(&ClientMsg::SpaceCreate { req: None, cwd: dir.map(str::to_owned), name: None, focus: true, background: false, pane: None, session: self.session_id.clone() });
     }
     /// Tell the pane host where the window-wide overlay is, so the native views leave it a hole and
     /// the GPUI view takes the keyboard while one is open.
@@ -816,21 +868,70 @@ pub(super) fn dir_named(name: &str) -> Option<Dir> {
 
 /// The command palette over the window: the window dims, and a search field above the matching
 /// rows sits near its top (CommandPaletteView.swift).
-pub fn command_palette_overlay(palette: &CommandPalette, field: gpui::AnyElement, width: f32, height: f32, cx: &mut Context<Client>) -> gpui::Div {
+pub fn command_palette_overlay(palette: &CommandPalette, field: gpui::AnyElement, scroll: &gpui::ScrollHandle, host: &str, width: f32, height: f32, cx: &mut Context<Client>) -> gpui::Div {
     let card_w = 560f32.min(width - 32.);
     let mut card = div().w(px(card_w)).max_h(px((height - 64.).max(100.))).flex().flex_col().rounded_md().bg(rgb(crate::racks::SURFACE_SHEET)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER))
         .text_color(rgb(crate::racks::TEXT_PRIMARY)).overflow_hidden()
         .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
         .child(div().h(px(40.)).px_3().flex().items_center().gap_2().border_b_1().border_color(rgb(crate::racks::LINE_HAIRLINE))
             .child(div().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("⌕")).child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().child(field)));
-    if palette.rows.is_empty() {
-        card = card.child(div().min_h(px(60.)).flex().items_center().justify_center().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(format!("Nothing matches “{}”", palette.query)));
+    if palette.is_browsing() {
+        let mut controls = div().px_3().py_2().flex().items_center().gap_2()
+            .border_b_1().border_color(rgb(crate::racks::LINE_HAIRLINE));
+        if let Some(parent) = palette.up_folder() {
+            controls = controls.child(div().px_2().flex_none().rounded_md().cursor_pointer().bg(rgb(crate::racks::SURFACE_RAISED)).child("↑ Up")
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                    this.command_palette_typed(&parent);
+                    cx.stop_propagation();
+                    cx.notify();
+                })));
+        }
+        let status = match (palette.browsed_parent(), palette.browsed_listing()) {
+            (None, _) => "Choose a folder or enter an absolute path",
+            (_, None) => "Loading folders…",
+            (_, Some(listing)) => palette.folder_to_open().unwrap_or(&listing.path),
+        };
+        controls = controls.child(div().flex_1().min_w(px(0.)).text_xs().overflow_hidden().whitespace_nowrap().text_ellipsis()
+            .text_color(rgb(crate::racks::TEXT_SECONDARY)).child(status.to_owned()));
+        controls = controls.child(div().flex_none().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(host.to_owned()));
+        if palette.folder_to_open().is_some() {
+            controls = controls.child(div().px_2().flex_none().rounded_md().cursor_pointer().bg(rgb(crate::racks::SELECT_NAVY)).child("Open Folder  ⌘↵")
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                    this.open_browsed_folder();
+                    cx.stop_propagation();
+                    cx.notify();
+                })));
+        }
+        if palette.finder {
+            controls = controls.child(div().px_2().flex_none().rounded_md().cursor_pointer()
+                .bg(rgb(crate::racks::SURFACE_RAISED)).child("Choose in Finder…")
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                    this.choose_in_finder(cx);
+                    cx.stop_propagation();
+                })));
+        }
+        card = card.child(controls);
+    }
+    let rows = palette.visible_rows();
+    if rows.is_empty() {
+        let status = if !palette.is_browsing() && palette.query.trim().is_empty() && palette.verb.is_none() {
+            "↓ Browse  ·  ? Categories".to_owned()
+        } else if palette.folder_to_open().is_some() {
+            "No subfolders".to_owned()
+        } else if palette.browsed_parent().is_some() {
+            String::new()
+        } else {
+            format!("Nothing matches “{}”", palette.query)
+        };
+        if !status.is_empty() {
+            card = card.child(div().min_h(px(60.)).flex().items_center().justify_center().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(status));
+        }
     } else {
-        let mut list = div().id("command-palette-rows").overflow_y_scroll().max_h(px(320.)).flex().flex_col().p_1();
-        for (index, row) in palette.rows.iter().enumerate() {
+        let mut list = div().id("command-palette-rows").overflow_y_scroll().track_scroll(scroll).min_h_0().max_h(px(320.)).flex().flex_col().p_1();
+        for (index, row) in rows.iter().enumerate() {
             let selected = index == palette.selected;
             let detail = row.item.detail();
-            let mut r = div().h(px(28.)).px_2().rounded_md().cursor_pointer().flex().items_center().gap_2()
+            let mut r = div().h(px(28.)).flex_none().px_2().rounded_md().cursor_pointer().flex().items_center().gap_2()
                 .bg(rgb(if selected { crate::racks::SELECT_NAVY } else { crate::racks::SURFACE_SHEET }))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                     this.command_palette_select(index);
@@ -841,7 +942,10 @@ pub fn command_palette_overlay(palette: &CommandPalette, field: gpui::AnyElement
                 .child(div().w(px(18.)).flex_none().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(icon(&row.item)))
                 .child(div().overflow_hidden().whitespace_nowrap().child(row.item.title()));
             if !detail.is_empty() {
-                r = r.child(div().flex_1()).child(div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).overflow_hidden().whitespace_nowrap().child(detail));
+                r = r.child(div().flex_1().min_w_0()).child(div().min_w_0().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(detail));
+            }
+            if palette.is_browsing() && matches!(row.item, Item::Folder { .. }) {
+                r = r.child(div().ml_auto().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("›"));
             }
             list = list.child(r);
         }
@@ -858,12 +962,13 @@ pub fn command_palette_overlay(palette: &CommandPalette, field: gpui::AnyElement
 /// A glyph per row kind.
 fn icon(item: &Item) -> &'static str {
     match item {
+        Item::Category(_) => "›",
         Item::Action { .. } => "⌘",
         Item::Space { .. } => "▦",
-        Item::NewSpaceHere { .. } | Item::NewSpaceMode | Item::Recent { .. } => "+",
+        Item::NewSpaceMode | Item::Recent { .. } => "+",
         Item::Pane { .. } => "▥",
         Item::Artifact { .. } => "▤",
-        Item::OpenFolder { .. } | Item::Folder { .. } => "▭",
+        Item::OpenFolder | Item::Folder { .. } => "▭",
         Item::Verb(_) => "›",
         Item::Target { .. } => "✕",
         Item::Missing { .. } => "⚠",

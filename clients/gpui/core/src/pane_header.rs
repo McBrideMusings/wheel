@@ -202,17 +202,18 @@ impl Layout {
     pub fn is_off(&self, control: Control, kind: &str) -> bool {
         self.placement(control, kind) == Placement::Off
     }
-    /// The controls a header of `level` draws, in their order.
-    pub fn bar(&self, kind: &str, level: u8) -> Vec<Control> {
-        Control::BAR.into_iter().filter(|c| self.in_bar(*c, kind, level)).collect()
+    /// The controls a header of `level` draws, in their order. `pinned` is drawn whatever its
+    /// placement or the header's width (a popped pane's way back into the grid).
+    pub fn bar(&self, kind: &str, level: u8, pinned: Option<Control>) -> Vec<Control> {
+        Control::BAR.into_iter().filter(|c| Some(*c) == pinned || self.in_bar(*c, kind, level)).collect()
     }
     /// The first level whose buttons leave the title `title_min` points in a header with
     /// `room` points for the title and the buttons (ViewThatFits picks the first row that
     /// fits); the last level when none does. `buttons` is the width `n` buttons take, and
     /// `drawn` says whether the pane has a button for a control that applies to its kind (the
     /// switch is drawn only for a pane with another view).
-    pub fn level(&self, kind: &str, room: f32, title_min: f32, buttons: impl Fn(usize) -> f32, drawn: impl Fn(Control) -> bool) -> u8 {
-        let count = |level: u8| Control::BAR.into_iter().filter(|c| drawn(*c) && self.in_bar(*c, kind, level)).count();
+    pub fn level(&self, kind: &str, room: f32, title_min: f32, pinned: Option<Control>, buttons: impl Fn(usize) -> f32, drawn: impl Fn(Control) -> bool) -> u8 {
+        let count = |level: u8| Control::BAR.into_iter().filter(|c| drawn(*c) && (Some(*c) == pinned || self.in_bar(*c, kind, level))).count();
         LEVELS.into_iter().find(|level| title_min + buttons(count(*level)) <= room).unwrap_or(*LEVELS.end())
     }
     /// The choices as the Swift client writes them: `{"choices": {kind: {control: placement}}}`.
@@ -261,16 +262,19 @@ mod tests {
     #[test]
     fn the_bar_holds_six_controls_by_default_and_a_narrow_header_drops_them_in_turn() {
         let layout = Layout::default();
-        let names = |level| layout.bar("agent", level).iter().map(|c| c.id()).collect::<Vec<_>>();
+        let names = |level| layout.bar("agent", level, None).iter().map(|c| c.id()).collect::<Vec<_>>();
         assert_eq!(names(0), ["screenshot", "split-right", "split-down", "duplicate", "zoom", "close"]);
         assert_eq!(names(1), ["split-right", "split-down", "duplicate", "zoom", "close"]);
         assert_eq!(names(3), ["zoom", "close"]);
         assert_eq!(names(4), ["close"]);
         let all = |_| true;
-        assert_eq!(layout.level("agent", 64. + width(6), 64., width, all), 0);
-        assert_eq!(layout.level("agent", 64. + width(6) - 1., 64., width, all), 1);
-        assert_eq!(layout.level("agent", 64. + width(5) - 1., 64., width, all), 3);
-        assert_eq!(layout.level("agent", 10., 64., width, all), 4);
+        assert_eq!(layout.level("agent", 64. + width(6), 64., None, width, all), 0);
+        assert_eq!(layout.level("agent", 64. + width(6) - 1., 64., None, width, all), 1);
+        assert_eq!(layout.level("agent", 64. + width(5) - 1., 64., None, width, all), 3);
+        assert_eq!(layout.level("agent", 10., 64., None, width, all), 4);
+        // A pinned control is drawn at every level and counts toward the width.
+        assert_eq!(layout.bar("agent", 4, Some(Control::Pop)).iter().map(|c| c.id()).collect::<Vec<_>>(), ["pop", "close"]);
+        assert_eq!(layout.level("agent", 64. + width(6), 64., Some(Control::Pop), width, all), 1);
         // Every other control is in the ⋯ menu until the person moves it.
         for control in [Control::Browser, Control::SwitchView, Control::Conversations, Control::Info, Control::Pop, Control::Background] {
             assert_eq!(layout.placement(control, "agent"), Placement::Menu, "{control:?}");

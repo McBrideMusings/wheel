@@ -31,6 +31,29 @@ final class BrowserKeyboardUITests: XCTestCase {
             try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/keyboard-up.png"))
         }
         sync("keyboard")
+
+        // The toolbar's own address field: its keyboard lifts the toolbar to rest on the keyboard, once, and the page
+        // keeps the room above the toolbar.
+        XCTAssertTrue(waitGone(keyboard), "the script closed the page field's keyboard")
+        let address = app.textFields["browser-address"]
+        address.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 10), "the address field raises the keyboard")
+        Thread.sleep(forTimeInterval: 2)
+        let gap = keyboard.frame.minY - address.frame.maxY
+        let room = app.webViews.firstMatch.frame.height
+        if let dir = env["WHEEL_SHOTS"] {
+            try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/address-keyboard-up.png"))
+        }
+        print("address field gap above the keyboard \(gap), web view height \(room)")
+        XCTAssertGreaterThanOrEqual(gap, 0, "the toolbar is above the keyboard")
+        XCTAssertLessThanOrEqual(gap, 80, "the toolbar rests on the keyboard, gap \(gap)")
+        XCTAssertGreaterThan(room, 300, "the page keeps its room, \(room) tall")
+    }
+
+    private func waitGone(_ element: XCUIElement) -> Bool {
+        let deadline = Date().addingTimeInterval(10)
+        while element.exists && Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
+        return !element.exists
     }
 
     private func sync(_ step: String) {

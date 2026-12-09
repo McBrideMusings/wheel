@@ -208,7 +208,7 @@ final class PhoneModel {
     }
 
     private(set) var pickers: [String: PickerListing] = [:]
-    /// The space each unanswered listing is for, by request.
+    /// The pane each unanswered listing is for, by request.
     private var artifactReqs: [UInt64: String] = [:]
     private var pluginReqs: [UInt64: String] = [:]
     private var pickerAsked: [String: Date] = [:]
@@ -947,15 +947,15 @@ final class PhoneModel {
         case let .settings(req, space, list):
             receivedSettings(list, for: space, req: req)
         case let .artifacts(req, list):
-            if let req, let space = artifactReqs.removeValue(forKey: req) {
-                pickers[space, default: PickerListing()].artifacts = list
-                pickers[space]?.error = nil
-                Log.info("picker listing \(space): \(list.count) artifacts")
+            if let req, let pane = artifactReqs.removeValue(forKey: req) {
+                pickers[pane, default: PickerListing()].artifacts = list
+                pickers[pane]?.error = nil
+                Log.info("picker listing \(pane): \(list.count) artifacts")
             }
         case let .plugins(req, list):
-            if let req, let space = pluginReqs.removeValue(forKey: req) {
-                pickers[space, default: PickerListing()].plugins = list
-                Log.info("picker listing \(space): \(list.count) plugins")
+            if let req, let pane = pluginReqs.removeValue(forKey: req) {
+                pickers[pane, default: PickerListing()].plugins = list
+                Log.info("picker listing \(pane): \(list.count) plugins")
             }
         case let .ok(req):
             if let task = taskStopAsks.removeValue(forKey: req) { Log.info("task stop \(task): taken") }
@@ -1021,13 +1021,13 @@ final class PhoneModel {
             if let req, spaceReqs.remove(req) != nil {
                 spaceError = message
             }
-            if let req, let space = artifactReqs.removeValue(forKey: req) {
-                pickers[space, default: PickerListing()].error = message
-                Log.info("picker listing \(space): artifacts refused: \(message)")
+            if let req, let pane = artifactReqs.removeValue(forKey: req) {
+                pickers[pane, default: PickerListing()].error = message
+                Log.info("picker listing \(pane): artifacts refused: \(message)")
             }
-            if let req, let space = pluginReqs.removeValue(forKey: req) {
-                pickerAsked[space] = nil
-                Log.info("picker listing \(space): plugins refused: \(message)")
+            if let req, let pane = pluginReqs.removeValue(forKey: req) {
+                pickerAsked[pane] = nil
+                Log.info("picker listing \(pane): plugins refused: \(message)")
             }
             if let req, let agent = agentReqs.removeValue(forKey: req) {
                 chats[agent]?.error = message
@@ -1040,7 +1040,7 @@ final class PhoneModel {
             filesPanes[pane]?.listed(req: req, path: path, entries: entries, error: error)
         case let .fsChanged(pane, paths):
             filesPanes[pane]?.changed(paths)
-        case let .spaceRecent(req, dirs):
+        case let .dirRecent(req, dirs):
             guard req == recentReq else { break }
             recentReq = nil
             recentDirs = dirs
@@ -1178,7 +1178,7 @@ final class PhoneModel {
     func cardPage(_ id: String, artifact: ArtifactRef, space: String?) -> WebPane? {
         if let web = cardPages[id] { return web }
         guard let url = WebPanes.pageURL(pane: id) else { return nil }
-        let cwd = spaces.first { $0.id == space }?.cwd ?? ""
+        let cwd = spaces.first { $0.id == space }?.dir ?? ""
         let web = WebPane(pane: id, artifact: artifact, store: WebPanes.store(cwd: cwd, artifact: artifact), daemon: pageDaemon)
         cardPages[id] = web
         web.load(url)
@@ -1231,7 +1231,7 @@ final class PhoneModel {
         for (pane, want) in wanted where pluginPanes[pane] == nil {
             let context: [String: JSONValue] = [
                 "pane": .string(pane), "space": .string(want.space.id),
-                "cwd": want.space.cwd.isEmpty ? .null : .string(want.space.cwd),
+                "cwd": want.space.dir.isEmpty ? .null : .string(want.space.dir),
                 "plugin": .string(want.plugin), "plugin_pane": .string(want.pane),
             ]
             let link = PluginPaneLink(pane: pane, context: context, send: { client.send($0) }, nextReq: { client.req() })
@@ -1692,12 +1692,26 @@ final class PhoneModel {
         client?.send(.view(req: nil, window: "phone", space: space?.id, pane: space?.focus, session: view.session))
     }
 
-    func createSpace(path: String) {
-        let cwd = path.trimmingCharacters(in: .whitespaces)
-        guard !cwd.isEmpty else { return }
-        Log.info("new space at \(cwd)")
+    /// A new space in the shown session, starting in the folder of the pane on screen; home on that wheeld when no pane is shown.
+    func newSpace() {
+        let dir = activeSpace.map { $0.dir(of: $0.focus) }.flatMap { $0.isEmpty ? nil : $0 }
+        Log.info("new space at \(dir ?? "home")")
         let session = view.session
-        spaceOp(showing: .space) { .spaceCreate(req: $0, cwd: cwd, focus: false, session: session) }
+        spaceOp(showing: .space) { .spaceCreate(req: $0, cwd: dir, focus: false, session: session) }
+    }
+
+    /// The folder empty pane `pane` opens in, as wheeld holds it.
+    func dir(ofPane pane: String) -> String {
+        spaces.lazy.map { $0.dir(of: pane) }.first { !$0.isEmpty } ?? ""
+    }
+
+    /// Set the folder of empty pane `pane`; the next layout carries it and the picker lists that folder's project.
+    func setDir(ofPane pane: String, to path: String) {
+        let dir = path.trimmingCharacters(in: .whitespaces)
+        guard !dir.isEmpty else { return }
+        Log.info("pane \(pane) folder \(dir)")
+        spaceOp { .paneSetDir(req: $0, pane: pane, dir: dir) }
+        pickerAsked[pane] = nil
     }
 
     // MARK: Space and session ops, from home. A refusal reaches `spaceError`.
@@ -1729,7 +1743,7 @@ final class PhoneModel {
     }
     /// A new session holding one tab with an empty pane, at the shown space's folder (home when none), shown once it is made.
     func newSession(named name: String) {
-        let dir = activeSpace?.cwd ?? "~"
+        let dir = activeSpace.map(\.dir).flatMap { $0.isEmpty ? nil : $0 } ?? "~"
         spaceOp(showing: .session) { .sessionNew(req: $0, name: name.trimmingCharacters(in: .whitespaces), dir: dir) }
     }
 
@@ -1740,7 +1754,7 @@ final class PhoneModel {
         guard let client else { return }
         let recent = client.req()
         recentReq = recent
-        client.send(.spaceRecent(req: recent))
+        client.send(.dirRecent(req: recent))
         let roots = client.req()
         rootsReq = roots
         client.send(.dirRoots(req: roots))
@@ -1915,7 +1929,7 @@ final class PhoneModel {
         let embeds = artifactEmbeds ?? ArtifactEmbeds(daemon: pageDaemon, send: { [weak self] in self?.client?.send($0) },
                                                       nextReq: { [weak self] in self?.client?.req() ?? 0 })
         artifactEmbeds = embeds
-        let cwd = spaces.first { $0.allPanes.contains { $0.id == host } }?.cwd ?? ""
+        let cwd = spaces.first { $0.allPanes.contains { $0.id == host } }?.dir(of: host) ?? ""
         return embeds.view(pane: host, name: name, cwd: cwd)
     }
 
@@ -2418,42 +2432,40 @@ final class PhoneModel {
     }
     func switchView(_ pane: String, to view: ConversationView) { menuOp { .paneView(req: $0, pane: pane, to: view) } }
 
-    /// What `pane`'s picker lists: its space's plugin panes and artifacts.
+    /// What `pane`'s picker lists: the plugin panes and artifacts of the project its folder is in.
     func pickerListing(of pane: String) -> PickerListing {
-        spaceId(ofPane: pane).flatMap { pickers[$0] } ?? PickerListing()
+        pickers[pane] ?? PickerListing()
     }
 
     /// Ask for what `pane`'s picker lists again.
     func listPicker(forPane pane: String) {
-        if let space = spaceId(ofPane: pane) { listPicker(space) }
-    }
-
-    private func listPicker(_ space: String) {
         guard let client, client.connection == .connected else { return }
-        pickerAsked[space] = Date()
+        pickerAsked[pane] = Date()
         let req = client.req()
-        artifactReqs[req] = space
-        client.send(.artifactLs(req: req, space: space))
+        artifactReqs[req] = pane
+        client.send(.artifactLs(req: req, space: nil, pane: pane))
         if serverOffer.has("plugin_ls") {
             let req = client.req()
-            pluginReqs[req] = space
-            client.send(.pluginLs(req: req, space: space))
+            pluginReqs[req] = pane
+            client.send(.pluginLs(req: req, space: nil, pane: pane))
         } else {
-            pickers[space]?.plugins = []
+            pickers[pane]?.plugins = []
         }
-        Log.info("picker listing \(space): asked\(serverOffer.has("plugin_ls") ? "" : ", wheeld has no plugin_ls")")
+        Log.info("picker listing \(pane): asked\(serverOffer.has("plugin_ls") ? "" : ", wheeld has no plugin_ls")")
     }
 
     /// A layout may come with new artifacts or plugins (an agent made one and showed it), so a shown
     /// space with an empty pane lists again, at most once in two seconds.
     private func relistPicker() {
-        guard let space = activeSpace, space.allPanes.contains(where: { $0.kind == .empty }) else { return }
-        let wait = 2 - Date().timeIntervalSince(pickerAsked[space.id] ?? .distantPast)
-        guard wait > 0 else { return listPicker(space.id) }
+        guard let space = activeSpace else { return }
+        let empty = space.allPanes.filter { $0.kind == .empty }.map(\.id)
+        guard !empty.isEmpty else { return }
+        let wait = 2 - Date().timeIntervalSince(empty.compactMap { pickerAsked[$0] }.max() ?? .distantPast)
+        guard wait > 0 else { return empty.forEach(listPicker(forPane:)) }
         pickerLater?.cancel()
         pickerLater = Task { [weak self] in
             try? await Task.sleep(for: .seconds(wait))
-            if !Task.isCancelled { self?.listPicker(space.id) }
+            if !Task.isCancelled { empty.forEach { self?.listPicker(forPane: $0) } }
         }
     }
 

@@ -43,7 +43,7 @@ for n in range(40): open("%s/i%d.png" % (d, n), "wb").write(png())
 open(d + "/index.html", "w").write("<!doctype html><title>t</title><body>" + "".join('<img src="i%d.png">' % n for n in range(40)) + "</body>")
 PY
 printf '[artifacts.site]\npath = "site"\n' >"$SITE/wheel.toml"
-SID="$(w space new "$SITE")"
+SID="$(w space new --dir "$SITE")"
 PANE="$(w space ls --json | jget 0.panes.0)"
 w pane kind "$PANE" web --artifact site >/dev/null
 

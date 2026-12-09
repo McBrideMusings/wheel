@@ -61,7 +61,7 @@ grep -q "Put each turn's result in a pane beside the chat" "$T/guidance-show.txt
 # Installed on a machine set up through Settings › Artifacts; a fresh support dir has none.
 wheel artifact builtin install markdown > "$T/builtin.txt" 2>&1 || { echo "builtin install failed: $(cat "$T/builtin.txt")" >&2; exit 2; }
 
-space=$(wheel space new "$T/project")
+space=$(wheel space new --dir "$T/project")
 pane=$(wheel pane ls | awk -v s="$space" '$1 == s {print $2; exit}')
 wheel pane start "$pane" agent --agent claude --permission-mode bypassPermissions > "$T/start.txt" 2>&1
 wheel agent wait "$pane" --timeout 120 > /dev/null

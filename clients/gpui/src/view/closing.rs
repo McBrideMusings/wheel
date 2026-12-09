@@ -236,8 +236,13 @@ impl Client {
         self.ask_ending(panes, "Did you mean to close this session?", "Close Session", Pending::CloseSession(id.to_owned()));
     }
 
-    /// The folder a new session's first tab opens at: the shown tab's, else home.
+    /// The folder a new session's first tab opens at: the focused pane's, else home.
     pub(super) fn new_session_dir(&self) -> String {
-        self.space().map_or_else(|| "~".to_owned(), |s| s.cwd.clone())
+        self.focused_dir().unwrap_or_else(|| "~".to_owned())
+    }
+    /// The directory the focused pane holds; None with no pane focused or one with no directory.
+    pub(super) fn focused_dir(&self) -> Option<String> {
+        let pane = self.focus.current.as_deref()?;
+        self.spaces.iter().find_map(|s| s.pane_dir(pane)).map(str::to_owned)
     }
 }

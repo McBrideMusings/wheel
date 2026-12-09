@@ -78,6 +78,11 @@ echo "how=$how"
 echo "before=$before"
 echo "version=$(basename "$new")"
 if [ "$how" = kept ] || answered "$1" "$2" "$new_source" "$([ "$how" = reexec ] && echo "${up_before:-0}")"; then
+  # The new wheeld answered with the layout it saved, so the earlier one is no longer the one a
+  # rollback goes back to with the layout it found: set that copy aside so a later rollback keeps
+  # the spaces made since.
+  state="$HOME/.local/share/$1/spaces.json"
+  [ -f "$state.before-pane-directories" ] && mv -f "$state.before-pane-directories" "$state.kept-before-pane-directories"
   echo "after=$(systemctl --user show -p MainPID --value "$1.service")"
   echo "status=$(wheel "$1" "$2" status --json 2>/dev/null | tr -d '\n')"
   exit 0
@@ -87,6 +92,13 @@ if [ -n "$old" ] && [ "$old" != "$new" ]; then
   ln -sfn "$old" "$root/current.new" && mv -T "$root/current.new" "$root/current"
   # `staged` follows, so the next restart does not run the broken version again.
   ln -sfn "$old" "$root/staged.new" && mv -T "$root/staged.new" "$root/staged"
+  # A wheeld that holds a directory on each pane saved its layout in a shape the earlier one cannot
+  # read, and kept the layout it found beside it: put that back, so the earlier one finds its spaces.
+  state="$HOME/.local/share/$1/spaces.json"
+  if [ -f "$state.before-pane-directories" ]; then
+    systemctl --user stop "$1.service"
+    mv -f "$state.before-pane-directories" "$state"
+  fi
   systemctl --user restart "$1.service"
   if answered "$1" "$2" "$old_source" ""; then
     echo "error=the staged $(basename "$new") did not answer as $new_source within 30 s ($how); rolled back to $(basename "$old"), now pid $(systemctl --user show -p MainPID --value "$1.service"); journalctl --user -u $1.service"

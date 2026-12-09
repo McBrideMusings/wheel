@@ -11,7 +11,7 @@ use_fake_agent
 printf '[remote]\nlisten = "127.0.0.1:%s"\n' "$RPORT" >>"$INST/wheel.toml"
 start_daemon --state-file "$SCR/spaces.json"
 mkdir -p "$SCR/a"
-w space new "$SCR/a" >/dev/null
+w space new --dir "$SCR/a" >/dev/null
 launch_app
 
 CRED="$APP_HOME/Library/Application Support/wheel-gpui/wheel-gpui-server-credentials.json"

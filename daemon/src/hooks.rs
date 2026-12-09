@@ -14,6 +14,7 @@
 //! files are read at each event, so an edit applies to the next one. Each hook runs its events one
 //! at a time, in the order they happened. Every event also goes to each `agent_events_follow`
 //! stream (`wheel agent events --follow`), as the same JSON on one line.
+use crate::spaces::SpaceDir;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -254,7 +255,10 @@ impl AppState {
     fn agent_place(&self, agent: &str) -> Option<(String, String, String)> {
         let spaces = self.spaces.lock().unwrap();
         spaces.spaces.iter().find_map(|s| {
-            crate::spaces::agent_panes(s).into_iter().find(|p| p.agent == agent).map(|p| (s.id.clone(), p.pane, s.cwd.clone()))
+            crate::spaces::agent_panes(s)
+                .into_iter()
+                .find(|p| p.agent == agent)
+                .map(|p| { let dir = s.pane_project(&p.pane); (s.id.clone(), p.pane, dir) })
         })
     }
 

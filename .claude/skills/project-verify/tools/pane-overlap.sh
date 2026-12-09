@@ -11,7 +11,7 @@ mkdir -p "$SHOTS" "$SCR/a"
 printf '[agent.claude]\ncommand = "%s"\n' "$FAKE_AGENT" >"$INST/wheel.toml"
 start_daemon --state-file "$SCR/spaces.json"
 
-A="$(w space new "$SCR/a")"
+A="$(w space new --dir "$SCR/a")"
 sp() { w space ls | jq -r --arg s "$A" '[.spaces[] | select(.id==$s) | .root | .. | objects | select(.node? == "pane") | .id] | .[]'; }
 while [ "$(sp | wc -l)" -lt 4 ]; do
   w pane split "$(sp | tail -1)" right >/dev/null

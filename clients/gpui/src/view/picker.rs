@@ -119,7 +119,23 @@ impl Client {
         for (symbol, word) in pane_picker::HINTS {
             hints = hints.child(div().flex().gap_1().child(symbol).child(word));
         }
+        let line_pane = pane.to_owned();
+        let can_pick = self.server_has("pane_set_dir");
+        let dir = div().id(gpui::ElementId::Name(format!("picker-dir-{pane}").into())).flex_none().w(px(column)).flex().child(
+            div().h(px(28.)).max_w_full().px(px(10.)).flex().items_center().gap(px(6.)).rounded_md().overflow_hidden().whitespace_nowrap()
+                .bg(rgb(crate::racks::SURFACE_CONTROL)).text_sm().when(can_pick, |line| line.cursor_pointer()
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.focus_pane(&line_pane);
+                    this.pick_pane_folder(&line_pane);
+                    cx.notify();
+                })))
+                .child(div().min_w(px(0.)).text_ellipsis().overflow_hidden().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(crate::settings::tilde(&self.picker_dir(pane))))
+                .child(div().flex_none().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("▾"))
+                .child(recorded(pane, "picker-dir", &self.controls)),
+        );
         div().absolute().left_0().top(px(TITLE)).w(px(width)).h(px(height)).flex().flex_col().items_center().pt(px(top)).pb(px(4.)).gap(px(GAP))
+            .child(dir)
             .child(buttons)
             .child(field)
             .child(div().w(px(column)).flex_1().min_h(px(0.)).flex().flex_col().child(list))

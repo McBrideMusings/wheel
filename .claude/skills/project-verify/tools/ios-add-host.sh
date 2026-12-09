@@ -11,7 +11,7 @@ use_fake_agent
 printf '[remote]\nlisten = "127.0.0.1:%s"\n' "$RPORT" >>"$INST/wheel.toml"
 start_daemon --state-file "$SCR/spaces.json"
 mkdir -p "$SCR/notes"
-w space new "$SCR/notes" >/dev/null
+w space new --dir "$SCR/notes" >/dev/null
 
 ios_ui_start AddHostUITests/testAddAHostByAddress \
   WHEEL_ADDRESS="https://127.0.0.1:$RPORT" WHEEL_CODE="$(w remote pair --address 127.0.0.1)"

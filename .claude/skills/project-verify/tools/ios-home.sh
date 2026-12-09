@@ -20,15 +20,15 @@ start_daemon --state-file "$SCR/spaces.json"
 
 first_pane() { w space ls | jq -r --arg s "$1" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id'; }
 for d in wheel alpha beta app chess; do mkdir -p "$SCR/$d"; done
-W="$(w space new "$SCR/wheel")"
+W="$(w space new --dir "$SCR/wheel")"
 SESSION="$(w session ls --json | jq -r '.[0].id')"
 w session rename "$SESSION" Main >/dev/null
-A="$(w space new "$SCR/alpha" --session Main)"
-B="$(w space new "$SCR/beta" --session Main)"
+A="$(w space new --dir "$SCR/alpha" --session Main)"
+B="$(w space new --dir "$SCR/beta" --session Main)"
 w session new Mobile >/dev/null
-w space new "$SCR/app" --session Mobile >/dev/null
+w space new --dir "$SCR/app" --session Mobile >/dev/null
 w session new Games >/dev/null
-C="$(w space new "$SCR/chess" --session Games)"
+C="$(w space new --dir "$SCR/chess" --session Games)"
 
 WP1="$(first_pane "$W")"; WP2="$(w pane split "$WP1" right)"; WP3="$(w pane split "$WP2" right)"; WP4="$(w pane split "$WP3" right)"
 AP1="$(first_pane "$A")"; AP2="$(w pane split "$AP1" right)"; AP3="$(w pane split "$AP2" right)"

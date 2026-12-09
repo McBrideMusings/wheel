@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# § iOS New Space sheet (wheel-a10q.3): the phone lists the Mac's recent folders and roots, browses
-# subfolders, searches with the palette's scorer and makes a space with space_create. Installs the
+# § iOS folder chooser (wheel-a10q.3, wheel-wiunh.5): an empty pane's folder line opens a sheet that lists
+# the Mac's recent folders and roots, browses subfolders, searches with the palette's scorer and sets the pane's folder with pane_set_dir. Installs the
 # built WheelPhone into a pool simulator, pairs it with this script's own daemon (whose home is a
 # fixture) and reads the app's phone.log. The phone cannot tap under simctl, so the launch variable
 # WHEEL_NEW_SPACE=<1|search:text|browse:path[,path]|create:path> drives the sheet. Shots go to
@@ -25,7 +25,7 @@ FAKEHOME="$(cd "$SCR" && pwd -P)/home"
 mkdir -p "$FAKEHOME/Projects/wheel/daemon" "$FAKEHOME/Projects/wharf" "$FAKEHOME/Projects/notes"
 HOME="$FAKEHOME" start_daemon --state-file "$SCR/spaces.json"
 w config set --machine spaces.roots "~/Projects" >/dev/null
-w space new "$FAKEHOME/Projects/notes" >/dev/null
+w space new --dir "$FAKEHOME/Projects/notes" >/dev/null
 
 UDID="$("$SIM" acquire)"
 xcrun simctl uninstall "$UDID" "$BUNDLE" >/dev/null 2>&1
@@ -74,6 +74,6 @@ sleep 1
 shoot search
 
 launch "create:$FAKEHOME/Projects/wheel"
-check "Create space here makes the space" poll 30 sh -c "'$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' space ls | grep -q 'Projects/wheel'"
-check "the daemon logged the space" grep -q "space created.*Projects/wheel" "$(LOG)"
+check "Use this folder sets the empty pane's folder" poll 30 sh -c "'$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' space ls | jq -e '[.. | objects | select(.cwd? != null) | .cwd] | any(endswith(\"/Projects/wheel\"))' >/dev/null"
+check "the phone logged the folder" wait_plog "folder $FAKEHOME/Projects/wheel" 20
 finish

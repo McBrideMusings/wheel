@@ -22,7 +22,7 @@ pub fn fixed() -> Vec<Action> {
         action("open-folder", "Open Folder…", Some("cmd+o")),
         action("new-session", "New Session", Some("cmd+n")),
         action("new-window", "New Window", Some("shift+cmd+n")),
-        action("new-space", "New Space…", Some("cmd+t")),
+        action("new-space", "New Space", Some("cmd+t")),
         action("rename-window", "Rename Window…", None),
         action("close-pane", "Close Pane", Some("cmd+w")),
         action("close-space", "Close Space", Some("opt+cmd+w")),

@@ -7,6 +7,7 @@
 //! current by applying every patch, and a broadcast of the changes. A pane's subscription is a
 //! [`Subscription`], so the backend is told `feed/unsubscribe` when the last one drops. wheeld's
 //! own feeds (`wheel.spaces`, `wheel.panes`, `wheel.agents`) live in the same hub with no backend.
+use crate::spaces::SpaceDir;
 
 use std::collections::HashMap;
 use std::ops::ControlFlow;
@@ -306,12 +307,20 @@ impl Hub {
     /// Publish wheeld's feed `feed`: each reader is sent `value(params)` for its params when it
     /// differs from the last one.
     pub(crate) fn publish_builtin(&self, feed: &str, value: impl Fn(&Value) -> Value) {
+        self.publish_where(feed, |params| Some(value(params)));
+    }
+
+    /// Publish wheeld's feed `feed` to the readers whose params `value` answers for: each is sent
+    /// `value(params)` when it differs from the last one; a reader `value` gives None keeps its value.
+    pub(crate) fn publish_where(&self, feed: &str, value: impl Fn(&Value) -> Option<Value>) {
         let cells = self.cells.lock().unwrap();
         for (key, cell) in cells.iter() {
             if key.source != "wheel" || key.feed != feed {
                 continue;
             }
-            let value = value(&serde_json::from_str(&key.params).unwrap_or(Value::Null));
+            let Some(value) = value(&serde_json::from_str(&key.params).unwrap_or(Value::Null)) else {
+                continue;
+            };
             let mut state = cell.state.lock().unwrap();
             if state.value != value {
                 state.value = value.clone();
@@ -388,6 +397,11 @@ impl Subscription {
     pub(crate) fn resync(&self) -> (Value, bool, broadcast::Receiver<Update>) {
         let state = self.cell.state.lock().unwrap();
         (state.value.clone(), state.stale, state.tx.subscribe())
+    }
+
+    /// The params of the feed this reads, as the hub keys it.
+    pub(crate) fn params(&self) -> &Value {
+        &self.params
     }
 
     /// The feed's value now.
@@ -2028,7 +2042,7 @@ fn builtin_value(state: &AppState, spaces: &Spaces, name: &str, params: &Value) 
                         .iter()
                         .find(|s| s.spaces.contains(&space.id))
                         .map(|s| s.id.clone());
-                    json!({"id": space.id, "name": space.name, "cwd": space.cwd, "session": session})
+                    json!({"id": space.id, "name": space.name, "cwd": space.dir(), "session": session})
                 })
                 .collect(),
         ),
@@ -2086,9 +2100,11 @@ fn kind_name(kind: &PaneKind) -> Value {
 
 /// Where a plugin pane is: its space and which plugin pane it shows.
 pub(crate) struct PaneCtx {
-    space: String,
-    cwd: String,
-    plugin: String,
+    pub(crate) space: String,
+    pub(crate) cwd: String,
+    pub(crate) plugin: String,
+    /// The pane whose content this is: the pane itself, or the source a mirror shows.
+    pub(crate) shown: String,
     plugin_pane: String,
     /// Whether the pane is an agent pane, which may also invoke the actions a package's
     /// `[agent] actions` grant (ADR-0045).
@@ -2129,13 +2145,16 @@ impl AppState {
     }
 
     /// The space, directory, plugin and plugin pane id that `pane` shows (a plugin pane, or an agent pane's view).
-    fn plugin_pane_ctx(&self, pane: &str) -> Result<PaneCtx, String> {
+    pub(crate) fn plugin_pane_ctx(&self, pane: &str) -> Result<PaneCtx, String> {
         use crate::plugins::HostKind;
-        let host = crate::plugins::script_host(&self.spaces.lock().unwrap(), pane)?;
+        let spaces = self.spaces.lock().unwrap();
+        let host = crate::plugins::script_host(&spaces, pane)?;
+        let shown = wheel_proto::shown_pane(&spaces.spaces, pane).map_or(pane, |(id, _)| id).to_string();
         Ok(PaneCtx {
             space: host.space,
             cwd: host.cwd,
             plugin: host.plugin,
+            shown,
             plugin_pane: host.entry,
             agent: host.kind == HostKind::Agent,
             view: host.kind == HostKind::View,
@@ -2204,7 +2223,17 @@ impl AppState {
         feed: &str,
         params: &Value,
     ) -> Result<(Subscription, Option<Value>, bool, broadcast::Receiver<Update>), String> {
-        let ctx = self.feed_grant(pane, feed).await?;
+        let store_feed = format!("wheel.{}", crate::store_feed::FEED);
+        let ctx = match self.feed_grant(pane, feed).await {
+            Err(why) if feed == store_feed => {
+                let ctx = self.plugin_pane_ctx(pane).ok();
+                return Err(crate::store_feed::refusal(ctx.as_ref(), params, why));
+            }
+            granted => granted?,
+        };
+        if feed == store_feed {
+            return self.store_feed_subscribe(&ctx, params).await;
+        }
         let cwd = ctx.cwd.clone();
         let (plugin, name) = feed
             .split_once('.')
@@ -2221,6 +2250,7 @@ impl AppState {
                     BUILTIN_FEEDS
                         .iter()
                         .chain(&crate::agent_feeds::AGENT_FEEDS)
+                        .chain(&[crate::store_feed::FEED])
                         .map(|f| format!("wheel.{f}"))
                         .collect::<Vec<_>>()
                         .join(", ")
@@ -2326,10 +2356,21 @@ impl AppState {
             .filter(|(p, n)| !p.is_empty() && !n.is_empty())
             .ok_or_else(|| format!("action {action:?} is not <plugin>.<name>"))?;
         if plugin == "wheel" {
+            if crate::store_feed::ACTIONS.contains(&name) {
+                if let Err(why) = self.action_grant(&ctx, pane, action).await {
+                    return Err(crate::store_feed::refusal(Some(&ctx), &args, why));
+                }
+                return self.store_action(&ctx, pane, name, args).await;
+            }
             if !crate::agent_feeds::AGENT_ACTIONS.contains(&name) {
                 return Err(format!(
                     "wheeld has no action {action}; it has {}",
-                    crate::agent_feeds::AGENT_ACTIONS.map(|a| format!("wheel.{a}")).join(", ")
+                    crate::agent_feeds::AGENT_ACTIONS
+                        .iter()
+                        .chain(&crate::store_feed::ACTIONS)
+                        .map(|a| format!("wheel.{a}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ));
             }
             self.action_grant(&ctx, pane, action).await?;

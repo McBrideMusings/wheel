@@ -103,7 +103,7 @@ struct CommandPaletteTests {
         p.setRoots(["/Users/p/Projects"])
         p.listed("/Users/p/Projects", .init(dirs: [
             DirEntry(name: "wheel", path: "/Users/p/Projects/wheel"),
-            DirEntry(name: "wharf", path: "/Users/p/Projects/wharf", space: "s9"),
+            DirEntry(name: "wharf", path: "/Users/p/Projects/wharf"),
             DirEntry(name: "notes", path: "/Users/p/Projects/notes"),
         ], error: nil))
         p.listed("~/Projects", .init(dirs: [
@@ -138,7 +138,7 @@ struct CommandPaletteTests {
     }
 
     @Test func aFolderThatIsOpenSaysSoAndNamesItsSpace() {
-        let p = newSpace(query: "wha", spaces: [.init(id: "s2", name: "tmp", dir: "/Users/p/Projects/wheel")])
+        let p = newSpace(query: "wha", spaces: [.init(id: "s9", name: "tmp", dir: "/Users/p/Projects/wharf")])
         #expect(p.rows.first?.item == .folder(path: "/Users/p/Projects/wharf", space: "s9"))
         #expect(p.rows.first?.item.detail == "open · /Users/p/Projects/wharf")
         let byRecent = newSpace(query: "whee", spaces: [.init(id: "s2", name: "tmp", dir: "/Users/p/Projects/wheel")])

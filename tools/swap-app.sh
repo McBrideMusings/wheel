@@ -82,5 +82,27 @@ while IFS='=' read -r key value; do
     HOME | USER | LOGNAME | SHELL | PATH | TMPDIR | LANG | __CF_USER_TEXT_ENCODING | LC_*) LAUNCH_ENV+=("$key=$value") ;;
   esac
 done < <(env)
-env -i "${LAUNCH_ENV[@]}" open "$DEST"
+#
+# LaunchServices keeps a killed process listed for a moment; an `open` that lands in that gap
+# fails with error -600 and the app stays closed. Wait until it no longer lists the pids this
+# script stopped (not the bundle id: a hidden check build of the same id stays listed for hours).
+listed_in_launchservices() {
+  local pid
+  for pid in $PIDS; do
+    [ -n "$(lsappinfo find "pid=$pid" 2>/dev/null)" ] && return 0
+  done
+  return 1
+}
+tenths=100
+while listed_in_launchservices && [ "$tenths" -gt 0 ]; do
+  sleep 0.1
+  tenths=$((tenths - 1))
+done
+if listed_in_launchservices; then
+  say "LaunchServices still lists pids $PIDS after 10 s; opening anyway"
+fi
+if ! env -i "${LAUNCH_ENV[@]}" open "$DEST"; then
+  say "could not launch $DEST: the new bundle is installed but the app is not running"
+  exit 1
+fi
 say "launched $DEST"

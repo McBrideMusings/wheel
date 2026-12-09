@@ -16,8 +16,8 @@ printf '[remote]\nlisten = "127.0.0.1:%s"\n' "$RPORT" >>"$INST/wheel.toml"
 start_daemon --state-file "$SCR/spaces.json"
 
 mkdir -p "$SCR/wheel" "$SCR/alpha"
-S="$(w space new "$SCR/wheel")"
-A="$(w space new "$SCR/alpha")"
+S="$(w space new --dir "$SCR/wheel")"
+A="$(w space new --dir "$SCR/alpha")"
 first_pane() { w space ls | jq -r --arg s "$1" '[.spaces[] | select(.id==$s) | .root | .. | select(.node? == "pane")][0].id'; }
 P1="$(first_pane "$S")"
 P2="$(w pane split "$P1" right)"

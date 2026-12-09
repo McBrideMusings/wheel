@@ -12,7 +12,7 @@ import SwiftUI
 // cornerRadius}; clipShape: {cornerRadius} or {topLeadingRadius, topTrailingRadius, bottomLeadingRadius, bottomTrailingRadius} (each absent one 0); textFieldStyle: automatic, plain or roundedBorder; opacity; lineLimit; truncationMode (head, middle, tail); multilineTextAlignment; textSelection; textCase; tracking; help;
 // disabled, accessibilityLabel; accessibilityAddTraits: one trait name or a list, SwiftUI's; hoverEffect: "highlight" (a rounded fill while the pointer is over an enabled control: SwiftUI's own
 // effect on iOS, drawn here on macOS, where SwiftUI has none) or "none" (no hover feedback, the default one included: see
-// `paneHover`); pointerStyle: "link" (the pointing-hand cursor, macOS); onHover: a table raised with `hovering` each time the
+// `paneHover`); pointerStyle: "link", "grabIdle", "grabActive", "zoomIn" or "zoomOut" (the cursor SwiftUI's PointerStyle names, macOS); onHover: a table raised with `hovering` each time the
 // pointer enters or leaves the view; animation: {curve (linear, easeIn, easeOut, easeInOut), duration, delay, value} animates
 // what the modifiers before it change when `value` changes, as SwiftUI's `animation(_:value:)`.
 // A name this does not map draws a visible marker, never nothing.
@@ -410,13 +410,22 @@ struct PaneModifiers: ViewModifier {
                 #endif
             }
         case "pointerStyle":
-            if arg.stringValue == "link" {
-                #if os(macOS)
-                return AnyView(v.pointerStyle(.link))
-                #else
-                return v
-                #endif
-            }
+            #if os(macOS)
+            let style: PointerStyle? = {
+                switch arg.stringValue {
+                case "link": return .link
+                case "grabIdle": return .grabIdle
+                case "grabActive": return .grabActive
+                case "zoomIn": return .zoomIn
+                case "zoomOut": return .zoomOut
+                default: return nil
+                }
+            }()
+            if let style { return AnyView(v.pointerStyle(style)) }
+            #else
+            // The phone has no pointer: a known style is a no-op there.
+            if ["link", "grabIdle", "grabActive", "zoomIn", "zoomOut"].contains(arg.stringValue ?? "") { return v }
+            #endif
         default: break
         }
         return AnyView(v.overlay(alignment: .topTrailing) { Text("⚠︎ \(name)").font(.caption2).foregroundStyle(.red) })

@@ -85,7 +85,7 @@ struct SessionsTests {
     }
 
     private func space(_ id: String, name: String = "wheel", statuses: [String: PaneStatus], status: PaneStatus? = nil) -> SpaceInfo {
-        SpaceInfo(id: id, name: name, cwd: "/tmp", root: .split(id: "x1", axis: .horizontal, ratio: 0.5, a: .pane(id: "p1", kind: .empty), b: .pane(id: "p2", kind: .empty)),
+        SpaceInfo(id: id, name: name, root: .split(id: "x1", axis: .horizontal, ratio: 0.5, a: .pane(id: "p1", kind: .empty), b: .pane(id: "p2", kind: .empty)),
                   focus: "p1", status: status, paneStatuses: statuses)
     }
 

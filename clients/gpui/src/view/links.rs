@@ -132,7 +132,7 @@ impl Client {
     /// paths start from (the agent's own, else the space's).
     pub(super) fn agent_place(&self, agent: &str) -> Option<(String, String, String)> {
         let (space, leaf) = self.spaces.iter().find_map(|s| s.all().find(|l| l.agent.as_deref() == Some(agent)).map(|l| (s, l)))?;
-        let dir = self.transcripts.get(agent).and_then(|t| t.footer.as_ref()).map(|f| f.directory.clone()).filter(|d| !d.is_empty()).unwrap_or_else(|| space.cwd.clone());
+        let dir = self.transcripts.get(agent).and_then(|t| t.footer.as_ref()).map(|f| f.directory.clone()).filter(|d| !d.is_empty()).unwrap_or_else(|| space.pane_dir(&leaf.id).unwrap_or_default().to_owned());
         Some((space.id.clone(), leaf.id.clone(), dir))
     }
     fn link_settings(&self, space: Option<&str>) -> Settings {

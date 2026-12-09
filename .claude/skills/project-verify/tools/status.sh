@@ -18,7 +18,7 @@ start_daemon --state-file "$SCR/spaces.json"
 # Space A holds two agent panes (one waiting on a permission, one with a turn running), B an agent
 # whose turn ended unseen (done), D a pane that runs no agent.
 mkdir -p "$SCR/a" "$SCR/b" "$SCR/d"
-A="$(w space new "$SCR/a")"; B="$(w space new "$SCR/b")"; D="$(w space new "$SCR/d")"
+A="$(w space new --dir "$SCR/a")"; B="$(w space new --dir "$SCR/b")"; D="$(w space new --dir "$SCR/d")"
 pane_of() { w space ls | jq -r --arg s "$1" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id'; }
 PA1="$(pane_of "$A")"
 w pane split "$PA1" right >/dev/null

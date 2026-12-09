@@ -6,6 +6,7 @@
 //! A package comes from the space's project (`<project>/.wheel/plugins/<id>/`), this machine
 //! (`plugins/<id>/` beside the machine `wheel.toml`) or is compiled into wheeld. An id resolves to
 //! the first package carrying it, in that order.
+use crate::spaces::SpaceDir;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
@@ -543,17 +544,17 @@ pub(crate) fn script_host(spaces: &Spaces, pane: &str) -> Result<Host, String> {
         let found = spaces.spaces.iter().find(|s| s.id == space).ok_or_else(|| format!("no space {space}"))?;
         return Ok(Host {
             space: found.id.clone(),
-            cwd: found.cwd.clone(),
+            cwd: found.dir(),
             plugin: plugin.to_string(),
             entry: view.to_string(),
             kind: HostKind::View,
         });
     }
-    let (space, kind) = crate::spaces::shown_in(spaces, pane).ok_or_else(|| format!("no pane {pane}"))?;
+    let (space, kind, dir) = crate::spaces::shown_in(spaces, pane).ok_or_else(|| format!("no pane {pane}"))?;
     let (plugin, entry) = shown_plugin(kind).ok_or_else(|| format!("{pane} is not a plugin or agent pane"))?;
     Ok(Host {
         space: space.id.clone(),
-        cwd: space.cwd.clone(),
+        cwd: dir,
         plugin,
         entry,
         kind: if matches!(kind, PaneKind::Agent { .. }) { HostKind::Agent } else { HostKind::Pane },
@@ -772,11 +773,11 @@ fn plugin_panes_of(spaces: &Spaces) -> Vec<PluginPane> {
         .flat_map(|space| {
             space_panes(space).into_iter().filter_map(|(pane, _)| {
                 // A mirror of a plugin pane is watched under its own id, in its source's space.
-                let (shown_space, kind) = crate::spaces::shown_in(spaces, pane)?;
+                let (_, kind, dir) = crate::spaces::shown_in(spaces, pane)?;
                 let (plugin, plugin_pane) = shown_plugin(kind)?;
                 Some(PluginPane {
                     pane: pane.to_string(),
-                    cwd: shown_space.cwd.clone(),
+                    cwd: dir,
                     plugin,
                     plugin_pane,
                 })
@@ -876,8 +877,15 @@ impl AppState {
     /// whose id an external backend has reports that backend in place of its own `[backend]`; an
     /// external backend with no package of its id is listed by itself, with its `wheel.toml` as
     /// its folder and no panes.
-    pub fn plugin_ls(&self, space: Option<&str>) -> Result<Vec<PluginInfo>, String> {
-        let cwd = self.settings_space(space)?.map(|(_, cwd)| cwd);
+    pub fn plugin_ls(&self, space: Option<&str>, pane: Option<&str>, dir: Option<&str>) -> Result<Vec<PluginInfo>, String> {
+        let cwd = match (dir, space, pane) {
+            (Some(dir), _, _) => Some(crate::spaces::project_root(&crate::dirs::expand_home(dir))),
+            (None, None, Some(pane)) => Some(self.pane_project(pane)?),
+            (None, space, _) => match self.settings_space(space)? {
+                Some((id, cwd)) => Some(self.project_of(&id, pane, cwd)?),
+                None => None,
+            },
+        };
         let externals = crate::external_backends::resolve(&self.machine_file, cwd.as_deref());
         let mut out: Vec<PluginInfo> = discover(cwd.as_deref(), &self.machine_plugins())
             .into_iter()
@@ -935,8 +943,14 @@ impl AppState {
 
     /// Every space's views now, by space id, for the `status` reply.
     pub(crate) async fn view_lists(&self) -> BTreeMap<String, Vec<ViewInfo>> {
-        let spaces: Vec<(String, String)> =
-            self.spaces.lock().unwrap().spaces.iter().map(|s| (s.id.clone(), s.cwd.clone())).collect();
+        let spaces: Vec<(String, String)> = self
+            .spaces
+            .lock()
+            .unwrap()
+            .spaces
+            .iter()
+            .map(|s| (s.id.clone(), s.dir()))
+            .collect();
         let machine = self.machine_plugins();
         // Reading a project folder can stall on a guarded or synced volume.
         tokio::task::spawn_blocking(move || {
@@ -952,8 +966,14 @@ impl AppState {
     /// whose script cannot be read keeps the last one, so the next good read is sent. A view no
     /// space lists any more ends its embedded pages. Blocking.
     fn views_broadcast(&self) {
-        let spaces: Vec<(String, String)> =
-            self.spaces.lock().unwrap().spaces.iter().map(|s| (s.id.clone(), s.cwd.clone())).collect();
+        let spaces: Vec<(String, String)> = self
+            .spaces
+            .lock()
+            .unwrap()
+            .spaces
+            .iter()
+            .map(|s| (s.id.clone(), s.dir()))
+            .collect();
         let machine = self.machine_plugins();
         let mut lists = Vec::new();
         let mut scripts = Vec::new();
@@ -1049,6 +1069,7 @@ impl AppState {
         // The layout or a plugin folder changed: a pane may be gone, of another kind, or no
         // longer allowed a feed.
         let _ = self.grants_changed.send(());
+        self.plugin_census(false);
         let panes = plugin_panes_of(&self.spaces.lock().unwrap());
         {
             let mut seen = self.plugin_seen.lock().unwrap();
@@ -1073,7 +1094,14 @@ impl AppState {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return false;
         };
-        let cwds: Vec<String> = self.spaces.lock().unwrap().spaces.iter().map(|s| s.cwd.clone()).collect();
+        let cwds: Vec<String> = self
+            .spaces
+            .lock()
+            .unwrap()
+            .spaces
+            .iter()
+            .map(|s| s.dir())
+            .collect();
         let mut wanted: Vec<PathBuf> = cwds.iter().map(|cwd| project_plugins(cwd)).collect();
         if !wanted.is_empty() {
             wanted.push(self.machine_plugins());
@@ -1125,6 +1153,7 @@ impl AppState {
     /// Something under a watched folder changed: re-point the watch (a folder may have appeared,
     /// or been removed and made again), then send what changed. A new watch does the read itself.
     fn plugin_files_changed(&self) {
+        self.plugin_census(true);
         if !self.plugin_sync() {
             self.plugin_broadcast_changes();
         }

@@ -3,11 +3,10 @@ import Foundation
 /// The daemon's layout (proto/src/lib.rs SpaceInfo, Node, PaneKind). The daemon owns it
 /// (ADR-0001): a client renders the latest `spaces` broadcast and changes it only by sending ops.
 
-/// One project's workspace: a directory and a split tree of panes.
+/// One project's workspace: a split tree of panes, each holding its own directory.
 public struct SpaceInfo: Decodable, Sendable, Equatable, Identifiable {
     public let id: String
     public let name: String
-    public let cwd: String
     public var root: Node
     /// The pane this client has focused in this space. The daemon keeps no focus (ADR-0022), so it
     /// is not decoded: a client sets it as the person moves between panes, and carries it over when
@@ -31,17 +30,18 @@ public struct SpaceInfo: Decodable, Sendable, Equatable, Identifiable {
     public var paneNames: [String: String]
     /// The panes that send no push of their own (`pane_push`).
     public var quietPanes: Set<String>
+    /// The directory each pane is in, by pane id. A pane saved without one has none.
+    public var paneDirs: [String: String]
     /// Each mirror pane drawn as its source, by the mirror's id (`resolvingMirrors`). Empty as
     /// decoded: a mirror's source can sit in another space.
     public var mirrors: [String: MirrorShown] = [:]
 
-    public init(id: String, name: String, cwd: String, root: Node, focus: String,
+    public init(id: String, name: String, root: Node, focus: String,
                 status: PaneStatus? = nil, paneStatuses: [String: PaneStatus] = [:], background: Bool = false,
                 popped: [Node] = [], backgrounded: [Node] = [], paneNames: [String: String] = [:],
-                quietPanes: Set<String> = []) {
+                quietPanes: Set<String> = [], paneDirs: [String: String] = [:]) {
         self.id = id
         self.name = name
-        self.cwd = cwd
         self.root = root
         self.focus = focus
         self.status = status
@@ -51,15 +51,21 @@ public struct SpaceInfo: Decodable, Sendable, Equatable, Identifiable {
         self.backgrounded = backgrounded
         self.paneNames = paneNames
         self.quietPanes = quietPanes
+        self.paneDirs = paneDirs
     }
 
-    private enum K: String, CodingKey { case id, name, cwd, root, status, background, popped, backgrounded }
+    /// The directory pane `pane` is in; empty for a pane that has none.
+    public func dir(of pane: String) -> String { paneDirs[pane] ?? "" }
+
+    /// The space's folder as the person sees it: the first pane's directory, empty when it has none.
+    public var dir: String { root.readingOrder.first.map { dir(of: $0.id) } ?? "" }
+
+    private enum K: String, CodingKey { case id, name, root, status, background, popped, backgrounded }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
         name = try c.decode(String.self, forKey: .name)
-        cwd = try c.decode(String.self, forKey: .cwd)
         root = try c.decode(Node.self, forKey: .root)
         focus = root.readingOrder.first?.id ?? ""
         // A status this build can't read is no status, not a failed layout frame.
@@ -73,6 +79,7 @@ public struct SpaceInfo: Decodable, Sendable, Equatable, Identifiable {
         paneStatuses = fields.statuses
         paneNames = fields.names
         quietPanes = fields.quiet
+        paneDirs = fields.dirs
         background = try c.decodeIfPresent(Bool.self, forKey: .background) ?? false
     }
 }
@@ -133,8 +140,9 @@ private struct LeafFields: Decodable {
     var statuses: [String: PaneStatus] = [:]
     var names: [String: String] = [:]
     var quiet: Set<String> = []
+    var dirs: [String: String] = [:]
 
-    private enum K: String, CodingKey { case id, status, a, b, pane_name, pane_title, quiet }
+    private enum K: String, CodingKey { case id, status, a, b, pane_name, pane_title, quiet, cwd }
 
     init() {}
 
@@ -147,6 +155,7 @@ private struct LeafFields: Decodable {
         let titled = (try? c.decodeIfPresent(String.self, forKey: .pane_title)) ?? nil
         if let name = named ?? titled { names[try c.decode(String.self, forKey: .id)] = name }
         if (try? c.decodeIfPresent(Bool.self, forKey: .quiet)) == true { quiet.insert(try c.decode(String.self, forKey: .id)) }
+        if let dir = (try? c.decodeIfPresent(String.self, forKey: .cwd)) ?? nil { dirs[try c.decode(String.self, forKey: .id)] = dir }
         for side in [K.a, K.b] {
             if let tree = try c.decodeIfPresent(LeafFields.self, forKey: side) { merge(tree) }
         }
@@ -156,6 +165,7 @@ private struct LeafFields: Decodable {
         statuses.merge(other.statuses) { $1 }
         names.merge(other.names) { $1 }
         quiet.formUnion(other.quiet)
+        dirs.merge(other.dirs) { $1 }
     }
 }
 

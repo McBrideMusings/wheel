@@ -1938,7 +1938,7 @@ impl Client {
             let selected = self.settings.project.as_ref() == Some(&space.id);
             let id = space.id.clone();
             list = list.child(div().flex().flex_col().p_2().rounded_sm().cursor_pointer().bg(rgb(if selected { SELECTED } else { BOX }))
-                .child(space.name.clone()).child(div().text_xs().text_color(rgb(DIM)).overflow_hidden().whitespace_nowrap().child(model::tilde(&space.cwd)))
+                .child(space.name.clone())
                 .on_mouse_down(MouseButton::Left, click(cx, move |this| {
                     this.select_settings_project(&id);
                 })));

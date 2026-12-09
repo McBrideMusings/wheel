@@ -229,11 +229,32 @@ async fn layout(d: &Daemon) -> serde_json::Value {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_space_starts_in_home_unless_given_a_dir_and_a_split_pane_starts_where_its_pane_is() {
+    let d = daemon().await;
+    let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+    let dir = dir.to_str().unwrap();
+    ok(&d, &["space", "new"]).await;
+    let l = layout(&d).await;
+    let home = l["spaces"][0]["root"]["cwd"].as_str().unwrap().to_string();
+    assert_eq!(home, std::env::var("HOME").map(|h| std::fs::canonicalize(h).unwrap().display().to_string()).unwrap());
+    assert_eq!(l["spaces"][0]["name"], "Space 1");
+    ok(&d, &["space", "new", "--dir", dir]).await;
+    let l = layout(&d).await;
+    let there = l["spaces"][1]["root"]["id"].as_str().unwrap().to_string();
+    assert_eq!(l["spaces"][1]["root"]["cwd"], dir);
+    let split = ok(&d, &["pane", "split", &there, "right"]).await;
+    let l = layout(&d).await;
+    let beside = l["spaces"][1]["root"]["b"]["cwd"].clone();
+    assert!(l["spaces"][1]["root"]["b"]["id"] == split.as_str());
+    assert_eq!(beside, dir, "the split pane starts where the pane it was split from is");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn space_ls_json_is_a_flat_array_of_id_name_cwd_status_and_pane_ids() {
     let d = daemon().await;
     let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
     let dir = dir.to_str().unwrap();
-    let space = ok(&d, &["space", "new", dir, "--name", "proj"]).await;
+    let space = ok(&d, &["space", "new", "--dir", dir, "--name", "proj"]).await;
     let second = ok(&d, &["pane", "split", &first_pane(&d).await, "right"]).await;
 
     let rows: serde_json::Value =
@@ -267,12 +288,12 @@ async fn space_and_pane_commands_print_ids_and_change_the_layout() {
     let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
     let dir = dir.to_str().unwrap();
 
-    let space = ok(&d, &["space", "new", dir, "--name", "proj"]).await;
+    let space = ok(&d, &["space", "new", "--dir", dir, "--name", "proj"]).await;
     assert!(space.starts_with('s'), "printed a space id: {space:?}");
     let l = layout(&d).await;
     assert!(l.get("active").is_none(), "wheeld keeps no active space");
     assert_eq!(l["spaces"][0]["name"], "proj");
-    assert_eq!(l["spaces"][0]["cwd"], dir);
+    assert_eq!(l["spaces"][0]["root"]["cwd"], dir);
     let first = l["spaces"][0]["root"]["id"].as_str().unwrap().to_string();
     assert_eq!(l["spaces"][0]["root"]["kind"], "empty");
 
@@ -296,9 +317,9 @@ async fn space_and_pane_commands_print_ids_and_change_the_layout() {
     let term = root["b"]["term"].as_str().unwrap();
     assert!(term.starts_with('t'), "the pane runs a terminal: {term:?}");
 
-    let quiet = ok(&d, &["space", "new", dir]).await;
+    let quiet = ok(&d, &["space", "new", "--dir", dir]).await;
     ok(&d, &["space", "close", &quiet]).await;
-    let other = ok(&d, &["space", "new", dir, "--focus"]).await;
+    let other = ok(&d, &["space", "new", "--dir", dir, "--focus"]).await;
     ok(&d, &["pane", "focus", &first]).await;
     ok(&d, &["space", "focus", &other]).await;
 
@@ -317,7 +338,7 @@ async fn space_and_pane_commands_print_ids_and_change_the_layout() {
 async fn an_unknown_id_or_a_ratio_out_of_range_exits_6() {
     let d = daemon().await;
     let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-    ok(&d, &["space", "new", dir.to_str().unwrap()]).await;
+    ok(&d, &["space", "new", "--dir", dir.to_str().unwrap()]).await;
     let pane = layout(&d).await["spaces"][0]["root"]["id"]
         .as_str()
         .unwrap()
@@ -392,7 +413,7 @@ async fn term_send_and_read_accept_a_pane_id() {
     let d = daemon().await;
     let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
     let dir = dir.to_str().unwrap();
-    ok(&d, &["space", "new", dir]).await;
+    ok(&d, &["space", "new", "--dir", dir]).await;
     let pane = layout(&d).await["spaces"][0]["root"]["id"]
         .as_str()
         .unwrap()
@@ -444,7 +465,7 @@ async fn daemon_with_agents_reading(usage: Option<Arc<dyn wheeld::usage::UsageSo
 /// has replied; returns the pane id.
 async fn agent_pane(d: &Daemon, message: &str) -> String {
     let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-    ok(d, &["space", "new", dir.to_str().unwrap()]).await;
+    ok(d, &["space", "new", "--dir", dir.to_str().unwrap()]).await;
     let pane = layout(d).await["spaces"][0]["root"]["id"]
         .as_str()
         .unwrap()
@@ -458,7 +479,7 @@ async fn agent_pane(d: &Daemon, message: &str) -> String {
 async fn agent_commands_accept_a_pane_id_and_wait_for_ready() {
     let d = daemon_with_agents().await;
     let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-    ok(&d, &["space", "new", dir.to_str().unwrap()]).await;
+    ok(&d, &["space", "new", "--dir", dir.to_str().unwrap()]).await;
     let pane = layout(&d).await["spaces"][0]["root"]["id"]
         .as_str()
         .unwrap()
@@ -534,7 +555,7 @@ async fn agent_read_prints_a_diff_as_counts_and_json_keeps_its_text() {
 async fn agent_read_marks_a_message_queued_behind_a_permission_request() {
     let d = daemon_with_agents().await;
     let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-    ok(&d, &["space", "new", dir.to_str().unwrap()]).await;
+    ok(&d, &["space", "new", "--dir", dir.to_str().unwrap()]).await;
     let pane = layout(&d).await["spaces"][0]["root"]["id"]
         .as_str()
         .unwrap()
@@ -712,7 +733,7 @@ async fn term_send_paste_wraps_text_in_bracketed_paste() {
 async fn space_status_prints_what_space_ls_carries() {
     let d = daemon_with_agents().await;
     let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-    ok(&d, &["space", "new", dir.to_str().unwrap()]).await;
+    ok(&d, &["space", "new", "--dir", dir.to_str().unwrap()]).await;
     let pane = layout(&d).await["spaces"][0]["root"]["id"]
         .as_str()
         .unwrap()
@@ -772,7 +793,7 @@ async fn space_status_prints_what_space_ls_carries() {
 async fn perm_answer_takes_an_agent_pane_in_place_of_a_request_id() {
     let d = daemon_with_agents().await;
     let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-    ok(&d, &["space", "new", dir.to_str().unwrap()]).await;
+    ok(&d, &["space", "new", "--dir", dir.to_str().unwrap()]).await;
     let pane = layout(&d).await["spaces"][0]["root"]["id"]
         .as_str()
         .unwrap()
@@ -804,7 +825,7 @@ async fn pane_start_dir_runs_an_agent_there_and_agent_send_messages_it() {
     let tmp = std::fs::canonicalize(std::env::temp_dir()).unwrap();
     let worktree = tmp.join(format!("wheel-cli-dir-{}", std::process::id()));
     std::fs::create_dir_all(&worktree).unwrap();
-    ok(&d, &["space", "new", tmp.to_str().unwrap()]).await;
+    ok(&d, &["space", "new", "--dir", tmp.to_str().unwrap()]).await;
     let pane = layout(&d).await["spaces"][0]["root"]["id"].as_str().unwrap().to_string();
     ok(&d, &["pane", "start", &pane, "agent", "--dir", worktree.to_str().unwrap()]).await;
     let info = ok(&d, &["pane", "info", &pane]).await;
@@ -940,7 +961,7 @@ async fn config_watch_prints_each_kind_of_settings_broadcast_and_times_out_witho
         "{text}"
     );
 
-    let space = ok(&d, &["space", "new", project.to_str().unwrap()]).await;
+    let space = ok(&d, &["space", "new", "--dir", project.to_str().unwrap()]).await;
     let project_text = watch_during(
         &d,
         &["--timeout", "10"],
@@ -1058,7 +1079,7 @@ async fn pane_near_names_each_neighbour_with_its_side_kind_and_page() {
     let dir = std::env::temp_dir().join(format!("wheel-pane-near-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let dir = std::fs::canonicalize(dir).unwrap();
-    let space = ok(&d, &["space", "new", dir.to_str().unwrap()]).await;
+    let space = ok(&d, &["space", "new", "--dir", dir.to_str().unwrap()]).await;
     let left = first_pane(&d).await;
     let right = ok(&d, &["pane", "split", &left, "right"]).await;
     let below = ok(&d, &["pane", "split", &right, "down"]).await;
@@ -1109,9 +1130,9 @@ async fn a_command_defaults_to_the_space_holding_wheel_pane_now() {
     let (a, b) = (root.join("a"), root.join("b"));
     std::fs::create_dir_all(&a).unwrap();
     std::fs::create_dir_all(&b).unwrap();
-    let space_a = ok(&d, &["space", "new", a.to_str().unwrap()]).await;
+    let space_a = ok(&d, &["space", "new", "--dir", a.to_str().unwrap()]).await;
     let pane_a = first_pane(&d).await;
-    let space_b = ok(&d, &["space", "new", b.to_str().unwrap()]).await;
+    let space_b = ok(&d, &["space", "new", "--dir", b.to_str().unwrap()]).await;
 
     // The pane sits in space a while space b is active; `--space` still wins over the pane.
     let in_pane = |args: Vec<&str>| {
@@ -1162,7 +1183,7 @@ async fn a_command_defaults_to_the_space_holding_wheel_pane_now() {
     // A name two spaces share names neither: the refusal lists their ids.
     let c = root.join("c");
     std::fs::create_dir_all(&c).unwrap();
-    ok(&d, &["space", "new", c.to_str().unwrap(), "--name", &name_b]).await;
+    ok(&d, &["space", "new", "--dir", c.to_str().unwrap(), "--name", &name_b]).await;
     let twice = wheel(&d, &["artifact", "new", "w", "--space", &name_b]).await;
     assert_eq!(twice.status.code(), Some(6));
     let err = String::from_utf8_lossy(&twice.stderr).into_owned();
@@ -1173,7 +1194,7 @@ async fn a_command_defaults_to_the_space_holding_wheel_pane_now() {
 #[tokio::test(flavor = "multi_thread")]
 async fn artifact_new_outside_a_pane_without_space_fails_naming_space() {
     let d = daemon().await;
-    ok(&d, &["space", "new", &temp_dir_str()]).await;
+    ok(&d, &["space", "new", "--dir", &temp_dir_str()]).await;
     let o = wheel(&d, &["artifact", "new", "x"]).await;
     assert!(!o.status.success());
     let err = String::from_utf8_lossy(&o.stderr).into_owned();
@@ -1260,7 +1281,7 @@ async fn session_new_ls_rename_and_close_change_the_list_and_close_ends_its_spac
     assert_eq!(all[0]["name"], "play");
     assert!(!wheel(&d, &["session", "rename", &work, "  "]).await.status.success());
 
-    let space = ok(&d, &["space", "new", &dir, "--session", &work]).await;
+    let space = ok(&d, &["space", "new", "--dir", &dir, "--session", &work]).await;
     assert_eq!(sessions_holding(&d, &space).await, vec![work.clone()]);
 
     ok(&d, &["session", "close", &work]).await;
@@ -1275,8 +1296,8 @@ async fn session_move_puts_a_space_in_one_session_and_never_two_or_none() {
     let dir = temp_dir_str();
     let a = ok(&d, &["session", "new", "a"]).await;
     let b = ok(&d, &["session", "new", "b"]).await;
-    let s1 = ok(&d, &["space", "new", &dir, "--session", &a]).await;
-    let s2 = ok(&d, &["space", "new", &dir, "--session", &a]).await;
+    let s1 = ok(&d, &["space", "new", "--dir", &dir, "--session", &a]).await;
+    let s2 = ok(&d, &["space", "new", "--dir", &dir, "--session", &a]).await;
     assert_eq!(sessions_holding(&d, &s1).await, vec![a.clone()]);
 
     ok(&d, &["session", "move", &s1, &b]).await;
@@ -1309,8 +1330,8 @@ async fn a_space_made_from_a_pane_joins_that_panes_session() {
     let dir = temp_dir_str();
     let a = ok(&d, &["session", "new", "a"]).await;
     let b = ok(&d, &["session", "new", "b"]).await;
-    let in_a = ok(&d, &["space", "new", &dir, "--session", &a]).await;
-    let in_b = ok(&d, &["space", "new", &dir, "--session", &b]).await;
+    let in_a = ok(&d, &["space", "new", "--dir", &dir, "--session", &a]).await;
+    let in_b = ok(&d, &["space", "new", "--dir", &dir, "--session", &b]).await;
     let l = layout(&d).await;
     let pane_of = |space: &str| {
         l["spaces"]
@@ -1328,7 +1349,7 @@ async fn a_space_made_from_a_pane_joins_that_panes_session() {
     // The real path: `WHEEL_PANE` in the environment, as a pane's shell has it.
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_wheel"));
     cmd.args(["--url", &d.url, "--token-file", d.token_file.to_str().unwrap()])
-        .args(["space", "new", &dir])
+        .args(["space", "new", "--dir", &dir])
         .env("WHEEL_PANE", &pane_a)
         .env_remove("WHEEL_SPACE");
     let o = tokio::task::spawn_blocking(move || cmd.output().unwrap())
@@ -1338,7 +1359,7 @@ async fn a_space_made_from_a_pane_joins_that_panes_session() {
     let from_a = stdout(&o).trim().to_string();
     assert_eq!(sessions_holding(&d, &from_a).await, vec![a.clone()]);
 
-    let from_b = ok(&d, &["space", "new", &dir, "--pane", &pane_b]).await;
+    let from_b = ok(&d, &["space", "new", "--dir", &dir, "--pane", &pane_b]).await;
     assert_eq!(sessions_holding(&d, &from_b).await, vec![b.clone()]);
 }
 
@@ -1373,7 +1394,7 @@ async fn a_restarted_daemon_keeps_its_sessions_and_groups_an_old_layout_into_one
 
     let (d, serving) = start(state.clone(), root.clone()).await;
     let work = ok(&d, &["session", "new", "work"]).await;
-    let space = ok(&d, &["space", "new", &dir, "--session", &work]).await;
+    let space = ok(&d, &["space", "new", "--dir", &dir, "--session", &work]).await;
     let other = ok(&d, &["session", "new", "other"]).await;
     serving.abort();
     let _ = serving.await;
@@ -1414,12 +1435,12 @@ async fn a_named_session_wins_over_wheel_pane_and_a_stale_pane_is_ignored() {
     let dir = temp_dir_str();
     let a = ok(&d, &["session", "new", "a"]).await;
     let b = ok(&d, &["session", "new", "b"]).await;
-    let in_a = ok(&d, &["space", "new", &dir, "--session", &a]).await;
+    let in_a = ok(&d, &["space", "new", "--dir", &dir, "--session", &a]).await;
     let pane_a = layout(&d).await["spaces"][0]["root"]["id"].as_str().unwrap().to_string();
     let _ = in_a;
-    let named = ok(&d, &["space", "new", &dir, "--pane", &pane_a, "--session", &b]).await;
+    let named = ok(&d, &["space", "new", "--dir", &dir, "--pane", &pane_a, "--session", &b]).await;
     assert_eq!(sessions_holding(&d, &named).await, vec![b.clone()]);
-    let stale = ok(&d, &["space", "new", &dir, "--pane", "p99999"]).await;
+    let stale = ok(&d, &["space", "new", "--dir", &dir, "--pane", "p99999"]).await;
     assert_eq!(sessions_holding(&d, &stale).await.len(), 1);
 }
 

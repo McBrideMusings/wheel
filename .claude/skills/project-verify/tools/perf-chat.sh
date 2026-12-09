@@ -60,7 +60,7 @@ for s in $(seq 1 "$SPACES"); do
   mkdir -p "$SCR/proj$s/src"
   for i in $(seq 1 "$REPLIES"); do : >"$SCR/proj$s/src/found$i.rs"; done
   for i in $(seq 1 18); do : >"$SCR/proj$s/src/foundlive$i.rs"; done
-  S="$(w space new "$SCR/proj$s")"
+  S="$(w space new --dir "$SCR/proj$s")"
   A="$(w space ls | jq -r --arg s "$S" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id')"
   T="$(w pane split "$A" right)"
   w pane kind "$T" terminal >/dev/null

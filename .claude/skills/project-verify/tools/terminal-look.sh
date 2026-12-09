@@ -79,7 +79,7 @@ check "⌘0 returns to the configured 20 pt" wait_st "$T.font_size == 20" 5
 
 w config set terminal.font.size 12 --space "$SPACE" >/dev/null
 mkdir -p "$SCR/proj-other"
-SPACE2="$(w space new "$SCR/proj-other")"
+SPACE2="$(w space new --dir "$SCR/proj-other")"
 check "the other space has its own pane" wait_st ".spaces | length == 2" 10
 w pane move "$PANE" --end-of "$SPACE2" >/dev/null
 check "the moved pane is listed in the other space" wait_st ".spaces[] | select(.id == \"$SPACE2\") | .panes | index(\"$PANE\") != null" 10

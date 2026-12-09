@@ -52,8 +52,8 @@ start "$T/a" "$AL" "$AR"
 start "$T/b" "$BL" "$BR"
 A_ID=$(id_of "$T/a" "$AL")
 B_ID=$(id_of "$T/b" "$BL")
-local_w "$T/a" "$AL" space new "$T" --name only-on-a > /dev/null
-local_w "$T/b" "$BL" space new "$T" --name only-on-b > /dev/null
+local_w "$T/a" "$AL" space new --dir "$T" --name only-on-a > /dev/null
+local_w "$T/b" "$BL" space new --dir "$T" --name only-on-b > /dev/null
 
 CODE=$(local_w "$T/a" "$AL" remote pair --address 127.0.0.1)
 OUT=$(w server add "$CODE" --label dev 2>&1)
