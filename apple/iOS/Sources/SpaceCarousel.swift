@@ -11,7 +11,6 @@ struct SpaceCarousel: View {
     @State private var page: String?
     /// The backgrounded pane the last page shows in place; none shows the list.
     @State private var openTray: String?
-    @State private var newSpaceOpen = false
     /// The panes list, in place of the page: the space's panes, then its agents. A page header's title opens it.
     @State private var panesOpen = false
     /// The session overview, over the pages.
@@ -168,7 +167,6 @@ struct SpaceCarousel: View {
         } message: {
             Text(model.menuError ?? "")
         }
-        .sheet(isPresented: $newSpaceOpen) { NewSpaceSheet(model: model) }
         .alert("Could not change the space", isPresented: Binding(get: { model.spaceError != nil }, set: { if !$0 { model.spaceError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -489,10 +487,6 @@ struct SpaceCarousel: View {
             withAnimation { page = panes[n - 1].id }
             try? await Task.sleep(for: .seconds(2))
             model.logShownScreen()
-        }
-        if env["WHEEL_NEW_SPACE"] != nil {
-            Log.info("open new space sheet")
-            newSpaceOpen = true
         }
         if let spec = env["WHEEL_SETTINGS"] {
             Log.info("open settings\(spec == "speech" ? " on Speech and voice" : "")")

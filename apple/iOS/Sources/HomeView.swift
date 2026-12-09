@@ -19,7 +19,6 @@ struct HomeView: View {
     @State private var settingsShown: SettingsOpening?
     /// The machine whose ⋯ › Settings is open.
     @State private var machineOpen: PhoneModel?
-    @State private var newSpaceOn: PhoneModel?
     @State private var addServerOpen = false
     @State private var forgetting: PhoneModel?
     @State private var newSessionOn: PhoneModel?
@@ -77,7 +76,6 @@ struct HomeView: View {
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { machineOpen = nil } } }
             }
         }
-        .sheet(item: $newSpaceOn) { server in NewSpaceSheet(model: server) }
         .sheet(isPresented: $addServerOpen, onDismiss: { servers.cancelAdding() }) {
             AddHostView(model: servers.adding, servers: servers, adding: true)
         }
@@ -200,7 +198,7 @@ struct HomeView: View {
                     Log.info("home: new space in \(session.id) on \(server.serverName)")
                     servers.show(server)
                     server.selectSession(session.id)
-                    newSpaceOn = server
+                    server.newSpace()
                 } label: {
                     Image(systemName: "plus.circle").font(.system(size: 19))
                         .frame(width: Racks.Space.hitTarget, height: Racks.Space.hitTarget)

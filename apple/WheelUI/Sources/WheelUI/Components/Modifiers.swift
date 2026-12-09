@@ -410,6 +410,7 @@ struct PaneModifiers: ViewModifier {
                 #endif
             }
         case "pointerStyle":
+            #if os(macOS)
             let style: PointerStyle? = {
                 switch arg.stringValue {
                 case "link": return .link
@@ -420,13 +421,11 @@ struct PaneModifiers: ViewModifier {
                 default: return nil
                 }
             }()
-            if let style {
-                #if os(macOS)
-                return AnyView(v.pointerStyle(style))
-                #else
-                return v
-                #endif
-            }
+            if let style { return AnyView(v.pointerStyle(style)) }
+            #else
+            // The phone has no pointer: a known style is a no-op there.
+            if ["link", "grabIdle", "grabActive", "zoomIn", "zoomOut"].contains(arg.stringValue ?? "") { return v }
+            #endif
         default: break
         }
         return AnyView(v.overlay(alignment: .topTrailing) { Text("⚠︎ \(name)").font(.caption2).foregroundStyle(.red) })

@@ -7934,6 +7934,8 @@ async fn a_plugin_pane_resolves_serves_its_script_and_pushes_a_save() {
     let in_b = ids(call(&mut ws, ClientMsg::PluginLs { req: Some(42), space: Some(b.id.clone()), pane: None, dir: None }).await);
     assert_eq!(in_a, ["demo", "sample", "agent"]);
     assert_eq!(in_b, ["sample", "agent"]);
+    let by_pane = ids(call(&mut ws, ClientMsg::PluginLs { req: Some(43), space: None, pane: Some(first_pane(&a.root)), dir: None }).await);
+    assert_eq!(by_pane, ["demo", "sample", "agent"], "a pane alone names its project");
 
     // Setting the kind is checked against the pane's own space.
     let pane_a = first_pane(&a.root);
