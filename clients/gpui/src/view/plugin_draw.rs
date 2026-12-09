@@ -755,6 +755,7 @@ impl Draw<'_> {
                 },
                 Some(("DragGesture", g)) if has_closure(g, &["onChanged", "onEnded"]) => self.drag(n, i, name, g, wrap(), el, cx),
                 Some(("LongPressGesture", g)) if has_closure(g, &["onEnded"]) => self.long_press(n, i, name, g, wrap(), el, cx),
+                Some(("MagnifyGesture", g)) if has_closure(g, &["onChanged", "onEnded"]) => self.magnify(n, i, name, g, wrap(), el, cx),
                 // The Mac has no rotation event to hear (gpui reports pinches, not rotations), so a RotateGesture draws and never fires.
                 Some(("RotateGesture", g)) if has_closure(g, &["onChanged", "onEnded"]) => el,
                 _ => return Err(el),
@@ -1072,6 +1073,51 @@ impl Draw<'_> {
             .into_any_element()
     }
 
+    /// Modifier `i` of node `n`, a `MagnifyGesture` around `el` in wrapper `d`, as SwiftUI's: a pinch that begins over the
+    /// view raises `onChanged` with each step and `onEnded` when it ends, with `magnification` (the scale since the pinch
+    /// began, 1 at the start) and `startLocation` in the view's own points. It scales nothing: the script does, by its own
+    /// modifiers. Pinch steps are heard from the window, so a pinch goes on when the script shrinks the view from under
+    /// the pointer.
+    #[allow(clippy::too_many_arguments)]
+    fn magnify(&self, n: &ViewNode, i: usize, name: &str, spec: &Json, d: gpui::Div, el: gpui::AnyElement, cx: &mut Context<Client>) -> gpui::AnyElement {
+        let has = |c: &str| spec.get(c).is_some_and(Json::is_object);
+        let (changed, ended) = (has("onChanged"), has("onEnded"));
+        let base = format!("modifiers.{i}.{name}.MagnifyGesture");
+        let (pane, id, key, me) = (self.pane.to_owned(), n.id.clone(), format!("{}#{i}", n.id), cx.entity());
+        d.relative().id(el_id(self.pane, &n.id, &format!("magnify{i}")))
+            .child(el)
+            .child(gpui::canvas(|_, _, _| {}, move |bounds, _, window, _| {
+                let (pane, id, key, me, base) = (pane.clone(), id.clone(), key.clone(), me.clone(), base.clone());
+                window.on_mouse_event(move |e: &gpui::PinchEvent, phase, _, cx| {
+                    if phase != gpui::DispatchPhase::Bubble {
+                        return;
+                    }
+                    me.update(cx, |this, cx| {
+                        let Some(host) = this.plugins.get(&pane) else { return };
+                        let (value, last) = {
+                            let mut pinches = host.pinches.borrow_mut();
+                            let started = matches!(e.phase, gpui::TouchPhase::Started);
+                            // A pinch belongs to the view it began over; one that began elsewhere is not this view's.
+                            if !pinches.contains_key(&key) && !(started && bounds.contains(&e.position)) {
+                                return;
+                            }
+                            let (was, start) = if started { (1., (f32::from((e.position - bounds.origin).x), f32::from((e.position - bounds.origin).y))) } else { pinches.get(&key).copied().unwrap_or((1., (0., 0.))) };
+                            let now = magnified(was, e.delta);
+                            let last = matches!(e.phase, gpui::TouchPhase::Ended);
+                            if last { pinches.remove(&key); } else { pinches.insert(key.clone(), (now, start)); }
+                            (serde_json::json!({"magnification": now, "startLocation": {"x": start.0, "y": start.1}}), last)
+                        };
+                        if (last && ended) || (!last && changed) {
+                            this.plugin_raise(&pane, &id, &format!("{base}.{}", if last { "onEnded" } else { "onChanged" }), &value, cx);
+                        }
+                        cx.notify();
+                    });
+                });
+            }).absolute().top_0().left_0().size_full())
+            .child(recorded(self.pane, &format!("{}#magnify{i}", n.id), self.controls))
+            .into_any_element()
+    }
+
     /// Modifier `i` of node `n`, a `LongPressGesture` around `el` in wrapper `d`, as SwiftUI's: a press held
     /// `minimumDuration` seconds (0.5 when absent) without moving past `maximumDistance` points (10 when absent)
     /// raises `onEnded`, at the moment the duration is up, while the button is still down. A move past the distance
@@ -1210,6 +1256,12 @@ fn a11y_role(traits: &[&str]) -> Option<gpui::Role> {
         ("isImage", gpui::Role::Image), ("isSearchField", gpui::Role::SearchInput), ("isToggle", gpui::Role::Switch), ("isTabBar", gpui::Role::TabList),
         ("isStaticText", gpui::Role::Label),
     ].into_iter().find(|(t, _)| traits.contains(t)).map(|(_, r)| r)
+}
+
+/// A MagnifyGesture's scale after a pinch step of `delta` from `was`: AppKit's `magnification` is the change to add
+/// to the current scale (0.1 is 10% of the original size more), so steps sum rather than multiply.
+fn magnified(was: f32, delta: f32) -> f32 {
+    was + delta
 }
 
 /// A gesture modifier's argument `{<Gesture> = {...}}`: the gesture's name and its table.
@@ -1801,6 +1853,14 @@ mod tests {
         assert!((v["velocity"]["width"].as_f64().unwrap() - 1000.).abs() < 1., "50 pt over 50 ms: {v}");
         let rested = p.value(at(30., 40.), at(80., 60.), at(10., 10.), t0 + std::time::Duration::from_millis(300));
         assert_eq!(rested["velocity"], serde_json::json!({"width": 0.0, "height": 0.0}), "a rest of over 100 ms stops it");
+    }
+
+    /// A pinch's steps add to the scale: two of +0.1 make 1.2, and 50 of +0.02 make 2.
+    #[test]
+    fn a_pinch_adds_its_steps() {
+        assert!((super::magnified(super::magnified(1., 0.1), 0.1) - 1.2).abs() < 1e-6);
+        assert!((0..50).fold(1., |m, _| super::magnified(m, 0.02)) - 2. < 1e-4);
+        assert!((super::magnified(1., -0.5) - 0.5).abs() < 1e-6);
     }
 
     /// A gesture modifier is one gesture whose closures are action tables.

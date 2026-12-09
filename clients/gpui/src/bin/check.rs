@@ -7986,6 +7986,19 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
         }
         let (short, long_text) = (seen[0].clone(), seen[1].clone());
         ensure!(short.contains("long presses: 0,") && long_text.contains("long presses: 1,"), "a press of 0.3 s raises nothing and one of 1.3 s raises once: {short:?} then {long_text:?}");
+        // A pinch of +0.5 then +0.2 over the magnify box ends at 1.7; each step and the end reach the script.
+        let magnify = find("/=magnify-box#magnify3", cx)?.1;
+        let over = pt(magnify.0 + 20., magnify.1 + 10.);
+        for (delta, phase) in [(0.5f32, gpui::TouchPhase::Started), (0.2, gpui::TouchPhase::Moved)] {
+            gpui_input(window.into(), gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: over, pressed_button: None, modifiers }), cx)?;
+            gpui_input(window.into(), gpui::PlatformInput::Pinch(gpui::PinchEvent { position: over, delta, modifiers, phase }), cx)?;
+            draw(window, None, cx)?;
+        }
+        let pinching = caption(&preview(window, cx)?);
+        gpui_input(window.into(), gpui::PlatformInput::Pinch(gpui::PinchEvent { position: over, delta: 0., modifiers, phase: gpui::TouchPhase::Ended }), cx)?;
+        draw(window, None, cx)?;
+        let pinched = caption(&preview(window, cx)?);
+        ensure!(pinching.ends_with("magnification: 1.70") && pinched.ends_with("magnification: 1.70"), "a pinch of +0.5 then +0.2 should read 1.70 while it goes and after it ends: {pinching:?} then {pinched:?}");
         let png = output.join("gpui-gallery-gestures.png");
         cut(window, (body.0, b.1.min(long.1) - 40., body.2, 140.), &png, cx)?;
         json!({"during": mid, "after": got, "long": long_text, "picture": png})

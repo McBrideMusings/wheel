@@ -497,7 +497,7 @@ local function modifiers_class(state, data)
             mod("top corners 12", { padding = 10 }, { background = "controlBackground" }, { clipShape = { topLeadingRadius = 12, topTrailingRadius = 12 } })),
         mrow("opacity", "0 to 1", mod("faded", { opacity = 0.4 })),
         mrow("offset", "{x, y}: points to move the view from where layout put it", mod("moved 20 right, 4 down", { offset = { x = 20, y = 4 } })),
-        mrow("gesture, simultaneousGesture, highPriorityGesture", "each takes one gesture, as SwiftUI's: DragGesture {minimumDistance, onChanged, onEnded}: both closures raised with location, startLocation, translation and velocity, in the view's own points, and nothing is moved for the script, which moves the view with offset; LongPressGesture {minimumDuration, maximumDistance, onEnded}: raised once the press has been held; RotateGesture {onChanged, onEnded}: raised with rotation in degrees from the trackpad (the Mac has no rotation event, so it never fires there); SpatialTapGesture is in the tap row",
+        mrow("gesture, simultaneousGesture, highPriorityGesture", "each takes one gesture, as SwiftUI's: DragGesture {minimumDistance, onChanged, onEnded}: both closures raised with location, startLocation, translation and velocity, in the view's own points, and nothing is moved for the script, which moves the view with offset; LongPressGesture {minimumDuration, maximumDistance, onEnded}: raised once the press has been held; MagnifyGesture {onChanged, onEnded}: raised with magnification (the scale since the pinch began, 1 at the start) and startLocation, from a trackpad pinch or two fingers; RotateGesture {onChanged, onEnded}: raised with rotation in degrees from the trackpad (the Mac has no rotation event, so it never fires there); SpatialTapGesture is in the tap row",
             col({
                 row({
                     mod("drag me", { padding = 8 }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } },
@@ -510,6 +510,10 @@ local function modifiers_class(state, data)
                         { frame = { width = 160, height = 36 } }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } },
                         { simultaneousGesture = { LongPressGesture = { minimumDuration = 1, onEnded = { type = "long_pressed" } } } },
                     } }),
+                    col({ secondary("MagnifyGesture: pinch here", "caption") }, { key = "magnify-box", modifiers = {
+                        { frame = { width = 160, height = 36 } }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } },
+                        { gesture = { MagnifyGesture = { onChanged = { type = "magnified" }, onEnded = { type = "magnified" } } } },
+                    } }),
                     col({ secondary("RotateGesture: rotate here", "caption") }, { key = "rotate-box", modifiers = {
                         { frame = { width = 160, height = 36 } }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } },
                         { highPriorityGesture = { RotateGesture = { onChanged = { type = "rotated" }, onEnded = { type = "rotated" } } } },
@@ -517,7 +521,7 @@ local function modifiers_class(state, data)
                 }, { justify = "start" }),
                 secondary(ui.computed(function()
                     local d, g = state.drag:get(), state.gestures:get()
-                    return string.format("dragged to %g, %g (velocity %g, %g), long presses: %d, rotation: %g degrees", d.x + d.dx, d.y + d.dy, d.vx, d.vy, g.long, g.rotation)
+                    return string.format("dragged to %g, %g (velocity %g, %g), long presses: %d, rotation: %g degrees, magnification: %.2f", d.x + d.dx, d.y + d.dy, d.vx, d.vy, g.long, g.rotation, g.magnify or 1)
                 end), "caption"),
             }, { align = "start" })),
         mrow("onHover, animation", "onHover: a table raised with hovering on enter and leave; animation {curve, duration, delay, value}: animates the modifiers before it when value changes",
@@ -960,7 +964,7 @@ local function init(previous)
     if not is_state(s.hovered) then s.hovered = ui.state(false) end
     -- The gesture row: where the drag box rests (x, y), how far the drag in progress has moved it (dx, dy) and its speed.
     if not is_state(s.drag) then s.drag = ui.state({ x = 0, y = 0, dx = 0, dy = 0, vx = 0, vy = 0 }) end
-    if not is_state(s.gestures) then s.gestures = ui.state({ long = 0, rotation = 0 }) end
+    if not is_state(s.gestures) then s.gestures = ui.state({ long = 0, rotation = 0, magnify = 1 }) end
     -- The focus row's binding: the box holding the keyboard, as the client reports it and as Focus Second sets it.
     if not is_state(s.focus) then s.focus = ui.state("none") end
     -- The key row: the last key its box took, and how often its shortcut Buttons were pressed.
@@ -1010,10 +1014,13 @@ local function update(state, msg)
         end
     elseif msg.type == "long_pressed" then
         local g = state.gestures:get()
-        state.gestures:set({ long = g.long + 1, rotation = g.rotation })
+        state.gestures:set({ long = g.long + 1, rotation = g.rotation, magnify = g.magnify })
     elseif msg.type == "rotated" then
         local g = state.gestures:get()
-        state.gestures:set({ long = g.long, rotation = msg.rotation })
+        state.gestures:set({ long = g.long, rotation = msg.rotation, magnify = g.magnify })
+    elseif msg.type == "magnified" then
+        local g = state.gestures:get()
+        state.gestures:set({ long = g.long, rotation = g.rotation, magnify = msg.magnification })
     elseif msg.type == "reverse" then
         local flipped = {}
         local order = state.order:get()
