@@ -369,7 +369,8 @@ impl PluginHost {
         self.fits.borrow_mut().retain(|id, _| tree.node(id).is_some());
         self.naturals.borrow_mut().retain(|key, _| key.rsplit_once('#').is_some_and(|(id, _)| tree.node(id).is_some()));
         self.geometries.borrow_mut().retain(|key, _| key.rsplit_once('#').is_some_and(|(id, _)| tree.node(id).is_some()));
-        self.containers.borrow_mut().retain(|id, _| tree.node(id).is_some());
+        // A closed sheet or popover forgets its size, so it is measured afresh when it opens.
+        self.containers.borrow_mut().retain(|id, _| tree.node(id).is_some_and(|n| !matches!(n.component.as_str(), "Modal" | "Popover") || self.open.contains(id) || n.bool("presented") == Some(true)));
         self.tables.borrow_mut().retain(|id, _| tree.node(id).is_some());
         self.lists.borrow_mut().retain(|id, _| tree.node(id).is_some_and(|n| n.component == "List"));
         self.canvases.borrow_mut().retain(|id, _| tree.node(id).is_some_and(|n| n.component == "Canvas"));
