@@ -131,6 +131,10 @@ if step conflict-edited; then
   printf 'the Mac wrote this first\n' >"$PROJ/conflict.txt"
   ack conflict-edited
 fi
+if step diff-shown; then
+  check "phone.log records the diff of conflict.txt: two lines only on disk and two only in the editor" plog "files pane $P1: diff conflict.txt: 4 rows"
+  ack diff-shown
+fi
 if step kept-mine; then
   check "Keep mine wrote the phone's edits over the Mac's text" grep -q "phone edit " "$PROJ/conflict.txt"
   ack kept-mine

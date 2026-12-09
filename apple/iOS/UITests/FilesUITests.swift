@@ -123,6 +123,12 @@ final class FilesUITests: XCTestCase {
         let bar = app.descendants(matching: .any)["files conflict"]
         XCTAssertTrue(bar.waitForExistence(timeout: 15), "a write on the Mac under unsaved edits raises the bar")
         shot("conflict")
+        app.buttons["Diff"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["files diff view"].waitForExistence(timeout: 10), "Diff shows the disk's version against the editor's text")
+        shot("diff")
+        sync("diff-shown")
+        app.buttons["Close diff"].tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 10), "Close diff returns to the editor")
         app.buttons["Keep mine"].tap()
         XCTAssertTrue(waitFor { !bar.exists }, "Keep mine takes the bar away")
         sync("kept-mine")

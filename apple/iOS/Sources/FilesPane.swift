@@ -81,6 +81,8 @@ final class FilesPaneModel {
     /// Close the file once the save in flight lands.
     private var closeAfterSave = false
     private(set) var saveError: String?
+    /// The disk's version against the editor's text, while the bar's Diff is open.
+    private(set) var diff: [LineDiff.Row]?
     /// Bumped when the editor must take `text` again (a reload), not on each keystroke.
     private(set) var textVersion = 0
     /// Bumped on each copy Quick Look shows: a reload writes the same path, which Quick Look would not read again.
@@ -204,6 +206,7 @@ final class FilesPaneModel {
 
     /// Drop the edits, back to the text last read or saved, and show the tree.
     func discardAndBrowse() {
+        diff = nil
         text = savedText
         textVersion += 1
         changedOnDisk = false
@@ -226,6 +229,7 @@ final class FilesPaneModel {
 
     func openFile(_ path: String) {
         loadTask?.cancel()
+        diff = nil
         open = path
         browsing = false
         shown = .loading
@@ -354,6 +358,7 @@ final class FilesPaneModel {
                 case 200, 201, 204:
                     etag = reply.header("etag")
                     savedText = sent
+                    diff = nil
                     conflict = false
                     changedOnDisk = false
                     if closeAfterSave, !edited { browse() }
@@ -368,6 +373,23 @@ final class FilesPaneModel {
             }
         }
     }
+
+    /// Read the file as it is on disk and show it against the editor's text.
+    func showDiff() {
+        guard let open, case .text(false) = shown, let files = files() else { return }
+        let (pane, yours) = (pane, text)
+        Task {
+            guard let reply = try? await files.get(pane: pane, path: open, range: 0...Int64(Self.cap - 1)), self.open == open,
+                  reply.status == 200 || reply.status == 206, let disk = String(data: reply.body, encoding: .utf8) else {
+                saveError = "Could not read the file on disk"
+                return
+            }
+            diff = LineDiff.rows(onDisk: disk, yours: yours)
+            Log.info("files pane \(pane): diff \(open): \(diff?.count ?? 0) rows")
+        }
+    }
+
+    func hideDiff() { diff = nil }
 
     /// Drop the edits and read the file as it is on disk.
     func takeTheirs() {
@@ -516,6 +538,7 @@ private struct FileViewer: View {
                 HStack {
                     Text(files.conflict ? "The file changed since you opened it." : "The file changed on disk.").font(.callout)
                     Spacer()
+                    Button("Diff") { files.showDiff() }
                     Button("Keep mine") { files.save(force: true) }
                     Button("Take theirs") { files.takeTheirs() }
                 }
@@ -534,6 +557,8 @@ private struct FileViewer: View {
         switch files.shown {
         case .loading:
             ProgressView()
+        case .text where files.diff != nil:
+            DiffView(files: files).accessibilityIdentifier("files diff view")
         case let .text(readOnly):
             CodeEditor(files: files, readOnly: readOnly, language: Self.language(extension: ((files.open ?? "") as NSString).pathExtension.lowercased()))
                 .accessibilityIdentifier("files editor")
@@ -661,6 +686,45 @@ private final class OceanTheme: Runestone.Theme {
 }
 
 /// Quick Look's preview of a file copied onto this phone.
+/// The disk's version against the editor's text: `-` lines are only on disk, `+` lines only in the editor.
+private struct DiffView: View {
+    let files: FilesPaneModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("on disk (−) against yours (+)").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Close diff") { files.hideDiff() }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 6)
+            if let rows = files.diff, rows.isEmpty {
+                Text("No differences").foregroundStyle(.secondary).padding()
+            } else {
+                ScrollView([.vertical, .horizontal]) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array((files.diff ?? []).enumerated()), id: \.offset) { _, row in line(row) }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func line(_ row: LineDiff.Row) -> some View {
+        switch row {
+        case let .same(text): mark(" ", text, .clear)
+        case let .removed(text): mark("−", text, .red.opacity(0.18))
+        case let .added(text): mark("+", text, .green.opacity(0.18))
+        case let .gap(count): Text("⋯ \(count) unchanged lines").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.vertical, 2)
+        }
+    }
+
+    private func mark(_ sign: String, _ text: String, _ background: Color) -> some View {
+        Text(sign + " " + text).font(.system(.footnote, design: .monospaced)).padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, alignment: .leading).background(background)
+    }
+}
+
 /// The player for a streamed file; the view keeps the loader alive, since the player's item does not.
 private struct MediaPlayer: View {
     let loader: VideoLoader
