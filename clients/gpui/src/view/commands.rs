@@ -118,7 +118,7 @@ impl Client {
     /// pane itself is resolved when the key arrives.
     fn enabled(&self, id: &str, routing: bool) -> bool {
         let up = self.link == Link::Up;
-        let drawn = |kind: &str| matches!(kind, "empty" | "terminal" | "web" | "browser" | "agent" | "plugin");
+        let drawn = |kind: &str| matches!(kind, "empty" | "terminal" | "web" | "browser" | "agent" | "plugin" | "files");
         let has_pane = || if routing { self.space().is_some_and(|s| leaves_of(&s.root).iter().any(|l| drawn(&l.kind))) } else { self.focused_leaf().is_some_and(|l| drawn(&l.kind)) };
         let spaces = || self.session_spaces().len();
         match id {
