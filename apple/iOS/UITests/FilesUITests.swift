@@ -2,7 +2,7 @@ import XCTest
 
 /// Drives the iPhone Files pane (ADR-0068) with real taps and typing against a wheeld that
 /// `.claude/skills/project-verify/tools/ios-files-pane.sh` set up: one space whose one pane is a Files pane on a folder
-/// holding `notes.txt`, `doc.pdf`, `pic.png`, `app.ts` and `sub/inner.rs`. The test writes `<sync>/step-<name>` after each step and waits
+/// holding `notes.txt`, `doc.pdf`, `pic.png`, `app.ts` and `sub/inner.rs`, committed to git. The test writes `<sync>/step-<name>` after each step and waits
 /// for `<sync>/ack-<name>`; shots go to `<shots>/files-<state>.png`.
 final class FilesUITests: XCTestCase {
     private let env = ProcessInfo.processInfo.environment
@@ -23,6 +23,8 @@ final class FilesUITests: XCTestCase {
         XCTAssertTrue(app.buttons["file doc.pdf"].exists, "the tree lists doc.pdf")
         app.buttons["file sub"].tap()
         XCTAssertTrue(app.buttons["file sub/inner.rs"].waitForExistence(timeout: 10), "the opened folder lists inner.rs")
+        XCTAssertFalse(app.buttons["file .git"].exists, "the tree leaves out .git")
+        XCTAssertFalse(app.buttons["files filter changed"].exists, "the tree has no Changed filter")
         shot("tree")
         sync("tree")
 
@@ -56,7 +58,17 @@ final class FilesUITests: XCTestCase {
         shot("leaving")
         keep.tap()
         XCTAssertTrue(app.buttons["file doc.pdf"].waitForExistence(timeout: 10), "a save from the prompt returns to the tree")
+        XCTAssertTrue(notes.isSelected, "the open file's row is highlighted in the tree")
+        XCTAssertFalse(app.buttons["file doc.pdf"].isSelected, "another file's row is not")
+        shot("file-open")
         sync("left")
+
+        // 4b. A tap on the highlighted file shows it again as it was, with no read.
+        notes.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 5), "the open file shows again")
+        app.buttons["files back"].tap()
+        XCTAssertTrue(app.buttons["file doc.pdf"].waitForExistence(timeout: 5), "back returns to the tree")
+        sync("reshown")
 
         // 5. A PDF shows in Quick Look.
         app.buttons["file doc.pdf"].tap()

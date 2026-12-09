@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# § iPhone Files pane (wheel-vta02.5, ADR-0068): the phone lists a Files pane's folder, opens a folder in the tree,
+# § iPhone Files pane (wheel-vta02.5, wheel-grl9.2.17, ADR-0068): the phone lists a Files pane's folder in the Racks
+# tree (`.git` left out), highlights the open file after going back to the tree, opens a folder,
 # opens a text file in the Runestone editor, saves an edit back through PUT /file, reloads the file when the Mac writes
 # it, shows a PDF in Quick Look, and plays a video and an audio file streamed in byte ranges (wheel-vta02.10). Driven with real taps and typing by apple/iOS/UITests/FilesUITests.swift against
 # this script's own wheeld; the test writes `$SYNC/step-<name>` after each step and waits for `$SYNC/ack-<name>`.
@@ -51,6 +52,8 @@ ffmpeg -loglevel error -f lavfi -i testsrc=size=320x240:rate=30 -t 10 -pix_fmt y
 python3 -c 'import sys; sys.stdout.write("line of text for the cap\n" * 500000)' >"$PROJ/big.txt"
 printf 'the file the Mac and the phone both change\n' >"$PROJ/conflict.txt"
 ffmpeg -loglevel error -f lavfi -i sine=frequency=440 -t 10 -c:a aac "$PROJ/tone.m4a"
+g() { git -C "$PROJ" -c user.name=t -c user.email=t@t "$@"; }
+g init -q -b main && g add -A && g commit -q -m first
 W="$(w space new "$PROJ")"
 P1="$(w space ls | jq -r --arg s "$W" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id')"
 w pane kind "$P1" files --dir "$PROJ" >/dev/null
@@ -59,7 +62,7 @@ check "the pane is a Files pane" test "$(w space ls | jq -r --arg p "$P1" '.. | 
 ios_ui_start FilesUITests/testFilesPane
 
 if step tree; then
-  check "phone.log records the folder listed" plog "files pane $P1: listed \"\": 9 entries"
+  check "phone.log records the folder listed" plog "files pane $P1: listed \"\": 10 entries"
   check "phone.log records sub listed" plog "files pane $P1: listed \"sub\": 1 entries"
   ack tree
 fi
@@ -84,7 +87,12 @@ if step reloaded; then
 fi
 if step left; then
   check "the prompt's Save wrote the edits" grep -q "kept " "$PROJ/notes.txt"
+  check "phone.log records the tree shown over the open file" plog "files pane $P1: tree over notes.txt"
   ack left
+fi
+if step reshown; then
+  check "phone.log records the open file shown again with no read" plog "files pane $P1: back to notes.txt"
+  ack reshown
 fi
 if step pdf; then
   check "phone.log records the PDF in Quick Look" plog "files pane $P1: quick look doc.pdf"

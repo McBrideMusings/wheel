@@ -46,8 +46,8 @@ Home (hosts → spaces → sessions)
 | R14 | `R-Orchestrator.dc.html` | Orchestrator chat. Agent state appears as faded tool rows (icon + text, no dots, no colour coding). An inline preview card shows a pane from another space. Suggested replies are small chips above the composer. The pane pill lists the orchestrator chat plus the panes it's showing you. |
 | R15 | `R-Orch-Mirror.dc.html` | A pane shown by the orchestrator (e.g. the render-fix agent from game-port). Header says "shown by Orchestrator · space" and has an **Open ↗** button to go to the real space. The composer replies to that agent directly. |
 | R16 | `R-Slash.dc.html` | Typing `/` in the composer. A menu above the composer lists Skills (from the session's harness on the Mac) and Commands; the first match is highlighted. The pane pill hides while the keyboard is up. |
-| R17 | `R-Files.dc.html` | Files pane, tree. "All files / Changed · N" filter, git status letters (M/A) in grey, open file highlighted. |
-| R18 | `R-Editor.dc.html` | Files pane, editor. File name and folder in the header; the path chip goes back to the tree. `+42 −18` chip switches to the diff. Line numbers, syntax colours, thin gutter bars for agent-added (green) and changed (blue) lines. |
+| R17 | `R-Files.dc.html` | Files pane, tree. Folders open in place, open file highlighted. No git status: the mockup's filter and M/A letters are not built. |
+| R18 | `R-Editor.dc.html` | Files pane, editor. File name and folder in the header; the path chip goes back to the tree. Line numbers and syntax colours. No diff: the mockup's `+42 −18` chip and gutter bars are not built. |
 | — | `PanePill.dc.html` | Shared pane pill component (see 4.1). |
 
 ## 3. Design tokens (dark)
@@ -229,7 +229,7 @@ Same language, tokens and parts as iOS: the colours, tool rows, permission card,
 | D11 | `D-Orch-Min.dc.html` | **Orchestrator (chosen design).** No title bar. Traffic lights float top-left with "Orchestrator ⌄" as plain grey text (the session dropdown from D3). Faint ⌘ and + icons top-right, with no eye and no session tab. The orchestrator chat has no pane frame: it's a centred column (max 720pt) on the window background, with suggested-reply chips and the composer. The panes it's showing you are bordered panes on the right, each with "shown by Orchestrator · Open ↗". |
 | D7 | `D-Browser.dc.html` | Browser pane. Bar: back/forward · centred URL capsule · reload · `{ } N` console button (error count). Page below. |
 | D8 | `D-Artifact.dc.html` | Artifact pane. Same bar with the document title and "Open in browser ↗". Document in a centred column up to 700pt; decision options can be clicked; selecting text comments back to the agent. |
-| D9 | `D-Files.dc.html` | Files pane: **tree + editor in one pane**. Tree column 250pt with an All / Changed filter and search. Editor has file tabs (blue dot = unsaved), a `+42 −18` diff chip, line numbers, syntax colours, and gutter bars for agent-added (green) and changed (blue) lines. |
+| D9 | `D-Files.dc.html` | Files pane: **tree + editor in one pane**. Tree column 250pt with search. Editor has file tabs (blue dot = unsaved), line numbers and syntax colours. No git status or diff: the mockup's All / Changed filter, `+42 −18` chip and gutter bars are not built. |
 | D10 | `D-Plugin.dc.html` | Plugin pane (deps-graph, marked "plugin") above a terminal pane. Graph cards are outlined by status, with a legend. |
 
 ### 7.3 Desktop shortcuts shown
