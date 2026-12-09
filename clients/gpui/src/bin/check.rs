@@ -7891,6 +7891,43 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
         cut(window, (body.0, b.1.min(s.1) - 12., body.2, b.3.max(s.3) + 60.), &png, cx)?;
         json!({"captions": seen, "picture": png})
     };
+    // Case 6h (wheel-kldeg.8): a TextField in the focus row takes the keyboard, in the window as well as in the pane. A real
+    // click on it gives its input the window's focus and tells the script; Focus Second takes it away again; the Focus
+    // field Button's binding gives it back without a click.
+    let field_focus = {
+        let caption = |p: &Value| p["components"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).find(|t| t.starts_with("holds the keyboard: ")).map(str::to_owned).unwrap_or_default();
+        let label = ours.iter().position(|(_, k, t)| k == "Text" && t == "Focus field").ok_or_else(|| anyhow::anyhow!("the gallery has no Focus field label"))?;
+        let field = ours[..label].iter().rev().find(|(_, k, _)| k == "TextField").map(|(id, ..)| id.clone()).ok_or_else(|| anyhow::anyhow!("the gallery has no focus-row TextField"))?;
+        let button = ours[..label].iter().rev().find(|(_, k, _)| k == "Button").map(|(id, ..)| id.clone()).ok_or_else(|| anyhow::anyhow!("the gallery has no Focus field button"))?;
+        let second = ours.iter().position(|(_, k, t)| k == "Text" && t == "Focus Second").ok_or_else(|| anyhow::anyhow!("the gallery has no Focus Second label"))?;
+        let second = ours[..second].iter().rev().find(|(_, k, _)| k == "Button").map(|(id, ..)| id.clone()).ok_or_else(|| anyhow::anyhow!("the gallery has no Focus Second button"))?;
+        window.update(cx, |c, _, cx| { c.focus_pane(pane); cx.notify() })?;
+        scroll_to(window, 0., cx)?;
+        draw(window, None, cx)?;
+        let at = window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{field}#field")))?.ok_or_else(|| anyhow::anyhow!("GPUI drew no {field}#field"))?;
+        scroll_to(window, (at.1 - body.1 - 60.).max(0.), cx)?;
+        let held = |cx: &mut AsyncApp| -> Result<(Option<String>, String)> {
+            draw(window, None, cx)?;
+            draw(window, None, cx)?;
+            let p = preview(window, cx)?;
+            Ok((window.update(cx, |c, window, cx| c.plugin_field_focused(pane, window, cx))?, caption(&p)))
+        };
+        press_recorded(window, pane, &format!("{field}#field"), cx)?;
+        let clicked = held(cx)?;
+        ensure!(clicked.0.as_deref() == Some(field.as_str()) && clicked.1 == "holds the keyboard: field", "a click on the TextField should give its input the window's keyboard and tell the script: {clicked:?}");
+        window.update(cx, |c, _, cx| { let ok = c.plugin_press(pane, &second, cx); cx.notify(); ok })?;
+        let away = held(cx)?;
+        ensure!(away.0.is_none() && away.1 == "holds the keyboard: second", "Focus Second should take the keyboard from the TextField: {away:?}");
+        window.update(cx, |c, _, cx| { let ok = c.plugin_press(pane, &button, cx); cx.notify(); ok })?;
+        let bound = held(cx)?;
+        ensure!(bound.0.as_deref() == Some(field.as_str()) && bound.1 == "holds the keyboard: field", "Focus field should give the TextField's input the keyboard by its binding: {bound:?}");
+        let png = output.join("gpui-gallery-field-focus.png");
+        let row = window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{field}#field")))?.ok_or_else(|| anyhow::anyhow!("GPUI drew no {field}#field"))?;
+        cut(window, (body.0, row.1 - 12., body.2, row.3 + 40.), &png, cx)?;
+        window.update(cx, |c, _, cx| { let ok = c.plugin_press(pane, &second, cx); cx.notify(); ok })?;
+        draw(window, None, cx)?;
+        json!({"clicked": clicked.1, "away": away.1, "bound": bound.1, "picture": png})
+    };
     // Case 6g (wheel-kldeg.6): DragGesture, LongPressGesture. A drag of 40 across and 20 down on the drag box raises
     // onChanged along the way and onEnded at the release, and the script moves the box by it; a press held past 1 s on the
     // long-press box raises onEnded once, a press released at 0.3 s raises nothing.
@@ -8208,7 +8245,7 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     window.update(cx, |c, _, _| c.end_plugin(pane))?;
     draw(window, None, cx)?;
     eprintln!("wheel-gpui: the gallery in GPUI: {} components, {pages} pages, {} classes", ours.len(), classes.len());
-    Ok(json!({"components": ours.len(), "pages": pages, "classes": classes, "field": field, "pressed": pressed, "focus": focus, "keys": keys, "taps": tapping, "gestures": gestures, "sizing": sizing, "geometry": geometry, "restarts": reloaded["restarts"],
+    Ok(json!({"components": ours.len(), "pages": pages, "classes": classes, "field": field, "pressed": pressed, "focus": focus, "keys": keys, "taps": tapping, "gestures": gestures, "field_focus": field_focus, "sizing": sizing, "geometry": geometry, "restarts": reloaded["restarts"],
         "sorted": {"table": viewed, "by_title": sorted, "page_sorted": paged}, "modal": {"id": modal, "trigger": trigger, "sheet": sheet_png},
         "fits": {"rows": fit_rows.len(), "pane_width": body.2, "at_420": fits_png},
         "color_picker": {"id": color, "opened": opened, "picked": picked}, "share_link": {"id": share, "picker": shared},

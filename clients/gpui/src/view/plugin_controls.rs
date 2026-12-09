@@ -677,7 +677,17 @@ impl Draw<'_> {
         };
         let mut out = div().flex().flex_col().items_start().gap(px(6.));
         if let Some((_, input, _)) = filter {
-            out = greedy(out, outer).child(div().w(px(180.)).px(px(6.)).py(px(2.)).rounded(px(5.)).bg(rgba(0x8e8e9329)).border_1().border_color(rgba(0x8e8e9373)).child(Input::new(input).appearance(false).p_0()));
+            out = greedy(out, outer).child(div().w(px(180.)).px(px(6.)).py(px(2.)).rounded(px(5.)).bg(rgba(0x8e8e9329)).border_1().border_color(rgba(0x8e8e9373)).child(Input::new(input).appearance(false).p_0())
+                // A press in the filter takes the keyboard from the pane's TextField, which would otherwise keep it.
+                .capture_any_mouse_down({
+                    let pane = self.pane.to_owned();
+                    cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                        if let Some(host) = this.plugins.get_mut(&pane) {
+                            host.focused_embed = None;
+                        }
+                        cx.notify();
+                    })
+                }));
         }
         let body: gpui::AnyElement = if inner.in_form && multiple {
             let mut c = greedy(div().flex().flex_col(), outer);

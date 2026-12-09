@@ -407,10 +407,10 @@ pub(super) fn inside(id: &str, of: &str) -> bool {
     id == of || id.strip_prefix(of).is_some_and(|rest| rest.starts_with('/') || rest.starts_with('@'))
 }
 
-/// Whether node `n` can hold the keyboard inside its pane: `focusable = true`. A `focused` binding alone
-/// makes nothing focusable, as in SwiftUI.
+/// Whether node `n` can hold the keyboard inside its pane: a TextField, which SwiftUI always lets focus, or any
+/// view with `focusable = true`. A `focused` binding alone makes nothing focusable, as in SwiftUI.
 pub(super) fn takes_focus(n: &wheel_luau::tree::ViewNode) -> bool {
-    n.modifiers().any(|m| m.get("focusable").and_then(Json::as_bool) == Some(true))
+    n.component == "TextField" || n.modifiers().any(|m| m.get("focusable").and_then(Json::as_bool) == Some(true))
 }
 
 /// The `<plugin>/<pane>` `leaf` runs: a plugin pane's own, or `agent/view` for an agent pane shown
@@ -933,6 +933,24 @@ impl Client {
             let Some(i) = self.plugins.get(pane).and_then(|h| h.pane.tree.node(&id)).and_then(focused_entry).filter(|(_, f)| f.contains_key("action")).map(|(i, _)| i) else { continue };
             self.plugin_raise(pane, &id, &format!("modifiers.{i}.focused.action"), &serde_json::json!({"focused": on}), cx);
         }
+    }
+
+    /// The TextField of the pane that has the keyboard whose input the pane gives the keyboard to, if one.
+    pub fn plugin_field_input(&self) -> Option<gpui::Entity<gpui_component::input::InputState>> {
+        let host = self.plugins.get(self.focus.current.as_deref()?)?;
+        let id = host.focused_embed.as_deref()?;
+        host.pane.tree.node(id).filter(|n| n.component == "TextField")?;
+        // Only the copy a ViewThatFits draws takes the window's keyboard.
+        if !fits_shows(&host.pane.tree, &host.fits.borrow(), id) {
+            return None;
+        }
+        host.fields.get(id).map(|(_, input, _)| input.clone())
+    }
+
+    /// The id of the plugin TextField, in pane `pane`, whose input holds the window's keyboard: for a check.
+    pub fn plugin_field_focused(&self, pane: &str, window: &gpui::Window, cx: &gpui::App) -> Option<String> {
+        let host = self.plugins.get(pane)?;
+        host.fields.iter().find(|(_, (_, input, _))| gpui::Focusable::focus_handle(input.read(cx), cx).is_focused(window)).map(|(id, _)| id.clone())
     }
 
     /// A key while Table `id` holds the keyboard, as SwiftUI's Table takes it: Escape clears a

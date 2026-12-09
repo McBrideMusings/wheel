@@ -3520,7 +3520,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "Video plays an http(s) url, or a file:\/\/ MP4 or MOV on wheeld's machine, fetched in byte ranges as it plays, with the player's own controls; this one is the gallery's demo.mp4 (3 s), `height` points tall"
+                                    "text" : "Video plays an http(s) url, or a file:\/\/ video or audio file AVFoundation plays (MP4, MOV, M4A, MP3) on wheeld's machine, fetched in byte ranges as it plays, with the player's own controls; this one is the gallery's demo.mp4 (3 s), `height` points tall"
                                   }
                                 ],
                                 "component" : "Column",
@@ -3594,7 +3594,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "Video plays an http(s) url, or a file:\/\/ MP4 or MOV on wheeld's machine, fetched in byte ranges as it plays, with the player's own controls; this one is the gallery's demo.mp4 (3 s), `height` points tall"
+                                "text" : "Video plays an http(s) url, or a file:\/\/ video or audio file AVFoundation plays (MP4, MOV, M4A, MP3) on wheeld's machine, fetched in byte ranges as it plays, with the player's own controls; this one is the gallery's demo.mp4 (3 s), `height` points tall"
                               },
                               {
                                 "component" : "Video",
@@ -34274,6 +34274,39 @@
                                               "text" : "Focus Second"
                                             },
                                             "component" : "Button"
+                                          },
+                                          {
+                                            "component" : "TextField",
+                                            "key" : "focus-field",
+                                            "label" : "A TextField",
+                                            "modifiers" : [
+                                              {
+                                                "frame" : {
+                                                  "width" : 140
+                                                }
+                                              },
+                                              {
+                                                "focused" : {
+                                                  "action" : {
+                                                    "box" : "field",
+                                                    "type" : "focus"
+                                                  },
+                                                  "value" : false
+                                                }
+                                              }
+                                            ],
+                                            "value" : ""
+                                          },
+                                          {
+                                            "action" : {
+                                              "box" : "field",
+                                              "type" : "want_focus"
+                                            },
+                                            "child" : {
+                                              "component" : "Text",
+                                              "text" : "Focus field"
+                                            },
+                                            "component" : "Button"
                                           }
                                         ],
                                         "component" : "Row",
@@ -34428,6 +34461,39 @@
                                         "child" : {
                                           "component" : "Text",
                                           "text" : "Focus Second"
+                                        },
+                                        "component" : "Button"
+                                      },
+                                      {
+                                        "component" : "TextField",
+                                        "key" : "focus-field",
+                                        "label" : "A TextField",
+                                        "modifiers" : [
+                                          {
+                                            "frame" : {
+                                              "width" : 140
+                                            }
+                                          },
+                                          {
+                                            "focused" : {
+                                              "action" : {
+                                                "box" : "field",
+                                                "type" : "focus"
+                                              },
+                                              "value" : false
+                                            }
+                                          }
+                                        ],
+                                        "value" : ""
+                                      },
+                                      {
+                                        "action" : {
+                                          "box" : "field",
+                                          "type" : "want_focus"
+                                        },
+                                        "child" : {
+                                          "component" : "Text",
+                                          "text" : "Focus field"
                                         },
                                         "component" : "Button"
                                       }

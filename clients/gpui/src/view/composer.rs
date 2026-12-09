@@ -269,15 +269,18 @@ impl Client {
         chips_height(self.attachments.get(a)) + if look.hint.is_empty() { 0. } else { HINT } + if look.snippets.is_empty() { 0. } else { SNIPPETS }
     }
 
-    /// The input that holds the keyboard, a composer's or a field's, if one does.
+    /// The input that holds the keyboard, a composer's, a field's or the focused plugin pane's TextField's, if one does.
     pub fn focused_input(&self, window: &Window, cx: &App) -> Option<gpui::Entity<InputState>> {
-        self.inputs.values().chain(self.fields.values().map(|f| &f.input)).find(|i| i.read(cx).focus_handle(cx).is_focused(window)).cloned()
+        let plugin = self.plugin_field_input();
+        self.inputs.values().chain(self.fields.values().map(|f| &f.input)).chain(plugin.as_ref()).find(|i| i.read(cx).focus_handle(cx).is_focused(window)).cloned()
     }
 
-    /// The input the keyboard belongs in now: an open field's, else the composer's that
+    /// The input the keyboard belongs in now: an open field's, else the focused plugin pane's TextField that the pane
+    /// gave it to, else the composer's that
     /// `composer_agent` names.
     pub fn wanted_input(&self) -> Option<gpui::Entity<InputState>> {
-        self.keyboard_field().or_else(|| self.composer_agent().and_then(|a| self.inputs.get(&a).cloned()))
+        self.keyboard_field().or_else(|| if self.typing_elsewhere() { None } else { self.plugin_field_input() })
+            .or_else(|| self.composer_agent().and_then(|a| self.inputs.get(&a).cloned()))
             .or_else(|| (!self.typing_elsewhere()).then(|| self.files_input()).flatten())
     }
 

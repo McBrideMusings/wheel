@@ -379,12 +379,10 @@ impl Draw<'_> {
                     None => div().into_any_element(),
                 };
                 // SwiftUI's macOS field: a rounded bezel on the text background, unless a `textFieldStyle` of `plain` drops it.
-                // A press in the field takes the keyboard from the pane's focused view, as a click into an NSTextField does.
-                let pane = self.pane.to_owned();
-                let boxed = div().child(field).capture_any_mouse_down(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                    if let Some(host) = this.plugins.get_mut(&pane) {
-                        host.focused_embed = None;
-                    }
+                // A press in the field gives it the keyboard, as a click into an NSTextField does.
+                let key = super::plugin_embeds::embed_key(self.pane, &n.id);
+                let boxed = div().relative().child(field).child(recorded(self.pane, &format!("{}#field", n.id), self.controls)).capture_any_mouse_down(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    this.focus_pane(&key);
                     cx.notify();
                 }));
                 let boxed = if inner.plain_fields { boxed } else { boxed.px(px(5.)).py(px(3.)).rounded(px(5.)).bg(rgba(pane_color("textBackground").unwrap())).border_1().border_color(rgba(0xffffff26)) };
