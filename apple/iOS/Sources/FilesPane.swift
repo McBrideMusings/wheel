@@ -59,8 +59,10 @@ final class FilesPaneModel {
     private(set) var onlyFile: String?
     private(set) var listings: [String: Listing] = [:]
     var expanded: Set<String> = []
-    /// The open file, relative to `root`.
+    /// The open file, relative to `root`. It stays open, and highlighted in the tree, while the tree shows.
     private(set) var open: String?
+    /// The tree shows over the open file.
+    private(set) var browsing = false
     private(set) var shown: Shown = .loading
     /// The editor's text, and the text last read or saved: they differ while there are unsaved edits.
     var text = ""
@@ -130,6 +132,7 @@ final class FilesPaneModel {
         listings = [:]
         expanded = []
         open = nil
+        browsing = false
         connected()
     }
 
@@ -193,17 +196,38 @@ final class FilesPaneModel {
         }
     }
 
-    func close() {
-        loadTask?.cancel()
-        open = nil
+    /// Show the tree over the open file, which stays open and highlighted there.
+    func browse() {
+        browsing = true
+        Log.info("files pane \(pane): tree over \(open ?? "no file")")
+    }
+
+    /// Drop the edits, back to the text last read or saved, and show the tree.
+    func discardAndBrowse() {
+        text = savedText
+        textVersion += 1
         changedOnDisk = false
         conflict = false
         saveError = nil
+        browse()
     }
+
+    /// A tap on a file in the tree: the open one shows again as it was; another one opens.
+    func tap(_ path: String) {
+        if path == open, !isFailed {
+            browsing = false
+            Log.info("files pane \(pane): back to \(path)")
+        } else {
+            openFile(path)
+        }
+    }
+
+    private var isFailed: Bool { if case .failed = shown { true } else { false } }
 
     func openFile(_ path: String) {
         loadTask?.cancel()
         open = path
+        browsing = false
         shown = .loading
         changedOnDisk = false
         conflict = false
@@ -332,7 +356,7 @@ final class FilesPaneModel {
                     savedText = sent
                     conflict = false
                     changedOnDisk = false
-                    if closeAfterSave, !edited { self.close() }
+                    if closeAfterSave, !edited { browse() }
                 case 412:
                     conflict = true
                 default:
@@ -356,7 +380,7 @@ struct FilesPage: View {
     let files: FilesPaneModel
 
     var body: some View {
-        if files.open != nil {
+        if files.open != nil, !files.browsing {
             FileViewer(files: files)
         } else {
             FilesTree(files: files)
@@ -364,57 +388,96 @@ struct FilesPage: View {
     }
 }
 
+/// The folder's tree in the Racks look (R-Files): 40 pt rows, folders opening in place, and the open file's row on
+/// `select.navy`.
 private struct FilesTree: View {
     let files: FilesPaneModel
 
     var body: some View {
-        List {
-            if let listing = files.listings[""] {
-                if let error = listing.error {
-                    Text(error).foregroundStyle(.secondary)
-                } else if listing.entries.isEmpty {
-                    Text("Empty folder").foregroundStyle(.secondary)
+        ScrollView {
+            LazyVStack(spacing: Racks.Files.rowGap) {
+                if let listing = files.listings[""] {
+                    if let error = listing.error {
+                        note(error)
+                    } else if listing.entries.isEmpty {
+                        note("Empty folder")
+                    }
+                    rows("", depth: 0)
+                } else {
+                    ProgressView().frame(maxWidth: .infinity).padding(.top, Racks.Space.gapLarge)
                 }
-                rows("", depth: 0)
-            } else {
-                ProgressView().frame(maxWidth: .infinity)
             }
+            .padding(.horizontal, Racks.Files.side)
+            .padding(.top, Racks.Files.top)
         }
-        .listStyle(.plain)
         .accessibilityIdentifier("files tree")
+        .background(Racks.Tone.bgPane.color)
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).racksFont(.treeRow).foregroundStyle(Racks.Tone.textTertiary.color)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Racks.Files.rowSide)
+            .frame(height: Racks.Space.treeRow)
     }
 
     private func rows(_ dir: String, depth: Int) -> AnyView {
-        AnyView(ForEach(files.listings[dir]?.entries ?? [], id: \.name) { entry in
+        // git's own folder is never a file to browse.
+        AnyView(ForEach((files.listings[dir]?.entries ?? []).filter { !(dir.isEmpty && $0.name == ".git") }, id: \.name) { entry in
             let path = dir.isEmpty ? entry.name : "\(dir)/\(entry.name)"
-            Button {
+            TreeRow(name: entry.name, kind: entry.kind, expanded: files.expanded.contains(path), depth: depth,
+                    open: files.open == path) {
                 switch entry.kind {
                 case .dir: files.toggle(path)
-                case .file: files.openFile(path)
+                case .file: files.tap(path)
                 case .other: break
                 }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: entry.kind == .dir ? (files.expanded.contains(path) ? "chevron.down" : "chevron.right") : "doc")
-                        .foregroundStyle(.secondary)
-                        .frame(width: 16)
-                    Text(entry.name).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    if entry.kind == .file {
-                        Text(ByteCountFormatter.string(fromByteCount: Int64(entry.size), countStyle: .file))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.leading, CGFloat(depth) * 16)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .disabled(entry.kind == .other)
             .accessibilityIdentifier("file \(path)")
             if entry.kind == .dir, files.expanded.contains(path) {
                 rows(path, depth: depth + 1)
             }
         })
+    }
+}
+
+/// One 40 pt row of the Files tree: a folder's chevron, its icon and the name.
+private struct TreeRow: View {
+    let name: String
+    let kind: FsEntry.Kind
+    let expanded: Bool
+    let depth: Int
+    let open: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: Racks.Space.gapSmall) {
+                Group {
+                    if kind == .dir {
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: Racks.Files.chevron * 0.85, weight: .semibold))
+                            .foregroundStyle(Racks.Tone.textTertiary.color)
+                    }
+                }
+                .frame(width: Racks.Files.chevron)
+                Image(systemName: kind == .dir ? "folder" : "doc")
+                    .font(.system(size: Racks.Files.icon * 0.85))
+                    .foregroundStyle((kind == .dir ? Racks.Tone.textSecondary : Racks.Tone.textTertiary).color)
+                    .frame(width: Racks.Files.icon)
+                Text(name).racksFont(.treeRow).lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle((kind == .other ? Racks.Tone.textTertiary : Racks.Tone.textPrimary).color)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, Racks.Files.rowSide + CGFloat(depth) * Racks.Files.indent)
+            .padding(.trailing, Racks.Files.rowSide)
+            .frame(height: Racks.Space.treeRow)
+            .background(RoundedRectangle(cornerRadius: Racks.Files.rowRadius).fill(open ? Racks.Tone.selectNavy.color : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(kind == .other)
+        .accessibilityAddTraits(open ? .isSelected : [])
     }
 }
 
@@ -427,12 +490,12 @@ private struct FileViewer: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 if files.onlyFile == nil {
-                    Button { if files.edited { leaving = true } else { files.close() } } label: { Image(systemName: "chevron.left") }
+                    Button { if files.edited { leaving = true } else { files.browse() } } label: { Image(systemName: "chevron.left") }
                         .accessibilityLabel("Files")
                         .accessibilityIdentifier("files back")
                         .confirmationDialog("\((files.open as NSString?)?.lastPathComponent ?? "This file") has unsaved edits", isPresented: $leaving, titleVisibility: .visible) {
                             Button("Save") { files.save(close: true) }.accessibilityIdentifier("files leave save")
-                            Button("Discard edits", role: .destructive) { files.close() }.accessibilityIdentifier("files leave discard")
+                            Button("Discard edits", role: .destructive) { files.discardAndBrowse() }.accessibilityIdentifier("files leave discard")
                             Button("Cancel", role: .cancel) {}
                         }
                 }

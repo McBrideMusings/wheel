@@ -187,6 +187,20 @@ click files-card-download
 GOT=$(debug GET "/state?window=$W2" | field "($F['open'].get('downloaded') or {}).get('path') or ''")
 case "$GOT" in "$HOME"/Downloads/blob*) rm -f "$GOT" ;; esac
 sleep 0.5
+# Keep Mine on a pane showing the file in Quick Look (wheel-vta02.18): the pane keeps its note while the Mac's
+# copy waits to go back, then shows B's file with no note once the save lands.
+printf '%%PDF-1.4\n\0scene' > "$P/scene.pdf"
+QCOPY="$CACHE$REAL/scene.pdf"
+[ "$(until_true 20 "'files-row:scene.pdf' in $F['frames']")" = True ] || fail "the scene.pdf row is never drawn"
+click files-row:scene.pdf
+[ "$(until_true 15 "$F['open'] and $F['open']['shows'] == 'quicklook' and any(c['local'] == '$QCOPY' and not c['busy'] for c in d['opened_files']['copies'])")" = True ] && pass "scene.pdf shows in Quick Look from a copy on this Mac" || fail "scene.pdf: $(debug GET "/state?window=$W2" | field "$F['open']")"
+printf 'B moved on\0' > "$P/scene.pdf"
+printf 'stale quick look save\0' > "$QCOPY"
+QN="save-back:$QCOPY"
+[ "$(until_true 10 "any(t['id'] == '$QN' for t in d['toasts']) and 'holds edits its host has not taken' in ($F['open']['note'] or '')")" = True ] && pass "the Quick Look pane says the copy holds edits B has not taken" || fail "quick look after the refusal: $(debug GET "/state?window=$W2" | field "$F['open']")"
+debug POST "/toast/act?window=$W2&id=$(enc "$QN")&action=keep-mine" > /dev/null
+until_file 10 "$P/scene.pdf" 'stale quick look save' && pass "Keep Mine writes the Quick Look copy over B's file" || fail "B's scene.pdf: $(tr -d '\0' < "$P/scene.pdf")"
+[ "$(until_true 10 "$F['open'] and not ($F['open']['note'] or '') and bool($F['open']['local'])")" = True ] && sleep 2 && [ "$(until_true 3 "not ($F['open']['note'] or '')")" = True ] && pass "the Quick Look pane shows B's file with no note after Keep Mine" || fail "quick look after Keep Mine: $(debug GET "/state?window=$W2" | field "$F['open']")"
 # A refused save whose file B then deletes: neither answer loses the Mac's edits. Each says the
 # file is gone, and the notice comes back with the copy still refused.
 printf 'B moved on again\0' > "$P/blob"
