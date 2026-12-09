@@ -107,6 +107,7 @@ pub fn init(cx: &mut App) {
     colors.caret = rgb(racks::ACCENT).into();
     colors.selection = rgba((racks::ACCENT << 8) | 0x55).into();
     colors.muted_foreground = rgb(racks::TEXT_TERTIARY).into();
+    gpui_component::Theme::global_mut(cx).highlight_theme = std::sync::Arc::new(view::files_highlight_theme());
     // Root binds Tab to the next focus stop; the client's keys read Tab themselves.
     cx.bind_keys([KeyBinding::new("tab", NoAction, Some("Root")), KeyBinding::new("shift-tab", NoAction, Some("Root"))]);
     cx.intercept_keystrokes(composer_key).detach();
@@ -121,7 +122,7 @@ pub fn init(cx: &mut App) {
 fn composer_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     let Some(client) = view::ClientWindow::client_of(window, cx) else { return };
     let Some(input) = client.read(cx).focused_input(window, cx) else { return };
-    let composer = !client.read(cx).is_field_input(&input);
+    let composer = !client.read(cx).is_field_input(&input) && client.read(cx).plugin_field_input().as_ref() != Some(&input);
     let k = &event.keystroke;
     // GPUI's interceptor event has no repeat flag: the same key again with no key-up between
     // (the root's `on_key_up` clears it) is the platform's auto-repeat, as `isARepeat` is.

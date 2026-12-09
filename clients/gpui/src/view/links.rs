@@ -4,6 +4,7 @@
 //! link focuses the pane and an artifact opens beside the chat. A page's own links that leave it
 //! (a web pane's or a browser pane's) follow the same rule (`open_page_link`).
 use super::*;
+use super::open_file::{FileAt, How};
 use crate::chat_links::{self, Held, Knowledge, Probe, Settings, Target};
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -349,7 +350,7 @@ impl Client {
             .child(line);
         if matches!(Target::from_address(&hover.address), Some(Target::File { .. })) {
             let mut buttons = div().flex().gap(px(CARD_GAP));
-            for (id, label, width, reveal) in [("link-card-reveal", "Reveal in Finder", 120., true), ("link-card-open", "Open", 64., false)] {
+            for (id, label, width, reveal) in self.card_buttons() {
                 let (agent, address) = (hover.agent.clone(), hover.address.clone());
                 buttons = buttons.child(div().id(id).flex_none().w(px(width)).h(px(CARD_BUTTON_H)).flex().items_center().justify_center().rounded_sm()
                     .bg(rgb(crate::racks::SURFACE_CONTROL)).hover(|s| s.bg(rgb(crate::racks::LINE_HAIRLINE))).cursor_pointer().text_xs().child(label)
@@ -362,6 +363,12 @@ impl Client {
             card = card.child(buttons);
         }
         Some(card.into_any_element())
+    }
+    /// A file card's buttons: id, label, width and whether it reveals. Finder cannot show a file
+    /// on another machine.
+    pub(super) fn card_buttons(&self) -> Vec<(&'static str, &'static str, f32, bool)> {
+        let reveal = (!self.daemon_is_remote()).then_some(("link-card-reveal", "Reveal in Finder", 120., true));
+        reveal.into_iter().chain([("link-card-open", "Open", 64., false)]).collect()
     }
     /// Do what a click on `address` in `agent`'s chat does with `keys` held.
     pub(super) fn open_link(&mut self, agent: &str, address: &str, keys: Held, cx: &mut Context<Self>) {
@@ -403,15 +410,8 @@ impl Client {
             }
             Target::File { path, line } => {
                 let path = in_dir(place.as_ref().map(|p| p.2.as_str()), path);
-                if system && chat_links::runs_when_opened(&path) {
-                    // Opening an app or a script runs it: Finder shows it instead.
-                    record["opened"] = json!("reveal");
-                    record["url"] = json!(path);
-                    if !self.hidden {
-                        cx.reveal_path(std::path::Path::new(&chat_links::expand_home(&path)));
-                    }
-                } else if system {
-                    system_open(self, chat_links::file_url(&path, None), &mut record, cx);
+                if system {
+                    self.open_wheeld_file(FileAt::Path(path), How::Default, &mut record, cx);
                 } else {
                     beside(self, Some(chat_links::file_url(&path, line)), None, &mut record);
                 }
@@ -457,20 +457,8 @@ impl Client {
     pub(super) fn file_card_action(&mut self, agent: &str, address: &str, reveal: bool, cx: &mut Context<Self>) {
         let Some(Target::File { path, .. }) = Target::from_address(address) else { return };
         let path = in_dir(self.agent_place(agent).as_ref().map(|p| p.2.as_str()), path);
-        let reveal = reveal || chat_links::runs_when_opened(&path);
-        let mut record = json!({"agent": agent, "address": address, "card": true, "opened": if reveal { "reveal" } else { "system" }});
-        if reveal {
-            record["url"] = json!(path);
-        } else {
-            record["url"] = json!(chat_links::file_url(&path, None));
-        }
-        if self.hidden {
-            record["skipped"] = json!(true);
-        } else if reveal {
-            cx.reveal_path(std::path::Path::new(&chat_links::expand_home(&path)));
-        } else {
-            cx.open_url(&chat_links::file_url(&path, None));
-        }
+        let mut record = json!({"agent": agent, "address": address, "card": true});
+        self.open_wheeld_file(FileAt::Path(path), if reveal { How::Reveal } else { How::Default }, &mut record, cx);
         self.log(format!("link card from {agent}: {record}"));
         self.links.last = Some(record);
     }
@@ -488,18 +476,15 @@ impl Client {
         let os = !web || settings.opens_in_os(keys);
         let mut record = json!({"pane": pane, "url": url, "keys": keys, "os": os});
         if os {
-            // Opening an app or a script runs it: Finder shows it instead.
-            let runs = match Target::from_address(url) {
-                Some(Target::File { path, .. }) => chat_links::runs_when_opened(&path).then_some(path),
-                _ => None,
-            };
-            record["opened"] = json!(if runs.is_some() { "reveal" } else { "system" });
-            if self.hidden {
-                record["skipped"] = json!(true);
-            } else if let Some(path) = runs {
-                cx.reveal_path(std::path::Path::new(&chat_links::expand_home(&path)));
+            if let Some(Target::File { path, .. }) = Target::from_address(url) {
+                self.open_wheeld_file(FileAt::Path(path), How::Default, &mut record, cx);
             } else {
-                cx.open_url(url);
+                record["opened"] = json!("system");
+                if self.hidden {
+                    record["skipped"] = json!(true);
+                } else {
+                    cx.open_url(url);
+                }
             }
         } else if kind == "browser" {
             record["opened"] = json!("here");

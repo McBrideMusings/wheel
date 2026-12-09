@@ -4764,8 +4764,8 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
     let button = |p: &Value, label: &str| p["components"].as_array().and_then(|c| c.iter().position(|n| n["text"] == label)).and_then(|i| p["components"][i - 1]["id"].as_str().map(str::to_owned));
     let (add, brk) = (button(&drawn, "Add"), button(&drawn, "Break"));
     ensure!(add.is_some() && brk.is_some(), "the board view's buttons: {drawn}");
-    window.update(cx, |c, _, cx| c.plugin_press(&address, add.as_deref().unwrap(), cx))?;
-    window.update(cx, |c, _, cx| c.plugin_press(&address, brk.as_deref().unwrap(), cx))?;
+    window.update(cx, |c, _, cx| { let ok = c.plugin_press(&address, add.as_deref().unwrap(), cx); cx.notify(); ok })?;
+    window.update(cx, |c, _, cx| { let ok = c.plugin_press(&address, brk.as_deref().unwrap(), cx); cx.notify(); ok })?;
     draw(window, Some(output.join("client-mode-view-error.png")), cx)?;
     let broke = preview(cx)?;
     ensure!(broke["error"].as_str().is_some_and(|e| e.contains("board broke")) && text_of(&broke, "Board 1").is_some(), "the broken view lost its last render or its error: {broke}");
@@ -6443,6 +6443,28 @@ async fn browser_pane(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
     ensure!(clipboard_report["pasteboard"].as_str().is_some_and(|n| n.starts_with("com.piercemakes.wheel.hidden.")), "the check copied to {}, not its private pasteboard", clipboard_report["pasteboard"]);
     ensure!(clip_events == "\"copy cut paste\"" && after_copy.as_deref() == Some("hello") && after_cut.as_deref() == Some("world")
         && value_after_cut == "\"hello \"" && value_after_paste == "\"hello world\"", "cut, copy and paste in the browser pane: {clipboard_report}");
+    // Select All, Undo and Redo in the same textarea: the Edit menu's ⌘A sends `selectAll:` to the
+    // web view, and its ⌘Z and ⇧⌘Z reach NSWindow's undo stack, where WebKit records its edits
+    // (GPUI's view hands them to GPUI only while it holds the keyboard itself).
+    let read_area = "(() => { const t = document.getElementById('arrows'); return [t.value, t.selectionStart, t.selectionEnd].join('|'); })()";
+    run_pumped(&["pane", "eval", &browser_pane, "(() => { const t = document.getElementById('arrows'); t.value = 'hello world'; t.focus(); t.setSelectionRange(0, 0); })()"], &mut connection, &mut layouts, window, cx).await?;
+    native.call(json!({"op":"post_key","text":"a","code":0,"command":true}));
+    let select_all_path = native.call(json!({"op":"menu_key","key":"a"}));
+    tick(cx, 200).await;
+    let (_, after_select_all, _) = run_pumped(&["pane", "eval", &browser_pane, read_area], &mut connection, &mut layouts, window, cx).await?;
+    run_pumped(&["pane", "eval", &browser_pane, "(() => { const t = document.getElementById('arrows'); t.setSelectionRange(11, 11); document.execCommand('insertText', false, '!'); })()"], &mut connection, &mut layouts, window, cx).await?;
+    let undo_path = native.call(json!({"op":"menu_key","key":"z"}));
+    tick(cx, 200).await;
+    let (_, after_undo, _) = run_pumped(&["pane", "eval", &browser_pane, read_area], &mut connection, &mut layouts, window, cx).await?;
+    let redo_path = native.call(json!({"op":"menu_key","key":"z","shift":true}));
+    tick(cx, 200).await;
+    let (_, after_redo, _) = run_pumped(&["pane", "eval", &browser_pane, read_area], &mut connection, &mut layouts, window, cx).await?;
+    let edit_report = json!({"menu": [&select_all_path, &undo_path, &redo_path], "after_select_all": after_select_all, "after_undo": after_undo, "after_redo": after_redo});
+    eprintln!("keys report: select all, undo, redo {edit_report}");
+    ensure!(select_all_path["item"] == "Select All" && select_all_path["sent"] == true && select_all_path["target"] == "WKWebView", "the Edit menu's ⌘A: {select_all_path}");
+    ensure!(after_select_all == "\"hello world|0|11\"", "Select All in the browser pane left the textarea at {after_select_all}");
+    ensure!(undo_path["item"] == "Undo" && undo_path["sent"] == true && redo_path["item"] == "Redo" && redo_path["sent"] == true, "the Edit menu's ⌘Z and ⇧⌘Z: {undo_path} {redo_path}");
+    ensure!(after_undo.starts_with("\"hello world|") && after_redo.starts_with("\"hello world!|"), "undo and redo in the browser pane: {edit_report}");
     let (ok, _, _) = run_pumped(&["pane", "eval", &browser_pane, "document.getElementById('arrows').remove()"], &mut connection, &mut layouts, window, cx).await?;
     ensure!(ok, "the arrows textarea could not be removed");
     let (ok, eval_throw, eval_throw_err) = run_pumped(&["pane", "eval", &browser_pane, "throw new Error('nope')"], &mut connection, &mut layouts, window, cx).await?;
@@ -6931,10 +6953,10 @@ async fn canvas_in_gpui(connection: &mut Connection, layouts: &mut usize, window
             if name == "gallery" && !id.is_empty() {
                 let body = plugin_body(window, pane, cx)?;
                 if let Some(at) = window.update(cx, |c, _, _| c.control_bounds(pane, &id))? && (at.1 < body.1 || at.1 + at.3 > body.1 + body.3) {
-                    window.update(cx, |c, _, _| c.plugin_preview_scroll(pane, 0.))?;
+                    window.update(cx, |c, _, cx| c.plugin_preview_scroll(pane, 0., cx))?;
                     draw(window, None, cx)?;
                     let top = window.update(cx, |c, _, _| c.control_bounds(pane, &id))?.map_or(0., |r| r.1 - body.1 - 40.);
-                    window.update(cx, |c, _, _| c.plugin_preview_scroll(pane, top))?;
+                    window.update(cx, |c, _, cx| c.plugin_preview_scroll(pane, top, cx))?;
                 }
             }
             let c = &seen["canvases"][&id];
@@ -6994,10 +7016,10 @@ async fn canvas_in_gpui(connection: &mut Connection, layouts: &mut usize, window
             .map(|(k, _)| k.clone()).ok_or_else(|| anyhow::anyhow!("the gallery drew no pointer Canvas (a Canvas labelled `box`): {canvases}"))?;
         let body = plugin_body(window, pane, cx)?;
         if let Some(r) = window.update(cx, |c, _, _| c.control_bounds(pane, &pid))? && (r.1 < body.1 || r.1 + r.3 > body.1 + body.3) {
-            window.update(cx, |c, _, _| c.plugin_preview_scroll(pane, 0.))?;
+            window.update(cx, |c, _, cx| c.plugin_preview_scroll(pane, 0., cx))?;
             draw(window, None, cx)?;
             let top = window.update(cx, |c, _, _| c.control_bounds(pane, &pid))?.map_or(0., |r| r.1 - body.1 - 40.);
-            window.update(cx, |c, _, _| c.plugin_preview_scroll(pane, top))?;
+            window.update(cx, |c, _, cx| c.plugin_preview_scroll(pane, top, cx))?;
         }
         let mut pb = (0., 0., 0., 0.);
         let mut reported = Value::Null;
@@ -7101,7 +7123,7 @@ async fn embeds_in_gpui(connection: &mut Connection, layouts: &mut usize, window
         let rect = |v: &Value, k: &str| -> Vec<f32> { v[k].as_array().into_iter().flatten().filter_map(Value::as_f64).map(|f| f as f32).collect() };
         let sized = |v: &Value| { let r = rect(v, "bounds"); r.len() == 4 && r[2] > 0. && r[3] > 0. };
         let set = |id: &str, value: &str, cx: &mut AsyncApp| -> Result<()> {
-            ensure!(window.update(cx, |c, _, cx| c.plugin_set(pane, id, json!(value), cx))?, "the embeds pane has no field {id}");
+            ensure!(window.update(cx, |c, _, cx| { let ok = c.plugin_set(pane, id, json!(value), cx); cx.notify(); ok })?, "the embeds pane has no field {id}");
             Ok(())
         };
         macro_rules! until {
@@ -7283,7 +7305,7 @@ async fn web_embeds_in_gpui(connection: &mut Connection, layouts: &mut usize, wi
             b.len() == 4 && f.len() == 4 && b[2] > 0. && b[3] > 0. && f[2] > 0. && f[3] > 0. && b.iter().zip(&f).all(|(a, b)| (a - b).abs() < 0.5) && v["slot"]["hidden"] == false
         };
         let set = |id: &str, value: &str, cx: &mut AsyncApp| -> Result<()> {
-            ensure!(window.update(cx, |c, _, cx| c.plugin_set(pane, id, json!(value), cx))?, "the web embeds pane has no field {id}");
+            ensure!(window.update(cx, |c, _, cx| { let ok = c.plugin_set(pane, id, json!(value), cx); cx.notify(); ok })?, "the web embeds pane has no field {id}");
             Ok(())
         };
         macro_rules! until {
@@ -7371,15 +7393,15 @@ async fn web_embeds_in_gpui(connection: &mut Connection, layouts: &mut usize, wi
         }
         // Scrolled so the page's top cuts through the WebView: the slot follows the rect, its part above the page cut.
         let into = (wb[1] - f64::from(body.1)) as f32 + 60.;
-        ensure!(window.update(cx, |c, _, _| c.plugin_preview_scroll(pane, into))?, "the web embeds pane is not previewed");
+        ensure!(window.update(cx, |c, _, cx| c.plugin_preview_scroll(pane, into, cx))?, "the web embeds pane is not previewed");
         let cut = until!("scrolled partly out of the page, the WebView's slot should follow its rect and be cut at the page's top", |e: &Value| {
             let w = embed(e, "WebView");
             let b = nums(&w["bounds"]);
             on_bounds(&w) && b[1] < f64::from(body.1) && w["slot"]["holes"].as_array().into_iter().flatten().any(|h| { let h = nums(h); h.len() == 4 && (h[1] + h[3] - f64::from(body.1)).abs() < 0.5 && (h[1] - b[1]).abs() < 0.5 })
         });
-        ensure!(window.update(cx, |c, _, _| c.plugin_preview_scroll(pane, 4000.))?, "the web embeds pane is not previewed");
+        ensure!(window.update(cx, |c, _, cx| c.plugin_preview_scroll(pane, 4000., cx))?, "the web embeds pane is not previewed");
         until!("scrolled out of the page, both slots should hide", |e: &Value| embed(e, "WebView")["slot"]["hidden"] == true && embed(e, "Map")["slot"]["hidden"] == true);
-        ensure!(window.update(cx, |c, _, _| c.plugin_preview_scroll(pane, 0.))?, "the web embeds pane is not previewed");
+        ensure!(window.update(cx, |c, _, cx| c.plugin_preview_scroll(pane, 0., cx))?, "the web embeds pane is not previewed");
         until!("scrolled back, the WebView's slot should lie on its rect again", |e: &Value| on_bounds(&embed(e, "WebView")));
         // Case 3: the fixture's artifact, opened from wheeld's page in that artifact's store.
         set(&url_field, "", cx)?;
@@ -7458,7 +7480,7 @@ async fn stream_embeds_in_gpui(connection: &mut Connection, layouts: &mut usize,
         let body = plugin_body(window, pane, cx)?;
         let first = until!("the gallery should draw four gallery.demo VideoStreams", |e: &Value| streams(e).len() == 4 && streams(e).iter().all(|v| nums(&v["bounds"]).len() == 4 && nums(&v["bounds"])[3] > 0.));
         let top = nums(&streams(&first)[0]["bounds"])[1] - f64::from(body.1) - 8.;
-        ensure!(window.update(cx, |c, _, _| c.plugin_preview_scroll(pane, top as f32))?, "the gallery is not previewed");
+        ensure!(window.update(cx, |c, _, cx| c.plugin_preview_scroll(pane, top as f32, cx))?, "the gallery is not previewed");
         let playing = until!("each of the four streams should decode at least 10 frames of 320x180 in its slot", |e: &Value| streams(e).len() == 4 && streams(e).iter().all(decoding));
         let all = streams(&playing);
         keys.extend(all.iter().filter_map(|v| v["key"].as_str().map(str::to_owned)));
@@ -7572,7 +7594,7 @@ async fn stream_embeds_in_gpui(connection: &mut Connection, layouts: &mut usize,
         // The input = false stream: its view takes the press, and sends nothing.
         let quiet_key = quiet["key"].as_str().unwrap_or_default().to_owned();
         let qb = nums(&quiet["bounds"]);
-        ensure!(window.update(cx, |c, _, _| c.plugin_preview_scroll(pane, (top + qb[1] - b[1]) as f32))?, "the gallery is not previewed");
+        ensure!(window.update(cx, |c, _, cx| c.plugin_preview_scroll(pane, (top + qb[1] - b[1]) as f32, cx))?, "the gallery is not previewed");
         let placed = until!("scrolled to it, the input = false stream's slot should lie on its rect", |e: &Value| {
             let q = e.as_object().into_iter().flatten().find(|(_, v)| v["key"] == quiet_key.as_str()).map(|(_, v)| v.clone()).unwrap_or(Value::Null);
             let (b, f) = (nums(&q["bounds"]), nums(&q["slot"]["frame_top"]));
@@ -7631,7 +7653,7 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     ensure!(page_h > 100. && content_h > page_h, "the GPUI gallery should be taller than its pane: body {body:?} root {root:?}");
     let cut = |window: ClientWindow, rect: (f32, f32, f32, f32), path: &std::path::Path, cx: &mut AsyncApp| cut_picture(window, body, rect, path, cx);
     let scroll_to = |window: ClientWindow, y: f32, cx: &mut AsyncApp| -> Result<()> {
-        ensure!(window.update(cx, |c, _, _| c.plugin_preview_scroll(pane, y))?, "the gallery is not previewed");
+        ensure!(window.update(cx, |c, _, cx| c.plugin_preview_scroll(pane, y, cx))?, "the gallery is not previewed");
         draw(window, None, cx)
     };
     // Page by page, through the pane's own scroll: the top, then a page down each time.
@@ -7662,7 +7684,7 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     scroll_to(window, 0., cx)?;
     // Case 2: a TextField's value set as typing sets it reaches the script and stays drawn.
     let field = ours.iter().find(|(_, k, _)| k == "TextField").map(|(id, ..)| id.clone()).ok_or_else(|| anyhow::anyhow!("the gallery has no TextField"))?;
-    ensure!(window.update(cx, |c, _, cx| c.plugin_set(pane, &field, json!("typed in GPUI"), cx))?, "plugin_set {field} refused");
+    ensure!(window.update(cx, |c, _, cx| { let ok = c.plugin_set(pane, &field, json!("typed in GPUI"), cx); cx.notify(); ok })?, "plugin_set {field} refused");
     draw(window, None, cx)?;
     let typed = preview(window, cx)?;
     ensure!(typed["fields"][&field] == "typed in GPUI", "GPUI's input for {field} does not show the set value: {}", typed["fields"]);
@@ -7670,7 +7692,7 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     let mut pressed = None;
     for (id, ..) in ours.iter().filter(|(_, k, _)| k == "Button") {
         let s0 = preview(window, cx)?["state"].clone();
-        window.update(cx, |c, _, cx| c.plugin_press(pane, id, cx))?;
+        window.update(cx, |c, _, cx| { let ok = c.plugin_press(pane, id, cx); cx.notify(); ok })?;
         draw(window, None, cx)?;
         if preview(window, cx)?["state"] != s0 {
             pressed = Some(id.clone());
@@ -7731,12 +7753,343 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     let p = preview(window, cx)?;
     let sheet = window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{modal}#sheet")))?;
     ensure!(open(&p) && sheet.is_some(), "pressing {trigger} should open {modal}'s sheet: open {} sheet {sheet:?}", p["open"]);
+    // Case 6i (wheel-kldeg.9): a containerRelativeFrame view inside the sheet takes its share of the sheet's own width,
+    // as SwiftUI's macOS sheet measures: half of the 380 pt the sheet's content makes it, not half of the page.
+    let half = {
+        let mut got = None;
+        for _ in 0..40 {
+            draw(window, None, cx)?;
+            let sheet = window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{modal}#sheet")))?;
+            let bar = window.update(cx, |c, _, _| c.controls_drawn(pane))?.into_iter().find(|(id, _)| id.ends_with("/=sheet-half")).map(|(_, b)| b);
+            if let (Some(s), Some(b)) = (sheet, bar) && (b.2 - (s.2 - 2.) / 2.).abs() < 1.5 && b.2 > 0. {
+                got = Some((s, b));
+                break;
+            }
+            cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+        }
+        let (s, b) = got.ok_or_else(|| anyhow::anyhow!("the sheet-half bar in {modal}'s sheet never drew half the sheet's width"))?;
+        json!({"sheet": [s.2, s.3], "bar": [b.2, b.3]})
+    };
     let sheet_png = output.join("gpui-gallery-modal-sheet.png");
     cut(window, sheet.unwrap(), &sheet_png, cx)?;
     press_recorded(window, pane, &format!("{modal}#done"), cx)?;
     let p = preview(window, cx)?;
     let left = window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{modal}#sheet")))?;
     ensure!(!open(&p) && left.is_none(), "pressing Done on {modal}'s sheet should close it: open {} sheet {left:?}", p["open"]);
+    // Case 6b: focusable and focused. A real click on each box of the focus row gives it the keyboard, draws its
+    // ring and raises `focused`; Focus Second moves the keyboard from First by the script's binding; the pane
+    // losing the keyboard raises `focused = false`; and a binding set while another pane holds the keyboard moves
+    // no keyboard out of that pane (ADR-0066).
+    let focus = {
+        let caption = |p: &Value| p["components"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).find(|t| t.starts_with("holds the keyboard: ")).map(str::to_owned).unwrap_or_default();
+        window.update(cx, |c, _, cx| { c.focus_pane(pane); cx.notify() })?;
+        scroll_to(window, 0., cx)?;
+        let boxes: Vec<String> = window.update(cx, |c, _, _| c.controls_drawn(pane))?.into_iter().filter_map(|(id, _)| id.strip_suffix("#focus").map(str::to_owned)).collect();
+        ensure!(boxes.len() >= 2, "GPUI drew {} focusable boxes in the gallery's focus row, not 2: {boxes:?}", boxes.len());
+        let (first, second) = (boxes[0].clone(), boxes[1].clone());
+        let at = window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{first}#focus")))?.ok_or_else(|| anyhow::anyhow!("GPUI drew no {first}#focus"))?;
+        scroll_to(window, (at.1 - body.1 - 60.).max(0.), cx)?;
+        let mut seen = vec![];
+        for (id, word) in [(&first, "first"), (&second, "second")] {
+            press_recorded(window, pane, &format!("{id}#focus"), cx)?;
+            draw(window, None, cx)?;
+            let p = preview(window, cx)?;
+            ensure!(p["focus"]["held"] == json!(id) && p["focus"]["heard"] == json!(id) && caption(&p) == format!("holds the keyboard: {word}"),
+                "a click on {id} should give it the keyboard and tell the script {word}: focus {} caption {:?}", p["focus"], caption(&p));
+            seen.push(caption(&p));
+        }
+        let ring_png = output.join("gpui-gallery-focus-ring.png");
+        let row = window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{second}#focus")))?.ok_or_else(|| anyhow::anyhow!("GPUI drew no {second}#focus"))?;
+        cut(window, (body.0, row.1 - 12., body.2, row.3 + 40.), &ring_png, cx)?;
+        press_recorded(window, pane, &format!("{first}#focus"), cx)?;
+        // The Button whose label Text reads Focus Second: the nearest Button before that Text.
+        let label = ours.iter().position(|(_, k, t)| k == "Text" && t == "Focus Second").ok_or_else(|| anyhow::anyhow!("the gallery has no Focus Second label"))?;
+        let button = ours[..label].iter().rev().find(|(_, k, _)| k == "Button").map(|(id, ..)| id.clone()).ok_or_else(|| anyhow::anyhow!("the gallery has no Focus Second button"))?;
+        window.update(cx, |c, _, cx| { let ok = c.plugin_press(pane, &button, cx); cx.notify(); ok })?;
+        draw(window, None, cx)?;
+        draw(window, None, cx)?;
+        let p = preview(window, cx)?;
+        ensure!(p["focus"]["held"] == json!(second) && caption(&p) == "holds the keyboard: second", "Focus Second should move the keyboard from {first} to {second}: focus {} caption {:?}", p["focus"], caption(&p));
+        seen.push(caption(&p));
+        // A press elsewhere in the pane that has the keyboard leaves the view its focus.
+        window.update(cx, |c, _, cx| { c.focus_pane(pane); cx.notify() })?;
+        draw(window, None, cx)?;
+        let p = preview(window, cx)?;
+        ensure!(p["focus"]["held"] == json!(second) && caption(&p) == "holds the keyboard: second", "a press on the pane itself should leave {second} the keyboard: focus {} caption {:?}", p["focus"], caption(&p));
+        window.update(cx, |c, _, cx| { c.focus_pane("elsewhere"); cx.notify() })?;
+        draw(window, None, cx)?;
+        let p = preview(window, cx)?;
+        ensure!(p["focus"]["heard"].is_null() && caption(&p) == "holds the keyboard: none", "the pane losing the keyboard should tell the script: focus {} caption {:?}", p["focus"], caption(&p));
+        seen.push(caption(&p));
+        window.update(cx, |c, _, cx| { let ok = c.plugin_press(pane, &button, cx); cx.notify(); ok })?;
+        draw(window, None, cx)?;
+        draw(window, None, cx)?;
+        let held = window.update(cx, |c, _, _| c.focus.current.clone())?;
+        let p = preview(window, cx)?;
+        ensure!(held.as_deref() == Some("elsewhere") && p["focus"]["heard"].is_null() && caption(&p) == "holds the keyboard: none",
+            "a focused binding set in {pane} while another pane holds the keyboard should be refused and set back: keyboard {held:?} focus {} caption {:?}", p["focus"], caption(&p));
+        seen.push(caption(&p));
+        window.update(cx, |c, _, cx| { c.focus_pane(pane); cx.notify() })?;
+        json!({"first": first, "second": second, "captions": seen, "ring": ring_png})
+    };
+    // Case 6e (wheel-kldeg.4): onKeyPress, onExitCommand and keyboardShortcut. With the key row's box clicked, Left
+    // reaches its keys onKeyPress, a letter its characters onKeyPress, a digit neither, Escape its onExitCommand,
+    // ⌘B presses Bump, ⌘? (⇧/) presses Help and Return presses the defaultAction Button.
+    let keys = {
+        let caption = |p: &Value| p["components"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).find(|t| t.starts_with("last key: ")).map(str::to_owned).unwrap_or_default();
+        let label = ours.iter().find(|(_, k, t)| k == "Text" && t == "Keys").map(|(id, ..)| id.clone()).ok_or_else(|| anyhow::anyhow!("the gallery has no Keys box"))?;
+        scroll_to(window, 0., cx)?;
+        let at = window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{label}#focus")))?.ok_or_else(|| anyhow::anyhow!("GPUI drew no {label}#focus"))?;
+        scroll_to(window, (at.1 - body.1 - 60.).max(0.), cx)?;
+        press_recorded(window, pane, &format!("{label}#focus"), cx)?;
+        draw(window, None, cx)?;
+        let held = preview(window, cx)?["focus"]["held"].clone();
+        ensure!(held == json!(label), "a click on the Keys box should give it the keyboard: held {held}");
+        let mut seen = vec![];
+        for (typed, char, want) in [
+            ("left", None, "last key: leftArrow (down), bumps: 0"),
+            ("a", Some("a"), "last key: a (down), bumps: 0"),
+            ("5", Some("5"), "last key: a (down), bumps: 0"),
+            ("escape", None, "last key: exit command, bumps: 0"),
+            ("cmd-b", None, "last key: exit command, bumps: 1"),
+            ("cmd-shift-/", None, "last key: exit command, bumps: 2"),
+            ("enter", None, "last key: exit command, bumps: 3"),
+        ] {
+            let mut keystroke = gpui::Keystroke::parse(typed)?;
+            keystroke.key_char = char.map(str::to_owned);
+            window.update(cx, |c, _, cx| { c.key(&gpui::KeyDownEvent { keystroke, is_held: false, prefer_character_input: false }, cx); cx.notify() })?;
+            draw(window, None, cx)?;
+            let p = preview(window, cx)?;
+            ensure!(caption(&p) == want, "after {typed} with the Keys box holding the keyboard the row should read {want:?}: {:?}", caption(&p));
+            seen.push(caption(&p));
+        }
+        let keys_png = output.join("gpui-gallery-keys.png");
+        let row = window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{label}#focus")))?.ok_or_else(|| anyhow::anyhow!("GPUI drew no {label}#focus"))?;
+        cut(window, (body.0, row.1 - 12., body.2, row.3 + 40.), &keys_png, cx)?;
+        json!({"box": label, "captions": seen, "picture": keys_png})
+    };
+    // Case 6f (wheel-kldeg.5): onTapGesture(count:) and SpatialTapGesture. A click on the tap box raises its count 1
+    // tap, and a click the system counts as the second raises its count 2 tap alone; a click 30 points in and 10 down
+    // from the spatial box's corner raises that place.
+    let tapping = {
+        let caption = |p: &Value| p["components"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).find(|t| t.starts_with("single taps: ")).map(str::to_owned).unwrap_or_default();
+        let label = ours.iter().find(|(_, k, t)| k == "Text" && t == "Tap or double-tap").map(|(id, ..)| id.clone()).ok_or_else(|| anyhow::anyhow!("the gallery has no tap box"))?;
+        scroll_to(window, 0., cx)?;
+        let at = window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{label}#tap3")))?.ok_or_else(|| anyhow::anyhow!("GPUI drew no {label}#tap3"))?;
+        scroll_to(window, (at.1 - body.1 - 60.).max(0.), cx)?;
+        let click = |at: (f32, f32), clicks: usize, cx: &mut AsyncApp| -> Result<()> {
+            let at = gpui::point(gpui::px(at.0), gpui::px(at.1));
+            let (button, modifiers) = (gpui::MouseButton::Left, gpui::Modifiers::default());
+            gpui_input(window.into(), gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: at, pressed_button: None, modifiers }), cx)?;
+            gpui_input(window.into(), gpui::PlatformInput::MouseDown(gpui::MouseDownEvent { button, position: at, modifiers, click_count: clicks, first_mouse: false }), cx)?;
+            gpui_input(window.into(), gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { button, position: at, modifiers, click_count: clicks }), cx)?;
+            draw(window, None, cx)
+        };
+        let bounds = |id: String, cx: &mut AsyncApp| -> Result<(f32, f32, f32, f32)> {
+            draw(window, None, cx)?;
+            window.update(cx, |c, _, _| c.control_bounds(pane, &id))?.ok_or_else(|| anyhow::anyhow!("GPUI drew no {id}"))
+        };
+        let b = bounds(format!("{label}#tap3"), cx)?;
+        let mut seen = vec![];
+        for (clicks, want) in [(1, "single taps: 1, double taps: 0, spatial tap at: none"), (2, "single taps: 1, double taps: 1, spatial tap at: none")] {
+            click((b.0 + b.2 / 2., b.1 + b.3 / 2.), clicks, cx)?;
+            let got = caption(&preview(window, cx)?);
+            ensure!(got == want, "after click number {clicks} on the tap box the row should read {want:?}: {got:?}");
+            seen.push(got);
+        }
+        let spatial = window.update(cx, |c, _, _| c.controls_drawn(pane))?.into_iter().find(|(id, _)| id.ends_with("/=spatial-box#tap3")).map(|(id, _)| id)
+            .ok_or_else(|| anyhow::anyhow!("GPUI drew no spatial-box in the gallery"))?;
+        let s = bounds(spatial, cx)?;
+        click((s.0 + 30., s.1 + 10.), 1, cx)?;
+        let got = caption(&preview(window, cx)?);
+        ensure!(got == "single taps: 1, double taps: 1, spatial tap at: 30, 10", "a tap 30 across and 10 down in the spatial box should raise that place: {got:?}");
+        seen.push(got);
+        let png = output.join("gpui-gallery-taps.png");
+        cut(window, (body.0, b.1.min(s.1) - 12., body.2, b.3.max(s.3) + 60.), &png, cx)?;
+        json!({"captions": seen, "picture": png})
+    };
+    // Case 6h (wheel-kldeg.8): a TextField in the focus row takes the keyboard, in the window as well as in the pane. A real
+    // click on it gives its input the window's focus and tells the script; Focus Second takes it away again; the Focus
+    // field Button's binding gives it back without a click.
+    let field_focus = {
+        let caption = |p: &Value| p["components"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).find(|t| t.starts_with("holds the keyboard: ")).map(str::to_owned).unwrap_or_default();
+        let label = ours.iter().position(|(_, k, t)| k == "Text" && t == "Focus field").ok_or_else(|| anyhow::anyhow!("the gallery has no Focus field label"))?;
+        let field = ours[..label].iter().rev().find(|(_, k, _)| k == "TextField").map(|(id, ..)| id.clone()).ok_or_else(|| anyhow::anyhow!("the gallery has no focus-row TextField"))?;
+        let button = ours[..label].iter().rev().find(|(_, k, _)| k == "Button").map(|(id, ..)| id.clone()).ok_or_else(|| anyhow::anyhow!("the gallery has no Focus field button"))?;
+        let second = ours.iter().position(|(_, k, t)| k == "Text" && t == "Focus Second").ok_or_else(|| anyhow::anyhow!("the gallery has no Focus Second label"))?;
+        let second = ours[..second].iter().rev().find(|(_, k, _)| k == "Button").map(|(id, ..)| id.clone()).ok_or_else(|| anyhow::anyhow!("the gallery has no Focus Second button"))?;
+        window.update(cx, |c, _, cx| { c.focus_pane(pane); cx.notify() })?;
+        scroll_to(window, 0., cx)?;
+        draw(window, None, cx)?;
+        let at = window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{field}#field")))?.ok_or_else(|| anyhow::anyhow!("GPUI drew no {field}#field"))?;
+        scroll_to(window, (at.1 - body.1 - 60.).max(0.), cx)?;
+        let held = |cx: &mut AsyncApp| -> Result<(Option<String>, String)> {
+            draw(window, None, cx)?;
+            draw(window, None, cx)?;
+            let p = preview(window, cx)?;
+            Ok((window.update(cx, |c, window, cx| c.plugin_field_focused(pane, window, cx))?, caption(&p)))
+        };
+        press_recorded(window, pane, &format!("{field}#field"), cx)?;
+        let clicked = held(cx)?;
+        ensure!(clicked.0.as_deref() == Some(field.as_str()) && clicked.1 == "holds the keyboard: field", "a click on the TextField should give its input the window's keyboard and tell the script: {clicked:?}");
+        window.update(cx, |c, _, cx| { let ok = c.plugin_press(pane, &second, cx); cx.notify(); ok })?;
+        let away = held(cx)?;
+        ensure!(away.0.is_none() && away.1 == "holds the keyboard: second", "Focus Second should take the keyboard from the TextField: {away:?}");
+        window.update(cx, |c, _, cx| { let ok = c.plugin_press(pane, &button, cx); cx.notify(); ok })?;
+        let bound = held(cx)?;
+        ensure!(bound.0.as_deref() == Some(field.as_str()) && bound.1 == "holds the keyboard: field", "Focus field should give the TextField's input the keyboard by its binding: {bound:?}");
+        let png = output.join("gpui-gallery-field-focus.png");
+        let row = window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{field}#field")))?.ok_or_else(|| anyhow::anyhow!("GPUI drew no {field}#field"))?;
+        cut(window, (body.0, row.1 - 12., body.2, row.3 + 40.), &png, cx)?;
+        window.update(cx, |c, _, cx| { let ok = c.plugin_press(pane, &second, cx); cx.notify(); ok })?;
+        draw(window, None, cx)?;
+        json!({"clicked": clicked.1, "away": away.1, "bound": bound.1, "picture": png})
+    };
+    // Case 6g (wheel-kldeg.6): DragGesture, LongPressGesture. A drag of 40 across and 20 down on the drag box raises
+    // onChanged along the way and onEnded at the release, and the script moves the box by it; a press held past 1 s on the
+    // long-press box raises onEnded once, a press released at 0.3 s raises nothing.
+    let gestures = {
+        let caption = |p: &Value| p["components"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).find(|t| t.starts_with("dragged to ")).map(str::to_owned).unwrap_or_default();
+        let find = |suffix: &str, cx: &mut AsyncApp| -> Result<(String, (f32, f32, f32, f32))> {
+            window.update(cx, |c, _, _| c.controls_drawn(pane))?.into_iter().find(|(id, _)| id.ends_with(suffix)).ok_or_else(|| anyhow::anyhow!("GPUI drew no {suffix} in the gallery"))
+        };
+        let drag_label = ours.iter().find(|(_, k, t)| k == "Text" && t == "drag me").map(|(id, ..)| id.clone()).ok_or_else(|| anyhow::anyhow!("the gallery has no drag box"))?;
+        scroll_to(window, 0., cx)?;
+        let (_, at) = find("/=long-box#press3", cx)?;
+        scroll_to(window, (at.1 - body.1 - 60.).max(0.), cx)?;
+        draw(window, None, cx)?;
+        let (button, modifiers) = (gpui::MouseButton::Left, gpui::Modifiers::default());
+        let pt = |x: f32, y: f32| gpui::point(gpui::px(x), gpui::px(y));
+        let b = window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{drag_label}#drag4")))?.ok_or_else(|| anyhow::anyhow!("GPUI drew no {drag_label}#drag4"))?;
+        let from = (b.0 + 6., b.1 + 6.);
+        gpui_input(window.into(), gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: pt(from.0, from.1), pressed_button: None, modifiers }), cx)?;
+        gpui_input(window.into(), gpui::PlatformInput::MouseDown(gpui::MouseDownEvent { button, position: pt(from.0, from.1), modifiers, click_count: 1, first_mouse: false }), cx)?;
+        for step in 1..=4 {
+            gpui_input(window.into(), gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: pt(from.0 + 10. * step as f32, from.1 + 5. * step as f32), pressed_button: Some(button), modifiers }), cx)?;
+            cx.background_executor().timer(std::time::Duration::from_millis(30)).await;
+        }
+        let mid = caption(&preview(window, cx)?);
+        gpui_input(window.into(), gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { button, position: pt(from.0 + 40., from.1 + 20.), modifiers, click_count: 1 }), cx)?;
+        draw(window, None, cx)?;
+        let got = caption(&preview(window, cx)?);
+        ensure!(mid.starts_with("dragged to 40, 20 ") && got.starts_with("dragged to 40, 20 "), "a drag of 40 across and 20 down should move the box by it: during {mid:?}, after {got:?}");
+        let long = find("/=long-box#press3", cx)?.1;
+        let mut seen = vec![];
+        for ms in [300u64, 1300] {
+            let at = pt(long.0 + 20., long.1 + 10.);
+            gpui_input(window.into(), gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: at, pressed_button: None, modifiers }), cx)?;
+            gpui_input(window.into(), gpui::PlatformInput::MouseDown(gpui::MouseDownEvent { button, position: at, modifiers, click_count: 1, first_mouse: false }), cx)?;
+            cx.background_executor().timer(std::time::Duration::from_millis(ms)).await;
+            gpui_input(window.into(), gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { button, position: at, modifiers, click_count: 1 }), cx)?;
+            draw(window, None, cx)?;
+            seen.push(caption(&preview(window, cx)?));
+        }
+        let (short, long_text) = (seen[0].clone(), seen[1].clone());
+        ensure!(short.contains("long presses: 0,") && long_text.contains("long presses: 1,"), "a press of 0.3 s raises nothing and one of 1.3 s raises once: {short:?} then {long_text:?}");
+        let png = output.join("gpui-gallery-gestures.png");
+        cut(window, (body.0, b.1.min(long.1) - 40., body.2, 140.), &png, cx)?;
+        json!({"during": mid, "after": got, "long": long_text, "picture": png})
+    };
+    // Case 6c (wheel-kldeg.1): the gallery's 486x1018 picture, resizable, in frame maxWidth and maxHeight infinity in a
+    // 240x160 box. scaledToFit draws it whole and centred, 160 tall and 160 * 486 / 1018 wide; scaledToFill covers the box.
+    let sizing = {
+        let drawn = |key: &str, cx: &mut AsyncApp| -> Result<Option<((f32, f32, f32, f32), (f32, f32, f32, f32))>> {
+            let all = window.update(cx, |c, _, _| c.controls_drawn(pane))?;
+            let suffix = format!("/={key}");
+            // Only the copy a ViewThatFits draws records its bounds.
+            let image = all.iter().find(|(id, _)| id.strip_suffix("#image").is_some_and(|i| i.ends_with(&suffix)));
+            let boxed = all.iter().find(|(id, _)| id.ends_with(&format!("/={key}-box")));
+            Ok(image.zip(boxed).map(|((_, i), (_, b))| (*i, *b)))
+        };
+        let mut found = None;
+        for _ in 0..40 {
+            scroll_to(window, 0., cx)?;
+            if let Some((_, b)) = drawn("fit-tall", cx)? {
+                scroll_to(window, (b.1 - body.1 - 40.).max(0.), cx)?;
+            }
+            draw(window, None, cx)?;
+            if let (Some(fit), Some(fill)) = (drawn("fit-tall", cx)?, drawn("fill-tall", cx)?) && fit.0.3 > 0. {
+                found = Some((fit, fill));
+                break;
+            }
+            cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+        }
+        let ((fit, fit_box), (fill, fill_box)) = found.ok_or_else(|| anyhow::anyhow!("GPUI drew no fit-tall and fill-tall pictures in the gallery's sizing rows"))?;
+        let near = |a: f32, b: f32| (a - b).abs() < 1.;
+        let want_w = 160. * 486. / 1018.;
+        ensure!(near(fit_box.2, 240.) && near(fit_box.3, 160.), "the fit-tall box drew {fit_box:?}, not 240x160");
+        ensure!(near(fit.3, 160.) && near(fit.2, want_w) && near(fit.1, fit_box.1) && near(fit.0 - fit_box.0, (240. - want_w) / 2.),
+            "scaledToFit should draw the 486x1018 picture whole, {want_w}x160 centred in its 240x160 box {fit_box:?}: drew {fit:?}");
+        ensure!(near(fill.2, 240.) && near(fill.3, 240. * 1018. / 486.), "scaledToFill should cover its 240x160 box {fill_box:?} at 240 wide: drew {fill:?}");
+        let sizing_png = output.join("gpui-gallery-sizing.png");
+        cut(window, (body.0, fit_box.1 - 12., body.2, fill_box.1 + fill_box.3 - fit_box.1 + 24.), &sizing_png, cx)?;
+        // The Dock's 256 px icon, resizable and scaledToFit in frame maxWidth 64: 64x64, inside its own row.
+        scroll_to(window, 0., cx)?;
+        let all = window.update(cx, |c, _, _| c.controls_drawn(pane))?;
+        let (dock_id, dock) = all.iter().find(|(id, _)| id.ends_with("/=dock#image")).cloned().ok_or_else(|| anyhow::anyhow!("GPUI drew no dock#image"))?;
+        let node = dock_id.trim_end_matches("#image");
+        let scroll = window.update(cx, |c, _, _| c.control_bounds(pane, node))?.ok_or_else(|| anyhow::anyhow!("GPUI recorded no bounds for {node}"))?;
+        scroll_to(window, (scroll.1 - body.1 - 40.).max(0.), cx)?;
+        for _ in 0..3 {
+            draw(window, None, cx)?;
+        }
+        let dock = window.update(cx, |c, _, _| c.control_bounds(pane, &dock_id))?.unwrap_or(dock);
+        let row = window.update(cx, |c, _, _| c.control_bounds(pane, node))?.ok_or_else(|| anyhow::anyhow!("GPUI recorded no bounds for {node}"))?;
+        let dock_png = output.join("gpui-gallery-dock.png");
+        cut(window, (body.0, row.1 - 40., body.2, row.3 + 80.), &dock_png, cx)?;
+        ensure!(near(dock.2, 64.) && near(dock.3, 64.) && dock.1 >= row.1 - 0.5 && dock.1 + dock.3 <= row.1 + row.3 + 0.5,
+            "the Dock icon, scaledToFit in frame maxWidth 64, should draw 64x64 inside its node {row:?}: drew {dock:?}");
+        json!({"fit": [fit.2, fit.3], "fit_box": [fit_box.2, fit_box.3], "fill": [fill.2, fill.3], "dock": [dock.1 - row.1, dock.2, dock.3], "picture": sizing_png, "dock_picture": dock_png})
+    };
+    // Case 6d (wheel-kldeg.2): onGeometryChange tells the script the size its box drew at, and again when the page
+    // narrows by 40 points; each box with containerRelativeFrame {horizontal, count 2, spacing 8} in a horizontal List
+    // is (List width - 8) / 2 wide.
+    let geometry = {
+        let told = |p: &Value| -> Option<(f32, f32)> {
+            let t = p["components"].as_array()?.iter().filter_map(|c| c["text"].as_str()).find_map(|t| t.strip_prefix("onGeometryChange: "))?;
+            let (w, h) = t.split_once(" x ")?;
+            Some((w.parse().ok()?, h.parse().ok()?))
+        };
+        let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+        let find = |suffix: &str, cx: &mut AsyncApp| -> Result<Option<(String, (f32, f32, f32, f32))>> {
+            Ok(window.update(cx, |c, _, _| c.controls_drawn(pane))?.into_iter().find(|(id, _)| id.ends_with(suffix)))
+        };
+        scroll_to(window, 0., cx)?;
+        let (_, at) = find("/=geometry-box", cx)?.ok_or_else(|| anyhow::anyhow!("GPUI drew no geometry-box in the gallery"))?;
+        scroll_to(window, (at.1 - body.1 - 60.).max(0.), cx)?;
+        let mut reports = vec![];
+        for width in [None, Some(body.2 - 40.)] {
+            window.update(cx, |c, _, cx| c.plugin_preview_width(pane, width, cx))?;
+            let mut last = (None, None);
+            for _ in 0..20 {
+                draw(window, None, cx)?;
+                let drawn = find("/=geometry-box", cx)?.map(|(_, b)| b);
+                let heard = told(&preview(window, cx)?);
+                last = (drawn, heard);
+                if let (Some(b), Some(h)) = last && near(b.2, h.0) && near(b.3, h.1) {
+                    break;
+                }
+            }
+            let (Some(b), Some(h)) = last else { anyhow::bail!("at width {width:?} the geometry box drew {:?} and the script heard {:?}", last.0, last.1) };
+            ensure!(near(b.2, h.0) && near(b.3, h.1) && near(b.3, 32.), "at width {width:?} the geometry box drew {b:?} but the script heard {h:?}");
+            reports.push(json!([h.0, h.1]));
+        }
+        window.update(cx, |c, _, cx| c.plugin_preview_width(pane, None, cx))?;
+        ensure!(reports[0] != reports[1], "narrowing the page by 40 points should report a new size: {reports:?}");
+        for _ in 0..3 {
+            draw(window, None, cx)?;
+        }
+        let (list, lb) = find("/=relative-list", cx)?.ok_or_else(|| anyhow::anyhow!("GPUI drew no relative-list in the gallery"))?;
+        let boxes: Vec<(f32, f32, f32, f32)> = window.update(cx, |c, _, _| c.controls_drawn(pane))?.into_iter()
+            .filter(|(id, _)| id.strip_prefix(&format!("{list}/")).is_some_and(|rest| !rest.contains(['/', '#', '@']))).map(|(_, b)| b).collect();
+        let want = (lb.2 - 8.) / 2.;
+        ensure!(boxes.len() == 3 && boxes.iter().all(|b| near(b.2, want)), "each box in the {} pt relative-list should be {want} wide: {boxes:?}", lb.2);
+        let png = output.join("gpui-gallery-geometry.png");
+        let (_, gb) = find("/=geometry-box", cx)?.ok_or_else(|| anyhow::anyhow!("GPUI drew no geometry-box in the gallery"))?;
+        let top = gb.1.min(lb.1) - 40.;
+        cut(window, (body.0, top, body.2, gb.1.max(lb.1) + gb.3.max(lb.3) + 20. - top), &png, cx)?;
+        json!({"reports": reports, "list": lb.2, "boxes": boxes.iter().map(|b| b.2).collect::<Vec<_>>(), "picture": png})
+    };
     // Case 7: every table row of the gallery is a ViewThatFits in horizontal of its columns, then
     // the same row stacked (the `fits` helper). Those that choose the columns at the pane's width
     // stack at 420 points, which their fixed column widths alone pass.
@@ -7748,7 +8101,7 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     let wide = preview(window, cx)?["fits"].clone();
     let fit_rows: Vec<String> = wide.as_object().into_iter().flatten().filter(|(id, f)| outermost(id) && f["choice"] == 0).map(|(id, _)| id.clone()).collect();
     ensure!(!fit_rows.is_empty(), "at the pane's width ({} points) no table row of the GPUI gallery chose its columns: {wide}", body.2);
-    ensure!(window.update(cx, |c, _, _| c.plugin_preview_width(pane, Some(420.)))?, "the gallery is not previewed");
+    ensure!(window.update(cx, |c, _, cx| c.plugin_preview_width(pane, Some(420.), cx))?, "the gallery is not previewed");
     for _ in 0..3 {
         draw(window, None, cx)?;
     }
@@ -7757,7 +8110,7 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
         .map(|id| (id.clone(), narrow[id.as_str()].clone())).collect();
     let fits_png = output.join("gpui-gallery-fits-420.png");
     cut(window, body, &fits_png, cx)?;
-    window.update(cx, |c, _, _| c.plugin_preview_width(pane, None))?;
+    window.update(cx, |c, _, cx| c.plugin_preview_width(pane, None, cx))?;
     draw(window, None, cx)?;
     ensure!(unstacked.is_empty(), "drawn at 420 points every table row should stack: {} of {} did not, first {:?}", unstacked.len(), fit_rows.len(), unstacked.first());
     // Case 8 (wheel-4d1o.9): a click on the ColorPicker's well points the colour panel at it
@@ -7909,8 +8262,8 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     window.update(cx, |c, _, _| c.end_plugin(pane))?;
     draw(window, None, cx)?;
     eprintln!("wheel-gpui: the gallery in GPUI: {} components, {pages} pages, {} classes", ours.len(), classes.len());
-    Ok(json!({"components": ours.len(), "pages": pages, "classes": classes, "field": field, "pressed": pressed, "restarts": reloaded["restarts"],
-        "sorted": {"table": viewed, "by_title": sorted, "page_sorted": paged}, "modal": {"id": modal, "trigger": trigger, "sheet": sheet_png},
+    Ok(json!({"components": ours.len(), "pages": pages, "classes": classes, "field": field, "pressed": pressed, "focus": focus, "keys": keys, "taps": tapping, "gestures": gestures, "field_focus": field_focus, "sizing": sizing, "geometry": geometry, "restarts": reloaded["restarts"],
+        "sorted": {"table": viewed, "by_title": sorted, "page_sorted": paged}, "modal": {"id": modal, "trigger": trigger, "sheet": sheet_png, "half": half},
         "fits": {"rows": fit_rows.len(), "pane_width": body.2, "at_420": fits_png},
         "color_picker": {"id": color, "opened": opened, "picked": picked}, "share_link": {"id": share, "picker": shared},
         "date_time_input": {"id": date, "stepped": stepped, "typed": typed}, "sliders": {"dragged": bass, "to": dragged}}))
@@ -9945,7 +10298,7 @@ async fn older_server(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
     ensure!(older_view == json!({"server_offer": null, "connection": "incompatible", "spaces": []}), "the older window's state reads {older_view}");
     draw(older_window, Some(output.join("client-server-updated.png")), cx)?;
     let (stop_file, start_file) = (output.join("server.stop"), output.join("server.start"));
-    older_window.update(cx, |c, _, _| c.run_toast_action(&server_toast.actions[0].act))?;
+    older_window.update(cx, |c, _, cx| c.run_toast_action(&server_toast.actions[0].act, cx))?;
     let mut restart_log = None;
     for _ in 0..50 {
         pump(&mut older_connection, 100, &mut older_layouts, older_window, cx).await?;

@@ -248,7 +248,7 @@ enum TaskEnding {
         guard let end = task.end else { return "Ended" }
         if end.exitCode != nil && end.status != .completed { return end.label }
         guard end.endedMs > task.startedMs, task.startedMs > 0 else { return end.label }
-        return "\(end.label) · \(formatElapsed(Double(end.endedMs - task.startedMs) / 1000))"
+        return "\(end.label) · \(formatElapsed(seconds: Double(end.endedMs - task.startedMs) / 1000))"
     }
 
     static func tone(_ task: RunningTask) -> Racks.Tone {

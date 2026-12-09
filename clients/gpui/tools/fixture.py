@@ -96,6 +96,9 @@ def plugins_project(root):
     (project / 'embedded').mkdir()
     (project / 'embedded/index.html').write_text('<!doctype html><html><meta charset="utf-8"><title>Embedded artifact</title><h1>Embedded artifact</h1></html>')
     (project / 'wheel.toml').write_text('[artifacts.embedded]\npath="embedded"\n')
+    # The gallery's files (its test picture, spinner and video), where its page names them: `<cwd>/.wheel/plugins/gallery`.
+    (project / '.wheel/plugins').mkdir(parents=True)
+    (project / '.wheel/plugins/gallery').symlink_to(pathlib.Path(__file__).resolve().parents[3] / 'plugins/gallery')
     git = lambda *a: subprocess.run(['git', '-C', str(project), *a], check=True, capture_output=True)  # noqa: E731
     git('init', '-q', '-b', 'main')
     git('remote', 'add', 'origin', 'https://github.com/o/fixture.git')

@@ -7,6 +7,8 @@ enum PaneTile: Equatable {
     case asset(String)
     case letters(String)
     case browser
+    /// A Files pane (ADR-0068).
+    case files
 
     private static let agentAssets: Set<String> = ["claude", "codex", "pi"]
 
@@ -25,7 +27,7 @@ enum PaneTile: Equatable {
         case let .agent(_, harness, _): self = Self.agent(harness)
         case .web: self = .artifact
         case .browser: self = .browser
-        case .unknown: self = kind.plugin == nil ? .terminal : .plugin
+        case .unknown: self = kind.files != nil ? .files : kind.plugin == nil ? .terminal : .plugin
         }
     }
 
@@ -42,6 +44,10 @@ enum PaneTile: Equatable {
         case .browser:
             tile(size: size, background: Color(red: 47.0 / 255, green: 116.0 / 255, blue: 224.0 / 255)) {
                 Image(systemName: "globe").font(.system(size: size * 0.62)).foregroundStyle(.white)
+            }
+        case .files:
+            tile(size: size, background: Racks.Tone.surfaceRaised.color) {
+                Image(systemName: "folder").font(.system(size: size * 0.55)).foregroundStyle(Racks.Tone.textPrimary.color)
             }
         }
     }

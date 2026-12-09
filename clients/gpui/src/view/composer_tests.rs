@@ -12,7 +12,7 @@ pub(super) struct Rig {
 }
 
 fn leaf(id: &str, kind: &str, agent: Option<&str>) -> Leaf {
-    Leaf { id: id.into(), kind: kind.into(), label: id.into(), term: None, url: None, scope: None, agent: agent.map(str::to_owned), harness: agent.map(|_| "claude".to_owned()), name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, program: None }
+    Leaf { id: id.into(), kind: kind.into(), label: id.into(), term: None, url: None, scope: None, agent: agent.map(str::to_owned), harness: agent.map(|_| "claude".to_owned()), name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, program: None, files: None }
 }
 
 /// A client window over a space holding one agent pane, focused, as wheeld left it connected.
@@ -359,6 +359,22 @@ fn the_edit_menus_cut_and_copy_act_on_the_selection(cx: &mut TestAppContext) {
     rig.cx.dispatch_action(crate::main_menu::Cut);
     rig.cx.update(|window, cx| window.draw(cx).clear());
     assert_eq!(rig.draft(), "");
+}
+
+#[gpui::test]
+fn the_edit_menus_select_all_undo_and_redo_act_on_the_draft(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.typed("hello");
+    rig.cx.dispatch_action(crate::main_menu::Undo);
+    rig.cx.update(|window, cx| window.draw(cx).clear());
+    assert_eq!(rig.draft(), "", "Undo did not take the typing back");
+    rig.cx.dispatch_action(crate::main_menu::Redo);
+    rig.cx.update(|window, cx| window.draw(cx).clear());
+    assert_eq!(rig.draft(), "hello", "Redo did not put the typing back");
+    rig.cx.dispatch_action(crate::main_menu::SelectAll);
+    rig.cx.dispatch_action(crate::main_menu::Cut);
+    rig.cx.update(|window, cx| window.draw(cx).clear());
+    assert_eq!(rig.draft(), "", "Select All then Cut left text behind");
 }
 
 #[gpui::test]

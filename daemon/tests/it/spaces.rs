@@ -5312,6 +5312,68 @@ async fn get_file_serves_media_bytes_by_range_and_version_and_refuses_the_rest()
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_file_opened_in_another_app_is_read_whole_saved_back_and_streamed_from_a_signed_link() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let base = std::env::temp_dir().join(format!("wheel-openfile-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::write(base.join("notes.txt"), "hello").unwrap();
+    std::fs::write(base.join("clip.mp4"), b"0123456789").unwrap();
+    let dir = resolved(&base.to_string_lossy());
+    let (url, _daemon) = start_daemon(None).await;
+    let (address, token) = url.trim_start_matches("ws://").split_once("/ws?token=").unwrap();
+    let send = |head: String, body: &'static [u8]| {
+        let address = address.to_string();
+        async move {
+            let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+            stream.write_all(head.as_bytes()).await.unwrap();
+            stream.write_all(body).await.unwrap();
+            let mut reply = Vec::new();
+            stream.read_to_end(&mut reply).await.unwrap();
+            let split = reply.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+            (String::from_utf8_lossy(&reply[..split]).to_ascii_lowercase(), reply[split + 4..].to_vec())
+        }
+    };
+    let ask = |method: &str, target: &str, extra: &str, length: usize| {
+        format!("{method} {target} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {token}\r\nContent-Length: {length}\r\n{extra}Connection: close\r\n\r\n")
+    };
+    let notes = format!("{dir}/notes.txt").replace(' ', "%20");
+
+    // Any file, not only a picture, with any=1.
+    let (head, body) = send(ask("GET", &format!("/file?path={notes}&any=1"), "", 0), b"").await;
+    assert!(head.starts_with("http/1.1 200"), "{head}");
+    assert_eq!(body, b"hello");
+    let tag = head.lines().find_map(|l| l.strip_prefix("etag: ")).unwrap().to_string();
+
+    // A save back by absolute path needs the version read, and only rewrites a file that exists.
+    let (head, _) = send(ask("PUT", &format!("/file?path={notes}"), "", 3), b"new").await;
+    assert!(head.starts_with("http/1.1 428"), "no If-Match: {head}");
+    let (head, _) = send(ask("PUT", &format!("/file?path={notes}"), &format!("If-Match: {tag}\r\n"), 3), b"new").await;
+    assert!(head.starts_with("http/1.1 2"), "{head}");
+    assert_eq!(std::fs::read_to_string(base.join("notes.txt")).unwrap(), "new");
+    let (head, _) = send(ask("PUT", &format!("/file?path={notes}"), &format!("If-Match: {tag}\r\n"), 3), b"old").await;
+    assert!(head.starts_with("http/1.1 412"), "a stale version: {head}");
+    let (head, _) = send(ask("PUT", "/file?path=relative.txt", "If-Match: *\r\n", 1), b"x").await;
+    assert!(head.starts_with("http/1.1 400"), "{head}");
+    let (head, _) = send(ask("PUT", &format!("/file?path={dir}/none.txt").replace(' ', "%20"), "If-Match: *\r\n", 1), b"x").await;
+    assert!(head.starts_with("http/1.1 404"), "{head}");
+
+    // A signed link streams with no token, by range.
+    let (head, body) = send(ask("POST", &format!("/file/link?path={dir}/clip.mp4&any=1").replace(' ', "%20"), "", 0), b"").await;
+    assert!(head.starts_with("http/1.1 200"), "{head}");
+    let link = String::from_utf8(body).unwrap();
+    assert!(link.starts_with("/file/link/") && link.ends_with("/clip.mp4"), "{link}");
+    let plain = |target: &str, extra: &str| format!("GET {target} HTTP/1.1\r\nHost: {address}\r\n{extra}Connection: close\r\n\r\n");
+    let (head, body) = send(plain(&link, "Range: bytes=2-4\r\n"), b"").await;
+    assert!(head.starts_with("http/1.1 206"), "{head}");
+    assert_eq!(body, b"234");
+    assert!(send(plain("/file/link/0000/clip.mp4", ""), b"").await.0.starts_with("http/1.1 404"));
+    let (head, _) = send(format!("POST /file/link?path={notes}&any=1 HTTP/1.1\r\nHost: {address}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"), b"").await;
+    assert!(head.starts_with("http/1.1 401"), "signing needs the token: {head}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_files_pane_lists_reads_writes_and_watches_its_folder_and_nothing_outside_it() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let base = std::env::temp_dir().join(format!("wheel-filespane-test-{}", std::process::id()));

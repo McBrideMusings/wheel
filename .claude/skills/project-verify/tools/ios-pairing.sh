@@ -10,7 +10,7 @@
 # LAN or Tailscale address) makes the listener bind 0.0.0.0 and checks the pin over a connection
 # App Transport Security would refuse.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-SIM=~/.claude/tools/sim
+SIM=~/.local/share/kennel/vault/skills/swarm/tool/sim
 BUNDLE=com.piercemakes.wheel.phone
 HOST="${WHEEL_IOS_HOST:-127.0.0.1}"
 BIND=127.0.0.1; [ "$HOST" = 127.0.0.1 ] || BIND=0.0.0.0

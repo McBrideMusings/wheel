@@ -9,15 +9,16 @@
 //! that carry them name the `WheelMenu` context, which no element has, so they only label the
 //! menu and the client's own key handling stays the one place a key runs an action.
 //!
-//! Cut, Copy and Paste send `cut:`, `copy:` and `paste:` along the responder chain, so a web page
-//! or terminal holding the keyboard takes them as in Safari. While GPUI's view holds it, GPUI's
-//! app delegate answers them: it enables an item when the window handles its action and
-//! dispatches the action, and `view.rs` runs it as the typed ⌘X, ⌘C or ⌘V.
+//! Undo, Redo, Cut, Copy, Paste and Select All send `undo:`, `redo:`, `cut:`, `copy:`, `paste:` and
+//! `selectAll:` along the responder chain, so a web page or terminal holding the keyboard takes
+//! them as in Safari. While GPUI's view holds it, GPUI's app delegate answers them: it enables an
+//! item when the window handles its action and dispatches the action, and `view.rs` runs it as the
+//! typed key.
 use crate::keymap::{KeyChord, Keymap};
 use gpui::{App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType};
 use std::cell::{Cell, RefCell};
 
-gpui::actions!(edit, [Cut, Copy, Paste]);
+gpui::actions!(edit, [Undo, Redo, Cut, Copy, Paste, SelectAll]);
 gpui::actions!(wheel_app, [About, Hide, HideOthers, ShowAll, Quit, Minimize, Zoom, FullScreen]);
 
 /// One GPUI action per catalog action a menu lists: `action` and `binding` map a catalog id to it.
@@ -61,15 +62,21 @@ const VIEW: &[&str] = &[
 ];
 const WINDOW_PANES: &[&str] = &["focus-previous", "focus-next", "previous-space", "next-space"];
 
-/// The key each Edit action stands for, with ⌘ held.
-pub fn key(action: &dyn gpui::Action) -> Option<&'static str> {
+/// The key each Edit action stands for, with ⌘ held, and whether ⇧ is held too.
+pub fn key(action: &dyn gpui::Action) -> Option<(&'static str, bool)> {
     let any = action.as_any();
-    if any.is::<Cut>() {
-        Some("x")
+    if any.is::<Undo>() {
+        Some(("z", false))
+    } else if any.is::<Redo>() {
+        Some(("z", true))
+    } else if any.is::<Cut>() {
+        Some(("x", false))
     } else if any.is::<Copy>() {
-        Some("c")
+        Some(("c", false))
     } else if any.is::<Paste>() {
-        Some("v")
+        Some(("v", false))
+    } else if any.is::<SelectAll>() {
+        Some(("a", false))
     } else {
         None
     }
@@ -81,7 +88,14 @@ pub fn install(cx: &mut App) {
     if INSTALLED.replace(true) {
         return;
     }
-    cx.bind_keys([KeyBinding::new("cmd-x", Cut, None), KeyBinding::new("cmd-c", Copy, None), KeyBinding::new("cmd-v", Paste, None)]);
+    cx.bind_keys([
+        KeyBinding::new("cmd-z", Undo, None),
+        KeyBinding::new("cmd-shift-z", Redo, None),
+        KeyBinding::new("cmd-x", Cut, None),
+        KeyBinding::new("cmd-c", Copy, None),
+        KeyBinding::new("cmd-v", Paste, None),
+        KeyBinding::new("cmd-a", SelectAll, None),
+    ]);
     cx.on_action(|_: &About, cx| {
         cx.activate(true);
         // SAFETY: a standard AppKit action with no sender, on the main thread.
@@ -181,9 +195,13 @@ pub fn menus() -> Vec<Menu> {
         Menu::new("Wheel").items(app),
         Menu::new("File").items(items(FILE)),
         Menu::new("Edit").items([
+            MenuItem::os_action("Undo", Undo, OsAction::Undo),
+            MenuItem::os_action("Redo", Redo, OsAction::Redo),
+            MenuItem::separator(),
             MenuItem::os_action("Cut", Cut, OsAction::Cut),
             MenuItem::os_action("Copy", Copy, OsAction::Copy),
             MenuItem::os_action("Paste", Paste, OsAction::Paste),
+            MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
         ]),
         Menu::new("View").items(view),
         Menu::new("Window").items(window),

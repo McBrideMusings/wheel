@@ -18,7 +18,7 @@ public enum TaskFacts {
             if let tokens = task.tokens { parts.append(String(format: "%.1fk tokens", Double(tokens) / 1000)) }
         } else if let last = task.lastOutputMs {
             let ago = max(0, now.timeIntervalSince1970 - Double(last) / 1000)
-            parts.append("last output \(formatElapsed(ago)) ago")
+            parts.append("last output \(formatElapsed(seconds: ago)) ago")
         }
         if task.outputBytes > 0 { parts.append(ByteCountFormatter.string(fromByteCount: Int64(task.outputBytes), countStyle: .file)) }
         if let path = task.outputPath { parts.append(path) }

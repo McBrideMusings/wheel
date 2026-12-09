@@ -7,6 +7,9 @@ use crate::{actions::{self, Action}, command_palette::{CommandPalette, Item, Mod
 use gpui::Keystroke;
 use wheel_proto::{Dir, StartKind};
 
+/// Replacing a pane that runs nothing, asked only when it holds unsaved edits.
+const REPLACE_QUESTION: &str = "Did you mean to replace this pane?";
+
 /// A destructive step waiting on a yes: closing a pane or a space that runs something, or
 /// replacing what a pane runs. The window shows it as a sheet.
 #[derive(Clone, Debug, PartialEq)]
@@ -19,6 +22,8 @@ pub struct Confirmation {
     pub rows: Vec<(String, String)>,
     /// Where the popover points; none draws a centred sheet.
     pub anchor: Option<(f32, f32)>,
+    /// Files panes whose unsaved edits the step drops; a Save button saves them, then runs it.
+    pub save: Vec<String>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pending {
@@ -113,7 +118,7 @@ impl Client {
     /// pane itself is resolved when the key arrives.
     fn enabled(&self, id: &str, routing: bool) -> bool {
         let up = self.link == Link::Up;
-        let drawn = |kind: &str| matches!(kind, "empty" | "terminal" | "web" | "browser" | "agent" | "plugin");
+        let drawn = |kind: &str| matches!(kind, "empty" | "terminal" | "web" | "browser" | "agent" | "plugin" | "files");
         let has_pane = || if routing { self.space().is_some_and(|s| leaves_of(&s.root).iter().any(|l| drawn(&l.kind))) } else { self.focused_leaf().is_some_and(|l| drawn(&l.kind)) };
         let spaces = || self.session_spaces().len();
         match id {
@@ -428,7 +433,7 @@ impl Client {
     // Asking first
 
     pub(super) fn confirm(&mut self, title: &str, message: String, button: String, run: Pending) {
-        self.confirmation = Some(Confirmation { title: title.to_owned(), message, button, run, rows: vec![], anchor: None });
+        self.confirmation = Some(Confirmation { title: title.to_owned(), message, button, run, rows: vec![], anchor: None, save: vec![] });
         self.sync_overlay();
     }
     /// The sheet's answer: run the step on a yes, drop it either way.
@@ -439,10 +444,17 @@ impl Client {
             self.run_pending(pending.run);
         }
     }
+    /// The sheet's Save: save every Files pane it names, then run the step once all have saved.
+    pub fn answer_confirmation_save(&mut self, cx: &mut Context<Self>) {
+        let Some(pending) = self.confirmation.take_if(|c| !c.save.is_empty()) else { return };
+        self.sync_overlay();
+        self.files_save_then(pending.save, pending.run, cx);
+    }
     pub fn leaf(&self, pane: &str) -> Option<Leaf> {
         self.spaces.iter().flat_map(|s| s.shown()).find(|l| l.id == pane).cloned()
     }
-    /// The question replacing what a shell or an agent pane runs asks.
+    /// The question replacing what a shell or an agent pane runs asks; any other pane asks
+    /// `REPLACE_QUESTION`, only when it holds unsaved edits.
     fn ending_question(kind: &str) -> Option<&'static str> {
         match kind {
             "terminal" => Some("Kill this pane's shell?"),
@@ -466,7 +478,7 @@ impl Client {
     /// Show a terminal or a browser in `pane`, asking first when that ends what it runs.
     pub fn ask_set_kind(&mut self, pane: &str, new: NewPaneKind) {
         let Some(leaf) = self.leaf(pane) else { return };
-        let Some(title) = Self::ending_question(&leaf.kind) else { return self.set_kind(pane, new) };
+        let title = Self::ending_question(&leaf.kind).unwrap_or(REPLACE_QUESTION);
         let button = match new {
             NewPaneKind::Terminal => "Show Terminal",
             NewPaneKind::Browser => "Show Browser",
@@ -481,9 +493,7 @@ impl Client {
     pub fn ask_start_agent(&mut self, pane: &str, agent: &str) {
         let Some(leaf) = self.leaf(pane) else { return };
         let run = Pending::StartAgent(pane.to_owned(), agent.to_owned());
-        let Some(title) = Self::ending_question(&leaf.kind) else {
-            return self.run_pending(run);
-        };
+        let title = Self::ending_question(&leaf.kind).unwrap_or(REPLACE_QUESTION);
         let name = capitalized(agent);
         self.ask_ending(vec![pane.to_owned()], title, &format!("Start {name}"), run);
     }
@@ -501,6 +511,7 @@ impl Client {
             run: Pending::RemoveBuiltin(name.to_owned()),
             rows: vec![],
             anchor: None,
+            save: vec![],
         });
     }
     pub(super) fn run_pending(&mut self, run: Pending) {
@@ -951,7 +962,14 @@ pub fn confirmation_overlay(c: &Confirmation, marks: Vec<Option<gpui::Div>>, wid
     if !c.rows.is_empty() {
         card = card.child(list);
     }
-    card = card.child(div().flex().gap(px(8.)).mt(px(4.)).child(button("Cancel".into(), false, cx)).child(button(c.button.clone(), true, cx)));
+    let save = (!c.save.is_empty()).then(|| div().flex_1().h(px(28.)).flex().items_center().justify_center().rounded_full().cursor_pointer().font_weight(FontWeight::MEDIUM).bg(rgb(racks::SURFACE_CONTROL)).text_color(rgb(racks::TEXT_PRIMARY))
+        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+            this.answer_confirmation_save(cx);
+            cx.stop_propagation();
+            cx.notify();
+        }))
+        .child("Save"));
+    card = card.child(div().flex().gap(px(8.)).mt(px(4.)).child(button("Cancel".into(), false, cx)).child(button(c.button.clone(), true, cx)).children(save));
     let backdrop = div().absolute().left_0().top_0().w(px(width)).h(px(height));
     match c.anchor {
         // A popover under what was pressed, kept inside the window; a press outside cancels.

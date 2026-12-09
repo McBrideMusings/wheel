@@ -487,7 +487,7 @@ pub fn stop_reason_words(reason: &str) -> Option<String> {
     })
 }
 
-/// What a tool row shows (WheelKit's `ToolRowInfo`): a glyph for the kind of action, a sentence,
+/// What a tool row shows: a glyph for the kind of action, a sentence,
 /// the lines its diffs added and removed, and for a failed call the reason.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolRow {
@@ -513,9 +513,9 @@ impl ToolRow {
         } else {
             let (mut a, mut r) = (0, 0);
             for (_, old, new) in &diffs {
-                let (x, y) = line_counts(*old, new);
-                a += x;
-                r += y;
+                let counts = wheel_chat::line_counts(*old, new);
+                a += counts.added as usize;
+                r += counts.removed as usize;
             }
             (Some(a), Some(r))
         };
@@ -630,39 +630,6 @@ fn failure_reason(content: &[ToolContent]) -> Option<String> {
         }
     }
     None
-}
-
-/// The largest LCS table built; past it every differing line counts as changed (WheelKit's
-/// `LineDiff.tableLimit`).
-const TABLE_LIMIT: usize = 4_000_000;
-
-/// The lines added and removed going from `old` to `new`: the common prefix and suffix are
-/// dropped, then the longest common subsequence of what differs (what WheelKit's `LineDiff`
-/// counts).
-pub fn line_counts(old: Option<&str>, new: &str) -> (usize, usize) {
-    let a: Vec<&str> = old.map(|o| o.lines().collect()).unwrap_or_default();
-    let b: Vec<&str> = new.lines().collect();
-    let mut start = 0;
-    while start < a.len() && start < b.len() && a[start] == b[start] {
-        start += 1;
-    }
-    let (mut end_a, mut end_b) = (a.len(), b.len());
-    while end_a > start && end_b > start && a[end_a - 1] == b[end_b - 1] {
-        end_a -= 1;
-        end_b -= 1;
-    }
-    let (x, y) = (&a[start..end_a], &b[start..end_b]);
-    if x.len() * y.len() > TABLE_LIMIT {
-        return (y.len(), x.len());
-    }
-    let mut table = vec![vec![0usize; y.len() + 1]; x.len() + 1];
-    for i in (0..x.len()).rev() {
-        for j in (0..y.len()).rev() {
-            table[i][j] = if x[i] == y[j] { table[i + 1][j + 1] + 1 } else { table[i + 1][j].max(table[i][j + 1]) };
-        }
-    }
-    let common = table[0][0];
-    (y.len() - common, x.len() - common)
 }
 
 /// The person's words with the `<wheel-inbox>` block wheeld attaches for an orchestrator taken out
@@ -919,7 +886,6 @@ mod tests {
         let l = |title: &str, kind: &str| ToolRow::new(title, kind, "completed", &[], None).label;
         assert_eq!(l("Read src/model.go", "read"), "Read model.go");
         assert_eq!(l("Read src/dir/", "read"), "Read dir");
-        assert_eq!(line_counts(Some("a\nb\nc\nd\n"), "a\nx\nc\nd\ne\n"), (2, 1));
         assert_eq!(l("grep addSuggestions in src/model_test.go", "search"), "Searched for addSuggestions in model_test.go");
         assert_eq!(l("Find **/*.go", "search"), "Searched for files matching **/*.go");
         assert_eq!(l("Skill implement", "skill"), "Used the implement skill");

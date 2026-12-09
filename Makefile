@@ -48,6 +48,8 @@ test-scripts: ## The shell tests that need no daemon or app
 	bash $(ROOT)/tools/tests/snapshot-run.sh
 	bash $(ROOT)/tools/tests/linux-plugins.sh
 	bash $(ROOT)/tools/tests/linux-hosts.sh
+	bash $(ROOT)/tools/match-server-level.test.sh
+	bash $(ROOT)/clients/gpui/server/wheel-server.test.sh
 
 vet: ## Clippy with warnings as errors, and the workspace-hack current (cargo install --locked cargo-hakari)
 	cd $(ROOT) && cargo clippy --all-targets -- -D warnings

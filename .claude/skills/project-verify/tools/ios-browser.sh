@@ -14,7 +14,7 @@
 # simulator. WHEEL_IOS_HOST (default: the Mac's first non-loopback IPv4 address) is the address the
 # phone dials. WHEEL_SHOTS, when set, receives ios-browser-phone-page-{light,dark}.png.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-SIM=~/.claude/tools/sim
+SIM=~/.local/share/kennel/vault/skills/swarm/tool/sim
 BUNDLE=com.piercemakes.wheel.phone
 HOST="${WHEEL_IOS_HOST:-$(ifconfig | awk '/inet / && $2 != "127.0.0.1" { print $2; exit }')}"
 UDID=""

@@ -8,7 +8,8 @@
 # runs), and tools/swap-app.sh puts it in place: the running app is
 # stopped only for the two renames that swap the bundles, then relaunched. wheeld is left running:
 # it runs from a copy in Application Support, outside the bundle, so the stop never reaches it, and
-# the app offers a server restart itself when the bundled one differs (ADR-0020). Output also goes
+# the app offers a server restart itself when the bundled one differs (ADR-0020), except across a
+# compatibility level change, where match-server-level.sh restarts it (ADR-0070). Output also goes
 # to ~/Library/Logs/wheel/deploy-<variant>.log, which keeps the record when the pane that ran this
 # goes away with the app.
 set -euo pipefail
@@ -60,3 +61,5 @@ APP="$(tail -1 "$GPUI_LOG")"
 say "built $APP"
 
 bash "$ROOT/tools/swap-app.sh" "$APP" "$DEST"
+
+bash "$ROOT/tools/match-server-level.sh" "$DEST"
