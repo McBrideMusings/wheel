@@ -11,6 +11,7 @@ pub mod debug;
 pub mod dictation;
 pub mod earlier;
 pub mod focus;
+pub mod stream_pads;
 pub mod footer;
 pub mod grid_drop;
 pub mod header;

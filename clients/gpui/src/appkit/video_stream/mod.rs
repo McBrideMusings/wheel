@@ -9,6 +9,7 @@ pub mod frames;
 
 mod audio;
 mod controllers;
+pub use controllers::set_focus;
 mod decoder;
 
 use super::main_thread;
@@ -708,7 +709,13 @@ impl StreamEmbed {
         true
     }
 
-    /// Whether controller events go here: the stream takes input, is connected and its window is the key one.
+    /// The embed slot this stream sits in (`<pane>#<node>`).
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// Whether controller events may go here: the stream takes input, is connected and its window is the key one.
+    /// Which of those streams gets them is the focused pane's ([`wheel_gpui_core::stream_pads`]).
     fn wants_controllers(&self) -> bool {
         self.input.get() && self.link.borrow().is_some() && self.view.window().is_some_and(|w| w.isKeyWindow())
     }
