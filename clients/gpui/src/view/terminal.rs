@@ -264,6 +264,7 @@ impl Client {
                 }
             }
         }
+        self.native.stream_focus(self.focus.current.as_deref().filter(|_| self.handle.is_focused(window)));
         // Focus reports: the pane holding the keyboard now, against the last frame's.
         let keyboard = self.keyboard_target().filter(|f| drawn.contains(f) && self.handle.is_focused(window));
         if keyboard != self.terms.focused {

@@ -171,6 +171,89 @@ enum Command {
     /// The window's title-row buttons: list them or press one.
     #[command(subcommand)]
     Title(TitleCommand),
+    /// Plugin storage: the JSON values plugins save through wheeld, by plugin, scope and key,
+    /// for inspecting and testing them. A secret value shows as null.
+    #[command(subcommand)]
+    Store(StoreCommand),
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum StoreScopeArg {
+    Pane,
+    Space,
+    Folder,
+    Plugin,
+}
+
+/// Which plugin's values, in which scope.
+#[derive(clap::Args)]
+struct StoreAt {
+    /// The plugin's id.
+    plugin: String,
+    /// The scope: `pane`, `space`, `folder` or `plugin`.
+    #[arg(long, value_enum, default_value_t = StoreScopeArg::Plugin)]
+    scope: StoreScopeArg,
+    /// The pane id, space id or folder path the scope names. Default: the calling pane, its
+    /// space, or the current folder; a `plugin` scope takes none.
+    #[arg(long)]
+    id: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum StoreCommand {
+    /// Save a JSON value under a key, replacing what the key held.
+    Put {
+        #[command(flatten)]
+        at: StoreAt,
+        key: String,
+        /// The value, as JSON (`7`, `'"text"'`, `'{"a":1}'`).
+        value: String,
+        /// Keep the value from every pane and every client: get and list show it as null.
+        #[arg(long)]
+        secret: bool,
+        /// Delete the value this many seconds from now.
+        #[arg(long, value_name = "SECS")]
+        delete_after: Option<u64>,
+    },
+    /// Print the JSON value saved under a key. Exits 1 when none is saved.
+    Get {
+        #[command(flatten)]
+        at: StoreAt,
+        key: String,
+    },
+    /// List values, newest first: one `key<TAB>value` line each, and `next: <cursor>` on
+    /// stderr when there are more.
+    List {
+        #[command(flatten)]
+        at: StoreAt,
+        /// Only keys starting with this.
+        #[arg(long, default_value = "")]
+        prefix: String,
+        /// Values per page (50 when absent, at most 500).
+        #[arg(long)]
+        limit: Option<u32>,
+        /// Start after this cursor, from an earlier page's `next:`.
+        #[arg(long)]
+        cursor: Option<String>,
+        /// Print the page as JSON: `entries` (key, value, secret, delete_after, updated) and `cursor`.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete the value saved under a key. Exits 1 when none was saved.
+    Delete {
+        #[command(flatten)]
+        at: StoreAt,
+        key: String,
+    },
+    /// The number of values and their bytes for each plugin, scope and scope id.
+    Usage {
+        /// Only this plugin's.
+        #[arg(long)]
+        plugin: Option<String>,
+        /// Print the rows as JSON.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -5888,6 +5971,116 @@ async fn artifact_refresh(
     }
 }
 
+/// The plugin, scope and scope id a `wheel store` command names, its id defaulted from where
+/// the command runs.
+async fn store_at(conn: &mut Conn, at: StoreAt) -> Result<(String, wheel_proto::StoreScope, Option<String>), Fail> {
+    use wheel_proto::StoreScope;
+    let scope = match at.scope {
+        StoreScopeArg::Pane => StoreScope::Pane,
+        StoreScopeArg::Space => StoreScope::Space,
+        StoreScopeArg::Folder => StoreScope::Folder,
+        StoreScopeArg::Plugin => StoreScope::Plugin,
+    };
+    let id = match (scope, at.id) {
+        (_, Some(id)) => Some(id),
+        (StoreScope::Plugin, None) => None,
+        (StoreScope::Pane, None) => Some(
+            std::env::var("WHEEL_PANE").map_err(|_| Fail::Other("store --scope pane needs --id outside a pane".into()))?,
+        ),
+        (StoreScope::Space, None) => Some(
+            default_space(conn, None)
+                .await?
+                .ok_or_else(|| Fail::Other("store --scope space needs --id outside a space".into()))?,
+        ),
+        (StoreScope::Folder, None) => Some(
+            std::env::current_dir()
+                .map_err(|e| Fail::Other(format!("cannot read the current folder: {e}")))?
+                .to_string_lossy()
+                .into_owned(),
+        ),
+    };
+    Ok((at.plugin, scope, id))
+}
+
+/// `wheel store`: see [`StoreCommand`].
+async fn store(conn: &mut Conn, command: StoreCommand) -> Result<(), Fail> {
+    let req = conn.req();
+    match command {
+        StoreCommand::Put { at, key, value, secret, delete_after } => {
+            let value: serde_json::Value = serde_json::from_str(&value)
+                .map_err(|e| Fail::Other(format!("the value is not JSON ({e}); quote text as '\"text\"'")))?;
+            let (plugin, scope, scope_id) = store_at(conn, at).await?;
+            conn.call(
+                ClientMsg::StorePut { req: Some(req), plugin, scope, scope_id, key, value, secret, delete_after_secs: delete_after },
+                req,
+            )
+            .await?;
+            Ok(())
+        }
+        StoreCommand::Get { at, key } => {
+            let (plugin, scope, scope_id) = store_at(conn, at).await?;
+            let ServerMsg::StoreValue { entry, .. } = conn
+                .call(ClientMsg::StoreGet { req: Some(req), plugin, scope, scope_id, key: key.clone() }, req)
+                .await?
+            else {
+                return Err(Fail::Other("unexpected reply to store_get".into()));
+            };
+            let entry = entry.ok_or_else(|| Fail::Other(format!("{key} is not stored")))?;
+            if entry.secret {
+                eprintln!("{key} is secret: its value is withheld");
+            }
+            println!("{}", entry.value);
+            Ok(())
+        }
+        StoreCommand::List { at, prefix, limit, cursor, json } => {
+            let (plugin, scope, scope_id) = store_at(conn, at).await?;
+            let ServerMsg::StoreValues { entries, cursor, .. } = conn
+                .call(ClientMsg::StoreList { req: Some(req), plugin, scope, scope_id, prefix, limit, cursor }, req)
+                .await?
+            else {
+                return Err(Fail::Other("unexpected reply to store_list".into()));
+            };
+            if json {
+                let page = serde_json::json!({ "entries": entries, "cursor": cursor });
+                println!("{}", serde_json::to_string_pretty(&page).map_err(other)?);
+            } else {
+                for entry in &entries {
+                    println!("{}\t{}", entry.key, entry.value);
+                }
+                if let Some(cursor) = cursor {
+                    eprintln!("next: {cursor}");
+                }
+            }
+            Ok(())
+        }
+        StoreCommand::Delete { at, key } => {
+            let (plugin, scope, scope_id) = store_at(conn, at).await?;
+            let ServerMsg::StoreDeleted { deleted, .. } = conn
+                .call(ClientMsg::StoreDelete { req: Some(req), plugin, scope, scope_id, key: key.clone() }, req)
+                .await?
+            else {
+                return Err(Fail::Other("unexpected reply to store_delete".into()));
+            };
+            if deleted { Ok(()) } else { Err(Fail::Other(format!("{key} is not stored"))) }
+        }
+        StoreCommand::Usage { plugin, json } => {
+            let ServerMsg::StoreUsage { rows, .. } =
+                conn.call(ClientMsg::StoreUsage { req: Some(req), plugin }, req).await?
+            else {
+                return Err(Fail::Other("unexpected reply to store_usage".into()));
+            };
+            if json {
+                println!("{}", serde_json::to_string_pretty(&rows).map_err(other)?);
+            } else {
+                for r in &rows {
+                    println!("{}\t{}\t{}\t{} values\t{} bytes", r.plugin, r.scope.as_str(), r.scope_id, r.values, r.bytes);
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
 /// Print a web pane's stored page values; see `ArtifactCommand::State`.
 async fn artifact_state(
     conn: &mut Conn,
@@ -7764,6 +7957,7 @@ async fn run() -> ExitCode {
             }
             Command::Plugin(PluginCommand::Stream { pane, stream }) => plugin_stream(&mut conn, pane, stream).await,
             Command::Stream(command) => stream(&mut conn, command).await,
+            Command::Store(command) => store(&mut conn, command).await,
             Command::Title(TitleCommand::Ls { space, json }) => {
                 let space = default_space(&mut conn, space)
                     .await?

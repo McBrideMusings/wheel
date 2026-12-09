@@ -719,6 +719,10 @@ impl Host for PaneHost {
         }
     }
 
+    fn stream_focus(&self, pane: Option<&str>) {
+        super::video_stream::set_focus(pane);
+    }
+
     fn keymap(&self, chords: Vec<String>) {
         self.keys.keymap(chords);
     }
