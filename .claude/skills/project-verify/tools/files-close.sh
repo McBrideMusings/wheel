@@ -99,5 +99,24 @@ app_post "/pane/close?pane=$N" >/dev/null
 check "a clean Files pane closes with no question" wait_st ".panes[\"$N\"] == null" 10
 eq "no question was asked" "$(st "$C")" null
 
+# 8. A Files pane can be split or replaced (wheel-vta02.20): its menu offers the splits and Change Type, and
+# replacing a pane that holds unsaved edits asks first.
+N="$(new_pane e.txt)"
+check "e.txt opens again" wait_st ".panes[\"$N\"].files.open.path == \"e.txt\"" 20
+M=".panes[\"$N\"].menu"
+check "the Files pane's menu offers Split Right" wait_st "[$M[] | select(.id == \"split-right\" and .enabled)] | length == 1" 10
+check "the Files pane's menu offers Change Type ▸ Browser" wait_st "[$M[] | select(.id == \"kind:browser\" and .enabled)] | length == 1" 10
+dirty "$N" e.txt "replaced%20"
+app_post "/panemenu?action=run&pane=$N&item=kind:browser" >/dev/null
+check "Change Type on a pane with unsaved edits asks first" wait_st "$C.save == [\"$N\"]" 10
+key escape
+check "Cancel keeps the Files pane" wait_st "$C == null and .panes[\"$N\"].kind == \"files\"" 10
+app_post "/pane/focused?pane=$N" >/dev/null
+app_post "/action?id=pane-terminal" >/dev/null
+check "Show a Terminal in This Pane on it asks first" wait_st "$C.save == [\"$N\"]" 10
+key enter
+check "Don't Save replaces it with a terminal" wait_st ".panes[\"$N\"].kind == \"terminal\"" 10
+eq "the replaced edit never reached the disk" "$(cat "$D/e.txt")" "e original"
+
 check "the app is still up" app_get /state
 finish

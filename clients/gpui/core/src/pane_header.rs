@@ -124,7 +124,7 @@ impl Control {
 pub const LEVELS: std::ops::RangeInclusive<u8> = 0..=4;
 
 /// The pane kinds Settings sets a header up for, in its order.
-pub const KINDS: [&str; 5] = ["terminal", "agent", "web", "browser", "empty"];
+pub const KINDS: [&str; 6] = ["terminal", "agent", "web", "browser", "files", "empty"];
 
 /// The name a pane kind's header is set up under: one of `KINDS`, else `unknown`.
 pub fn kind_name(kind: &str) -> &str {

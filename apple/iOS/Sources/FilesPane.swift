@@ -440,7 +440,7 @@ private struct FileViewer: View {
                     .font(.headline).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 if case .text(readOnly: true) = files.shown {
-                    Text("Read-only: first 10 MB").font(.caption).foregroundStyle(.secondary)
+                    Text("Read-only: first 10 MB").font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("files read only")
                 } else if case .text = files.shown {
                     Button(files.saving ? "Saving…" : "Save") { files.save() }
                         .disabled(!files.edited || files.saving)
