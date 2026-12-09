@@ -66,7 +66,7 @@ impl Slot {
     }
 
     /// How a refusal names this slot and `key`.
-    fn refuse(&self, key: &str, why: impl std::fmt::Display) -> String {
+    pub(crate) fn refuse(&self, key: &str, why: impl std::fmt::Display) -> String {
         format!(
             "plugin {:?}, scope {} {:?}, key {key:?}: {why}",
             self.plugin,
@@ -74,6 +74,14 @@ impl Slot {
             self.scope_id
         )
     }
+}
+
+/// `entry` as a client or a pane may see it: a secret value is withheld.
+pub(crate) fn withhold_secret(mut entry: StoreEntry) -> StoreEntry {
+    if entry.secret {
+        entry.value = serde_json::Value::Null;
+    }
+    entry
 }
 
 pub(crate) struct Store {
@@ -303,6 +311,46 @@ impl Store {
     }
 
     /// Delete every value past its delete-after time; returns how many went.
+    /// Delete every plugin's values in one scope (a closed pane's, a deleted space's); returns how
+    /// many went.
+    pub(crate) fn forget_scope(&self, scope: StoreScope, scope_id: &str) -> Result<usize, String> {
+        self.conn()
+            .execute(
+                "DELETE FROM store_values WHERE scope = ?1 AND scope_id = ?2",
+                params![scope.as_str(), scope_id],
+            )
+            .map_err(|e| format!("scope {} {scope_id:?}: cannot delete its values: {e}", scope.as_str()))
+    }
+
+    /// Every slot of `plugin` that holds a value.
+    pub(crate) fn slots_of(&self, plugin: &str) -> Result<Vec<Slot>, String> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare_cached("SELECT DISTINCT scope, scope_id FROM store_values WHERE plugin = ?1")
+            .map_err(|e| format!("plugin {plugin:?}: cannot list its slots: {e}"))?;
+        let rows = stmt
+            .query_map(params![plugin], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+            .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
+            .map_err(|e| format!("plugin {plugin:?}: cannot list its slots: {e}"))?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(scope, scope_id)| {
+                let scope = serde_json::from_value(serde_json::Value::String(scope)).ok()?;
+                Some(Slot { plugin: plugin.to_string(), scope, scope_id })
+            })
+            .collect())
+    }
+
+    /// Delete every value in `slot`; returns how many went.
+    pub(crate) fn forget_slot(&self, slot: &Slot) -> Result<usize, String> {
+        self.conn()
+            .execute(
+                "DELETE FROM store_values WHERE plugin = ?1 AND scope = ?2 AND scope_id = ?3",
+                params![slot.plugin, slot.scope.as_str(), slot.scope_id],
+            )
+            .map_err(|e| slot.refuse("", format!("cannot delete its values: {e}")))
+    }
+
     pub(crate) fn sweep(&self) -> Result<usize, String> {
         self.conn()
             .execute(

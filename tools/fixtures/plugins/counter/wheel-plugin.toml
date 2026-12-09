@@ -1,0 +1,10 @@
+[plugin]
+id = "counter"
+version = "0.1.0"
+
+[[pane]]
+id = "main"
+title = "Counter"
+script = "main.luau"
+reads = ["wheel.store"]
+actions = ["wheel.store.put", "wheel.store.delete"]

@@ -67,6 +67,7 @@ mod settings_watch;
 mod task_output;
 mod skills;
 mod store;
+mod store_feed;
 mod submit;
 mod term_agents;
 mod term_stream;

@@ -1615,9 +1615,12 @@ impl AppState {
     fn close_locked(&self, spaces: &mut Spaces, index: usize) {
         let space = spaces.remove(index);
         self.streams.close_space(&space.id);
+        let mut gone = vec![(wheel_proto::StoreScope::Space, space.id.clone())];
         for (pane, kind) in space_panes(&space) {
             self.drop_content(pane, kind);
+            gone.push((wheel_proto::StoreScope::Pane, pane.to_string()));
         }
+        self.store_forget(gone);
         tracing::info!(space = %space.id, "space closed");
     }
 
@@ -1965,6 +1968,7 @@ impl AppState {
         let fresh = self.new_id('p');
         take_leaf(space, pane, &mut || fresh.clone());
         self.drop_content(pane, &kind);
+        self.store_forget(vec![(wheel_proto::StoreScope::Pane, pane.to_string())]);
         tracing::info!(space = %space.id, %pane, site = site.name(), "pane closed");
         if close_space && last {
             let id = space.id.clone();

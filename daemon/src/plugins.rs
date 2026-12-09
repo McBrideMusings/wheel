@@ -1068,6 +1068,7 @@ impl AppState {
         // The layout or a plugin folder changed: a pane may be gone, of another kind, or no
         // longer allowed a feed.
         let _ = self.grants_changed.send(());
+        self.plugin_census(false);
         let panes = plugin_panes_of(&self.spaces.lock().unwrap());
         {
             let mut seen = self.plugin_seen.lock().unwrap();
@@ -1151,6 +1152,7 @@ impl AppState {
     /// Something under a watched folder changed: re-point the watch (a folder may have appeared,
     /// or been removed and made again), then send what changed. A new watch does the read itself.
     fn plugin_files_changed(&self) {
+        self.plugin_census(true);
         if !self.plugin_sync() {
             self.plugin_broadcast_changes();
         }

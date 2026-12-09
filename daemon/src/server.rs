@@ -223,6 +223,9 @@ pub struct AppState {
     pub(crate) instance_dir: PathBuf,
     /// Plugin storage (`crate::store`), or why its file could not be opened.
     pub(crate) store: Result<Arc<crate::store::Queue>, String>,
+    /// The plugin packages in folders the last census found, by id: each id's package folders
+    /// (`crate::store_feed`), so a plugin whose folders go is known as removed.
+    pub(crate) plugin_census: Mutex<std::collections::BTreeMap<String, std::collections::BTreeSet<String>>>,
     /// This machine's `wheel.toml`: its settings and its `machine` artifact entries. `machine`
     /// artifacts' folders live beside it, so every project on this machine can open them.
     pub(crate) machine_file: PathBuf,
@@ -434,6 +437,7 @@ impl AppState {
         }
         Arc::new_cyclic(|me| AppState {
             store,
+            plugin_census: Default::default(),
             dirty_panes: Default::default(),
             logship,
             started: Instant::now(),
@@ -2288,9 +2292,11 @@ async fn handle(
             None
         }
         ClientMsg::StorePut { req, plugin, scope, scope_id, key, value, secret, delete_after_secs } => {
+            let hub = state.backends.hub.clone();
             spawn_store(state, out, req, peer, move |store| {
                 let slot = crate::store::Slot::new(&plugin, scope, scope_id.as_deref())?;
                 store.put(&slot, &key, &value, secret, delete_after_secs)?;
+                crate::store_feed::refresh(&hub, store, &slot);
                 Ok(Box::new(|req| ServerMsg::Ok { req }))
             });
             None
@@ -2298,7 +2304,7 @@ async fn handle(
         ClientMsg::StoreGet { req, plugin, scope, scope_id, key } => {
             spawn_store(state, out, req, peer, move |store| {
                 let slot = crate::store::Slot::new(&plugin, scope, scope_id.as_deref())?;
-                let entry = store.get(&slot, &key)?.map(withhold_secret);
+                let entry = store.get(&slot, &key)?.map(crate::store::withhold_secret);
                 Ok(Box::new(move |req| ServerMsg::StoreValue { req, entry }))
             });
             None
@@ -2307,15 +2313,17 @@ async fn handle(
             spawn_store(state, out, req, peer, move |store| {
                 let slot = crate::store::Slot::new(&plugin, scope, scope_id.as_deref())?;
                 let (entries, cursor) = store.list(&slot, &prefix, limit, cursor.as_deref())?;
-                let entries = entries.into_iter().map(withhold_secret).collect();
+                let entries = entries.into_iter().map(crate::store::withhold_secret).collect();
                 Ok(Box::new(move |req| ServerMsg::StoreValues { req, entries, cursor }))
             });
             None
         }
         ClientMsg::StoreDelete { req, plugin, scope, scope_id, key } => {
+            let hub = state.backends.hub.clone();
             spawn_store(state, out, req, peer, move |store| {
                 let slot = crate::store::Slot::new(&plugin, scope, scope_id.as_deref())?;
                 let deleted = store.delete(&slot, &key)?;
+                crate::store_feed::refresh(&hub, store, &slot);
                 Ok(Box::new(move |req| ServerMsg::StoreDeleted { req, deleted }))
             });
             None
@@ -3956,7 +3964,7 @@ struct FeedAddress {
 /// placeholder would take it for the feed's value (a pane shot cut before the posts arrive).
 async fn forward_feed(
     state: &AppState,
-    subscription: crate::backends::Subscription,
+    mut subscription: crate::backends::Subscription,
     (value, stale): (Option<serde_json::Value>, bool),
     mut rx: broadcast::Receiver<crate::backends::Update>,
     mut grants: broadcast::Receiver<()>,
@@ -3992,6 +4000,26 @@ async fn forward_feed(
                     tracing::warn!(pane = %at.pane, feed = %at.feed, %message, "feed subscription ended");
                     let _ = out.send(failed(at.req, message)).await;
                     return;
+                }
+                // A stored-value read follows its pane: moved to another space, or showing another
+                // plugin, the same params name another slot, so the read starts again on it.
+                if state.store_slot_moved(&at.pane, &at.feed, &at.params, subscription.params()) {
+                    match state.feed_subscribe(&at.pane, &at.feed, &at.params).await {
+                        Ok((fresh, value, stale, fresh_rx)) => {
+                            subscription = fresh;
+                            rx = fresh_rx;
+                            tracing::info!(pane = %at.pane, "store feed moved to the pane's new slot");
+                            if let Some(value) = value {
+                                if out.send(msg(reply.take(), Some(value), None, stale)).await.is_err() {
+                                    return;
+                                }
+                            }
+                        }
+                        Err(message) => {
+                            let _ = out.send(failed(at.req, message)).await;
+                            return;
+                        }
+                    }
                 }
                 continue;
             }
@@ -4079,13 +4107,6 @@ fn spawn_store(
 }
 
 /// A client op never carries a secret value: the entry says it is there, with a null value.
-fn withhold_secret(mut entry: wheel_proto::StoreEntry) -> wheel_proto::StoreEntry {
-    if entry.secret {
-        entry.value = serde_json::Value::Null;
-    }
-    entry
-}
-
 /// The error reply to a request that is not a terminal op.
 fn failed(req: Option<u64>, message: String) -> ServerMsg {
     ServerMsg::Error {

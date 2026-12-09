@@ -254,11 +254,11 @@ grep -q 'wheel.agent.send takes args {agent, text}; text is missing' "$T/notext.
   && pass "a send with no text is refused with what it takes" \
   || fail "a send with no text is refused: $(cat "$T/notext.err")"
 w plugin action "$PANE" wheel.agent.nope > /dev/null 2> "$T/nope.err"
-grep -q 'wheeld has no action wheel.agent.nope; it has wheel.agent.send, wheel.agent.answer' "$T/nope.err" \
+grep -q 'wheeld has no action wheel.agent.nope; it has wheel.agent.send, wheel.agent.answer, wheel.store.put, wheel.store.delete' "$T/nope.err" \
   && pass "an action wheeld lacks is refused with the ones it has" \
   || fail "an action wheeld lacks is refused: $(cat "$T/nope.err")"
 w plugin feed "$PANE" wheel.agent.nope --count 1 > /dev/null 2> "$T/nofeed.err"
-grep -q 'wheeld has no feed wheel.agent.nope; it has wheel.spaces, wheel.panes, wheel.agents, wheel.needs_you, wheel.agent.transcript, wheel.agent.status, wheel.agent.requests' "$T/nofeed.err" \
+grep -q 'wheeld has no feed wheel.agent.nope; it has wheel.spaces, wheel.panes, wheel.agents, wheel.needs_you, wheel.agent.transcript, wheel.agent.status, wheel.agent.requests, wheel.store' "$T/nofeed.err" \
   && pass "a wheel feed wheeld lacks is refused with the ones it has" \
   || fail "a wheel feed wheeld lacks is refused: $(cat "$T/nofeed.err")"
 
