@@ -95,6 +95,14 @@ final class FilesUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["files editor"].waitForExistence(timeout: 15), "app.ts opens in the editor")
         shot("ts")
         sync("ts")
+
+        // 9. A video shows in Quick Look.
+        app.buttons["files back"].tap()
+        app.buttons["file clip.mp4"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["files quick look"].waitForExistence(timeout: 15), "the video opens in Quick Look")
+        Thread.sleep(forTimeInterval: 2)
+        shot("video")
+        sync("video")
     }
 
     private func waitFor(_ timeout: TimeInterval = 10, _ condition: () -> Bool) -> Bool {

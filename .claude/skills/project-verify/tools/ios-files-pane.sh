@@ -46,6 +46,8 @@ open(sys.argv[1], "wb").write(out)
 EOF
 }
 make_pdf "$PROJ/doc.pdf" "Wheel PDF"
+# A 4 s H.264 clip with a tone: the phone shows it in Quick Look.
+ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=640x360:rate=24:duration=4 -f lavfi -i sine=frequency=440:duration=4 -pix_fmt yuv420p -c:v h264 -c:a aac -shortest "$PROJ/clip.mp4"
 g() { git -C "$PROJ" -c user.name=t -c user.email=t@t "$@"; }
 g init -q -b main && g add -A && g commit -q -m first
 W="$(w space new "$PROJ")"
@@ -56,7 +58,7 @@ check "the pane is a Files pane" test "$(w space ls | jq -r --arg p "$P1" '.. | 
 ios_ui_start FilesUITests/testFilesPane
 
 if step tree; then
-  check "phone.log records the folder listed" plog "files pane $P1: listed \"\": 6 entries"
+  check "phone.log records the folder listed" plog "files pane $P1: listed \"\": 7 entries"
   check "phone.log records sub listed" plog "files pane $P1: listed \"sub\": 1 entries"
   ack tree
 fi
@@ -104,5 +106,9 @@ fi
 if step ts; then
   check "phone.log records app.ts opened as text" plog "files pane $P1: opened app.ts as text"
   ack ts
+fi
+if step video; then
+  check "phone.log records the video in Quick Look" plog "files pane $P1: quick look clip.mp4"
+  ack video
 fi
 ios_ui_finish files
