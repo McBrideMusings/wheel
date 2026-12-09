@@ -29,8 +29,8 @@ pub const COMPONENTS: &[&str] = &[
 /// Every modifier name `Draw::modifier` applies; any other draws the warning marker.
 pub const MODIFIERS: &[&str] = &[
     "accessibilityLabel", "animation", "aspectRatio", "background", "clipShape", "containerRelativeFrame", "disabled", "dragGesture", "fixedSize", "focusable", "focused", "font", "fontWeight", "foregroundStyle", "frame",
-    "help", "hoverEffect", "keyboardShortcut", "layoutPriority", "lineLimit", "monospacedDigit", "multilineTextAlignment", "offset", "onExitCommand", "onGeometryChange", "onHover",
-    "onKeyPress", "opacity",
+    "gesture", "help", "hoverEffect", "keyboardShortcut", "layoutPriority", "lineLimit", "monospacedDigit", "multilineTextAlignment", "offset", "onExitCommand", "onGeometryChange", "onHover",
+    "onKeyPress", "onTapGesture", "opacity",
     "overlay", "padding", "pointerStyle", "resizable", "scaledToFill", "scaledToFit", "textCase", "textFieldStyle", "textSelection", "tint", "tracking", "truncationMode",
 ];
 
@@ -427,9 +427,9 @@ impl Draw<'_> {
             "Link" => {
                 let Some(dest) = n.string("destination").filter(|d| has_scheme(d)) else { return div().into_any_element() };
                 let title = n.string("title").unwrap_or(dest).to_owned();
-                let dest = dest.to_owned();
+                let (dest, pane) = (dest.to_owned(), self.pane.to_owned());
                 div().id(el_id(self.pane, &n.id, "link")).cursor_pointer().text_color(rgb(ACCENT)).child(title)
-                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&dest))).into_any_element()
+                    .on_click(cx.listener(move |this, _, _, cx| { this.plugin_taken(&pane); cx.open_url(&dest) })).into_any_element()
             }
             "ProgressView" => {
                 let title = n.string("title").unwrap_or("").to_owned();
@@ -528,6 +528,7 @@ impl Draw<'_> {
         }
         let (pane, id) = (self.pane.to_owned(), n.id.clone());
         b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+            this.plugin_taken(&pane);
             this.plugin_press(&pane, &id, cx);
             cx.notify();
         })).into_any_element()
@@ -744,6 +745,14 @@ impl Draw<'_> {
             },
             "aspectRatio" => match aspect_ratio(arg) { Some((ratio, mode)) => self.proportioned(n, i, el, ratio, mode, wide, fills), None => return Err(el) },
             "dragGesture" if arg.is_object() => self.drag_move(n, i, wrap(), el, cx),
+            "onTapGesture" => match tap_count(arg, "action") {
+                Some(count) => self.tap(n, i, count, tap_counts(n), format!("modifiers.{i}.onTapGesture.action"), false, wrap(), el, cx),
+                None => return Err(el),
+            },
+            "gesture" => match arg.as_object().filter(|g| g.len() == 1).and_then(|g| g.get("SpatialTapGesture")).and_then(|g| tap_count(g, "onEnded")) {
+                Some(count) => self.tap(n, i, count, tap_counts(n), format!("modifiers.{i}.gesture.SpatialTapGesture.onEnded"), true, wrap(), el, cx),
+                None => return Err(el),
+            },
             "focusable" => match arg.as_bool() {
                 Some(true) => self.focusable(n, i, wrap(), el, cx),
                 Some(false) => el,
@@ -865,6 +874,34 @@ impl Draw<'_> {
         d.child(recorded(self.pane, &format!("{}#focus", n.id), self.controls)).into_any_element()
     }
 
+    /// Modifier `i` of node `n`, a tap of `count` clicks around `el` in wrapper `d`, as SwiftUI's `onTapGesture(count:)`
+    /// and `SpatialTapGesture(count:)`: the click that completes the count, as the system's double-click interval
+    /// counts clicks, raises `key`, with `{x, y}`, where it landed in the view's own points, when `spatial`. A control
+    /// inside keeps its own click, as SwiftUI's does. A click that also completes a tap of a larger count on the same
+    /// view (`all` holds every count it has) belongs to that one alone. `<id>#tap<i>` records where it drew, for a check's click.
+    #[allow(clippy::too_many_arguments)]
+    fn tap(&self, n: &ViewNode, i: usize, count: usize, all: Vec<usize>, key: String, spatial: bool, d: gpui::Div, el: gpui::AnyElement, cx: &mut Context<Client>) -> gpui::AnyElement {
+        let origin = Rc::new(std::cell::Cell::new(gpui::Point::<Pixels>::default()));
+        let drawn = origin.clone();
+        let (pane, id) = (self.pane.to_owned(), n.id.clone());
+        let press = pane.clone();
+        d.relative().id(el_id(self.pane, &n.id, &format!("tap{i}"))).child(el)
+            .child(gpui::canvas(move |b, _, _| drawn.set(b.origin), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
+            .child(recorded(self.pane, &format!("{}#tap{i}", n.id), self.controls))
+            // A control inside marks the click it takes (`plugin_taken`) on its way up; each press starts unmarked.
+            .capture_any_mouse_down(cx.listener(move |this, _: &MouseDownEvent, _, _| this.plugin_untaken(&press)))
+            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                if this.plugin_taken_by_control(&pane) || !taps(e.click_count(), count) || all.iter().any(|a| *a > count && taps(e.click_count(), *a)) {
+                    return;
+                }
+                let at = e.position() - origin.get();
+                let context = if spatial { serde_json::json!({"x": f32::from(at.x), "y": f32::from(at.y)}) } else { serde_json::json!({}) };
+                this.plugin_raise(&pane, &id, &key, &context, cx);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
     /// Modifier `i` of node `n`, a `dragGesture`, around `el` in wrapper `d`: a drag moves the view with the pointer
     /// and its release raises `{x, y}`, the points moved, for the script to add to the view's `offset`. The view keeps
     /// its moved place until the script's modifiers change, so it does not jump back while the answer is on its way.
@@ -954,6 +991,31 @@ impl DragMove {
     fn answered_by(&self, mods: &Option<Json>) -> bool {
         self.from.is_none() && self.answered.is_some() && self.answered != *mods
     }
+}
+
+/// A tap gesture's count from its argument, `{count?, <closure>}` with `closure` an action table: SwiftUI's
+/// `count`, 1 when absent; None when the closure is missing or the count is not a whole number of at least 1.
+fn tap_count(arg: &Json, closure: &str) -> Option<usize> {
+    arg.get(closure).filter(|a| a.is_object())?;
+    match arg.get("count") {
+        None => Some(1),
+        Some(c) => c.as_f64().filter(|c| *c >= 1. && c.fract() == 0.).map(|c| c as usize),
+    }
+}
+
+/// The count of every tap gesture (`onTapGesture`, `SpatialTapGesture`) on node `n`.
+fn tap_counts(n: &ViewNode) -> Vec<usize> {
+    n.modifiers().filter_map(|m| match (m.get("onTapGesture"), m.get("gesture")) {
+        (Some(t), _) => tap_count(t, "action"),
+        (_, Some(g)) => g.get("SpatialTapGesture").and_then(|g| tap_count(g, "onEnded")),
+        _ => None,
+    }).collect()
+}
+
+/// Whether the click numbered `clicks` in a run of quick clicks completes a tap of `count`: every `count`th, so a
+/// single tap takes each click of a quick run and a double tap the second and fourth.
+fn taps(clicks: usize, count: usize) -> bool {
+    clicks % count == 0
 }
 
 /// SwiftUI's `DragGesture()` minimum distance: a press moves its view only past it.
@@ -1501,6 +1563,20 @@ mod tests {
         let pressed = super::DragMove { from: Some(gpui::point(px(5.), px(5.))), ..m };
         assert!(!pressed.answered_by(&None), "a press that is down keeps its move");
         assert!(!super::DragMove::default().answered_by(&None), "a view never released has nothing to give up");
+    }
+
+    /// A tap gesture reads SwiftUI's count (1 when absent) and refuses an argument SwiftUI has no overload for.
+    #[test]
+    fn a_tap_gesture_reads_swiftui_arguments() {
+        let j = |v: Json| super::tap_count(&v, "action");
+        assert_eq!(j(serde_json::json!({"action": {"type": "t"}})), Some(1));
+        assert_eq!(j(serde_json::json!({"count": 2, "action": {"type": "t"}})), Some(2));
+        assert_eq!(j(serde_json::json!({"count": 0, "action": {"type": "t"}})), None, "a count below 1");
+        assert_eq!(j(serde_json::json!({"count": 2.0, "action": {"type": "t"}})), Some(2), "a whole count sent as a float");
+        assert_eq!(j(serde_json::json!({"count": 1.5, "action": {"type": "t"}})), None, "a count that is not whole");
+        assert_eq!(j(serde_json::json!({"count": 2})), None, "no action");
+        assert!(super::taps(1, 1) && super::taps(3, 1), "a single tap takes every click of a quick run");
+        assert!(!super::taps(1, 2) && super::taps(2, 2) && !super::taps(3, 2) && super::taps(4, 2), "a double tap takes the second and fourth");
     }
 
     /// A press moves its view only past SwiftUI's 10 pt, so a click that wobbles a few points stays a click.

@@ -245,6 +245,19 @@ struct PaneModifiers: ViewModifier {
                 }
                 continue
             }
+            if name == "onTapGesture", let count = paneTapCount(arg, closure: "action") {
+                let keyPath = "modifiers.\(i).onTapGesture.action"
+                view = AnyView(view.onTapGesture(count: count) { tree.raise(node, keyPath) })
+                continue
+            }
+            if name == "gesture", let spatial = arg.dictionaryValue?["SpatialTapGesture"], arg.dictionaryValue?.count == 1,
+               let count = paneTapCount(spatial, closure: "onEnded") {
+                let keyPath = "modifiers.\(i).gesture.SpatialTapGesture.onEnded"
+                view = AnyView(view.gesture(SpatialTapGesture(count: count).onEnded { tap in
+                    tree.raise(node, keyPath, ["x": .number(tap.location.x), "y": .number(tap.location.y)])
+                }))
+                continue
+            }
             if name == "onExitCommand", arg.dictionaryValue != nil {
                 // SwiftUI has onExitCommand on macOS alone; the iPhone takes Escape through onKeyPress.
                 #if os(macOS)
@@ -494,6 +507,15 @@ func paneShortcut(_ arg: JSONValue) -> KeyboardShortcut? {
     guard let d = arg.dictionaryValue, let key = paneKey(d["key"]?.stringValue) else { return nil }
     guard let mods = d["modifiers"] else { return KeyboardShortcut(key, modifiers: .command) }
     return paneEventModifiers(mods).map { KeyboardShortcut(key, modifiers: $0) }
+}
+
+/// A tap gesture's `{count?, <closure>}`, `closure` an action table: SwiftUI's `count`, 1 when absent. Nil with no
+/// closure, or a count that is not a whole number of at least 1.
+func paneTapCount(_ arg: JSONValue, closure: String) -> Int? {
+    guard let d = arg.dictionaryValue, d[closure]?.dictionaryValue != nil else { return nil }
+    guard let c = d["count"] else { return 1 }
+    guard let n = c.numberValue, n >= 1, n == n.rounded() else { return nil }
+    return Int(n)
 }
 
 /// `onKeyPress = {keys?, characters?, phases?, action}`, as SwiftUI's `onKeyPress(keys:phases:action:)`,

@@ -34634,6 +34634,388 @@
                                         "fontWeight" : "semibold"
                                       }
                                     ],
+                                    "text" : "onTapGesture, SpatialTapGesture"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "onTapGesture: {count, action}, as SwiftUI's onTapGesture(count:perform:): action raised on the click that completes count (1 when absent), counted as the system's double-click interval says; gesture = {SpatialTapGesture = {count, onEnded}}: onEnded raised with x and y, where the tap landed in the view's own points; a control inside takes its own tap"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "align" : "start",
+                                    "children" : [
+                                      {
+                                        "children" : [
+                                          {
+                                            "component" : "Text",
+                                            "modifiers" : [
+                                              {
+                                                "padding" : 8
+                                              },
+                                              {
+                                                "background" : "controlBackground"
+                                              },
+                                              {
+                                                "clipShape" : {
+                                                  "cornerRadius" : 6
+                                                }
+                                              },
+                                              {
+                                                "onTapGesture" : {
+                                                  "action" : {
+                                                    "count" : 2,
+                                                    "type" : "tapped"
+                                                  },
+                                                  "count" : 2
+                                                }
+                                              },
+                                              {
+                                                "onTapGesture" : {
+                                                  "action" : {
+                                                    "count" : 1,
+                                                    "type" : "tapped"
+                                                  }
+                                                }
+                                              }
+                                            ],
+                                            "text" : "Tap or double-tap"
+                                          },
+                                          {
+                                            "children" : [
+                                              {
+                                                "component" : "Text",
+                                                "modifiers" : [
+                                                  {
+                                                    "font" : {
+                                                      "size" : 12
+                                                    }
+                                                  },
+                                                  {
+                                                    "foregroundStyle" : "secondary"
+                                                  },
+                                                  {
+                                                    "foregroundStyle" : "secondary"
+                                                  }
+                                                ],
+                                                "text" : "SpatialTapGesture: tap anywhere here"
+                                              }
+                                            ],
+                                            "component" : "Column",
+                                            "key" : "spatial-box",
+                                            "modifiers" : [
+                                              {
+                                                "frame" : {
+                                                  "height" : 36,
+                                                  "width" : 160
+                                                }
+                                              },
+                                              {
+                                                "background" : "controlBackground"
+                                              },
+                                              {
+                                                "clipShape" : {
+                                                  "cornerRadius" : 6
+                                                }
+                                              },
+                                              {
+                                                "gesture" : {
+                                                  "SpatialTapGesture" : {
+                                                    "onEnded" : {
+                                                      "type" : "spatial"
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        ],
+                                        "component" : "Row",
+                                        "justify" : "start"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "font" : {
+                                              "size" : 12
+                                            }
+                                          },
+                                          {
+                                            "foregroundStyle" : "secondary"
+                                          },
+                                          {
+                                            "foregroundStyle" : "secondary"
+                                          }
+                                        ],
+                                        "text" : "single taps: 0, double taps: 0, spatial tap at: none"
+                                      }
+                                    ],
+                                    "component" : "Column"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "onTapGesture, SpatialTapGesture"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "onTapGesture: {count, action}, as SwiftUI's onTapGesture(count:perform:): action raised on the click that completes count (1 when absent), counted as the system's double-click interval says; gesture = {SpatialTapGesture = {count, onEnded}}: onEnded raised with x and y, where the tap landed in the view's own points; a control inside takes its own tap"
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "padding" : 8
+                                          },
+                                          {
+                                            "background" : "controlBackground"
+                                          },
+                                          {
+                                            "clipShape" : {
+                                              "cornerRadius" : 6
+                                            }
+                                          },
+                                          {
+                                            "onTapGesture" : {
+                                              "action" : {
+                                                "count" : 2,
+                                                "type" : "tapped"
+                                              },
+                                              "count" : 2
+                                            }
+                                          },
+                                          {
+                                            "onTapGesture" : {
+                                              "action" : {
+                                                "count" : 1,
+                                                "type" : "tapped"
+                                              }
+                                            }
+                                          }
+                                        ],
+                                        "text" : "Tap or double-tap"
+                                      },
+                                      {
+                                        "children" : [
+                                          {
+                                            "component" : "Text",
+                                            "modifiers" : [
+                                              {
+                                                "font" : {
+                                                  "size" : 12
+                                                }
+                                              },
+                                              {
+                                                "foregroundStyle" : "secondary"
+                                              },
+                                              {
+                                                "foregroundStyle" : "secondary"
+                                              }
+                                            ],
+                                            "text" : "SpatialTapGesture: tap anywhere here"
+                                          }
+                                        ],
+                                        "component" : "Column",
+                                        "key" : "spatial-box",
+                                        "modifiers" : [
+                                          {
+                                            "frame" : {
+                                              "height" : 36,
+                                              "width" : 160
+                                            }
+                                          },
+                                          {
+                                            "background" : "controlBackground"
+                                          },
+                                          {
+                                            "clipShape" : {
+                                              "cornerRadius" : 6
+                                            }
+                                          },
+                                          {
+                                            "gesture" : {
+                                              "SpatialTapGesture" : {
+                                                "onEnded" : {
+                                                  "type" : "spatial"
+                                                }
+                                              }
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    ],
+                                    "component" : "Row",
+                                    "justify" : "start"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "single taps: 0, double taps: 0, spatial tap at: none"
+                                  }
+                                ],
+                                "component" : "Column"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
                                     "text" : "disabled"
                                   }
                                 ],

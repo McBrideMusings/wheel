@@ -7851,6 +7851,46 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
         cut(window, (body.0, row.1 - 12., body.2, row.3 + 40.), &keys_png, cx)?;
         json!({"box": label, "captions": seen, "picture": keys_png})
     };
+    // Case 6f (wheel-kldeg.5): onTapGesture(count:) and SpatialTapGesture. A click on the tap box raises its count 1
+    // tap, and a click the system counts as the second raises its count 2 tap alone; a click 30 points in and 10 down
+    // from the spatial box's corner raises that place.
+    let tapping = {
+        let caption = |p: &Value| p["components"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).find(|t| t.starts_with("single taps: ")).map(str::to_owned).unwrap_or_default();
+        let label = ours.iter().find(|(_, k, t)| k == "Text" && t == "Tap or double-tap").map(|(id, ..)| id.clone()).ok_or_else(|| anyhow::anyhow!("the gallery has no tap box"))?;
+        scroll_to(window, 0., cx)?;
+        let at = window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{label}#tap3")))?.ok_or_else(|| anyhow::anyhow!("GPUI drew no {label}#tap3"))?;
+        scroll_to(window, (at.1 - body.1 - 60.).max(0.), cx)?;
+        let click = |at: (f32, f32), clicks: usize, cx: &mut AsyncApp| -> Result<()> {
+            let at = gpui::point(gpui::px(at.0), gpui::px(at.1));
+            let (button, modifiers) = (gpui::MouseButton::Left, gpui::Modifiers::default());
+            gpui_input(window.into(), gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: at, pressed_button: None, modifiers }), cx)?;
+            gpui_input(window.into(), gpui::PlatformInput::MouseDown(gpui::MouseDownEvent { button, position: at, modifiers, click_count: clicks, first_mouse: false }), cx)?;
+            gpui_input(window.into(), gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { button, position: at, modifiers, click_count: clicks }), cx)?;
+            draw(window, None, cx)
+        };
+        let bounds = |id: String, cx: &mut AsyncApp| -> Result<(f32, f32, f32, f32)> {
+            draw(window, None, cx)?;
+            window.update(cx, |c, _, _| c.control_bounds(pane, &id))?.ok_or_else(|| anyhow::anyhow!("GPUI drew no {id}"))
+        };
+        let b = bounds(format!("{label}#tap3"), cx)?;
+        let mut seen = vec![];
+        for (clicks, want) in [(1, "single taps: 1, double taps: 0, spatial tap at: none"), (2, "single taps: 1, double taps: 1, spatial tap at: none")] {
+            click((b.0 + b.2 / 2., b.1 + b.3 / 2.), clicks, cx)?;
+            let got = caption(&preview(window, cx)?);
+            ensure!(got == want, "after click number {clicks} on the tap box the row should read {want:?}: {got:?}");
+            seen.push(got);
+        }
+        let spatial = window.update(cx, |c, _, _| c.controls_drawn(pane))?.into_iter().find(|(id, _)| id.ends_with("/=spatial-box#tap3")).map(|(id, _)| id)
+            .ok_or_else(|| anyhow::anyhow!("GPUI drew no spatial-box in the gallery"))?;
+        let s = bounds(spatial, cx)?;
+        click((s.0 + 30., s.1 + 10.), 1, cx)?;
+        let got = caption(&preview(window, cx)?);
+        ensure!(got == "single taps: 1, double taps: 1, spatial tap at: 30, 10", "a tap 30 across and 10 down in the spatial box should raise that place: {got:?}");
+        seen.push(got);
+        let png = output.join("gpui-gallery-taps.png");
+        cut(window, (body.0, b.1.min(s.1) - 12., body.2, b.3.max(s.3) + 60.), &png, cx)?;
+        json!({"captions": seen, "picture": png})
+    };
     // Case 6c (wheel-kldeg.1): the gallery's 486x1018 picture, resizable, in frame maxWidth and maxHeight infinity in a
     // 240x160 box. scaledToFit draws it whole and centred, 160 tall and 160 * 486 / 1018 wide; scaledToFill covers the box.
     let sizing = {
@@ -8123,7 +8163,7 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     window.update(cx, |c, _, _| c.end_plugin(pane))?;
     draw(window, None, cx)?;
     eprintln!("wheel-gpui: the gallery in GPUI: {} components, {pages} pages, {} classes", ours.len(), classes.len());
-    Ok(json!({"components": ours.len(), "pages": pages, "classes": classes, "field": field, "pressed": pressed, "focus": focus, "keys": keys, "sizing": sizing, "geometry": geometry, "restarts": reloaded["restarts"],
+    Ok(json!({"components": ours.len(), "pages": pages, "classes": classes, "field": field, "pressed": pressed, "focus": focus, "keys": keys, "taps": tapping, "sizing": sizing, "geometry": geometry, "restarts": reloaded["restarts"],
         "sorted": {"table": viewed, "by_title": sorted, "page_sorted": paged}, "modal": {"id": modal, "trigger": trigger, "sheet": sheet_png},
         "fits": {"rows": fit_rows.len(), "pane_width": body.2, "at_420": fits_png},
         "color_picker": {"id": color, "opened": opened, "picked": picked}, "share_link": {"id": share, "picker": shared},

@@ -129,6 +129,8 @@ pub struct PluginHost {
     /// The size each `onGeometryChange` view last raised, by node id and modifier, and each List's drawn size, by
     /// node id: the container a `containerRelativeFrame` inside it measures.
     pub(super) geometries: Rc<RefCell<HashMap<String, (f32, f32)>>>,
+    /// Whether a control took the click now going up the page, so a tap gesture around it raises nothing.
+    pub(super) taken: std::cell::Cell<bool>,
     pub(super) containers: Rc<RefCell<HashMap<String, (f32, f32)>>>,
     /// Each Table's list scroll, by node id.
     tables: RefCell<HashMap<String, gpui::UniformListScrollHandle>>,
@@ -724,6 +726,25 @@ impl Client {
     }
 
     // MARK: what the person (or a check) does
+
+    /// A control of plugin pane `pane` took the click going up the page: a tap gesture around it raises nothing for it.
+    pub(super) fn plugin_taken(&self, pane: &str) {
+        if let Some(h) = self.plugins.get(pane) {
+            h.taken.set(true);
+        }
+    }
+
+    /// A press begins in plugin pane `pane`: no control has taken it yet.
+    pub(super) fn plugin_untaken(&self, pane: &str) {
+        if let Some(h) = self.plugins.get(pane) {
+            h.taken.set(false);
+        }
+    }
+
+    /// Whether a control took the click that just went up the page of plugin pane `pane`.
+    pub(super) fn plugin_taken_by_control(&self, pane: &str) -> bool {
+        self.plugins.get(pane).is_some_and(|h| h.taken.get())
+    }
 
     /// Presses node `id` of previewed pane `pane` as its button would.
     pub fn plugin_press(&mut self, pane: &str, id: &str, cx: &mut App) -> bool {

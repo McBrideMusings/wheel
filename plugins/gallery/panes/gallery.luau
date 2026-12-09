@@ -534,6 +534,22 @@ local function modifiers_class(state, data)
                     return "last key: " .. state.last_key:get() .. ", bumps: " .. tostring(state.bumps:get())
                 end), "caption"),
             }, { align = "start" })),
+        mrow("onTapGesture, SpatialTapGesture", "onTapGesture: {count, action}, as SwiftUI's onTapGesture(count:perform:): action raised on the click that completes count (1 when absent), counted as the system's double-click interval says; gesture = {SpatialTapGesture = {count, onEnded}}: onEnded raised with x and y, where the tap landed in the view's own points; a control inside takes its own tap",
+            col({
+                row({
+                    mod("Tap or double-tap", { padding = 8 }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } },
+                        { onTapGesture = { count = 2, action = { type = "tapped", count = 2 } } },
+                        { onTapGesture = { action = { type = "tapped", count = 1 } } }),
+                    col({ secondary("SpatialTapGesture: tap anywhere here", "caption") }, { key = "spatial-box", modifiers = {
+                        { frame = { width = 160, height = 36 } }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } },
+                        { gesture = { SpatialTapGesture = { onEnded = { type = "spatial" } } } },
+                    } }),
+                }, { justify = "start" }),
+                secondary(ui.computed(function()
+                    local t, at = state.taps:get(), state.tap_at:get()
+                    return string.format("single taps: %d, double taps: %d, spatial tap at: %s", t.single, t.double, at)
+                end), "caption"),
+            }, { align = "start" })),
         mrow("disabled", "true", put("Button", nil, { child = txt("Disabled button"), action = act(), modifiers = { { disabled = true } } })),
         mrow("tint", "a colour name", put("Button", nil, { child = txt("Confirm"), variant = "primary", action = act(), modifiers = { { tint = "green" } } })),
         mrow("help, accessibilityLabel", "a string", put("Button", nil, { child = put("Icon", nil, { name = "play.fill" }), action = act(), modifiers = { { help = "Run build" }, { accessibilityLabel = "Run build" } } })),
@@ -922,6 +938,9 @@ local function init(previous)
     -- The key row: the last key its box took, and how often its shortcut Buttons were pressed.
     if not is_state(s.last_key) then s.last_key = ui.state("none") end
     if not is_state(s.bumps) then s.bumps = ui.state(0) end
+    -- The tap row: how often each tap count fired, and where its SpatialTapGesture box was last tapped.
+    if not is_state(s.taps) then s.taps = ui.state({ single = 0, double = 0 }) end
+    if not is_state(s.tap_at) then s.tap_at = ui.state("none") end
     -- The onGeometryChange row's box: the size the client last reported.
     if not is_state(s.geometry) then s.geometry = ui.state({ width = 0, height = 0 }) end
     if type(s.canvas) ~= "table" then s.canvas = { ox = 0, oy = 0, layout = { box = { x = POINTER_BOX.x, y = POINTER_BOX.y } } } end
@@ -945,6 +964,11 @@ local function update(state, msg)
         state.last_key:set(msg.key .. (if mods == "" then "" else " with " .. mods) .. " (" .. msg.phase .. ")")
     elseif msg.type == "exit" then
         state.last_key:set("exit command")
+    elseif msg.type == "tapped" then
+        local t = state.taps:get()
+        state.taps:set({ single = t.single + (if msg.count == 1 then 1 else 0), double = t.double + (if msg.count == 2 then 1 else 0) })
+    elseif msg.type == "spatial" then
+        state.tap_at:set(string.format("%g, %g", msg.x, msg.y))
     elseif msg.type == "bump" then
         state.bumps:set(state.bumps:get() + 1)
     elseif msg.type == "geometry" then
