@@ -150,7 +150,7 @@ while True:
 PYEOF
 }
 
-SPACE=$(w space new "$T/proj")
+SPACE=$(w space new --dir "$T/proj")
 PANE=$(w pane ls | awk -v s="$SPACE" '$1 == s {print $2; exit}')
 w pane kind "$PANE" plugin --plugin watcher --plugin-pane main > /dev/null
 AGENT_PANE=$(w pane split "$PANE" right)

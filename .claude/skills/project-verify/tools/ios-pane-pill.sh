@@ -15,7 +15,7 @@ printf '[remote]\nlisten = "127.0.0.1:%s"\n' "$RPORT" >>"$INST/wheel.toml"
 start_daemon --state-file "$SCR/spaces.json"
 
 mkdir -p "$SCR/wheel"
-S="$(w space new "$SCR/wheel")"
+S="$(w space new --dir "$SCR/wheel")"
 P1="$(w space ls | jq -r --arg s "$S" '[.spaces[] | select(.id==$s) | .root | .. | select(.node? == "pane")][0].id')"
 P2="$(w pane split "$P1" right)"
 P3="$(w pane split "$P2" right)"
@@ -43,7 +43,8 @@ for p in "$P1" "$P2" "$P3" "$P4"; do
   n=$((n + 1))
   if step "page-$n"; then
     expect_phone "a tap on item $n shows $p" "$p"
-    check "phone.log has the tap on $p" plog "pane pill: tap $p"
+    # The browser's page has no pill, so it is reached by a swipe, never a tap.
+    [ "$n" = 3 ] || check "phone.log has the tap on $p" plog "pane pill: tap $p"
     ack "page-$n"
   fi
 done
@@ -72,7 +73,7 @@ if step dotted; then
   ack dotted
 fi
 if step hit-area; then
-  expect_phone "the taps beside the items reached $P3" "$P3"
+  expect_phone "the taps beside the items reached $P4" "$P4"
   ack hit-area
 fi
 if step made; then

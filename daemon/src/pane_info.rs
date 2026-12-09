@@ -66,8 +66,11 @@ impl AppState {
     }
 
     /// The pane `name` means — a pane id, or an agent pane's agent name — its kind and its fields.
-    pub async fn pane_info(&self, name: &str) -> Result<(String, String, Vec<InfoField>, Option<PaneLogin>), String> {
-        let (pane, kind, space_cwd, site) = {
+    pub async fn pane_info(
+        &self,
+        name: &str,
+    ) -> Result<(String, String, Vec<InfoField>, Option<PaneLogin>), String> {
+        let (pane, kind, pane_cwd, site) = {
             let spaces = self.spaces.lock().unwrap();
             let found = spaces.spaces.iter().find_map(|space| {
                 space_panes(space)
@@ -77,7 +80,14 @@ impl AppState {
                             || matches!(kind, PaneKind::Agent { agent, .. } if agent == name)
                     })
                     .map(|(id, kind)| {
-                        (id.to_string(), kind.clone(), space.cwd.clone(), space.site_of(id))
+                        (
+                            id.to_string(),
+                            kind.clone(),
+                            space
+                                .pane_cwd(id)
+                                .map_or_else(crate::spaces::home_dir, str::to_string),
+                            space.site_of(id),
+                        )
                     })
             });
             found.ok_or_else(|| format!("no pane {name}"))?
@@ -161,22 +171,13 @@ impl AppState {
                     weekly,
                     "the weekly limit of the account whose login lives in Home",
                 ));
-                fields.push(field(
-                    "Directory",
-                    place.cwd.unwrap_or(space_cwd),
-                    "where the agent runs",
-                ));
+                fields.push(field("Directory", pane_cwd, "where the agent runs"));
                 ("agent", fields)
             }
-            PaneKind::Terminal {
-                term, cwd, agent, ..
-            } => {
+            PaneKind::Terminal { term, agent, .. } => {
                 let live = self.term(&term);
                 let foreground = live.as_ref().and_then(|t| t.foreground());
-                let directory = foreground
-                    .and_then(resume::process_cwd)
-                    .or(cwd)
-                    .unwrap_or(space_cwd);
+                let directory = foreground.and_then(resume::process_cwd).unwrap_or(pane_cwd);
                 let mut fields = vec![
                     pane_field,
                     field("Directory", directory, "where the shell is now"),
@@ -199,7 +200,7 @@ impl AppState {
             }
             PaneKind::Web { artifact, .. } => {
                 let folder = self
-                    .artifact_entry(&artifact, &space_cwd)
+                    .artifact_entry(&artifact, &pane_cwd)
                     .ok()
                     .flatten()
                     .and_then(|e| e.watch_dir())

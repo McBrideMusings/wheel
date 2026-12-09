@@ -15,11 +15,11 @@ start_daemon --state-file "$SCR/spaces.json"
 
 first_pane() { w space ls | jq -r --arg s "$1" '[.spaces[] | select(.id==$s) | .root | .. | select(.node? == "pane")][0].id'; }
 mkdir -p "$SCR/wheel" "$SCR/turnstile"
-S1="$(w space new "$SCR/wheel")"; P1="$(first_pane "$S1")"
+S1="$(w space new --dir "$SCR/wheel")"; P1="$(first_pane "$S1")"
 P2="$(w pane split "$P1" right)"
 w pane start "$P1" agent >/dev/null
 w pane start "$P2" terminal >/dev/null
-S2="$(w space new "$SCR/turnstile")"; P3="$(first_pane "$S2")"
+S2="$(w space new --dir "$SCR/turnstile")"; P3="$(first_pane "$S2")"
 w pane start "$P3" terminal >/dev/null
 for i in 1 2 3 4 5 6 7 8; do w agent send "$P1" "turn $i of a conversation long enough to scroll back through" >/dev/null 2>&1; sleep 1; done
 w pane focus "$P1" >/dev/null
@@ -32,7 +32,7 @@ SHELL=/bin/sh bg "$WHEELD" --listen "127.0.0.1:$PORT2" --support-dir "$INST2" --
 poll 15 test -s "$INST2/token"
 w2() { "$WHEEL" --url "ws://127.0.0.1:$PORT2/ws" --token-file "$INST2/token" "$@"; }
 poll 15 w2 space ls
-S3="$(w2 space new "$SCR/second")"
+S3="$(w2 space new --dir "$SCR/second")"
 Q="$(w2 space ls | jq -r --arg s "$S3" '[.spaces[] | select(.id==$s) | .root | .. | select(.node? == "pane")][0].id')"
 EXTRA=()
 for _ in $(seq 1 20); do [ "$Q" = "$P3" ] && break; EXTRA+=("$Q"); Q="$(w2 pane split "$Q" right)"; done

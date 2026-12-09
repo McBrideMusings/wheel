@@ -3,6 +3,7 @@
 //! wheeld exits. Each source's lines are stamped with the time they arrived, held for
 //! [`HOLD_MS`], emitted in order, appended to a file under the temp directory and kept in memory
 //! for `wheel stream tail`, `wheel status` and the streams page.
+use crate::spaces::SpaceDir;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::Write as _;
@@ -708,7 +709,7 @@ impl AppState {
             .spaces
             .iter()
             .find(|s| s.id == id)
-            .map(|s| (s.name.clone(), s.cwd.clone()))
+            .map(|s| (s.name.clone(), s.dir()))
             .ok_or(format!("no space {id}"))
     }
 

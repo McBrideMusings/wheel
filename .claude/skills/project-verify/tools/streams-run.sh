@@ -16,7 +16,7 @@ hup = { run = "sh -c \"trap '' HUP; echo holding; sleep 300\"" }
 EOF
 STATE="$SCR/spaces.json"
 start_daemon --state-file "$STATE"
-S="$(w space new "$PROJ")"
+S="$(w space new --dir "$PROJ")"
 
 panes() { w pane ls 2>/dev/null; }
 tail_t() { w stream tail t --space "$S" 2>/dev/null; }

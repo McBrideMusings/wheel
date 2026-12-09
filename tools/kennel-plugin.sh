@@ -54,10 +54,10 @@ for _ in $(seq 1 100); do
 done
 w() { "$WHEEL" --url "ws://127.0.0.1:$PORT/ws" --token-file "$T/support/token" "$@"; }
 
-SPACE=$(w space new "$T/proj")
+SPACE=$(w space new --dir "$T/proj")
 # The vault actions take a scope only when it is global or a space's folder, so both projects are spaces.
-w space new "$T/vproj" > /dev/null
-w space new "$T/vproj2" > /dev/null
+w space new --dir "$T/vproj" > /dev/null
+w space new --dir "$T/vproj2" > /dev/null
 PANE=$(w pane ls | awk -v s="$SPACE" '$1 == s {print $2; exit}')
 w pane kind "$PANE" plugin --plugin kennel --plugin-pane kennel > /dev/null
 echo "space $SPACE pane $PANE profile $PROFILE"

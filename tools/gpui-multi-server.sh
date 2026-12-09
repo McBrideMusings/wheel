@@ -90,8 +90,8 @@ AL=$(port); BL=$(port); BR=$(port); DEBUG=$(port)
 start "$T/a" "$AL"
 start "$T/b" "$BL" "$BR"
 B_ID=$(on "$T/b" "$BL" status --json | field "d['host']['id']")
-SA=$(on "$T/a" "$AL" space new "$T" --name only-on-a)
-SB=$(on "$T/b" "$BL" space new "$T" --name only-on-b)
+SA=$(on "$T/a" "$AL" space new --dir "$T" --name only-on-a)
+SB=$(on "$T/b" "$BL" space new --dir "$T" --name only-on-b)
 
 # launch_app <log> [args…]: the hidden app on A, its pid in APP_PID, waited on until its debug server answers.
 launch_app() {
@@ -166,6 +166,71 @@ LA=$(windows_of "$T/a" "$AL"); LB=$(windows_of "$T/b" "$BL")
 [ "$LA" = "1 $W1" ] && pass "closing $W3 drops only its view from A" || fail "after closing $W3, A lists: $LA"
 [ "$LB" = "1 $W2" ] && pass "B still lists $W2" || fail "after closing $W3, B lists: $LB"
 
+# The same palette accepts fuzzy commands and typed categories before entering folder browsing.
+debug POST "/palette?action=open&mode=root&window=$W1" >/dev/null
+local_palette() { debug GET "/state?window=$W1" | field "$1"; }
+[ "$(local_palette "d['palette'].get('rows')")" = "[]" ] && pass "the root palette opens neutral" || fail "the root palette showed results before input"
+debug POST "/palette?action=type&window=$W1&text=sidebar%20toggle" >/dev/null
+FUZZY_ROWS=$(local_palette "d['palette'].get('rows', [])")
+[[ "$FUZZY_ROWS" == "['action:toggle-sidebar'"* ]] && pass "reordered fuzzy terms find Toggle Sidebar" || fail "reordered fuzzy results: $FUZZY_ROWS"
+debug POST "/palette?action=type&window=$W1&text=%3F" >/dev/null
+[ "$(local_palette "'category:folders' in d['palette'].get('rows', [])")" = True ] && pass "typing ? discovers the Folders category" || fail "the root palette did not list Folders"
+debug POST "/palette?action=type&window=$W1&text=spaces%3A%20only-on-a" >/dev/null
+[ "$(local_palette "d['palette'].get('rows', [])")" = "['space:$SA']" ] && pass "a typed category narrows the search" || fail "typed Spaces category did not narrow the search"
+debug POST "/palette?action=close&window=$W1" >/dev/null
+
+# Open Folder uses the picker on both hosts and offers Finder only on the local Mac.
+debug POST "/action?id=open-folder&window=$W1" >/dev/null
+[ "$(debug GET "/state?window=$W1" | field "(d['palette'].get('query'), d['palette'].get('choose_in_finder'))")" = "('~/', True)" ] && pass "local Open Folder starts at home and offers Finder" || fail "local Open Folder did not show the picker with Finder"
+[ -n "${SHOTS:-}" ] && debug POST "/window/snapshot?window=$W1&path=$SHOTS/folder-picker-local.png" >/dev/null
+debug POST "/palette?action=close&window=$W1" >/dev/null
+
+# A remote window can browse and open a directory on B without invoking the Mac's folder panel.
+PROJECTS="$T/b/picker"
+NESTED="$PROJECTS/team/project"
+mkdir -p "$NESTED"
+picker() { debug GET "/state?window=$W2" | field "$1"; }
+debug POST "/action?id=open-folder&window=$W2" >/dev/null
+[ "$(picker "(d['palette'].get('query'), d['palette'].get('choose_in_finder'))")" = "('~/', False)" ] && pass "remote Open Folder starts at the host's home without Finder" || fail "remote Open Folder showed the wrong picker"
+debug POST "/palette?action=close&window=$W2" >/dev/null
+debug POST "/palette?action=open&mode=root&window=$W2" >/dev/null
+debug POST "/palette?action=type&window=$W2&text=$PROJECTS/" >/dev/null
+for _ in $(seq 1 50); do
+  [ "$(picker "d['palette'].get('rows', [])[:1]")" = "['folder:$PROJECTS/team']" ] && break
+  sleep 0.2
+done
+[ -n "${SHOTS:-}" ] && debug POST "/window/snapshot?window=$W2&path=$SHOTS/folder-picker.png" >/dev/null
+debug POST "/palette?action=run&window=$W2" >/dev/null
+for _ in $(seq 1 50); do
+  [ "$(picker "d['palette'].get('rows', [])[:1]")" = "['folder:$NESTED']" ] && break
+  sleep 0.2
+done
+[ "$(picker "d['palette'].get('query')")" = "$PROJECTS/team/" ] && [ "$(picker "d['active']")" = "$SB" ] && pass "choosing a remote folder browses deeper without creating a space" || fail "browsing a remote folder changed the active space or did not enter the folder"
+debug POST "/palette?action=run&window=$W2" >/dev/null
+for _ in $(seq 1 50); do
+  [ "$(picker "d['palette'].get('query')")" = "$NESTED/" ] && break
+  sleep 0.2
+done
+# An empty folder is still a destination, even when no child rows are available.
+for _ in $(seq 1 50); do
+  [ "$(picker "d['palette'].get('folder_to_open')")" = "$NESTED" ] && break
+  sleep 0.2
+done
+[ -n "${SHOTS:-}" ] && debug POST "/window/snapshot?window=$W2&path=$SHOTS/folder-picker-empty.png" >/dev/null
+debug POST "/key?window=$W2&keys=cmd%2Benter" >/dev/null
+for _ in $(seq 1 50); do
+  PICKED=$(picker "next((s['id'] for s in d['spaces'] if s['cwd'] == '$NESTED' and s['id'] == d['active']), '')")
+  [ -n "$PICKED" ] && break
+  sleep 0.2
+done
+if [ -n "$PICKED" ] && [ "$(picker "d['active']")" = "$PICKED" ] && ! on "$T/a" "$AL" space ls | grep -Fq "$NESTED"; then
+  pass "Open Folder creates and shows the nested space on B"
+else
+  fail "opening the nested remote folder did not create and focus a space on B"
+fi
+[ -z "$PICKED" ] || on "$T/b" "$BL" space close "$PICKED" >/dev/null
+debug POST "/palette?action=close&window=$W2" >/dev/null
+
 # Two servers: the session menu groups by server (wheel-2aln.9).
 for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "sum(1 for g in d['directory'] if g['up'])")" = 2 ] && break; sleep 0.2; done
 debug POST "/titlemenu?window=$W1&action=open&menu=session" > /dev/null
@@ -216,7 +281,7 @@ PY
 B_PID=${PIDS[1]}
 kill -STOP "$B_PID"
 debug POST "/sidebarpress?window=$W1&host=$B_ID&space=$SB" > /dev/null
-SA2=$(on "$T/a" "$AL" space new "$T" --name made-while-waiting)
+SA2=$(on "$T/a" "$AL" space new --dir "$T" --name made-while-waiting)
 for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "'$SA2' in [s['id'] for s in d['spaces']]")" = True ] && break; sleep 0.2; done
 [ "$(debug GET "/state?window=$W1" | field "(d['window_server'], '$SA2' in [s['id'] for s in d['spaces']])")" = "('local', True)" ] && pass "waiting on B, the window still hears A (a new space reached it)" || fail "waiting on B: $(debug GET "/state?window=$W1" | field "(d['window_server'], [s['id'] for s in d['spaces']])")"
 debug POST "/sidebarpress?window=$W1&host=local&space=$SA" > /dev/null
@@ -226,7 +291,7 @@ sleep 2
 # A focus request on A while the switch waits is not the person's choice: the switch goes on. A
 # second window, which has not loaded B either; it presses B's second space, so a first visit lands
 # on the space pressed.
-SB2=$(on "$T/b" "$BL" space new "$T" --name second-on-b)
+SB2=$(on "$T/b" "$BL" space new --dir "$T" --name second-on-b)
 debug POST "/action?id=new-window" > /dev/null
 W4=
 for _ in $(seq 1 50); do
@@ -455,7 +520,7 @@ fi
 
 # A little window is recorded as one, never also as a main window that a relaunch would open.
 saved_counts() { python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(len(d.get('windows', [])), len(d.get('littles', [])))" "$T/windows.json" 2>/dev/null; }
-SL=$(on "$T/a" "$AL" space new "$T" --name in-a-little-window)
+SL=$(on "$T/a" "$AL" space new --dir "$T" --name in-a-little-window)
 W=$(debug GET /state | field "d['window']")
 sleep 1
 read -r MAINS _ <<< "$(saved_counts)"

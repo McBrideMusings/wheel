@@ -49,6 +49,7 @@ test-scripts: ## The shell tests that need no daemon or app
 	bash $(ROOT)/tools/tests/linux-plugins.sh
 	bash $(ROOT)/tools/tests/linux-hosts.sh
 	bash $(ROOT)/tools/match-server-level.test.sh
+	bash $(ROOT)/tools/detached.test.sh
 	bash $(ROOT)/clients/gpui/server/wheel-server.test.sh
 
 vet: ## Clippy with warnings as errors, and the workspace-hack current (cargo install --locked cargo-hakari)
@@ -61,17 +62,24 @@ fmt: ## Format the Rust tree
 kill: ## Stop a wheeld left running by `make dev`
 	-pkill -f '$(ROOT)/target/debug/wheeld'
 
+# A deploy runs detached (tools/detached.sh): its compat-level step re-executes wheeld, which ends
+# the agent that started the deploy, and the host restarts and plugin installs still have to run.
 # Each deploy builds a snapshot of this checkout taken when it starts (tools/snapshot-run.sh), so a
 # commit landed mid-build never reaches the bundle; the snapshot runs the matching snapshot-* target.
 deploy-client: ## Build the GPUI client and install it as /Applications/Wheel.app, then deploy-linux; the Mac's wheeld keeps running
-	bash $(ROOT)/tools/snapshot-run.sh release $(MAKE) snapshot-deploy-client
+	bash $(ROOT)/tools/detached.sh $(HOME)/Library/Logs/wheel/deploy-client.log bash $(ROOT)/tools/snapshot-run.sh release $(MAKE) snapshot-deploy-client
 
+# The hosts are built and staged before the app is swapped and restarted right after it, so a
+# deploy that raises the compat level leaves the new app facing an old host for seconds, not for
+# the length of the Linux build (the app shows "incompatible" for that host's windows until then).
 snapshot-deploy-client:
+	bash $(ROOT)/tools/linux-server.sh deploy
 	bash $(ROOT)/tools/install-app.sh release
-	$(MAKE) snapshot-deploy-linux
+	bash $(ROOT)/tools/linux-server.sh restart
+	bash $(ROOT)/tools/linux-server.sh plugins
 
 deploy-dev: ## Build the dev GPUI client (DEV icon, .dev id, its own wheeld) and install it as /Applications/Wheel Dev.app
-	bash $(ROOT)/tools/snapshot-run.sh dev $(MAKE) snapshot-deploy-dev
+	bash $(ROOT)/tools/detached.sh $(HOME)/Library/Logs/wheel/deploy-dev-run.log bash $(ROOT)/tools/snapshot-run.sh dev $(MAKE) snapshot-deploy-dev
 
 snapshot-deploy-dev:
 	bash $(ROOT)/tools/install-app.sh dev

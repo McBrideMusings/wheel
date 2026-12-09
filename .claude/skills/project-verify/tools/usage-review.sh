@@ -34,7 +34,7 @@ check "the fake relay listens" poll 50 bash -c "(exec 3<>/dev/tcp/127.0.0.1/$RPO
 mkdir -p "$SCR/proj"
 printf '[artifacts.usage-review]\npath = "%s/artifacts/usage-review"\ncommand = "%s/artifacts/usage-review/refresh.sh"\nevery = 3600\n' "$REPO" "$REPO" >>"$INST/wheel.toml"
 RELAY_URL="http://127.0.0.1:$RPORT" RELAY_API_KEY=relay-key start_daemon --state-file "$SCR/spaces.json"
-w space new "$SCR/proj" >/dev/null
+w space new --dir "$SCR/proj" >/dev/null
 P="$(w space ls | jget spaces.0.root.id)"
 B="$(BASE)/artifacts/$P"
 DATA="$INST/panes/$P/review.json"

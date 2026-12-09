@@ -46,7 +46,7 @@ done
 w() { env -u WHEEL_SPACE -u WHEEL_PANE "$WHEEL" --url "ws://127.0.0.1:$PORT/ws" --token-file "$T/support/token" "$@"; }
 AUTH="Authorization: Bearer $(cat "$T/support/token")"
 
-SPACE=$(w space new "$T/proj")
+SPACE=$(w space new --dir "$T/proj")
 TERM_PANE=$(w pane ls | awk -v s="$SPACE" '$1 == s {print $2; exit}')
 AGENT=$(w pane split "$TERM_PANE" right)
 w pane start "$AGENT" agent --agent claude > "$T/start.txt" 2>&1

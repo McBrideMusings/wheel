@@ -31,7 +31,7 @@ trap 'kill "$SITE_PID" 2>/dev/null; ios_cleanup' EXIT
 check "the page serves on 127.0.0.1:$SPORT" poll 20 curl -sf "http://127.0.0.1:$SPORT/"
 
 mkdir -p "$SCR/proj"
-S="$(w space new "$SCR/proj")"
+S="$(w space new --dir "$SCR/proj")"
 P1="$(w space ls | jq -r --arg s "$S" '[.spaces[] | select(.id==$s) | .root | .. | select(.node? == "pane")][0].id')"
 w pane kind "$P1" browser --page "http://localhost:$SPORT/index.html" >/dev/null
 w pane focus "$P1" >/dev/null

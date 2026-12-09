@@ -45,7 +45,7 @@ done
 w() { env -u WHEEL_SPACE -u WHEEL_PANE "$WHEEL" --url "ws://127.0.0.1:$PORT/ws" --token-file "$T/support/token" "$@"; }
 AUTH="Authorization: Bearer $(cat "$T/support/token")"
 
-SPACE=$(w space new "$T/proj")
+SPACE=$(w space new --dir "$T/proj")
 LEFT=$(w pane ls | awk -v s="$SPACE" '$1 == s {print $2; exit}')
 RIGHT=$(w pane split "$LEFT" right)
 THIRD=$(w pane split "$RIGHT" down)

@@ -11,7 +11,7 @@ printf '[artifacts.site]\npath = "site"\n' >"$PROJ/wheel.toml"
 use_fake_agent
 start_daemon
 
-w space new "$PROJ" >/dev/null
+w space new --dir "$PROJ" >/dev/null
 sleep 1
 nthreads() { ps -M -p "$DPID" | tail -n +2 | wc -l | tr -d ' '; }
 before="$(nthreads)"

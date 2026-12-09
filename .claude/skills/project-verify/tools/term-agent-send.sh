@@ -28,7 +28,7 @@ mkdir -p "$PROJ"
 # The fake half reads conversations from a home of its own; real Codex below uses the person's.
 export CODEX_HOME="$SCR/codexhome"
 start_daemon
-w space new "$PROJ" >/dev/null
+w space new --dir "$PROJ" >/dev/null
 P="$(w space ls | jget spaces.0.root.id)"
 w pane start "$P" terminal >/dev/null
 sleep 1
@@ -112,7 +112,7 @@ command -v codex >/dev/null || { echo "needs codex on PATH for REAL=1" >&2; fini
 stop_daemon
 unset CODEX_HOME
 DAEMON_SHELL=/bin/zsh start_daemon
-w space new "$PROJ" >/dev/null
+w space new --dir "$PROJ" >/dev/null
 P="$(w space ls | jget spaces.0.root.id)"
 w pane start "$P" terminal >/dev/null
 sleep 2

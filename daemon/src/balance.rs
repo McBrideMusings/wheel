@@ -182,7 +182,16 @@ mod tests {
     use wheel_proto::{Axis, Dir, Node, PaneKind};
 
     fn leaf(id: &str) -> Node {
-        Node::Pane { id: id.into(), status: None, work: None, name: None, title: None, quiet: false, kind: PaneKind::empty() }
+        Node::Pane {
+            id: id.into(),
+            status: None,
+            work: None,
+            name: None,
+            title: None,
+            quiet: false,
+            cwd: None,
+            kind: PaneKind::empty(),
+        }
     }
 
     /// Each pane's left, width, top and height as thousandths of the tree.

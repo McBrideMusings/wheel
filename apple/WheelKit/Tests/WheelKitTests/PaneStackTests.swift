@@ -7,7 +7,7 @@ struct PaneStackTests {
         for i in 1..<max(panes, 1) {
             node = .split(id: "s\(i)", axis: .horizontal, ratio: 0.5, a: node, b: .pane(id: "p\(i)", kind: .empty))
         }
-        return SpaceInfo(id: "s", name: "s", cwd: "/", root: node, focus: "p0")
+        return SpaceInfo(id: "s", name: "s", root: node, focus: "p0")
     }
 
     @Test func oneTwoThreeAndFivePanesDrawOneTwoThreeAndFourLayers() {

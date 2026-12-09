@@ -5,7 +5,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 start_daemon --state-file "$SCR/spaces.json"
 mkdir -p "$SCR/proj"
-w space new "$SCR/proj" >/dev/null
+w space new --dir "$SCR/proj" >/dev/null
 P="$(w space ls | jget spaces.0.root.id)"
 S="$(w space ls | jget spaces.0.id)"
 B="$(BASE)/artifacts/$P"

@@ -56,7 +56,7 @@ struct PaneStatusTests {
         #expect(pane == "p2")
         #expect(status == .stopped)
         #expect(spaceStatus == .stopped)
-        let before = SpaceInfo(id: "s1", name: "s1", cwd: "/tmp", root: .pane(id: "p2", kind: .empty), focus: "p2",
+        let before = SpaceInfo(id: "s1", name: "s1", root: .pane(id: "p2", kind: .empty), focus: "p2",
                                status: .working(), paneStatuses: ["p2": .working()])
         let after = before.applying(pane: pane, status: status, spaceStatus: spaceStatus)
         #expect(after.status == .stopped)
@@ -68,10 +68,10 @@ struct PaneStatusTests {
     }
 
     @Test func aLayoutBroadcastKeepsTheStatusesOfPanesStillThere() {
-        let old = SpaceInfo(id: "s1", name: "s1", cwd: "/tmp",
+        let old = SpaceInfo(id: "s1", name: "s1",
                             root: .split(id: "x1", axis: .horizontal, ratio: 0.5, a: .pane(id: "p1", kind: .empty), b: .pane(id: "p2", kind: .empty)),
                             focus: "p1", status: .idle, paneStatuses: ["p1": .idle, "p2": .idle])
-        let new = SpaceInfo(id: "s1", name: "s1", cwd: "/tmp", root: .pane(id: "p1", kind: .empty), focus: "p1")
+        let new = SpaceInfo(id: "s1", name: "s1", root: .pane(id: "p1", kind: .empty), focus: "p1")
         let kept = new.keepingStatuses(of: old)
         #expect(kept.status == .idle)
         #expect(kept.paneStatuses == ["p1": .idle])
@@ -87,7 +87,7 @@ struct PaneStatusTests {
     @Test func aSpaceDrawsOneMarkPerAgentMostUrgentFirstAndCountsTheRest() {
         func pane(_ n: Int) -> Node { .pane(id: "p\(n)", kind: .empty) }
         let root = Node.split(id: "x", axis: .horizontal, ratio: 0.5, a: pane(1), b: .split(id: "y", axis: .horizontal, ratio: 0.5, a: pane(2), b: .split(id: "z", axis: .horizontal, ratio: 0.5, a: pane(3), b: .split(id: "w", axis: .horizontal, ratio: 0.5, a: pane(4), b: .split(id: "v", axis: .horizontal, ratio: 0.5, a: pane(5), b: pane(6))))))
-        let space = SpaceInfo(id: "s1", name: "s1", cwd: "/tmp", root: root, focus: "p1", status: .needsYou(waiting: 1),
+        let space = SpaceInfo(id: "s1", name: "s1", root: root, focus: "p1", status: .needsYou(waiting: 1),
                               paneStatuses: ["p1": .idle, "p2": .working(), "p3": .needsYou(waiting: 1), "p4": .working(), "p5": .stopped, "p6": .idle])
         let all = space.agentStatuses(shown: Set(StatusRank.allCases))
         #expect(all.marks == [.needsYou(waiting: 1), .stopped, .working(), .working()])

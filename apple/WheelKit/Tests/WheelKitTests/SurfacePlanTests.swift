@@ -3,7 +3,7 @@ import Testing
 
 struct SurfacePlanTests {
     private func space(_ id: String, focus: String, _ root: Node) -> SpaceInfo {
-        SpaceInfo(id: id, name: id, cwd: "/tmp", root: root, focus: focus)
+        SpaceInfo(id: id, name: id, root: root, focus: focus)
     }
 
     /// s1 shows p1 (t1) | p2 (empty); s2 shows p3 (t3).

@@ -9,7 +9,7 @@ start_daemon --state-file "$STATE"
 
 ls_field() { w space ls | jget "$1"; }
 
-eq "space new prints s1" "$(w space new "$PROJ")" "s1"
+eq "space new prints s1" "$(w space new --dir "$PROJ")" "s1"
 eq "one space" "$(ls_field spaces)" "1"
 eq "the space is named for its directory" "$(ls_field spaces.0.name)" "proj"
 check "the listing has no active space" test -z "$(ls_field active)"
@@ -47,7 +47,7 @@ has_log "pane kind" "log: pane kind"
 has_log "split ratio" "log: split ratio"
 
 # Closing a pane lets its sibling take its place.
-w space new "$PROJ" >/dev/null
+w space new --dir "$PROJ" >/dev/null
 P1="$(w space ls | jget spaces.1.root.id)"
 P2="$(w pane split "$P1" right)"     # P1 | P2
 P3="$(w pane split "$P2" down)"      # P1 | (P2 / P3)
@@ -55,7 +55,7 @@ w pane close "$P3" >/dev/null
 eq "A | (B / C), C closed: B is on the right" "$(w space ls | jget spaces.1.root.b.id)" "$P2"
 has_log "pane closed" "log: pane closed"
 
-w space new "$PROJ" >/dev/null
+w space new --dir "$PROJ" >/dev/null
 Q1="$(w space ls | jget spaces.2.root.id)"
 Q3="$(w pane split "$Q1" right)"     # Q1 | Q3
 Q2="$(w pane split "$Q1" down)"      # (Q1 / Q2) | Q3
@@ -80,14 +80,14 @@ has_log "pty killed" "log: pty killed when a terminal pane closes"
 stop_daemon
 rm -f "$STATE"
 start_daemon --state-file "$STATE"
-w space new "$PROJ" >/dev/null
+w space new --dir "$PROJ" >/dev/null
 stop_daemon
 sed -i '' 's/"kind": "empty"/"kind": "hologram", "depth": 3/' "$STATE"
 start_daemon --state-file "$STATE"
 HP="$(w space ls | jget spaces.0.root.id)"
 eq "the unknown kind is shown unchanged (kind)" "$(w space ls | jget spaces.0.root.kind)" "hologram"
 eq "the unknown kind is shown unchanged (depth)" "$(w space ls | jget spaces.0.root.depth)" "3"
-w space new "$PROJ" >/dev/null
+w space new --dir "$PROJ" >/dev/null
 check "still in the file after another change" grep -q hologram "$STATE"
 has_log "unknown pane kind; kept as is.*kind=hologram" "log: unknown pane kind; kept as is"
 expect_exit 0 "pane kind p -> terminal exits 0" w pane kind "$HP" terminal
@@ -97,12 +97,12 @@ expect_exit 0 "pane close on it exits 0" w pane close "$HP"
 stop_daemon
 rm -f "$STATE"
 start_daemon --state-file "$STATE"
-w space new "$PROJ" >/dev/null
+w space new --dir "$PROJ" >/dev/null
 stop_daemon
 sed -i '' 's/"next_id"/"future_key": {"a": [1, 2]}, "next_id"/' "$STATE"
 start_daemon --state-file "$STATE"
 has_log "unknown saved key; kept as is.*key=future_key" "log: unknown saved key; kept as is"
-w space new "$PROJ" >/dev/null
+w space new --dir "$PROJ" >/dev/null
 check "the file still holds future_key after a change" bash -c "plutil -extract future_key.a.1 raw -o - '$STATE' | grep -qx 2"
 
 # Recent directories: newest first, one row per directory, kept across a restart.
@@ -114,7 +114,7 @@ RECENT_B="$SCR/recent-b"
 mkdir -p "$RECENT_A" "$RECENT_B"
 eq "no recent directory before any space" "$(w space recent --json | jget 0.dir)" ""
 for d in "$RECENT_A" "$RECENT_B" "$RECENT_A"; do
-  w space close "$(w space new "$d")" >/dev/null
+  w space close "$(w space new --dir "$d")" >/dev/null
 done
 eq "space recent lists the newest directory first" "$(w space recent --json | jget 0.dir)" "$(cd "$RECENT_A" && pwd -P)"
 eq "space recent lists a directory once" "$(w space recent --json | jget 1.dir)" "$(cd "$RECENT_B" && pwd -P)"
@@ -126,7 +126,7 @@ eq "the recent list survives a restart" "$(w space recent --json | jget 1.dir)" 
 has_log "space recent restored rows=2" "log: space recent restored rows=2"
 
 # The grid balances itself as panes open and close; a divider someone placed stays until `space equalize`.
-BS="$(w space new "$PROJ")"
+BS="$(w space new --dir "$PROJ")"
 tree() { w space ls | python3 -I -c 'import json,sys
 def t(n): return n["id"] if n["node"]=="pane" else "%s%.3f(%s,%s)"%("H" if n["axis"]=="horizontal" else "V",n["ratio"],t(n["a"]),t(n["b"]))
 print(t([s for s in json.load(sys.stdin)["spaces"] if s["id"]==sys.argv[1]][0]["root"]))' "$BS"; }

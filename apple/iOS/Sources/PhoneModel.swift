@@ -1040,7 +1040,7 @@ final class PhoneModel {
             filesPanes[pane]?.listed(req: req, path: path, entries: entries, error: error)
         case let .fsChanged(pane, paths):
             filesPanes[pane]?.changed(paths)
-        case let .spaceRecent(req, dirs):
+        case let .dirRecent(req, dirs):
             guard req == recentReq else { break }
             recentReq = nil
             recentDirs = dirs
@@ -1178,7 +1178,7 @@ final class PhoneModel {
     func cardPage(_ id: String, artifact: ArtifactRef, space: String?) -> WebPane? {
         if let web = cardPages[id] { return web }
         guard let url = WebPanes.pageURL(pane: id) else { return nil }
-        let cwd = spaces.first { $0.id == space }?.cwd ?? ""
+        let cwd = spaces.first { $0.id == space }?.dir ?? ""
         let web = WebPane(pane: id, artifact: artifact, store: WebPanes.store(cwd: cwd, artifact: artifact), daemon: pageDaemon)
         cardPages[id] = web
         web.load(url)
@@ -1231,7 +1231,7 @@ final class PhoneModel {
         for (pane, want) in wanted where pluginPanes[pane] == nil {
             let context: [String: JSONValue] = [
                 "pane": .string(pane), "space": .string(want.space.id),
-                "cwd": want.space.cwd.isEmpty ? .null : .string(want.space.cwd),
+                "cwd": want.space.dir.isEmpty ? .null : .string(want.space.dir),
                 "plugin": .string(want.plugin), "plugin_pane": .string(want.pane),
             ]
             let link = PluginPaneLink(pane: pane, context: context, send: { client.send($0) }, nextReq: { client.req() })
@@ -1729,7 +1729,7 @@ final class PhoneModel {
     }
     /// A new session holding one tab with an empty pane, at the shown space's folder (home when none), shown once it is made.
     func newSession(named name: String) {
-        let dir = activeSpace?.cwd ?? "~"
+        let dir = activeSpace.map(\.dir).flatMap { $0.isEmpty ? nil : $0 } ?? "~"
         spaceOp(showing: .session) { .sessionNew(req: $0, name: name.trimmingCharacters(in: .whitespaces), dir: dir) }
     }
 
@@ -1740,7 +1740,7 @@ final class PhoneModel {
         guard let client else { return }
         let recent = client.req()
         recentReq = recent
-        client.send(.spaceRecent(req: recent))
+        client.send(.dirRecent(req: recent))
         let roots = client.req()
         rootsReq = roots
         client.send(.dirRoots(req: roots))
@@ -1915,7 +1915,7 @@ final class PhoneModel {
         let embeds = artifactEmbeds ?? ArtifactEmbeds(daemon: pageDaemon, send: { [weak self] in self?.client?.send($0) },
                                                       nextReq: { [weak self] in self?.client?.req() ?? 0 })
         artifactEmbeds = embeds
-        let cwd = spaces.first { $0.allPanes.contains { $0.id == host } }?.cwd ?? ""
+        let cwd = spaces.first { $0.allPanes.contains { $0.id == host } }?.dir(of: host) ?? ""
         return embeds.view(pane: host, name: name, cwd: cwd)
     }
 

@@ -143,7 +143,7 @@ impl Client {
     }
     fn open_linked(&mut self, agent: &str, linked: Linked, x: f32, y: f32) -> bool {
         let place = self.agent_place(agent);
-        let folder = place.as_ref().and_then(|p| self.spaces.iter().find(|s| s.id == p.0)).map(|s| s.cwd.clone()).unwrap_or_default();
+        let folder = place.as_ref().map(|p| p.2.clone()).unwrap_or_default();
         let editors = match &linked {
             Linked::File(path) => workspace::editors_for(path),
             Linked::Web(_) => vec![],

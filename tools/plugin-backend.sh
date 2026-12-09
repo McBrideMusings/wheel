@@ -122,7 +122,7 @@ lines_at_least() { [ "$(wc -l < "$1")" -ge "$2" ]; }
 
 # A space for a project and a plugin pane in it: sets SPACE and PANE.
 make_pane() {
-  SPACE=$(w space new "$1")
+  SPACE=$(w space new --dir "$1")
   PANE=$(w pane ls | awk -v s="$SPACE" '$1 == s {print $2; exit}')
   w pane kind "$PANE" plugin --plugin "${2:-clock}" --plugin-pane main > /dev/null
 }
@@ -195,7 +195,7 @@ mkdir -p "$T/proj3"
 w plugin feed "$PANE" wheel.spaces --count 2 > "$T/spaces2.jsonl" 2>&1 &
 READER=$!
 poll 10 lines_at_least "$T/spaces2.jsonl" 1
-w space new "$T/proj3" > /dev/null
+w space new --dir "$T/proj3" > /dev/null
 wait "$READER"
 python3 - "$T/spaces2.jsonl" <<'EOF2' > "$T/spaces2.verdict"
 import json, sys

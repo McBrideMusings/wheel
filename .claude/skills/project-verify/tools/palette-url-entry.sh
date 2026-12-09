@@ -20,7 +20,7 @@ URL="http://127.0.0.1:$SITE_PORT/"
 
 start_daemon --state-file "$SCR/spaces.json"
 mkdir -p "$SCR/proj1"
-S1="$(w space new "$SCR/proj1")"
+S1="$(w space new --dir "$SCR/proj1")"
 w artifact new sim --page "$URL" --space "$S1" >/dev/null
 echo "     ls: $(w artifact ls --space "$S1" --json | jq -c "(.artifacts // .) | [.[] | {name, url}]")"
 eq "ls --json carries the entry's url" "$(w artifact ls --space "$S1" --json | jq -r "(.artifacts // .) | .[] | select(.name == \"sim\") | .url")" "$URL"

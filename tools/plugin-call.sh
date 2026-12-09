@@ -40,7 +40,7 @@ for _ in $(seq 1 100); do
   sleep 0.2
 done
 w() { "$WHEEL" --url "ws://127.0.0.1:$PORT/ws" --token-file "$T/support/token" "$@"; }
-SPACE=$(w space new "$T/proj")
+SPACE=$(w space new --dir "$T/proj")
 PANE=$(w pane ls | awk -v s="$SPACE" '$1 == s {print $2; exit}')
 w pane kind "$PANE" plugin --plugin clock --plugin-pane main > /dev/null
 
@@ -78,7 +78,7 @@ else
 fi
 
 mkdir -p "$T/other"
-OTHER=$(w space new "$T/other")
+OTHER=$(w space new --dir "$T/other")
 OPANE=$(w pane ls | awk -v s="$OTHER" '$1 == s {print $2; exit}')
 OUT=$(call '{"method":"command.run","args":{"pane":"'"$OPANE"'","command":"echo hi"}}')
 echo "$OUT" | grep -q 'may not act on pane' \

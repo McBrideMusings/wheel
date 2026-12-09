@@ -1,3 +1,4 @@
+use crate::spaces::SpaceDir;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::SocketAddr;
@@ -155,6 +156,9 @@ pub struct AppState {
     pub(crate) log_path: String,
     token: String,
     pub(crate) next_id: AtomicU64,
+    /// The Files panes each connection reported unsaved edits in (`panes_dirty`), by the id
+    /// [`crate::fs_pane::DirtyPanes`] took; a connection's entry goes with it.
+    pub(crate) dirty_panes: Mutex<HashMap<u64, HashSet<String>>>,
     /// The login shell's answers for agent home variables, per checkout.
     agent_homes: crate::agent_homes::AgentHomes,
     /// Each connection watching a space's processes (`procs_watch`), and whether the one sampler
@@ -402,6 +406,8 @@ impl AppState {
             if let Err(e) = std::fs::create_dir_all(dir) {
                 tracing::warn!(dir = %dir.display(), error = %e, "cannot create the machine file's directory");
             }
+            // Resolved through symlinks, as a pane's folder is held.
+            crate::spaces::note_machine_folder(&std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()));
         }
         let (global, _) = broadcast::channel(1024);
         let status_events = Mutex::new(Some(global.subscribe()));
@@ -419,6 +425,7 @@ impl AppState {
             problem: None,
         }));
         Arc::new_cyclic(|me| AppState {
+            dirty_panes: Default::default(),
             logship,
             started: Instant::now(),
             server_id,
@@ -680,11 +687,11 @@ impl AppState {
         env
     }
 
-    /// The artifacts section of the brief for a pane in the space whose directory is `space_cwd`,
+    /// The artifacts section of the brief for a pane in `dir`,
     /// and the pane's brief file (`WHEEL_BRIEF_FILE`) written with it. A listing that cannot be
     /// read is said so in the section, not left out.
-    pub(crate) fn pane_brief(&self, pane: &str, space_cwd: &str) -> String {
-        let section = match self.artifact_ls_in(space_cwd) {
+    pub(crate) fn pane_brief(&self, pane: &str, dir: &str) -> String {
+        let section = match self.artifact_ls_in(dir) {
             Ok((artifacts, _)) => crate::brief::artifacts_section(&artifacts),
             Err(e) => {
                 tracing::warn!(%pane, error = %e, "the brief cannot list the artifacts");
@@ -773,8 +780,8 @@ impl AppState {
         picked: &BTreeMap<String, String>,
     ) -> Result<Arc<Term>, String> {
         let id = format!("t{}", self.next_id.fetch_add(1, Ordering::SeqCst));
-        if let Some((pane, space_cwd)) = seat {
-            self.pane_brief(pane, space_cwd);
+        if let Some((pane, dir)) = seat {
+            self.pane_brief(pane, dir);
         }
         let launch = self.term_launch(shell, seat.map(|(pane, _)| pane), picked);
         let callbacks = self.term_callbacks(&id);
@@ -927,7 +934,7 @@ impl AppState {
         &self,
         name: &str,
         (pane, agent): (&str, &str),
-        (cwd, space_cwd): (&str, &str),
+        cwd: &str,
         start: AgentStart,
     ) -> Result<(), String> {
         let AgentStart {
@@ -946,7 +953,12 @@ impl AppState {
             command,
             cwd: cwd.into(),
             home: home.map(PathBuf::from).or_else(|| self.agent_home(agent)),
-            brief: Some(crate::brief::text(pane, name, &self.pane_brief(pane, space_cwd), &self.guidance_for(agent))),
+            brief: Some(crate::brief::text(
+                pane,
+                name,
+                &self.pane_brief(pane, cwd),
+                &self.guidance_for(agent),
+            )),
             env: {
                 let mut env = self.agent_env(pane);
                 env.extend(picked);
@@ -1221,7 +1233,7 @@ impl AppState {
             .collect();
         terms.sort_by(|a, b| a.id.cmp(&b.id));
         let Spaces { spaces, sessions } = self.listing();
-        let dirs: Vec<std::path::PathBuf> = spaces.iter().map(|s| s.cwd.clone().into()).collect();
+        let dirs: Vec<std::path::PathBuf> = spaces.iter().map(|s| s.dir().into()).collect();
         // Reading a project folder can stall on a guarded or synced volume.
         let scanner = self.clone();
         let agents = tokio::task::spawn_blocking(move || scanner.agent_status(&dirs))
@@ -1642,6 +1654,8 @@ async fn connection(
     let mut watches = crate::files::FileWatches::default();
     // The Files panes this connection has wheeld watching (`fs_watch`).
     let mut fs_watches = crate::fs_pane::FsWatches::default();
+    // The Files panes this connection reported unsaved edits in (`panes_dirty`).
+    let mut dirty = crate::fs_pane::DirtyPanes::new(state.clone());
 
     // Read apart from handling: the socket answers a client's ping only while it is being read, and
     // a client drops a link whose pings go unanswered, so a slow request must not stop the reading.
@@ -1682,7 +1696,7 @@ async fn connection(
         match ClientMsg::deserialize(&raw) {
             Ok(msg) => {
                 let started = Instant::now();
-                let reply = handle(&state, msg, &out, &mut forwards, (&mut watches, &mut fs_watches), peer, &caller).await;
+                let reply = handle(&state, msg, &out, &mut forwards, (&mut watches, &mut fs_watches, &mut dirty), peer, &caller).await;
                 // What the journal records: an error reply is a failure, any other reply a
                 // success, and no reply here (one sent later by a task of its own) is neither.
                 let outcome = match &reply {
@@ -1781,7 +1795,7 @@ async fn handle(
     msg: ClientMsg,
     out: &mpsc::Sender<ServerMsg>,
     forwards: &mut HashMap<String, JoinHandle<()>>,
-    (watches, fs_watches): (&mut crate::files::FileWatches, &mut crate::fs_pane::FsWatches),
+    (watches, fs_watches, dirty): (&mut crate::files::FileWatches, &mut crate::fs_pane::FsWatches, &mut crate::fs_pane::DirtyPanes),
     peer: SocketAddr,
     caller: &Caller,
 ) -> Option<ServerMsg> {
@@ -2474,14 +2488,15 @@ async fn handle(
             let made = if focus && background {
                 Err("a space with no window cannot be shown; give focus or background, not both"
                     .to_string())
-            } else {
-                state.read_title_buttons_ahead(&cwd).await;
-                let made = state
-                    .space_create(cwd.clone(), name, background, pane.as_deref(), session.as_deref())
-                    .map(|s| s.id);
-                state.forget_title_buttons_ahead(&cwd);
-                made
-            };
+                } else {
+                    let dir = cwd.clone().unwrap_or_else(crate::spaces::home_dir);
+                    state.read_title_buttons_ahead(&dir).await;
+                    let made = state
+                        .space_create(cwd, name, background, pane.as_deref(), session.as_deref())
+                        .map(|s| s.id);
+                    state.forget_title_buttons_ahead(&dir);
+                    made
+                };
             if let (true, Ok(id)) = (focus, &made) {
                 let _ = state.focus_requested(Some(id), None);
             }
@@ -2506,7 +2521,7 @@ async fn handle(
             session,
             index,
         } => done(req, state.session_move(&space, &session, index)),
-        ClientMsg::SpaceRecent { req } => req.map(|req| ServerMsg::SpaceRecent {
+        ClientMsg::DirRecent { req } => req.map(|req| ServerMsg::DirRecent {
             req,
             dirs: state.recent.lock().unwrap().clone(),
         }),
@@ -2638,7 +2653,11 @@ async fn handle(
             }
             done(req, moved)
         }
-        ClientMsg::PaneClose { req, pane } => done(req, state.pane_close(&pane)),
+        ClientMsg::PaneClose { req, pane, force } => done(req, state.pane_close_held(&pane, force)),
+        ClientMsg::PanesDirty { req, panes } => {
+            dirty.set(panes);
+            done(req, Ok(()))
+        }
         ClientMsg::PaneMirror { req, source, space } => created(req, state.pane_mirror(&source, &space)),
         ClientMsg::PaneSetKind {
             req,
@@ -3150,12 +3169,14 @@ async fn handle(
             None
         }
         ClientMsg::SpaceEqualize { req, space } => done(req, state.space_equalize(&space)),
+        ClientMsg::PaneSetDir { req, pane, dir } => done(req, state.pane_set_dir(&pane, &dir)),
         ClientMsg::SplitRatio { req, split, ratio } => done(req, state.split_ratio(&split, ratio)),
         ClientMsg::ArtifactNew {
             req,
             name,
             scope,
             space,
+            pane,
             path,
             ends_with_pane,
             expires_in,
@@ -3170,7 +3191,7 @@ async fn handle(
             let made = state.artifact_new(
                 &name,
                 scope,
-                space.as_deref(),
+                crate::artifacts::Place { space: space.as_deref(), pane: pane.as_deref(), ..Default::default() },
                 path.as_deref(),
                 (ends_with_pane.as_deref(), expires_in),
                 crate::artifacts::Post {
@@ -3182,7 +3203,7 @@ async fn handle(
                     url: url.as_deref(),
                 },
             );
-            if let (Ok(info), Some(pane), Ok(cwd)) = (&made, &by, state.artifact_space(space.as_deref())) {
+            if let (Ok(info), Some(pane), Ok(cwd)) = (&made, &by, state.artifact_space(crate::artifacts::Place { space: space.as_deref(), pane: pane.as_deref(), ..Default::default() })) {
                 state.artifact_made_by(pane, info.scope, &cwd, &info.name);
             }
             one_artifact(req, made, "artifact new")
@@ -3193,6 +3214,7 @@ async fn handle(
             name,
             scope,
             space,
+            pane,
             title,
             description,
             command,
@@ -3203,7 +3225,7 @@ async fn handle(
                 &path,
                 name.as_deref(),
                 scope,
-                space.as_deref(),
+                crate::artifacts::Place { space: space.as_deref(), pane: pane.as_deref(), ..Default::default() },
                 crate::artifacts::Declared {
                     title,
                     description,
@@ -3219,9 +3241,10 @@ async fn handle(
             name,
             scope,
             space,
+            pane,
         } => one_artifact(
             req,
-            state.artifact_remove(&name, scope, space.as_deref()),
+            state.artifact_remove(&name, scope, crate::artifacts::Place { space: space.as_deref(), pane: pane.as_deref(), ..Default::default() }),
             "artifact remove",
         ),
         ClientMsg::ArtifactPromote {
@@ -3230,6 +3253,7 @@ async fn handle(
             to,
             scope,
             space,
+            pane,
             from,
         } => {
             // Waits on a person, so the connection keeps reading while the request is open. When
@@ -3237,7 +3261,7 @@ async fn handle(
             let (state, out) = (state.clone(), out.clone());
             tokio::spawn(async move {
                 let result = tokio::select! {
-                    result = state.artifact_promote(&name, to, scope, space.as_deref(), from.as_deref()) => result,
+                    result = state.artifact_promote(&name, to, scope, crate::artifacts::Place { space: space.as_deref(), pane: pane.as_deref(), ..Default::default() }, from.as_deref()) => result,
                     () = out.closed() => return,
                 };
                 if let Some(reply) = one_artifact(req, result, "artifact promote") {
@@ -3271,12 +3295,13 @@ async fn handle(
             name,
             scope,
             space,
+            pane,
         } => one_artifact(
             req,
-            state.artifact_show(&name, scope, space.as_deref()),
+            state.artifact_show(&name, scope, crate::artifacts::Place { space: space.as_deref(), pane: pane.as_deref(), ..Default::default() }),
             "artifact show",
         ),
-        ClientMsg::TitleButtonLs { req, space } => match state.title_buttons(&space) {
+        ClientMsg::TitleButtonLs { req, space, pane } => match state.title_buttons(&space, pane.as_deref()) {
             Ok(buttons) => req.map(|req| ServerMsg::TitleButtons {
                 req,
                 space,
@@ -3284,8 +3309,8 @@ async fn handle(
             }),
             Err(message) => Some(failed(req, message)),
         },
-        ClientMsg::TitleButtonPress { req, space, id } => {
-            done(req, state.title_button_press(&space, &id))
+        ClientMsg::TitleButtonPress { req, space, pane, id } => {
+            done(req, state.title_button_press(&space, pane.as_deref(), &id))
         }
         ClientMsg::StreamLs { req, space } => match state.stream_ls(space.as_deref()) {
             Ok(groups) => req.map(|req| ServerMsg::Streams { req, groups }),
@@ -3437,9 +3462,9 @@ async fn handle(
             let removed = state.setting_unset(&key, space.as_deref(), machine);
             settings_changed(state, req, removed, &key, &format!("setting unset {key}"))
         }
-        ClientMsg::PluginLs { req, space } => {
+        ClientMsg::PluginLs { req, space, pane, dir } => {
             let state = state.clone();
-            let listed = tokio::task::spawn_blocking(move || state.plugin_ls(space.as_deref()))
+            let listed = tokio::task::spawn_blocking(move || state.plugin_ls(space.as_deref(), pane.as_deref(), dir.as_deref()))
                 .await
                 .unwrap_or_else(|e| Err(format!("plugin ls failed: {e}")));
             match listed {
@@ -3609,8 +3634,8 @@ async fn handle(
                 }
             }
         }
-        ClientMsg::ArtifactLs { req, space } => {
-            match state.artifact_ls(space.as_deref()) {
+        ClientMsg::ArtifactLs { req, space, pane, dir } => {
+            match state.artifact_ls(crate::artifacts::Place { space: space.as_deref(), pane: pane.as_deref(), dir: dir.as_deref() }) {
                 Ok((artifacts, resolves)) => req.map(|req| ServerMsg::Artifacts {
                     req,
                     artifacts,
@@ -3857,11 +3882,14 @@ struct FeedAddress {
 }
 
 /// Send a feed subscriber its value, then each change until the connection or the feed ends. The
-/// subscription lives as long as this task: aborting it unsubscribes.
+/// subscription lives as long as this task: aborting it unsubscribes. The reply (with the
+/// subscribe's `req`) carries the feed's value: with `value` None the backend has published
+/// nothing yet, so the reply waits for its first `feed/update`, as a reader that drew the empty
+/// placeholder would take it for the feed's value (a pane shot cut before the posts arrive).
 async fn forward_feed(
     state: &AppState,
     subscription: crate::backends::Subscription,
-    (value, stale): (serde_json::Value, bool),
+    (value, stale): (Option<serde_json::Value>, bool),
     mut rx: broadcast::Receiver<crate::backends::Update>,
     mut grants: broadcast::Receiver<()>,
     at: FeedAddress,
@@ -3877,8 +3905,12 @@ async fn forward_feed(
         patch,
         stale,
     };
-    if out.send(msg(at.req, Some(value), None, stale)).await.is_err() {
-        return;
+    // The reply's `req`, until the reply is sent.
+    let mut reply = at.req;
+    if let Some(value) = value {
+        if out.send(msg(reply.take(), Some(value), None, stale)).await.is_err() {
+            return;
+        }
     }
     loop {
         let next = tokio::select! {
@@ -3898,15 +3930,16 @@ async fn forward_feed(
             update = rx.recv() => update,
         };
         let next = match next {
-            Ok(Update::Value(value)) => msg(None, Some(value), None, false),
-            Ok(Update::Patch(patch)) => msg(None, None, Some(patch), false),
-            Ok(Update::Stale(value)) => msg(None, Some(value), None, true),
-            Err(broadcast::error::RecvError::Lagged(_)) => {
-                // A fresh value and a fresh receiver taken together: the old receiver would
-                // replay patches the value already holds.
+            Ok(Update::Value(value)) => msg(reply.take(), Some(value), None, false),
+            Ok(Update::Patch(patch)) if reply.is_none() => msg(None, None, Some(patch), false),
+            Ok(Update::Stale(value)) => msg(reply.take(), Some(value), None, true),
+            // The reply carries a whole value, never a patch; and a reader that fell behind takes
+            // a fresh value and a fresh receiver together, as the old one would replay patches
+            // the value already holds.
+            Ok(Update::Patch(_)) | Err(broadcast::error::RecvError::Lagged(_)) => {
                 let (value, stale, fresh) = subscription.resync();
                 rx = fresh;
-                msg(None, Some(value), None, stale)
+                msg(reply.take(), Some(value), None, stale)
             }
             Err(broadcast::error::RecvError::Closed) => return,
         };
@@ -4316,6 +4349,40 @@ mod tests {
     use super::*;
     use wheel_proto::{NewPaneKind, Node, PluginPaneRef};
 
+    #[tokio::test]
+    async fn a_feed_subscribe_is_answered_with_the_backends_first_value_not_the_empty_one() {
+        let base = tempfile::tempdir().unwrap();
+        let state = AppState::new("/dev/null".into(), "t".into(), base.path().join("inst"), "/bin/false".into());
+        let hub = &state.backends.hub;
+        let params = serde_json::json!({});
+        let (subscription, value, stale, rx) = hub.subscribe("src", "posts", &params, None);
+        let grants = state.grants_changed.subscribe();
+        let (out, mut sent) = mpsc::channel(8);
+        let at = FeedAddress { req: Some(7), pane: "p1".into(), feed: "feed.posts".into(), params: params.clone() };
+        let forward = {
+            let state = state.clone();
+            tokio::spawn(async move { forward_feed(&state, subscription, (value, stale), rx, grants, at, out).await })
+        };
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), sent.recv()).await.is_err(),
+            "no reply before the backend sends the feed's value"
+        );
+        let posts = serde_json::json!({"posts": [{"id": 1}]});
+        hub.apply("src", "posts", &params, crate::backends::Update::Value(posts.clone())).unwrap();
+        match tokio::time::timeout(Duration::from_secs(5), sent.recv()).await.unwrap().unwrap() {
+            ServerMsg::FeedUpdate { req, value, stale, .. } => {
+                assert_eq!((req, value, stale), (Some(7), Some(posts), false), "the reply carries the first value");
+            }
+            other => panic!("expected the reply, got {other:?}"),
+        }
+        hub.apply("src", "posts", &params, crate::backends::Update::Value(serde_json::json!({"posts": []}))).unwrap();
+        match tokio::time::timeout(Duration::from_secs(5), sent.recv()).await.unwrap().unwrap() {
+            ServerMsg::FeedUpdate { req, .. } => assert_eq!(req, None, "later changes are not the reply"),
+            other => panic!("expected a change, got {other:?}"),
+        }
+        forward.abort();
+    }
+
     #[test]
     fn a_drawing_is_kept_once_under_its_bytes_and_the_folder_keeps_the_newest() {
         let dir = tempfile::tempdir().unwrap();
@@ -4362,18 +4429,30 @@ mod tests {
         let link = base.join("link");
         std::os::unix::fs::symlink(&real, &link).unwrap();
         let machine = base.join("wheel.toml");
-        std::fs::write(&machine, format!("[agent.claude]\nhome = \"{}\"\n", link.display())).unwrap();
-        let state = AppState::with_machine_file("/dev/null".into(), "t".into(), base.join("inst"), machine.clone(), "/bin/false".into());
-        let space = state.space_create(link.display().to_string(), None, true, None, None).unwrap();
-        assert_eq!(space.cwd, real.display().to_string());
+        std::fs::write(
+            &machine,
+            format!("[agent.claude]\nhome = \"{}\"\n", link.display()),
+        )
+        .unwrap();
+        let state = AppState::with_machine_file(
+            "/dev/null".into(),
+            "t".into(),
+            base.join("inst"),
+            machine.clone(),
+            "/bin/false".into(),
+        );
+        let space = state
+            .space_create(Some(link.display().to_string()), None, true, None, None)
+            .unwrap();
+        assert_eq!(space.first_cwd(), Some(real.display().to_string().as_str()));
         let (_, settings) = state.settings_ls(None).unwrap();
         let dir = settings.iter().find(|s| s.key == "agent.claude.home").unwrap();
         assert_eq!(dir.value, real.display().to_string());
         assert_eq!(dir.machine.as_deref(), Some(link.display().to_string().as_str()), "the file's own text stays as written");
-        // A folder listed through the link is marked as the space open on it.
+        // A folder listed through the link is listed under its own path.
         let (_, dirs, _) = state.dir_list(&base.display().to_string());
         let listed = dirs.iter().find(|d| d.name == "link").unwrap();
-        assert_eq!(listed.space.as_deref(), Some(space.id.as_str()));
+        assert_eq!(listed.path, link.display().to_string());
     }
 
     /// A feed forward ends with the refusal when the pane that held the grant changes kind. The
@@ -4414,7 +4493,13 @@ mod tests {
         .unwrap();
         let state = AppState::new("/dev/null".into(), "t".into(), base.join("inst"), "/bin/false".into());
         let space = state
-            .space_create(space_dir.to_str().unwrap().into(), None, true, None, None)
+            .space_create(
+                Some(space_dir.to_str().unwrap().into()),
+                None,
+                true,
+                None,
+                None,
+            )
             .unwrap();
         let Node::Pane { id: pane, .. } = space.root else { panic!("a new space is one pane") };
         let plugin = PluginPaneRef { plugin: "reader".into(), pane: "main".into() };

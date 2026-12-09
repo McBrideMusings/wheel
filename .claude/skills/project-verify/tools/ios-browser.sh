@@ -75,7 +75,7 @@ MAC_PID=$!
 
 PROJ="$SCR/proj"
 mkdir -p "$PROJ"
-w space new "$PROJ" >/dev/null
+w space new --dir "$PROJ" >/dev/null
 PANE="$(w space ls --json | jget 0.panes.0)"
 w pane kind "$PANE" browser --page "http://localhost:$SPORT/" >/dev/null
 

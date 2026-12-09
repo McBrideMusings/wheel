@@ -52,7 +52,7 @@ AUTH="Authorization: Bearer $(cat "$T/support/token")"
 dbg() { curl -s -G -H "$AUTH" -X POST "http://127.0.0.1:$DEBUG/plugin" --data-urlencode "pane=$PANE" "$@"; }
 shot() { w pane shot "$PANE" "$T/$1.png" > "$T/shot-$1.out" 2>&1 || echo "shot $1: $(cat "$T/shot-$1.out")"; }
 
-SPACE=$(w space new "$T/proj")
+SPACE=$(w space new --dir "$T/proj")
 PANE=$(w pane ls | awk -v s="$SPACE" '$1 == s {print $2; exit}')
 w pane kind "$PANE" plugin --plugin kennel --plugin-pane kennel > /dev/null
 

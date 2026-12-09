@@ -13,7 +13,7 @@ printf '[remote]\nlisten = "127.0.0.1:%s"\n' "$RPORT" >>"$INST/wheel.toml"
 start_daemon --state-file "$SCR/spaces.json"
 
 mkdir -p "$SCR/proj"
-W="$(w space new "$SCR/proj")"
+W="$(w space new --dir "$SCR/proj")"
 P1="$(w space ls | jq -r --arg s "$W" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id')"
 quiet() { w space ls | jq -r --arg p "$P1" '[.. | objects | select(.id? == $p)][0].quiet // false'; }
 is_quiet() { [ "$(quiet)" = "$1" ]; }

@@ -16,7 +16,7 @@ mkdir -p "$SHOTS"
 use_fake_agent
 start_daemon --state-file "$SCR/spaces.json"
 mkdir -p "$SCR/a"
-A="$(w space new "$SCR/a")"
+A="$(w space new --dir "$SCR/a")"
 launch_app
 wait_st --arg s "$A" '.active == $s' 20
 P="$(st --arg s "$A" '.spaces[] | select(.id==$s) | .panes[0]')"
