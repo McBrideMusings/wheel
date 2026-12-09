@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # § New Space mode of the command palette (wheel-a10q.2): open with mode=new_space, name and path
 # queries, tab, a missing path, running an open folder and a closed one. The palette's rows are read
-# from /state as row ids (`folder:<path>`, `missing:<path>`, `action:open-folder`). Drives the GPUI
+# from /state as row ids (`folder:<path>`, `missing:<path>`). Drives the GPUI
 # Mac app through its debug server against this script's own daemon, whose home directory is a fixture.
 # WHEEL_SHOTS=<dir> keeps the window snapshots.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -26,18 +26,19 @@ settle() { sleep 0.6; }
 palette "action=open&mode=new_space"
 settle
 eq "the palette opens in new_space mode" "$(st .palette.mode)" "new_space"
-eq "an empty field lists the root's folders, Open Folder last" "$(rows)" \
-  "[\"folder:$FAKEHOME/Projects/notes\",\"folder:$FAKEHOME/Projects/wharf\",\"folder:$FAKEHOME/Projects/wheel\",\"action:open-folder\"]"
+eq "an empty field lists the root and its folders" "$(rows)" \
+  "[\"folder:$FAKEHOME/Projects\",\"folder:$FAKEHOME/Projects/notes\",\"folder:$FAKEHOME/Projects/wharf\",\"folder:$FAKEHOME/Projects/wheel\"]"
+eq "the local picker has the Finder action" "$(st '.palette.choose_in_finder')" "true"
 shot empty
 
 palette "action=type&text=whe"
 settle
-eq "a name with no path finds the folder under the root, by its absolute path" "$(rows)" "[\"folder:$FAKEHOME/Projects/wheel\",\"action:open-folder\"]"
+eq "a name with no path finds the folder under the root, by its absolute path" "$(rows)" "[\"folder:$FAKEHOME/Projects/wheel\"]"
 shot name
 
 palette "action=type&text=~/Projects/wh"
 settle
-eq "a path query lists that folder's subfolders matching the rest" "$(rows)" "[\"folder:$FAKEHOME/Projects/wharf\",\"folder:$FAKEHOME/Projects/wheel\",\"action:open-folder\"]"
+eq "a path query lists that folder's subfolders matching the rest" "$(rows)" "[\"folder:$FAKEHOME/Projects/wharf\",\"folder:$FAKEHOME/Projects/wheel\",\"folder:~/Projects/wh\"]"
 shot path
 palette "action=select&index=1"
 app_post "/key?keys=tab" >/dev/null
@@ -52,6 +53,8 @@ settle
 eq "an open folder is still listed" "$(st '.palette.rows[0]')" "folder:$FAKEHOME/Projects/wharf"
 BEFORE="$(w space ls | jq '.spaces | length')"
 palette "action=run"
+wait_st '.palette.folder_to_open != null' 5
+app_post "/key?keys=cmd%2Benter" >/dev/null
 settle
 eq "running an open folder opens no second space" "$(w space ls | jq '.spaces | length')" "$BEFORE"
 eq "and closes the palette" "$(st .palette.open)" "false"
@@ -59,15 +62,15 @@ eq "and shows that space" "$(st -r .window_info.windows.windows[0].active)" "$SP
 
 # A missing path.
 palette "action=open&mode=new_space"
-palette "action=type&text=~/Projcts/wh"
+palette "action=type&text=~/Projcts/"
 settle
-eq "a missing path says so, with Open Folder below" "$(rows)" '["missing:~/Projcts/","action:open-folder"]'
+eq "a missing path says so" "$(rows)" '["missing:~/Projcts/"]'
 shot missing
 
 # Running a folder that is not open makes its space.
 palette "action=type&text=~/Projects/wheel"
 settle
-palette "action=run"
+app_post "/key?keys=cmd%2Benter" >/dev/null
 wait_st '.palette.open == false' 5
 settle
 eq "running a closed folder creates a space for it" "$(w space ls | jq -r '[.spaces[].cwd] | map(select(endswith("/Projects/wheel"))) | length')" "1"

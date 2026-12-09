@@ -166,6 +166,71 @@ LA=$(windows_of "$T/a" "$AL"); LB=$(windows_of "$T/b" "$BL")
 [ "$LA" = "1 $W1" ] && pass "closing $W3 drops only its view from A" || fail "after closing $W3, A lists: $LA"
 [ "$LB" = "1 $W2" ] && pass "B still lists $W2" || fail "after closing $W3, B lists: $LB"
 
+# The same palette accepts fuzzy commands and typed categories before entering folder browsing.
+debug POST "/palette?action=open&mode=root&window=$W1" >/dev/null
+local_palette() { debug GET "/state?window=$W1" | field "$1"; }
+[ "$(local_palette "d['palette'].get('rows')")" = "[]" ] && pass "the root palette opens neutral" || fail "the root palette showed results before input"
+debug POST "/palette?action=type&window=$W1&text=sidebar%20toggle" >/dev/null
+FUZZY_ROWS=$(local_palette "d['palette'].get('rows', [])")
+[[ "$FUZZY_ROWS" == "['action:toggle-sidebar'"* ]] && pass "reordered fuzzy terms find Toggle Sidebar" || fail "reordered fuzzy results: $FUZZY_ROWS"
+debug POST "/palette?action=type&window=$W1&text=%3F" >/dev/null
+[ "$(local_palette "'category:folders' in d['palette'].get('rows', [])")" = True ] && pass "typing ? discovers the Folders category" || fail "the root palette did not list Folders"
+debug POST "/palette?action=type&window=$W1&text=spaces%3A%20only-on-a" >/dev/null
+[ "$(local_palette "d['palette'].get('rows', [])")" = "['space:$SA']" ] && pass "a typed category narrows the search" || fail "typed Spaces category did not narrow the search"
+debug POST "/palette?action=close&window=$W1" >/dev/null
+
+# Open Folder uses the picker on both hosts and offers Finder only on the local Mac.
+debug POST "/action?id=open-folder&window=$W1" >/dev/null
+[ "$(debug GET "/state?window=$W1" | field "(d['palette'].get('query'), d['palette'].get('choose_in_finder'))")" = "('~/', True)" ] && pass "local Open Folder starts at home and offers Finder" || fail "local Open Folder did not show the picker with Finder"
+[ -n "${SHOTS:-}" ] && debug POST "/window/snapshot?window=$W1&path=$SHOTS/folder-picker-local.png" >/dev/null
+debug POST "/palette?action=close&window=$W1" >/dev/null
+
+# A remote window can browse and open a directory on B without invoking the Mac's folder panel.
+PROJECTS="$T/b/picker"
+NESTED="$PROJECTS/team/project"
+mkdir -p "$NESTED"
+picker() { debug GET "/state?window=$W2" | field "$1"; }
+debug POST "/action?id=open-folder&window=$W2" >/dev/null
+[ "$(picker "(d['palette'].get('query'), d['palette'].get('choose_in_finder'))")" = "('~/', False)" ] && pass "remote Open Folder starts at the host's home without Finder" || fail "remote Open Folder showed the wrong picker"
+debug POST "/palette?action=close&window=$W2" >/dev/null
+debug POST "/palette?action=open&mode=root&window=$W2" >/dev/null
+debug POST "/palette?action=type&window=$W2&text=$PROJECTS/" >/dev/null
+for _ in $(seq 1 50); do
+  [ "$(picker "d['palette'].get('rows', [])[:1]")" = "['folder:$PROJECTS/team']" ] && break
+  sleep 0.2
+done
+[ -n "${SHOTS:-}" ] && debug POST "/window/snapshot?window=$W2&path=$SHOTS/folder-picker.png" >/dev/null
+debug POST "/palette?action=run&window=$W2" >/dev/null
+for _ in $(seq 1 50); do
+  [ "$(picker "d['palette'].get('rows', [])[:1]")" = "['folder:$NESTED']" ] && break
+  sleep 0.2
+done
+[ "$(picker "d['palette'].get('query')")" = "$PROJECTS/team/" ] && [ "$(picker "d['active']")" = "$SB" ] && pass "choosing a remote folder browses deeper without creating a space" || fail "browsing a remote folder changed the active space or did not enter the folder"
+debug POST "/palette?action=run&window=$W2" >/dev/null
+for _ in $(seq 1 50); do
+  [ "$(picker "d['palette'].get('query')")" = "$NESTED/" ] && break
+  sleep 0.2
+done
+# An empty folder is still a destination, even when no child rows are available.
+for _ in $(seq 1 50); do
+  [ "$(picker "d['palette'].get('folder_to_open')")" = "$NESTED" ] && break
+  sleep 0.2
+done
+[ -n "${SHOTS:-}" ] && debug POST "/window/snapshot?window=$W2&path=$SHOTS/folder-picker-empty.png" >/dev/null
+debug POST "/key?window=$W2&keys=cmd%2Benter" >/dev/null
+for _ in $(seq 1 50); do
+  PICKED=$(picker "next((s['id'] for s in d['spaces'] if s['cwd'] == '$NESTED' and s['id'] == d['active']), '')")
+  [ -n "$PICKED" ] && break
+  sleep 0.2
+done
+if [ -n "$PICKED" ] && [ "$(picker "d['active']")" = "$PICKED" ] && ! on "$T/a" "$AL" space ls | grep -Fq "$NESTED"; then
+  pass "Open Folder creates and shows the nested space on B"
+else
+  fail "opening the nested remote folder did not create and focus a space on B"
+fi
+[ -z "$PICKED" ] || on "$T/b" "$BL" space close "$PICKED" >/dev/null
+debug POST "/palette?action=close&window=$W2" >/dev/null
+
 # Two servers: the session menu groups by server (wheel-2aln.9).
 for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "sum(1 for g in d['directory'] if g['up'])")" = 2 ] && break; sleep 0.2; done
 debug POST "/titlemenu?window=$W1&action=open&menu=session" > /dev/null
