@@ -452,13 +452,15 @@ async fn run(mut args: Args, handoff: Option<PathBuf>) -> anyhow::Result<()> {
     tracing_subscriber::registry()
         .with(filter)
         .with(fmt::layer().with_writer(file_writer).with_ansi(false))
-        .with(fmt::layer().with_writer(std::io::stderr))
+        // Under launchd and systemd stderr is a file or the journal that already holds every line
+        // `wheeld.log` does, so only a terminal gets the copy.
+        .with(std::io::IsTerminal::is_terminal(&std::io::stderr()).then(|| fmt::layer().with_writer(std::io::stderr)))
         .init();
     match raise_open_file_limit() {
         Ok((from, to)) => tracing::info!(from, to, "open-file limit"),
         Err(e) => tracing::warn!(error = %e, "open-file limit left as it was"),
     }
-    // Logged here, while `_guard` still flushes to wheeld.log: launchd discards stderr.
+    // Logged here, while `_guard` still flushes to wheeld.log: a service's stderr holds no log lines.
     let started = start(args, instance, support, log_path, handoff).await;
     match started {
         Err(e) => {
