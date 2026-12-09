@@ -137,6 +137,18 @@ async fn open_send_and_read_a_terminal() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn read_with_timeout_zero_prints_the_screen_as_it_is() {
+    let d = daemon().await;
+    let id = open(&d).await;
+    wheel(&d, &["term", "send", &id, "echo zero-$((3*3))", "--enter"]).await;
+    let first = wheel(&d, &["term", "read", &id, "--until", "zero-9", "--timeout", "10"]).await;
+    assert_eq!(first.status.code(), Some(0));
+    let now = wheel(&d, &["term", "read", &id, "--timeout", "0"]).await;
+    assert_eq!(now.status.code(), Some(0), "{}", String::from_utf8_lossy(&now.stderr));
+    assert!(stdout(&now).contains("zero-9"), "the screen printed: {:?}", stdout(&now));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn read_new_ignores_output_from_before_it_attached() {
     let d = daemon().await;
     let id = open(&d).await;

@@ -3611,8 +3611,10 @@ async fn term_read(
     use wheel_proto::TermStreamMsg;
     let id = terminal_id(conn, id).await?;
     let mut ws = term_stream(conn, wheel_proto::term_stream_target(&id, None, true)).await?;
-    // Bytes of replay still to arrive; with --new they are dropped rather than printed.
+    // Bytes of replay (the screen wheeld redraws on attach) still to arrive; with --new they are
+    // dropped rather than printed. --timeout 0 still waits for them, or it would print nothing.
     let mut replay_left = 0;
+    let mut drop_replay = false;
     let mut attached = false;
     let deadline = tokio::time::Instant::now() + Duration::from_secs_f64(timeout);
     let mut finder = until.as_deref().map(wheel_proto::TextFinder::new);
@@ -3624,17 +3626,21 @@ async fn term_read(
             .max(Duration::from_millis(20));
         match tokio::time::timeout(left, ws.next()).await {
             Err(_) => {
+                let replaying = !attached || replay_left > 0;
+                if until.is_none() && replaying && tokio::time::Instant::now() < deadline + REPLAY_WAIT {
+                    continue;
+                }
                 return match &until {
                     Some(n) => Err(Fail::Timeout(format!("timed out before {n:?} appeared"))),
                     None => Ok(()),
-                }
+                };
             }
             Ok(None) => return Err(Fail::Lost(format!("wheeld closed terminal {id}'s stream"))),
             Ok(Some(Err(e))) => return Err(Fail::Lost(format!("terminal {id}'s stream: {e}"))),
             Ok(Some(Ok(Message::Binary(bytes)))) => {
-                let skip = replay_left.min(bytes.len());
-                replay_left -= skip;
-                let bytes = &bytes[skip..];
+                let replayed = replay_left.min(bytes.len());
+                replay_left -= replayed;
+                let bytes = if drop_replay { &bytes[replayed..] } else { &bytes[..] };
                 out.write_all(bytes).map_err(other)?;
                 out.flush().map_err(other)?;
                 if finder.as_mut().is_some_and(|f| f.feed(bytes)) {
@@ -3651,7 +3657,8 @@ async fn term_read(
                         }
                     }
                     attached = true;
-                    replay_left = if new && !resumed { replay_bytes } else { 0 };
+                    replay_left = if resumed { 0 } else { replay_bytes };
+                    drop_replay = new && !resumed;
                 }
                 Ok(TermStreamMsg::Exited { code }) => {
                     eprintln!("\n[terminal exited: {code:?}]");
@@ -3664,11 +3671,14 @@ async fn term_read(
             },
             Ok(Some(Ok(_))) => {}
         }
-        if tokio::time::Instant::now() >= deadline && until.is_none() {
+        if tokio::time::Instant::now() >= deadline && until.is_none() && attached && replay_left == 0 {
             return Ok(());
         }
     }
 }
+
+/// How long past `--timeout` a read waits for wheeld's replay of the screen.
+const REPLAY_WAIT: Duration = Duration::from_secs(5);
 
 fn print_perm_hint(perm: &wheel_proto::PermInfo) {
     eprintln!(
