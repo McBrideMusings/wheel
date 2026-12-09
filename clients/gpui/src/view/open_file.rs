@@ -84,6 +84,73 @@ thread_local! {
     static COPIES: RefCell<Option<HashMap<String, Copy>>> = RefCell::default();
 }
 
+/// The most the copies of remote files may hold in all; past it the oldest copies are deleted.
+const CACHE_CAP: u64 = 2 << 30;
+
+/// A `.part` file this old belongs to no copy still running: a copy writes its part continuously.
+const STALE_PART: Duration = Duration::from_secs(3600);
+
+/// One copy, as eviction sees it: where it is, when it was made, its length, and whether deleting
+/// it would lose something (an unsent save, a refused save, a copy or save on its way).
+struct Held {
+    local: String,
+    made: u64,
+    len: u64,
+    pinned: bool,
+}
+
+/// The copies to delete, oldest first, so the rest fit under `cap`. A pinned copy and `keep` (the
+/// copy just made) count toward the total and are never chosen.
+fn evict(held: &mut [Held], cap: u64, keep: &str) -> Vec<String> {
+    let mut total: u64 = held.iter().map(|h| h.len).sum();
+    held.sort_by_key(|h| h.made);
+    let mut out = vec![];
+    for h in held.iter().filter(|h| !h.pinned && h.local != keep) {
+        if total <= cap {
+            break;
+        }
+        total -= h.len;
+        out.push(h.local.clone());
+    }
+    out
+}
+
+/// Delete the `.part` files under `dir` that no copy is writing any more.
+fn sweep_parts(dir: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.is_dir() {
+            sweep_parts(&path);
+        } else if path.extension().is_some_and(|e| e == "part") && meta.modified().ok().and_then(|m| m.elapsed().ok()).is_some_and(|age| age > STALE_PART) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+/// Keep the copies under `CACHE_CAP` and drop stale part files; `keep` is the copy just made.
+fn sweep_cache(home: &str, keep: &str) {
+    sweep_parts(std::path::Path::new(&copies_root(home)));
+    with_copies(|copies| {
+        let mut held: Vec<Held> = copies.iter().filter_map(|(local, copy)| {
+            let (made, len) = stamp(local)?;
+            Some(Held { local: local.clone(), made, len, pinned: copy.busy || copy.refused || unsent(local, copy) })
+        }).collect();
+        for local in evict(&mut held, CACHE_CAP, keep) {
+            if std::fs::remove_file(&local).is_ok() {
+                copies.remove(&local);
+                let mut dir = std::path::Path::new(&local).parent();
+                // An emptied folder goes too, up to the server's own.
+                while let Some(d) = dir.filter(|d| d.starts_with(copies_root(home)) && *d != std::path::Path::new(&copies_root(home))) {
+                    if std::fs::remove_dir(d).is_err() { break }
+                    dir = d.parent();
+                }
+            }
+        }
+    });
+}
+
 fn copies_root(home: &str) -> String {
     format!("{home}/Library/Caches/Wheel/remote")
 }
@@ -326,6 +393,9 @@ impl Client {
                     }))
                 });
                 let Some(answer) = answer else { return };
+                if answer.is_ok() {
+                    sweep_cache(&std::env::var("HOME").unwrap_or_default(), &local);
+                }
                 // A save made while the copy downloaded goes back now.
                 this.save_back(&local, cx);
                 then(this, answer, cx);
@@ -359,6 +429,8 @@ impl Client {
                 return self.log(format!("open file: watching {root}: {e}"));
             }
             self.files.opened.watcher = Some(watcher);
+            // Part files a killed copy left, and copies past the cap from earlier runs.
+            sweep_cache(home, "");
             cx.spawn(async move |this, cx| {
                 while let Some(first) = heard.next().await {
                     // An app's save is several writes: wait for them to settle, then look once.
@@ -572,6 +644,33 @@ mod tests {
         assert_eq!(held.absolute(), "/srv/proj/src/a.rs");
         assert_eq!(held.put_target(), "/file?path=%2Fsrv%2Fproj%2Fsrc%2Fa.rs");
         assert!(FileAt::Path("/x/y.txt".into()).ask().any, "a path outside a Files pane asks for any file");
+    }
+
+    #[test]
+    fn the_oldest_unpinned_copies_go_until_the_rest_fit() {
+        let held = |local: &str, made, len, pinned| Held { local: local.into(), made, len, pinned };
+        let mut all = vec![held("new", 30, 40, false), held("old", 10, 40, false), held("mid", 20, 40, false), held("edited", 5, 40, true)];
+        assert_eq!(evict(&mut all, 100, "new"), ["old", "mid"], "the pinned copy stays and the oldest others go first");
+        let mut all = vec![held("a", 1, 40, false), held("b", 2, 40, false)];
+        assert!(evict(&mut all, 100, "b").is_empty(), "under the cap nothing goes");
+        let mut all = vec![held("a", 1, 90, false), held("b", 2, 90, false)];
+        assert_eq!(evict(&mut all, 100, "a"), ["b"].map(String::from), "the copy just made is kept even when it is the oldest");
+    }
+
+    #[test]
+    fn a_stale_part_file_is_swept_and_a_fresh_one_and_a_copy_stay() {
+        let dir = std::env::temp_dir().join(format!("wheel-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("srv")).unwrap();
+        let (stale, fresh, copy) = (dir.join("srv/a.0.part"), dir.join("srv/b.1.part"), dir.join("srv/c.txt"));
+        for f in [&stale, &fresh, &copy] {
+            std::fs::write(f, b"x").unwrap();
+        }
+        let old = std::fs::File::options().write(true).open(&stale).unwrap();
+        old.set_modified(SystemTime::now() - STALE_PART - Duration::from_secs(60)).unwrap();
+        sweep_parts(&dir);
+        assert!(!stale.exists() && fresh.exists() && copy.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
