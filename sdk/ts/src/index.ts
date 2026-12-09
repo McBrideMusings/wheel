@@ -63,7 +63,7 @@ export class Peer {
     void this.connection.sendNotification("log", { level, message });
   }
 
-  /** Run a Wheel operation (`pane.open`, `notify`, `command.run`) if the plugin's [backend] needs names it. */
+  /** Run a Wheel operation (`pane.open`, `notify`, `command.run`, `store.*`) if the plugin's [backend] needs names it. */
   async call(method: string, args: Json = {}): Promise<Json> {
     try {
       return await this.connection.sendRequest("wheel/call", { method, args });

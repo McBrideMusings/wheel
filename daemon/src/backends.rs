@@ -1549,13 +1549,17 @@ fn call_name(params: &Value) -> &str {
 fn required_need(method: &str, args: &Value) -> Result<String, ResponseError> {
     match method {
         "pane.open" | "notify" => Ok(method.to_string()),
+        m if crate::store_feed::BACKEND_CALLS.contains(&m) => Ok("store".into()),
         "command.run" => {
             let command = args.get("command").and_then(Value::as_str).unwrap_or_default();
             Ok(format!("run:{command}"))
         }
         other => Err(ResponseError::new(
             ErrorCode::METHOD_NOT_FOUND,
-            format!("wheel/call has no method {other:?} (pane.open, notify, command.run)"),
+            format!(
+                "wheel/call has no method {other:?} (pane.open, notify, command.run, {})",
+                crate::store_feed::BACKEND_CALLS.join(", ")
+            ),
         )),
     }
 }
@@ -1587,6 +1591,12 @@ async fn wheel_call(
     let state = state
         .upgrade()
         .ok_or_else(|| ResponseError::new(ErrorCode::REQUEST_FAILED, STOPPING))?;
+    if need == "store" {
+        return state
+            .backend_store_call(plugin, method, args)
+            .await
+            .map_err(|e| ResponseError::new(ErrorCode::REQUEST_FAILED, e));
+    }
     let text = |key: &str| args.get(key).and_then(Value::as_str).map(str::to_string);
     let parsed = |key: &str| -> Result<Option<Value>, ResponseError> { Ok(args.get(key).cloned()) };
     // A pane id is acted on only in a space where one of this plugin's own panes is open.
