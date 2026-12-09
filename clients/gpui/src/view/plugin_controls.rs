@@ -233,6 +233,7 @@ impl Draw<'_> {
                 let trigger = self.part(n, 0).map(|t| self.node(t, col(inner), cx));
                 let (pane, id) = (self.pane.to_owned(), n.id.clone());
                 div().id(el_id(self.pane, &n.id, "trigger")).children(trigger).on_click(cx.listener(move |this, _, _, cx| {
+                    this.plugin_taken(&pane);
                     this.plugin_toggle_open(&pane, &id);
                     cx.notify();
                 })).into_any_element()
@@ -251,6 +252,7 @@ impl Draw<'_> {
                 if !inner.disabled {
                     let (pane, id) = (self.pane.to_owned(), n.id.clone());
                     well = well.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                        this.plugin_taken(&pane);
                         this.plugin_color_open(&pane, &id, cx);
                         cx.notify();
                     }));
@@ -315,8 +317,10 @@ impl Draw<'_> {
     fn push_button(&self, n: &ViewNode, symbol: &str, title: String, inner: Env, on: Option<Box<dyn Fn(&mut Client, &mut Context<Client>)>>, cx: &mut Context<Client>) -> gpui::AnyElement {
         let b = div().id(el_id(self.pane, &n.id, "push")).flex().flex_row().items_center().gap(px(4.)).px(px(8.)).py(px(3.)).rounded(px(5.)).bg(rgba(CONTROL_BG))
             .children(title::symbol(self.symbols, symbol, 12., inner.color >> 8)).child(Self::label(title));
+        let pane = self.pane.to_owned();
         match on {
             Some(on) if !inner.disabled => b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                this.plugin_taken(&pane);
                 on(this, cx);
                 cx.notify();
             })).into_any_element(),
@@ -361,6 +365,7 @@ impl Draw<'_> {
             if sortable && c.get("sortable").and_then(Json::as_bool) == Some(true) {
                 let (pane, id) = (self.pane.to_owned(), n.id.clone());
                 h = h.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                    this.plugin_taken(&pane);
                     this.plugin_table_sort(&pane, &id, &key, cx);
                     cx.notify();
                 }));
@@ -442,6 +447,7 @@ impl Draw<'_> {
                 let fold = table.action("foldAction");
                 out = out.child(slot(div()).id(el_id(self.pane, &row.id, "fold")).flex_none().cursor_pointer().child(if row.bool("collapsed") == Some(true) { "▸" } else { "▾" })
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        this.plugin_taken(&pane);
                         if !fold.is_empty() {
                             this.plugin_raise(&pane, &id, fold, &json!({"path": path}), cx);
                         }
@@ -503,6 +509,7 @@ impl Draw<'_> {
         let label = self.part(n, 0).map(|l| self.node(l, Env { in_row: false, ..inner }, cx));
         let (pane, id) = (self.pane.to_owned(), n.id.clone());
         let mut b = div().relative().child(div().id(el_id(self.pane, &n.id, "popover")).cursor_pointer().text_color(rgb(ACCENT)).children(label).on_click(cx.listener(move |this, _, _, cx| {
+            this.plugin_taken(&pane);
             this.plugin_toggle_open(&pane, &id);
             cx.notify();
         })));
@@ -529,6 +536,7 @@ impl Draw<'_> {
         }
         let (pane, id) = (self.pane.to_owned(), n.id.clone());
         c.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+            this.plugin_taken(&pane);
             this.plugin_set(&pane, &id, Json::Bool(!on), cx);
             cx.notify();
         })).into_any_element()
@@ -545,6 +553,7 @@ impl Draw<'_> {
             div().id(el_id(self.pane, &n.id, if dir > 0. { "up" } else { "down" })).h(px(11.)).w(px(14.)).flex().items_center().justify_center().cursor_pointer()
                 .children(title::symbol(self.symbols, sym, 7., inner.color >> 8))
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    this.plugin_taken(&pane);
                     this.plugin_set(&pane, &id, json!(next), cx);
                     cx.notify();
                 }))
@@ -661,6 +670,7 @@ impl Draw<'_> {
             let (pane, id) = (self.pane.to_owned(), n.id.clone());
             let _ = tag;
             el.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                this.plugin_taken(&pane);
                 this.plugin_set(&pane, &id, next.clone(), cx);
                 cx.notify();
             }))
@@ -720,7 +730,7 @@ impl Draw<'_> {
             return b.opacity(0.4).into_any_element();
         }
         let pane = self.pane.to_owned();
-        b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.plugin_open_menu(&pane, items.clone(), cx))).into_any_element()
+        b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| { this.plugin_taken(&pane); this.plugin_open_menu(&pane, items.clone(), cx) })).into_any_element()
     }
 
     /// Menu `n`'s children as menu items: Buttons, CheckBoxes, Dividers and nested Menus.
@@ -746,7 +756,7 @@ impl Draw<'_> {
         let b = div().id(el_id(self.pane, &n.id, "menu")).flex().flex_row().items_center().gap(px(6.)).pl(px(8.)).pr(px(4.)).py(px(2.)).rounded(px(5.)).bg(rgba(CONTROL_BG))
             .child(Self::label(n.string("title").unwrap_or("").to_owned())).children(title::symbol(self.symbols, "chevron.down", 9., inner.color >> 8));
         let pane = self.pane.to_owned();
-        b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.plugin_open_menu(&pane, items.clone(), cx))).into_any_element()
+        b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| { this.plugin_taken(&pane); this.plugin_open_menu(&pane, items.clone(), cx) })).into_any_element()
     }
 
     /// Every Text inside node `n`, joined: a menu item's title.
@@ -770,6 +780,7 @@ impl Draw<'_> {
             let (pane, id) = (self.pane.to_owned(), n.id.clone());
             bar = bar.child(div().id(el_id(self.pane, &n.id, &format!("tab{i}"))).px(px(10.)).py(px(2.)).rounded(px(5.)).when(i == at, |d| d.bg(rgba(0xffffff33))).cursor_pointer().child(Self::label(t.clone()))
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    this.plugin_taken(&pane);
                     if let Some(h) = this.plugins.get_mut(&pane) {
                         h.tabs.insert(id.clone(), i);
                     }
@@ -899,6 +910,7 @@ impl Draw<'_> {
             card = card.child(div().id(el_id(self.pane, &n.id, "close")).absolute().top(px(6.)).right(px(6.)).p(px(8.)).cursor_pointer().tooltip(crate::tooltip::tip("Close"))
                 .children(title::symbol(self.symbols, "xmark", 12., SECONDARY >> 8)).child(recorded(self.pane, &format!("{}#close", n.id), self.controls))
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    this.plugin_taken(&pane);
                     this.plugin_raise(&pane, &id, "dismissAction", &json!({}), cx);
                     cx.notify();
                 })));
@@ -913,6 +925,7 @@ impl Draw<'_> {
         let done = div().id(el_id(self.pane, &n.id, "done")).px(px(10.)).py(px(3.)).rounded(px(5.)).bg(rgb(ACCENT)).text_color(rgb(0xffffff)).cursor_pointer().child("Done")
             .child(recorded(self.pane, &format!("{}#done", n.id), self.controls))
             .on_click(cx.listener(move |this, _, _, cx| {
+                this.plugin_taken(&pane);
                 this.plugin_toggle_open(&pane, &id);
                 cx.notify();
             }));
@@ -945,6 +958,7 @@ impl Draw<'_> {
                 _ => b.bg(rgba(CONTROL_BG)),
             };
             b = b.child(recorded(self.pane, &format!("{}#button{i}", n.id), self.controls)).on_click(cx.listener(move |this, _, _, cx| {
+                this.plugin_taken(&pane);
                 if !key.is_empty() {
                     this.plugin_raise(&pane, &id, &key, &json!({}), cx);
                 }
@@ -1106,11 +1120,11 @@ impl gpui::Element for Fits {
 
 
 /// A Modal opened by its own trigger, drawn as a sheet over the page.
-fn is_open_sheet(n: &ViewNode, host: &super::plugin::PluginHost) -> bool {
+pub(super) fn is_open_sheet(n: &ViewNode, host: &super::plugin::PluginHost) -> bool {
     n.component == "Modal" && n.bool("presented").is_none() && host.open.contains(&n.id) && n.parts().len() >= 2
 }
 
-fn is_presented_alert(n: &ViewNode) -> bool {
+pub(super) fn is_presented_alert(n: &ViewNode) -> bool {
     matches!(n.component.as_str(), "Alert" | "ConfirmationDialog") && n.bool("presented") == Some(true)
 }
 

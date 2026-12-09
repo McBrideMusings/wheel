@@ -1,7 +1,7 @@
 -- The component gallery pane: one page with a table per class of control. It draws the basic components with every
 -- option, the SwiftUI controls, the Table, the modifiers, then Wheel's own components. Nothing on it is wired to a
 -- backend; every control raises `{ type = "act" }`, which `update` ignores, except the Bound state class's Add and Reverse,
--- the Modifiers class's dragGesture, focused and onHover rows and the drawn Canvas, which set ui.state values. Those bindings
+-- the Modifiers class's gesture, focused, onKeyPress, onHover and onGeometryChange rows and the drawn Canvas, which set ui.state values. Those bindings
 -- mount the page: `view` runs once, and each change writes only the properties that read it.
 --
 -- Every change to how the client draws a component, a property or a modifier updates this file in the same change.
@@ -467,6 +467,19 @@ local function modifiers_class(state, data)
                 { frame = { maxWidth = "infinity", maxHeight = "infinity" } }, { background = "controlBackground" },
                 { aspectRatio = { ratio = 2, contentMode = "fit" } }, { frame = { width = 120, height = 120 } }, { overlay = { stroke = "separator" } },
             } })),
+        mrow("onGeometryChange", "a table raised with width and height, in points, when the view first lays out and whenever its size changes, as SwiftUI's onGeometryChange(for: CGSize.self); here a box as wide as its cell and 32 tall, showing what it was told",
+            col({ secondary(ui.computed(function()
+                local g = state.geometry:get()
+                return string.format("onGeometryChange: %g x %g", g.width, g.height)
+            end), "caption") }, { key = "geometry-box", modifiers = {
+                { frame = { maxWidth = "infinity", height = 32, alignment = "center" } }, { background = "controlBackground" }, { onGeometryChange = { type = "geometry" } },
+            } })),
+        mrow("containerRelativeFrame", "{axes: horizontal, vertical or a list of both; count, span, spacing, alignment}: a length relative to the view's container, as SwiftUI's: on each axis the nearest List, Form, Table, Tabs, NavigationStack or split view column whose length there is not its content's, else the pane; here three boxes in a horizontal List, each count 2, spacing 8, so two fill the List's width",
+            put("List", {
+                mod("one", { containerRelativeFrame = { axes = "horizontal", count = 2, spacing = 8 } }, { frame = { height = 32 } }, { background = "controlBackground" }),
+                mod("two", { containerRelativeFrame = { axes = "horizontal", count = 2, spacing = 8 } }, { frame = { height = 32 } }, { background = "controlBackground" }),
+                mod("three", { containerRelativeFrame = { axes = "horizontal", count = 2, spacing = 8 } }, { frame = { height = 32 } }, { background = "controlBackground" }),
+            }, { key = "relative-list", direction = "horizontal", spacing = 8 })),
         mrow("layoutPriority", "a number; the view with the higher priority is offered space first", row({
             mod("priority 1", { layoutPriority = 1 }, { overlay = { stroke = "separator" } }),
             mod("priority 0", { layoutPriority = 0 }, { overlay = { stroke = "separator" } }),
@@ -483,9 +496,29 @@ local function modifiers_class(state, data)
             mod("top corners 12", { padding = 10 }, { background = "controlBackground" }, { clipShape = { topLeadingRadius = 12, topTrailingRadius = 12 } })),
         mrow("opacity", "0 to 1", mod("faded", { opacity = 0.4 })),
         mrow("offset", "{x, y}: points to move the view from where layout put it", mod("moved 20 right, 4 down", { offset = { x = 20, y = 4 } })),
-        mrow("dragGesture", "a table raised on release with x, y (points moved); the view follows the pointer until the script answers",
-            mod("drag me", { padding = 8 }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } },
-                { offset = state.moved }, { dragGesture = { type = "moved" } })),
+        mrow("gesture, simultaneousGesture, highPriorityGesture", "each takes one gesture, as SwiftUI's: DragGesture {minimumDistance, onChanged, onEnded}: both closures raised with location, startLocation, translation and velocity, in the view's own points, and nothing is moved for the script, which moves the view with offset; LongPressGesture {minimumDuration, maximumDistance, onEnded}: raised once the press has been held; RotateGesture {onChanged, onEnded}: raised with rotation in degrees from the trackpad (the Mac has no rotation event, so it never fires there); SpatialTapGesture is in the tap row",
+            col({
+                row({
+                    mod("drag me", { padding = 8 }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } },
+                        { offset = ui.computed(function()
+                            local d = state.drag:get()
+                            return { x = d.x + d.dx, y = d.y + d.dy }
+                        end) },
+                        { gesture = { DragGesture = { onChanged = { type = "drag_changed" }, onEnded = { type = "drag_ended" } } } }),
+                    col({ secondary("LongPressGesture: hold 1 s", "caption") }, { key = "long-box", modifiers = {
+                        { frame = { width = 160, height = 36 } }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } },
+                        { simultaneousGesture = { LongPressGesture = { minimumDuration = 1, onEnded = { type = "long_pressed" } } } },
+                    } }),
+                    col({ secondary("RotateGesture: rotate here", "caption") }, { key = "rotate-box", modifiers = {
+                        { frame = { width = 160, height = 36 } }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } },
+                        { highPriorityGesture = { RotateGesture = { onChanged = { type = "rotated" }, onEnded = { type = "rotated" } } } },
+                    } }),
+                }, { justify = "start" }),
+                secondary(ui.computed(function()
+                    local d, g = state.drag:get(), state.gestures:get()
+                    return string.format("dragged to %g, %g (velocity %g, %g), long presses: %d, rotation: %g degrees", d.x + d.dx, d.y + d.dy, d.vx, d.vy, g.long, g.rotation)
+                end), "caption"),
+            }, { align = "start" })),
         mrow("onHover, animation", "onHover: a table raised with hovering on enter and leave; animation {curve, duration, delay, value}: animates the modifiers before it when value changes",
             mod(ui.computed(function() return if state.hovered:get() then "pointer on me" else "fades 2 s after the pointer leaves" end),
                 { padding = 8 }, { background = "controlBackground" },
@@ -506,9 +539,42 @@ local function modifiers_class(state, data)
                 }, { justify = "start" }),
                 secondary(ui.computed(function() return "holds the keyboard: " .. state.focus:get() end), "caption"),
             }, { align = "start" })),
+        mrow("onKeyPress, onExitCommand, keyboardShortcut", "onKeyPress: {keys or characters, phases, action}, as SwiftUI's onKeyPress: action raised with key, characters, modifiers and phase while the view or one inside it holds the keyboard, and the key goes no further; onExitCommand: a table raised on Escape (macOS); keyboardShortcut: \"defaultAction\", \"cancelAction\", a character with Command, or {key, modifiers}, pressing the Button while its pane holds the keyboard; a defaultAction Button draws in the accent on macOS",
+            col({
+                row({
+                    mod("Keys", { padding = 8 }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } }, { focusable = true },
+                        { onKeyPress = { keys = { "leftArrow", "rightArrow" }, action = { type = "key" } } },
+                        { onKeyPress = { characters = "letters", phases = "down", action = { type = "key" } } },
+                        { onExitCommand = { type = "exit" } }),
+                    put("Button", nil, { child = txt("Bump ⌘B"), action = { type = "bump" }, modifiers = { { keyboardShortcut = { key = "b", modifiers = { "command" } } } } }),
+                    put("Button", nil, { child = txt("Help ⌘?"), action = { type = "bump" }, modifiers = { { keyboardShortcut = "?" } } }),
+                    put("Button", nil, { child = txt("Default"), action = { type = "bump" }, modifiers = { { keyboardShortcut = "defaultAction" } } }),
+                }, { justify = "start" }),
+                secondary(ui.computed(function()
+                    return "last key: " .. state.last_key:get() .. ", bumps: " .. tostring(state.bumps:get())
+                end), "caption"),
+            }, { align = "start" })),
+        mrow("onTapGesture, SpatialTapGesture", "onTapGesture: {count, action}, as SwiftUI's onTapGesture(count:perform:): action raised on the click that completes count (1 when absent), counted as the system's double-click interval says; gesture = {SpatialTapGesture = {count, onEnded}}: onEnded raised with x and y, where the tap landed in the view's own points; a control inside takes its own tap",
+            col({
+                row({
+                    mod("Tap or double-tap", { padding = 8 }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } },
+                        { onTapGesture = { count = 2, action = { type = "tapped", count = 2 } } },
+                        { onTapGesture = { action = { type = "tapped", count = 1 } } }),
+                    col({ secondary("SpatialTapGesture: tap anywhere here", "caption") }, { key = "spatial-box", modifiers = {
+                        { frame = { width = 160, height = 36 } }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } },
+                        { gesture = { SpatialTapGesture = { onEnded = { type = "spatial" } } } },
+                    } }),
+                }, { justify = "start" }),
+                secondary(ui.computed(function()
+                    local t, at = state.taps:get(), state.tap_at:get()
+                    return string.format("single taps: %d, double taps: %d, spatial tap at: %s", t.single, t.double, at)
+                end), "caption"),
+            }, { align = "start" })),
         mrow("disabled", "true", put("Button", nil, { child = txt("Disabled button"), action = act(), modifiers = { { disabled = true } } })),
         mrow("tint", "a colour name", put("Button", nil, { child = txt("Confirm"), variant = "primary", action = act(), modifiers = { { tint = "green" } } })),
         mrow("help, accessibilityLabel", "a string", put("Button", nil, { child = put("Icon", nil, { name = "play.fill" }), action = act(), modifiers = { { help = "Run build" }, { accessibilityLabel = "Run build" } } })),
+        mrow("accessibilityAddTraits", "one SwiftUI trait name or a list (isButton, isHeader, isImage, isLink, isModal, isSelected, isToggle and the rest): what VoiceOver announces the view as; on the Mac a role, isModal the nearest one (a dialog), and the traits with no role (playsSound, updatesFrequently and the like) change nothing",
+            mod("Section title", { accessibilityAddTraits = "isHeader" }, { accessibilityLabel = "Gallery section" })),
         mrow("(no hoverEffect)", "every control shows hover, pressed and focus with no call to the script; a borderless Button lights a rounded fill on macOS", row({
             put("Button", nil, { key = "hover-default", child = txt("Hover me"), variant = "borderless", action = act(), modifiers = { { padding = { 2, 5 } } } }),
             put("Button", nil, { child = txt("Bordered"), action = act() }),
@@ -888,9 +954,19 @@ local function init(previous)
     if not is_state(s.order) then s.order = ui.state({ "a", "b", "c" }) end
     if not is_state(s.count) then s.count = ui.state(0) end
     if not is_state(s.hovered) then s.hovered = ui.state(false) end
-    if not is_state(s.moved) then s.moved = ui.state({ x = 0, y = 0 }) end
+    -- The gesture row: where the drag box rests (x, y), how far the drag in progress has moved it (dx, dy) and its speed.
+    if not is_state(s.drag) then s.drag = ui.state({ x = 0, y = 0, dx = 0, dy = 0, vx = 0, vy = 0 }) end
+    if not is_state(s.gestures) then s.gestures = ui.state({ long = 0, rotation = 0 }) end
     -- The focus row's binding: the box holding the keyboard, as the client reports it and as Focus Second sets it.
     if not is_state(s.focus) then s.focus = ui.state("none") end
+    -- The key row: the last key its box took, and how often its shortcut Buttons were pressed.
+    if not is_state(s.last_key) then s.last_key = ui.state("none") end
+    if not is_state(s.bumps) then s.bumps = ui.state(0) end
+    -- The tap row: how often each tap count fired, and where its SpatialTapGesture box was last tapped.
+    if not is_state(s.taps) then s.taps = ui.state({ single = 0, double = 0 }) end
+    if not is_state(s.tap_at) then s.tap_at = ui.state("none") end
+    -- The onGeometryChange row's box: the size the client last reported.
+    if not is_state(s.geometry) then s.geometry = ui.state({ width = 0, height = 0 }) end
     if type(s.canvas) ~= "table" then s.canvas = { ox = 0, oy = 0, layout = { box = { x = POINTER_BOX.x, y = POINTER_BOX.y } } } end
     if not is_state(s.canvas_events) then s.canvas_events = ui.state(0) end
     return s
@@ -907,9 +983,33 @@ local function update(state, msg)
         end
     elseif msg.type == "want_focus" then
         state.focus:set(msg.box)
-    elseif msg.type == "moved" then
-        local m = state.moved:get()
-        state.moved:set({ x = m.x + msg.x, y = m.y + msg.y })
+    elseif msg.type == "key" then
+        local mods = table.concat(msg.modifiers or {}, "+")
+        state.last_key:set(msg.key .. (if mods == "" then "" else " with " .. mods) .. " (" .. msg.phase .. ")")
+    elseif msg.type == "exit" then
+        state.last_key:set("exit command")
+    elseif msg.type == "tapped" then
+        local t = state.taps:get()
+        state.taps:set({ single = t.single + (if msg.count == 1 then 1 else 0), double = t.double + (if msg.count == 2 then 1 else 0) })
+    elseif msg.type == "spatial" then
+        state.tap_at:set(string.format("%g, %g", msg.x, msg.y))
+    elseif msg.type == "bump" then
+        state.bumps:set(state.bumps:get() + 1)
+    elseif msg.type == "geometry" then
+        state.geometry:set({ width = msg.width, height = msg.height })
+    elseif msg.type == "drag_changed" or msg.type == "drag_ended" then
+        local d, t, v = state.drag:get(), msg.translation, msg.velocity
+        if msg.type == "drag_changed" then
+            state.drag:set({ x = d.x, y = d.y, dx = t.width, dy = t.height, vx = v.width, vy = v.height })
+        else
+            state.drag:set({ x = d.x + t.width, y = d.y + t.height, dx = 0, dy = 0, vx = v.width, vy = v.height })
+        end
+    elseif msg.type == "long_pressed" then
+        local g = state.gestures:get()
+        state.gestures:set({ long = g.long + 1, rotation = g.rotation })
+    elseif msg.type == "rotated" then
+        local g = state.gestures:get()
+        state.gestures:set({ long = g.long, rotation = msg.rotation })
     elseif msg.type == "reverse" then
         local flipped = {}
         local order = state.order:get()

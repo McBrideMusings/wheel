@@ -52,6 +52,7 @@ mod plugin_date;
 mod plugin_draw;
 pub use plugin_draw::{COMPONENTS as PLUGIN_COMPONENTS, MODIFIERS as PLUGIN_MODIFIERS};
 mod plugin_embeds;
+mod plugin_keys;
 mod modes;
 mod picker;
 mod procs;
@@ -2402,6 +2403,11 @@ impl Client {
         if let Some(embed) = self.keyboard_target().filter(|t| t.contains('#') && self.terms.panes.contains_key(t)) {
             return self.term_key(&embed, e, cx);
         }
+        // Then a plugin page's onKeyPress, onExitCommand and keyboardShortcut, and its presented Modal's Escape.
+        let phase = if e.is_held { plugin_keys::KeyPhase::Repeat } else { plugin_keys::KeyPhase::Down };
+        if let Some(pane) = self.focus.current.clone().filter(|p| self.plugins.contains_key(p)) && self.plugin_key(&pane, k, phase, cx) {
+            return true;
+        }
         let Some((agent, _)) = self.typing_agent() else { return false };
         // Files or an image on the pasteboard attach as chips; text pastes in the input.
         if k.modifiers.platform && !k.modifiers.control && !k.modifiers.alt && !k.modifiers.shift && k.key == "v" {
@@ -3295,7 +3301,13 @@ impl Render for Client {
                     }
                 }
             }))
-            .on_key_up(cx.listener(|this, _: &gpui::KeyUpEvent, _, _| this.key_down = None))
+            .on_key_up(cx.listener(|this, e: &gpui::KeyUpEvent, window, cx| {
+                this.key_down = None;
+                if this.focused_input(window, cx).is_none() && !this.typing_in_field() && this.plugin_key_up(&e.keystroke, cx) {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .on_action(cx.listener(|this, a: &crate::main_menu::Cut, window, cx| this.edit_command(a, window, cx)))
             .on_action(cx.listener(|this, a: &crate::main_menu::Copy, window, cx| this.edit_command(a, window, cx)))
             .on_action(cx.listener(|this, a: &crate::main_menu::Paste, window, cx| this.edit_command(a, window, cx)))

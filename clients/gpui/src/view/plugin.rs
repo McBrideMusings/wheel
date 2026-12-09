@@ -119,13 +119,21 @@ pub struct PluginHost {
     /// keep in proportion; and the divider press a drag moves from.
     pub(super) splits: HashMap<String, Vec<f32>>,
     split_press: Option<SplitPress>,
-    /// Each `dragGesture` view's drag, by node id, as WheelUI's `PaneDragMove` keeps it.
-    pub(super) drags: RefCell<HashMap<String, super::plugin_draw::DragMove>>,
+    /// Each drag or long-press gesture's press, by `<node id>#<modifier index>`.
+    pub(super) presses: RefCell<HashMap<String, super::plugin_draw::Press>>,
     /// The row each Table's last plain or ⌘ click selected, where a shift-click's range starts.
     pub(super) anchors: HashMap<String, String>,
     pub(super) fits: Rc<RefCell<HashMap<String, Fit>>>,
     /// The size each `aspectRatio` view's content last measured with nothing proposed, by node id and modifier.
     pub(super) naturals: Rc<RefCell<HashMap<String, (f32, f32)>>>,
+    /// The size each `onGeometryChange` view last raised, by node id and modifier, and each List's drawn size, by
+    /// node id: the container a `containerRelativeFrame` inside it measures.
+    pub(super) geometries: Rc<RefCell<HashMap<String, (f32, f32)>>>,
+    /// Whether a control took the click now going up the page, so a tap gesture around it raises nothing.
+    pub(super) taken: std::cell::Cell<bool>,
+    /// Whether a `gesture` DragGesture has taken the press now going down, so an outer one leaves it alone.
+    pub(super) claimed: std::cell::Cell<bool>,
+    pub(super) containers: Rc<RefCell<HashMap<String, (f32, f32)>>>,
     /// Each Table's list scroll, by node id.
     tables: RefCell<HashMap<String, gpui::UniformListScrollHandle>>,
     /// Each vertical List's laid-out rows, by node id: only the rows near its viewport lay out.
@@ -148,6 +156,11 @@ pub struct PluginHost {
     /// script last gave it (`Client::sync_plugin_focus`).
     pub(super) focus_heard: Option<String>,
     pub(super) focus_given: HashMap<String, bool>,
+    /// The views whose `keyboardShortcut` the last build drew: a shortcut in content not shown (a closed sheet, an
+    /// unchosen tab) takes no key, as SwiftUI never sees it.
+    pub(super) shortcuts: RefCell<std::collections::BTreeSet<String>>,
+    /// The keys whose press went to the page, so their release goes there too and no other.
+    pub(super) keys_down: std::collections::HashSet<String>,
     /// Where each ZStack layer over the first last drew, by node id: cut out of the native embeds under it.
     pub(super) overlays: HashMap<String, super::plugin_embeds::Overlay>,
     /// The embeds' bodies built for this frame's draw (`sync_plugin_embeds`), which every build of the node draws.
@@ -355,6 +368,8 @@ impl PluginHost {
         self.hovered.retain(|id| tree.node(id).is_some());
         self.fits.borrow_mut().retain(|id, _| tree.node(id).is_some());
         self.naturals.borrow_mut().retain(|key, _| key.rsplit_once('#').is_some_and(|(id, _)| tree.node(id).is_some()));
+        self.geometries.borrow_mut().retain(|key, _| key.rsplit_once('#').is_some_and(|(id, _)| tree.node(id).is_some()));
+        self.containers.borrow_mut().retain(|id, _| tree.node(id).is_some());
         self.tables.borrow_mut().retain(|id, _| tree.node(id).is_some());
         self.lists.borrow_mut().retain(|id, _| tree.node(id).is_some_and(|n| n.component == "List"));
         self.canvases.borrow_mut().retain(|id, _| tree.node(id).is_some_and(|n| n.component == "Canvas"));
@@ -381,12 +396,15 @@ fn focused_entry(n: &wheel_luau::tree::ViewNode) -> Option<(usize, &serde_json::
 
 /// Whether node `id` lies in the child each ViewThatFits around it chose at its last layout: a ViewThatFits keeps
 /// its other children, bindings and all, in the tree. True before a ViewThatFits around it has laid out.
-fn fits_shows(tree: &wheel_luau::tree::ViewTree, fits: &HashMap<String, Fit>, id: &str) -> bool {
-    // A child's id adds `/<name>`, a component inside a property's `@<path>`.
-    let inside = |id: &str, of: &str| id == of || id.strip_prefix(of).is_some_and(|rest| rest.starts_with('/') || rest.starts_with('@'));
+pub(super) fn fits_shows(tree: &wheel_luau::tree::ViewTree, fits: &HashMap<String, Fit>, id: &str) -> bool {
     fits.iter().filter(|(f, _)| inside(id, f) && id != f.as_str()).all(|(f, fit)| {
         tree.node(f).and_then(|n| n.children.get(fit.choice)).is_none_or(|chosen| inside(id, &chosen.id))
     })
+}
+
+/// Whether node `id` is node `of` or lies inside it: a child's id adds `/<name>`, a component inside a property's `@<path>`.
+pub(super) fn inside(id: &str, of: &str) -> bool {
+    id == of || id.strip_prefix(of).is_some_and(|rest| rest.starts_with('/') || rest.starts_with('@'))
 }
 
 /// Whether node `n` can hold the keyboard inside its pane: `focusable = true`. A `focused` binding alone
@@ -710,6 +728,25 @@ impl Client {
     }
 
     // MARK: what the person (or a check) does
+
+    /// A control of plugin pane `pane` took the click going up the page: a tap gesture around it raises nothing for it.
+    pub(super) fn plugin_taken(&self, pane: &str) {
+        if let Some(h) = self.plugins.get(pane) {
+            h.taken.set(true);
+        }
+    }
+
+    /// A press begins in plugin pane `pane`: no control has taken it yet.
+    pub(super) fn plugin_untaken(&self, pane: &str) {
+        if let Some(h) = self.plugins.get(pane) {
+            h.taken.set(false);
+        }
+    }
+
+    /// Whether a control took the click that just went up the page of plugin pane `pane`.
+    pub(super) fn plugin_taken_by_control(&self, pane: &str) -> bool {
+        self.plugins.get(pane).is_some_and(|h| h.taken.get())
+    }
 
     /// Presses node `id` of previewed pane `pane` as its button would.
     pub fn plugin_press(&mut self, pane: &str, id: &str, cx: &mut App) -> bool {
