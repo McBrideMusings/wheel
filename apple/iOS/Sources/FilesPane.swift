@@ -83,6 +83,9 @@ final class FilesPaneModel {
     private(set) var saveError: String?
     /// The disk's version against the editor's text, while the bar's Diff is open.
     private(set) var diff: [LineDiff.Row]?
+    /// A Markdown file shows its source in the editor instead of drawn.
+    private(set) var markdownSource = false
+    var isMarkdown: Bool { ["md", "markdown"].contains(((open ?? "") as NSString).pathExtension.lowercased()) }
     /// Bumped when the editor must take `text` again (a reload), not on each keystroke.
     private(set) var textVersion = 0
     /// Bumped on each copy Quick Look shows: a reload writes the same path, which Quick Look would not read again.
@@ -230,6 +233,7 @@ final class FilesPaneModel {
     func openFile(_ path: String) {
         loadTask?.cancel()
         diff = nil
+        markdownSource = false
         open = path
         browsing = false
         shown = .loading
@@ -391,6 +395,11 @@ final class FilesPaneModel {
 
     func hideDiff() { diff = nil }
 
+    func toggleMarkdownSource() {
+        markdownSource.toggle()
+        Log.info("files pane \(pane): \(open ?? "") shown as \(markdownSource ? "source" : "markdown")")
+    }
+
     /// Drop the edits and read the file as it is on disk.
     func takeTheirs() {
         if let open { openFile(open) }
@@ -400,10 +409,12 @@ final class FilesPaneModel {
 /// A Files pane's page: the folder's tree, and a file's viewer over it once one is open.
 struct FilesPage: View {
     let files: FilesPaneModel
+    /// The chat settings of this pane's space: a Markdown file draws as a reply does.
+    let look: ChatAppearance
 
     var body: some View {
         if files.open != nil, !files.browsing {
-            FileViewer(files: files)
+            FileViewer(files: files, look: look)
         } else {
             FilesTree(files: files)
         }
@@ -505,6 +516,7 @@ private struct TreeRow: View {
 
 private struct FileViewer: View {
     let files: FilesPaneModel
+    let look: ChatAppearance
     /// Back was tapped with unsaved edits: they are saved or discarded first, never dropped by the tap.
     @State private var leaving = false
 
@@ -524,6 +536,10 @@ private struct FileViewer: View {
                 Text((files.open.map { ($0 as NSString).lastPathComponent } ?? "") + (files.edited ? " •" : ""))
                     .font(.headline).lineLimit(1).truncationMode(.middle)
                 Spacer()
+                if files.isMarkdown, case .text = files.shown {
+                    Button(files.markdownSource ? "Preview" : "Source") { files.toggleMarkdownSource() }
+                        .accessibilityIdentifier("files source")
+                }
                 if case .text(readOnly: true) = files.shown {
                     Text("Read-only: first 10 MB").font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("files read only")
                 } else if case .text = files.shown {
@@ -559,6 +575,8 @@ private struct FileViewer: View {
             ProgressView()
         case .text where files.diff != nil:
             DiffView(files: files).accessibilityIdentifier("files diff view")
+        case .text where files.isMarkdown && !files.markdownSource:
+            ChatMarkdown(markdown: files.text, look: look).accessibilityIdentifier("files markdown")
         case let .text(readOnly):
             CodeEditor(files: files, readOnly: readOnly, language: Self.language(extension: ((files.open ?? "") as NSString).pathExtension.lowercased()))
                 .accessibilityIdentifier("files editor")

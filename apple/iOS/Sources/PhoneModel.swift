@@ -2214,6 +2214,12 @@ final class PhoneModel {
         appearances.appearance(forAgent: agent, in: spaces)
     }
 
+    /// The chat settings of the space holding `pane`.
+    func appearance(forPane pane: String) -> ChatAppearance {
+        guard let space = spaces.first(where: { $0.ownedPanes.contains { $0.id == pane } }) else { return .standard }
+        return appearances.bySpace[space.id] ?? .standard
+    }
+
     /// Ask for the settings of every space an appearance is not held for.
     private func askAppearances() {
         guard let client else { return }

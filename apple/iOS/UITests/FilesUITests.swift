@@ -151,6 +151,19 @@ final class FilesUITests: XCTestCase {
         XCTAssertFalse(app.buttons["files save"].exists, "a read-only file has no Save")
         shot("big")
         sync("big")
+
+        // 14. A Markdown file draws as a chat reply does; Source shows the text in the editor and Preview draws it again.
+        app.buttons["files back"].tap()
+        app.buttons["file notes.md"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["files markdown"].waitForExistence(timeout: 15), "notes.md draws as Markdown")
+        shot("markdown")
+        app.buttons["files source"].tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 10), "Source shows the text in the editor")
+        shot("markdown-source")
+        app.buttons["files source"].tap()
+        XCTAssertTrue(app.staticTexts["Heading"].waitForExistence(timeout: 10), "Preview draws it again")
+        shot("markdown-preview")
+        sync("markdown")
     }
 
     private func waitFor(_ timeout: TimeInterval = 10, _ condition: () -> Bool) -> Bool {

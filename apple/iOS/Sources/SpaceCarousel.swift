@@ -299,7 +299,7 @@ struct SpaceCarousel: View {
         } else if let web = model.webPanes[pane.id] {
             WebBody(web: web)
         } else if let files = model.filesPanes[model.mirror(pane.id)?.source ?? pane.id] {
-            FilesPage(files: files)
+            FilesPage(files: files, look: model.appearance(forPane: pane.id))
         } else if case .empty = pane.kind {
             PanePickerView(model: model, pane: pane.id, shown: page && keysPane == pane.id).id(pane.id)
         } else if case .browser = pane.kind {

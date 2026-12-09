@@ -51,6 +51,7 @@ ffmpeg -loglevel error -f lavfi -i testsrc=size=320x240:rate=30 -t 10 -pix_fmt y
 # 12 MB of text, past the 10 MB the editor holds.
 python3 -c 'import sys; sys.stdout.write("line of text for the cap\n" * 500000)' >"$PROJ/big.txt"
 printf 'the file the Mac and the phone both change\n' >"$PROJ/conflict.txt"
+printf '# Heading\n\nSome **bold** text\n' >"$PROJ/notes.md"
 ffmpeg -loglevel error -f lavfi -i sine=frequency=440 -t 10 -c:a aac "$PROJ/tone.m4a"
 g() { git -C "$PROJ" -c user.name=t -c user.email=t@t "$@"; }
 g init -q -b main && g add -A && g commit -q -m first
@@ -62,7 +63,7 @@ check "the pane is a Files pane" test "$(w space ls | jq -r --arg p "$P1" '.. | 
 ios_ui_start FilesUITests/testFilesPane
 
 if step tree; then
-  check "phone.log records the folder listed" plog "files pane $P1: listed \"\": 10 entries"
+  check "phone.log records the folder listed" plog "files pane $P1: listed \"\": 11 entries"
   check "phone.log records sub listed" plog "files pane $P1: listed \"sub\": 1 entries"
   ack tree
 fi
@@ -151,5 +152,11 @@ fi
 if step big; then
   check "phone.log records big.txt read-only at its first 10 MB" plog "files pane $P1: opened big.txt as text, 10485760 bytes.*read-only"
   ack big
+fi
+if step markdown; then
+  check "phone.log records notes.md opened as text" plog "files pane $P1: opened notes.md as text"
+  check "phone.log records Source" plog "files pane $P1: notes.md shown as source"
+  check "phone.log records Preview drawing it again" plog "files pane $P1: notes.md shown as markdown"
+  ack markdown
 fi
 ios_ui_finish files
