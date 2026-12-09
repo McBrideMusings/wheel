@@ -495,30 +495,35 @@ impl Client {
         cx.spawn(async move |this, cx| {
             let Ok(answer) = answer.await else { return };
             let _ = this.update(cx, |this, cx| {
-                let (record, again, refused) = with_copies(|copies| {
-                    let Some(copy) = copies.get_mut(&key) else { return (Value::Null, false, false) };
+                let (record, again, refused, saved) = with_copies(|copies| {
+                    let Some(copy) = copies.get_mut(&key) else { return (Value::Null, false, false, None) };
                     copy.busy = false;
                     match answer {
                         Ok(reply) if (200..300).contains(&reply.status) => {
                             copy.version = reply.etag.clone();
                             copy.stamp = now;
-                            (json!({"local": key, "saved": true, "version": reply.etag}), true, false)
+                            (json!({"local": key, "saved": true, "version": reply.etag}), true, false, Some(copy.path.clone()))
                         }
                         // The host's file moved on since the copy was made: the copy keeps its
                         // edits, nothing more is sent, and a later Open opens this copy.
                         Ok(reply) if reply.status == 412 => {
                             copy.refused = true;
-                            (json!({"local": key, "saved": false, "status": 412, "error": reply.error()}), false, true)
+                            (json!({"local": key, "saved": false, "status": 412, "error": reply.error()}), false, true, None)
                         }
                         // The next save, Open or connection sends it again.
-                        Ok(reply) => (json!({"local": key, "saved": false, "status": reply.status, "error": reply.error()}), false, false),
-                        Err(error) => (json!({"local": key, "saved": false, "error": error}), false, false),
+                        Ok(reply) => (json!({"local": key, "saved": false, "status": reply.status, "error": reply.error()}), false, false, None),
+                        Err(error) => (json!({"local": key, "saved": false, "error": error}), false, false, None),
                     }
                 });
                 if record.is_null() {
                     return;
                 }
                 this.log(format!("open file: save back {record}"));
+                // The host holds the copy's text now: a pane that kept the copy back for its unsent edits
+                // (Keep Mine's) copies the host's file anew.
+                if let Some(path) = saved {
+                    this.files_copy_replaced(&path);
+                }
                 if refused {
                     this.post(refused_notice(&key, None));
                 }
@@ -592,7 +597,6 @@ impl Client {
                             }
                         });
                         this.log(format!("open file: refused copy {}", json!({"local": local, "took": "mine"})));
-                        this.files_copy_replaced(&absolute);
                         this.save_back(&local, cx);
                     }
                     Err(error) => {
