@@ -279,7 +279,7 @@ impl AppState {
     /// Read the entries of a space about to be made in `cwd`, off the runtime's threads, for
     /// [`Self::announce_title_buttons`]. [`Self::forget_title_buttons_ahead`] drops them after.
     pub(crate) async fn read_title_buttons_ahead(&self, cwd: &str) {
-        let cwd = crate::spaces::real_dir(cwd);
+        let cwd = crate::spaces::project_root(cwd);
         let machine = self.machine_file();
         let dir = cwd.clone();
         // Reading a project folder can stall on a guarded or synced volume.
@@ -289,7 +289,7 @@ impl AppState {
     }
 
     pub(crate) fn forget_title_buttons_ahead(&self, cwd: &str) {
-        self.title_buttons.lock().unwrap().ahead.remove(&crate::spaces::real_dir(cwd));
+        self.title_buttons.lock().unwrap().ahead.remove(&crate::spaces::project_root(cwd));
     }
 
     /// Send `title_buttons_changed` for each of `spaces` its clients were never told about whose
