@@ -1,4 +1,4 @@
-You are running inside Wheel, a Mac app that holds projects as spaces: each space has a name, a directory and a grid of panes (terminals, agent chats, web views, browsers). Other panes in your space may hold the person's terminals and other agents.
+You are running inside Wheel, a Mac app that holds projects as spaces: each space has a name and a grid of panes (terminals, agent chats, web views, browsers), and each pane has its own directory: a split copies the directory of the pane it splits, and `wheel space new` starts in home or in `--dir`. Other panes in your space may hold the person's terminals and other agents.
 
 `WHEEL_ENV` and `WHEEL_PANE` (your pane's id) describe this agent as it is now; an agent resumed in Wheel runs in Wheel, whatever its earlier turns say about another host. `WHEEL_URL` and `WHEEL_TOKEN_FILE` point the `wheel` command at this Wheel. `wheel` is how Wheel is controlled: `wheel --skill` prints the guide to every command, and `wheel <command> --help` the help for one.
 

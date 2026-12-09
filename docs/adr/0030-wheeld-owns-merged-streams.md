@@ -13,7 +13,7 @@ dev  = { run = "npm run dev" }                                         # opens a
 
 - Project `wheel.toml` groups win over the machine's, group by group (as `[runner]` does). `[logs]` is already taken (`push_url`); this table is `[streams]`.
 - A source is a string (a command), or a table with exactly one of `command` / `run` plus optional `tz` (an IANA zone name). Any other key, both or neither of `command`/`run`, or an unknown zone is a problem the listing reports for that source.
-- `command` runs through `/bin/sh -c` in the space's directory with the environment an agent pane gets (Wheel's bin first on `PATH`), in its own process group, stdout and stderr both read.
+- `command` runs through `/bin/sh -c` in the project of the space's first pane with the environment an agent pane gets (Wheel's bin first on `PATH`), in its own process group, stdout and stderr both read.
 - `run` opens a terminal pane in the space running that command, and the stream reads that pane's output as lines with no escape sequences. Stop closes the pane.
 
 ### Ordering
