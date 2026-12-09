@@ -253,7 +253,6 @@ public enum Racks {
         public static let modelPillGap: CGFloat = 6
     }
 
-    /// A sheet's chrome and rows (HANDOFF.md §4.9, R10).
     /// The phone's Files pane tree (R-Files).
     public enum Files {
         public static let side: CGFloat = 8
@@ -266,6 +265,7 @@ public enum Racks {
         public static let icon: CGFloat = 16
     }
 
+    /// A sheet's chrome and rows (HANDOFF.md §4.9, R10).
     public enum Sheet {
         public static let header: CGFloat = 64
         public static let headerTop: CGFloat = 8
