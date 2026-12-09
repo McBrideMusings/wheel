@@ -32,6 +32,8 @@ pub struct FilesState {
     panes: HashMap<String, FilesPane>,
     /// Counts reconnects: a watch lives on one connection, and an answer from a dropped one is ignored.
     connection: u64,
+    /// The panes with unsaved edits last reported to wheeld (`panes_dirty`), and on which connection.
+    dirty_sent: Option<(u64, Vec<String>)>,
     /// `fs_list` requests by id: the pane and the folder asked for.
     lists: HashMap<u64, (String, String)>,
     /// Where this frame placed each Files pane's body: rect, hidden, holes, alpha (`sync_native`).
@@ -412,6 +414,16 @@ impl Client {
         self.files.panes.retain(|id, _| shown.iter().any(|(s, _, _)| s == id));
         let connection = self.files.connection;
         let up = self.link == Link::Up && self.server_has("fs_watch");
+        // wheeld holds no editor text, so it learns which panes `wheel pane close` must refuse.
+        if self.link == Link::Up && self.server_has("panes_dirty") {
+            let mut dirty: Vec<String> = self.files.panes.iter().filter(|(_, p)| p.open.as_ref().is_some_and(|o| o.dirty)).map(|(id, _)| id.clone()).collect();
+            dirty.sort();
+            if self.files.dirty_sent.as_ref() != Some(&(connection, dirty.clone())) {
+                let req = self.req();
+                self.send(&ClientMsg::PanesDirty { req: Some(req), panes: dirty.clone() });
+                self.files.dirty_sent = Some((connection, dirty));
+            }
+        }
         for (id, root, file) in shown {
             let file = file.map(|f| f.strip_prefix(&format!("{root}/")).map(str::to_owned).unwrap_or(f));
             let same = self.files.panes.get(&id).is_some_and(|p| p.root == root && p.file == file);

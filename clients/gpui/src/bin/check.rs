@@ -1595,7 +1595,7 @@ async fn chat_links(run: Run, agent_pane: String, agent_name: String, cli_path: 
         ensure!(new.1 == "browser", "the pane {label} opened: {new:?}");
         opened.push(json!({"label": label, "pane": new.0, "kind": new.1, "url": new.2, "click": pressed}));
         let id = new.0.clone();
-        window.update(cx, |c, _, _| c.send_layout(|req| ClientMsg::PaneClose { req: Some(req), pane: id }))?;
+        window.update(cx, |c, _, _| c.send_layout(|req| ClientMsg::PaneClose { req: Some(req), pane: id, force: true }))?;
         for _ in 0..50 {
             pump(&mut run.connection, 100, &mut run.layouts, window, cx).await?;
             if !panes_now(cx)?.iter().any(|p| p.0 == new.0) {
@@ -8978,7 +8978,7 @@ async fn notices(run: Run, native_panes: Vec<(String, String)>, cx: &mut AsyncAp
     }
     ensure!(replaced, "the second notify did not replace the first");
     // A refused layout op is the layout-error notice, naming the pane the message names.
-    window.update(cx, |c, _, _| c.send_layout(|req| ClientMsg::PaneClose { req: Some(req), pane: "p999999".into() }))?;
+    window.update(cx, |c, _, _| c.send_layout(|req| ClientMsg::PaneClose { req: Some(req), pane: "p999999".into(), force: true }))?;
     let mut layout_error = None;
     for _ in 0..50 {
         pump(&mut connection, 100, &mut layouts, window, cx).await?;

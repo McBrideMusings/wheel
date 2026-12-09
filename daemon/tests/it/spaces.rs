@@ -261,6 +261,7 @@ async fn changes_reach_every_client_and_the_last_pane_takes_its_space() {
         ClientMsg::PaneClose {
             req: Some(4),
             pane: second.clone(),
+            force: false,
         },
     )
     .await;
@@ -273,14 +274,14 @@ async fn changes_reach_every_client_and_the_last_pane_takes_its_space() {
 
     let other = created(&mut ws, new_space("/")).await;
     ok(&mut ws, terminal(&first)).await;
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(6), pane: first }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(6), pane: first, force: false }).await;
     let (spaces, _) = layout(&mut ws).await;
     assert_eq!(spaces.iter().map(|s| s.id.clone()).collect::<Vec<_>>(), vec![other.clone()], "closing the last pane closes the space");
 
     // A lone empty pane is a pane: closing it closes its space too.
     let (spaces, _) = layout(&mut ws).await;
     let pane = first_pane(&spaces[0].root);
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(8), pane }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(8), pane, force: false }).await;
     assert!(layout(&mut ws).await.0.is_empty());
 }
 
@@ -297,7 +298,7 @@ async fn a_new_session_with_a_folder_holds_one_empty_pane_and_goes_with_it() {
     let space = spaces.iter().find(|s| s.id == session.spaces[0]).unwrap();
     assert_eq!(space.cwd, resolved("/tmp"));
     let Node::Pane { id, kind: PaneKind::Empty { .. }, .. } = space.root.clone() else { panic!("one empty pane: {space:?}") };
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(3), pane: id }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(3), pane: id, force: false }).await;
     assert!(sessions(&mut ws).await.iter().all(|s| s.id != made), "its last tab closed, so the session did");
 }
 
@@ -465,7 +466,7 @@ async fn a_pane_keeps_its_exited_terminal_until_the_pane_goes() {
     let (_, terms) = layout(&mut ws).await;
     assert!(terms.iter().any(|t| t.id == term && !t.alive));
 
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(5), pane }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(5), pane, force: false }).await;
     let (_, terms) = layout(&mut ws).await;
     assert!(terms.is_empty(), "closing the pane forgot its terminal");
 }
@@ -565,6 +566,7 @@ async fn bad_requests_are_refused() {
         ClientMsg::PaneClose {
             req: Some(7),
             pane: "p404".into(),
+            force: false,
         },
         ClientMsg::SplitRatio {
             req: Some(8),
@@ -681,6 +683,7 @@ async fn a_restarted_daemon_restores_the_layout_with_fresh_shells() {
         ClientMsg::PaneClose {
             req: Some(6),
             pane: closed.clone(),
+            force: false,
         },
     )
     .await;
@@ -881,6 +884,7 @@ async fn a_pane_of_unknown_kind_survives_restore_and_save() {
         ClientMsg::PaneClose {
             req: Some(3),
             pane: "p9".into(),
+            force: false,
         },
     )
     .await;
@@ -1450,6 +1454,7 @@ async fn a_web_pane_serves_its_artifact_and_reloads_on_change() {
         ClientMsg::PaneClose {
             req: Some(13),
             pane: second.clone(),
+            force: false,
         },
     )
     .await;
@@ -2457,6 +2462,7 @@ async fn a_web_pane_watch_follows_its_folder_and_stops_with_the_pane() {
         ClientMsg::PaneClose {
             req: Some(3),
             pane: "p3".into(),
+            force: false,
         },
     )
     .await;
@@ -6780,6 +6786,7 @@ async fn declared_work_shows_in_the_layout_survives_a_restart_and_goes_with_the_
         ClientMsg::PaneClose {
             req: Some(11),
             pane: left.clone(),
+            force: false,
         },
     )
     .await;
@@ -7373,7 +7380,7 @@ async fn a_popped_pane_keeps_the_frame_it_was_placed_at() {
     assert!(message.contains(&grid) && message.contains("not popped out"), "{message}");
 
     // A closed pane takes its frame with it.
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(10), pane: c.clone() }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(10), pane: c.clone(), force: false }).await;
     let (spaces, _) = layout(&mut ws).await;
     assert_eq!(spaces[0].frames.get(&c), None);
     assert_eq!(spaces[0].frames.get(&b), Some(&moved));
@@ -7474,8 +7481,8 @@ async fn a_pane_moves_between_the_grid_popped_trees_and_the_tray() {
 
     // A backgrounded pane pops out; closing the last pane of a popped tree removes the tree.
     ok(&mut ws, set_site(12, &f, Popped)).await;
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(13), pane: f.clone() }).await;
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(14), pane: e.clone() }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(13), pane: f.clone(), force: false }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(14), pane: e.clone(), force: false }).await;
     let (spaces, _) = layout(&mut ws).await;
     assert!(spaces[0].popped.is_empty());
     assert!(spaces[0].site_of(&e).is_none() && spaces[0].site_of(&f).is_none());
@@ -7789,7 +7796,7 @@ async fn a_plugin_pane_resolves_serves_its_script_and_pushes_a_save() {
         ServerMsg::PluginSource { chunk, .. } => assert_eq!(chunk, "demo/main.luau"),
         other => panic!("a mirror of a plugin pane got {other:?}"),
     }
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(48), pane: mirror }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(48), pane: mirror, force: false }).await;
     assert!(matches!(
         call(&mut ws, ClientMsg::PluginSource { req: Some(44), pane: pane_b.clone() }).await,
         ServerMsg::Error { .. }
@@ -8740,7 +8747,7 @@ async fn a_mirror_shows_a_pane_of_another_session_and_closes_only_with_it() {
     assert!(spaces.iter().any(|s| s.site_of(&mirror).is_some()), "the mirror outlives its source's move");
 
     // Closing the source closes the mirror.
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(7), pane: source.clone() }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(7), pane: source.clone(), force: false }).await;
     let (spaces, _) = layout(&mut ws).await;
     assert!(spaces.iter().all(|s| s.site_of(&mirror).is_none()), "the mirror closed with its source");
 }
@@ -8904,4 +8911,28 @@ async fn any_program_in_a_terminal_reports_its_status_in_band() {
     typed(&mut ws, "\x03").await;
     until(&mut ws, &pane, None, "progress clears when its program is interrupted").await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_close_of_a_pane_a_client_reports_unsaved_edits_in_needs_force_and_the_report_ends_with_the_client() {
+    let (url, _) = start_daemon(None).await;
+    let mut editor = connect(&url).await;
+    let mut caller = connect(&url).await;
+    created(&mut editor, new_space("/tmp")).await;
+    let (spaces, _) = layout(&mut editor).await;
+    let Node::Pane { id: pane, .. } = spaces[0].root.clone() else { panic!("one pane: {spaces:?}") };
+    ok(&mut editor, ClientMsg::PanesDirty { req: Some(10), panes: vec![pane.clone()] }).await;
+    let refused = call(&mut caller, ClientMsg::PaneClose { req: Some(11), pane: pane.clone(), force: false }).await;
+    assert!(matches!(&refused, ServerMsg::Error { message, .. } if message.contains("unsaved edits")), "{refused:?}");
+    ok(&mut editor, ClientMsg::PanesDirty { req: Some(12), panes: vec![] }).await;
+    ok(&mut editor, ClientMsg::PanesDirty { req: Some(13), panes: vec![pane.clone()] }).await;
+    drop(editor);
+    // The editor's connection is gone, and its report with it.
+    for _ in 0..50 {
+        if matches!(call(&mut caller, ClientMsg::PaneClose { req: Some(14), pane: pane.clone(), force: false }).await, ServerMsg::Ok { .. }) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("the pane stayed held after its reporter disconnected");
 }

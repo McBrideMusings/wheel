@@ -1777,7 +1777,7 @@ async fn an_agent_asks_under_its_own_name_and_its_pane_closing_withdraws_the_req
     // Closing the agent's pane withdraws its request and leaves the other's.
     // The withdrawal can reach this connection before the close's own reply, so both are read in
     // one loop.
-    send(&mut ws, ClientMsg::PaneClose { req: Some(6), pane }).await;
+    send(&mut ws, ClientMsg::PaneClose { req: Some(6), pane, force: false }).await;
     let (mut closed, mut withdrawn) = (false, false);
     while !(closed && withdrawn) {
         match recv(&mut ws).await {
@@ -4237,6 +4237,7 @@ async fn an_artifact_lives_until_its_creator_ends_it_and_a_plain_one_never_ends(
         ClientMsg::PaneClose {
             req: Some(71),
             pane,
+            force: false,
         },
     )
     .await;
@@ -6158,7 +6159,7 @@ async fn a_file_put_to_an_agent_pane_is_stored_for_its_agent_and_goes_with_the_p
     // Closing the pane removes everything uploaded to it.
     let dir = path.parent().unwrap().to_path_buf();
     let mut ws = connect(&url).await;
-    client_op(&mut ws, 72, ClientMsg::PaneClose { req: Some(72), pane: pane.clone() }).await;
+    client_op(&mut ws, 72, ClientMsg::PaneClose { req: Some(72), pane: pane.clone(), force: false }).await;
     for _ in 0..100 {
         if !dir.exists() {
             break;
@@ -6570,7 +6571,7 @@ async fn a_voiced_claude_agent_gets_a_haiku_voice_agent_that_speaks_for_it() {
     // The voiced agent ending ends it.
     op_result(&mut phone, 266, voice(266, Some(&agent))).await.unwrap();
     let pid = voice_pid(&mut chat, 267).await;
-    client_op(&mut chat, 268, ClientMsg::PaneClose { req: Some(268), pane: pane.clone() }).await;
+    client_op(&mut chat, 268, ClientMsg::PaneClose { req: Some(268), pane: pane.clone(), force: false }).await;
     assert!(ended(pid).await, "the agent ending ends the voice agent");
     assert_eq!(status_voice(&mut chat, 269).await, (None, None));
 }
@@ -7319,7 +7320,7 @@ async fn a_mirror_shows_its_terminal_source_takes_input_and_closes_with_it() {
     assert!(refused.contains("is a mirror"), "{refused}");
 
     // Case 8: closing the source closes the mirror.
-    client_op(&mut ws, 4, ClientMsg::PaneClose { req: Some(4), pane: source.clone() }).await;
+    client_op(&mut ws, 4, ClientMsg::PaneClose { req: Some(4), pane: source.clone(), force: false }).await;
     let spaces = spaces_now(&mut ws).await;
     assert!(
         spaces.iter().all(|s| !s.site_of(&mirror).is_some()),

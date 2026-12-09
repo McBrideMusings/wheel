@@ -1355,6 +1355,18 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
         pane: String,
+        /// Close a Files pane even though a client reported unsaved edits in it (`panes_dirty`).
+        /// Without it, such a close fails naming the pane.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        force: bool,
+    },
+    /// The Files panes this connection holds unsaved edits in, as a whole list that replaces the
+    /// connection's last one and ends with the connection. `pane_close` without `force` refuses a
+    /// pane any connection lists, because wheeld holds no editor text and cannot ask.
+    PanesDirty {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        panes: Vec<String>,
     },
     /// Change what a pane shows. The old content goes (a terminal is killed, an agent
     /// ended); `terminal` starts a shell in the space's directory; `web` shows the artifact named by `artifact`
