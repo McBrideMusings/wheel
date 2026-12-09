@@ -550,11 +550,11 @@ pub(crate) fn script_host(spaces: &Spaces, pane: &str) -> Result<Host, String> {
             kind: HostKind::View,
         });
     }
-    let (space, kind) = crate::spaces::shown_in(spaces, pane).ok_or_else(|| format!("no pane {pane}"))?;
+    let (space, kind, dir) = crate::spaces::shown_in(spaces, pane).ok_or_else(|| format!("no pane {pane}"))?;
     let (plugin, entry) = shown_plugin(kind).ok_or_else(|| format!("{pane} is not a plugin or agent pane"))?;
     Ok(Host {
         space: space.id.clone(),
-        cwd: space.dir(),
+        cwd: dir,
         plugin,
         entry,
         kind: if matches!(kind, PaneKind::Agent { .. }) { HostKind::Agent } else { HostKind::Pane },
@@ -773,11 +773,11 @@ fn plugin_panes_of(spaces: &Spaces) -> Vec<PluginPane> {
         .flat_map(|space| {
             space_panes(space).into_iter().filter_map(|(pane, _)| {
                 // A mirror of a plugin pane is watched under its own id, in its source's space.
-                let (shown_space, kind) = crate::spaces::shown_in(spaces, pane)?;
+                let (_, kind, dir) = crate::spaces::shown_in(spaces, pane)?;
                 let (plugin, plugin_pane) = shown_plugin(kind)?;
                 Some(PluginPane {
                     pane: pane.to_string(),
-                    cwd: shown_space.dir(),
+                    cwd: dir,
                     plugin,
                     plugin_pane,
                 })

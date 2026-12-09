@@ -78,6 +78,11 @@ echo "how=$how"
 echo "before=$before"
 echo "version=$(basename "$new")"
 if [ "$how" = kept ] || answered "$1" "$2" "$new_source" "$([ "$how" = reexec ] && echo "${up_before:-0}")"; then
+  # The new wheeld answered with the layout it saved, so the earlier one is no longer the one a
+  # rollback goes back to with the layout it found: set that copy aside so a later rollback keeps
+  # the spaces made since.
+  state="$HOME/.local/share/$1/spaces.json"
+  [ -f "$state.before-pane-directories" ] && mv -f "$state.before-pane-directories" "$state.kept-before-pane-directories"
   echo "after=$(systemctl --user show -p MainPID --value "$1.service")"
   echo "status=$(wheel "$1" "$2" status --json 2>/dev/null | tr -d '\n')"
   exit 0

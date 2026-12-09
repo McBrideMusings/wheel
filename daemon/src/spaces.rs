@@ -803,8 +803,8 @@ impl AppState {
     }
 
     /// Store `dir` as the directory of `pane`, which is where it already is: a terminal's shell
-    /// moved, an agent's conversation came over from a terminal. The name of the space and the
-    /// recent list are left alone.
+    /// moved, an agent's conversation came over from a terminal. The recent list is left alone; a
+    /// space nobody renamed follows its first pane's folder.
     pub(crate) fn put_pane_cwd(&self, pane: &str, dir: &str) {
         let mut spaces = self.spaces.lock().unwrap();
         if let Some(Node::Pane { cwd, .. }) = spaces
@@ -812,11 +812,18 @@ impl AppState {
             .iter_mut()
             .find_map(|s| space_leaf_mut(s, pane))
         {
-            if cwd.as_deref() != Some(dir) {
-                *cwd = Some(dir.to_string());
-                self.changed(&mut spaces);
+            if cwd.as_deref() == Some(dir) {
+                return;
+            }
+            *cwd = Some(dir.to_string());
+        }
+        if let Ok(index) = spaces.holding(pane) {
+            let space = &mut spaces.spaces[index];
+            if !space.renamed && first_leaf(&space.root) == pane {
+                space.name = space_name(None, dir);
             }
         }
+        self.changed(&mut spaces);
     }
 
     /// Open `pane` in `dir`: store it, put it at the top of the recent list, and, when the pane is
@@ -3671,10 +3678,10 @@ fn saved_place(space: &SpaceInfo, pane: &str) -> wheel_proto::AgentPlace {
 /// Every pane of a space, wherever it is: the grid, a popped tree or the tray.
 /// The space and kind of what `pane` shows: its own, or for a mirror its source's. A plugin or
 /// agent view drawn in a mirror resolves its plugin in the source's space.
-pub(crate) fn shown_in<'a>(spaces: &'a Spaces, pane: &str) -> Option<(&'a SpaceInfo, &'a PaneKind)> {
+pub(crate) fn shown_in<'a>(spaces: &'a Spaces, pane: &str) -> Option<(&'a SpaceInfo, &'a PaneKind, String)> {
     let (shown, kind) = wheel_proto::shown_pane(&spaces.spaces, pane)?;
     let space = spaces.spaces.iter().find(|s| s.site_of(shown).is_some())?;
-    Some((space, kind))
+    Some((space, kind, space.pane_cwd(shown).map_or_else(|| space.dir(), str::to_string)))
 }
 
 /// Keep `space.frames` true to its trees: drop the frames of panes the space no longer holds, and

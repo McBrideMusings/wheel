@@ -103,7 +103,7 @@ impl AppState {
             self.spaces.lock().unwrap().spaces.iter().find_map(
                 |s| match crate::spaces::space_find(s, id) {
                     Some(wheel_proto::PaneKind::Web { artifact, .. }) => {
-                        Some((artifact.clone(), s.dir()))
+                        Some((artifact.clone(), s.pane_cwd(id).map_or_else(|| s.dir(), str::to_string)))
                     }
                     _ => None,
                 },
