@@ -36,7 +36,7 @@ struct SpaceCarousel: View {
             // A browser page has no pane pill, so its toolbar is the only bottom bar, as in Safari. Its neighbours in the
             // pager still keep room for the pill.
             let pillShown = showsPill(pages: pages) && browser == nil
-            let frame = PageFrame(bleed: bleed, top: geo.safeAreaInsets.top, bottom: geo.safeAreaInsets.bottom,
+            let frame = PageFrame(bleed: bleed, top: geo.safeAreaInsets.top, bottom: KeyboardWatch.homeInset,
                                   pill: showsPill(pages: pages))
             let tucked = browser?.collapsed == true
             VStack(spacing: 0) {
@@ -952,6 +952,12 @@ private struct KeyboardWatch: ViewModifier {
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in up = false }
             .onChange(of: up) { _, up in Log.info("pane pill \(up ? "hidden: keyboard up" : "shown")") }
+    }
+
+    /// The home indicator's inset. The window's, because a view's safe area also holds the keyboard's height.
+    static var homeInset: CGFloat {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.flatMap(\.windows).first(where: \.isKeyWindow)?.safeAreaInsets.bottom ?? 0
     }
 
     /// The screen's size in points; zero before a scene connects.

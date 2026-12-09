@@ -341,6 +341,9 @@ struct BrowserPage<More: View>: View {
 
     private var browser: PhoneBrowser? { model.browsers[pane] }
 
+    /// How far the toolbar sits above its foot: the home indicator's room is the keyboard's once it is up.
+    private var rise: CGFloat { keyboardUp ? Racks.Browser.gap : lift }
+
     var body: some View {
         if let browser {
             page(browser)
@@ -353,7 +356,7 @@ struct BrowserPage<More: View>: View {
         // A keyboard a page field raised takes the toolbar's place; the URL bar's own carries it up.
         let away = keyboardUp && !browser.typing
         let tucked = UIEdgeInsets(top: top, left: 0, bottom: Racks.Browser.labelBottom + Racks.Browser.label + Racks.Browser.gap, right: 0)
-        let shown = UIEdgeInsets(top: top, left: 0, bottom: lift + Racks.Browser.bar + Racks.Browser.gap, right: 0)
+        let shown = UIEdgeInsets(top: top, left: 0, bottom: rise + Racks.Browser.bar + Racks.Browser.gap, right: 0)
         let covered = away ? UIEdgeInsets(top: top, left: 0, bottom: 0, right: 0) : browser.collapsed ? tucked : shown
         return ZStack(alignment: .bottom) {
             BrowserContent(browser: browser, covered: covered, tucked: tucked, shown: shown)
@@ -393,7 +396,7 @@ struct BrowserPage<More: View>: View {
             more()
         }
         .padding(.horizontal, Racks.Browser.side)
-        .padding(.bottom, lift)
+        .padding(.bottom, rise)
         .transition(.move(edge: .bottom).combined(with: .opacity))
         // Over the buttons, so a swipe that starts on one tucks the bar and presses nothing.
         .highPriorityGesture(DragGesture(minimumDistance: 20).onEnded { drag in

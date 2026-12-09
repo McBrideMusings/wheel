@@ -11,7 +11,7 @@ public enum WebPanes {
         for space in spaces {
             for pane in space.allPanes {
                 if case let .web(artifact) = pane.kind {
-                    out[pane.id] = (artifact, store(cwd: space.cwd, artifact: artifact))
+                    out[pane.id] = (artifact, store(cwd: space.dir(of: pane.id), artifact: artifact))
                 }
             }
         }
@@ -20,7 +20,7 @@ public enum WebPanes {
 
     /// The browser storage an artifact's page keeps: one per artifact, the same on every launch,
     /// so a page's `localStorage` outlives its pane and the app. A project artifact's name belongs
-    /// to its space's directory, so two projects with a `site` each get their own; a machine
+    /// to the directory its pane is in, so two projects with a `site` each get their own; a machine
     /// artifact is the same artifact in every space, so it gets one. The id is the first 16 bytes
     /// of a SHA-256 of those parts, marked as an RFC 9562 version 8 UUID.
     public static func store(cwd: String, artifact: ArtifactRef) -> UUID {

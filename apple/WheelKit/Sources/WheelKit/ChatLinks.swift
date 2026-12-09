@@ -602,11 +602,11 @@ extension ChatLinks {
         return line.map { "\(base)#L\($0)" } ?? base
     }
 
-    /// Where agent `agent`'s pane is: its space, the space's directory and the pane's id.
+    /// Where agent `agent`'s pane is: its space, the pane's directory and the pane's id.
     public static func place(ofAgent agent: String, in spaces: [SpaceInfo]) -> (space: String, cwd: String, pane: String)? {
         for space in spaces {
             for pane in space.ownedPanes {
-                if case let .agent(name, _, _) = pane.kind, name == agent { return (space.id, space.cwd, pane.id) }
+                if case let .agent(name, _, _) = pane.kind, name == agent { return (space.id, space.dir(of: pane.id), pane.id) }
             }
         }
         return nil
@@ -618,7 +618,7 @@ extension ChatLinks {
         var parts: [String] = []
         for space in spaces {
             for pane in space.allPanes {
-                var part = "\(space.id) \(space.cwd) \(chip(for: pane.id, in: [space]) ?? pane.id)"
+                var part = "\(space.id) \(space.dir(of: pane.id)) \(chip(for: pane.id, in: [space]) ?? pane.id)"
                 if case let .agent(name, _, _) = pane.kind { part += " \(name)" }
                 parts.append(part)
             }
