@@ -1,11 +1,12 @@
 import SwiftUI
 import WheelKit
 
-/// The New Space sheet: recent folders and the Mac's browsing roots, a search over them scored the
-/// way the Mac palette scores, and a tap on a folder opens its subfolders. "Create space here" on
-/// any level makes the space. There is no system picker on iOS, so unlike the Mac there is no Finder row.
+/// The folder chooser an empty pane's folder line opens: recent folders and the Mac's browsing roots, a
+/// search over them scored the way the Mac palette scores, and a tap on a folder opens its subfolders.
+/// "Use this folder" on any level chooses it. There is no system picker on iOS, so unlike the Mac there is no Finder row.
 struct NewSpaceSheet: View {
     let model: PhoneModel
+    let choose: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var path: [String] = []
     @State private var query = ""
@@ -23,7 +24,7 @@ struct NewSpaceSheet: View {
                     Text(query.isEmpty ? "Looking for folders on your Mac…" : "No folder matches.").foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("New space")
+            .navigationTitle("Folder")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search folders")
             .textInputAutocapitalization(.never)
@@ -66,12 +67,12 @@ struct NewSpaceSheet: View {
     }
 
     private func create(_ folder: String) {
-        model.createSpace(path: folder)
+        choose(folder)
         dismiss()
     }
 
     /// Checks drive the sheet through `WHEEL_NEW_SPACE`: `search:<text>` types into the search field,
-    /// `browse:<path>` pushes that folder, `create:<path>` pushes it and presses Create space here.
+    /// `browse:<path>` pushes that folder, `create:<path>` pushes it and presses Use this folder.
     private func drive() async {
         #if DEBUG
         guard let spec = ProcessInfo.processInfo.environment["WHEEL_NEW_SPACE"] else { return }
@@ -125,7 +126,7 @@ private struct FolderLevel: View {
                 } else if listing.dirs.isEmpty {
                     Text("No subfolders").foregroundStyle(.secondary)
                 }
-                ForEach(listing.dirs, id: \.path) { dir in FolderRow(item: .folder(path: dir.path, space: dir.space)) }
+                ForEach(listing.dirs, id: \.path) { dir in FolderRow(item: .folder(path: dir.path, space: nil)) }
             } else {
                 ProgressView()
             }
@@ -134,7 +135,7 @@ private struct FolderLevel: View {
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
             Button { create(folder) } label: {
-                Text("Create space here").frame(maxWidth: .infinity)
+                Text("Use this folder").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)

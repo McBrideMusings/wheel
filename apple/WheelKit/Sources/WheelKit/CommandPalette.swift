@@ -369,7 +369,7 @@ public struct CommandPalette: Sendable, Equatable {
                 if listing.error != nil {
                     items.append((.missing(path: parent), []))
                 } else {
-                    items += listing.dirs.map { (.folder(path: $0.path, space: $0.space ?? openID[$0.path]), [$0.name]) }
+                    items += listing.dirs.map { (.folder(path: $0.path, space: openID[$0.path]), [$0.name]) }
                 }
             }
         } else {
@@ -379,7 +379,7 @@ public struct CommandPalette: Sendable, Equatable {
             }
             for root in roots {
                 for dir in listings[listingKey(root)]?.dirs ?? [] where seen.insert(dir.path).inserted {
-                    items.append((.folder(path: dir.path, space: dir.space ?? openID[dir.path]), [dir.name]))
+                    items.append((.folder(path: dir.path, space: openID[dir.path]), [dir.name]))
                 }
             }
         }

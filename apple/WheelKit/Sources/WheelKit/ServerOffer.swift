@@ -34,7 +34,7 @@ public struct ServerOffer: Equatable, Sendable {
         "focus", "fs_list", "fs_watch", "guidance_ls", "guidance_path", "inspected", "lease_claim", "lease_release", "log",
         "page_unwatch", "page_watch", "pairing_cancel", "pairing_issue", "pane_browser_open", "pane_close",
         "pane_console", "pane_home", "pane_info", "pane_move", "pane_open", "pane_push", "pane_run",
-        "pane_set_kind", "pane_set_site", "pane_split", "pane_start", "pane_swap", "pane_view",
+        "pane_set_dir", "pane_set_kind", "pane_set_site", "pane_split", "pane_start", "pane_swap", "pane_view",
         "perm_answer", "plugin_action", "plugin_embed", "plugin_ls", "plugin_source", "plugin_stream", "proc_stop",
         "push_register", "remote_info", "render_offer", "render_refused",
         "session_close", "session_move", "session_new", "session_rename", "setting_set",

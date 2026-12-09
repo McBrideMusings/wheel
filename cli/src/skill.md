@@ -1,6 +1,6 @@
 # Driving Wheel with the `wheel` command
 
-Wheel holds a person's projects as **spaces**. Each space has a directory and a grid of **panes**:
+Wheel holds a person's projects as **spaces**. Each space is a grid of **panes**, and each pane has its own directory:
 terminals, agent chats, web panes (an artifact: a folder with `artifact.toml` and `index.html`) and
 browsers. A daemon (`wheeld`) holds all of it; `wheel` is the command that drives it. Every command
 prints to stdout and exits 0 on success; a failure prints `wheel: <why>` to stderr and exits

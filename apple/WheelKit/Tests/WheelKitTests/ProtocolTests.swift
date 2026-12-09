@@ -213,6 +213,8 @@ struct ProtocolTests {
 
     @Test func encodesSpaceOps() throws {
         #expect(try ClientMsg.spaceCreate(req: 1, cwd: "/tmp", focus: false).json() == #"{"cwd":"\/tmp","op":"space_create","req":1}"#)
+        #expect(try ClientMsg.spaceCreate(req: 1, cwd: nil, focus: false).json() == #"{"op":"space_create","req":1}"#)
+        #expect(try ClientMsg.paneSetDir(req: 2, pane: "p3", dir: "/tmp").json() == #"{"dir":"\/tmp","op":"pane_set_dir","pane":"p3","req":2}"#)
         #expect(try ClientMsg.spaceCreate(req: 1, cwd: "/tmp", focus: true).json() == #"{"cwd":"\/tmp","focus":true,"op":"space_create","req":1}"#)
         #expect(try ClientMsg.dirRecent(req: 2).json() == #"{"op":"dir_recent","req":2}"#)
         let recent = try ServerMsg.decode(#"{"ev":"dir_recent","req":2,"dirs":[{"dir":"/tmp/b","opened_ms":9},{"dir":"/tmp/a","opened_ms":4}]}"#)

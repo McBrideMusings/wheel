@@ -10,8 +10,12 @@ A native macOS and iOS agent development environment: a grid of panes (terminals
 A named, ordered group of spaces, held by the daemon. A Mac window or a phone shows one at a time.
 
 **Space**:
-One project: a directory and a split tree of panes. Every space is in exactly one session.
+A named split tree of panes. A space holds no directory; each pane has its own. Every space is in exactly one session.
 _Avoid_: tab, workspace
+
+**Project**:
+The nearest folder with a `wheel.toml` above a pane's directory, else the git root above it, else the folder itself. An artifact, plugin or title button opened in a pane shows that pane's project.
+_Avoid_: workspace
 
 **Window**:
 A Mac window showing one session at a time, picked from its dropdown, with one of that session's spaces shown. The Mac app stores windows; the daemon knows none.
@@ -64,7 +68,7 @@ Which `wheel.toml` holds an artifact's entry: `project` (the space's) or `machin
 _Avoid_: repo, local, shared
 
 **Refresh**:
-An artifact's optional command, which the daemon runs in the space's directory to write the pane's data. It runs without a permission request.
+An artifact's optional command, which the daemon runs in the project of the space's first pane to write the pane's data. It runs without a permission request.
 _applies-to_: daemon/src/refresh.rs
 
 **Data directory**:
