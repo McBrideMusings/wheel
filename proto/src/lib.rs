@@ -956,6 +956,72 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
     },
+    /// Save `value` (JSON) under `key` for `plugin` in a scope: `pane`, `space` or `folder` with
+    /// `scope_id` the pane id, space id or folder path, or `plugin` (its id is the plugin's, so
+    /// `scope_id` is left out). A write replaces the value the key held; nothing keeps the old one.
+    /// `secret` keeps the value from every pane and every client op: `store_get` and `store_list`
+    /// send it with a null value. `delete_after_secs` deletes it that many seconds from now.
+    /// Replies `ok`; a refusal names the plugin, scope and key.
+    StorePut {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        plugin: String,
+        scope: StoreScope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope_id: Option<String>,
+        key: String,
+        value: serde_json::Value,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        secret: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        delete_after_secs: Option<u64>,
+    },
+    /// The value `plugin` saved under `key` in a scope. Replies `store_value`, with no entry when
+    /// none is saved or it is past its delete-after time.
+    StoreGet {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        plugin: String,
+        scope: StoreScope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope_id: Option<String>,
+        key: String,
+    },
+    /// The values `plugin` saved in a scope whose keys start with `prefix` (every key when empty),
+    /// newest first, `limit` at a time (50 when absent, at most 500). Replies `store_values`; its
+    /// `cursor`, sent back here, gives the next page.
+    StoreList {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        plugin: String,
+        scope: StoreScope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope_id: Option<String>,
+        #[serde(default)]
+        prefix: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cursor: Option<String>,
+    },
+    /// Delete the value `plugin` saved under `key` in a scope. Replies `store_deleted`.
+    StoreDelete {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        plugin: String,
+        scope: StoreScope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope_id: Option<String>,
+        key: String,
+    },
+    /// How many values the store holds, and their bytes, for each plugin, scope and scope id
+    /// (only `plugin`'s when given). Replies `store_usage`.
+    StoreUsage {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plugin: Option<String>,
+    },
     /// Take the lease named `key` (`voice`: the one client talking to an agent): this connection holds it
     /// until it releases it or closes, and another connection's claim takes it over. Replies `lease_claimed`
     /// naming this connection, and every connection gets `lease`.
@@ -2675,6 +2741,24 @@ pub enum ServerMsg {
         agent: String,
         id: String,
     },
+    /// The reply to `store_get`: the entry, or none when no value is saved under the key.
+    StoreValue {
+        req: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entry: Option<StoreEntry>,
+    },
+    /// The reply to `store_list`: one page of entries, newest first, and the cursor for the next
+    /// page, none on the last.
+    StoreValues {
+        req: u64,
+        entries: Vec<StoreEntry>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cursor: Option<String>,
+    },
+    /// The reply to `store_delete`: whether a value was there to delete.
+    StoreDeleted { req: u64, deleted: bool },
+    /// The reply to `store_usage`: one row per plugin, scope and scope id holding any value.
+    StoreUsage { req: u64, rows: Vec<StoreUsageRow> },
     /// The reply to `lease_claim`: the id of this connection, as `lease` names the holder.
     LeaseClaimed {
         req: u64,
@@ -3357,6 +3441,10 @@ impl ServerMsg {
             | ServerMsg::Console { req, .. }
             | ServerMsg::PaneShot { req, .. }
             | ServerMsg::LeaseClaimed { req, .. }
+            | ServerMsg::StoreValue { req, .. }
+            | ServerMsg::StoreValues { req, .. }
+            | ServerMsg::StoreDeleted { req, .. }
+            | ServerMsg::StoreUsage { req, .. }
             | ServerMsg::PaneRecorded { req, .. }
             | ServerMsg::Inspected { req, .. }
             | ServerMsg::Ok { req } => Some(*req),
@@ -3522,6 +3610,52 @@ pub enum HomeState {
 pub struct AgentHome {
     pub path: String,
     pub state: HomeState,
+}
+
+/// Where a plugin's stored value lives: its scope id is a pane id, a space id, a folder's path,
+/// or the plugin's own id.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum StoreScope {
+    Pane,
+    Space,
+    Folder,
+    Plugin,
+}
+
+impl StoreScope {
+    /// The name the protocol and the store's table use.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StoreScope::Pane => "pane",
+            StoreScope::Space => "space",
+            StoreScope::Folder => "folder",
+            StoreScope::Plugin => "plugin",
+        }
+    }
+}
+
+/// One stored value. `value` is null for a secret value sent to a client. Times are Unix
+/// milliseconds.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct StoreEntry {
+    pub key: String,
+    pub value: serde_json::Value,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secret: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delete_after: Option<u64>,
+    pub updated: u64,
+}
+
+/// What one plugin keeps in one scope: the number of values and the bytes of their JSON.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct StoreUsageRow {
+    pub plugin: String,
+    pub scope: StoreScope,
+    pub scope_id: String,
+    pub values: u64,
+    pub bytes: u64,
 }
 
 /// One subfolder in a `dir_list` reply. `space` is the id of an open space for this folder.

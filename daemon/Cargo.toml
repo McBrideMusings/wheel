@@ -34,6 +34,8 @@ portable-pty = "0.9"
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pki-types = "1"
+# Plugin storage (ADR-0071); `bundled` compiles SQLite in, so neither host needs a system library.
+rusqlite = { version = "0.43", features = ["bundled"] }
 regex-syntax = "0.8"
 serde.workspace = true
 serde_json.workspace = true

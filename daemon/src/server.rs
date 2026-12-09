@@ -217,6 +217,8 @@ pub struct AppState {
     pub(crate) state_file: Mutex<Option<PathBuf>>,
     /// This instance's own directory, holding its token and saved layout.
     pub(crate) instance_dir: PathBuf,
+    /// Plugin storage (`crate::store`), or why its file could not be opened.
+    pub(crate) store: Result<Arc<crate::store::Queue>, String>,
     /// This machine's `wheel.toml`: its settings and its `machine` artifact entries. `machine`
     /// artifacts' folders live beside it, so every project on this machine can open them.
     pub(crate) machine_file: PathBuf,
@@ -418,7 +420,14 @@ impl AppState {
             how: "the PATH wheeld was started with".into(),
             problem: None,
         }));
+        let store = crate::store::Store::open(&instance_dir.join(crate::store::FILE))
+            .and_then(crate::store::Queue::start)
+            .map(Arc::new);
+        if let Err(e) = &store {
+            tracing::error!(error = %e, "plugin storage is unavailable");
+        }
         Arc::new_cyclic(|me| AppState {
+            store,
             logship,
             started: Instant::now(),
             server_id,
@@ -1322,6 +1331,9 @@ impl AppState {
     }
 }
 
+/// How often the store deletes values past their delete-after time.
+const STORE_SWEEP: Duration = Duration::from_secs(60);
+
 /// How often the daemon looks for artifacts whose lifetime is over.
 const ARTIFACT_SWEEP: Duration = Duration::from_secs(30);
 
@@ -1359,6 +1371,22 @@ pub async fn serve(listener: TcpListener, state: Arc<AppState>) -> anyhow::Resul
             }
         }
     });
+    if let Ok(store) = state.store.clone() {
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(STORE_SWEEP);
+            loop {
+                tick.tick().await;
+                let queued = store.run(Box::new(|store| match store.sweep() {
+                    Ok(0) => {}
+                    Ok(n) => tracing::info!(deleted = n, "store sweep"),
+                    Err(e) => tracing::warn!(error = %e, "store sweep failed"),
+                }));
+                if let Err(why) = queued {
+                    tracing::warn!(%why, "store sweep not queued");
+                }
+            }
+        });
+    }
     // Frames are small and answered one by one: Nagle's coalescing would only hold them back.
     let listener = axum::serve::ListenerExt::tap_io(listener, |tcp| {
         if let Err(e) = tcp.set_nodelay(true) {
@@ -2242,6 +2270,46 @@ async fn handle(
                 if let Some(reply) = reply {
                     let _ = out.send(reply).await;
                 }
+            });
+            None
+        }
+        ClientMsg::StorePut { req, plugin, scope, scope_id, key, value, secret, delete_after_secs } => {
+            spawn_store(state, out, req, peer, move |store| {
+                let slot = crate::store::Slot::new(&plugin, scope, scope_id.as_deref())?;
+                store.put(&slot, &key, &value, secret, delete_after_secs)?;
+                Ok(Box::new(|req| ServerMsg::Ok { req }))
+            });
+            None
+        }
+        ClientMsg::StoreGet { req, plugin, scope, scope_id, key } => {
+            spawn_store(state, out, req, peer, move |store| {
+                let slot = crate::store::Slot::new(&plugin, scope, scope_id.as_deref())?;
+                let entry = store.get(&slot, &key)?.map(withhold_secret);
+                Ok(Box::new(move |req| ServerMsg::StoreValue { req, entry }))
+            });
+            None
+        }
+        ClientMsg::StoreList { req, plugin, scope, scope_id, prefix, limit, cursor } => {
+            spawn_store(state, out, req, peer, move |store| {
+                let slot = crate::store::Slot::new(&plugin, scope, scope_id.as_deref())?;
+                let (entries, cursor) = store.list(&slot, &prefix, limit, cursor.as_deref())?;
+                let entries = entries.into_iter().map(withhold_secret).collect();
+                Ok(Box::new(move |req| ServerMsg::StoreValues { req, entries, cursor }))
+            });
+            None
+        }
+        ClientMsg::StoreDelete { req, plugin, scope, scope_id, key } => {
+            spawn_store(state, out, req, peer, move |store| {
+                let slot = crate::store::Slot::new(&plugin, scope, scope_id.as_deref())?;
+                let deleted = store.delete(&slot, &key)?;
+                Ok(Box::new(move |req| ServerMsg::StoreDeleted { req, deleted }))
+            });
+            None
+        }
+        ClientMsg::StoreUsage { req, plugin } => {
+            spawn_store(state, out, req, peer, move |store| {
+                let rows = store.usage(plugin.as_deref())?;
+                Ok(Box::new(move |req| ServerMsg::StoreUsage { req, rows }))
             });
             None
         }
@@ -3934,6 +4002,55 @@ async fn forward_page(page: Arc<crate::page::Page>, pane: String, out: mpsc::Sen
             return;
         }
     }
+}
+
+/// A reply waiting for its request number.
+type StoreReply = Box<dyn FnOnce(u64) -> ServerMsg + Send>;
+
+/// Queue a store op on the store's thread (SQLite blocks on disk and on its lock, and a
+/// connection's ops must run in the order it sent them) and send its reply, or the store's
+/// refusal, on `out`. The reply goes through the runtime, so a client that stops reading never
+/// holds up the store's thread.
+fn spawn_store(
+    state: &Arc<AppState>,
+    out: &mpsc::Sender<ServerMsg>,
+    req: Option<u64>,
+    peer: SocketAddr,
+    op: impl FnOnce(&crate::store::Store) -> Result<StoreReply, String> + Send + 'static,
+) {
+    let runtime = tokio::runtime::Handle::current();
+    let answer = move |out: mpsc::Sender<ServerMsg>, result: Result<StoreReply, String>| {
+        let reply = match result {
+            Ok(reply) => req.map(reply),
+            Err(message) => {
+                tracing::info!(%peer, %message, "store op refused");
+                Some(failed(req, message))
+            }
+        };
+        if let Some(reply) = reply {
+            runtime.spawn(async move {
+                let _ = out.send(reply).await;
+            });
+        }
+    };
+    let queued = match &state.store {
+        Ok(queue) => {
+            let (out, answer) = (out.clone(), answer.clone());
+            queue.run(Box::new(move |store| answer(out, op(store))))
+        }
+        Err(why) => Err(format!("plugin storage is unavailable: {why}")),
+    };
+    if let Err(message) = queued {
+        answer(out.clone(), Err(message));
+    }
+}
+
+/// A client op never carries a secret value: the entry says it is there, with a null value.
+fn withhold_secret(mut entry: wheel_proto::StoreEntry) -> wheel_proto::StoreEntry {
+    if entry.secret {
+        entry.value = serde_json::Value::Null;
+    }
+    entry
 }
 
 /// The error reply to a request that is not a terminal op.

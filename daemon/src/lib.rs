@@ -65,6 +65,7 @@ pub use plugins::machine_listing;
 mod settings_watch;
 mod task_output;
 mod skills;
+mod store;
 mod submit;
 mod term_agents;
 mod term_stream;
