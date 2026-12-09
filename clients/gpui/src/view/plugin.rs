@@ -121,6 +121,8 @@ pub struct PluginHost {
     split_press: Option<SplitPress>,
     /// Each drag or long-press gesture's press, by `<node id>#<modifier index>`.
     pub(super) presses: RefCell<HashMap<String, super::plugin_draw::Press>>,
+    /// Each MagnifyGesture's pinch in progress, by `<node id>#<modifier index>`: the scale so far and where it began.
+    pub(super) pinches: RefCell<HashMap<String, (f32, (f32, f32))>>,
     /// The row each Table's last plain or ⌘ click selected, where a shift-click's range starts.
     pub(super) anchors: HashMap<String, String>,
     pub(super) fits: Rc<RefCell<HashMap<String, Fit>>>,

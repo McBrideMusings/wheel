@@ -33505,7 +33505,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "each takes one gesture, as SwiftUI's: DragGesture {minimumDistance, onChanged, onEnded}: both closures raised with location, startLocation, translation and velocity, in the view's own points, and nothing is moved for the script, which moves the view with offset; LongPressGesture {minimumDuration, maximumDistance, onEnded}: raised once the press has been held; RotateGesture {onChanged, onEnded}: raised with rotation in degrees from the trackpad (the Mac has no rotation event, so it never fires there); SpatialTapGesture is in the tap row"
+                                    "text" : "each takes one gesture, as SwiftUI's: DragGesture {minimumDistance, onChanged, onEnded}: both closures raised with location, startLocation, translation and velocity, in the view's own points, and nothing is moved for the script, which moves the view with offset; LongPressGesture {minimumDuration, maximumDistance, onEnded}: raised once the press has been held; MagnifyGesture {onChanged, onEnded}: raised with magnification (the scale since the pinch began, 1 at the start) and startLocation, from a trackpad pinch or two fingers; RotateGesture {onChanged, onEnded}: raised with rotation in degrees from the trackpad (the Mac has no rotation event, so it never fires there); SpatialTapGesture is in the tap row"
                                   }
                                 ],
                                 "component" : "Column",
@@ -33633,6 +33633,57 @@
                                                     "foregroundStyle" : "secondary"
                                                   }
                                                 ],
+                                                "text" : "MagnifyGesture: pinch here"
+                                              }
+                                            ],
+                                            "component" : "Column",
+                                            "key" : "magnify-box",
+                                            "modifiers" : [
+                                              {
+                                                "frame" : {
+                                                  "height" : 36,
+                                                  "width" : 160
+                                                }
+                                              },
+                                              {
+                                                "background" : "controlBackground"
+                                              },
+                                              {
+                                                "clipShape" : {
+                                                  "cornerRadius" : 6
+                                                }
+                                              },
+                                              {
+                                                "gesture" : {
+                                                  "MagnifyGesture" : {
+                                                    "onChanged" : {
+                                                      "type" : "magnified"
+                                                    },
+                                                    "onEnded" : {
+                                                      "type" : "magnified"
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "children" : [
+                                              {
+                                                "component" : "Text",
+                                                "modifiers" : [
+                                                  {
+                                                    "font" : {
+                                                      "size" : 12
+                                                    }
+                                                  },
+                                                  {
+                                                    "foregroundStyle" : "secondary"
+                                                  },
+                                                  {
+                                                    "foregroundStyle" : "secondary"
+                                                  }
+                                                ],
                                                 "text" : "RotateGesture: rotate here"
                                               }
                                             ],
@@ -33686,7 +33737,7 @@
                                             "foregroundStyle" : "secondary"
                                           }
                                         ],
-                                        "text" : "dragged to 0, 0 (velocity 0, 0), long presses: 0, rotation: 0 degrees"
+                                        "text" : "dragged to 0, 0 (velocity 0, 0), long presses: 0, rotation: 0 degrees, magnification: 1.00"
                                       }
                                     ],
                                     "component" : "Column"
@@ -33747,7 +33798,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "each takes one gesture, as SwiftUI's: DragGesture {minimumDistance, onChanged, onEnded}: both closures raised with location, startLocation, translation and velocity, in the view's own points, and nothing is moved for the script, which moves the view with offset; LongPressGesture {minimumDuration, maximumDistance, onEnded}: raised once the press has been held; RotateGesture {onChanged, onEnded}: raised with rotation in degrees from the trackpad (the Mac has no rotation event, so it never fires there); SpatialTapGesture is in the tap row"
+                                "text" : "each takes one gesture, as SwiftUI's: DragGesture {minimumDistance, onChanged, onEnded}: both closures raised with location, startLocation, translation and velocity, in the view's own points, and nothing is moved for the script, which moves the view with offset; LongPressGesture {minimumDuration, maximumDistance, onEnded}: raised once the press has been held; MagnifyGesture {onChanged, onEnded}: raised with magnification (the scale since the pinch began, 1 at the start) and startLocation, from a trackpad pinch or two fingers; RotateGesture {onChanged, onEnded}: raised with rotation in degrees from the trackpad (the Mac has no rotation event, so it never fires there); SpatialTapGesture is in the tap row"
                               },
                               {
                                 "align" : "start",
@@ -33855,6 +33906,57 @@
                                                 "foregroundStyle" : "secondary"
                                               }
                                             ],
+                                            "text" : "MagnifyGesture: pinch here"
+                                          }
+                                        ],
+                                        "component" : "Column",
+                                        "key" : "magnify-box",
+                                        "modifiers" : [
+                                          {
+                                            "frame" : {
+                                              "height" : 36,
+                                              "width" : 160
+                                            }
+                                          },
+                                          {
+                                            "background" : "controlBackground"
+                                          },
+                                          {
+                                            "clipShape" : {
+                                              "cornerRadius" : 6
+                                            }
+                                          },
+                                          {
+                                            "gesture" : {
+                                              "MagnifyGesture" : {
+                                                "onChanged" : {
+                                                  "type" : "magnified"
+                                                },
+                                                "onEnded" : {
+                                                  "type" : "magnified"
+                                                }
+                                              }
+                                            }
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "children" : [
+                                          {
+                                            "component" : "Text",
+                                            "modifiers" : [
+                                              {
+                                                "font" : {
+                                                  "size" : 12
+                                                }
+                                              },
+                                              {
+                                                "foregroundStyle" : "secondary"
+                                              },
+                                              {
+                                                "foregroundStyle" : "secondary"
+                                              }
+                                            ],
                                             "text" : "RotateGesture: rotate here"
                                           }
                                         ],
@@ -33908,7 +34010,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "dragged to 0, 0 (velocity 0, 0), long presses: 0, rotation: 0 degrees"
+                                    "text" : "dragged to 0, 0 (velocity 0, 0), long presses: 0, rotation: 0 degrees, magnification: 1.00"
                                   }
                                 ],
                                 "component" : "Column"

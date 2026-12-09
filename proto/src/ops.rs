@@ -20,6 +20,7 @@ pub const BREAKS: &[(u32, &str)] = &[
     (7, "a plugin's [[view]] replaces [[mode]] (ADR-0064): mode_page and its reply, modes_changed and status's modes are removed; status lists views and views_changed sends them"),
     (8, "file bytes go over HTTP: file_image and its reply are removed, and GET /file serves a picture or video"),
     (9, "pictures go over HTTP: rendered and recorded are removed, a client PUTs its shot or movie to /render/<id>, and diagram's reply names a PNG GET /file serves"),
+    (10, "render_offer carries the client's kind (mac or phone), required: a paired device is no longer taken for a phone"),
 ];
 
 /// This build's compatibility level: the last entry of [`BREAKS`].

@@ -272,6 +272,13 @@ struct PaneModifiers: ViewModifier {
                     let seconds = spec.dictionaryValue?["minimumDuration"]?.numberValue.flatMap { $0 >= 0 ? $0 : nil } ?? 0.5
                     let reach = spec.dictionaryValue?["maximumDistance"]?.numberValue.flatMap { $0 >= 0 ? $0 : nil } ?? 10
                     view = attach(LongPressGesture(minimumDuration: seconds, maximumDistance: reach).onEnded { _ in tree.raise(node, "\(base).onEnded") })
+                case "MagnifyGesture" where paneHasClosure(spec, ["onChanged", "onEnded"]):
+                    let value = { (m: MagnifyGesture.Value) -> [String: JSONValue] in
+                        ["magnification": .number(m.magnification), "startLocation": .object(["x": .number(m.startLocation.x), "y": .number(m.startLocation.y)])]
+                    }
+                    view = attach(MagnifyGesture()
+                        .onChanged { m in if has("onChanged") { tree.raise(node, "\(base).onChanged", value(m)) } }
+                        .onEnded { m in if has("onEnded") { tree.raise(node, "\(base).onEnded", value(m)) } })
                 case "RotateGesture" where paneHasClosure(spec, ["onChanged", "onEnded"]):
                     view = attach(RotateGesture()
                         .onChanged { r in if has("onChanged") { tree.raise(node, "\(base).onChanged", ["rotation": .number(r.rotation.degrees)]) } }

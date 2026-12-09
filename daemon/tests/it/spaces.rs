@@ -3015,7 +3015,7 @@ async fn a_browser_panes_home_is_opened_at_read_set_refused_and_kept() {
     // layout and never asked to go anywhere.
     let mut renderer = connect(&url).await;
     renderer
-        .send(Message::Text(serde_json::to_string(&ClientMsg::RenderOffer {}).unwrap().into()))
+        .send(Message::Text(serde_json::to_string(&ClientMsg::RenderOffer { kind: wheel_proto::ClientKind::Mac }).unwrap().into()))
         .await
         .unwrap();
     let _ = layout(&mut renderer).await;
@@ -3088,6 +3088,10 @@ async fn a_browser_panes_console_is_kept_read_followed_and_cleared_on_load() {
     std::fs::create_dir_all(&project).unwrap();
     let (url, _serving) = start_daemon(Some(base.join("spaces.json"))).await;
     let mut ws = connect(&url).await;
+    // The reporting connection is the Mac app, as its render offer says.
+    ws.send(Message::Text(serde_json::to_string(&ClientMsg::RenderOffer { kind: wheel_proto::ClientKind::Mac }).unwrap().into()))
+        .await
+        .unwrap();
     let mut other = connect(&url).await;
     created(&mut ws, new_space(&project.to_string_lossy())).await;
     let (spaces, _) = layout(&mut ws).await;
@@ -6597,7 +6601,7 @@ async fn a_browser_pane_is_inspected_through_a_rendering_client() {
     let mut renderer = connect(&url).await;
     renderer
         .send(Message::Text(
-            serde_json::to_string(&ClientMsg::RenderOffer {})
+            serde_json::to_string(&ClientMsg::RenderOffer { kind: wheel_proto::ClientKind::Mac })
                 .unwrap()
                 .into(),
         ))
@@ -8331,7 +8335,7 @@ async fn pane_info_asks_the_mac_browser_where_it_is() {
 
     let mut renderer = connect(&url).await;
     renderer
-        .send(Message::Text(serde_json::to_string(&ClientMsg::RenderOffer {}).unwrap().into()))
+        .send(Message::Text(serde_json::to_string(&ClientMsg::RenderOffer { kind: wheel_proto::ClientKind::Mac }).unwrap().into()))
         .await
         .unwrap();
     let _ = layout(&mut renderer).await;
@@ -8380,7 +8384,7 @@ async fn pane_info_does_not_hang_on_a_silent_browser() {
     let (url, mut ws, _keep, base, pane) = browser_pane_for_where("silent").await;
     let mut renderer = connect(&url).await;
     renderer
-        .send(Message::Text(serde_json::to_string(&ClientMsg::RenderOffer {}).unwrap().into()))
+        .send(Message::Text(serde_json::to_string(&ClientMsg::RenderOffer { kind: wheel_proto::ClientKind::Mac }).unwrap().into()))
         .await
         .unwrap();
     let _ = layout(&mut renderer).await;
@@ -8403,7 +8407,7 @@ async fn pane_info_waits_3_seconds_in_all_for_many_silent_browsers() {
     for _ in 0..2 {
         let mut renderer = connect(&url).await;
         renderer
-            .send(Message::Text(serde_json::to_string(&ClientMsg::RenderOffer {}).unwrap().into()))
+            .send(Message::Text(serde_json::to_string(&ClientMsg::RenderOffer { kind: wheel_proto::ClientKind::Mac }).unwrap().into()))
             .await
             .unwrap();
         let _ = layout(&mut renderer).await;
