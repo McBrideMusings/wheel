@@ -56,7 +56,8 @@ const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 type Answer = Result<Vec<u8>, String>;
 
-/// Which kind of client a request goes to: the Mac app, or a paired device's connection (the phone).
+/// Which kind of client a request goes to: the Mac app or the phone, as each client's
+/// `render_offer` names itself.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Side {
     Mac,
@@ -73,6 +74,14 @@ impl Side {
         }
     }
 
+    /// The side a client's `render_offer` kind names.
+    pub fn of(kind: wheel_proto::ClientKind) -> Side {
+        match kind {
+            wheel_proto::ClientKind::Mac => Side::Mac,
+            wheel_proto::ClientKind::Phone => Side::Phone,
+        }
+    }
+
     /// `mac` or `phone`, as `on` says it on the wire.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -86,11 +95,13 @@ impl Side {
 struct Offer {
     peer: SocketAddr,
     out: mpsc::Sender<ServerMsg>,
-    /// The paired device's id when this connection is a phone: its `PUT /render` carries that
-    /// device's credential.
+    /// The paired device's id when this connection is one (a phone, or a Mac attached to a
+    /// remote wheeld): its `PUT /render` carries that device's credential.
     device: Option<String>,
-    /// The paired device's name when this connection is a phone.
-    phone: Option<String>,
+    /// The kind of app the offer said it is.
+    side: Side,
+    /// The client's name: the paired device's name, else the side's.
+    name: String,
 }
 
 /// A request waiting on one client: its connection, the device it is (None for a local client),
@@ -113,11 +124,16 @@ pub(crate) struct Renderers {
 }
 
 impl Renderers {
-    pub(crate) fn offer(&self, peer: SocketAddr, out: mpsc::Sender<ServerMsg>, device: Option<String>, phone: Option<String>) {
+    pub(crate) fn offer(&self, peer: SocketAddr, out: mpsc::Sender<ServerMsg>, device: Option<String>, side: Side, name: String) {
         let mut offered = self.offered.lock().unwrap();
         offered.retain(|o| o.peer != peer);
-        offered.push(Offer { peer, out, device, phone });
-        tracing::info!(%peer, offered = offered.len(), "client offers to render panes");
+        tracing::info!(%peer, side = side.as_str(), %name, ?device, offered = offered.len() + 1, "client offers to render panes");
+        offered.push(Offer { peer, out, device, side, name });
+    }
+
+    /// The side connection `peer` offered to render as, if it offered.
+    pub(crate) fn side_of(&self, peer: SocketAddr) -> Option<Side> {
+        self.offered.lock().unwrap().iter().find(|o| o.peer == peer).map(|o| o.side)
     }
 
     /// A connection closed: it no longer renders, and what waited on it is refused.
@@ -392,7 +408,7 @@ impl AppState {
             .unwrap()
             .iter()
             .rev()
-            .filter(|o| o.phone.is_some() == (side == Side::Phone))
+            .filter(|o| o.side == side)
             .map(|o| (o.peer, o.out.clone()))
             .collect();
         if clients.is_empty() {
@@ -515,7 +531,7 @@ impl AppState {
                     .unwrap()
                     .iter()
                     .rev()
-                    .find(|o| o.phone.as_deref() == Some(name))
+                    .find(|o| o.side == Side::Phone && o.name == name)
                     .map(|o| (o.peer, o.out.clone()));
                 let Some((peer, out)) = found else {
                     return Err("the phone is not attached".to_string());
@@ -539,14 +555,12 @@ impl AppState {
         String::from_utf8(bytes).map_err(|e| format!("the page's answer is not UTF-8: {e}"))
     }
 
-    /// The names of the paired phones that offered rendering, each once.
+    /// The names of the clients that offered rendering as a phone, each once.
     pub fn attached_phones(&self) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
         for o in self.renderers.offered.lock().unwrap().iter() {
-            if let Some(name) = &o.phone {
-                if !names.contains(name) {
-                    names.push(name.clone());
-                }
+            if o.side == Side::Phone && !names.contains(&o.name) {
+                names.push(o.name.clone());
             }
         }
         names
@@ -554,7 +568,7 @@ impl AppState {
 
     /// Whether a Mac app offered rendering.
     pub fn mac_attached(&self) -> bool {
-        self.renderers.offered.lock().unwrap().iter().any(|o| o.phone.is_none())
+        self.renderers.offered.lock().unwrap().iter().any(|o| o.side == Side::Mac)
     }
 }
 

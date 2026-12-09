@@ -60,7 +60,7 @@ cat >"$SCR/mac.js" <<'EOF'
 // usage: node mac.js <ws url> <first page>
 let page = process.argv[3];
 const ws = new WebSocket(process.argv[2]);
-ws.onopen = () => ws.send(JSON.stringify({ op: 'render_offer' }));
+ws.onopen = () => ws.send(JSON.stringify({ op: 'render_offer', kind: 'mac' }));
 ws.onmessage = (e) => {
   const m = JSON.parse(e.data);
   if (m.ev !== 'inspect_pane') return;

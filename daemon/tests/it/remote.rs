@@ -677,7 +677,7 @@ async fn page_commands_reach_the_phone_while_it_is_attached() {
         .await
         .unwrap();
     next_event(&mut phone, "paired").await.unwrap();
-    phone.send(Message::text(r#"{"op":"render_offer"}"#)).await.unwrap();
+    phone.send(Message::text(r#"{"op":"render_offer","kind":"phone"}"#)).await.unwrap();
 
     let console = |req: u64, reset: bool, text: &str| {
         serde_json::json!({"op":"pane_console","req":req,"pane":pane,"reset":reset,
@@ -708,7 +708,15 @@ async fn page_commands_reach_the_phone_while_it_is_attached() {
     let texts = |reply: &serde_json::Value| -> Vec<String> {
         reply["entries"].as_array().unwrap().iter().map(|e| e["text"].as_str().unwrap().to_string()).collect()
     };
-    assert_eq!(local_req(&mut cli, console(20, true, "from mac")).await["ev"], "ok");
+    // A connection that never offered to render has no side, so its report is refused.
+    let refused = local_req(&mut cli, console(19, true, "from nobody")).await;
+    assert!(refused["message"].as_str().unwrap().contains("render_offer"), "{refused}");
+    let (mut mac, _) =
+        tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{local}/ws?token={token}"))
+            .await
+            .unwrap();
+    mac.send(Message::text(r#"{"op":"render_offer","kind":"mac"}"#)).await.unwrap();
+    assert_eq!(local_req(&mut mac, console(20, true, "from mac")).await["ev"], "ok");
     phone.send(Message::text(console(21, true, "from phone").to_string())).await.unwrap();
     next_event(&mut phone, "ok").await.unwrap();
     assert_eq!(texts(&local_req(&mut cli, read(22, "phone")).await), ["from phone"]);
@@ -718,7 +726,7 @@ async fn page_commands_reach_the_phone_while_it_is_attached() {
         ["from mac"],
         "no `on` reads the Mac's"
     );
-    assert_eq!(local_req(&mut cli, console(25, true, "mac reloaded")).await["ev"], "ok");
+    assert_eq!(local_req(&mut mac, console(25, true, "mac reloaded")).await["ev"], "ok");
     assert_eq!(texts(&local_req(&mut cli, read(26, "phone")).await), ["from phone"]);
     let bad = local_req(&mut cli, read(27, "tablet")).await;
     assert!(bad["message"].as_str().unwrap().contains("mac or phone"), "{bad}");
@@ -811,7 +819,7 @@ async fn a_page_command_moves_the_one_browser_it_names_and_typed_text_moves_none
 
     // The Mac app: a local connection that offers to render.
     let mut mac = connect().await;
-    mac.send(Message::text(r#"{"op":"render_offer"}"#)).await.unwrap();
+    mac.send(Message::text(r#"{"op":"render_offer","kind":"mac"}"#)).await.unwrap();
 
     // With no `on`, wheeld only resolves the text and replies; no browser is asked.
     let opened = local_req(&mut cli, open(4, "example.test/a b", None)).await;
@@ -849,7 +857,7 @@ async fn a_page_command_moves_the_one_browser_it_names_and_typed_text_moves_none
         .await
         .unwrap();
     next_event(&mut phone, "paired").await.unwrap();
-    phone.send(Message::text(r#"{"op":"render_offer"}"#)).await.unwrap();
+    phone.send(Message::text(r#"{"op":"render_offer","kind":"phone"}"#)).await.unwrap();
     let opened = local_req_after(&mut cli, open(7, "example.test/four", Some("phone")), async {
         let asked = next_event(&mut phone, "inspect_pane").await.unwrap();
         assert_eq!(asked["action"], "open");
@@ -1710,4 +1718,162 @@ async fn a_phone_watching_many_pages_still_loads_every_image() {
         }
     }
     assert!(failed.is_empty(), "{} of 8 images failed: {failed:?}", failed.len());
+}
+
+/// A PUT of `body` over the remote listener's pinned TLS with `token` as a bearer: the status line.
+async fn remote_put(port: u16, fingerprint: &str, path: &str, token: &str, body: &[u8]) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let config = wheel_proto::tls::pinned(fingerprint).unwrap();
+    let tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let mut tls = TlsConnector::from(Arc::new(config))
+        .connect(ServerName::try_from("localhost").unwrap(), tcp)
+        .await
+        .unwrap();
+    let head = format!(
+        "PUT {path} HTTP/1.1\r\nHost: localhost:{port}\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    tls.write_all(head.as_bytes()).await.unwrap();
+    tls.write_all(body).await.unwrap();
+    let mut raw = Vec::new();
+    let _ = tls.read_to_end(&mut raw).await;
+    let raw = String::from_utf8_lossy(&raw).into_owned();
+    raw.split("\r\n").next().unwrap_or_default().to_string()
+}
+
+#[tokio::test]
+async fn a_paired_mac_draws_mac_shots_and_only_a_phone_offer_counts_as_a_phone() {
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnot really an image, but it starts like one";
+    let dir = Scratch(std::env::temp_dir().join(format!("wheeld-remote-mac-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let project = dir.0.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let (local, remote) = (free_port(), free_port());
+    std::fs::write(
+        dir.0.join("wheel.toml"),
+        format!("[remote]\nlisten = \"127.0.0.1:{remote}\"\n"),
+    )
+    .unwrap();
+    let _daemon = start(&dir.0, local);
+    let token = std::fs::read_to_string(dir.0.join("token")).unwrap();
+    let token = token.trim();
+    let fingerprint = remote_info(local, token).await["fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (mut cli, _) =
+        tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{local}/ws?token={token}"))
+            .await
+            .unwrap();
+    let space = local_req(
+        &mut cli,
+        serde_json::json!({"op":"space_create","req":1,"cwd":project.to_str().unwrap()}),
+    )
+    .await;
+    assert_eq!(space["ev"], "created", "{space}");
+    let status = local_req(&mut cli, serde_json::json!({"op":"status","req":2})).await;
+    let status: wheel_proto::ServerMsg = serde_json::from_value(status).unwrap();
+    let wheel_proto::ServerMsg::Status { spaces, .. } = status else {
+        panic!("expected status");
+    };
+    let pane = wheeld::spaces::first_pane(&spaces[0].root).to_string();
+    let set = local_req(
+        &mut cli,
+        serde_json::json!({"op":"pane_set_kind","req":3,"pane":pane,"kind":"browser","url":"https://example.test/"}),
+    )
+    .await;
+    assert_eq!(set["ev"], "ok", "{set}");
+
+    let pair = |name: &'static str| {
+        let fingerprint = fingerprint.clone();
+        async move {
+            let issued = local_call(local, token, r#"{"op":"pairing_issue","req":1}"#, "pairing").await;
+            let pairing = issued["token"].as_str().unwrap().to_string();
+            let mut ws = remote_ws(remote, &fingerprint, &format!("pair={pairing}&name={name}"))
+                .await
+                .unwrap();
+            let credential = next_event(&mut ws, "paired").await.unwrap()["credential"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            (ws, credential)
+        }
+    };
+    let shot = |req: u64, path: &std::path::Path, on: Option<&str>| {
+        let mut frame = serde_json::json!({"op":"pane_shot","req":req,"pane":pane,"path":path.to_str().unwrap()});
+        if let Some(on) = on {
+            frame["on"] = on.into();
+        }
+        frame
+    };
+    // Answer the next `render_pane` with a PNG over HTTP, as the client's credential.
+    async fn draw(ws: &mut Remote, port: u16, fingerprint: &str, credential: &str) {
+        let asked = next_event(ws, "render_pane").await.unwrap();
+        let target = wheel_proto::render_target(asked["id"].as_u64().unwrap(), None);
+        let put = remote_put(port, fingerprint, &target, credential, PNG).await;
+        assert!(put.contains(" 2"), "PUT {target}: {put}");
+    }
+
+    // The Mac app attached to this wheeld remotely: a paired device that offers as the Mac.
+    let (mut mac, mac_credential) = pair("Remote%20Mac").await;
+    mac.send(Message::text(r#"{"op":"render_offer","kind":"mac"}"#)).await.unwrap();
+    mac.send(Message::text(r#"{"op":"status","req":1}"#)).await.unwrap();
+    next_event(&mut mac, "status").await.unwrap();
+
+    // A plain shot is the Mac's, so the remote Mac draws it.
+    let out = dir.0.join("mac.png");
+    let reply = local_req_after(&mut cli, shot(10, &out, None), draw(&mut mac, remote, &fingerprint, &mac_credential)).await;
+    assert_eq!(reply["ev"], "pane_shot", "{reply}");
+    assert_eq!(std::fs::read(&out).unwrap(), PNG);
+
+    // It is no phone: `--on phone` finds none, and pane info lists the Mac alone.
+    let refused = local_req(&mut cli, shot(11, &dir.0.join("none.png"), Some("phone"))).await;
+    assert_eq!(refused["message"], "the phone is not attached", "{refused}");
+    let info = local_req_after(
+        &mut cli,
+        serde_json::json!({"op":"pane_info","req":12,"pane":pane}),
+        async {
+            let asked = next_event(&mut mac, "inspect_pane").await.unwrap();
+            assert_eq!(asked["action"], "where");
+            mac.send(Message::text(
+                serde_json::json!({"op":"inspected","id":asked["id"],
+                    "text":r#"{"url":"https://mac.example/m","title":""}"#})
+                .to_string(),
+            ))
+            .await
+            .unwrap();
+        },
+    )
+    .await;
+    let labels: Vec<&str> = info["fields"].as_array().unwrap().iter().map(|f| f["label"].as_str().unwrap()).collect();
+    assert!(labels.contains(&"Mac") && !labels.iter().any(|l| l.starts_with("Phone")), "{info}");
+
+    // Its console reports are the Mac's.
+    mac.send(Message::text(
+        serde_json::json!({"op":"pane_console","req":13,"pane":pane,"reset":true,
+            "entries":[{"time":1,"level":"log","text":"from the remote mac"}]})
+        .to_string(),
+    ))
+    .await
+    .unwrap();
+    next_event(&mut mac, "ok").await.unwrap();
+    let read = local_req(&mut cli, serde_json::json!({"op":"pane_console_read","req":14,"pane":pane,"on":"mac"})).await;
+    assert_eq!(read["entries"][0]["text"], "from the remote mac", "{read}");
+
+    // A paired phone offers as the phone: it answers only `--on phone`; a plain shot stays the Mac's.
+    let (mut phone, phone_credential) = pair("Test%20phone").await;
+    phone.send(Message::text(r#"{"op":"render_offer","kind":"phone"}"#)).await.unwrap();
+    phone.send(Message::text(r#"{"op":"status","req":1}"#)).await.unwrap();
+    next_event(&mut phone, "status").await.unwrap();
+    let out = dir.0.join("phone.png");
+    let reply = local_req_after(&mut cli, shot(20, &out, Some("phone")), draw(&mut phone, remote, &fingerprint, &phone_credential)).await;
+    assert_eq!(reply["ev"], "pane_shot", "{reply}");
+    let out = dir.0.join("mac-again.png");
+    let reply = local_req_after(&mut cli, shot(21, &out, None), draw(&mut mac, remote, &fingerprint, &mac_credential)).await;
+    assert_eq!(reply["ev"], "pane_shot", "{reply}");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), next_event(&mut phone, "render_pane")).await.is_err(),
+        "the phone was asked for a Mac shot"
+    );
 }
