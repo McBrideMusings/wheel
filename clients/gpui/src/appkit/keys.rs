@@ -78,6 +78,12 @@ fn class_of(object: &AnyObject) -> String {
     class.name().to_string_lossy().into_owned()
 }
 
+/// The test mode's app: no Dock icon, never active. Only for an app started hidden: an unseen
+/// window in the person's app (a pane drawn alone for a shot) must leave the app as it is.
+pub fn never_active() {
+    NSApplication::sharedApplication(main_thread()).setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
+}
+
 /// One window's keys: the GPUI view `root`, the chords its keymap runs and the key monitor.
 pub struct Keys {
     root: Retained<NSView>,
@@ -90,12 +96,11 @@ pub struct Keys {
 }
 
 impl Keys {
-    /// The keys of the window GPUI's view `root` is in. `hidden` is the test mode: no Dock icon,
-    /// never active, deaf to the pointer.
+    /// The keys of the window GPUI's view `root` is in. A `hidden` window is deaf to the pointer;
+    /// whether the app is ever active is the app's ([`never_active`]), not one window's.
     pub fn new(root: Retained<NSView>, hidden: bool) -> Rc<Self> {
         key_equivalents_follow_the_keyboard(&root);
         if hidden {
-            NSApplication::sharedApplication(main_thread()).setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
             if let Some(window) = root.window() {
                 window.setIgnoresMouseEvents(true);
             }
