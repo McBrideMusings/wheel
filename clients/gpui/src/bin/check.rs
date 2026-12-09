@@ -7753,6 +7753,23 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     let p = preview(window, cx)?;
     let sheet = window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{modal}#sheet")))?;
     ensure!(open(&p) && sheet.is_some(), "pressing {trigger} should open {modal}'s sheet: open {} sheet {sheet:?}", p["open"]);
+    // Case 6i (wheel-kldeg.9): a containerRelativeFrame view inside the sheet takes its share of the sheet's own width,
+    // as SwiftUI's macOS sheet measures: half of the 380 pt the sheet's content makes it, not half of the page.
+    let half = {
+        let mut got = None;
+        for _ in 0..40 {
+            draw(window, None, cx)?;
+            let sheet = window.update(cx, |c, _, _| c.control_bounds(pane, &format!("{modal}#sheet")))?;
+            let bar = window.update(cx, |c, _, _| c.controls_drawn(pane))?.into_iter().find(|(id, _)| id.ends_with("/=sheet-half")).map(|(_, b)| b);
+            if let (Some(s), Some(b)) = (sheet, bar) && (b.2 - (s.2 - 2.) / 2.).abs() < 1.5 && b.2 > 0. {
+                got = Some((s, b));
+                break;
+            }
+            cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+        }
+        let (s, b) = got.ok_or_else(|| anyhow::anyhow!("the sheet-half bar in {modal}'s sheet never drew half the sheet's width"))?;
+        json!({"sheet": [s.2, s.3], "bar": [b.2, b.3]})
+    };
     let sheet_png = output.join("gpui-gallery-modal-sheet.png");
     cut(window, sheet.unwrap(), &sheet_png, cx)?;
     press_recorded(window, pane, &format!("{modal}#done"), cx)?;
@@ -8246,7 +8263,7 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     draw(window, None, cx)?;
     eprintln!("wheel-gpui: the gallery in GPUI: {} components, {pages} pages, {} classes", ours.len(), classes.len());
     Ok(json!({"components": ours.len(), "pages": pages, "classes": classes, "field": field, "pressed": pressed, "focus": focus, "keys": keys, "taps": tapping, "gestures": gestures, "field_focus": field_focus, "sizing": sizing, "geometry": geometry, "restarts": reloaded["restarts"],
-        "sorted": {"table": viewed, "by_title": sorted, "page_sorted": paged}, "modal": {"id": modal, "trigger": trigger, "sheet": sheet_png},
+        "sorted": {"table": viewed, "by_title": sorted, "page_sorted": paged}, "modal": {"id": modal, "trigger": trigger, "sheet": sheet_png, "half": half},
         "fits": {"rows": fit_rows.len(), "pane_width": body.2, "at_420": fits_png},
         "color_picker": {"id": color, "opened": opened, "picked": picked}, "share_link": {"id": share, "picker": shared},
         "date_time_input": {"id": date, "stepped": stepped, "typed": typed}, "sliders": {"dragged": bass, "to": dragged}}))

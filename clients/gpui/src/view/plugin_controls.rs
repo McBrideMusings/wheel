@@ -515,7 +515,7 @@ impl Draw<'_> {
         })));
         if self.host.open.contains(&n.id) && let Some(content) = self.part(n, 1) {
             let card = div().id(el_id(self.pane, &n.id, "popover-card")).occlude().p(px(12.)).rounded(px(10.)).bg(rgb(0x323232)).border_1().border_color(rgba(0xffffff1f)).shadow_lg()
-                .flex().flex_col().items_start().child(self.node(content, Env { in_row: false, ..inner }, cx)).child(recorded(self.pane, &format!("{}#popover", n.id), self.controls));
+                .flex().flex_col().items_start().child(div().relative().child(self.node(content, Env { in_row: false, ..inner }, cx)).children(self.measure(&n.id, cx))).child(recorded(self.pane, &format!("{}#popover", n.id), self.controls));
             let edge = n.string("arrowEdge").unwrap_or("bottom");
             let at = div().absolute();
             let at = match edge { "top" => at.bottom_full().left_0(), "leading" => at.right_full().top_0(), "trailing" => at.left_full().top_0(), _ => at.top_full().left_0() };
@@ -901,10 +901,11 @@ impl Draw<'_> {
 
     fn presented(&self, n: &ViewNode, env: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
         let dismiss = !n.action("dismissAction").is_empty();
-        let mut content = div().id(el_id(self.pane, &n.id, "content")).flex().flex_col().items_start().gap(px(8.)).when(dismiss, |d| d.pr(px(22.))).overflow_y_scroll();
+        let mut content = div().id(el_id(self.pane, &n.id, "content")).relative().flex().flex_col().items_start().gap(px(8.)).when(dismiss, |d| d.pr(px(22.))).overflow_y_scroll();
         for k in self.kids(n.parts()) {
             content = content.child(self.node(k, env, cx));
         }
+        content = content.children(self.measure(&n.id, cx));
         let actions: Vec<&ViewNode> = (0..).map_while(|i| self.embedded(n, &format!("actions.{i}"))).collect();
         let mut card = div().id(el_id(self.pane, &n.id, "card")).relative().occlude().flex().flex_col().max_h_full().rounded(px(12.)).bg(rgba(pane_color("controlBackground").unwrap())).border_1().border_color(rgba(0xffffff1a)).shadow_xl()
             .on_click(|_, _, cx| cx.stop_propagation()).child(content);
@@ -942,7 +943,7 @@ impl Draw<'_> {
         let bar = div().flex().flex_row().items_center().h(px(38.)).px(px(10.)).border_b_1().border_color(rgba(pane_color("separator").unwrap()))
             .child(div().flex_1()).child(div().font_weight(FontWeight::SEMIBOLD).child(n.string("title").unwrap_or("").to_owned())).child(div().flex_1().flex().justify_end().child(done));
         let card = div().id(el_id(self.pane, &n.id, "sheet")).occlude().flex().flex_col().max_h_full().rounded(px(10.)).bg(rgb(0x2a2a2a)).border_1().border_color(rgba(0xffffff1a)).shadow_xl()
-            .child(bar).child(div().flex().flex_col().items_start().flex_1().children(content)).child(recorded(self.pane, &format!("{}#sheet", n.id), self.controls));
+            .child(bar).child(div().relative().flex().flex_col().items_start().flex_1().children(content).children(self.measure(&n.id, cx))).child(recorded(self.pane, &format!("{}#sheet", n.id), self.controls));
         div().absolute().inset_0().child(self.scrim(n, 0x00000033, false, cx)).child(div().absolute().inset_0().flex().flex_col().items_center().pt(px(8.)).child(card)).into_any_element()
     }
 

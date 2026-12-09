@@ -18627,7 +18627,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "button opens content in a sheet with a title bar and Done (`title`); the sheet is as large as its content, here padding 20 and frame minWidth 380, minHeight 420"
+                                    "text" : "button opens content in a sheet with a title bar and Done (`title`); the sheet is as large as its content, here padding 20 and frame minWidth 380, minHeight 420, and is the container of a view with containerRelativeFrame inside it, which takes its share of the sheet's width (the half-width bar)"
                                   }
                                 ],
                                 "component" : "Column",
@@ -18668,6 +18668,26 @@
                                         {
                                           "component" : "Text",
                                           "text" : "The modal's content."
+                                        },
+                                        {
+                                          "component" : "Column",
+                                          "key" : "sheet-half",
+                                          "modifiers" : [
+                                            {
+                                              "containerRelativeFrame" : {
+                                                "axes" : "horizontal",
+                                                "count" : 2
+                                              }
+                                            },
+                                            {
+                                              "frame" : {
+                                                "height" : 20
+                                              }
+                                            },
+                                            {
+                                              "background" : "controlBackground"
+                                            }
+                                          ]
                                         }
                                       ],
                                       "component" : "Column",
@@ -18773,7 +18793,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "button opens content in a sheet with a title bar and Done (`title`); the sheet is as large as its content, here padding 20 and frame minWidth 380, minHeight 420"
+                                "text" : "button opens content in a sheet with a title bar and Done (`title`); the sheet is as large as its content, here padding 20 and frame minWidth 380, minHeight 420, and is the container of a view with containerRelativeFrame inside it, which takes its share of the sheet's width (the half-width bar)"
                               },
                               {
                                 "component" : "Modal",
@@ -18794,6 +18814,26 @@
                                     {
                                       "component" : "Text",
                                       "text" : "The modal's content."
+                                    },
+                                    {
+                                      "component" : "Column",
+                                      "key" : "sheet-half",
+                                      "modifiers" : [
+                                        {
+                                          "containerRelativeFrame" : {
+                                            "axes" : "horizontal",
+                                            "count" : 2
+                                          }
+                                        },
+                                        {
+                                          "frame" : {
+                                            "height" : 20
+                                          }
+                                        },
+                                        {
+                                          "background" : "controlBackground"
+                                        }
+                                      ]
                                     }
                                   ],
                                   "component" : "Column",

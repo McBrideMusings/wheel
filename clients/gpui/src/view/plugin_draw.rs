@@ -837,15 +837,27 @@ impl Draw<'_> {
     }
 
     /// The size of the container node `n`'s `containerRelativeFrame` measures, as SwiftUI finds it, on each axis: the
-    /// nearest container around it that bounds that axis (`container_axes`), as it last drew, else the pane's visible page.
+    /// nearest container around it that bounds that axis (`container_axes`), as it last drew, else the pane's visible
+    /// page. A sheet or popover is the container of what it holds, sized by the rest of its content: until it has drawn,
+    /// the view takes nothing, and the sheet then measures what is left and the view takes its share of that.
     fn container_of(&self, n: &ViewNode) -> (f32, f32) {
         let (mut w, mut h) = (None, None);
         let sizes = self.host.containers.borrow();
         for a in ancestors(&n.id) {
-            let (Some(k), Some(&(cw, ch))) = (self.tree.node(a), sizes.get(a)) else { continue };
-            let (bw, bh) = container_axes(self.tree, k);
-            w = w.or(bw.then_some(cw));
-            h = h.or(bh.then_some(ch));
+            let Some(k) = self.tree.node(a) else { continue };
+            // What the sheet or popover holds, not its trigger or label, which the page around draws.
+            let held = |parts: &[&str]| parts.iter().any(|p| super::plugin::inside(&n.id, p));
+            let parts = k.parts();
+            if matches!(k.component.as_str(), "Modal" | "Popover") && self.host.open.contains(a) && held(parts.get(1..).unwrap_or_default())
+                || k.component == "Modal" && k.bool("presented") == Some(true) && held(&parts) {
+                let (cw, ch) = sizes.get(a).copied().unwrap_or((0., 0.));
+                w = w.or(Some(cw));
+                h = h.or(Some(ch));
+            } else if let Some(&(cw, ch)) = sizes.get(a) {
+                let (bw, bh) = container_axes(self.tree, k);
+                w = w.or(bw.then_some(cw));
+                h = h.or(bh.then_some(ch));
+            }
             if w.is_some() && h.is_some() {
                 break;
             }
@@ -858,11 +870,28 @@ impl Draw<'_> {
     /// against it follow.
     fn container_probe(&self, n: &ViewNode, env: Env, cx: &mut Context<Client>) -> Option<impl IntoElement> {
         // A ViewThatFits' measuring pass lays a container out at its content's size, which a view in it would follow.
-        if env.ideal || container_axes(self.tree, n) == (false, false) || !self.tree.all().any(|k| k.modifiers().any(|m| m.contains_key("containerRelativeFrame"))) {
+        if env.ideal || container_axes(self.tree, n) == (false, false) {
             return None;
         }
-        let (seen, id, pane, client) = (self.host.containers.clone(), n.id.clone(), self.pane.to_owned(), cx.entity().downgrade());
+        self.measure(&n.id, cx)
+    }
+
+    /// A probe filling its `relative` parent that keeps the size it draws at as node `id`'s container size, when a view in
+    /// the tree has a `containerRelativeFrame`. A sheet or popover keeps at least SwiftUI's smallest, 100 points, so a
+    /// sheet holding only views sized against it does not shrink to nothing.
+    pub(super) fn measure(&self, id: &str, cx: &mut Context<Client>) -> Option<impl IntoElement> {
+        if !self.tree.all().any(|k| k.modifiers().any(|m| m.contains_key("containerRelativeFrame"))) {
+            return None;
+        }
+        let floor = if self.tree.node(id).is_some_and(|n| matches!(n.component.as_str(), "Modal" | "Popover")) { 100. } else { 0. };
+        let (seen, id, pane, client) = (self.host.containers.clone(), id.to_owned(), self.pane.to_owned(), cx.entity().downgrade());
         Some(size_probe(move |size, cx| {
+            let mut size = (size.0.max(floor), size.1);
+            // A sheet or popover is measured with its views that are sized against it still empty; they then widen it,
+            // so what it grows to is not taken for what it is, and the size stays until the sheet closes.
+            if floor > 0. && let Some(&(w, h)) = seen.borrow().get(&id) {
+                size = (size.0.min(w), size.1.min(h));
+            }
             if seen.borrow_mut().insert(id, size) == Some(size) {
                 return;
             }

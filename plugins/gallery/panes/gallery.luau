@@ -383,11 +383,12 @@ local function nav_class()
             } }) },
         } },
         { "Modal", "sheet", {
-            { "button opens content in a sheet with a title bar and Done (`title`); the sheet is as large as its content, here padding 20 and frame minWidth 380, minHeight 420",
+            { "button opens content in a sheet with a title bar and Done (`title`); the sheet is as large as its content, here padding 20 and frame minWidth 380, minHeight 420, and is the container of a view with containerRelativeFrame inside it, which takes its share of the sheet's width (the half-width bar)",
                 put("Modal", nil, {
                     title = "Details",
                     trigger = button(txt("Open")),
-                    content = col({ txt("Modal title", "h3"), txt("The modal's content.") }, { modifiers = { { padding = 20 }, { frame = { minWidth = 380, minHeight = 420, alignment = "topLeading" } }, { font = { size = 13 } } } }),
+                    content = col({ txt("Modal title", "h3"), txt("The modal's content."),
+                        col({}, { key = "sheet-half", modifiers = { { containerRelativeFrame = { axes = "horizontal", count = 2 } }, { frame = { height = 20 } }, { background = "controlBackground" } } }) }, { modifiers = { { padding = 20 }, { frame = { minWidth = 380, minHeight = 420, alignment = "topLeading" } }, { font = { size = 13 } } } }),
                 }) },
             { "presented true: dims its own pane and draws a card as wide as the pane inside a 24 pt margin, with a Close icon in the top right corner that the content keeps 22 pt clear of, and no padding of its own: the page pads the content (a click on the dimmed pane and Esc close it too; the footer holds only actions); dismissAction is raised on close; actions (component ids) draw in the footer left of Close; not shown",
                 secondary("Modal with presented=true, dismissAction and actions: [button ids], children are the card's content.") },
