@@ -99,19 +99,6 @@ public struct QueuedMessage: Equatable, Sendable {
 /// Statuses after which a tool call does no more work.
 private let finalStatuses: Set<String> = ["completed", "failed"]
 
-/// How a client lays the rows out, top to bottom. Each case names rows by index into
-/// `Transcript.rows`.
-public enum TranscriptItem: Equatable, Sendable {
-    /// One row.
-    case row(Int)
-    /// A run of tool calls drawn as one line (`chat.tools.summary` runs).
-    case tools([Int])
-    /// A turn's tool calls and reasoning, and any text between them, drawn as one line (`turn`).
-    case work([Int])
-    /// The card of the files a finished turn edited; the range is the turn's rows.
-    case edits(Range<Int>)
-}
-
 /// Folds one agent pane's agent event stream into rows.
 ///
 /// Messages still waiting for their turn stay at the bottom, in the order they will run; rows of
@@ -268,75 +255,6 @@ public struct Transcript: Sendable, Equatable {
         case .other:
             break
         }
-    }
-
-    /// The rows as a client lays them out, top to bottom. A turn runs from one message to the next;
-    /// it is finished when a message that has started follows it, or nothing does and the agent
-    /// is not `busy`.
-    public static func items(_ rows: [TranscriptRow], layout: TranscriptLayout = .standard, busy: Bool = false) -> [TranscriptItem] {
-        func isUser(_ row: TranscriptRow) -> Bool { if case .user = row.kind { true } else { false } }
-        func queued(_ row: TranscriptRow) -> Bool { if case .user(_, true) = row.kind { true } else { false } }
-        func hidden(_ row: TranscriptRow) -> Bool { if case .thought = row.kind { layout.thinking == .hidden } else { false } }
-        func isWork(_ row: TranscriptRow) -> Bool {
-            switch row.kind {
-            case .tool: true
-            case .thought: !hidden(row)
-            default: false
-            }
-        }
-        var items: [TranscriptItem] = []
-        var index = 0
-        while index < rows.count {
-            if isUser(rows[index]) {
-                items.append(.row(index))
-                index += 1
-                continue
-            }
-            var end = index
-            while end < rows.count, !isUser(rows[end]) { end += 1 }
-            let turn = index..<end
-            func alone(_ range: Range<Int>) {
-                for i in range where !hidden(rows[i]) { items.append(.row(i)) }
-            }
-            switch layout.tools {
-            case .each:
-                alone(turn)
-            case .runs:
-                var i = turn.lowerBound
-                while i < turn.upperBound {
-                    guard case .tool = rows[i].kind else {
-                        alone(i..<(i + 1))
-                        i += 1
-                        continue
-                    }
-                    var j = i
-                    var run: [Int] = []
-                    while j < turn.upperBound {
-                        if case .tool = rows[j].kind { run.append(j) } else if !hidden(rows[j]) { break }
-                        j += 1
-                    }
-                    items.append(.tools(run))
-                    i = j
-                }
-            case .turn:
-                // Every row that is not tool work is drawn alone, the agent's messages included; each
-                // stretch of tool calls and thoughts between two of them is one section.
-                var section: [Int] = []
-                for i in turn {
-                    if isWork(rows[i]) {
-                        section.append(i)
-                    } else if !hidden(rows[i]) {
-                        if !section.isEmpty { items.append(.work(section)); section = [] }
-                        items.append(.row(i))
-                    }
-                }
-                if !section.isEmpty { items.append(.work(section)) }
-            }
-            let finished = end < rows.count ? !queued(rows[end]) : !busy
-            if layout.editsCard, finished, Edits.any(in: rows[turn]) { items.append(.edits(turn)) }
-            index = end
-        }
-        return items
     }
 
     /// Rows above the queued messages.

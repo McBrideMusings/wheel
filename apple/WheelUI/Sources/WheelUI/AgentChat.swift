@@ -37,7 +37,7 @@ public final class AgentChat: ObservableObject {
     private var wasBusy = false
     /// How the transcript folds rows into lines and cards; set by the view from the space's
     /// `chat.*` settings.
-    public var layout = TranscriptLayout.standard {
+    public var layout = standardLayout() {
         didSet { if layout != oldValue { rebuildItems() } }
     }
     /// The folded conversation. Not published: views draw `rows`, so a streamed chunk redraws the
@@ -389,40 +389,25 @@ public final class AgentChat: ObservableObject {
         // A group keeps its object as calls join it, keyed by its first call.
         let groups = Dictionary(groupOf.values.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         groupOf = [:]
-        // The last work line of each finished turn closes it, so it carries the turn's span.
-        func span(_ indices: [Int]) -> TurnSpan? {
-            guard let user = (0..<indices[0]).last(where: { if case .user = source[$0].kind { true } else { false } }),
-                  source[user].turnDone, let start = source[user].started, let end = source[user].turnEnded
-            else { return nil }
-            let after = indices[indices.count - 1] + 1
-            let later = source[after...].prefix { if case .user = $0.kind { false } else { true } }
-            let more = later.contains { row in
-                switch row.kind {
-                case .tool: true
-                case .thought: layout.thinking != .hidden
-                default: false
-                }
-            }
-            return more ? nil : TurnSpan(start: start, end: end, stopped: source[user].turnStopped)
-        }
-        func group(_ indices: [Int], closing: Bool = false) -> ToolGroupModel {
+        func group(_ indices: [Int], turn: TurnSpan? = nil) -> ToolGroupModel {
             let members = indices.map { next[$0] }
             let group = groups[members[0].id] ?? ToolGroupModel(id: members[0].id)
-            group.set(members, turn: closing ? span(indices) : nil)
+            group.set(members, turn: turn)
             for member in members { groupOf[member.id] = group }
             return group
         }
         var cards: [Int: ToolGroupModel] = [:]
         cardOf = [:]
-        items = Transcript.items(source, layout: layout, busy: isBusy).map { item in
-            switch item {
-            case let .row(index): return .row(next[index])
-            case let .tools(indices): return .tools(group(indices))
-            case let .work(indices): return .work(group(indices, closing: true))
-            case let .edits(turn):
-                let first = next[turn.lowerBound].id
+        items = layoutItems(rows: source.map(\.chatRow), layout: layout, busy: isBusy).map { item in
+            let indices = item.rows.map { Int($0) }
+            switch item.kind {
+            case .row: return .row(next[indices[0]])
+            case .tools: return .tools(group(indices))
+            case .work: return .work(group(indices, turn: item.turn))
+            case .edits:
+                let first = next[indices[0]].id
                 let model = editsModels[first] ?? ToolGroupModel(id: ChatItem.editsBase - first)
-                model.set(Array(next[turn]))
+                model.set(indices.map { next[$0] })
                 cards[first] = model
                 for member in model.rows { cardOf[member.id] = model }
                 return .edits(model)
@@ -487,13 +472,6 @@ public final class ToolGroupModel: ObservableObject, Identifiable {
     }
 }
 
-/// When a finished turn began and ended, and whether the person stopped it.
-public struct TurnSpan: Equatable, Sendable {
-    public var start: Date
-    public var end: Date
-    public var stopped: Bool
-}
-
 /// The running turn's line: observed, so it redraws when what the turn is doing changes.
 @MainActor
 public final class LiveTurnModel: ObservableObject, Identifiable {
@@ -517,7 +495,7 @@ public final class LiveTurnModel: ObservableObject, Identifiable {
     public func phase(waiting: Bool) -> String { (waiting ? TurnActivity.waitingForPermission : activity).name }
 
     /// The line's words now; the view and the state query both read them here.
-    public func label(waiting: Bool) -> String { LiveTurnView.label(waiting ? .waitingForPermission : activity) }
+    public func label(waiting: Bool) -> String { liveWords(activity: (waiting ? .waitingForPermission : activity).chatActivity) }
 
     /// When the person's message started the turn; nil for replayed history.
     public var started: Date? { user.row.started }
@@ -571,7 +549,8 @@ public enum ChatItem: Identifiable {
             }
         case let .tools(group), let .work(group):
             // A collapsed line copies its label; opened, the calls under it follow.
-            var lines = [isWork ? group.turnLabel(summary: .time) : ToolWords.summary(of: group.rows.map(\.row))]
+            let rows = group.rows.map(\.row.chatRow)
+            var lines = [isWork ? workLineWords(rows: rows, turn: group.turn, summary: .time) : toolsSummary(rows: rows)]
             if expanded.contains(group.openKey) {
                 lines += group.rows.compactMap { row in
                     if case let .tool(title, _, _, _, _) = row.row.kind { title } else { nil }
@@ -580,12 +559,8 @@ public enum ChatItem: Identifiable {
             return .plain(lines.joined(separator: "\n"))
         case let .edits(group):
             // The card's title and a line per file it names.
-            var paths: [String] = []
-            for row in group.rows {
-                guard case let .tool(_, _, status, content, _) = row.row.kind, status != "failed" else { continue }
-                for case let .diff(path, old, new) in content where old != new && !paths.contains(path) { paths.append(path) }
-            }
-            return .plain(([Edits.title(count: paths.count)] + paths).joined(separator: "\n"))
+            let card = editsSummary(rows: group.rows.map(\.row.chatRow), shown: 0, all: true)
+            return .plain(([card.title] + card.files.map(\.path)).joined(separator: "\n"))
         case .live:
             return .plain("")
         }

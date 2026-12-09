@@ -31,6 +31,7 @@ mod links;
 mod little;
 mod menubar;
 mod link_menu;
+mod open_file;
 mod messages;
 mod metrics;
 pub use menubar::{MenuBar, Popover, focused_client, menu_bar, reopen, start as start_menu_bar};
@@ -51,6 +52,7 @@ mod plugin_date;
 mod plugin_draw;
 pub use plugin_draw::{COMPONENTS as PLUGIN_COMPONENTS, MODIFIERS as PLUGIN_MODIFIERS};
 mod plugin_embeds;
+mod plugin_keys;
 mod modes;
 mod picker;
 mod procs;
@@ -903,8 +905,8 @@ impl Client {
                             if drawn && self.terms.panes.contains_key(pane) {
                                 // GPUI draws a terminal: its rectangle is cut from the window's next frame.
                                 self.pane_images.render_for_wheeld(*id, pane);
-                            } else if drawn && self.plugins.contains_key(pane) {
-                                // A plugin page is cut from the next frame too, its embeds' native views drawn in.
+                            } else if drawn && (self.plugins.contains_key(pane) || self.files.has(pane)) {
+                                // A plugin page or a Files pane is cut from the next frame too, its embeds' native views drawn in.
                                 self.pane_images.render_plugin(Some(*id), pane);
                             } else if *full || (opened && !drawn) {
                                 // A page view draws its page, on screen or hidden behind another space.
@@ -1054,6 +1056,7 @@ impl Client {
                 self.plugins.mark_all();
                 self.images.reconnected();
                 self.files.reconnected();
+                self.files.opened.resume = true;
                 self.links.reconnected();
                 server::link(&self.endpoint, true);
                 // The notice follows the next `status`; closing it stays closed for the same key
@@ -1750,9 +1753,8 @@ impl Client {
     }
     /// Whether wheeld runs on another machine, so a file page names a path this Mac does not have.
     fn daemon_is_remote(&self) -> bool {
-        let host = self.endpoint.ws.split("://").nth(1).unwrap_or_default().split(['/', '?']).next().unwrap_or_default();
-        let host = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host).trim_matches(['[', ']']);
-        !matches!(host, "127.0.0.1" | "localhost" | "::1" | "")
+        // An ssh route reaches another machine's wheeld through a loopback forward.
+        self.endpoint.remote.is_some()
     }
     /// A press at (`x`, `y`) that no popover took, on GPUI's drawing or a native pane's view:
     /// it closes the space, title and pane menus and the tray list, and ends a rename outside its
@@ -2401,6 +2403,11 @@ impl Client {
         if let Some(embed) = self.keyboard_target().filter(|t| t.contains('#') && self.terms.panes.contains_key(t)) {
             return self.term_key(&embed, e, cx);
         }
+        // Then a plugin page's onKeyPress, onExitCommand and keyboardShortcut, and its presented Modal's Escape.
+        let phase = if e.is_held { plugin_keys::KeyPhase::Repeat } else { plugin_keys::KeyPhase::Down };
+        if let Some(pane) = self.focus.current.clone().filter(|p| self.plugins.contains_key(p)) && self.plugin_key(&pane, k, phase, cx) {
+            return true;
+        }
         let Some((agent, _)) = self.typing_agent() else { return false };
         // Files or an image on the pasteboard attach as chips; text pastes in the input.
         if k.modifiers.platform && !k.modifiers.control && !k.modifiers.alt && !k.modifiers.shift && k.key == "v" {
@@ -2621,6 +2628,7 @@ impl Client {
     fn sync_native(&mut self, layers: &[Layer]) {
         self.native_panes.clear();
         self.pages.clear();
+        self.files.places.clear();
         // The first time a space with an empty pane is shown, its plugins are listed (a layout change lists them again).
         self.ask_plugins(false);
         let cwd = self.space().map(|s| s.cwd.clone()).unwrap_or_default();
@@ -2651,6 +2659,11 @@ impl Client {
                 let rect = [f64::from(p.rect.x), f64::from(p.rect.y + top), f64::from(p.rect.w), f64::from((p.rect.h - top).max(1.))];
                 if self.host_plugin(&p.leaf.id) {
                     self.pages.insert(p.leaf.id.clone(), (rect, failed, holes, alpha));
+                    continue;
+                }
+                // A Files pane's Quick Look view goes on its viewer, inside this rect (`sync_files_native`).
+                if p.leaf.kind == "files" {
+                    self.files.places.insert(p.leaf.id.clone(), (rect, failed, holes, alpha));
                     continue;
                 }
                 let scope = p.leaf.scope.as_deref().unwrap_or("project");
@@ -3264,6 +3277,7 @@ impl Render for Client {
         self.sync_fields(window, cx);
         self.tick_files(cx);
         self.sync_files(window, cx);
+        self.sync_files_native();
         let mut root = div().relative().track_focus(&self.handle).when(self.links.hover.is_some(), |d| d.cursor_pointer())
             .on_modifiers_changed(cx.listener(|this, e: &gpui::ModifiersChangedEvent, _, cx| this.talk_modifiers(&e.modifiers, cx)))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
@@ -3287,7 +3301,13 @@ impl Render for Client {
                     }
                 }
             }))
-            .on_key_up(cx.listener(|this, _: &gpui::KeyUpEvent, _, _| this.key_down = None))
+            .on_key_up(cx.listener(|this, e: &gpui::KeyUpEvent, window, cx| {
+                this.key_down = None;
+                if this.focused_input(window, cx).is_none() && !this.typing_in_field() && this.plugin_key_up(&e.keystroke, cx) {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .on_action(cx.listener(|this, a: &crate::main_menu::Cut, window, cx| this.edit_command(a, window, cx)))
             .on_action(cx.listener(|this, a: &crate::main_menu::Copy, window, cx| this.edit_command(a, window, cx)))
             .on_action(cx.listener(|this, a: &crate::main_menu::Paste, window, cx| this.edit_command(a, window, cx)))
@@ -3449,6 +3469,9 @@ impl Render for Client {
             cx.open_url(&format!("file://{}", file_url_path(&path)));
         }
         self.tick_server(cx);
+        if std::mem::take(&mut self.files.opened.resume) {
+            self.copies_reconnected(cx);
+        }
         self.tick_pane_image(window, cx);
         if matches!(self.link, Link::Incompatible { .. }) {
             root = root.child(div().absolute().left_0().top(px(HEADER)).w(px(w)).h(px(h - HEADER)).flex().justify_center().items_center()

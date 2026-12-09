@@ -2896,7 +2896,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "Image takes url and fit (contain, cover); VideoPlayer takes url. Each is as large as the frame it is given: a frame modifier sizes it and clipShape rounds it, the client sets neither."
+                                    "text" : "Image takes url and draws at its own pixel size, as SwiftUI's Image does; with resizable it takes the size it is offered, which scaledToFit, scaledToFill or aspectRatio shape (see Modifiers). VideoPlayer takes url and is as large as the frame it is given. A frame modifier sizes each and clipShape rounds it; the client sets neither."
                                   }
                                 ],
                                 "component" : "Column",
@@ -2979,7 +2979,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "Image takes url and fit (contain, cover); VideoPlayer takes url. Each is as large as the frame it is given: a frame modifier sizes it and clipShape rounds it, the client sets neither."
+                                "text" : "Image takes url and draws at its own pixel size, as SwiftUI's Image does; with resizable it takes the size it is offered, which scaledToFit, scaledToFill or aspectRatio shape (see Modifiers). VideoPlayer takes url and is as large as the frame it is given. A frame modifier sizes each and clipShape rounds it; the client sets neither."
                               }
                             ],
                             "component" : "Column",
@@ -3090,7 +3090,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "a file:\/\/ url names a file on wheeld's machine, which serves its bytes over HTTP (PNG, JPEG, GIF, WebP, SVG); this one is a macOS system PNG, 256 px, in a frame of maxWidth 64"
+                                    "text" : "a file:\/\/ url names a file on wheeld's machine, which serves its bytes over HTTP (PNG, JPEG, GIF, WebP, SVG); this one is a macOS system PNG, 256 px, resizable and scaledToFit in a frame of maxWidth 64"
                                   }
                                 ],
                                 "component" : "Column",
@@ -3114,7 +3114,14 @@
                                 "children" : [
                                   {
                                     "component" : "Image",
+                                    "key" : "dock",
                                     "modifiers" : [
+                                      {
+                                        "resizable" : true
+                                      },
+                                      {
+                                        "scaledToFit" : true
+                                      },
                                       {
                                         "frame" : {
                                           "maxWidth" : 64
@@ -3170,11 +3177,18 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "a file:\/\/ url names a file on wheeld's machine, which serves its bytes over HTTP (PNG, JPEG, GIF, WebP, SVG); this one is a macOS system PNG, 256 px, in a frame of maxWidth 64"
+                                "text" : "a file:\/\/ url names a file on wheeld's machine, which serves its bytes over HTTP (PNG, JPEG, GIF, WebP, SVG); this one is a macOS system PNG, 256 px, resizable and scaledToFit in a frame of maxWidth 64"
                               },
                               {
                                 "component" : "Image",
+                                "key" : "dock",
                                 "modifiers" : [
+                                  {
+                                    "resizable" : true
+                                  },
+                                  {
+                                    "scaledToFit" : true
+                                  },
                                   {
                                     "frame" : {
                                       "maxWidth" : 64
@@ -3318,6 +3332,12 @@
                                     "component" : "Image",
                                     "modifiers" : [
                                       {
+                                        "resizable" : true
+                                      },
+                                      {
+                                        "scaledToFit" : true
+                                      },
+                                      {
                                         "frame" : {
                                           "maxWidth" : 48
                                         }
@@ -3377,6 +3397,12 @@
                               {
                                 "component" : "Image",
                                 "modifiers" : [
+                                  {
+                                    "resizable" : true
+                                  },
+                                  {
+                                    "scaledToFit" : true
+                                  },
                                   {
                                     "frame" : {
                                       "maxWidth" : 48
@@ -30356,6 +30382,1258 @@
                                         "fontWeight" : "semibold"
                                       }
                                     ],
+                                    "text" : "resizable, scaledToFit"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "true: an Image takes the size it is offered (resizable), then the largest of its own shape inside it; here a 486x1018 picture in frame maxWidth and maxHeight infinity, in a 240x160 box: drawn whole, 160 tall"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Image",
+                                        "key" : "fit-tall",
+                                        "modifiers" : [
+                                          {
+                                            "resizable" : true
+                                          },
+                                          {
+                                            "scaledToFit" : true
+                                          },
+                                          {
+                                            "frame" : {
+                                              "alignment" : "center",
+                                              "maxHeight" : "infinity",
+                                              "maxWidth" : "infinity"
+                                            }
+                                          }
+                                        ],
+                                        "url" : "file:\/\/\/Users\/me\/Projects\/wheel\/.wheel\/plugins\/gallery\/tall.png"
+                                      }
+                                    ],
+                                    "component" : "Column",
+                                    "key" : "fit-tall-box",
+                                    "modifiers" : [
+                                      {
+                                        "frame" : {
+                                          "height" : 160,
+                                          "width" : 240
+                                        }
+                                      },
+                                      {
+                                        "background" : "controlBackground"
+                                      },
+                                      {
+                                        "clipShape" : {
+                                          "cornerRadius" : 0
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "resizable, scaledToFit"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "true: an Image takes the size it is offered (resizable), then the largest of its own shape inside it; here a 486x1018 picture in frame maxWidth and maxHeight infinity, in a 240x160 box: drawn whole, 160 tall"
+                              },
+                              {
+                                "children" : [
+                                  {
+                                    "component" : "Image",
+                                    "key" : "fit-tall",
+                                    "modifiers" : [
+                                      {
+                                        "resizable" : true
+                                      },
+                                      {
+                                        "scaledToFit" : true
+                                      },
+                                      {
+                                        "frame" : {
+                                          "alignment" : "center",
+                                          "maxHeight" : "infinity",
+                                          "maxWidth" : "infinity"
+                                        }
+                                      }
+                                    ],
+                                    "url" : "file:\/\/\/Users\/me\/Projects\/wheel\/.wheel\/plugins\/gallery\/tall.png"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "key" : "fit-tall-box",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "height" : 160,
+                                      "width" : 240
+                                    }
+                                  },
+                                  {
+                                    "background" : "controlBackground"
+                                  },
+                                  {
+                                    "clipShape" : {
+                                      "cornerRadius" : 0
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "scaledToFill"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "true: the smallest of its shape that covers the offer; the box's clipShape crops the rest"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Image",
+                                        "key" : "fill-tall",
+                                        "modifiers" : [
+                                          {
+                                            "resizable" : true
+                                          },
+                                          {
+                                            "scaledToFill" : true
+                                          },
+                                          {
+                                            "frame" : {
+                                              "alignment" : "center",
+                                              "maxHeight" : "infinity",
+                                              "maxWidth" : "infinity"
+                                            }
+                                          }
+                                        ],
+                                        "url" : "file:\/\/\/Users\/me\/Projects\/wheel\/.wheel\/plugins\/gallery\/tall.png"
+                                      }
+                                    ],
+                                    "component" : "Column",
+                                    "key" : "fill-tall-box",
+                                    "modifiers" : [
+                                      {
+                                        "frame" : {
+                                          "height" : 160,
+                                          "width" : 240
+                                        }
+                                      },
+                                      {
+                                        "background" : "controlBackground"
+                                      },
+                                      {
+                                        "clipShape" : {
+                                          "cornerRadius" : 0
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "scaledToFill"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "true: the smallest of its shape that covers the offer; the box's clipShape crops the rest"
+                              },
+                              {
+                                "children" : [
+                                  {
+                                    "component" : "Image",
+                                    "key" : "fill-tall",
+                                    "modifiers" : [
+                                      {
+                                        "resizable" : true
+                                      },
+                                      {
+                                        "scaledToFill" : true
+                                      },
+                                      {
+                                        "frame" : {
+                                          "alignment" : "center",
+                                          "maxHeight" : "infinity",
+                                          "maxWidth" : "infinity"
+                                        }
+                                      }
+                                    ],
+                                    "url" : "file:\/\/\/Users\/me\/Projects\/wheel\/.wheel\/plugins\/gallery\/tall.png"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "key" : "fill-tall-box",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "height" : 160,
+                                      "width" : 240
+                                    }
+                                  },
+                                  {
+                                    "background" : "controlBackground"
+                                  },
+                                  {
+                                    "clipShape" : {
+                                      "cornerRadius" : 0
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "aspectRatio"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "{ratio?, contentMode: fit | fill}: ratio is width over height, the content's own when absent; here ratio 2 fit, in a 120x120 frame"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Column",
+                                    "modifiers" : [
+                                      {
+                                        "frame" : {
+                                          "maxHeight" : "infinity",
+                                          "maxWidth" : "infinity"
+                                        }
+                                      },
+                                      {
+                                        "background" : "controlBackground"
+                                      },
+                                      {
+                                        "aspectRatio" : {
+                                          "contentMode" : "fit",
+                                          "ratio" : 2
+                                        }
+                                      },
+                                      {
+                                        "frame" : {
+                                          "height" : 120,
+                                          "width" : 120
+                                        }
+                                      },
+                                      {
+                                        "overlay" : {
+                                          "stroke" : "separator"
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "aspectRatio"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "{ratio?, contentMode: fit | fill}: ratio is width over height, the content's own when absent; here ratio 2 fit, in a 120x120 frame"
+                              },
+                              {
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "maxHeight" : "infinity",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "background" : "controlBackground"
+                                  },
+                                  {
+                                    "aspectRatio" : {
+                                      "contentMode" : "fit",
+                                      "ratio" : 2
+                                    }
+                                  },
+                                  {
+                                    "frame" : {
+                                      "height" : 120,
+                                      "width" : 120
+                                    }
+                                  },
+                                  {
+                                    "overlay" : {
+                                      "stroke" : "separator"
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "onGeometryChange"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "a table raised with width and height, in points, when the view first lays out and whenever its size changes, as SwiftUI's onGeometryChange(for: CGSize.self); here a box as wide as its cell and 32 tall, showing what it was told"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "font" : {
+                                              "size" : 12
+                                            }
+                                          },
+                                          {
+                                            "foregroundStyle" : "secondary"
+                                          },
+                                          {
+                                            "foregroundStyle" : "secondary"
+                                          }
+                                        ],
+                                        "text" : "onGeometryChange: 0 x 0"
+                                      }
+                                    ],
+                                    "component" : "Column",
+                                    "key" : "geometry-box",
+                                    "modifiers" : [
+                                      {
+                                        "frame" : {
+                                          "alignment" : "center",
+                                          "height" : 32,
+                                          "maxWidth" : "infinity"
+                                        }
+                                      },
+                                      {
+                                        "background" : "controlBackground"
+                                      },
+                                      {
+                                        "onGeometryChange" : {
+                                          "type" : "geometry"
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "onGeometryChange"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "a table raised with width and height, in points, when the view first lays out and whenever its size changes, as SwiftUI's onGeometryChange(for: CGSize.self); here a box as wide as its cell and 32 tall, showing what it was told"
+                              },
+                              {
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "onGeometryChange: 0 x 0"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "key" : "geometry-box",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "center",
+                                      "height" : 32,
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "background" : "controlBackground"
+                                  },
+                                  {
+                                    "onGeometryChange" : {
+                                      "type" : "geometry"
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "containerRelativeFrame"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "{axes: horizontal, vertical or a list of both; count, span, spacing, alignment}: a length relative to the view's container, as SwiftUI's: on each axis the nearest List, Form, Table, Tabs, NavigationStack or split view column whose length there is not its content's, else the pane; here three boxes in a horizontal List, each count 2, spacing 8, so two fill the List's width"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "containerRelativeFrame" : {
+                                              "axes" : "horizontal",
+                                              "count" : 2,
+                                              "spacing" : 8
+                                            }
+                                          },
+                                          {
+                                            "frame" : {
+                                              "height" : 32
+                                            }
+                                          },
+                                          {
+                                            "background" : "controlBackground"
+                                          }
+                                        ],
+                                        "text" : "one"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "containerRelativeFrame" : {
+                                              "axes" : "horizontal",
+                                              "count" : 2,
+                                              "spacing" : 8
+                                            }
+                                          },
+                                          {
+                                            "frame" : {
+                                              "height" : 32
+                                            }
+                                          },
+                                          {
+                                            "background" : "controlBackground"
+                                          }
+                                        ],
+                                        "text" : "two"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "containerRelativeFrame" : {
+                                              "axes" : "horizontal",
+                                              "count" : 2,
+                                              "spacing" : 8
+                                            }
+                                          },
+                                          {
+                                            "frame" : {
+                                              "height" : 32
+                                            }
+                                          },
+                                          {
+                                            "background" : "controlBackground"
+                                          }
+                                        ],
+                                        "text" : "three"
+                                      }
+                                    ],
+                                    "component" : "List",
+                                    "direction" : "horizontal",
+                                    "key" : "relative-list",
+                                    "spacing" : 8
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "containerRelativeFrame"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "{axes: horizontal, vertical or a list of both; count, span, spacing, alignment}: a length relative to the view's container, as SwiftUI's: on each axis the nearest List, Form, Table, Tabs, NavigationStack or split view column whose length there is not its content's, else the pane; here three boxes in a horizontal List, each count 2, spacing 8, so two fill the List's width"
+                              },
+                              {
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "containerRelativeFrame" : {
+                                          "axes" : "horizontal",
+                                          "count" : 2,
+                                          "spacing" : 8
+                                        }
+                                      },
+                                      {
+                                        "frame" : {
+                                          "height" : 32
+                                        }
+                                      },
+                                      {
+                                        "background" : "controlBackground"
+                                      }
+                                    ],
+                                    "text" : "one"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "containerRelativeFrame" : {
+                                          "axes" : "horizontal",
+                                          "count" : 2,
+                                          "spacing" : 8
+                                        }
+                                      },
+                                      {
+                                        "frame" : {
+                                          "height" : 32
+                                        }
+                                      },
+                                      {
+                                        "background" : "controlBackground"
+                                      }
+                                    ],
+                                    "text" : "two"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "containerRelativeFrame" : {
+                                          "axes" : "horizontal",
+                                          "count" : 2,
+                                          "spacing" : 8
+                                        }
+                                      },
+                                      {
+                                        "frame" : {
+                                          "height" : 32
+                                        }
+                                      },
+                                      {
+                                        "background" : "controlBackground"
+                                      }
+                                    ],
+                                    "text" : "three"
+                                  }
+                                ],
+                                "component" : "List",
+                                "direction" : "horizontal",
+                                "key" : "relative-list",
+                                "spacing" : 8
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
                                     "text" : "layoutPriority"
                                   }
                                 ],
@@ -32150,7 +33428,7 @@
                                         "fontWeight" : "semibold"
                                       }
                                     ],
-                                    "text" : "dragGesture"
+                                    "text" : "gesture, simultaneousGesture, highPriorityGesture"
                                   }
                                 ],
                                 "component" : "Column",
@@ -32187,7 +33465,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "a table raised on release with x, y (points moved); the view follows the pointer until the script answers"
+                                    "text" : "each takes one gesture, as SwiftUI's: DragGesture {minimumDistance, onChanged, onEnded}: both closures raised with location, startLocation, translation and velocity, in the view's own points, and nothing is moved for the script, which moves the view with offset; LongPressGesture {minimumDuration, maximumDistance, onEnded}: raised once the press has been held; RotateGesture {onChanged, onEnded}: raised with rotation in degrees from the trackpad (the Mac has no rotation event, so it never fires there); SpatialTapGesture is in the tap row"
                                   }
                                 ],
                                 "component" : "Column",
@@ -32210,32 +33488,168 @@
                                 "align" : "start",
                                 "children" : [
                                   {
-                                    "component" : "Text",
-                                    "modifiers" : [
+                                    "align" : "start",
+                                    "children" : [
                                       {
-                                        "padding" : 8
+                                        "children" : [
+                                          {
+                                            "component" : "Text",
+                                            "modifiers" : [
+                                              {
+                                                "padding" : 8
+                                              },
+                                              {
+                                                "background" : "controlBackground"
+                                              },
+                                              {
+                                                "clipShape" : {
+                                                  "cornerRadius" : 6
+                                                }
+                                              },
+                                              {
+                                                "offset" : {
+                                                  "x" : 0,
+                                                  "y" : 0
+                                                }
+                                              },
+                                              {
+                                                "gesture" : {
+                                                  "DragGesture" : {
+                                                    "onChanged" : {
+                                                      "type" : "drag_changed"
+                                                    },
+                                                    "onEnded" : {
+                                                      "type" : "drag_ended"
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            ],
+                                            "text" : "drag me"
+                                          },
+                                          {
+                                            "children" : [
+                                              {
+                                                "component" : "Text",
+                                                "modifiers" : [
+                                                  {
+                                                    "font" : {
+                                                      "size" : 12
+                                                    }
+                                                  },
+                                                  {
+                                                    "foregroundStyle" : "secondary"
+                                                  },
+                                                  {
+                                                    "foregroundStyle" : "secondary"
+                                                  }
+                                                ],
+                                                "text" : "LongPressGesture: hold 1 s"
+                                              }
+                                            ],
+                                            "component" : "Column",
+                                            "key" : "long-box",
+                                            "modifiers" : [
+                                              {
+                                                "frame" : {
+                                                  "height" : 36,
+                                                  "width" : 160
+                                                }
+                                              },
+                                              {
+                                                "background" : "controlBackground"
+                                              },
+                                              {
+                                                "clipShape" : {
+                                                  "cornerRadius" : 6
+                                                }
+                                              },
+                                              {
+                                                "simultaneousGesture" : {
+                                                  "LongPressGesture" : {
+                                                    "minimumDuration" : 1,
+                                                    "onEnded" : {
+                                                      "type" : "long_pressed"
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "children" : [
+                                              {
+                                                "component" : "Text",
+                                                "modifiers" : [
+                                                  {
+                                                    "font" : {
+                                                      "size" : 12
+                                                    }
+                                                  },
+                                                  {
+                                                    "foregroundStyle" : "secondary"
+                                                  },
+                                                  {
+                                                    "foregroundStyle" : "secondary"
+                                                  }
+                                                ],
+                                                "text" : "RotateGesture: rotate here"
+                                              }
+                                            ],
+                                            "component" : "Column",
+                                            "key" : "rotate-box",
+                                            "modifiers" : [
+                                              {
+                                                "frame" : {
+                                                  "height" : 36,
+                                                  "width" : 160
+                                                }
+                                              },
+                                              {
+                                                "background" : "controlBackground"
+                                              },
+                                              {
+                                                "clipShape" : {
+                                                  "cornerRadius" : 6
+                                                }
+                                              },
+                                              {
+                                                "highPriorityGesture" : {
+                                                  "RotateGesture" : {
+                                                    "onChanged" : {
+                                                      "type" : "rotated"
+                                                    },
+                                                    "onEnded" : {
+                                                      "type" : "rotated"
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        ],
+                                        "component" : "Row",
+                                        "justify" : "start"
                                       },
                                       {
-                                        "background" : "controlBackground"
-                                      },
-                                      {
-                                        "clipShape" : {
-                                          "cornerRadius" : 6
-                                        }
-                                      },
-                                      {
-                                        "offset" : {
-                                          "x" : 0,
-                                          "y" : 0
-                                        }
-                                      },
-                                      {
-                                        "dragGesture" : {
-                                          "type" : "moved"
-                                        }
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "font" : {
+                                              "size" : 12
+                                            }
+                                          },
+                                          {
+                                            "foregroundStyle" : "secondary"
+                                          },
+                                          {
+                                            "foregroundStyle" : "secondary"
+                                          }
+                                        ],
+                                        "text" : "dragged to 0, 0 (velocity 0, 0), long presses: 0, rotation: 0 degrees"
                                       }
                                     ],
-                                    "text" : "drag me"
+                                    "component" : "Column"
                                   }
                                 ],
                                 "component" : "Column",
@@ -32276,7 +33690,7 @@
                                     "fontWeight" : "semibold"
                                   }
                                 ],
-                                "text" : "dragGesture"
+                                "text" : "gesture, simultaneousGesture, highPriorityGesture"
                               },
                               {
                                 "component" : "Text",
@@ -32293,35 +33707,171 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "a table raised on release with x, y (points moved); the view follows the pointer until the script answers"
+                                "text" : "each takes one gesture, as SwiftUI's: DragGesture {minimumDistance, onChanged, onEnded}: both closures raised with location, startLocation, translation and velocity, in the view's own points, and nothing is moved for the script, which moves the view with offset; LongPressGesture {minimumDuration, maximumDistance, onEnded}: raised once the press has been held; RotateGesture {onChanged, onEnded}: raised with rotation in degrees from the trackpad (the Mac has no rotation event, so it never fires there); SpatialTapGesture is in the tap row"
                               },
                               {
-                                "component" : "Text",
-                                "modifiers" : [
+                                "align" : "start",
+                                "children" : [
                                   {
-                                    "padding" : 8
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "padding" : 8
+                                          },
+                                          {
+                                            "background" : "controlBackground"
+                                          },
+                                          {
+                                            "clipShape" : {
+                                              "cornerRadius" : 6
+                                            }
+                                          },
+                                          {
+                                            "offset" : {
+                                              "x" : 0,
+                                              "y" : 0
+                                            }
+                                          },
+                                          {
+                                            "gesture" : {
+                                              "DragGesture" : {
+                                                "onChanged" : {
+                                                  "type" : "drag_changed"
+                                                },
+                                                "onEnded" : {
+                                                  "type" : "drag_ended"
+                                                }
+                                              }
+                                            }
+                                          }
+                                        ],
+                                        "text" : "drag me"
+                                      },
+                                      {
+                                        "children" : [
+                                          {
+                                            "component" : "Text",
+                                            "modifiers" : [
+                                              {
+                                                "font" : {
+                                                  "size" : 12
+                                                }
+                                              },
+                                              {
+                                                "foregroundStyle" : "secondary"
+                                              },
+                                              {
+                                                "foregroundStyle" : "secondary"
+                                              }
+                                            ],
+                                            "text" : "LongPressGesture: hold 1 s"
+                                          }
+                                        ],
+                                        "component" : "Column",
+                                        "key" : "long-box",
+                                        "modifiers" : [
+                                          {
+                                            "frame" : {
+                                              "height" : 36,
+                                              "width" : 160
+                                            }
+                                          },
+                                          {
+                                            "background" : "controlBackground"
+                                          },
+                                          {
+                                            "clipShape" : {
+                                              "cornerRadius" : 6
+                                            }
+                                          },
+                                          {
+                                            "simultaneousGesture" : {
+                                              "LongPressGesture" : {
+                                                "minimumDuration" : 1,
+                                                "onEnded" : {
+                                                  "type" : "long_pressed"
+                                                }
+                                              }
+                                            }
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "children" : [
+                                          {
+                                            "component" : "Text",
+                                            "modifiers" : [
+                                              {
+                                                "font" : {
+                                                  "size" : 12
+                                                }
+                                              },
+                                              {
+                                                "foregroundStyle" : "secondary"
+                                              },
+                                              {
+                                                "foregroundStyle" : "secondary"
+                                              }
+                                            ],
+                                            "text" : "RotateGesture: rotate here"
+                                          }
+                                        ],
+                                        "component" : "Column",
+                                        "key" : "rotate-box",
+                                        "modifiers" : [
+                                          {
+                                            "frame" : {
+                                              "height" : 36,
+                                              "width" : 160
+                                            }
+                                          },
+                                          {
+                                            "background" : "controlBackground"
+                                          },
+                                          {
+                                            "clipShape" : {
+                                              "cornerRadius" : 6
+                                            }
+                                          },
+                                          {
+                                            "highPriorityGesture" : {
+                                              "RotateGesture" : {
+                                                "onChanged" : {
+                                                  "type" : "rotated"
+                                                },
+                                                "onEnded" : {
+                                                  "type" : "rotated"
+                                                }
+                                              }
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    ],
+                                    "component" : "Row",
+                                    "justify" : "start"
                                   },
                                   {
-                                    "background" : "controlBackground"
-                                  },
-                                  {
-                                    "clipShape" : {
-                                      "cornerRadius" : 6
-                                    }
-                                  },
-                                  {
-                                    "offset" : {
-                                      "x" : 0,
-                                      "y" : 0
-                                    }
-                                  },
-                                  {
-                                    "dragGesture" : {
-                                      "type" : "moved"
-                                    }
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "dragged to 0, 0 (velocity 0, 0), long presses: 0, rotation: 0 degrees"
                                   }
                                 ],
-                                "text" : "drag me"
+                                "component" : "Column"
                               }
                             ],
                             "component" : "Column",
@@ -32948,6 +34498,796 @@
                                         "fontWeight" : "semibold"
                                       }
                                     ],
+                                    "text" : "onKeyPress, onExitCommand, keyboardShortcut"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "onKeyPress: {keys or characters, phases, action}, as SwiftUI's onKeyPress: action raised with key, characters, modifiers and phase while the view or one inside it holds the keyboard, and the key goes no further; onExitCommand: a table raised on Escape (macOS); keyboardShortcut: \"defaultAction\", \"cancelAction\", a character with Command, or {key, modifiers}, pressing the Button while its pane holds the keyboard; a defaultAction Button draws in the accent on macOS"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "align" : "start",
+                                    "children" : [
+                                      {
+                                        "children" : [
+                                          {
+                                            "component" : "Text",
+                                            "modifiers" : [
+                                              {
+                                                "padding" : 8
+                                              },
+                                              {
+                                                "background" : "controlBackground"
+                                              },
+                                              {
+                                                "clipShape" : {
+                                                  "cornerRadius" : 6
+                                                }
+                                              },
+                                              {
+                                                "focusable" : true
+                                              },
+                                              {
+                                                "onKeyPress" : {
+                                                  "action" : {
+                                                    "type" : "key"
+                                                  },
+                                                  "keys" : [
+                                                    "leftArrow",
+                                                    "rightArrow"
+                                                  ]
+                                                }
+                                              },
+                                              {
+                                                "onKeyPress" : {
+                                                  "action" : {
+                                                    "type" : "key"
+                                                  },
+                                                  "characters" : "letters",
+                                                  "phases" : "down"
+                                                }
+                                              },
+                                              {
+                                                "onExitCommand" : {
+                                                  "type" : "exit"
+                                                }
+                                              }
+                                            ],
+                                            "text" : "Keys"
+                                          },
+                                          {
+                                            "action" : {
+                                              "type" : "bump"
+                                            },
+                                            "child" : {
+                                              "component" : "Text",
+                                              "text" : "Bump ⌘B"
+                                            },
+                                            "component" : "Button",
+                                            "modifiers" : [
+                                              {
+                                                "keyboardShortcut" : {
+                                                  "key" : "b",
+                                                  "modifiers" : [
+                                                    "command"
+                                                  ]
+                                                }
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "action" : {
+                                              "type" : "bump"
+                                            },
+                                            "child" : {
+                                              "component" : "Text",
+                                              "text" : "Help ⌘?"
+                                            },
+                                            "component" : "Button",
+                                            "modifiers" : [
+                                              {
+                                                "keyboardShortcut" : "?"
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "action" : {
+                                              "type" : "bump"
+                                            },
+                                            "child" : {
+                                              "component" : "Text",
+                                              "text" : "Default"
+                                            },
+                                            "component" : "Button",
+                                            "modifiers" : [
+                                              {
+                                                "keyboardShortcut" : "defaultAction"
+                                              }
+                                            ]
+                                          }
+                                        ],
+                                        "component" : "Row",
+                                        "justify" : "start"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "font" : {
+                                              "size" : 12
+                                            }
+                                          },
+                                          {
+                                            "foregroundStyle" : "secondary"
+                                          },
+                                          {
+                                            "foregroundStyle" : "secondary"
+                                          }
+                                        ],
+                                        "text" : "last key: none, bumps: 0"
+                                      }
+                                    ],
+                                    "component" : "Column"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "onKeyPress, onExitCommand, keyboardShortcut"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "onKeyPress: {keys or characters, phases, action}, as SwiftUI's onKeyPress: action raised with key, characters, modifiers and phase while the view or one inside it holds the keyboard, and the key goes no further; onExitCommand: a table raised on Escape (macOS); keyboardShortcut: \"defaultAction\", \"cancelAction\", a character with Command, or {key, modifiers}, pressing the Button while its pane holds the keyboard; a defaultAction Button draws in the accent on macOS"
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "padding" : 8
+                                          },
+                                          {
+                                            "background" : "controlBackground"
+                                          },
+                                          {
+                                            "clipShape" : {
+                                              "cornerRadius" : 6
+                                            }
+                                          },
+                                          {
+                                            "focusable" : true
+                                          },
+                                          {
+                                            "onKeyPress" : {
+                                              "action" : {
+                                                "type" : "key"
+                                              },
+                                              "keys" : [
+                                                "leftArrow",
+                                                "rightArrow"
+                                              ]
+                                            }
+                                          },
+                                          {
+                                            "onKeyPress" : {
+                                              "action" : {
+                                                "type" : "key"
+                                              },
+                                              "characters" : "letters",
+                                              "phases" : "down"
+                                            }
+                                          },
+                                          {
+                                            "onExitCommand" : {
+                                              "type" : "exit"
+                                            }
+                                          }
+                                        ],
+                                        "text" : "Keys"
+                                      },
+                                      {
+                                        "action" : {
+                                          "type" : "bump"
+                                        },
+                                        "child" : {
+                                          "component" : "Text",
+                                          "text" : "Bump ⌘B"
+                                        },
+                                        "component" : "Button",
+                                        "modifiers" : [
+                                          {
+                                            "keyboardShortcut" : {
+                                              "key" : "b",
+                                              "modifiers" : [
+                                                "command"
+                                              ]
+                                            }
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "action" : {
+                                          "type" : "bump"
+                                        },
+                                        "child" : {
+                                          "component" : "Text",
+                                          "text" : "Help ⌘?"
+                                        },
+                                        "component" : "Button",
+                                        "modifiers" : [
+                                          {
+                                            "keyboardShortcut" : "?"
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "action" : {
+                                          "type" : "bump"
+                                        },
+                                        "child" : {
+                                          "component" : "Text",
+                                          "text" : "Default"
+                                        },
+                                        "component" : "Button",
+                                        "modifiers" : [
+                                          {
+                                            "keyboardShortcut" : "defaultAction"
+                                          }
+                                        ]
+                                      }
+                                    ],
+                                    "component" : "Row",
+                                    "justify" : "start"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "last key: none, bumps: 0"
+                                  }
+                                ],
+                                "component" : "Column"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "onTapGesture, SpatialTapGesture"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "onTapGesture: {count, action}, as SwiftUI's onTapGesture(count:perform:): action raised on the click that completes count (1 when absent), counted as the system's double-click interval says; gesture = {SpatialTapGesture = {count, onEnded}}: onEnded raised with x and y, where the tap landed in the view's own points; a control inside takes its own tap"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "align" : "start",
+                                    "children" : [
+                                      {
+                                        "children" : [
+                                          {
+                                            "component" : "Text",
+                                            "modifiers" : [
+                                              {
+                                                "padding" : 8
+                                              },
+                                              {
+                                                "background" : "controlBackground"
+                                              },
+                                              {
+                                                "clipShape" : {
+                                                  "cornerRadius" : 6
+                                                }
+                                              },
+                                              {
+                                                "onTapGesture" : {
+                                                  "action" : {
+                                                    "count" : 2,
+                                                    "type" : "tapped"
+                                                  },
+                                                  "count" : 2
+                                                }
+                                              },
+                                              {
+                                                "onTapGesture" : {
+                                                  "action" : {
+                                                    "count" : 1,
+                                                    "type" : "tapped"
+                                                  }
+                                                }
+                                              }
+                                            ],
+                                            "text" : "Tap or double-tap"
+                                          },
+                                          {
+                                            "children" : [
+                                              {
+                                                "component" : "Text",
+                                                "modifiers" : [
+                                                  {
+                                                    "font" : {
+                                                      "size" : 12
+                                                    }
+                                                  },
+                                                  {
+                                                    "foregroundStyle" : "secondary"
+                                                  },
+                                                  {
+                                                    "foregroundStyle" : "secondary"
+                                                  }
+                                                ],
+                                                "text" : "SpatialTapGesture: tap anywhere here"
+                                              }
+                                            ],
+                                            "component" : "Column",
+                                            "key" : "spatial-box",
+                                            "modifiers" : [
+                                              {
+                                                "frame" : {
+                                                  "height" : 36,
+                                                  "width" : 160
+                                                }
+                                              },
+                                              {
+                                                "background" : "controlBackground"
+                                              },
+                                              {
+                                                "clipShape" : {
+                                                  "cornerRadius" : 6
+                                                }
+                                              },
+                                              {
+                                                "gesture" : {
+                                                  "SpatialTapGesture" : {
+                                                    "onEnded" : {
+                                                      "type" : "spatial"
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        ],
+                                        "component" : "Row",
+                                        "justify" : "start"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "font" : {
+                                              "size" : 12
+                                            }
+                                          },
+                                          {
+                                            "foregroundStyle" : "secondary"
+                                          },
+                                          {
+                                            "foregroundStyle" : "secondary"
+                                          }
+                                        ],
+                                        "text" : "single taps: 0, double taps: 0, spatial tap at: none"
+                                      }
+                                    ],
+                                    "component" : "Column"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "onTapGesture, SpatialTapGesture"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "onTapGesture: {count, action}, as SwiftUI's onTapGesture(count:perform:): action raised on the click that completes count (1 when absent), counted as the system's double-click interval says; gesture = {SpatialTapGesture = {count, onEnded}}: onEnded raised with x and y, where the tap landed in the view's own points; a control inside takes its own tap"
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "padding" : 8
+                                          },
+                                          {
+                                            "background" : "controlBackground"
+                                          },
+                                          {
+                                            "clipShape" : {
+                                              "cornerRadius" : 6
+                                            }
+                                          },
+                                          {
+                                            "onTapGesture" : {
+                                              "action" : {
+                                                "count" : 2,
+                                                "type" : "tapped"
+                                              },
+                                              "count" : 2
+                                            }
+                                          },
+                                          {
+                                            "onTapGesture" : {
+                                              "action" : {
+                                                "count" : 1,
+                                                "type" : "tapped"
+                                              }
+                                            }
+                                          }
+                                        ],
+                                        "text" : "Tap or double-tap"
+                                      },
+                                      {
+                                        "children" : [
+                                          {
+                                            "component" : "Text",
+                                            "modifiers" : [
+                                              {
+                                                "font" : {
+                                                  "size" : 12
+                                                }
+                                              },
+                                              {
+                                                "foregroundStyle" : "secondary"
+                                              },
+                                              {
+                                                "foregroundStyle" : "secondary"
+                                              }
+                                            ],
+                                            "text" : "SpatialTapGesture: tap anywhere here"
+                                          }
+                                        ],
+                                        "component" : "Column",
+                                        "key" : "spatial-box",
+                                        "modifiers" : [
+                                          {
+                                            "frame" : {
+                                              "height" : 36,
+                                              "width" : 160
+                                            }
+                                          },
+                                          {
+                                            "background" : "controlBackground"
+                                          },
+                                          {
+                                            "clipShape" : {
+                                              "cornerRadius" : 6
+                                            }
+                                          },
+                                          {
+                                            "gesture" : {
+                                              "SpatialTapGesture" : {
+                                                "onEnded" : {
+                                                  "type" : "spatial"
+                                                }
+                                              }
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    ],
+                                    "component" : "Row",
+                                    "justify" : "start"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "single taps: 0, double taps: 0, spatial tap at: none"
+                                  }
+                                ],
+                                "component" : "Column"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
                                     "text" : "disabled"
                                   }
                                 ],
@@ -33482,6 +35822,190 @@
                                     "accessibilityLabel" : "Run build"
                                   }
                                 ]
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "accessibilityAddTraits"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "one SwiftUI trait name or a list (isButton, isHeader, isImage, isLink, isModal, isSelected, isToggle and the rest): what VoiceOver announces the view as; on the Mac a role, isModal the nearest one (a dialog), and the traits with no role (playsSound, updatesFrequently and the like) change nothing"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "accessibilityAddTraits" : "isHeader"
+                                      },
+                                      {
+                                        "accessibilityLabel" : "Gallery section"
+                                      }
+                                    ],
+                                    "text" : "Section title"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "accessibilityAddTraits"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "one SwiftUI trait name or a list (isButton, isHeader, isImage, isLink, isModal, isSelected, isToggle and the rest): what VoiceOver announces the view as; on the Mac a role, isModal the nearest one (a dialog), and the traits with no role (playsSound, updatesFrequently and the like) change nothing"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "accessibilityAddTraits" : "isHeader"
+                                  },
+                                  {
+                                    "accessibilityLabel" : "Gallery section"
+                                  }
+                                ],
+                                "text" : "Section title"
                               }
                             ],
                             "component" : "Column",

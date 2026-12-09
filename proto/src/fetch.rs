@@ -20,6 +20,8 @@ pub struct Ask {
     pub path: String,
     pub cwd: Option<String>,
     pub pane: Option<String>,
+    /// Any file at `path`, not only a picture or video: one a client opens in another app.
+    pub any: bool,
     /// The `etag` of the copy already held: a file still at it is answered 304 with no body.
     pub unless: Option<String>,
     /// The first and last byte wanted; the whole file without it.
@@ -51,6 +53,7 @@ impl Reply {
 fn target(ask: &Ask) -> String {
     match &ask.pane {
         Some(pane) => pane_target(pane, &ask.path),
+        None if ask.any => format!("{}&any=1", file_target(&ask.path, ask.cwd.as_deref())),
         None => file_target(&ask.path, ask.cwd.as_deref()),
     }
 }
@@ -81,6 +84,19 @@ pub async fn get(io: Box<dyn Io>, authority: &str, token: &str, ask: &Ask) -> Re
         request = request.header("range", format!("bytes={first}-{last}"));
     }
     let request = request
+        .body(http_body_util::Empty::<hyper::body::Bytes>::new())
+        .map_err(|e| e.to_string())?;
+    exchange(io, authority, request).await
+}
+
+/// Ask over `io` for a signed link to the file `ask` names (`POST /file/link`): the reply's body
+/// is its path on wheeld's address, `/file/link/<id>/<name>`, which serves the file with no token.
+pub async fn link(io: Box<dyn Io>, authority: &str, token: &str, ask: &Ask) -> Result<Reply, String> {
+    let target = target(ask).replacen("/file?", "/file/link?", 1);
+    let request = hyper::Request::post(target)
+        .header("host", authority)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-length", 0)
         .body(http_body_util::Empty::<hyper::body::Bytes>::new())
         .map_err(|e| e.to_string())?;
     exchange(io, authority, request).await
@@ -139,6 +155,16 @@ pub fn get_blocking(
     ask: &Ask,
 ) -> Result<Reply, String> {
     blocking(socket_url, tls, async |io, authority| get(io, authority, token, ask).await)
+}
+
+/// [`link`] for a caller with no async runtime, as [`get_blocking`] reaches wheeld.
+pub fn link_blocking(
+    socket_url: &str,
+    tls: Option<rustls::ClientConfig>,
+    token: &str,
+    ask: &Ask,
+) -> Result<Reply, String> {
+    blocking(socket_url, tls, async |io, authority| link(io, authority, token, ask).await)
 }
 
 /// [`put`] for a caller with no async runtime, as [`get_blocking`] reaches wheeld.

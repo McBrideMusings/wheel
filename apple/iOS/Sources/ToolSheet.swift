@@ -119,7 +119,7 @@ struct ToolSheetCall {
     /// `38s · exit 0 · ~/Projects/wheel`: each part the sheet knows.
     func meta(now: Date) -> String {
         var parts: [String] = []
-        if let seconds = row.elapsed(now: now) { parts.append(formatElapsed(seconds)) }
+        if let seconds = row.elapsed(now: now) { parts.append(formatElapsed(seconds: seconds)) }
         if let code = row.exitCode { parts.append("exit \(code)") }
         if let folder { parts.append(folder) }
         return parts.joined(separator: " · ")

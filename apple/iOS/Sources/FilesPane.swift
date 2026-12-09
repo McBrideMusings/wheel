@@ -1,3 +1,5 @@
+import AVFoundation
+import AVKit
 import QuickLook
 import Runestone
 import SwiftUI
@@ -43,6 +45,8 @@ final class FilesPaneModel {
         case image(UIImage)
         /// A copy on this phone that Quick Look shows.
         case preview(URL)
+        /// Video or audio the player streams from wheeld in byte ranges.
+        case media(VideoLoader)
         case failed(String)
     }
 
@@ -159,6 +163,11 @@ final class FilesPaneModel {
             for path in listings.keys where path == "" || expanded.contains(path) { list(path) }
         }
         guard let open, paths.contains(open) || paths.contains("") else { return }
+        // A streamed file has no version held and nothing to read again: the player starts over only when it changed.
+        if case .media = shown {
+            if paths.contains(open) { openFile(open) }
+            return
+        }
         // Until the save answers, its etag is unknown and a 200 would clear a bar raised now.
         if savingPath == open { recheckAfterSave = true; return }
         recheck(open)
@@ -225,6 +234,11 @@ final class FilesPaneModel {
         saveError = nil
         guard let files = files() else { shown = .failed("Not connected"); return }
         let pane = pane
+        if Self.plays((path as NSString).pathExtension.lowercased()) {
+            shown = .media(VideoLoader(files: files, pane: pane, path: path))
+            Log.info("files pane \(pane): playing \(path)")
+            return
+        }
         loadTask = Task {
             do {
                 var reply = try await files.get(pane: pane, path: path, range: 0...Int64(Self.cap - 1))
@@ -272,6 +286,13 @@ final class FilesPaneModel {
         // An extension the editor colours is source, whatever else it names (`.ts` is also an MPEG transport stream).
         guard FileViewer.language(extension: ext) == nil, let type = UTType(filenameExtension: ext), !type.isDynamic else { return false }
         return !type.conforms(to: .text)
+    }
+
+    /// A video or audio file AVFoundation plays: it streams rather than being copied whole.
+    static func plays(_ ext: String) -> Bool {
+        guard FileViewer.language(extension: ext) == nil, let type = UTType(filenameExtension: ext),
+              type.conforms(to: .audiovisualContent) else { return false }
+        return AVURLAsset.audiovisualTypes().contains { UTType($0.rawValue).map(type.conforms) ?? false }
     }
 
     /// A read stopped at the cap can end inside a character: drop the cut one rather than call the file binary.
@@ -482,7 +503,7 @@ private struct FileViewer: View {
                     .font(.headline).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 if case .text(readOnly: true) = files.shown {
-                    Text("Read-only: first 10 MB").font(.caption).foregroundStyle(.secondary)
+                    Text("Read-only: first 10 MB").font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("files read only")
                 } else if case .text = files.shown {
                     Button(files.saving ? "Saving…" : "Save") { files.save() }
                         .disabled(!files.edited || files.saving)
@@ -520,6 +541,8 @@ private struct FileViewer: View {
             ScrollView([.horizontal, .vertical]) { Image(uiImage: image) }.accessibilityIdentifier("files image")
         case let .preview(url):
             QuickLookView(url: url).id(files.previewVersion).accessibilityIdentifier("files quick look")
+        case let .media(loader):
+            MediaPlayer(loader: loader, log: "files pane \(files.pane): \(files.open ?? "")").id(ObjectIdentifier(loader)).accessibilityIdentifier("files player")
         case let .failed(why):
             Text(why).foregroundStyle(.secondary).padding()
         }
@@ -638,6 +661,29 @@ private final class OceanTheme: Runestone.Theme {
 }
 
 /// Quick Look's preview of a file copied onto this phone.
+/// The player for a streamed file; the view keeps the loader alive, since the player's item does not.
+private struct MediaPlayer: View {
+    let loader: VideoLoader
+    /// What the log line names the file by.
+    let log: String
+    @State private var player: AVPlayer?
+
+    var body: some View {
+        VideoPlayer(player: player)
+            .task {
+                let item = loader.item()
+                player = AVPlayer(playerItem: item)
+                do {
+                    let length = try await item.asset.load(.duration).seconds
+                    Log.info("\(log): player ready, \(String(format: "%.1f", length)) s")
+                } catch {
+                    Log.info("\(log): player failed, \(error.localizedDescription)")
+                }
+            }
+            .onDisappear { player?.pause() }
+    }
+}
+
 private struct QuickLookView: UIViewControllerRepresentable {
     let url: URL
 

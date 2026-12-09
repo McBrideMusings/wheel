@@ -5,7 +5,7 @@
 use super::*;
 use super::plugin::PluginHost;
 use serde_json::{Map, Value as Json};
-use wheel_luau::tree::{ViewNode, ViewTree, child_id, text as json_text};
+use wheel_luau::tree::{ViewNode, ViewTree, ancestors, child_id, relative_axes, text as json_text};
 
 /// SwiftUI's `.body` size on macOS, what a page with no `font` modifier reads in.
 pub(super) const BODY: f32 = 13.;
@@ -28,9 +28,10 @@ pub const COMPONENTS: &[&str] = &[
 
 /// Every modifier name `Draw::modifier` applies; any other draws the warning marker.
 pub const MODIFIERS: &[&str] = &[
-    "accessibilityLabel", "animation", "background", "clipShape", "disabled", "dragGesture", "fixedSize", "focusable", "focused", "font", "fontWeight", "foregroundStyle", "frame",
-    "help", "hoverEffect", "layoutPriority", "lineLimit", "monospacedDigit", "multilineTextAlignment", "offset", "onHover", "opacity",
-    "overlay", "padding", "pointerStyle", "textCase", "textFieldStyle", "textSelection", "tint", "tracking", "truncationMode",
+    "accessibilityAddTraits", "accessibilityLabel", "animation", "aspectRatio", "background", "clipShape", "containerRelativeFrame", "disabled", "fixedSize", "focusable", "focused", "font", "fontWeight", "foregroundStyle", "frame",
+    "gesture", "help", "highPriorityGesture", "hoverEffect", "keyboardShortcut", "layoutPriority", "lineLimit", "monospacedDigit", "multilineTextAlignment", "offset", "onExitCommand", "onGeometryChange", "onHover",
+    "onKeyPress", "onTapGesture", "opacity",
+    "overlay", "padding", "pointerStyle", "resizable", "scaledToFill", "scaledToFit", "simultaneousGesture", "textCase", "textFieldStyle", "textSelection", "tint", "tracking", "truncationMode",
 ];
 
 /// A colour name a modifier may give (`paneColor`, Modifiers.swift), as RGBA in the dark
@@ -134,6 +135,8 @@ pub(super) struct Env {
     pub in_form: bool,
     /// A `textFieldStyle` of `plain` around it: a TextField draws no bezel.
     pub plain_fields: bool,
+    /// Laid out with nothing proposed, as a ViewThatFits measures its children: a frame takes its ideal size.
+    pub ideal: bool,
 }
 
 /// One draw of one pane's tree.
@@ -166,12 +169,13 @@ pub(super) fn tall(d: gpui::Div, env: Env) -> gpui::Div {
 }
 
 /// Whether node `n` takes the width it is offered, as its SwiftUI view does: a Column or ZStack holding a
-/// child that does, a Card, a Canvas, an embed of a pane, a field, a horizontal Divider, a List, a bar, and a Row
+/// child that does, a `resizable` Image, a Card, a Canvas, an embed of a pane, a field, a horizontal Divider, a List, a bar, and a Row
 /// holding a justify spacer.
 pub(super) fn takes_width(tree: &ViewTree, n: &ViewNode) -> bool {
     match n.component.as_str() {
         "Column" | "ZStack" => n.parts().into_iter().filter_map(|id| tree.node(id)).any(|k| wide(tree, k)),
-        "Card" | "Canvas" | "Image" | "Terminal" | "AgentChat" | "WebView" | "Map" | "Video" | "VideoStream" | "TextField" | "List" | "ViewThatFits" | "Table" | "Form" | "Section" | "LabeledContent" | "Slider" | "Tabs" | "Chart" | "Toolbar" | "NavigationSplitView" | "NavigationStack" | "HSplitView" | "VSplitView" => true,
+        "Image" => resizable(n),
+        "Card" | "Canvas" | "Terminal" | "AgentChat" | "WebView" | "Map" | "Video" | "VideoStream" | "TextField" | "List" | "ViewThatFits" | "Table" | "Form" | "Section" | "LabeledContent" | "Slider" | "Tabs" | "Chart" | "Toolbar" | "NavigationSplitView" | "NavigationStack" | "HSplitView" | "VSplitView" => true,
         "Button" => n.parts().first().and_then(|id| tree.node(id)).is_some_and(|k| wide(tree, k)),
         "Gauge" => !matches!(n.string("style"), Some("accessoryCircular" | "accessoryCircularCapacity")),
         "Divider" => n.string("axis") != Some("vertical"),
@@ -185,10 +189,14 @@ pub(super) fn takes_width(tree: &ViewTree, n: &ViewNode) -> bool {
 }
 
 /// Whether node `n` with its modifiers takes the width it is offered: its own greed, then each
-/// frame's (a `width` hugs, a `maxWidth` of infinity takes it), as `Draw::modify` folds them.
+/// frame's (a `width` or a horizontal `containerRelativeFrame` hugs, a `maxWidth` of infinity takes it), as
+/// `Draw::modify` folds them.
 pub(super) fn wide(tree: &ViewTree, n: &ViewNode) -> bool {
-    n.modifiers().filter_map(|m| m.get("frame").and_then(Json::as_object)).fold(takes_width(tree, n), |w, d| {
-        if d.get("maxWidth").and_then(Json::as_str) == Some("infinity") { true } else if d.contains_key("width") { false } else { w }
+    n.modifiers().fold(takes_width(tree, n), |w, m| match m.get("frame").and_then(Json::as_object) {
+        Some(d) if d.get("maxWidth").and_then(Json::as_str) == Some("infinity") => true,
+        Some(d) if d.contains_key("width") => false,
+        _ if m.get("containerRelativeFrame").and_then(relative_axes).is_some_and(|(h, _)| h) => false,
+        _ => w,
     })
 }
 
@@ -203,11 +211,12 @@ impl Client {
         self.sync_plugin_embeds(pane, w, cx);
         let host = self.plugins.get(pane)?;
         host.lit.borrow_mut().clear();
+        host.shortcuts.borrow_mut().clear();
         host.drawn.set(w);
         host.viewport.set(h);
         host.drew.frames.set(host.drew.frames.get() + 1);
         let d = Draw { pane, tree: &host.pane.tree, host, controls: &self.controls, symbols: &self.symbols, width: w, images: &self.images };
-        let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false };
+        let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false };
         let mut page = div().flex().flex_col().w(px(w)).text_size(px(BODY)).line_height(gpui::relative(1.23)).text_color(rgba(env.color));
         if let Some(error) = host.pane.error() {
             page = page.child(div().p_2().text_color(rgba(pane_color("red").unwrap())).child(error.to_owned()));
@@ -305,7 +314,8 @@ impl Draw<'_> {
             let d = if wide { greedy(d, env) } else { d };
             if fills { tall(d, env) } else { d }
         };
-        let wrapped = outer(div().relative().flex().flex_col().items_start()).child(modified).child(recorded(self.pane, &n.id, self.controls));
+        let wrapped = outer(div().relative().flex().flex_col().items_start()).child(modified).child(recorded(self.pane, &n.id, self.controls))
+            .children(self.container_probe(n, env, cx));
         // A disabled node and everything in it ignores the pointer, as SwiftUI's `disabled` does.
         let wrapped = if inner.disabled && !env.disabled { wrapped.child(div().id(el_id(self.pane, &n.id, "disabled")).absolute().inset_0().occlude()) } else { wrapped };
         if lit { self.highlight(n, "hover", outer(div().flex().flex_col().items_start()), false, cx).child(wrapped).into_any_element() } else { wrapped.into_any_element() }
@@ -389,31 +399,37 @@ impl Draw<'_> {
                 title::symbol(self.symbols, name, inner.size, inner.color >> 8).unwrap_or_else(|| div().into_any_element())
             }
             "Image" => {
-                // Its size and shape are the page's `frame` and `clipShape`.
+                // SwiftUI's Image: its own pixel size, or with `resizable` the size it is offered, which `aspectRatio`,
+                // `scaledToFit` and `scaledToFill` shape and `frame` bounds.
                 let Some(url) = n.string("url") else { return div().into_any_element() };
-                let fit = if n.string("fit") == Some("cover") { gpui::ObjectFit::Cover } else { gpui::ObjectFit::Contain };
-                let Some(path) = file_url_path(url) else {
-                    return greedy(div().child(gpui::img(url.to_owned()).object_fit(fit).w_full()), outer).into_any_element();
+                let (src, natural): (gpui::ImageSource, _) = match file_url_path(url) {
+                    None => (url.to_owned().into(), None),
+                    // A file is on wheeld's machine, which may not be this one: wheeld sends its bytes.
+                    Some(path) => match self.images.page(&path) {
+                        super::images::Load::Loaded { image, width, height, .. } => (super::images::source(image), Some((width as f32, height as f32))),
+                        super::images::Load::Failed { error, .. } => return div().text_color(rgba(SECONDARY)).child(format!("\u{1F5BC} {error}")).into_any_element(),
+                        super::images::Load::Waiting => return div().into_any_element(),
+                    },
                 };
-                // A file is on wheeld's machine, which may not be this one: wheeld sends its bytes.
-                match self.images.page(&path) {
-                    // The width offered, never past its own, and the height its shape gives that width.
-                    super::images::Load::Loaded { image, width, height, .. } => greedy(div(), outer).child(
-                        // Placed against the box, whose size is known by then: in flow, a percentage height of a box
-                        // sized by its shape resolves to nothing, and an img with no size of its own takes its pixels'.
-                        div().relative().w_full().max_w(px(width as f32)).aspect_ratio(width as f32 / height.max(1) as f32)
-                            .child(gpui::img(super::images::source(image)).object_fit(fit).absolute().inset_0().size_full()),
-                    ).into_any_element(),
-                    super::images::Load::Failed { error, .. } => div().text_color(rgba(SECONDARY)).child(format!("\u{1F5BC} {error}")).into_any_element(),
-                    super::images::Load::Waiting => div().into_any_element(),
+                if !resizable(n) {
+                    return gpui::img(src).into_any_element();
                 }
+                // A web image's pixel size is known only once GPUI has loaded it: an img of its own size measures it.
+                let natural = match natural {
+                    Some(s) => Natural::Known(s),
+                    None => Natural::Measure(gpui::img(src.clone()).into_any_element()),
+                };
+                // `<id>#image` records where the picture drew, for a check.
+                let picture = div().size_full().relative().child(gpui::img(src).object_fit(gpui::ObjectFit::Fill).size_full())
+                    .child(recorded(self.pane, &format!("{}#image", n.id), self.controls));
+                Proportioned { id: el_id(self.pane, &n.id, "image"), key: None, child: Some(picture.into_any_element()), natural, ratio: None, mode: ContentMode::Stretch, naturals: self.host.naturals.clone() }.into_any_element()
             }
             "Link" => {
                 let Some(dest) = n.string("destination").filter(|d| has_scheme(d)) else { return div().into_any_element() };
                 let title = n.string("title").unwrap_or(dest).to_owned();
-                let dest = dest.to_owned();
+                let (dest, pane) = (dest.to_owned(), self.pane.to_owned());
                 div().id(el_id(self.pane, &n.id, "link")).cursor_pointer().text_color(rgb(ACCENT)).child(title)
-                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&dest))).into_any_element()
+                    .on_click(cx.listener(move |this, _, _, cx| { this.plugin_taken(&pane); cx.open_url(&dest) })).into_any_element()
             }
             "ProgressView" => {
                 let title = n.string("title").unwrap_or("").to_owned();
@@ -494,7 +510,9 @@ impl Draw<'_> {
         let copied = self.host.copied.get(&n.id).is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(1500));
         let base = div().relative().flex().flex_row().items_center().justify_center();
         let mut b = if wide_label { greedy(base, outer) } else { base }.id(el_id(self.pane, &n.id, "button"));
-        b = match n.string("variant") {
+        // SwiftUI's macOS default button, `keyboardShortcut(.defaultAction)`, draws in the accent as a primary one does.
+        let variant = n.string("variant").or_else(|| super::plugin_keys::is_default_button(n).then_some("primary"));
+        b = match variant {
             Some("primary") => b.px(px(8.)).py(px(3.)).rounded(px(5.)).bg(rgb(ACCENT)).text_color(rgb(0xffffff)),
             Some("borderless") => b.text_color(rgb(ACCENT)),
             _ => b.px(px(8.)).py(px(3.)).rounded(px(5.)).bg(rgba(0xffffff2e)),
@@ -510,6 +528,7 @@ impl Draw<'_> {
         }
         let (pane, id) = (self.pane.to_owned(), n.id.clone());
         b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+            this.plugin_taken(&pane);
             this.plugin_press(&pane, &id, cx);
             cx.notify();
         })).into_any_element()
@@ -601,6 +620,11 @@ impl Draw<'_> {
         for (i, m) in n.modifiers().enumerate() {
             let Some((name, arg)) = m.iter().next() else { continue };
             let (inner_wide, inner_fills) = (wide, fills);
+            // A container-relative length is fixed on each axis it names, as a frame's width or height.
+            if let Some((h, v)) = m.get("containerRelativeFrame").and_then(relative_axes) {
+                wide &= !h;
+                fills &= !v;
+            }
             if name == "frame" && let Some(d) = arg.as_object() {
                 if d.contains_key("width") {
                     wide = false;
@@ -660,6 +684,41 @@ impl Draw<'_> {
                 None => return Err(el),
             },
             "frame" => match arg.as_object() { Some(d) => frame(d, el, Env { in_row: false, ..env }, env.in_row, wide, fills), None => return Err(el) },
+            "containerRelativeFrame" => match container_relative(arg) {
+                Some(r) => {
+                    let (cw, ch) = self.container_of(n);
+                    let mut d = Map::new();
+                    if r.horizontal {
+                        d.insert("width".into(), Json::from(r.length(cw)));
+                    }
+                    if r.vertical {
+                        d.insert("height".into(), Json::from(r.length(ch)));
+                    }
+                    d.insert("alignment".into(), Json::from(r.alignment));
+                    frame(&d, el, Env { in_row: false, ..env }, env.in_row, wide && !r.horizontal, fills && !r.vertical)
+                }
+                None => return Err(el),
+            },
+            // A ViewThatFits' measuring pass is not where the view draws: it raises nothing.
+            "onGeometryChange" if arg.is_object() && env.ideal => el,
+            "onGeometryChange" if arg.is_object() => {
+                let (pane, id, key, slot) = (self.pane.to_owned(), n.id.clone(), format!("modifiers.{i}.onGeometryChange"), format!("{}#{i}", n.id));
+                let (seen, client) = (self.host.geometries.clone(), cx.entity().downgrade());
+                wrap().relative().child(el).child(size_probe(move |size, cx| {
+                    let size = (quarter(size.0), quarter(size.1));
+                    if seen.borrow_mut().insert(slot.clone(), size) == Some(size) {
+                        return;
+                    }
+                    // Raised once layout is done, as SwiftUI calls the action after the frame that changed the size.
+                    let (pane, id, key, client) = (pane.clone(), id.clone(), key.clone(), client.clone());
+                    cx.defer(move |cx| {
+                        client.update(cx, |this, cx| {
+                            this.plugin_raise(&pane, &id, &key, &serde_json::json!({"width": size.0, "height": size.1}), cx);
+                            cx.notify();
+                        }).ok();
+                    });
+                })).into_any_element()
+            }
             "overlay" => match arg.get("stroke").and_then(color) {
                 Some(c) => {
                     let r = arg.get("cornerRadius").and_then(Json::as_f64).unwrap_or(0.) as f32;
@@ -678,7 +737,43 @@ impl Draw<'_> {
                 let at = |k: &str| arg.get(k).and_then(Json::as_f64).unwrap_or(0.) as f32;
                 wrap().relative().left(px(at("x"))).top(px(at("y"))).child(el).into_any_element()
             }
-            "dragGesture" if arg.is_object() => self.drag_move(n, i, wrap(), el, cx),
+            // The Image drew itself resizable (`resizable`); on any other view SwiftUI has no such modifier.
+            "resizable" => match arg.as_bool() { Some(true) if n.component == "Image" => el, _ => return Err(el) },
+            "scaledToFit" | "scaledToFill" => match arg.as_bool() {
+                Some(true) => self.proportioned(n, i, el, None, if name == "scaledToFit" { ContentMode::Fit } else { ContentMode::Fill }, wide, fills),
+                _ => return Err(el),
+            },
+            "aspectRatio" => match aspect_ratio(arg) { Some((ratio, mode)) => self.proportioned(n, i, el, ratio, mode, wide, fills), None => return Err(el) },
+            "onTapGesture" => match tap_count(arg, "action") {
+                Some(count) => self.tap(n, i, count, tap_counts(n), format!("modifiers.{i}.onTapGesture.action"), false, wrap(), el, cx),
+                None => return Err(el),
+            },
+            // SwiftUI's three ways to attach a gesture. A control inside keeps its own press and drag under `gesture`,
+            // as SwiftUI's child gesture wins there; the other two take the press as well.
+            "gesture" | "simultaneousGesture" | "highPriorityGesture" => match gesture_of(arg) {
+                Some(("SpatialTapGesture", g)) => match tap_count(g, "onEnded") {
+                    Some(count) => self.tap(n, i, count, tap_counts(n), format!("modifiers.{i}.{name}.SpatialTapGesture.onEnded"), true, wrap(), el, cx),
+                    None => return Err(el),
+                },
+                Some(("DragGesture", g)) if has_closure(g, &["onChanged", "onEnded"]) => self.drag(n, i, name, g, wrap(), el, cx),
+                Some(("LongPressGesture", g)) if has_closure(g, &["onEnded"]) => self.long_press(n, i, name, g, wrap(), el, cx),
+                // The Mac has no rotation event to hear (gpui reports pinches, not rotations), so a RotateGesture draws and never fires.
+                Some(("RotateGesture", g)) if has_closure(g, &["onChanged", "onEnded"]) => el,
+                _ => return Err(el),
+            },
+            // One accessibility node per view for its label and traits, placed where the first of them stands.
+            "accessibilityLabel" | "accessibilityAddTraits" => {
+                let valid = if name == "accessibilityLabel" { arg.is_string() } else { a11y_traits(arg).is_some() };
+                if !valid {
+                    return Err(el);
+                }
+                let valid_here = |m: &serde_json::Map<String, Json>| m.get("accessibilityLabel").is_some_and(Json::is_string) || m.get("accessibilityAddTraits").is_some_and(|t| a11y_traits(t).is_some());
+                if n.modifiers().position(valid_here) == Some(i) {
+                    self.accessible(n, i, wrap(), el)
+                } else {
+                    el
+                }
+            }
             "focusable" => match arg.as_bool() {
                 Some(true) => self.focusable(n, i, wrap(), el, cx),
                 Some(false) => el,
@@ -686,6 +781,16 @@ impl Draw<'_> {
             },
             // Its value and action are the pane's to act on (`Client::sync_plugin_focus`); it draws nothing.
             "focused" if arg.is_object() => el,
+            // Keys are the pane's to route (`Client::plugin_key`); these draw nothing.
+            "onKeyPress" if super::plugin_keys::KeyPress::parse(arg).is_some() => el,
+            "onExitCommand" if arg.is_object() => el,
+            "keyboardShortcut" if super::plugin_keys::Shortcut::parse(arg).is_some() => {
+                // A ViewThatFits' measuring pass is not where the view draws.
+                if !env.ideal {
+                    self.host.shortcuts.borrow_mut().insert(n.id.clone());
+                }
+                el
+            }
             "lineLimit" => match arg.as_f64().filter(|f| *f >= 1.) { Some(l) => wrap().line_clamp(l as usize).text_ellipsis().child(el).into_any_element(), None => return Err(el) },
             "fixedSize" => wrap().flex_none().whitespace_nowrap().child(el).into_any_element(),
             "help" => match arg.as_str() {
@@ -706,9 +811,71 @@ impl Draw<'_> {
             },
             "pointerStyle" => match arg.as_str() { Some("link") => wrap().id(el_id(self.pane, &n.id, &format!("ptr{i}"))).cursor_pointer().child(el).into_any_element(), _ => return Err(el) },
             // What SwiftUI applies to text inside that this slice draws as it is; none marks.
-            "monospacedDigit" | "truncationMode" | "multilineTextAlignment" | "textCase" | "textSelection" | "tracking" | "accessibilityLabel" | "layoutPriority" | "animation" => el,
+            "monospacedDigit" | "truncationMode" | "multilineTextAlignment" | "textCase" | "textSelection" | "tracking" | "layoutPriority" | "animation" => el,
             _ => return Err(el),
         })
+    }
+
+    /// Modifier `i` of node `n`, an `aspectRatio` of `ratio` (None: its content's own) in `mode`, around `el`, whose
+    /// content takes the width (`wide`) and the height (`fills`) it is offered or not. SwiftUI proposes the shaped size
+    /// and the content answers it: content that takes the offer (a resizable Image, a frame of infinity) becomes that
+    /// size, and content with a size of its own keeps it, so it is drawn as it is. A resizable Image's own size is its
+    /// pixels' when only `resizable` comes before; any other content's is measured.
+    #[allow(clippy::too_many_arguments)]
+    fn proportioned(&self, n: &ViewNode, i: usize, el: gpui::AnyElement, ratio: Option<f32>, mode: ContentMode, wide: bool, fills: bool) -> gpui::AnyElement {
+        let own = n.component == "Image" && resizable(n) && n.modifiers().take(i).all(|m| m.contains_key("resizable"));
+        if !own && !(wide && fills) {
+            return el;
+        }
+        let pixels = || match self.images.page(&file_url_path(n.string("url")?)?) {
+            super::images::Load::Loaded { width, height, .. } => Some((width as f32, height as f32)),
+            _ => None,
+        };
+        let natural = own.then(pixels).flatten().map_or(Natural::Child, Natural::Known);
+        // A column as large as the size chosen, so content that takes the offer (a frame of infinity) fills it and the
+        // rest sits in its centre; with nothing proposed it hugs the content, which is the size measured.
+        let child = div().size_full().flex().flex_col().items_center().justify_center().child(el).into_any_element();
+        Proportioned { id: el_id(self.pane, &n.id, &format!("ratio{i}")), key: Some(format!("{}#{i}", n.id)), child: Some(child), natural, ratio, mode, naturals: self.host.naturals.clone() }.into_any_element()
+    }
+
+    /// The size of the container node `n`'s `containerRelativeFrame` measures, as SwiftUI finds it, on each axis: the
+    /// nearest container around it that bounds that axis (`container_axes`), as it last drew, else the pane's visible page.
+    fn container_of(&self, n: &ViewNode) -> (f32, f32) {
+        let (mut w, mut h) = (None, None);
+        let sizes = self.host.containers.borrow();
+        for a in ancestors(&n.id) {
+            let (Some(k), Some(&(cw, ch))) = (self.tree.node(a), sizes.get(a)) else { continue };
+            let (bw, bh) = container_axes(self.tree, k);
+            w = w.or(bw.then_some(cw));
+            h = h.or(bh.then_some(ch));
+            if w.is_some() && h.is_some() {
+                break;
+            }
+        }
+        (w.unwrap_or(self.width), h.unwrap_or(self.host.viewport.get()))
+    }
+
+    /// For a container node `n` (`container_axes`) drawn in `env`, when a view in the tree has a `containerRelativeFrame`, a probe that
+    /// keeps its drawn size in the host's `containers` and draws the page again when it changes, so the views sized
+    /// against it follow.
+    fn container_probe(&self, n: &ViewNode, env: Env, cx: &mut Context<Client>) -> Option<impl IntoElement> {
+        // A ViewThatFits' measuring pass lays a container out at its content's size, which a view in it would follow.
+        if env.ideal || container_axes(self.tree, n) == (false, false) || !self.tree.all().any(|k| k.modifiers().any(|m| m.contains_key("containerRelativeFrame"))) {
+            return None;
+        }
+        let (seen, id, pane, client) = (self.host.containers.clone(), n.id.clone(), self.pane.to_owned(), cx.entity().downgrade());
+        Some(size_probe(move |size, cx| {
+            if seen.borrow_mut().insert(id, size) == Some(size) {
+                return;
+            }
+            // `get_mut` marks the cached page, and the notify draws it.
+            cx.defer(move |cx| {
+                client.update(cx, |this, cx| {
+                    this.plugins.get_mut(&pane);
+                    cx.notify();
+                }).ok();
+            });
+        }))
     }
 
     /// Modifier `i` of node `n`, `focusable = true`, around `el` in wrapper `d`, as SwiftUI's `focusable()`: a click
@@ -728,103 +895,340 @@ impl Draw<'_> {
         d.child(recorded(self.pane, &format!("{}#focus", n.id), self.controls)).into_any_element()
     }
 
-    /// Modifier `i` of node `n`, a `dragGesture`, around `el` in wrapper `d`: a drag moves the view with the pointer
-    /// and its release raises `{x, y}`, the points moved, for the script to add to the view's `offset`. The view keeps
-    /// its moved place until the script's modifiers change, so it does not jump back while the answer is on its way.
-    fn drag_move(&self, n: &ViewNode, i: usize, d: gpui::Div, el: gpui::AnyElement, cx: &mut Context<Client>) -> gpui::AnyElement {
-        let mods = n.props.get("modifiers").cloned();
-        let by = {
-            let mut drags = self.host.drags.borrow_mut();
-            match drags.get(&n.id) {
-                Some(m) if m.answered_by(&mods) => {
-                    drags.remove(&n.id);
-                    gpui::Point::default()
-                }
-                Some(m) => m.by,
-                None => gpui::Point::default(),
-            }
+    /// Node `n`'s accessibility node, around `el` in wrapper `d`: the last `accessibilityLabel` as its label and the
+    /// `accessibilityAddTraits` together as its role (and selected state), as VoiceOver reads a SwiftUI view.
+    fn accessible(&self, n: &ViewNode, i: usize, d: gpui::Div, el: gpui::AnyElement) -> gpui::AnyElement {
+        let label = n.modifiers().filter_map(|m| m.get("accessibilityLabel").and_then(Json::as_str)).last().map(str::to_owned);
+        let traits: Vec<&str> = n.modifiers().filter_map(|m| m.get("accessibilityAddTraits")).filter_map(a11y_traits).flatten().collect();
+        let mut d = d.id(el_id(self.pane, &n.id, &format!("a11y{i}")));
+        // Every node reported needs a role; a label on a view with none is a group.
+        // A control keeps the role it has under a label alone, as SwiftUI's accessibilityLabel leaves its traits.
+        let own = match n.component.as_str() {
+            "Button" => Some(gpui::Role::Button),
+            "Link" => Some(gpui::Role::Link),
+            "Toggle" => Some(gpui::Role::Switch),
+            "TextField" => Some(gpui::Role::TextInput),
+            "Image" | "Icon" => Some(gpui::Role::Image),
+            _ => None,
         };
+        d = d.role(a11y_role(&traits).or(own).unwrap_or(gpui::Role::Group));
+        if let Some(label) = label {
+            d = d.aria_label(label);
+        }
+        if traits.contains(&"isSelected") {
+            d = d.aria_selected(true);
+        }
+        d.child(el).into_any_element()
+    }
+
+    /// Modifier `i` of node `n`, a tap of `count` clicks around `el` in wrapper `d`, as SwiftUI's `onTapGesture(count:)`
+    /// and `SpatialTapGesture(count:)`: the click that completes the count, as the system's double-click interval
+    /// counts clicks, raises `key`, with `{x, y}`, where it landed in the view's own points, when `spatial`. A control
+    /// inside keeps its own click, as SwiftUI's does. A click that also completes a tap of a larger count on the same
+    /// view (`all` holds every count it has) belongs to that one alone. `<id>#tap<i>` records where it drew, for a check's click.
+    #[allow(clippy::too_many_arguments)]
+    fn tap(&self, n: &ViewNode, i: usize, count: usize, all: Vec<usize>, key: String, spatial: bool, d: gpui::Div, el: gpui::AnyElement, cx: &mut Context<Client>) -> gpui::AnyElement {
+        let origin = Rc::new(std::cell::Cell::new(gpui::Point::<Pixels>::default()));
+        let drawn = origin.clone();
         let (pane, id) = (self.pane.to_owned(), n.id.clone());
-        let press = (pane.clone(), id.clone());
-        let drag = (pane.clone(), id.clone());
-        // Ends a press: raises the move when the view was dragged, and says whether it did.
-        let end = Rc::new(move |this: &mut Client, cx: &mut Context<Client>| -> bool {
-            let Some(host) = this.plugins.get(&pane) else { return false };
-            let raised = {
-                let mut drags = host.drags.borrow_mut();
-                let Some(m) = drags.get_mut(&id) else { return false };
-                // A press that never dragged (a click on a Button inside) raises nothing, as a DragGesture does.
-                if m.from.take().is_none() || !m.moved {
-                    return false;
-                }
-                m.moved = false;
-                m.answered = mods.clone();
-                serde_json::json!({"x": f32::from(m.by.x), "y": f32::from(m.by.y)})
-            };
-            this.plugin_raise(&pane, &id, &format!("modifiers.{i}.dragGesture"), &raised, cx);
-            cx.notify();
-            true
-        });
-        let up_out = end.clone();
-        d.relative().left(by.x).top(by.y).id(el_id(self.pane, &n.id, &format!("drag{i}"))).child(el)
-            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, _| {
-                if let Some(host) = this.plugins.get(&press.0) {
-                    host.drags.borrow_mut().insert(press.1.clone(), DragMove { from: Some(e.position), ..Default::default() });
-                }
-            }))
-            // Tracked here rather than with `on_drag`, whose 2 px start cancels a Button's click inside; SwiftUI's
-            // DragGesture starts at 10 pt. A child control's own drag (a Slider's) is active first and keeps it.
-            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
-                if e.pressed_button != Some(MouseButton::Left) || cx.has_active_drag() {
+        let press = pane.clone();
+        d.relative().id(el_id(self.pane, &n.id, &format!("tap{i}"))).child(el)
+            .child(gpui::canvas(move |b, _, _| drawn.set(b.origin), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
+            .child(recorded(self.pane, &format!("{}#tap{i}", n.id), self.controls))
+            // A control inside marks the click it takes (`plugin_taken`) on its way up; each press starts unmarked.
+            .capture_any_mouse_down(cx.listener(move |this, _: &MouseDownEvent, _, _| this.plugin_untaken(&press)))
+            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                if this.plugin_taken_by_control(&pane) || !taps(e.click_count(), count) || all.iter().any(|a| *a > count && taps(e.click_count(), *a)) {
                     return;
                 }
-                let Some(host) = this.plugins.get(&drag.0) else { return };
-                if let Some(m) = host.drags.borrow_mut().get_mut(&drag.1) && let Some(from) = m.from {
-                    let delta = e.position - from;
-                    if m.moved || drag_started(delta) {
-                        m.by = delta;
-                        m.moved = true;
-                        cx.notify();
+                let at = e.position() - origin.get();
+                let context = if spatial { serde_json::json!({"x": f32::from(at.x), "y": f32::from(at.y)}) } else { serde_json::json!({}) };
+                this.plugin_raise(&pane, &id, &key, &context, cx);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    /// Modifier `i` (`name`: gesture, simultaneousGesture or highPriorityGesture) of node `n`, a `DragGesture` around
+    /// `el` in wrapper `d`, as SwiftUI's: past `minimumDistance` (10 pt when absent) each move raises `onChanged` and the
+    /// release raises `onEnded`, both with `location`, `startLocation`, `translation` and `velocity`. It moves nothing:
+    /// the script moves the view by its own modifiers. A press that never passes the distance raises nothing. Moves and
+    /// the release are heard from the window, so the drag goes on where the pointer leaves the view, as SwiftUI's does.
+    #[allow(clippy::too_many_arguments)]
+    fn drag(&self, n: &ViewNode, i: usize, name: &str, spec: &Json, d: gpui::Div, el: gpui::AnyElement, cx: &mut Context<Client>) -> gpui::AnyElement {
+        let min = spec.get("minimumDistance").and_then(Json::as_f64).filter(|m| *m >= 0.).unwrap_or(f64::from(DRAG_START)) as f32;
+        let has = |c: &str| spec.get(c).is_some_and(Json::is_object);
+        let (changed, ended) = (has("onChanged"), has("onEnded"));
+        let base = format!("modifiers.{i}.{name}.DragGesture");
+        let (pane, id, key) = (self.pane.to_owned(), n.id.clone(), format!("{}#{i}", n.id));
+        let origin = Rc::new(std::cell::Cell::new(gpui::Point::<Pixels>::default()));
+        let (drawn, me) = (origin.clone(), cx.entity());
+        let press = (pane.clone(), key.clone(), origin.clone(), self.pane.to_owned());
+        let listen = (pane, id, key, origin, base, min);
+        d.relative().id(el_id(self.pane, &n.id, &format!("drag{i}"))).child(el)
+            .child(gpui::canvas(move |b, _, _| drawn.set(b.origin), move |_, _, window, _| {
+                let (pane, id, key, origin, base, min) = listen.clone();
+                let (moves, ups) = (me.clone(), me.clone());
+                let (pane_up, id_up, key_up, origin_up, base_up) = (pane.clone(), id.clone(), key.clone(), origin.clone(), base.clone());
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                    if phase != gpui::DispatchPhase::Bubble || e.pressed_button != Some(MouseButton::Left) {
+                        return;
+                    }
+                    moves.update(cx, |this, cx| {
+                        let value = {
+                            let Some(host) = this.plugins.get(&pane) else { return };
+                            let mut presses = host.presses.borrow_mut();
+                            let Some(p) = presses.get_mut(&key) else { return };
+                            let Some(from) = p.from else { return };
+                            if !p.began && !drag_started(e.position - from, min) {
+                                return;
+                            }
+                            p.began = true;
+                            let now = std::time::Instant::now();
+                            p.track(e.position, now);
+                            p.value(from, e.position, origin.get(), now)
+                        };
+                        if changed {
+                            this.plugin_raise(&pane, &id, &format!("{base}.onChanged"), &value, cx);
+                            cx.notify();
+                        }
+                    });
+                });
+                // Before the children: a release that ends a drag is not also a click on what lies under the pointer.
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+                    if phase != gpui::DispatchPhase::Capture || e.button != MouseButton::Left {
+                        return;
+                    }
+                    let began = ups.update(cx, |this, cx| {
+                        let value = {
+                            let Some(host) = this.plugins.get(&pane_up) else { return false };
+                            let mut presses = host.presses.borrow_mut();
+                            let Some(p) = presses.get_mut(&key_up) else { return false };
+                            let Some(from) = p.from.take() else { return false };
+                            if !std::mem::take(&mut p.began) {
+                                return false;
+                            }
+                            p.value(from, e.position, origin_up.get(), std::time::Instant::now())
+                        };
+                        if ended {
+                            this.plugin_raise(&pane_up, &id_up, &format!("{base_up}.onEnded"), &value, cx);
+                            cx.notify();
+                        }
+                        true
+                    });
+                    if began {
+                        cx.stop_propagation();
+                    }
+                });
+            }).absolute().top_0().left_0().size_full())
+            .child(recorded(self.pane, &format!("{}#drag{i}", n.id), self.controls))
+            // The press that reaches the outermost gesture view first is unclaimed; the innermost `gesture` then takes
+            // it alone, as SwiftUI gives a press to the child's gesture, while the other two kinds take it as well.
+            .capture_any_mouse_down(cx.listener({
+                let pane = self.pane.to_owned();
+                move |this, _: &MouseDownEvent, _, _| {
+                    if let Some(h) = this.plugins.get(&pane) {
+                        h.claimed.set(false);
                     }
                 }
             }))
-            // Before the children: a release that ends a drag is not also a click on what lies under the pointer.
-            .capture_any_mouse_up(cx.listener(move |this, e: &MouseUpEvent, _, cx| {
-                if e.button == MouseButton::Left && end(this, cx) {
-                    cx.stop_propagation();
+            .on_mouse_down(MouseButton::Left, cx.listener({
+                let child_first = name == "gesture";
+                move |this, e: &MouseDownEvent, _, _| {
+                    let Some(host) = this.plugins.get(&press.0) else { return };
+                    if child_first && host.claimed.replace(true) {
+                        return;
+                    }
+                    host.presses.borrow_mut().insert(press.1.clone(), Press::down(e.position, press.2.get()));
                 }
             }))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(move |this, _: &MouseUpEvent, _, cx| {
-                up_out(this, cx);
+            .into_any_element()
+    }
+
+    /// Modifier `i` of node `n`, a `LongPressGesture` around `el` in wrapper `d`, as SwiftUI's: a press held
+    /// `minimumDuration` seconds (0.5 when absent) without moving past `maximumDistance` points (10 when absent)
+    /// raises `onEnded`, at the moment the duration is up, while the button is still down. A move past the distance
+    /// anywhere in the window, or the release, ends the press.
+    #[allow(clippy::too_many_arguments)]
+    fn long_press(&self, n: &ViewNode, i: usize, name: &str, spec: &Json, d: gpui::Div, el: gpui::AnyElement, cx: &mut Context<Client>) -> gpui::AnyElement {
+        let secs = spec.get("minimumDuration").and_then(Json::as_f64).filter(|m| *m >= 0.).unwrap_or(0.5);
+        let reach = spec.get("maximumDistance").and_then(Json::as_f64).filter(|m| *m >= 0.).unwrap_or(10.) as f32;
+        let raised = format!("modifiers.{i}.{name}.LongPressGesture.onEnded");
+        let (pane, id, key) = (self.pane.to_owned(), n.id.clone(), format!("{}#{i}", n.id));
+        let me = cx.entity();
+        let press = (pane.clone(), id, key.clone());
+        let listen = (pane, key);
+        d.relative().id(el_id(self.pane, &n.id, &format!("press{i}"))).child(el)
+            .child(gpui::canvas(|_, _, _| {}, move |_, _, window, _| {
+                let (pane, key) = listen.clone();
+                let (moves, ups) = (me.clone(), me.clone());
+                let (pane_up, key_up) = (pane.clone(), key.clone());
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                    if phase != gpui::DispatchPhase::Bubble || e.pressed_button != Some(MouseButton::Left) {
+                        return;
+                    }
+                    moves.update(cx, |this, _| {
+                        let Some(host) = this.plugins.get(&pane) else { return };
+                        if let Some(p) = host.presses.borrow_mut().get_mut(&key) && let Some(from) = p.from && drag_started(e.position - from, reach.max(f32::MIN_POSITIVE)) {
+                            p.from = None;
+                        }
+                    });
+                });
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Bubble && e.button == MouseButton::Left {
+                        ups.update(cx, |this, _| {
+                            if let Some(h) = this.plugins.get(&pane_up) {
+                                h.presses.borrow_mut().remove(&key_up);
+                            }
+                        });
+                    }
+                });
+            }).absolute().top_0().left_0().size_full())
+            .child(recorded(self.pane, &format!("{}#press{i}", n.id), self.controls))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                let token = PRESS_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let (pane, id, key) = press.clone();
+                let Some(host) = this.plugins.get(&pane) else { return };
+                host.presses.borrow_mut().insert(key.clone(), Press { token, ..Press::down(e.position, gpui::Point::default()) });
+                let raised = raised.clone();
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_secs_f64(secs)).await;
+                    let _ = this.update(cx, |this, cx| {
+                        let held = this.plugins.get(&pane).is_some_and(|h| h.presses.borrow_mut().get_mut(&key).is_some_and(|p| p.token == token && p.from.is_some() && !std::mem::replace(&mut p.began, true)));
+                        if held {
+                            this.plugin_raise(&pane, &id, &raised, &serde_json::json!({}), cx);
+                            cx.notify();
+                        }
+                    });
+                }).detach();
             }))
             .into_any_element()
     }
 }
 
-/// A `dragGesture` view's drag: where the press began while the button is down, how far the view has moved, whether
-/// it has moved since the press, and the modifiers its last release raised under (None until one has).
+/// Counts presses so a long press's timer knows the press it was started for is the one still held.
+static PRESS_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// One press on a gesture view, by `<node id>#<modifier index>`: where it began while the button is down (global),
+/// where that is in the view's own points, whether it has become a drag (or, for a long press, fired), the last
+/// velocity sample and its pointer speed.
 #[derive(Default)]
-pub(super) struct DragMove {
+pub(super) struct Press {
     from: Option<gpui::Point<Pixels>>,
-    by: gpui::Point<Pixels>,
-    moved: bool,
-    answered: Option<Json>,
+    start: gpui::Point<Pixels>,
+    began: bool,
+    sample: Option<(gpui::Point<Pixels>, std::time::Instant)>,
+    velocity: (f32, f32),
+    token: u64,
 }
 
-impl DragMove {
-    /// Whether the script has answered the last release: no press is down, a release was raised, and the node's
-    /// modifiers `mods` now differ from those it was raised under. The view then drops its own move for the script's.
-    fn answered_by(&self, mods: &Option<Json>) -> bool {
-        self.from.is_none() && self.answered.is_some() && self.answered != *mods
+impl Press {
+    /// A press at `at`, on a view drawn at `origin`.
+    fn down(at: gpui::Point<Pixels>, origin: gpui::Point<Pixels>) -> Self {
+        Press { from: Some(at), start: at - origin, sample: Some((at, std::time::Instant::now())), ..Default::default() }
+    }
+
+    /// Notes the pointer at `at` at `now`; the speed is taken over at least 16 ms, so a burst of moves in one frame is not noise.
+    fn track(&mut self, at: gpui::Point<Pixels>, now: std::time::Instant) {
+        if let Some((was, when)) = self.sample {
+            let dt = now.duration_since(when).as_secs_f32();
+            if dt >= 0.016 {
+                self.velocity = (f32::from(at.x - was.x) / dt, f32::from(at.y - was.y) / dt);
+                self.sample = Some((at, now));
+            }
+        }
+    }
+
+    /// SwiftUI's DragGesture value for the pointer at `at` at `now`, a press begun at `from`, on a view drawn at
+    /// `origin`: the speed is zero when the pointer has rested for 100 ms.
+    fn value(&self, from: gpui::Point<Pixels>, at: gpui::Point<Pixels>, origin: gpui::Point<Pixels>, now: std::time::Instant) -> Json {
+        let resting = self.sample.is_some_and(|(_, when)| now.duration_since(when) > std::time::Duration::from_millis(100));
+        let v = if resting { (0., 0.) } else { self.velocity };
+        drag_value((f32::from(self.start.x), f32::from(self.start.y)), (f32::from((at - origin).x), f32::from((at - origin).y)), (f32::from((at - from).x), f32::from((at - from).y)), v)
     }
 }
 
-/// SwiftUI's `DragGesture()` minimum distance: a press moves its view only past it.
+/// A DragGesture's value as the script reads it: points in the view's own space, `translation` and `velocity` as sizes.
+fn drag_value(start: (f32, f32), at: (f32, f32), by: (f32, f32), velocity: (f32, f32)) -> Json {
+    serde_json::json!({
+        "location": {"x": at.0, "y": at.1},
+        "startLocation": {"x": start.0, "y": start.1},
+        "translation": {"width": by.0, "height": by.1},
+        "velocity": {"width": velocity.0, "height": velocity.1},
+    })
+}
+
+/// SwiftUI's `AccessibilityTraits` names.
+const A11Y_TRAITS: &[&str] = &[
+    "allowsDirectInteraction", "causesPageTurn", "isButton", "isHeader", "isImage", "isKeyboardKey", "isLink", "isModal", "isSearchField", "isSelected",
+    "isStaticText", "isSummaryElement", "isTabBar", "isToggle", "playsSound", "startsMediaSession", "updatesFrequently",
+];
+
+/// `accessibilityAddTraits`' argument, one trait name or a list; None when any name is not SwiftUI's.
+fn a11y_traits(arg: &Json) -> Option<Vec<&str>> {
+    let names: Vec<&str> = match arg {
+        Json::String(s) => vec![s.as_str()],
+        Json::Array(a) => a.iter().map(Json::as_str).collect::<Option<_>>()?,
+        _ => return None,
+    };
+    names.iter().all(|t| A11Y_TRAITS.contains(t)).then_some(names)
+}
+
+/// The accessibility role the traits give: the first that has one, in the order VoiceOver would announce it. The
+/// other traits (`playsSound`, `isSummaryElement` and the rest) have no AccessKit role and change nothing here.
+/// `isModal` is the nearest role, a dialog: gpui sets no modal flag.
+fn a11y_role(traits: &[&str]) -> Option<gpui::Role> {
+    [
+        ("isModal", gpui::Role::Dialog), ("isHeader", gpui::Role::Heading), ("isButton", gpui::Role::Button), ("isLink", gpui::Role::Link),
+        ("isImage", gpui::Role::Image), ("isSearchField", gpui::Role::SearchInput), ("isToggle", gpui::Role::Switch), ("isTabBar", gpui::Role::TabList),
+        ("isStaticText", gpui::Role::Label),
+    ].into_iter().find(|(t, _)| traits.contains(t)).map(|(_, r)| r)
+}
+
+/// A gesture modifier's argument `{<Gesture> = {...}}`: the gesture's name and its table.
+fn gesture_of(arg: &Json) -> Option<(&str, &Json)> {
+    let g = arg.as_object().filter(|g| g.len() == 1)?;
+    g.iter().next().map(|(k, v)| (k.as_str(), v))
+}
+
+/// Whether gesture table `g` has at least one of `closures`, each of which must be an action table when present.
+fn has_closure(g: &Json, closures: &[&str]) -> bool {
+    closures.iter().any(|c| g.get(c).is_some_and(Json::is_object)) && closures.iter().all(|c| g.get(c).is_none_or(Json::is_object))
+}
+
+/// A tap gesture's count from its argument, `{count?, <closure>}` with `closure` an action table: SwiftUI's
+/// `count`, 1 when absent; None when the closure is missing or the count is not a whole number of at least 1.
+fn tap_count(arg: &Json, closure: &str) -> Option<usize> {
+    arg.get(closure).filter(|a| a.is_object())?;
+    match arg.get("count") {
+        None => Some(1),
+        Some(c) => c.as_f64().filter(|c| *c >= 1. && c.fract() == 0.).map(|c| c as usize),
+    }
+}
+
+/// The count of every tap gesture (`onTapGesture`, `SpatialTapGesture`) on node `n`.
+fn tap_counts(n: &ViewNode) -> Vec<usize> {
+    n.modifiers().filter_map(|m| {
+        if let Some(t) = m.get("onTapGesture") {
+            return tap_count(t, "action");
+        }
+        let g = ["gesture", "simultaneousGesture", "highPriorityGesture"].iter().find_map(|k| m.get(*k))?;
+        gesture_of(g).filter(|(k, _)| *k == "SpatialTapGesture").and_then(|(_, g)| tap_count(g, "onEnded"))
+    }).collect()
+}
+
+/// Whether the click numbered `clicks` in a run of quick clicks completes a tap of `count`: every `count`th, so a
+/// single tap takes each click of a quick run and a double tap the second and fourth.
+fn taps(clicks: usize, count: usize) -> bool {
+    clicks % count == 0
+}
+
+/// SwiftUI's `DragGesture()` default minimum distance.
 const DRAG_START: f32 = 10.;
 
-/// Whether a press that has moved `delta` from where it began is a drag yet.
-fn drag_started(delta: gpui::Point<Pixels>) -> bool {
-    f32::from(delta.x).hypot(f32::from(delta.y)) >= DRAG_START
+/// Whether a press that has moved `delta` from where it began is past `min` points, a drag yet.
+fn drag_started(delta: gpui::Point<Pixels>, min: f32) -> bool {
+    f32::from(delta.x).hypot(f32::from(delta.y)) >= min
 }
 
 /// `font`'s argument as a size and a weight: a text style's name, or `{size, weight, design}` /
@@ -866,6 +1270,9 @@ fn frame(d: &Map<String, Json>, el: gpui::AnyElement, env: Env, in_row: bool, wi
     if wide && len("width").is_none() { b = greedy(b, env) }
     if let Some(w) = len("width") { b = b.w(px(w)).flex_none() }
     if let Some(h) = len("height") { b = b.h(px(h)) }
+    // SwiftUI sizes a frame to its ideal where nothing is proposed, which here is a ViewThatFits' measure.
+    if env.ideal && len("width").is_none() && let Some(w) = len("idealWidth") { b = b.w(px(w)) }
+    if env.ideal && len("height").is_none() && let Some(h) = len("idealHeight") { b = b.h(px(h)) }
     if let Some(w) = len("minWidth") { b = b.min_w(px(w)) }
     if let Some(h) = len("minHeight") { b = b.min_h(px(h)) }
     match len("maxWidth") {
@@ -917,9 +1324,332 @@ fn has_scheme(s: &str) -> bool {
     s.split_once(':').is_some_and(|(scheme, rest)| !rest.is_empty() && scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c)))
 }
 
+/// Whether Image node `n` is `resizable`: it takes the size it is offered rather than its pixels'.
+fn resizable(n: &ViewNode) -> bool {
+    n.modifiers().any(|m| m.get("resizable").and_then(Json::as_bool) == Some(true))
+}
+
+/// `aspectRatio`'s argument, `{ratio?, contentMode}`: the ratio (None: the content's own) and the mode, fit when absent;
+/// None for a ratio that is not a positive number or a mode SwiftUI does not name.
+fn aspect_ratio(arg: &Json) -> Option<(Option<f32>, ContentMode)> {
+    let d = arg.as_object()?;
+    let ratio = match d.get("ratio") {
+        None => None,
+        Some(r) => Some(r.as_f64().filter(|r| r.is_finite() && *r > 0.)? as f32),
+    };
+    let mode = match d.get("contentMode").map(Json::as_str) {
+        None | Some(Some("fit")) => ContentMode::Fit,
+        Some(Some("fill")) => ContentMode::Fill,
+        _ => return None,
+    };
+    Some((ratio, mode))
+}
+
+/// A `containerRelativeFrame`'s argument, `{axes, count?, span?, spacing?, alignment?}`, as SwiftUI's
+/// `containerRelativeFrame(_:count:span:spacing:alignment:)`.
+#[derive(Debug, PartialEq)]
+struct RelativeFrame {
+    horizontal: bool,
+    vertical: bool,
+    count: Option<f32>,
+    span: f32,
+    spacing: f32,
+    alignment: String,
+}
+
+impl RelativeFrame {
+    /// The length along an axis whose container is `len` long: all of it, or with `count`, `span` of the `count`
+    /// equal parts the container holds `spacing` apart, with the spacing between the parts it spans.
+    fn length(&self, len: f32) -> f32 {
+        match self.count {
+            None => len,
+            Some(c) => ((len - self.spacing * (c - 1.)) / c * self.span + self.spacing * (self.span - 1.)).max(0.),
+        }
+    }
+}
+
+/// `containerRelativeFrame`'s argument; None without an axis, or with a `count` or `span` that is not a whole number
+/// from 1 (a `span` above `count` is `count`). The alignment is SwiftUI's centre when absent.
+fn container_relative(arg: &Json) -> Option<RelativeFrame> {
+    let (horizontal, vertical) = relative_axes(arg)?;
+    let whole = |k: &str| -> Option<Option<f32>> {
+        match arg.get(k) {
+            None => Some(None),
+            Some(v) => v.as_f64().filter(|f| *f >= 1. && f.fract() == 0.).map(|f| Some(f as f32)),
+        }
+    };
+    let count = whole("count")?;
+    let span = whole("span")?.unwrap_or(1.).min(count.unwrap_or(1.));
+    let spacing = match arg.get("spacing") { None => 0., Some(v) => v.as_f64()? as f32 };
+    let alignment = arg.get("alignment").and_then(Json::as_str).unwrap_or("center").to_owned();
+    Some(RelativeFrame { horizontal, vertical, count, span, spacing, alignment })
+}
+
+/// The axes node `n` bounds as a `containerRelativeFrame` container, as (horizontal, vertical). The containers are
+/// SwiftUI's that this client draws: a List, Form, Table, Tabs, NavigationStack and each NavigationSplitView column. A
+/// container bounds an axis only where its length does not come from its content (it takes the length offered, or a
+/// frame fixes it), so a view sized against it never sizes it: a horizontal List leaves the height to the container
+/// outside it. A sheet and a popover size to their content here, so they bound neither.
+fn container_axes(tree: &ViewTree, n: &ViewNode) -> (bool, bool) {
+    // A split view's column takes the part of the split it is given, whatever it holds.
+    if ancestors(&n.id).next().and_then(|p| tree.node(p)).is_some_and(|p| p.component == "NavigationSplitView") {
+        return (true, true);
+    }
+    if !matches!(n.component.as_str(), "List" | "Form" | "Table" | "Tabs" | "NavigationStack") {
+        return (false, false);
+    }
+    let fixed = |axis: &str, vertical: bool| n.modifiers().any(|m| {
+        m.get("frame").and_then(|f| f.get(axis)).is_some_and(Json::is_number) || m.get("containerRelativeFrame").and_then(relative_axes).is_some_and(|(h, v)| if vertical { v } else { h })
+    });
+    (wide(tree, n) || fixed("width", false), tree.stretches(n) || fixed("height", true))
+}
+
+/// A probe filling its `relative` parent that hands `seen` the parent's drawn size once layout is done.
+fn size_probe(seen: impl FnOnce((f32, f32), &mut App) + 'static) -> impl IntoElement {
+    gpui::canvas(move |b, _, cx| seen((b.size.width.as_f32(), b.size.height.as_f32()), cx), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
+}
+
+/// `v` to the nearest quarter point, so a size that settles at a fraction does not raise again for float noise.
+fn quarter(v: f32) -> f32 {
+    (v * 4.).round() / 4.
+}
+
+/// How a view of a set shape takes what it is offered, as SwiftUI's `ContentMode`, and `Stretch`, a `resizable`
+/// Image's: the whole offer, whatever its shape.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum ContentMode {
+    Stretch,
+    Fit,
+    Fill,
+}
+
+/// The size a view takes when offered `w` × `h` (None: nothing proposed on that axis), as SwiftUI sizes a resizable
+/// Image or an `aspectRatio`: `natural` is its size with nothing proposed, `ratio` its width over height (None: the
+/// natural one's). Fit is the largest of that shape inside the offer, fill the smallest that covers it.
+pub(super) fn proportion(w: Option<f32>, h: Option<f32>, natural: (f32, f32), ratio: Option<f32>, mode: ContentMode) -> (f32, f32) {
+    let (nw, nh) = natural;
+    let r = ratio.or_else(|| (nw > 0. && nh > 0.).then(|| nw / nh));
+    match (mode, r) {
+        (ContentMode::Stretch, _) | (_, None) => (w.unwrap_or(nw), h.unwrap_or(nh)),
+        (_, Some(r)) => match (w, h) {
+            (Some(w), Some(h)) => {
+                // The height bounds a fit when the offer is wider than the shape, the width bounds a fill.
+                if (w / h > r) == (mode == ContentMode::Fit) { (h * r, h) } else { (w, w / r) }
+            }
+            (Some(w), None) => (w, w / r),
+            (None, Some(h)) => (h * r, h),
+            (None, None) => (nw, nw / r),
+        },
+    }
+}
+
+/// Where a `Proportioned` view's size with nothing proposed comes from.
+enum Natural {
+    Known((f32, f32)),
+    /// An element of that size, laid out only to measure it.
+    Measure(gpui::AnyElement),
+    /// Its child's, as the last frame measured it: a change draws once more.
+    Child,
+}
+
+/// A view sized as SwiftUI proposes, through GPUI's measured layout: the space the parent offers is the proposal, and
+/// `proportion` answers it. Its child is laid out at the size chosen.
+struct Proportioned {
+    id: gpui::ElementId,
+    /// Where `naturals` keeps the child's measured size, for `Natural::Child`.
+    key: Option<String>,
+    child: Option<gpui::AnyElement>,
+    natural: Natural,
+    ratio: Option<f32>,
+    mode: ContentMode,
+    naturals: Rc<RefCell<HashMap<String, (f32, f32)>>>,
+}
+
+impl IntoElement for Proportioned {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+const UNPROPOSED: gpui::Size<gpui::AvailableSpace> = gpui::Size { width: gpui::AvailableSpace::MaxContent, height: gpui::AvailableSpace::MaxContent };
+
+impl gpui::Element for Proportioned {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>, window: &mut Window, cx: &mut App) -> (gpui::LayoutId, ()) {
+        let natural = match &mut self.natural {
+            Natural::Known(s) => Some(*s),
+            Natural::Measure(el) => {
+                let s = el.layout_as_root(UNPROPOSED, window, cx);
+                Some((f32::from(s.width), f32::from(s.height)))
+            }
+            Natural::Child => self.key.as_ref().and_then(|k| self.naturals.borrow().get(k).copied()),
+        }
+        .unwrap_or((0., 0.));
+        let (ratio, mode) = (self.ratio, self.mode);
+        // A flex box first sizes it with nothing proposed along its axis; no minimum lets the box shrink it to the
+        // offer. A fill keeps its size and overflows, as SwiftUI's does.
+        let mut style = gpui::Style::default();
+        if self.mode == ContentMode::Fill {
+            style.flex_shrink = 0.;
+        } else {
+            style.min_size = gpui::size(px(0.).into(), px(0.).into());
+        }
+        let layout = window.request_measured_layout(style, move |known, space, _, _| {
+            // A min-content or max-content offer proposes nothing on that axis: the size follows from the other, as a
+            // picture's does. The zero minimum above is what lets a flex box shrink it.
+            let offer = |k: Option<Pixels>, s: gpui::AvailableSpace| k.map(f32::from).or(match s {
+                gpui::AvailableSpace::Definite(p) => Some(f32::from(p)),
+                gpui::AvailableSpace::MinContent | gpui::AvailableSpace::MaxContent => None,
+            });
+            let (w, h) = proportion(offer(known.width, space.width), offer(known.height, space.height), natural, ratio, mode);
+            gpui::size(known.width.unwrap_or(px(w)), known.height.unwrap_or(px(h)))
+        });
+        (layout, ())
+    }
+
+    fn prepaint(&mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>, bounds: gpui::Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) {
+        let Some(child) = self.child.as_mut() else { return };
+        if let (Natural::Child, Some(key)) = (&self.natural, &self.key) {
+            let s = child.layout_as_root(UNPROPOSED, window, cx);
+            let measured = (f32::from(s.width), f32::from(s.height));
+            let old = self.naturals.borrow_mut().insert(key.clone(), measured);
+            if old.is_none_or(|(w, h)| (w - measured.0).abs() >= 0.5 || (h - measured.1).abs() >= 0.5) {
+                window.request_animation_frame();
+            }
+        }
+        child.layout_as_root(gpui::Size { width: gpui::AvailableSpace::Definite(bounds.size.width), height: gpui::AvailableSpace::Definite(bounds.size.height) }, window, cx);
+        child.prepaint_at(bounds.origin, window, cx);
+    }
+
+    fn paint(&mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>, _: gpui::Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
+        if let Some(child) = self.child.as_mut() {
+            child.paint(window, cx);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shape_fits_inside_or_covers_the_offer() {
+        // A 486x1018 image offered a 600x400 pane: fit draws it whole, 400 tall; fill covers the width.
+        let tall = (486., 1018.);
+        let (w, h) = proportion(Some(600.), Some(400.), tall, None, ContentMode::Fit);
+        assert!((h - 400.).abs() < 0.01 && (w - 400. * 486. / 1018.).abs() < 0.01, "{w}x{h}");
+        let (w, h) = proportion(Some(600.), Some(400.), tall, None, ContentMode::Fill);
+        assert!((w - 600.).abs() < 0.01 && (h - 600. * 1018. / 486.).abs() < 0.01, "{w}x{h}");
+        // A wide shape in the same offer: the width bounds the fit.
+        assert_eq!(proportion(Some(600.), Some(400.), (0., 0.), Some(3.), ContentMode::Fit), (600., 200.));
+        assert_eq!(proportion(Some(600.), Some(400.), (0., 0.), Some(3.), ContentMode::Fill), (1200., 400.));
+        // Only a width offered: the shape gives the height. Nothing offered: its own size.
+        assert_eq!(proportion(Some(300.), None, (100., 50.), None, ContentMode::Fit), (300., 150.));
+        assert_eq!(proportion(None, None, (100., 50.), None, ContentMode::Fit), (100., 50.));
+        assert_eq!(proportion(None, None, (100., 50.), Some(1.), ContentMode::Fit), (100., 100.));
+        // A resizable image takes the offer whatever its shape, and its own size where nothing is offered.
+        assert_eq!(proportion(Some(600.), Some(400.), tall, None, ContentMode::Stretch), (600., 400.));
+        // A zero offer on one axis (a flex box's min-content) fits nothing and fills by the other axis.
+        assert_eq!(proportion(Some(240.), Some(0.), (100., 200.), None, ContentMode::Fit), (0., 0.));
+        assert_eq!(proportion(Some(240.), Some(0.), (100., 200.), None, ContentMode::Fill), (240., 480.));
+        assert_eq!(proportion(Some(600.), None, tall, None, ContentMode::Stretch), (600., 1018.));
+    }
+
+    #[test]
+    fn a_container_relative_frame_takes_its_share_of_the_container() {
+        let r = |v: Json| container_relative(&v);
+        // The whole length; then two parts 8 apart of a 408 pt List, 200 each; spanning both gives all 408.
+        assert_eq!(r(serde_json::json!({"axes": "horizontal"})).unwrap().length(408.), 408.);
+        assert_eq!(r(serde_json::json!({"axes": "horizontal", "count": 2, "spacing": 8})).unwrap().length(408.), 200.);
+        assert_eq!(r(serde_json::json!({"axes": "horizontal", "count": 2, "span": 2, "spacing": 8})).unwrap().length(408.), 408.);
+        // A span above the count is the count; the alignment is the centre when absent.
+        let both = r(serde_json::json!({"axes": ["horizontal", "vertical"], "count": 3, "span": 5})).unwrap();
+        assert!(both.horizontal && both.vertical && both.span == 3. && both.alignment == "center", "{both:?}");
+        // No axis, an unknown axis, a count that is not a whole number from 1: the warning marker.
+        for bad in [serde_json::json!({}), serde_json::json!({"axes": "depth"}), serde_json::json!({"axes": "horizontal", "count": 0}), serde_json::json!({"axes": "vertical", "count": 1.5})] {
+            assert!(r(bad.clone()).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_container_bounds_only_the_axes_its_content_does_not_size() {
+        let mut tree = ViewTree::default();
+        tree.reconcile(&wheel_luau::PaneNode::from_json(serde_json::json!({"component": "Column", "children": [
+            {"component": "List", "direction": "horizontal", "children": [{"component": "Text", "text": "a"}]},
+            {"component": "List", "children": [{"component": "Text", "text": "b"}]},
+            {"component": "NavigationSplitView", "children": [{"component": "Column", "children": []}, {"component": "Column", "children": []}]},
+        ]})).unwrap());
+        let axes = |id: &str| container_axes(&tree, tree.node(id).unwrap());
+        // A horizontal List's height is its content's, so a view inside it takes its height from the page.
+        assert_eq!(axes("root/List0"), (true, false));
+        assert_eq!(axes("root/List1"), (true, true));
+        assert_eq!(axes("root"), (false, false), "a Column is no container");
+        assert_eq!(axes("root/NavigationSplitView0/Column0"), (true, true), "a split view's column is one, sized by the split");
+    }
+
+    /// Pictures laid out by GPUI as a scrolling page lays them out: a 256 px one, resizable and scaledToFit in a frame of
+    /// maxWidth 64, and its node, are 64 tall; a 486x1018 one in frame maxWidth and maxHeight infinity inside a 240x160
+    /// box draws whole, 160 tall.
+    #[gpui::test]
+    fn a_fitted_image_and_its_frame_take_the_fitted_size(cx: &mut gpui::TestAppContext) {
+        type Seen = Rc<RefCell<HashMap<&'static str, (f32, f32)>>>;
+        struct Page(Seen);
+        fn probe(seen: &Seen, name: &'static str) -> impl IntoElement {
+            let seen = seen.clone();
+            gpui::canvas(move |b, _, _| { seen.borrow_mut().insert(name, (f32::from(b.size.width), f32::from(b.size.height))); }, |_, _, _, _| {}).absolute().top_0().left_0().size_full()
+        }
+        const ENV: Env = Env { color: 0, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false };
+        /// The Image as `Draw` builds it, `resizable` then `scaledToFit`, in a frame of `d`, in its node's wrapper.
+        fn picture(seen: &Seen, name: &'static str, natural: (f32, f32), d: serde_json::Value) -> gpui::Div {
+            let naturals = Rc::new(RefCell::new(HashMap::new()));
+            let stretch = Proportioned { id: name.into(), key: None, child: Some(div().size_full().relative().child(probe(seen, name)).into_any_element()),
+                natural: Natural::Known(natural), ratio: None, mode: ContentMode::Stretch, naturals: naturals.clone() };
+            let fit = Proportioned { id: format!("{name}-fit").into(), key: Some(name.into()), child: Some(div().size_full().flex().flex_col().items_center().justify_center().child(stretch).into_any_element()),
+                natural: Natural::Known(natural), ratio: None, mode: ContentMode::Fit, naturals };
+            let fills = d.get("maxHeight").is_some();
+            let framed = frame(d.as_object().unwrap(), fit.into_any_element(), ENV, false, true, fills);
+            let node = greedy(div().relative().flex().flex_col().items_start(), ENV);
+            if fills { tall(node, ENV) } else { node }.child(framed)
+        }
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let icon = picture(&self.0, "icon", (256., 256.), serde_json::json!({"maxWidth": 64})).child(probe(&self.0, "node"));
+                let tall_one = div().w(px(240.)).h(px(160.)).flex().flex_col().items_start()
+                    .child(picture(&self.0, "tall", (486., 1018.), serde_json::json!({"maxWidth": "infinity", "maxHeight": "infinity", "alignment": "center"})));
+                // In a scrolling page, as the gallery is, its column has no height to offer.
+                div().id("page").size_full().overflow_y_scroll().child(div().w(px(400.)).flex().flex_col().items_start().child(icon).child(tall_one))
+            }
+        }
+        let seen: Seen = Rc::default();
+        let (_, cx) = cx.add_window_view(|_, _| Page(seen.clone()));
+        for _ in 0..3 {
+            cx.update(|window, cx| window.draw(cx).clear());
+        }
+        let seen = seen.borrow();
+        assert_eq!(seen.get("icon"), Some(&(64., 64.)), "{seen:?}");
+        assert_eq!(seen.get("node").map(|s| s.1), Some(64.), "{seen:?}");
+        let (w, h) = seen["tall"];
+        assert!((h - 160.).abs() < 0.5 && (w - 160. * 486. / 1018.).abs() < 0.5, "{seen:?}");
+    }
+
+    #[test]
+    fn aspect_ratio_reads_swiftuis_arguments() {
+        assert_eq!(aspect_ratio(&serde_json::json!({"contentMode": "fill"})), Some((None, ContentMode::Fill)));
+        assert_eq!(aspect_ratio(&serde_json::json!({"ratio": 1.5, "contentMode": "fit"})), Some((Some(1.5), ContentMode::Fit)));
+        assert_eq!(aspect_ratio(&serde_json::json!({"ratio": 0})), None);
+        assert_eq!(aspect_ratio(&serde_json::json!({"contentMode": "cover"})), None);
+    }
 
     #[test]
     fn a_button_takes_the_width_when_its_label_does() {
@@ -929,7 +1659,11 @@ mod tests {
             b.props.insert("child".into(), child.to_json());
             b
         };
-        for (label, wide_label) in [(node("Image", serde_json::json!({ "url": "file:///a.png" })), true), (node("Text", serde_json::json!({ "text": "Delete" })), false)] {
+        for (label, wide_label) in [
+            (node("Image", serde_json::json!({ "url": "file:///a.png", "modifiers": [{ "resizable": true }] })), true),
+            (node("Image", serde_json::json!({ "url": "file:///a.png" })), false),
+            (node("Text", serde_json::json!({ "text": "Delete" })), false),
+        ] {
             let mut tree = ViewTree::new();
             tree.reconcile(&button(label));
             let root = tree.root().unwrap();
@@ -946,7 +1680,7 @@ mod tests {
     #[test]
     fn a_lazy_list_keeps_its_rows_by_id_and_splices_the_rest() {
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let mut l = LazyList { state: gpui::ListState::new(0, gpui::ListAlignment::Top, px(OVERDRAW)), ids: vec![], target: None, spacing: 0., env: Env { color: 0, size: 0., disabled: false, in_row: false, in_form: false, plain_fields: false }, revision: None };
+        let mut l = LazyList { state: gpui::ListState::new(0, gpui::ListAlignment::Top, px(OVERDRAW)), ids: vec![], target: None, spacing: 0., env: Env { color: 0, size: 0., disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false }, revision: None };
         l.sync(ids(&["a", "b", "c"]), (1, 0));
         assert_eq!(l.state.item_count(), 3);
         l.sync(ids(&["a", "x", "y", "c"]), (2, 0));
@@ -1024,24 +1758,69 @@ mod tests {
         (comps, mods)
     }
 
-    /// A dropped view keeps its move while the script's answer is on its way, and gives it up once the modifiers change.
+    /// A drag's value carries SwiftUI's location, start location, translation and velocity; the speed is over 16 ms or more and zero after a rest.
     #[test]
-    fn a_dragged_view_keeps_its_move_until_the_script_answers() {
-        let raised_under = Some(serde_json::json!([{"offset": {"x": 0, "y": 0}}]));
-        let m = super::DragMove { by: gpui::point(px(40.), px(12.)), answered: raised_under.clone(), ..Default::default() };
-        assert!(!m.answered_by(&raised_under), "the same modifiers: no answer yet");
-        assert!(m.answered_by(&Some(serde_json::json!([{"offset": {"x": 40, "y": 12}}]))), "a new offset answers");
-        let pressed = super::DragMove { from: Some(gpui::point(px(5.), px(5.))), ..m };
-        assert!(!pressed.answered_by(&None), "a press that is down keeps its move");
-        assert!(!super::DragMove::default().answered_by(&None), "a view never released has nothing to give up");
+    fn a_drag_value_is_swiftuis() {
+        let at = |x: f32, y: f32| gpui::point(px(x), px(y));
+        let mut p = super::Press::down(at(30., 40.), at(10., 10.));
+        let t0 = p.sample.unwrap().1;
+        p.track(at(30., 40.), t0 + std::time::Duration::from_millis(5));
+        assert_eq!(p.velocity, (0., 0.), "under 16 ms is not sampled");
+        p.track(at(80., 40.), t0 + std::time::Duration::from_millis(50));
+        let v = p.value(at(30., 40.), at(80., 60.), at(10., 10.), t0 + std::time::Duration::from_millis(60));
+        assert_eq!(v["startLocation"], serde_json::json!({"x": 20.0, "y": 30.0}));
+        assert_eq!(v["location"], serde_json::json!({"x": 70.0, "y": 50.0}));
+        assert_eq!(v["translation"], serde_json::json!({"width": 50.0, "height": 20.0}));
+        assert!((v["velocity"]["width"].as_f64().unwrap() - 1000.).abs() < 1., "50 pt over 50 ms: {v}");
+        let rested = p.value(at(30., 40.), at(80., 60.), at(10., 10.), t0 + std::time::Duration::from_millis(300));
+        assert_eq!(rested["velocity"], serde_json::json!({"width": 0.0, "height": 0.0}), "a rest of over 100 ms stops it");
+    }
+
+    /// A gesture modifier is one gesture whose closures are action tables.
+    #[test]
+    fn a_gesture_reads_swiftui_arguments() {
+        let g = |v: Json| super::gesture_of(&v).map(|(k, g)| (k.to_owned(), g.clone()));
+        assert_eq!(g(serde_json::json!({"DragGesture": {"onEnded": {"type": "e"}}})).map(|g| g.0).as_deref(), Some("DragGesture"));
+        assert!(g(serde_json::json!({"DragGesture": {}, "RotateGesture": {}})).is_none(), "two gestures in one modifier");
+        let has = |v: Json| super::has_closure(&v, &["onChanged", "onEnded"]);
+        assert!(has(serde_json::json!({"onChanged": {"type": "c"}})) && has(serde_json::json!({"onEnded": {"type": "e"}})));
+        assert!(!has(serde_json::json!({"minimumDistance": 4})), "no closure");
+        assert!(!has(serde_json::json!({"onChanged": {"type": "c"}, "onEnded": 3})), "a closure that is not an action");
+    }
+
+    /// Traits are SwiftUI's names, alone or in a list, and give the role of the first one VoiceOver announces.
+    #[test]
+    fn accessibility_traits_are_swiftuis() {
+        let t = |v: Json| super::a11y_traits(&v).map(|t| t.into_iter().map(str::to_owned).collect::<Vec<_>>());
+        assert_eq!(t(serde_json::json!("isButton")), Some(vec!["isButton".to_owned()]));
+        assert_eq!(t(serde_json::json!(["isHeader", "isSelected"])), Some(vec!["isHeader".to_owned(), "isSelected".to_owned()]));
+        assert_eq!(t(serde_json::json!(["isButton", "isFancy"])), None, "a name SwiftUI lacks");
+        assert_eq!(t(serde_json::json!(3)), None);
+        assert_eq!(super::a11y_role(&["isButton", "isModal"]), Some(gpui::Role::Dialog));
+        assert_eq!(super::a11y_role(&["isSelected", "playsSound"]), None, "no role in those");
+    }
+
+    /// A tap gesture reads SwiftUI's count (1 when absent) and refuses an argument SwiftUI has no overload for.
+    #[test]
+    fn a_tap_gesture_reads_swiftui_arguments() {
+        let j = |v: Json| super::tap_count(&v, "action");
+        assert_eq!(j(serde_json::json!({"action": {"type": "t"}})), Some(1));
+        assert_eq!(j(serde_json::json!({"count": 2, "action": {"type": "t"}})), Some(2));
+        assert_eq!(j(serde_json::json!({"count": 0, "action": {"type": "t"}})), None, "a count below 1");
+        assert_eq!(j(serde_json::json!({"count": 2.0, "action": {"type": "t"}})), Some(2), "a whole count sent as a float");
+        assert_eq!(j(serde_json::json!({"count": 1.5, "action": {"type": "t"}})), None, "a count that is not whole");
+        assert_eq!(j(serde_json::json!({"count": 2})), None, "no action");
+        assert!(super::taps(1, 1) && super::taps(3, 1), "a single tap takes every click of a quick run");
+        assert!(!super::taps(1, 2) && super::taps(2, 2) && !super::taps(3, 2) && super::taps(4, 2), "a double tap takes the second and fourth");
     }
 
     /// A press moves its view only past SwiftUI's 10 pt, so a click that wobbles a few points stays a click.
     #[test]
     fn a_press_drags_only_past_ten_points() {
-        assert!(!super::drag_started(gpui::point(px(3.), px(4.))), "5 pt is still a click");
-        assert!(!super::drag_started(gpui::point(px(-7.), px(7.))), "9.9 pt is still a click");
-        assert!(super::drag_started(gpui::point(px(6.), px(8.))), "10 pt starts the drag");
+        assert!(!super::drag_started(gpui::point(px(3.), px(4.)), 10.), "5 pt is still a click");
+        assert!(!super::drag_started(gpui::point(px(-7.), px(7.)), 10.), "9.9 pt is still a click");
+        assert!(super::drag_started(gpui::point(px(6.), px(8.)), 10.), "10 pt starts the drag");
+        assert!(super::drag_started(gpui::point(px(3.), px(4.)), 5.), "a minimumDistance of 5 starts at 5 pt");
     }
 
     /// The gallery shows every component and modifier this client draws, and names nothing else
