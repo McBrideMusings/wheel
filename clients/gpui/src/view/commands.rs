@@ -806,6 +806,9 @@ impl Client {
     }
     /// Open the New Space folder picker to choose the folder empty pane `pane` is about to open in.
     pub fn pick_pane_folder(&mut self, pane: &str) {
+        if !self.server_has("pane_set_dir") {
+            return;
+        }
         self.open_new_space_palette();
         self.folder_target = Some(pane.to_owned());
     }
