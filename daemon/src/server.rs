@@ -3889,11 +3889,14 @@ struct FeedAddress {
 }
 
 /// Send a feed subscriber its value, then each change until the connection or the feed ends. The
-/// subscription lives as long as this task: aborting it unsubscribes.
+/// subscription lives as long as this task: aborting it unsubscribes. The reply (with the
+/// subscribe's `req`) carries the feed's value: with `value` None the backend has published
+/// nothing yet, so the reply waits for its first `feed/update`, as a reader that drew the empty
+/// placeholder would take it for the feed's value (a pane shot cut before the posts arrive).
 async fn forward_feed(
     state: &AppState,
     subscription: crate::backends::Subscription,
-    (value, stale): (serde_json::Value, bool),
+    (value, stale): (Option<serde_json::Value>, bool),
     mut rx: broadcast::Receiver<crate::backends::Update>,
     mut grants: broadcast::Receiver<()>,
     at: FeedAddress,
@@ -3909,8 +3912,12 @@ async fn forward_feed(
         patch,
         stale,
     };
-    if out.send(msg(at.req, Some(value), None, stale)).await.is_err() {
-        return;
+    // The reply's `req`, until the reply is sent.
+    let mut reply = at.req;
+    if let Some(value) = value {
+        if out.send(msg(reply.take(), Some(value), None, stale)).await.is_err() {
+            return;
+        }
     }
     loop {
         let next = tokio::select! {
@@ -3930,15 +3937,16 @@ async fn forward_feed(
             update = rx.recv() => update,
         };
         let next = match next {
-            Ok(Update::Value(value)) => msg(None, Some(value), None, false),
-            Ok(Update::Patch(patch)) => msg(None, None, Some(patch), false),
-            Ok(Update::Stale(value)) => msg(None, Some(value), None, true),
-            Err(broadcast::error::RecvError::Lagged(_)) => {
-                // A fresh value and a fresh receiver taken together: the old receiver would
-                // replay patches the value already holds.
+            Ok(Update::Value(value)) => msg(reply.take(), Some(value), None, false),
+            Ok(Update::Patch(patch)) if reply.is_none() => msg(None, None, Some(patch), false),
+            Ok(Update::Stale(value)) => msg(reply.take(), Some(value), None, true),
+            // The reply carries a whole value, never a patch; and a reader that fell behind takes
+            // a fresh value and a fresh receiver together, as the old one would replay patches
+            // the value already holds.
+            Ok(Update::Patch(_)) | Err(broadcast::error::RecvError::Lagged(_)) => {
                 let (value, stale, fresh) = subscription.resync();
                 rx = fresh;
-                msg(None, Some(value), None, stale)
+                msg(reply.take(), Some(value), None, stale)
             }
             Err(broadcast::error::RecvError::Closed) => return,
         };
@@ -4449,6 +4457,40 @@ fn svg_image(req: u64, svg: &str, scale: f32, dir: &std::path::Path) -> ServerMs
 mod tests {
     use super::*;
     use wheel_proto::{NewPaneKind, Node, PluginPaneRef};
+
+    #[tokio::test]
+    async fn a_feed_subscribe_is_answered_with_the_backends_first_value_not_the_empty_one() {
+        let base = tempfile::tempdir().unwrap();
+        let state = AppState::new("/dev/null".into(), "t".into(), base.path().join("inst"), "/bin/false".into());
+        let hub = &state.backends.hub;
+        let params = serde_json::json!({});
+        let (subscription, value, stale, rx) = hub.subscribe("src", "posts", &params, None);
+        let grants = state.grants_changed.subscribe();
+        let (out, mut sent) = mpsc::channel(8);
+        let at = FeedAddress { req: Some(7), pane: "p1".into(), feed: "feed.posts".into(), params: params.clone() };
+        let forward = {
+            let state = state.clone();
+            tokio::spawn(async move { forward_feed(&state, subscription, (value, stale), rx, grants, at, out).await })
+        };
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), sent.recv()).await.is_err(),
+            "no reply before the backend sends the feed's value"
+        );
+        let posts = serde_json::json!({"posts": [{"id": 1}]});
+        hub.apply("src", "posts", &params, crate::backends::Update::Value(posts.clone())).unwrap();
+        match tokio::time::timeout(Duration::from_secs(5), sent.recv()).await.unwrap().unwrap() {
+            ServerMsg::FeedUpdate { req, value, stale, .. } => {
+                assert_eq!((req, value, stale), (Some(7), Some(posts), false), "the reply carries the first value");
+            }
+            other => panic!("expected the reply, got {other:?}"),
+        }
+        hub.apply("src", "posts", &params, crate::backends::Update::Value(serde_json::json!({"posts": []}))).unwrap();
+        match tokio::time::timeout(Duration::from_secs(5), sent.recv()).await.unwrap().unwrap() {
+            ServerMsg::FeedUpdate { req, .. } => assert_eq!(req, None, "later changes are not the reply"),
+            other => panic!("expected a change, got {other:?}"),
+        }
+        forward.abort();
+    }
 
     #[test]
     fn a_drawing_is_kept_once_under_its_bytes_and_the_folder_keeps_the_newest() {

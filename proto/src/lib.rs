@@ -2844,7 +2844,9 @@ pub enum ServerMsg {
     },
     /// A change to a feed a pane reads (`feed_subscribe`): the whole new `value`, or `patch`, an
     /// RFC 6902 JSON Patch to apply to the value the pane holds. The reply to `feed_subscribe`
-    /// (with its `req`) always carries `value`. `stale: true` (with `value`, the last one the
+    /// (with its `req`) always carries `value`: the feed's value, so for a backend feed nobody
+    /// read yet it comes when the backend sends its first `feed/update`, or at once, stale, while
+    /// the backend is down. `stale: true` (with `value`, the last one the
     /// backend sent) says the backend that publishes the feed is down; a `feed_update` without
     /// `stale` is fresh. `PROTOCOL_VERSION` 36; `stale` 38.
     FeedUpdate {
