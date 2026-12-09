@@ -229,6 +229,27 @@ async fn layout(d: &Daemon) -> serde_json::Value {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_space_starts_in_home_unless_given_a_dir_and_a_split_pane_starts_where_its_pane_is() {
+    let d = daemon().await;
+    let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+    let dir = dir.to_str().unwrap();
+    ok(&d, &["space", "new"]).await;
+    let l = layout(&d).await;
+    let home = l["spaces"][0]["root"]["cwd"].as_str().unwrap().to_string();
+    assert_eq!(home, std::env::var("HOME").map(|h| std::fs::canonicalize(h).unwrap().display().to_string()).unwrap());
+    assert_eq!(l["spaces"][0]["name"], "Space 1");
+    ok(&d, &["space", "new", "--dir", dir]).await;
+    let l = layout(&d).await;
+    let there = l["spaces"][1]["root"]["id"].as_str().unwrap().to_string();
+    assert_eq!(l["spaces"][1]["root"]["cwd"], dir);
+    let split = ok(&d, &["pane", "split", &there, "right"]).await;
+    let l = layout(&d).await;
+    let beside = l["spaces"][1]["root"]["b"]["cwd"].clone();
+    assert!(l["spaces"][1]["root"]["b"]["id"] == split.as_str());
+    assert_eq!(beside, dir, "the split pane starts where the pane it was split from is");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn space_ls_json_is_a_flat_array_of_id_name_cwd_status_and_pane_ids() {
     let d = daemon().await;
     let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
@@ -272,7 +293,7 @@ async fn space_and_pane_commands_print_ids_and_change_the_layout() {
     let l = layout(&d).await;
     assert!(l.get("active").is_none(), "wheeld keeps no active space");
     assert_eq!(l["spaces"][0]["name"], "proj");
-    assert_eq!(l["spaces"][0]["cwd"], dir);
+    assert_eq!(l["spaces"][0]["root"]["cwd"], dir);
     let first = l["spaces"][0]["root"]["id"].as_str().unwrap().to_string();
     assert_eq!(l["spaces"][0]["root"]["kind"], "empty");
 

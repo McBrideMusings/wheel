@@ -490,15 +490,62 @@ pub(crate) fn home_dir() -> String {
     crate::dirs::expand_home("~")
 }
 
-/// The directory a request about a space as a whole reads: its first pane's, else home. The space
-/// holds none of its own.
+/// The folders that hold a wheeld's machine-wide `wheel.toml` (the instance directory). That file is
+/// never a project's, so the walk up from a pane's folder passes it by.
+static MACHINE_FOLDERS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+pub(crate) fn note_machine_folder(dir: &Path) {
+    let mut folders = MACHINE_FOLDERS.lock().unwrap();
+    if !folders.iter().any(|d| d == dir) {
+        folders.push(dir.to_path_buf());
+    }
+}
+
+/// `path` with symlinks resolved as far as it exists: the nearest existing ancestor resolved, the
+/// rest kept, so a folder made later still compares equal to the resolved folders above it.
+fn resolve_existing(path: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    for ancestor in path.ancestors() {
+        if let Ok(real) = std::fs::canonicalize(ancestor) {
+            return rest.iter().rev().fold(real, |p, part| p.join(part));
+        }
+        if let Some(name) = ancestor.file_name() {
+            rest.push(name.to_owned());
+        }
+    }
+    path.to_path_buf()
+}
+
+/// The project a directory belongs to: the folder holding the nearest `wheel.toml` at or above it,
+/// else the git root above it, else the directory itself (which has no `wheel.toml`, so only the
+/// machine's artifacts and plugins apply there).
+pub(crate) fn project_root(dir: &str) -> String {
+    let resolved = resolve_existing(Path::new(dir));
+    let start = resolved.as_path();
+    let up = || start.ancestors();
+    let machine = MACHINE_FOLDERS.lock().unwrap().clone();
+    up().find(|d| d.join("wheel.toml").is_file() && !machine.iter().any(|m| m == d))
+        .or_else(|| up().find(|d| d.join(".git").exists()))
+        .unwrap_or(start)
+        .display()
+        .to_string()
+}
+
+/// The project a request reads. The space holds no directory: a request about the space as a whole
+/// reads the project of its first pane's folder (home when it has none), and a request about one
+/// pane reads that pane's.
 pub(crate) trait SpaceDir {
     fn dir(&self) -> String;
+    fn pane_project(&self, pane: &str) -> String;
 }
 
 impl SpaceDir for SpaceInfo {
     fn dir(&self) -> String {
-        self.first_cwd().map_or_else(home_dir, str::to_string)
+        project_root(self.first_cwd().unwrap_or(&home_dir()))
+    }
+
+    fn pane_project(&self, pane: &str) -> String {
+        self.pane_cwd(pane).map_or_else(|| self.dir(), project_root)
     }
 }
 
@@ -800,6 +847,22 @@ impl AppState {
         let spaces = self.spaces.lock().unwrap();
         let space = &spaces.spaces[spaces.holding(pane)?];
         Ok(space.pane_cwd(pane).map_or_else(home_dir, str::to_string))
+    }
+
+    /// The project `pane` is in: the nearest `wheel.toml`, else the git root, above its directory.
+    pub(crate) fn pane_project(&self, pane: &str) -> Result<String, String> {
+        self.pane_dir(pane).map(|d| project_root(&d))
+    }
+
+    /// The project of `pane` when it is one `space` holds, else `fallback`: a pane named beside
+    /// another space's id is not the one asked about.
+    pub(crate) fn project_of(&self, space: &str, pane: Option<&str>, fallback: String) -> Result<String, String> {
+        let Some(pane) = pane else { return Ok(fallback) };
+        let held = {
+            let spaces = self.spaces.lock().unwrap();
+            spaces.holding(pane).ok().map(|i| spaces.spaces[i].id == space)
+        };
+        if held == Some(true) { self.pane_project(pane) } else { Ok(fallback) }
     }
 
     /// Store `dir` as the directory of `pane`, which is where it already is: a terminal's shell
@@ -1993,7 +2056,7 @@ impl AppState {
         let mut watching = None;
         let new = match (kind, artifact) {
             (NewPaneKind::Web, Some(name)) => {
-                let cwd = self.pane_dir(pane)?;
+                let cwd = self.pane_project(pane)?;
                 let artifact = self.pane_artifact_ref(scope, &name, &cwd)?;
                 // An entry that names a page rather than a folder opens a browser pane on it; a
                 // web pane cannot show http from its own origin (ADR-0005).
@@ -2024,7 +2087,7 @@ impl AppState {
                 let Some(PluginPaneRef { plugin, pane: plugin_pane }) = plugin else {
                     return Err("a plugin pane needs plugin, a plugin's id and the id of its pane".into());
                 };
-                let cwd = self.pane_dir(pane)?;
+                let cwd = self.pane_project(pane)?;
                 let state = self.me.upgrade().ok_or("wheeld is shutting down")?;
                 let (check_plugin, check_pane) = (plugin.clone(), plugin_pane.clone());
                 tokio::task::spawn_blocking(move || state.plugin_check(&cwd, &check_plugin, &check_pane))
@@ -3681,7 +3744,7 @@ fn saved_place(space: &SpaceInfo, pane: &str) -> wheel_proto::AgentPlace {
 pub(crate) fn shown_in<'a>(spaces: &'a Spaces, pane: &str) -> Option<(&'a SpaceInfo, &'a PaneKind, String)> {
     let (shown, kind) = wheel_proto::shown_pane(&spaces.spaces, pane)?;
     let space = spaces.spaces.iter().find(|s| s.site_of(shown).is_some())?;
-    Some((space, kind, space.pane_cwd(shown).map_or_else(|| space.dir(), str::to_string)))
+    Some((space, kind, space.pane_project(shown)))
 }
 
 /// Keep `space.frames` true to its trees: drop the frames of panes the space no longer holds, and
@@ -3789,6 +3852,27 @@ fn save(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_project_is_the_nearest_wheel_toml_else_the_git_root_else_the_folder() {
+        let root = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("wheel-project-{}", std::process::id()));
+        let repo = root.join("repo");
+        let nested = repo.join("a/b");
+        let apps = repo.join("apps/web");
+        let bare = root.join("bare");
+        for d in [&nested, &apps, &bare] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::write(repo.join("apps/wheel.toml"), "").unwrap();
+        let of = |d: &std::path::Path| super::project_root(&d.display().to_string());
+        assert_eq!(of(&nested), repo.display().to_string(), "the git root when no wheel.toml is above");
+        assert_eq!(of(&apps), repo.join("apps").display().to_string(), "the nearest wheel.toml wins over the git root");
+        std::fs::write(repo.join("wheel.toml"), "").unwrap();
+        assert_eq!(of(&nested), repo.display().to_string());
+        assert_eq!(of(&bare), bare.display().to_string(), "neither: the folder itself");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     use super::*;
 
     fn leaf(id: &str) -> Node {

@@ -237,10 +237,11 @@ fn resolve_all(
 
 impl AppState {
     /// A space's buttons now: the merged entries with the state each last printed.
-    pub(crate) fn title_buttons(&self, space: &str) -> Result<Vec<TitleButtonInfo>, String> {
+    pub(crate) fn title_buttons(&self, space: &str, pane: Option<&str>) -> Result<Vec<TitleButtonInfo>, String> {
         let Some((id, cwd)) = self.settings_space(Some(space))? else {
             return Err(format!("no space {space}"));
         };
+        let cwd = self.project_of(&id, pane, cwd)?;
         let entries = resolve(&self.machine_file(), &cwd);
         let buttons = self.title_buttons.lock().unwrap();
         Ok(entries
@@ -315,10 +316,11 @@ impl AppState {
     /// Run button `id`'s `command` in the space's directory, detached; its exit is logged. Refused
     /// for a button with no command, one its `state` printed `enabled: false` for, and one whose
     /// command is still running.
-    pub(crate) fn title_button_press(&self, space: &str, id: &str) -> Result<(), String> {
+    pub(crate) fn title_button_press(&self, space: &str, pane: Option<&str>, id: &str) -> Result<(), String> {
         let Some((space_id, cwd)) = self.settings_space(Some(space))? else {
             return Err(format!("no space {space}"));
         };
+        let cwd = self.project_of(&space_id, pane, cwd)?;
         let entry = resolve(&self.machine_file(), &cwd)
             .into_iter()
             .find(|e| e.id == id && !e.hidden)

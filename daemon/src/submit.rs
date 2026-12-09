@@ -58,7 +58,7 @@ impl AppState {
             .iter()
             .find_map(|s| match crate::spaces::space_find(s, pane) {
                 Some(PaneKind::Web { artifact, .. }) => {
-                    Some((artifact.clone(), s.dir(), s.id.clone()))
+                    Some((artifact.clone(), s.pane_project(pane), s.id.clone()))
                 }
                 _ => None,
             })

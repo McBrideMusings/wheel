@@ -1762,6 +1762,9 @@ pub enum ClientMsg {
         /// Whose directory the `project` root sits under; required unless the caller names it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         space: Option<String>,
+        /// The pane the request is about: its folder's project holds the entry, ahead of `space`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
         /// The folder to make, as an absolute path. With none, the scope's default: the space's
         /// `.wheel/artifacts/<name>`, or the instance directory's `artifacts/<name>`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1808,6 +1811,10 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
         space: String,
+        /// The pane the buttons are for (the focused one): its folder's project holds the file.
+        /// Without it, the space's first pane's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
     },
     /// A press of title-row button `id` in `space`: wheeld runs its `command` in the space's
     /// directory. Refused for an id with no command.
@@ -1815,6 +1822,9 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
         space: String,
+        /// The pane the press is for: its project's button runs in that project's folder.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
         id: String,
     },
     /// The groups a `[streams]` table names for `space`, project over machine, with each source,
@@ -1929,6 +1939,13 @@ pub enum ClientMsg {
         req: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         space: Option<String>,
+        /// The pane the list is for: its folder's project. Ahead of `space`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+        /// A folder the list is for, ahead of `pane` and `space`: what an empty pane lists for the
+        /// folder it is about to open in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dir: Option<String>,
     },
     /// The script the plugin pane or agent pane `pane` shows, read off disk now. Replies `plugin_source`.
     /// `pane` may be a view's address ([`ViewInfo::address`]) in place of a pane id, here and in
@@ -2036,6 +2053,12 @@ pub enum ClientMsg {
         req: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         space: Option<String>,
+        /// The pane the request is about: its folder's project holds the entry, ahead of `space`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+        /// A folder the list is for, ahead of `pane` and `space`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dir: Option<String>,
     },
     /// Register a page that already exists, wherever it is, as an artifact: write its entry into
     /// the scope's `wheel.toml` and touch nothing in its folder. `path` is absolute and names a
@@ -2054,6 +2077,9 @@ pub enum ClientMsg {
         /// Whose `wheel.toml` holds a `project` entry; required.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         space: Option<String>,
+        /// The pane the request is about: its folder's project holds the entry, ahead of `space`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
         /// One sentence saying what the page is for.
@@ -2077,6 +2103,9 @@ pub enum ClientMsg {
         scope: Option<ArtifactScope>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         space: Option<String>,
+        /// The pane the request is about: its folder's project holds the entry, ahead of `space`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
     },
     /// Make an ad hoc artifact permanent in scope `to`: its entry is rewritten there with no
     /// `ends_with_pane` and no `expires_at`, and a project-or-machine move
@@ -2093,6 +2122,9 @@ pub enum ClientMsg {
         scope: Option<ArtifactScope>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         space: Option<String>,
+        /// The pane the request is about: its folder's project holds the entry, ahead of `space`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
         /// The pane asking, so a client shows the request on it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<String>,
@@ -2138,6 +2170,9 @@ pub enum ClientMsg {
         scope: Option<ArtifactScope>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         space: Option<String>,
+        /// The pane the request is about: its folder's project holds the entry, ahead of `space`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
     },
     /// Run the refresh command of the artifact web pane `pane` shows, now. Waits for the run and
     /// replies `refresh` with the runner and that run. Refused when the pane shows no

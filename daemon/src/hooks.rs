@@ -258,7 +258,7 @@ impl AppState {
             crate::spaces::agent_panes(s)
                 .into_iter()
                 .find(|p| p.agent == agent)
-                .map(|p| (s.id.clone(), p.pane, s.dir()))
+                .map(|p| { let dir = s.pane_project(&p.pane); (s.id.clone(), p.pane, dir) })
         })
     }
 

@@ -3401,6 +3401,12 @@ async fn default_space(conn: &mut Conn, space: Option<String>) -> Result<Option<
     }
 }
 
+/// The pane that runs this command: its folder names the project an artifact verb reads. A
+/// `--space` naming another space than the pane's wins at the daemon.
+fn calling_pane() -> Option<String> {
+    std::env::var("WHEEL_PANE").ok().filter(|p| !p.is_empty())
+}
+
 /// `--space` when it names one, else `WHEEL_SPACE` when it names one.
 fn given_space(flag: Option<String>, env: Option<String>) -> Option<String> {
     flag.filter(|s| !s.is_empty()).or_else(|| env.filter(|s| !s.is_empty()))
@@ -4829,6 +4835,7 @@ async fn artifact_new(
         name,
         scope,
         space,
+        pane: calling_pane(),
         path: path.map(|p| p.display().to_string()),
         ends_with_pane,
         expires_in,
@@ -5150,6 +5157,7 @@ async fn artifact_add(
         name,
         scope,
         space,
+        pane: calling_pane(),
         title,
         description,
         command,
@@ -5180,6 +5188,7 @@ async fn artifact_remove(
         name,
         scope,
         space,
+        pane: calling_pane(),
     })
     .await?;
     println!("{}", was.dir);
@@ -5208,6 +5217,7 @@ async fn artifact_promote(
         to,
         scope,
         space,
+        pane: calling_pane(),
         from,
     };
     // A person answers the request, so wait as long as the daemon keeps it open.
@@ -5508,7 +5518,7 @@ fn print_changed(key: &str, all: &[SettingInfo], json: bool) -> Result<(), Fail>
 async fn plugin_ls(conn: &mut Conn, space: Option<String>, json: bool) -> Result<(), Fail> {
     let req = conn.req();
     let ServerMsg::Plugins { plugins, .. } = conn
-        .call(ClientMsg::PluginLs { req: Some(req), space }, req)
+        .call(ClientMsg::PluginLs { req: Some(req), space, pane: calling_pane(), dir: None }, req)
         .await?
     else {
         return Err(Fail::Other("unexpected reply to plugin_ls".into()));
@@ -5612,7 +5622,7 @@ async fn plugin_restart(conn: &mut Conn, plugin: String, space: Option<String>) 
     )
     .await?;
     let req = conn.req();
-    let pid = match conn.call(ClientMsg::PluginLs { req: Some(req), space }, req).await? {
+    let pid = match conn.call(ClientMsg::PluginLs { req: Some(req), space, pane: calling_pane(), dir: None }, req).await? {
         ServerMsg::Plugins { plugins, .. } => plugins
             .iter()
             .find(|p| p.id == plugin)
@@ -5730,6 +5740,8 @@ async fn artifact_ls(
             ClientMsg::ArtifactLs {
                 req: Some(req),
                 space,
+                pane: calling_pane(),
+                dir: None,
             },
             req,
         )
@@ -5768,6 +5780,7 @@ async fn artifact_show(
         name,
         scope,
         space,
+        pane: calling_pane(),
     })
     .await?;
     if json {
@@ -7761,7 +7774,7 @@ async fn run() -> ExitCode {
                     .ok_or_else(|| Fail::Other("title ls needs --space".into()))?;
                 let req = conn.req();
                 let ServerMsg::TitleButtons { buttons, .. } = conn
-                    .call(ClientMsg::TitleButtonLs { req: Some(req), space }, req)
+                    .call(ClientMsg::TitleButtonLs { req: Some(req), space, pane: calling_pane() }, req)
                     .await?
                 else {
                     return Err(Fail::Other("unexpected reply to title ls".into()));
@@ -7787,7 +7800,7 @@ async fn run() -> ExitCode {
                     .await?
                     .ok_or_else(|| Fail::Other("title press needs --space".into()))?;
                 let req = conn.req();
-                conn.call(ClientMsg::TitleButtonPress { req: Some(req), space, id }, req)
+                conn.call(ClientMsg::TitleButtonPress { req: Some(req), space, pane: calling_pane(), id }, req)
                     .await?;
                 Ok(())
             }

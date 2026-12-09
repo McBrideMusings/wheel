@@ -45,7 +45,7 @@ impl AppState {
                 };
                 let (artifact, cwd, space) = match space {
                     Some(space) => {
-                        let cwd = self.artifact_space(Some(&space))?;
+                        let cwd = self.artifact_space(crate::artifacts::Place { space: Some(&space), ..Default::default() })?;
                         let artifact = self.artifact_ref(None, &name, &cwd)?;
                         let space = (artifact.scope() == ArtifactScope::Project).then_some(space);
                         (artifact, cwd, space)
@@ -103,7 +103,7 @@ impl AppState {
             self.spaces.lock().unwrap().spaces.iter().find_map(
                 |s| match crate::spaces::space_find(s, id) {
                     Some(wheel_proto::PaneKind::Web { artifact, .. }) => {
-                        Some((artifact.clone(), s.pane_cwd(id).map_or_else(|| s.dir(), str::to_string)))
+                        Some((artifact.clone(), s.pane_project(id)))
                     }
                     _ => None,
                 },

@@ -1679,7 +1679,7 @@ async fn an_entry_serves_a_page_from_anywhere_and_nothing_outside_its_folder() {
             req: Some(11),
             name: "course".into(),
             scope: None,
-            space: None,
+            space: None, pane: None,
         },
     )
     .await;
@@ -1766,7 +1766,7 @@ async fn an_existing_page_is_registered_and_removed_without_touching_it() {
         path: path.display().to_string(),
         name: None,
         scope,
-        space: None,
+        space: None, pane: None,
         title: None,
         description: None,
         command: None,
@@ -1814,7 +1814,7 @@ async fn an_existing_page_is_registered_and_removed_without_touching_it() {
             path: course.join("sheet.html").display().to_string(),
             name: None,
             scope: None,
-            space: None,
+            space: None, pane: None,
             title: title.map(str::to_string),
             description: None,
             command: command.map(str::to_string),
@@ -1874,7 +1874,7 @@ async fn an_existing_page_is_registered_and_removed_without_touching_it() {
             path: course.join("sheet.html").display().to_string(),
             name: None,
             scope: Some(ArtifactScope::Machine),
-            space: None,
+            space: None, pane: None,
             title: Some("Interview sheet".into()),
             description: Some("  The interview sheet a candidate fills in.  ".into()),
             command: Some("true".into()),
@@ -1918,7 +1918,7 @@ async fn an_existing_page_is_registered_and_removed_without_touching_it() {
         req: Some(32),
         name: name.into(),
         scope: None,
-        space: None,
+        space: None, pane: None,
     };
     // Every connection is told the entry is gone, with the space directory a client needs to name
     // the browser storage the page kept.
@@ -1956,7 +1956,7 @@ async fn an_existing_page_is_registered_and_removed_without_touching_it() {
         req: Some(34),
         name: "site".into(),
         scope: Some(ArtifactScope::Machine),
-        space: None,
+        space: None, pane: None,
     };
     assert!(matches!(
         call(&mut ws, pinned).await,
@@ -2012,7 +2012,7 @@ fn make(name: &str, scope: Option<ArtifactScope>) -> ClientMsg {
         req: Some(20),
         name: name.into(),
         scope,
-        space: None,
+        space: None, pane: None,
         path: None,
         by: None,
     }
@@ -2023,7 +2023,7 @@ fn show(name: &str, scope: Option<ArtifactScope>) -> ClientMsg {
         req: Some(21),
         name: name.into(),
         scope,
-        space: None,
+        space: None, pane: None,
     }
 }
 
@@ -2063,7 +2063,7 @@ async fn every_artifact_is_offered_to_a_pane() {
         .id
         .clone();
     let mut in_second = make("other", Some(ArtifactScope::Project));
-    if let ClientMsg::ArtifactNew { space, .. } = &mut in_second {
+    if let ClientMsg::ArtifactNew { space, pane: None, .. } = &mut in_second {
         *space = Some(second.clone());
     }
     artifact(&mut ws, in_second).await;
@@ -2080,9 +2080,8 @@ async fn every_artifact_is_offered_to_a_pane() {
     let (all, _) = artifacts_of(&mut ws, Some(&second)).await;
     assert_eq!(offered(all), ["project other", "machine viewer"]);
 
-    // An older client still sends `pane: true`; wheeld ignores the field it no longer has and
-    // lists everything, so removing it needs no protocol level.
-    let older = serde_json::json!({"op": "artifact_ls", "req": 27, "space": first, "pane": true});
+    // A field wheeld does not know is ignored, so a client that still sends one lists everything.
+    let older = serde_json::json!({"op": "artifact_ls", "req": 27, "space": first, "offered": true});
     match call_json(&mut ws, older).await {
         ServerMsg::Artifacts { artifacts, .. } => {
             assert_eq!(offered(artifacts), ["project dash", "project scratch", "machine viewer"])
@@ -2102,7 +2101,7 @@ async fn every_artifact_is_offered_to_a_pane() {
         req: Some(24),
         name: "scratch".into(),
         scope: None,
-        space: Some(first.clone()),
+        space: Some(first.clone()), pane: None,
     };
     let shown = artifact(&mut ws, in_first).await;
     assert_eq!(shown.problems, ["unknown key pane, which nothing reads"], "{shown:?}");
@@ -2112,7 +2111,7 @@ async fn every_artifact_is_offered_to_a_pane() {
     // `resolves` answers what a bare name means: a project artifact shadows a machine one of the
     // same name, and both are listed.
     let mut shadowing = make("viewer", Some(ArtifactScope::Project));
-    if let ClientMsg::ArtifactNew { space, .. } = &mut shadowing {
+    if let ClientMsg::ArtifactNew { space, pane: None, .. } = &mut shadowing {
         *space = Some(first.clone());
     }
     artifact(&mut ws, shadowing).await;
@@ -2135,7 +2134,7 @@ async fn artifacts_of(
 ) {
     let msg = ClientMsg::ArtifactLs {
         req: Some(23),
-        space: space.map(str::to_string),
+        space: space.map(str::to_string), pane: None, dir: None,
     };
     match call(ws, msg).await {
         ServerMsg::Artifacts {
@@ -2169,7 +2168,7 @@ async fn artifacts_are_made_listed_and_shown_from_their_entries() {
             &mut ws,
             ClientMsg::ArtifactLs {
                 req: Some(19),
-                space: None,
+                space: None, pane: None, dir: None,
             }
         )
         .await,
@@ -2231,7 +2230,7 @@ async fn artifacts_are_made_listed_and_shown_from_their_entries() {
             req: Some(27),
             name: "course".into(),
             scope: None,
-            space: None,
+            space: None, pane: None,
             path: Some(elsewhere.display().to_string()),
             by: None,
         },
@@ -2259,7 +2258,7 @@ async fn artifacts_are_made_listed_and_shown_from_their_entries() {
         req: Some(28),
         name: "rel".into(),
         scope: None,
-        space: None,
+        space: None, pane: None,
         path: Some("rel".into()),
         by: None,
     };
@@ -2285,6 +2284,7 @@ async fn artifacts_are_made_listed_and_shown_from_their_entries() {
             name: "ghost".into(),
             scope: None,
             space: None,
+            pane: None,
             path: Some(format!("{}/a/b/..", fresh.display())),
             by: None,
         },
@@ -2313,6 +2313,7 @@ async fn artifacts_are_made_listed_and_shown_from_their_entries() {
             name: "ghost".into(),
             scope: None,
             space: None,
+            pane: None,
             path: Some(format!("{}/gone/../kept/..", base.display())),
             by: None,
         },
@@ -2367,7 +2368,7 @@ async fn artifacts_are_made_listed_and_shown_from_their_entries() {
         &mut ws,
         ClientMsg::ArtifactLs {
             req: Some(22),
-            space: None,
+            space: None, pane: None, dir: None,
         },
     )
     .await;
@@ -5894,7 +5895,7 @@ async fn a_project_wheel_toml_linking_outside_its_space_is_never_written() {
                 path: page.display().to_string(),
                 name: Some("other".into()),
                 scope: None,
-                space: Some(id.clone()),
+                space: Some(id.clone()), pane: None,
                 title: None,
                 description: None,
                 command: None,
@@ -5910,7 +5911,7 @@ async fn a_project_wheel_toml_linking_outside_its_space_is_never_written() {
                 req: Some(43),
                 name: "kept".into(),
                 scope: Some(ArtifactScope::Project),
-                space: Some(id.clone()),
+                space: Some(id.clone()), pane: None,
             },
         )
         .await,
@@ -5959,7 +5960,7 @@ async fn a_project_wheel_toml_linking_outside_its_space_is_never_written() {
             path: page.display().to_string(),
             name: Some("wide".into()),
             scope: Some(ArtifactScope::Machine),
-            space: None,
+            space: None, pane: None,
             title: None,
             description: None,
             command: None,
@@ -6018,7 +6019,7 @@ async fn a_post_is_drawn_by_its_renderers_page_from_its_own_files() {
         req: Some(30),
         name: name.into(),
         scope: None,
-        space: None,
+        space: None, pane: None,
     };
 
     for (name, problem) in [
@@ -7100,7 +7101,7 @@ async fn promoting_an_ad_hoc_artifact_waits_for_a_person() {
         req: Some(40),
         name: "scratch".into(),
         scope: Some(ArtifactScope::Project),
-        space: None,
+        space: None, pane: None,
         path: None,
         by: None,
     };
@@ -7112,7 +7113,7 @@ async fn promoting_an_ad_hoc_artifact_waits_for_a_person() {
         name: "scratch".into(),
         to: ArtifactScope::Machine,
         scope: None,
-        space: None,
+        space: None, pane: None,
         from: None,
     };
     // Sends the request, answers the permission prompt it raises, and returns the reply.
@@ -7372,7 +7373,7 @@ async fn an_artifact_verb_with_no_space_is_refused_naming_space() {
             req: Some(70),
             name: "scratch".into(),
             scope: Some(wheel_proto::ArtifactScope::Project),
-            space: None,
+            space: None, pane: None,
             path: None,
             ends_with_pane: None,
             expires_in: None,
@@ -7937,8 +7938,8 @@ async fn a_plugin_pane_resolves_serves_its_script_and_pushes_a_save() {
         ServerMsg::Plugins { plugins, .. } => plugins.into_iter().map(|p| p.id).collect::<Vec<_>>(),
         other => panic!("expected plugins, got {other:?}"),
     };
-    let in_a = ids(call(&mut ws, ClientMsg::PluginLs { req: Some(41), space: Some(a.id.clone()) }).await);
-    let in_b = ids(call(&mut ws, ClientMsg::PluginLs { req: Some(42), space: Some(b.id.clone()) }).await);
+    let in_a = ids(call(&mut ws, ClientMsg::PluginLs { req: Some(41), space: Some(a.id.clone()), pane: None, dir: None }).await);
+    let in_b = ids(call(&mut ws, ClientMsg::PluginLs { req: Some(42), space: Some(b.id.clone()), pane: None, dir: None }).await);
     assert_eq!(in_a, ["demo", "sample", "agent"]);
     assert_eq!(in_b, ["sample", "agent"]);
 

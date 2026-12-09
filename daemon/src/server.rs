@@ -406,6 +406,8 @@ impl AppState {
             if let Err(e) = std::fs::create_dir_all(dir) {
                 tracing::warn!(dir = %dir.display(), error = %e, "cannot create the machine file's directory");
             }
+            // Resolved through symlinks, as a pane's folder is held.
+            crate::spaces::note_machine_folder(&std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()));
         }
         let (global, _) = broadcast::channel(1024);
         let status_events = Mutex::new(Some(global.subscribe()));
@@ -3173,6 +3175,7 @@ async fn handle(
             name,
             scope,
             space,
+            pane,
             path,
             ends_with_pane,
             expires_in,
@@ -3187,7 +3190,7 @@ async fn handle(
             let made = state.artifact_new(
                 &name,
                 scope,
-                space.as_deref(),
+                crate::artifacts::Place { space: space.as_deref(), pane: pane.as_deref(), ..Default::default() },
                 path.as_deref(),
                 (ends_with_pane.as_deref(), expires_in),
                 crate::artifacts::Post {
@@ -3199,7 +3202,7 @@ async fn handle(
                     url: url.as_deref(),
                 },
             );
-            if let (Ok(info), Some(pane), Ok(cwd)) = (&made, &by, state.artifact_space(space.as_deref())) {
+            if let (Ok(info), Some(pane), Ok(cwd)) = (&made, &by, state.artifact_space(crate::artifacts::Place { space: space.as_deref(), pane: pane.as_deref(), ..Default::default() })) {
                 state.artifact_made_by(pane, info.scope, &cwd, &info.name);
             }
             one_artifact(req, made, "artifact new")
@@ -3210,6 +3213,7 @@ async fn handle(
             name,
             scope,
             space,
+            pane,
             title,
             description,
             command,
@@ -3220,7 +3224,7 @@ async fn handle(
                 &path,
                 name.as_deref(),
                 scope,
-                space.as_deref(),
+                crate::artifacts::Place { space: space.as_deref(), pane: pane.as_deref(), ..Default::default() },
                 crate::artifacts::Declared {
                     title,
                     description,
@@ -3236,9 +3240,10 @@ async fn handle(
             name,
             scope,
             space,
+            pane,
         } => one_artifact(
             req,
-            state.artifact_remove(&name, scope, space.as_deref()),
+            state.artifact_remove(&name, scope, crate::artifacts::Place { space: space.as_deref(), pane: pane.as_deref(), ..Default::default() }),
             "artifact remove",
         ),
         ClientMsg::ArtifactPromote {
@@ -3247,6 +3252,7 @@ async fn handle(
             to,
             scope,
             space,
+            pane,
             from,
         } => {
             // Waits on a person, so the connection keeps reading while the request is open. When
@@ -3254,7 +3260,7 @@ async fn handle(
             let (state, out) = (state.clone(), out.clone());
             tokio::spawn(async move {
                 let result = tokio::select! {
-                    result = state.artifact_promote(&name, to, scope, space.as_deref(), from.as_deref()) => result,
+                    result = state.artifact_promote(&name, to, scope, crate::artifacts::Place { space: space.as_deref(), pane: pane.as_deref(), ..Default::default() }, from.as_deref()) => result,
                     () = out.closed() => return,
                 };
                 if let Some(reply) = one_artifact(req, result, "artifact promote") {
@@ -3288,12 +3294,13 @@ async fn handle(
             name,
             scope,
             space,
+            pane,
         } => one_artifact(
             req,
-            state.artifact_show(&name, scope, space.as_deref()),
+            state.artifact_show(&name, scope, crate::artifacts::Place { space: space.as_deref(), pane: pane.as_deref(), ..Default::default() }),
             "artifact show",
         ),
-        ClientMsg::TitleButtonLs { req, space } => match state.title_buttons(&space) {
+        ClientMsg::TitleButtonLs { req, space, pane } => match state.title_buttons(&space, pane.as_deref()) {
             Ok(buttons) => req.map(|req| ServerMsg::TitleButtons {
                 req,
                 space,
@@ -3301,8 +3308,8 @@ async fn handle(
             }),
             Err(message) => Some(failed(req, message)),
         },
-        ClientMsg::TitleButtonPress { req, space, id } => {
-            done(req, state.title_button_press(&space, &id))
+        ClientMsg::TitleButtonPress { req, space, pane, id } => {
+            done(req, state.title_button_press(&space, pane.as_deref(), &id))
         }
         ClientMsg::StreamLs { req, space } => match state.stream_ls(space.as_deref()) {
             Ok(groups) => req.map(|req| ServerMsg::Streams { req, groups }),
@@ -3454,9 +3461,9 @@ async fn handle(
             let removed = state.setting_unset(&key, space.as_deref(), machine);
             settings_changed(state, req, removed, &key, &format!("setting unset {key}"))
         }
-        ClientMsg::PluginLs { req, space } => {
+        ClientMsg::PluginLs { req, space, pane, dir } => {
             let state = state.clone();
-            let listed = tokio::task::spawn_blocking(move || state.plugin_ls(space.as_deref()))
+            let listed = tokio::task::spawn_blocking(move || state.plugin_ls(space.as_deref(), pane.as_deref(), dir.as_deref()))
                 .await
                 .unwrap_or_else(|e| Err(format!("plugin ls failed: {e}")));
             match listed {
@@ -3626,8 +3633,8 @@ async fn handle(
                 }
             }
         }
-        ClientMsg::ArtifactLs { req, space } => {
-            match state.artifact_ls(space.as_deref()) {
+        ClientMsg::ArtifactLs { req, space, pane, dir } => {
+            match state.artifact_ls(crate::artifacts::Place { space: space.as_deref(), pane: pane.as_deref(), dir: dir.as_deref() }) {
                 Ok((artifacts, resolves)) => req.map(|req| ServerMsg::Artifacts {
                     req,
                     artifacts,

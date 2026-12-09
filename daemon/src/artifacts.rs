@@ -517,13 +517,34 @@ fn problems_changed(logged: &mut HashMap<String, Vec<String>>, key: String, prob
     Some(true)
 }
 
+/// Where an artifact verb looks: the pane it is about, which names the project, else the space.
+#[derive(Clone, Copy, Default)]
+pub struct Place<'a> {
+    pub space: Option<&'a str>,
+    pub pane: Option<&'a str>,
+    /// A folder, ahead of the pane and the space: the project of a folder a pane is not yet in.
+    pub dir: Option<&'a str>,
+}
+
 impl AppState {
-    /// The directory of space `space`. A `project` artifact's entry is in a space's `wheel.toml`,
-    /// so every artifact verb comes through here, and a call that names no space is refused
-    /// rather than resolved against nothing: the daemon has no active space (ADR-0022).
-    pub(crate) fn artifact_space(&self, space: Option<&str>) -> Result<String, String> {
+    /// The project a `project` artifact's entry is in: the project of `place.pane`'s folder, else
+    /// of the space's first pane's. Every artifact verb comes through here, and a call that names
+    /// neither is refused rather than resolved against nothing: the daemon has no active space
+    /// (ADR-0022).
+    pub(crate) fn artifact_space(&self, place: Place<'_>) -> Result<String, String> {
+        if let Some(dir) = place.dir {
+            return Ok(crate::spaces::project_root(&crate::dirs::expand_home(dir)));
+        }
         let spaces = self.spaces.lock().unwrap();
-        let id = space
+        if let Some(pane) = place.pane {
+            let space = &spaces.spaces[spaces.holding(pane)?];
+            // A space named beside a pane that sits in another space is the one asked about.
+            if place.space.map_or(true, |id| id == space.id) {
+                return Ok(space.pane_project(pane));
+            }
+        }
+        let id = place
+            .space
             .ok_or("no space to resolve an artifact against; run from a Wheel pane, or name one with --space")?
             .to_string();
         spaces
@@ -744,7 +765,7 @@ impl AppState {
         &self,
         name: &str,
         scope: Option<ArtifactScope>,
-        space: Option<&str>,
+        place: Place<'_>,
         path: Option<&str>,
         (ends_with_pane, expires_in): (Option<&str>, Option<u64>),
         post: Post<'_>,
@@ -768,7 +789,7 @@ impl AppState {
             {
                 return Err("a url registers a page that is already served, so it cannot be combined with --path, a lifetime, a post or a Send target".into());
             }
-            return self.artifact_new_url(name, scope, space, url);
+            return self.artifact_new_url(name, scope, place, url);
         }
         if let Some(url) = webhook {
             webhook_url(url)?;
@@ -802,7 +823,7 @@ impl AppState {
             Some(secs) => Some(now_secs().saturating_add(secs)),
             None => None,
         };
-        let cwd = self.artifact_space(space)?;
+        let cwd = self.artifact_space(place)?;
         let scope = scope.unwrap_or(ArtifactScope::Project);
         let artifact = ArtifactRef::new(scope, name)?;
         let file = self.artifact_registry(scope, &cwd);
@@ -907,10 +928,10 @@ impl AppState {
         &self,
         name: &str,
         scope: Option<ArtifactScope>,
-        space: Option<&str>,
+        place: Place<'_>,
         url: &str,
     ) -> Result<ArtifactInfo, String> {
-        let cwd = self.artifact_space(space)?;
+        let cwd = self.artifact_space(place)?;
         let scope = scope.unwrap_or(ArtifactScope::Project);
         let artifact = ArtifactRef::new(scope, name)?;
         let file = self.artifact_registry(scope, &cwd);
@@ -992,10 +1013,10 @@ impl AppState {
         path: &str,
         name: Option<&str>,
         scope: Option<ArtifactScope>,
-        space: Option<&str>,
+        place: Place<'_>,
         declared: Declared,
     ) -> Result<ArtifactInfo, String> {
-        let cwd = self.artifact_space(space)?;
+        let cwd = self.artifact_space(place)?;
         let scope = scope.unwrap_or(ArtifactScope::Project);
         let path = PathBuf::from(path);
         if !path.is_absolute() {
@@ -1054,11 +1075,11 @@ impl AppState {
         &self,
         name: &str,
         scope: Option<ArtifactScope>,
-        space: Option<&str>,
+        place: Place<'_>,
     ) -> Result<ArtifactInfo, String> {
-        let was = self.artifact_show(name, scope, space)?;
+        let was = self.artifact_show(name, scope, place)?;
         let file = PathBuf::from(&was.entry);
-        let cwd = self.artifact_space(space)?;
+        let cwd = self.artifact_space(place)?;
         self.delete_entry(&file, inside_of(was.scope, &cwd), name)?;
         tracing::info!(scope = was.scope.name(), %name, entry = %file.display(), dir = %was.dir, "artifact removed");
         self.announce_gone(was.scope, &cwd, name);
@@ -1075,10 +1096,10 @@ impl AppState {
         name: &str,
         to: ArtifactScope,
         scope: Option<ArtifactScope>,
-        space: Option<&str>,
+        place: Place<'_>,
         from: Option<&str>,
     ) -> Result<ArtifactInfo, String> {
-        let was = self.artifact_show(name, scope, space)?;
+        let was = self.artifact_show(name, scope, place)?;
         self.promotion_refusal(&was, to)?;
         let agent = from.map_or_else(|| "wheel".to_string(), |pane| self.asking_agent(pane));
         let title = format!(
@@ -1108,7 +1129,7 @@ impl AppState {
                 to.name()
             ));
         }
-        self.promote_apply(name, was.scope, to, space)
+        self.promote_apply(name, was.scope, to, place)
     }
 
     /// Why `was` cannot be promoted to `to`, before anyone is asked.
@@ -1145,9 +1166,9 @@ impl AppState {
         name: &str,
         from: ArtifactScope,
         to: ArtifactScope,
-        space: Option<&str>,
+        place: Place<'_>,
     ) -> Result<ArtifactInfo, String> {
-        let cwd = self.artifact_space(space)?;
+        let cwd = self.artifact_space(place)?;
         let artifact = ArtifactRef::new(to, name)?;
         let source = self.artifact_registry(from, &cwd);
         let target = self.artifact_registry(to, &cwd);
@@ -1538,9 +1559,9 @@ impl AppState {
         &self,
         name: &str,
         scope: Option<ArtifactScope>,
-        space: Option<&str>,
+        place: Place<'_>,
     ) -> Result<ArtifactInfo, String> {
-        let cwd = self.artifact_space(space)?;
+        let cwd = self.artifact_space(place)?;
         let artifact = self.artifact_ref(scope, name, &cwd)?;
         // A bare name is already refused when it is nowhere; a pinned scope is not, so that a pane
         // can name an artifact whose entry has yet to be written. Showing one is a different thing.
@@ -1562,9 +1583,9 @@ impl AppState {
     /// than leaving its artifacts out of it.
     pub fn artifact_ls(
         &self,
-        space: Option<&str>,
+        place: Place<'_>,
     ) -> Result<(Vec<ArtifactInfo>, BTreeMap<String, ArtifactScope>), String> {
-        let cwd = self.artifact_space(space)?;
+        let cwd = self.artifact_space(place)?;
         self.artifact_ls_in(&cwd)
     }
 

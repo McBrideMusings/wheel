@@ -2448,11 +2448,11 @@ impl Client {
         self.plugins_asked.insert(space.clone(), std::time::Instant::now());
         let req = self.req();
         self.plugin_reqs.insert(req, space.clone());
-        self.send(&ClientMsg::PluginLs { req: Some(req), space: Some(space.clone()) });
+        self.send(&ClientMsg::PluginLs { req: Some(req), space: Some(space.clone()), pane: None, dir: None });
         let req = self.next_req;
         self.next_req += 1;
         self.artifact_reqs.insert(req, space.clone());
-        self.send(&ClientMsg::ArtifactLs { req: Some(req), space: Some(space) });
+        self.send(&ClientMsg::ArtifactLs { req: Some(req), space: Some(space), pane: None, dir: None });
     }
     /// The wait for the ask the throttle held back, once: the host sets a timer for it and calls `plugins_timer_fired`.
     pub fn take_plugins_due(&mut self) -> Option<std::time::Duration> {

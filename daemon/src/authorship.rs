@@ -89,7 +89,7 @@ fn now_secs() -> u64 {
 }
 
 impl AppState {
-    /// An event naming who is in `pane` now, and the directory of the space holding it; none for
+    /// An event naming who is in `pane` now, and the project of the pane; none for
     /// a pane no space holds.
     fn author(&self, pane: &str, action: ArtifactAction) -> Option<(String, ArtifactEvent)> {
         let spaces = self.spaces.lock().unwrap();
@@ -114,7 +114,7 @@ impl AppState {
                 conversation,
                 file: None,
             };
-            Some((space.dir(), event))
+            Some((space.pane_project(pane), event))
         })
     }
 

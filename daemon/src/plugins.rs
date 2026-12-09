@@ -877,8 +877,14 @@ impl AppState {
     /// whose id an external backend has reports that backend in place of its own `[backend]`; an
     /// external backend with no package of its id is listed by itself, with its `wheel.toml` as
     /// its folder and no panes.
-    pub fn plugin_ls(&self, space: Option<&str>) -> Result<Vec<PluginInfo>, String> {
-        let cwd = self.settings_space(space)?.map(|(_, cwd)| cwd);
+    pub fn plugin_ls(&self, space: Option<&str>, pane: Option<&str>, dir: Option<&str>) -> Result<Vec<PluginInfo>, String> {
+        let cwd = match (dir, space) {
+            (Some(dir), _) => Some(crate::spaces::project_root(&crate::dirs::expand_home(dir))),
+            (None, space) => match self.settings_space(space)? {
+                Some((id, cwd)) => Some(self.project_of(&id, pane, cwd)?),
+                None => None,
+            },
+        };
         let externals = crate::external_backends::resolve(&self.machine_file, cwd.as_deref());
         let mut out: Vec<PluginInfo> = discover(cwd.as_deref(), &self.machine_plugins())
             .into_iter()

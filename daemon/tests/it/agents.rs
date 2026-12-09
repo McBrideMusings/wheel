@@ -4157,7 +4157,7 @@ fn lived(name: &str, ends_with_pane: Option<&str>, expires_in: Option<u64>) -> C
         req: Some(70),
         name: name.into(),
         scope: Some(wheel_proto::ArtifactScope::Project),
-        space: None,
+        space: None, pane: None,
         path: None,
         ends_with_pane: ends_with_pane.map(String::from),
         expires_in,
