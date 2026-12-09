@@ -3113,18 +3113,7 @@ impl AppState {
             mid_turn,
             mut extra,
         } = match std::fs::read(&path) {
-            Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes).and_then(|mut layout| {
-                if crate::migrate_dirs::space_directories_to_panes(&mut layout) {
-                    // Kept beside the file once, so a wheeld that predates panes holding a
-                    // directory (a rollback) can be given the layout it can read.
-                    let before = path.with_extension("json.before-pane-directories");
-                    if !before.exists() {
-                        std::fs::write(&before, &bytes).map_err(serde::de::Error::custom)?;
-                    }
-                    tracing::info!(path = %path.display(), kept = %before.display(), "saved spaces moved from a directory each to a directory per pane");
-                }
-                serde_json::from_value(layout)
-            }) {
+            Ok(bytes) => match serde_json::from_slice::<Saved>(&bytes) {
                 Ok(saved) => saved,
                 // Moved aside rather than fatal: a layout that never parses would stop every
                 // start, and launchd would restart wheeld forever.

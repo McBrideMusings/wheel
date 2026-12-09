@@ -19,9 +19,9 @@ local function view(state, data)
         ui.Text{ text = tostring(shown) .. (if stale then " (stale)" else ""), modifiers = { { font = { size = 34, weight = "bold" } } } },
         ui.Row{
             spacing = 8,
-            ui.Button{ label = "-1", action = { type = "add", by = -1 } },
-            ui.Button{ label = "+1", action = { type = "add", by = 1 } },
-            ui.Button{ label = "Reset", action = { type = "reset" } },
+            ui.Button{ child = ui.Text("-1"), action = { type = "add", by = -1 } },
+            ui.Button{ child = ui.Text("+1"), action = { type = "add", by = 1 } },
+            ui.Button{ child = ui.Text("Reset"), action = { type = "reset" } },
         },
     }
 end

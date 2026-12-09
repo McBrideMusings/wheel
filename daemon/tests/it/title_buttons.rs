@@ -68,8 +68,8 @@ async fn start_in(name: &str, state: &str, project_exists: bool) -> (Scratch, Da
     .unwrap();
     let saved = serde_json::json!({
         "spaces": [{
-            "id": "s1", "name": "project", "cwd": project, "focus": "p1",
-            "root": {"node": "pane", "id": "p1", "kind": "web", "scope": "machine", "name": "viewer"},
+            "id": "s1", "name": "project", "focus": "p1",
+            "root": {"node": "pane", "id": "p1", "kind": "web", "scope": "machine", "name": "viewer", "cwd": project},
         }],
         "next_id": 2,
     });

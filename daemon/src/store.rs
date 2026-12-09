@@ -2,7 +2,7 @@
 //! A plugin saves named JSON values in a scope (a pane, a space, a folder or the plugin itself);
 //! a write replaces the value its key held, and nothing keeps history.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -35,7 +35,20 @@ CREATE INDEX IF NOT EXISTS store_values_newest
     ON store_values (plugin, scope, scope_id, updated DESC, key DESC);
 CREATE INDEX IF NOT EXISTS store_values_expiry
     ON store_values (delete_after) WHERE delete_after IS NOT NULL;
+CREATE TABLE IF NOT EXISTS store_files (
+    plugin TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    name TEXT NOT NULL,
+    PRIMARY KEY (plugin, scope, scope_id, key, name)
+) WITHOUT ROWID;
 ";
+
+/// The folder beside the store's file that holds the files attached to values.
+pub(crate) const FILES: &str = "store-files";
+/// The longest name of an attached file.
+pub(crate) const MAX_FILE_NAME: usize = 128;
 
 /// Which plugin's values, in which scope: every call names one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +99,8 @@ pub(crate) fn withhold_secret(mut entry: StoreEntry) -> StoreEntry {
 
 pub(crate) struct Store {
     conn: Mutex<Connection>,
+    /// Where attached files live, each under a name hashed from its value's slot, key and name.
+    files: PathBuf,
 }
 
 /// Work for the store's thread.
@@ -170,7 +185,8 @@ impl Store {
         conn.execute_batch("PRAGMA synchronous=NORMAL;")
             .and_then(|()| conn.execute_batch(SCHEMA))
             .map_err(|e| format!("cannot set up {}: {e}", path.display()))?;
-        Ok(Store { conn: Mutex::new(conn) })
+        let files = path.parent().unwrap_or(Path::new(".")).join(FILES);
+        Ok(Store { conn: Mutex::new(conn), files })
     }
 
     fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
@@ -199,6 +215,19 @@ impl Store {
         let now = now_ms();
         let delete_after = delete_after_secs
             .map(|secs| i64::try_from(now.saturating_add(secs.saturating_mul(1000))).unwrap_or(i64::MAX));
+        // A value past its delete-after time is gone, files and all, even before the sweep: the
+        // new value starts with none of the old one's files.
+        let expired = self
+            .conn()
+            .execute(
+                "DELETE FROM store_values WHERE plugin = ?1 AND scope = ?2 AND scope_id = ?3 AND key = ?4
+                   AND delete_after IS NOT NULL AND delete_after <= ?5",
+                params![slot.plugin, slot.scope.as_str(), slot.scope_id, key, now as i64],
+            )
+            .map_err(|e| slot.refuse(key, e))?;
+        if expired > 0 {
+            self.drop_orphan_files();
+        }
         self.conn()
             .execute(
                 "INSERT INTO store_values (plugin, scope, scope_id, key, value, secret, delete_after, updated)
@@ -307,6 +336,7 @@ impl Store {
                 params![slot.plugin, slot.scope.as_str(), slot.scope_id, key],
             )
             .map_err(|e| slot.refuse(key, e))?;
+        self.drop_orphan_files();
         Ok(n > 0)
     }
 
@@ -314,12 +344,15 @@ impl Store {
     /// Delete every plugin's values in one scope (a closed pane's, a deleted space's); returns how
     /// many went.
     pub(crate) fn forget_scope(&self, scope: StoreScope, scope_id: &str) -> Result<usize, String> {
-        self.conn()
+        let n = self
+            .conn()
             .execute(
                 "DELETE FROM store_values WHERE scope = ?1 AND scope_id = ?2",
                 params![scope.as_str(), scope_id],
             )
-            .map_err(|e| format!("scope {} {scope_id:?}: cannot delete its values: {e}", scope.as_str()))
+            .map_err(|e| format!("scope {} {scope_id:?}: cannot delete its values: {e}", scope.as_str()))?;
+        self.drop_orphan_files();
+        Ok(n)
     }
 
     /// Every slot of `plugin` that holds a value.
@@ -343,48 +376,226 @@ impl Store {
 
     /// Delete every value in `slot`; returns how many went.
     pub(crate) fn forget_slot(&self, slot: &Slot) -> Result<usize, String> {
-        self.conn()
+        let n = self
+            .conn()
             .execute(
                 "DELETE FROM store_values WHERE plugin = ?1 AND scope = ?2 AND scope_id = ?3",
                 params![slot.plugin, slot.scope.as_str(), slot.scope_id],
             )
-            .map_err(|e| slot.refuse("", format!("cannot delete its values: {e}")))
+            .map_err(|e| slot.refuse("", format!("cannot delete its values: {e}")))?;
+        self.drop_orphan_files();
+        Ok(n)
     }
 
     pub(crate) fn sweep(&self) -> Result<usize, String> {
-        self.conn()
+        let n = self
+            .conn()
             .execute(
                 "DELETE FROM store_values WHERE delete_after IS NOT NULL AND delete_after <= ?1",
                 params![now_ms() as i64],
             )
-            .map_err(|e| format!("store sweep: {e}"))
+            .map_err(|e| format!("store sweep: {e}"))?;
+        self.drop_orphan_files();
+        Ok(n)
+    }
+
+    /// Where the file `name` attached to `key` in `slot` lives.
+    fn file_path(&self, slot: &Slot, key: &str, name: &str) -> PathBuf {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        for part in [slot.plugin.as_str(), slot.scope.as_str(), &slot.scope_id, key, name] {
+            hash.update(part.as_bytes());
+            hash.update([0]);
+        }
+        self.files.join(format!("{:x}", hash.finalize()))
+    }
+
+    /// Attach the file `name` to the value under `key`, made empty when it is new, and return
+    /// where it lives: its backend appends to it there, and wheeld serves it from there. Refused
+    /// when no value is stored under `key`.
+    pub(crate) fn attach_file(&self, slot: &Slot, key: &str, name: &str) -> Result<PathBuf, String> {
+        let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
+        if name.is_empty() || name.len() > MAX_FILE_NAME || !name.chars().all(plain) || name.chars().all(|c| c == '.') {
+            return Err(slot.refuse(
+                key,
+                format!("{name:?} is not a file name: 1 to {MAX_FILE_NAME} letters, digits, '.', '_' and '-'"),
+            ));
+        }
+        if self.get(slot, key)?.is_none() {
+            return Err(slot.refuse(key, format!("no value is stored to attach {name:?} to")));
+        }
+        let path = self.file_path(slot, key, name);
+        let new = self
+            .conn()
+            .execute(
+                "INSERT OR IGNORE INTO store_files (plugin, scope, scope_id, key, name) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![slot.plugin, slot.scope.as_str(), slot.scope_id, key, name],
+            )
+            .map_err(|e| slot.refuse(key, e))?
+            > 0;
+        // A new file starts empty, whatever a crash left on disk under its name.
+        let mut open = std::fs::OpenOptions::new();
+        open.create(true);
+        if new {
+            open.write(true).truncate(true);
+        } else {
+            open.append(true);
+        }
+        std::fs::create_dir_all(&self.files)
+            .and_then(|()| open.open(&path))
+            .map_err(|e| slot.refuse(key, format!("cannot make the file {name:?}: {e}")))?;
+        Ok(path)
+    }
+
+    /// The files attached to the value under `key`, each with its bytes now.
+    pub(crate) fn files_of(&self, slot: &Slot, key: &str) -> Result<Vec<(String, u64)>, String> {
+        if self.get(slot, key)?.is_none() {
+            return Ok(Vec::new());
+        }
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT name FROM store_files WHERE plugin = ?1 AND scope = ?2 AND scope_id = ?3 AND key = ?4 ORDER BY name",
+            )
+            .map_err(|e| slot.refuse(key, e))?;
+        let names = stmt
+            .query_map(params![slot.plugin, slot.scope.as_str(), slot.scope_id, key], |row| {
+                row.get::<_, String>(0)
+            })
+            .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
+            .map_err(|e| slot.refuse(key, e))?;
+        Ok(names
+            .into_iter()
+            .map(|n| {
+                let bytes = file_bytes(&self.file_path(slot, key, &n));
+                (n, bytes)
+            })
+            .collect())
+    }
+
+    /// Where the file `name` attached to the live value under `key` lives, and whether that value
+    /// is secret; None when there is no such file.
+    pub(crate) fn attached(&self, slot: &Slot, key: &str, name: &str) -> Result<Option<(PathBuf, bool)>, String> {
+        let Some(entry) = self.get(slot, key)? else {
+            return Ok(None);
+        };
+        let held: Option<i64> = self
+            .conn()
+            .query_row(
+                "SELECT 1 FROM store_files WHERE plugin = ?1 AND scope = ?2 AND scope_id = ?3 AND key = ?4 AND name = ?5",
+                params![slot.plugin, slot.scope.as_str(), slot.scope_id, key, name],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| slot.refuse(key, e))?;
+        Ok(held.map(|_| (self.file_path(slot, key, name), entry.secret)))
+    }
+
+    /// Remove every attached file whose value is gone, from the table and the disk.
+    fn drop_orphan_files(&self) {
+        let orphans = {
+            let conn = self.conn();
+            let found = conn
+                .prepare_cached(
+                    "SELECT plugin, scope, scope_id, key, name FROM store_files f WHERE NOT EXISTS (
+                         SELECT 1 FROM store_values v WHERE v.plugin = f.plugin AND v.scope = f.scope
+                           AND v.scope_id = f.scope_id AND v.key = f.key)",
+                )
+                .and_then(|mut stmt| {
+                    stmt.query_map([], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                            row.get::<_, String>(3)?,
+                            row.get::<_, String>(4)?,
+                        ))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                });
+            let found = match found {
+                Ok(found) => found,
+                Err(e) => {
+                    tracing::warn!(error = %e, "attached files of deleted values not found");
+                    return;
+                }
+            };
+            for (plugin, scope, scope_id, key, name) in &found {
+                if let Err(e) = conn.execute(
+                    "DELETE FROM store_files WHERE plugin = ?1 AND scope = ?2 AND scope_id = ?3 AND key = ?4 AND name = ?5",
+                    params![plugin, scope, scope_id, key, name],
+                ) {
+                    tracing::warn!(error = %e, "an attached file of a deleted value stays listed");
+                }
+            }
+            found
+        };
+        for (plugin, scope, scope_id, key, name) in orphans {
+            let Some(scope) = scope_of(&scope) else { continue };
+            let path = self.file_path(
+                &Slot {
+                    plugin,
+                    scope,
+                    scope_id,
+                },
+                &key,
+                &name,
+            );
+            match std::fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    tracing::warn!(path = %path.display(), error = %e, "an attached file of a deleted value stays on disk")
+                }
+            }
+        }
     }
 
     /// Values and their bytes for each plugin, scope and scope id (one plugin's when named),
     /// after a sweep so expired values do not count.
     pub(crate) fn usage(&self, plugin: Option<&str>) -> Result<Vec<StoreUsageRow>, String> {
         self.sweep()?;
-        let conn = self.conn();
-        let mut stmt = conn
-            .prepare_cached(
-                "SELECT plugin, scope, scope_id, count(*), sum(length(CAST(value AS BLOB)))
+        let (rows, files) = {
+            let conn = self.conn();
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT plugin, scope, scope_id, count(*), sum(length(CAST(value AS BLOB)))
                  FROM store_values WHERE ?1 IS NULL OR plugin = ?1
                  GROUP BY plugin, scope, scope_id ORDER BY plugin, scope, scope_id",
-            )
-            .map_err(|e| format!("store usage: {e}"))?;
-        let rows = stmt
-            .query_map(params![plugin], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, i64>(3)?,
-                    row.get::<_, i64>(4)?,
-                ))
-            })
-            .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
-            .map_err(|e| format!("store usage: {e}"))?;
-        Ok(rows
+                )
+                .map_err(|e| format!("store usage: {e}"))?;
+            let rows = stmt
+                .query_map(params![plugin], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, i64>(3)?,
+                        row.get::<_, i64>(4)?,
+                    ))
+                })
+                .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
+                .map_err(|e| format!("store usage: {e}"))?;
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT plugin, scope, scope_id, key, name FROM store_files WHERE ?1 IS NULL OR plugin = ?1",
+                )
+                .map_err(|e| format!("store usage: {e}"))?;
+            let files = stmt
+                .query_map(params![plugin], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
+                    ))
+                })
+                .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
+                .map_err(|e| format!("store usage: {e}"))?;
+            (rows, files)
+        };
+        let mut rows: Vec<StoreUsageRow> = rows
             .into_iter()
             .filter_map(|(plugin, scope, scope_id, values, bytes)| {
                 Some(StoreUsageRow {
@@ -395,8 +606,31 @@ impl Store {
                     bytes: bytes as u64,
                 })
             })
-            .collect())
+            .collect();
+        for (plugin, scope, scope_id, key, name) in files {
+            let Some(scope) = scope_of(&scope) else { continue };
+            if let Some(row) = rows
+                .iter_mut()
+                .find(|r| r.plugin == plugin && r.scope == scope && r.scope_id == scope_id)
+            {
+                row.bytes += file_bytes(&self.file_path(
+                    &Slot {
+                        plugin,
+                        scope,
+                        scope_id,
+                    },
+                    &key,
+                    &name,
+                ));
+            }
+        }
+        Ok(rows)
     }
+}
+
+/// The bytes of the file at `path` now; 0 when it is gone.
+fn file_bytes(path: &Path) -> u64 {
+    std::fs::metadata(path).map_or(0, |m| m.len())
 }
 
 #[cfg(test)]
@@ -567,5 +801,63 @@ mod tests {
         let store = Store::open(&path).unwrap();
         let usage = store.usage(Some("load")).unwrap();
         assert_eq!(usage.iter().map(|r| r.values).sum::<u64>(), 8 * 50);
+    }
+    #[test]
+    fn an_attached_file_grows_counts_in_usage_and_goes_with_its_value() {
+        use std::io::Write;
+        let (dir, store) = store();
+        let slot = pane("feed", "p1");
+        assert!(store
+            .attach_file(&slot, "post", "body.txt")
+            .unwrap_err()
+            .contains("no value is stored"));
+        store.put(&slot, "post", &json!("hi"), false, None).unwrap();
+        let path = store.attach_file(&slot, "post", "body.txt").unwrap();
+        assert!(path.starts_with(dir.path().join(FILES)));
+        for part in ["hello ", "world"] {
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap()
+                .write_all(part.as_bytes())
+                .unwrap();
+        }
+        assert_eq!(
+            store.attach_file(&slot, "post", "body.txt").unwrap(),
+            path,
+            "attaching again keeps the file"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "hello world");
+        assert_eq!(store.files_of(&slot, "post").unwrap(), [("body.txt".to_string(), 11)]);
+        assert_eq!(store.usage(Some("feed")).unwrap()[0].bytes, 4 + 11);
+        store.put(&slot, "post", &json!("edited"), false, None).unwrap();
+        assert!(path.exists(), "a new value for the key keeps its files");
+        assert!(store.attach_file(&slot, "post", "../x").is_err());
+        assert!(store.delete(&slot, "post").unwrap());
+        assert!(!path.exists(), "deleting the value deletes its files");
+        assert_eq!(store.usage(Some("feed")).unwrap(), []);
+        store.put(&slot, "gone", &json!(1), false, Some(0)).unwrap();
+        store
+            .conn()
+            .execute("UPDATE store_values SET delete_after = NULL", [])
+            .unwrap();
+        let path = store.attach_file(&slot, "gone", "f").unwrap();
+        store
+            .conn()
+            .execute("UPDATE store_values SET delete_after = 1", [])
+            .unwrap();
+        store.sweep().unwrap();
+        assert!(!path.exists(), "an expired value takes its files");
+
+        // Written again after it expired and before a sweep, a value starts with no files.
+        store.put(&slot, "late", &json!(1), true, None).unwrap();
+        let path = store.attach_file(&slot, "late", "f").unwrap();
+        std::fs::write(&path, "secret bytes").unwrap();
+        store.conn().execute("UPDATE store_values SET delete_after = 1", []).unwrap();
+        store.put(&slot, "late", &json!(2), false, None).unwrap();
+        assert_eq!(store.files_of(&slot, "late").unwrap(), []);
+        assert!(!path.exists());
+        let again = store.attach_file(&slot, "late", "f").unwrap();
+        assert_eq!(std::fs::read(&again).unwrap(), b"", "a new file starts empty");
     }
 }

@@ -25,6 +25,7 @@
 
 pub mod commands;
 pub mod markdown;
+pub mod store;
 pub mod wire;
 
 use std::collections::HashMap;
@@ -85,7 +86,7 @@ impl Peer {
         let _ = self.client.notify::<LogMessage>(json!({ "level": level, "message": message.as_ref() }));
     }
 
-    /// Run a Wheel operation (`pane.open`, `notify`, `command.run`) if the plugin's `[backend]
+    /// Run a Wheel operation (`pane.open`, `notify`, `command.run`, `store.*`) if the plugin's `[backend]
     /// needs` names it.
     pub async fn call(&self, method: &str, args: Value) -> Result<Value, CallError> {
         match self.client.request::<WheelCall>(json!({ "method": method, "args": args })).await {

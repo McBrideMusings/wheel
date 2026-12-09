@@ -1428,7 +1428,8 @@ pub(crate) fn app(state: Arc<AppState>, listener: Listener) -> Router {
         .merge(crate::uploads::router(state.clone()))
         .merge(crate::render::router(state.clone()))
         .merge(crate::term_stream::router(state.clone()))
-        .merge(crate::files::router(state.clone()));
+        .merge(crate::files::router(state.clone()))
+        .merge(crate::store_feed::router(state.clone()));
     // The rewrite runs before `routes` routes, so a mirror's page requests reach its source's.
     let routed = Router::new()
         .fallback_service(routes)

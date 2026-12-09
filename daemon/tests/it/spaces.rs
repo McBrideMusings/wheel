@@ -741,48 +741,6 @@ async fn a_space_follows_its_first_pane_s_folder_until_renamed_and_a_split_start
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_saved_layout_with_a_directory_on_each_space_loads_with_one_on_each_pane() {
-    let dir = std::env::temp_dir().join(format!("wheel-migrate-dirs-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let state_file = dir.join("spaces.json");
-    let old = serde_json::json!({
-        "spaces": [{"id": "s1", "name": "wheel", "cwd": "/tmp",
-            "root": {"node": "split", "id": "x1", "axis": "horizontal", "ratio": 0.5,
-                "a": {"node": "pane", "id": "p1", "kind": "empty"},
-                "b": {"node": "pane", "id": "p2", "kind": "browser", "url": "about:blank"}}}],
-        "next_id": 10
-    });
-    std::fs::write(&state_file, old.to_string()).unwrap();
-    let (url, _) = start_daemon(Some(state_file.clone())).await;
-    let mut ws = connect(&url).await;
-    let (spaces, _) = layout(&mut ws).await;
-    let want = Some(resolved("/tmp"));
-    assert_eq!(
-        (cwd_of(&spaces[0], "p1"), cwd_of(&spaces[0], "p2")),
-        (want.clone(), want)
-    );
-    // The next save is the new shape, and the old file is kept beside it.
-    let mut saved = serde_json::Value::Null;
-    for _ in 0..100 {
-        saved = serde_json::from_slice(&std::fs::read(&state_file).unwrap()).unwrap();
-        if saved["spaces"][0].get("cwd").is_none() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert!(saved["spaces"][0].get("cwd").is_none(), "{saved}");
-    assert_eq!(
-        saved["spaces"][0]["root"]["a"]["cwd"],
-        resolved("/tmp").as_str()
-    );
-    assert_eq!(
-        std::fs::read(dir.join("spaces.json.before-pane-directories")).unwrap(),
-        old.to_string().into_bytes()
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_restarted_daemon_restores_the_layout_with_fresh_shells() {
     let dir = std::env::temp_dir().join(format!("wheel-spaces-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -1002,12 +960,12 @@ async fn a_pane_of_unknown_kind_survives_restore_and_save() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let state_file = dir.join("spaces.json");
-    let hologram = serde_json::json!({"node": "pane", "id": "p9", "kind": "hologram", "depth": 3});
-    // The pane takes the directory its space had, and keeps every field it did not read.
+    let hologram = serde_json::json!({"node": "pane", "id": "p9", "kind": "hologram", "depth": 3, "cwd": resolved("/tmp")});
+    // The pane keeps every field the daemon did not read.
     let held = serde_json::json!({"node": "pane", "id": "p9", "kind": "hologram", "depth": 3, "cwd": resolved("/tmp")});
     let saved = serde_json::json!({
         "spaces": [{
-            "id": "s1", "name": "tmp", "cwd": "/tmp", "focus": "p2",
+            "id": "s1", "name": "tmp", "focus": "p2",
             "root": {"node": "split", "id": "x3", "axis": "horizontal", "ratio": 0.5,
                      "a": {"node": "pane", "id": "p2", "kind": "empty"}, "b": hologram},
         }],
@@ -1085,11 +1043,10 @@ async fn without_an_agent_program_agent_panes_neither_start_nor_vanish() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let state_file = dir.join("spaces.json");
-    let agent = serde_json::json!({"node": "pane", "id": "p2", "kind": "agent", "agent": "w5", "harness": "claude"});
-    // The pane takes the directory its space had.
-    let held = serde_json::json!({"node": "pane", "id": "p2", "kind": "agent", "agent": "w5", "harness": "claude", "cwd": resolved("/tmp")});
+    let agent = serde_json::json!({"node": "pane", "id": "p2", "kind": "agent", "agent": "w5", "harness": "claude", "cwd": resolved("/tmp")});
+    let held = agent.clone();
     let saved = serde_json::json!({
-        "spaces": [{"id": "s1", "name": "tmp", "cwd": "/tmp", "focus": "p2", "root": agent}],
+        "spaces": [{"id": "s1", "name": "tmp", "focus": "p2", "root": agent}],
         "next_id": 10,
     });
     std::fs::write(&state_file, saved.to_string()).unwrap();
@@ -1146,9 +1103,9 @@ async fn a_saved_agent_pane_with_a_mode_its_agent_lacks_is_kept_and_not_started(
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let state_file = dir.join("spaces.json");
-    let agent = serde_json::json!({"node": "pane", "id": "p2", "kind": "agent", "agent": "w5", "harness": "claude", "permission_mode": "yolo"});
+    let agent = serde_json::json!({"node": "pane", "id": "p2", "kind": "agent", "agent": "w5", "harness": "claude", "permission_mode": "yolo", "cwd": resolved("/tmp")});
     let saved = serde_json::json!({
-        "spaces": [{"id": "s1", "name": "tmp", "cwd": "/tmp", "focus": "p2", "root": agent}],
+        "spaces": [{"id": "s1", "name": "tmp", "focus": "p2", "root": agent}],
         "next_id": 10,
     });
     std::fs::write(&state_file, saved.to_string()).unwrap();
@@ -2501,16 +2458,16 @@ async fn a_web_pane_watch_follows_its_folder_and_stops_with_the_pane() {
     register(&base, "shown", &shown, "");
     register(&base, "viewer", &viewer, "");
     let state_file = base.join("spaces.json");
-    let web = |id: &str, scope: &str, name: &str| serde_json::json!({"node": "pane", "id": id, "kind": "web", "scope": scope, "name": name});
+    let web = |id: &str, scope: &str, name: &str, cwd: &std::path::Path| serde_json::json!({"node": "pane", "id": id, "kind": "web", "scope": scope, "name": name, "cwd": cwd});
     let saved = serde_json::json!({
         "spaces": [
-            {"id": "s1", "name": "one", "cwd": base, "focus": "p2",
+            {"id": "s1", "name": "one", "focus": "p2",
              "root": {"node": "split", "id": "x5", "axis": "horizontal", "ratio": 0.5,
-                      "a": web("p2", "project", "site"), "b": web("p3", "project", "shown")}},
+                      "a": web("p2", "project", "site", &base), "b": web("p3", "project", "shown", &base)}},
             // The same machine artifact in two spaces: one folder, two panes, two data directories.
-            {"id": "s4", "name": "two", "cwd": base, "focus": "p6", "root": web("p6", "machine", "viewer")},
-            // A machine artifact's folder is under the instance directory, outside every space.
-            {"id": "s7", "name": "three", "cwd": shown, "focus": "p8", "root": web("p8", "machine", "viewer")},
+            {"id": "s4", "name": "two", "focus": "p6", "root": web("p6", "machine", "viewer", &base)},
+            // A machine artifact's folder is under the instance directory, outside every pane's folder.
+            {"id": "s7", "name": "three", "focus": "p8", "root": web("p8", "machine", "viewer", &shown)},
         ],
         "next_id": 10,
     });
@@ -4241,8 +4198,8 @@ async fn repointing_an_artifacts_entry_moves_the_open_panes_watch() {
     register(&base, "site", &old, "");
     let state_file = base.join("spaces.json");
     let saved = serde_json::json!({
-        "spaces": [{"id": "s1", "name": "one", "cwd": base, "focus": "p2",
-                    "root": {"node": "pane", "id": "p2", "kind": "web", "scope": "project", "name": "site"}}],
+        "spaces": [{"id": "s1", "name": "one", "focus": "p2",
+                    "root": {"node": "pane", "id": "p2", "kind": "web", "scope": "project", "name": "site", "cwd": base}}],
         "next_id": 10,
     });
     std::fs::write(&state_file, saved.to_string()).unwrap();
@@ -4294,8 +4251,8 @@ async fn a_posts_renderer_watch_follows_its_entry() {
     register(&base, "note", &data, "renderer = \"viewer\"\n");
     let state_file = base.join("spaces.json");
     let saved = serde_json::json!({
-        "spaces": [{"id": "s1", "name": "one", "cwd": base, "focus": "p2",
-                    "root": {"node": "pane", "id": "p2", "kind": "web", "scope": "project", "name": "note"}}],
+        "spaces": [{"id": "s1", "name": "one", "focus": "p2",
+                    "root": {"node": "pane", "id": "p2", "kind": "web", "scope": "project", "name": "note", "cwd": base}}],
         "next_id": 10,
     });
     std::fs::write(&state_file, saved.to_string()).unwrap();
@@ -4352,8 +4309,8 @@ async fn a_posts_renderer_watch_follows_the_other_scopes_wheel_toml() {
     register(&proj, "note", &data, "renderer = \"viewer\"\n");
     let state_file = inst.join("spaces.json");
     let saved = serde_json::json!({
-        "spaces": [{"id": "s1", "name": "one", "cwd": proj, "focus": "p2",
-                    "root": {"node": "pane", "id": "p2", "kind": "web", "scope": "project", "name": "note"}}],
+        "spaces": [{"id": "s1", "name": "one", "focus": "p2",
+                    "root": {"node": "pane", "id": "p2", "kind": "web", "scope": "project", "name": "note", "cwd": proj}}],
         "next_id": 10,
     });
     std::fs::write(&state_file, saved.to_string()).unwrap();
