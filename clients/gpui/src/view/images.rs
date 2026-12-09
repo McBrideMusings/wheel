@@ -249,7 +249,7 @@ impl Client {
                 Some(Load::Loaded { version, .. }) => version.clone(),
                 _ => None,
             };
-            let ask = wheel_proto::fetch::Ask { path: key.1.clone(), cwd: (!key.0.is_empty()).then(|| key.0.clone()), unless, range: None, pane: None };
+            let ask = wheel_proto::fetch::Ask { path: key.1.clone(), cwd: (!key.0.is_empty()).then(|| key.0.clone()), unless, range: None, pane: None, any: false };
             self.images.fetching.insert(key.clone());
             let (endpoint, connection) = (self.endpoint.clone(), self.images.connection);
             let (done, answer) = futures::channel::oneshot::channel();

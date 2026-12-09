@@ -99,6 +99,21 @@ impl Endpoint {
     pub fn fetch(&self, ask: &wheel_proto::fetch::Ask) -> Result<wheel_proto::fetch::Reply, String> {
         fetch(&self.ws, self.pin(), &self.token, ask)
     }
+    /// A link wheeld signs to the file `ask` names, which streams it with no token: the reply's
+    /// body is its path on [`Endpoint::http_base`]. Blocks until answered.
+    pub fn link(&self, ask: &wheel_proto::fetch::Ask) -> Result<wheel_proto::fetch::Reply, String> {
+        let config = tls(self.pin(), self.ws.starts_with("wss://")).map_err(|e| e.to_string())?;
+        wheel_proto::fetch::link_blocking(&self.ws, config, &self.token, ask)
+    }
+    /// This wheeld's HTTP address, `http://host:port` or `https://host:port`, from its socket's.
+    pub fn http_base(&self) -> String {
+        let (scheme, rest) = match self.ws.split_once("://") {
+            Some(("wss", rest)) => ("https", rest),
+            Some((_, rest)) => ("http", rest),
+            None => ("http", self.ws.as_str()),
+        };
+        format!("{scheme}://{}", rest.split(['/', '?']).next().unwrap_or_default())
+    }
     /// Send `write` to this wheeld, secured as its socket is. Blocks until answered.
     pub fn put(&self, write: wheel_proto::fetch::Put) -> Result<wheel_proto::fetch::Reply, String> {
         let config = tls(self.pin(), self.ws.starts_with("wss://")).map_err(|e| e.to_string())?;
@@ -246,7 +261,7 @@ impl std::fmt::Display for Refused {
 impl std::error::Error for Refused {}
 
 /// The TCP socket under a plain or TLS WebSocket.
-fn tcp(ws: &Socket) -> Option<&TcpStream> {
+pub(crate) fn tcp(ws: &Socket) -> Option<&TcpStream> {
     match ws.get_ref() {
         MaybeTlsStream::Plain(stream) => Some(stream),
         MaybeTlsStream::Rustls(stream) => Some(&stream.sock),

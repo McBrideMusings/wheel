@@ -261,6 +261,7 @@ async fn changes_reach_every_client_and_the_last_pane_takes_its_space() {
         ClientMsg::PaneClose {
             req: Some(4),
             pane: second.clone(),
+            force: false,
         },
     )
     .await;
@@ -273,14 +274,14 @@ async fn changes_reach_every_client_and_the_last_pane_takes_its_space() {
 
     let other = created(&mut ws, new_space("/")).await;
     ok(&mut ws, terminal(&first)).await;
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(6), pane: first }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(6), pane: first, force: false }).await;
     let (spaces, _) = layout(&mut ws).await;
     assert_eq!(spaces.iter().map(|s| s.id.clone()).collect::<Vec<_>>(), vec![other.clone()], "closing the last pane closes the space");
 
     // A lone empty pane is a pane: closing it closes its space too.
     let (spaces, _) = layout(&mut ws).await;
     let pane = first_pane(&spaces[0].root);
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(8), pane }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(8), pane, force: false }).await;
     assert!(layout(&mut ws).await.0.is_empty());
 }
 
@@ -309,6 +310,7 @@ async fn a_new_session_with_a_folder_holds_one_empty_pane_and_goes_with_it() {
         ClientMsg::PaneClose {
             req: Some(3),
             pane: id,
+            force: false,
         },
     )
     .await;
@@ -339,7 +341,7 @@ async fn only_a_terminal_running_something_counts_as_running() {
     let idle = wait_running(&mut ws, &pane, false).await;
     assert!(idle.is_empty(), "a shell at its prompt runs nothing: {idle:?}");
     // A background job leaves the shell in the foreground; it still counts.
-    ok(&mut ws, ClientMsg::TermInput { req: Some(4), id: term, data: wheel_proto::encode_bytes(b"sleep 60 &\r") }).await;
+    common::term_type(&url, TOKEN, &term, b"sleep 60 &\r").await;
     // The person's shell may run a prompt hook of its own beside it for a moment.
     let mut busy = Vec::new();
     for _ in 0..100 {
@@ -451,15 +453,7 @@ async fn a_pane_keeps_its_exited_terminal_until_the_pane_goes() {
         "term_close refuses a pane's terminal: {refused:?}"
     );
 
-    ok(
-        &mut ws,
-        ClientMsg::TermInput {
-            req: Some(4),
-            id: term.clone(),
-            data: wheel_proto::encode_bytes(b"exit 3\r"),
-        },
-    )
-    .await;
+    common::term_type(&url, TOKEN, &term, b"exit 3\r").await;
     let mut alive = true;
     for _ in 0..1200 {
         let (_, terms) = layout(&mut ws).await;
@@ -476,25 +470,21 @@ async fn a_pane_keeps_its_exited_terminal_until_the_pane_goes() {
     assert!(!alive, "the shell exited");
 
     // The pane replays its shell's exit, and delivering it does not drop the terminal.
-    call(
-        &mut ws,
-        ClientMsg::TermAttach {
-            req: Some(6),
-            id: term.clone(),
-            whole_lines: false,
-        },
-    )
-    .await;
+    let mut stream = common::term_attach(&url, TOKEN, &term).await;
     loop {
-        if let ServerMsg::TermExited { code, .. } = recv(&mut ws).await {
-            assert_eq!(code, Some(3));
-            break;
+        match common::term_next(&mut stream).await {
+            common::TermFrame::Said(wheel_proto::TermStreamMsg::Exited { code }) => {
+                assert_eq!(code, Some(3));
+                break;
+            }
+            common::TermFrame::Closed => panic!("the stream closed with no exit"),
+            _ => {}
         }
     }
     let (_, terms) = layout(&mut ws).await;
     assert!(terms.iter().any(|t| t.id == term && !t.alive));
 
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(5), pane }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(5), pane, force: false }).await;
     let (_, terms) = layout(&mut ws).await;
     assert!(terms.is_empty(), "closing the pane forgot its terminal");
 }
@@ -526,15 +516,7 @@ async fn a_space_lists_the_processes_its_panes_started_and_stops_one() {
     ok(&mut ws, terminal(&pane)).await;
     let (spaces, _) = layout(&mut ws).await;
     let term = term_of(&spaces[0], &pane).expect("terminal pane");
-    ok(
-        &mut ws,
-        ClientMsg::TermInput {
-            req: Some(4),
-            id: term,
-            data: wheel_proto::encode_bytes(b"sleep 4242\r"),
-        },
-    )
-    .await;
+    common::term_type(&url, TOKEN, &term, b"sleep 4242\r").await;
 
     let mut found = None;
     for _ in 0..200 {
@@ -602,6 +584,7 @@ async fn bad_requests_are_refused() {
         ClientMsg::PaneClose {
             req: Some(7),
             pane: "p404".into(),
+            force: false,
         },
         ClientMsg::SplitRatio {
             req: Some(8),
@@ -853,6 +836,7 @@ async fn a_restarted_daemon_restores_the_layout_with_fresh_shells() {
         ClientMsg::PaneClose {
             req: Some(6),
             pane: closed.clone(),
+            force: false,
         },
     )
     .await;
@@ -1055,6 +1039,7 @@ async fn a_pane_of_unknown_kind_survives_restore_and_save() {
         ClientMsg::PaneClose {
             req: Some(3),
             pane: "p9".into(),
+            force: false,
         },
     )
     .await;
@@ -1626,6 +1611,7 @@ async fn a_web_pane_serves_its_artifact_and_reloads_on_change() {
         ClientMsg::PaneClose {
             req: Some(13),
             pane: second.clone(),
+            force: false,
         },
     )
     .await;
@@ -2633,6 +2619,7 @@ async fn a_web_pane_watch_follows_its_folder_and_stops_with_the_pane() {
         ClientMsg::PaneClose {
             req: Some(3),
             pane: "p3".into(),
+            force: false,
         },
     )
     .await;
@@ -3171,7 +3158,7 @@ async fn a_browser_panes_home_is_opened_at_read_set_refused_and_kept() {
     // layout and never asked to go anywhere.
     let mut renderer = connect(&url).await;
     renderer
-        .send(Message::Text(serde_json::to_string(&ClientMsg::RenderOffer {}).unwrap().into()))
+        .send(Message::Text(serde_json::to_string(&ClientMsg::RenderOffer { kind: wheel_proto::ClientKind::Mac }).unwrap().into()))
         .await
         .unwrap();
     let _ = layout(&mut renderer).await;
@@ -3244,6 +3231,10 @@ async fn a_browser_panes_console_is_kept_read_followed_and_cleared_on_load() {
     std::fs::create_dir_all(&project).unwrap();
     let (url, _serving) = start_daemon(Some(base.join("spaces.json"))).await;
     let mut ws = connect(&url).await;
+    // The reporting connection is the Mac app, as its render offer says.
+    ws.send(Message::Text(serde_json::to_string(&ClientMsg::RenderOffer { kind: wheel_proto::ClientKind::Mac }).unwrap().into()))
+        .await
+        .unwrap();
     let mut other = connect(&url).await;
     created(&mut ws, new_space(&project.to_string_lossy())).await;
     let (spaces, _) = layout(&mut ws).await;
@@ -4682,29 +4673,21 @@ async fn panes_swap_and_move_to_every_side_and_keep_their_shells() {
     assert_eq!(root_shape(&mut ws).await, format!("({p1}|({p3}/{p4}))"));
 }
 
-/// Everything `term` prints, read until `marker` appears or two seconds pass.
-async fn term_text(ws: &mut Ws, term: &str, marker: &str) -> String {
-    call(
-        ws,
-        ClientMsg::TermAttach {
-            req: Some(60),
-            id: term.into(),
-            whole_lines: true,
-        },
-    )
-    .await;
+/// Everything `term` prints on a stream of its own, its replay first, read until `marker` appears.
+async fn term_text(url: &str, term: &str, marker: &str) -> String {
+    let mut stream = common::term_stream(url, TOKEN, &wheel_proto::term_stream_target(term, None, true)).await;
     let mut text = String::new();
     let read = async {
         loop {
-            if let ServerMsg::TermOutput { id, data } = recv(ws).await {
-                if id == term {
-                    text.push_str(&String::from_utf8_lossy(
-                        &wheel_proto::decode_bytes(&data).unwrap(),
-                    ));
+            match common::term_next(&mut stream).await {
+                common::TermFrame::Bytes(bytes) => {
+                    text.push_str(&String::from_utf8_lossy(&bytes));
                     if text.contains(marker) {
                         return;
                     }
                 }
+                common::TermFrame::Closed => return,
+                common::TermFrame::Said(_) => {}
             }
         }
     };
@@ -4802,7 +4785,7 @@ async fn a_terminal_restores_into_its_last_directory_and_resumes_its_agent() {
     );
 
     let resume = format!("--resume {AGENT}");
-    assert!(term_text(&mut ws, &term("p2"), &resume)
+    assert!(term_text(&url, &term("p2"), &resume)
         .await
         .contains(&resume));
     for plain in ["p1", "p3", "p4", "p5"] {
@@ -4811,20 +4794,8 @@ async fn a_terminal_restores_into_its_last_directory_and_resumes_its_agent() {
         // (the typed line itself reads `$((6*7))`, not 42).
         let id = term(plain);
         let mark = format!("restored-{plain}-42");
-        // Sent with no reply to wait for: p2's terminal is still attached, and its output arrives
-        // where `call` would look for an `ok`.
-        send_only(
-            &mut ws,
-            ClientMsg::TermInput {
-                req: None,
-                id: id.clone(),
-                data: wheel_proto::encode_bytes(
-                    format!("echo restored-{plain}-$((6*7))\r").as_bytes(),
-                ),
-            },
-        )
-        .await;
-        let text = term_text(&mut ws, &id, &mark).await;
+        common::term_type(&url, TOKEN, &id, format!("echo restored-{plain}-$((6*7))\r").as_bytes()).await;
+        let text = term_text(&url, &id, &mark).await;
         assert!(
             text.contains(&mark),
             "{plain} never ran the typed line: {text:?}"
@@ -4947,32 +4918,28 @@ async fn a_terminal_pane_follows_what_its_agent_reports() {
         panic!("p1 is a terminal");
     };
     let term = term.clone();
-    let typed = |req, data: &[u8]| ClientMsg::TermInput {
-        req: Some(req),
-        id: term.clone(),
-        data: wheel_proto::encode_bytes(data),
-    };
+    let typed = async |data: &[u8]| common::term_type(&url, TOKEN, &term, data).await;
     ok(&mut ws, report(ReportedStatus::NeedsYou)).await;
-    ok(&mut ws, typed(20, b"\x1b[I")).await;
+    typed(b"\x1b[I").await;
     assert_eq!(
         layout(&mut ws).await.0[0].status,
         Some(waiting(None)),
         "a terminal reply leaves the prompt waiting"
     );
-    ok(&mut ws, typed(22, b"\x1b[B")).await;
+    typed(b"\x1b[B").await;
     assert_eq!(
         layout(&mut ws).await.0[0].status,
         Some(waiting(None)),
         "moving the selection leaves the prompt waiting"
     );
-    ok(&mut ws, typed(21, b"\r")).await;
+    typed(b"\r").await;
     assert_eq!(
         layout(&mut ws).await.0[0].status,
         Some(PaneStatus::Working { progress: None }),
         "answering the prompt is working again"
     );
     ok(&mut ws, report_why(ReportedStatus::NeedsYou, Some("Bash: make"))).await;
-    ok(&mut ws, typed(23, b"\x1b")).await;
+    typed(b"\x1b").await;
     assert_eq!(
         layout(&mut ws).await.0[0].status,
         Some(PaneStatus::Idle),
@@ -5465,6 +5432,68 @@ async fn get_file_serves_media_bytes_by_range_and_version_and_refuses_the_rest()
     assert!(get("notes.txt", token, "").await.0.starts_with("http/1.1 415"));
     assert!(get("gone.png", token, "").await.0.starts_with("http/1.1 404"));
     assert!(get("a%20shot.png", "wrong", "").await.0.starts_with("http/1.1 401"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_opened_in_another_app_is_read_whole_saved_back_and_streamed_from_a_signed_link() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let base = std::env::temp_dir().join(format!("wheel-openfile-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::write(base.join("notes.txt"), "hello").unwrap();
+    std::fs::write(base.join("clip.mp4"), b"0123456789").unwrap();
+    let dir = resolved(&base.to_string_lossy());
+    let (url, _daemon) = start_daemon(None).await;
+    let (address, token) = url.trim_start_matches("ws://").split_once("/ws?token=").unwrap();
+    let send = |head: String, body: &'static [u8]| {
+        let address = address.to_string();
+        async move {
+            let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+            stream.write_all(head.as_bytes()).await.unwrap();
+            stream.write_all(body).await.unwrap();
+            let mut reply = Vec::new();
+            stream.read_to_end(&mut reply).await.unwrap();
+            let split = reply.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+            (String::from_utf8_lossy(&reply[..split]).to_ascii_lowercase(), reply[split + 4..].to_vec())
+        }
+    };
+    let ask = |method: &str, target: &str, extra: &str, length: usize| {
+        format!("{method} {target} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {token}\r\nContent-Length: {length}\r\n{extra}Connection: close\r\n\r\n")
+    };
+    let notes = format!("{dir}/notes.txt").replace(' ', "%20");
+
+    // Any file, not only a picture, with any=1.
+    let (head, body) = send(ask("GET", &format!("/file?path={notes}&any=1"), "", 0), b"").await;
+    assert!(head.starts_with("http/1.1 200"), "{head}");
+    assert_eq!(body, b"hello");
+    let tag = head.lines().find_map(|l| l.strip_prefix("etag: ")).unwrap().to_string();
+
+    // A save back by absolute path needs the version read, and only rewrites a file that exists.
+    let (head, _) = send(ask("PUT", &format!("/file?path={notes}"), "", 3), b"new").await;
+    assert!(head.starts_with("http/1.1 428"), "no If-Match: {head}");
+    let (head, _) = send(ask("PUT", &format!("/file?path={notes}"), &format!("If-Match: {tag}\r\n"), 3), b"new").await;
+    assert!(head.starts_with("http/1.1 2"), "{head}");
+    assert_eq!(std::fs::read_to_string(base.join("notes.txt")).unwrap(), "new");
+    let (head, _) = send(ask("PUT", &format!("/file?path={notes}"), &format!("If-Match: {tag}\r\n"), 3), b"old").await;
+    assert!(head.starts_with("http/1.1 412"), "a stale version: {head}");
+    let (head, _) = send(ask("PUT", "/file?path=relative.txt", "If-Match: *\r\n", 1), b"x").await;
+    assert!(head.starts_with("http/1.1 400"), "{head}");
+    let (head, _) = send(ask("PUT", &format!("/file?path={dir}/none.txt").replace(' ', "%20"), "If-Match: *\r\n", 1), b"x").await;
+    assert!(head.starts_with("http/1.1 404"), "{head}");
+
+    // A signed link streams with no token, by range.
+    let (head, body) = send(ask("POST", &format!("/file/link?path={dir}/clip.mp4&any=1").replace(' ', "%20"), "", 0), b"").await;
+    assert!(head.starts_with("http/1.1 200"), "{head}");
+    let link = String::from_utf8(body).unwrap();
+    assert!(link.starts_with("/file/link/") && link.ends_with("/clip.mp4"), "{link}");
+    let plain = |target: &str, extra: &str| format!("GET {target} HTTP/1.1\r\nHost: {address}\r\n{extra}Connection: close\r\n\r\n");
+    let (head, body) = send(plain(&link, "Range: bytes=2-4\r\n"), b"").await;
+    assert!(head.starts_with("http/1.1 206"), "{head}");
+    assert_eq!(body, b"234");
+    assert!(send(plain("/file/link/0000/clip.mp4", ""), b"").await.0.starts_with("http/1.1 404"));
+    let (head, _) = send(format!("POST /file/link?path={notes}&any=1 HTTP/1.1\r\nHost: {address}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"), b"").await;
+    assert!(head.starts_with("http/1.1 401"), "signing needs the token: {head}");
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -6416,7 +6445,7 @@ async fn link_patterns_resolve_per_layer_skip_a_bad_entry_and_run_beside_a_pane(
     };
     let (spaces, _) = layout(&mut ws).await;
     let term = term_of(&spaces[0], &beside).expect("the run pane is a terminal");
-    let text = term_text(&mut ws, &term, "shown-42").await;
+    let text = term_text(&url, &term, "shown-42").await;
     assert!(text.contains("shown-42"), "{text:?}");
     let mut ws = connect(&url).await;
     let refused = call(
@@ -6718,7 +6747,7 @@ async fn a_browser_pane_is_inspected_through_a_rendering_client() {
     let mut renderer = connect(&url).await;
     renderer
         .send(Message::Text(
-            serde_json::to_string(&ClientMsg::RenderOffer {})
+            serde_json::to_string(&ClientMsg::RenderOffer { kind: wheel_proto::ClientKind::Mac })
                 .unwrap()
                 .into(),
         ))
@@ -6941,6 +6970,7 @@ async fn declared_work_shows_in_the_layout_survives_a_restart_and_goes_with_the_
         ClientMsg::PaneClose {
             req: Some(11),
             pane: left.clone(),
+            force: false,
         },
     )
     .await;
@@ -7534,7 +7564,7 @@ async fn a_popped_pane_keeps_the_frame_it_was_placed_at() {
     assert!(message.contains(&grid) && message.contains("not popped out"), "{message}");
 
     // A closed pane takes its frame with it.
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(10), pane: c.clone() }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(10), pane: c.clone(), force: false }).await;
     let (spaces, _) = layout(&mut ws).await;
     assert_eq!(spaces[0].frames.get(&c), None);
     assert_eq!(spaces[0].frames.get(&b), Some(&moved));
@@ -7635,8 +7665,8 @@ async fn a_pane_moves_between_the_grid_popped_trees_and_the_tray() {
 
     // A backgrounded pane pops out; closing the last pane of a popped tree removes the tree.
     ok(&mut ws, set_site(12, &f, Popped)).await;
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(13), pane: f.clone() }).await;
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(14), pane: e.clone() }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(13), pane: f.clone(), force: false }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(14), pane: e.clone(), force: false }).await;
     let (spaces, _) = layout(&mut ws).await;
     assert!(spaces[0].popped.is_empty());
     assert!(spaces[0].site_of(&e).is_none() && spaces[0].site_of(&f).is_none());
@@ -7954,7 +7984,7 @@ async fn a_plugin_pane_resolves_serves_its_script_and_pushes_a_save() {
         ServerMsg::PluginSource { chunk, .. } => assert_eq!(chunk, "demo/main.luau"),
         other => panic!("a mirror of a plugin pane got {other:?}"),
     }
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(48), pane: mirror }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(48), pane: mirror, force: false }).await;
     assert!(matches!(
         call(&mut ws, ClientMsg::PluginSource { req: Some(44), pane: pane_b.clone() }).await,
         ServerMsg::Error { .. }
@@ -8463,7 +8493,7 @@ async fn pane_info_asks_the_mac_browser_where_it_is() {
 
     let mut renderer = connect(&url).await;
     renderer
-        .send(Message::Text(serde_json::to_string(&ClientMsg::RenderOffer {}).unwrap().into()))
+        .send(Message::Text(serde_json::to_string(&ClientMsg::RenderOffer { kind: wheel_proto::ClientKind::Mac }).unwrap().into()))
         .await
         .unwrap();
     let _ = layout(&mut renderer).await;
@@ -8512,7 +8542,7 @@ async fn pane_info_does_not_hang_on_a_silent_browser() {
     let (url, mut ws, _keep, base, pane) = browser_pane_for_where("silent").await;
     let mut renderer = connect(&url).await;
     renderer
-        .send(Message::Text(serde_json::to_string(&ClientMsg::RenderOffer {}).unwrap().into()))
+        .send(Message::Text(serde_json::to_string(&ClientMsg::RenderOffer { kind: wheel_proto::ClientKind::Mac }).unwrap().into()))
         .await
         .unwrap();
     let _ = layout(&mut renderer).await;
@@ -8535,7 +8565,7 @@ async fn pane_info_waits_3_seconds_in_all_for_many_silent_browsers() {
     for _ in 0..2 {
         let mut renderer = connect(&url).await;
         renderer
-            .send(Message::Text(serde_json::to_string(&ClientMsg::RenderOffer {}).unwrap().into()))
+            .send(Message::Text(serde_json::to_string(&ClientMsg::RenderOffer { kind: wheel_proto::ClientKind::Mac }).unwrap().into()))
             .await
             .unwrap();
         let _ = layout(&mut renderer).await;
@@ -8575,10 +8605,8 @@ async fn a_terminal_reload_picks_env_the_pane_keeps_across_a_restart() {
         set: set.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
         unset: unset.iter().map(|n| n.to_string()).collect(),
     };
-    let echo = |term: String, req: u64, mark: &'static str| ClientMsg::TermInput {
-        req: Some(req),
-        id: term,
-        data: wheel_proto::encode_bytes(format!("echo \"{mark}=[$RELOAD_PICK_TEST]\"\n").as_bytes()),
+    let echo = async |url: &str, term: &str, mark: &str| {
+        common::term_type(url, TOKEN, term, format!("echo \"{mark}=[$RELOAD_PICK_TEST]\"\n").as_bytes()).await
     };
     let saved_env = |spaces: &[wheel_proto::SpaceInfo]| match find_kind(&spaces[0].root, &pane) {
         Some(PaneKind::Terminal { env, .. }) => env.clone(),
@@ -8595,8 +8623,8 @@ async fn a_terminal_reload_picks_env_the_pane_keeps_across_a_restart() {
     let (spaces, _) = layout(&mut ws).await;
     assert_eq!(saved_env(&spaces), [("RELOAD_PICK_TEST".to_string(), "two words".to_string())].into());
     let term = term_of(&spaces[0], &pane).unwrap();
-    ok(&mut ws, echo(term.clone(), 5, "picked")).await;
-    let text = term_text(&mut connect(&url).await, &term, "picked=[two words]").await;
+    echo(&url, &term, "picked").await;
+    let text = term_text(&url, &term, "picked=[two words]").await;
     assert!(text.contains("picked=[two words]"), "{text}");
 
     // The pick outlives wheeld: a restored shell starts with it.
@@ -8607,8 +8635,8 @@ async fn a_terminal_reload_picks_env_the_pane_keeps_across_a_restart() {
     let (spaces, _) = layout(&mut ws).await;
     assert_eq!(saved_env(&spaces), [("RELOAD_PICK_TEST".to_string(), "two words".to_string())].into());
     let term = term_of(&spaces[0], &pane).unwrap();
-    ok(&mut ws, echo(term.clone(), 6, "restored")).await;
-    let text = term_text(&mut connect(&url).await, &term, "restored=[two words]").await;
+    echo(&url, &term, "restored").await;
+    let text = term_text(&url, &term, "restored=[two words]").await;
     assert!(text.contains("restored=[two words]"), "{text}");
 
     // --unset-env drops it: the next shell does not have it, and the pane saves none.
@@ -8616,8 +8644,8 @@ async fn a_terminal_reload_picks_env_the_pane_keeps_across_a_restart() {
     let (spaces, _) = layout(&mut ws).await;
     assert!(saved_env(&spaces).is_empty());
     let term = term_of(&spaces[0], &pane).unwrap();
-    ok(&mut ws, echo(term.clone(), 8, "dropped")).await;
-    let text = term_text(&mut connect(&url).await, &term, "dropped=[]").await;
+    echo(&url, &term, "dropped").await;
+    let text = term_text(&url, &term, "dropped=[]").await;
     assert!(text.contains("dropped=[]"), "{text}");
 
     // A web pane runs no process of its own, so it refuses --env and says why.
@@ -8697,15 +8725,7 @@ async fn a_reload_starts_each_pane_again_on_what_it_is_on() {
     let (spaces, _) = layout(&mut ws).await;
     let old = term_of(&spaces[0], &term_pane).unwrap();
     let inner = base.join("inner").to_string_lossy().to_string();
-    ok(
-        &mut ws,
-        ClientMsg::TermInput {
-            req: Some(12),
-            id: old.clone(),
-            data: wheel_proto::encode_bytes(format!("cd '{inner}'\n").as_bytes()),
-        },
-    )
-    .await;
+    common::term_type(&url, TOKEN, &old, format!("cd '{inner}'\n").as_bytes()).await;
     // The pane saves the directory its shell is in once the shell has taken the `cd`.
     let mut moved = false;
     for _ in 0..100 {
@@ -8796,11 +8816,7 @@ async fn a_pane_keeps_its_name_and_shows_the_title_its_program_sets() {
     ok(&mut ws, terminal(&pane)).await;
     let (spaces, _) = layout(&mut ws).await;
     let term = term_of(&spaces[0], &pane).expect("a terminal");
-    ok(
-        &mut ws,
-        ClientMsg::TermInput { req: Some(4), id: term, data: wheel_proto::encode_bytes("printf '\\033]2;\u{2733} Pane names\\007'\r".as_bytes()) },
-    )
-    .await;
+    common::term_type(&url, TOKEN, &term, "printf '\\033]2;\u{2733} Pane names\\007'\r".as_bytes()).await;
     let mut title = None;
     for _ in 0..200 {
         let (spaces, _) = layout(&mut ws).await;
@@ -8934,7 +8950,7 @@ async fn a_mirror_shows_a_pane_of_another_session_and_closes_only_with_it() {
     assert!(spaces.iter().any(|s| s.site_of(&mirror).is_some()), "the mirror outlives its source's move");
 
     // Closing the source closes the mirror.
-    ok(&mut ws, ClientMsg::PaneClose { req: Some(7), pane: source.clone() }).await;
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(7), pane: source.clone(), force: false }).await;
     let (spaces, _) = layout(&mut ws).await;
     assert!(spaces.iter().all(|s| s.site_of(&mirror).is_none()), "the mirror closed with its source");
 }
@@ -9021,11 +9037,7 @@ async fn any_program_in_a_terminal_reports_its_status_in_band() {
     ok(&mut ws, terminal(&pane)).await;
     let (spaces, _) = layout(&mut ws).await;
     let term = term_of(&spaces[0], &pane).expect("a terminal");
-    let mut req = 100;
-    let mut typed = async |ws: &mut Ws, text: &str| {
-        req += 1;
-        ok(ws, ClientMsg::TermInput { req: Some(req), id: term.clone(), data: wheel_proto::encode_bytes(text.as_bytes()) }).await;
-    };
+    let typed = async |_: &mut Ws, text: &str| common::term_type(&url, TOKEN, &term, text.as_bytes()).await;
     let view = |pane: Option<&str>| ClientMsg::View {
         req: Some(40),
         window: "w1".into(),
@@ -9102,4 +9114,28 @@ async fn any_program_in_a_terminal_reports_its_status_in_band() {
     typed(&mut ws, "\x03").await;
     until(&mut ws, &pane, None, "progress clears when its program is interrupted").await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_close_of_a_pane_a_client_reports_unsaved_edits_in_needs_force_and_the_report_ends_with_the_client() {
+    let (url, _) = start_daemon(None).await;
+    let mut editor = connect(&url).await;
+    let mut caller = connect(&url).await;
+    created(&mut editor, new_space("/tmp")).await;
+    let (spaces, _) = layout(&mut editor).await;
+    let Node::Pane { id: pane, .. } = spaces[0].root.clone() else { panic!("one pane: {spaces:?}") };
+    ok(&mut editor, ClientMsg::PanesDirty { req: Some(10), panes: vec![pane.clone()] }).await;
+    let refused = call(&mut caller, ClientMsg::PaneClose { req: Some(11), pane: pane.clone(), force: false }).await;
+    assert!(matches!(&refused, ServerMsg::Error { message, .. } if message.contains("unsaved edits")), "{refused:?}");
+    ok(&mut editor, ClientMsg::PanesDirty { req: Some(12), panes: vec![] }).await;
+    ok(&mut editor, ClientMsg::PanesDirty { req: Some(13), panes: vec![pane.clone()] }).await;
+    drop(editor);
+    // The editor's connection is gone, and its report with it.
+    for _ in 0..50 {
+        if matches!(call(&mut caller, ClientMsg::PaneClose { req: Some(14), pane: pane.clone(), force: false }).await, ServerMsg::Ok { .. }) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("the pane stayed held after its reporter disconnected");
 }

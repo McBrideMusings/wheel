@@ -1,12 +1,14 @@
 //! Terminal panes, drawn by GPUI from the client's own model of each term (ADR-0056): one
-//! `TermModel` per term id, shared by every pane that shows it (a mirror), fed from this window's
-//! wheeld connection. Keys, IME text, pastes, mouse reports and dropped files go back as
-//! `term_input`; a pane's grid goes as `term_resize`, held while the grid moves or a window edge
+//! `TermModel` per term id, shared by every pane that shows it (a mirror), fed by the term's own
+//! stream to wheeld. Keys, IME text, pastes, mouse reports and dropped files go back on that
+//! stream; a pane's grid goes as `term_resize` on the window's connection, held while the grid moves or a window edge
 //! is dragged and sent once, as the grid the move ended at.
 use super::*;
 use gpui::{BorderStyle, Font, Hsla, InputHandler, ScrollWheelEvent, TextAlign, TextRun, UTF16Selection, WeakEntity, WindowAppearance, fill, font, outline, point, size};
 use std::path::PathBuf;
 use std::time::Instant;
+use wheel_gpui_core::term_stream::StreamEvent;
+use wheel_proto::TermStreamMsg;
 use wheel_gpui_core::terminal::{self as vt, CellMetrics, KeyInput, Look, MouseAction, PADDING_X, PADDING_Y, ResizeHold, RgbColor, TermModel};
 
 /// The face the terminal draws with when a space names none: Ghostty's own, bundled.
@@ -46,9 +48,25 @@ pub struct TermPane {
     scroll_rest: f64,
 }
 
+/// One channel every term stream of a window reports on: the streams hold the sender, and the
+/// window's pump (`crate::pump`) takes the receiver once and hands each event to the client.
+pub struct TermEvents {
+    pub sender: wheel_gpui_core::term_stream::Events,
+    pub receiver: Option<futures::channel::mpsc::UnboundedReceiver<(String, u64, StreamEvent)>>,
+}
+
+impl Default for TermEvents {
+    fn default() -> Self {
+        let (sender, receiver) = futures::channel::mpsc::unbounded();
+        Self { sender, receiver: Some(receiver) }
+    }
+}
+
 #[derive(Default)]
 pub struct Terms {
     pub models: HashMap<String, TermModel>,
+    /// Where every term's stream reports.
+    pub events: TermEvents,
     pub panes: HashMap<String, TermPane>,
     pub looks: HashMap<String, Look>,
     pub hold: ResizeHold,
@@ -125,43 +143,34 @@ impl Client {
         })
     }
 
-    /// A term's stream from wheeld: fed to the model showing it, and the terminal's answers to the
-    /// program's queries sent back. True when it was a term's.
-    pub(super) fn term_message(&mut self, message: &ServerMsg) -> bool {
-        if !matches!(message, ServerMsg::TermAttached { .. } | ServerMsg::TermOutput { .. } | ServerMsg::TermExited { .. }) {
-            return false;
-        }
+    /// What term `id`'s stream said goes to its model; the term's answers to the program's queries
+    /// go back on the stream.
+    pub fn term_event(&mut self, id: &str, stream: u64, event: StreamEvent) {
         // A term drawn alone for a shot answers no query and copies nothing: the windows the
         // person sees do both.
         let alone = self.solo.is_some();
-        let mut replies = vec![];
-        for model in self.terms.models.values_mut() {
-            if model.receive(message) {
-                replies.extend(model.take_replies());
-                if let Some(text) = model.take_clipboard().filter(|_| !alone) {
-                    self.terms.clipboard = Some(text);
-                }
-            }
+        // What a stream this model has replaced still had queued: the new stream resends it.
+        let Some(model) = self.terms.models.get_mut(id).filter(|m| m.stream_id == stream) else { return };
+        model.receive(&event);
+        if let Some(replies) = model.take_replies().filter(|_| !alone) {
+            model.input(&replies);
         }
-        if !alone {
-            for reply in replies {
-                self.send(&reply);
-            }
+        if let Some(text) = model.take_clipboard().filter(|_| !alone) {
+            self.terms.clipboard = Some(text);
         }
-        if let ServerMsg::TermAttached { id, cols, rows, .. } = message
-            && *cols > 0
-            && *rows > 0
+        if let StreamEvent::Said(TermStreamMsg::Attached { cols, rows, .. }) = event
+            && cols > 0
+            && rows > 0
         {
-            self.solo_term_attached(id, *cols, *rows);
+            self.solo_term_attached(id, cols, rows);
         }
-        true
     }
 
-    /// A new connection streams nothing until each term is attached again; the replay redraws it.
+    /// A new connection may come with a new credential: each term the panes draw streams again,
+    /// resuming where it stopped.
     pub(super) fn reattach_terms(&mut self) {
-        let attaches: Vec<ClientMsg> = self.terms.models.values_mut().map(TermModel::attach).collect();
-        for msg in attaches {
-            self.send(&msg);
+        for model in self.terms.models.values_mut() {
+            model.connect(&self.endpoint, self.terms.events.sender.clone());
         }
     }
 
@@ -233,7 +242,7 @@ impl Client {
             if !self.terms.models.contains_key(&term)
                 && let Ok(mut model) = TermModel::new(&term, grid.0, grid.1, &look, dark)
             {
-                out.push(model.attach());
+                model.connect(&self.endpoint, self.terms.events.sender.clone());
                 self.terms.models.insert(term.clone(), model);
             }
             drawn.push(id);
@@ -262,7 +271,7 @@ impl Client {
                 if let Some(model) = pane.and_then(|p| self.terms.panes.get(&p)).and_then(|p| self.terms.models.get(&p.term)) {
                     let bytes = model.encode_focus(gained);
                     if !bytes.is_empty() {
-                        out.push(model.input(&bytes));
+                        model.input(&bytes);
                     }
                 }
             }
@@ -306,8 +315,7 @@ impl Client {
         }
         let bytes = model.encode_mouse(action, button, f64::from(f32::from(at.x) - body[0]), f64::from(f32::from(at.y) - body[1]), f64::from(body[2]), f64::from(body[3]), cell, m.shift, m.control, m.alt);
         if !bytes.is_empty() {
-            let msg = model.input(&bytes);
-            self.send(&msg);
+            model.input(&bytes);
         }
         true
     }
@@ -395,8 +403,7 @@ impl Client {
             for _ in 0..lines.unsigned_abs() {
                 bytes.extend(model.encode_key(&KeyInput { key, ..Default::default() }));
             }
-            let msg = model.input(&bytes);
-            self.send(&msg);
+            model.input(&bytes);
         } else {
             model.scroll(Some(-lines));
         }
@@ -408,8 +415,7 @@ impl Client {
         self.terms.blink_from = Some(Instant::now());
         let Some(model) = self.terms.panes.get(pane).and_then(|p| self.terms.models.get_mut(&p.term)) else { return };
         model.scroll(None);
-        let msg = model.input(text.as_bytes());
-        self.send(&msg);
+        model.input(text.as_bytes());
     }
 
     /// Text typed through the debug server, as the keyboard types it.
@@ -463,8 +469,7 @@ impl Client {
                     if let Some(model) = self.terms.models.get_mut(&term) {
                         model.scroll(None);
                         let bytes = model.encode_paste(&text);
-                        let msg = model.input(&bytes);
-                        self.send(&msg);
+                        model.input(&bytes);
                     }
                     return true;
                 }
@@ -501,8 +506,7 @@ impl Client {
             return !m.platform;
         }
         model.scroll(None);
-        let msg = model.input(&bytes);
-        self.send(&msg);
+        model.input(&bytes);
         true
     }
 

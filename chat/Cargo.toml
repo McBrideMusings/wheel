@@ -6,8 +6,15 @@ edition.workspace = true
 [lib]
 crate-type = ["lib", "staticlib"]
 
+# Prints the lines a transcript lays out into, for rows and settings read from files.
+[[bin]]
+name = "chat-lines"
+path = "src/bin/chat-lines.rs"
+
 [dependencies]
+serde.workspace = true
 serde_json.workspace = true
+unicode-segmentation = "1.13"
 # The same exact version as chat/bindgen, whose generator must match the scaffolding.
 uniffi = "=0.33.0"
 wheel-proto = { path = "../proto" }

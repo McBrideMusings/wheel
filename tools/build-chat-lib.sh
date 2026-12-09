@@ -18,7 +18,7 @@ args=()
 for t in "${targets[@]}"; do args+=(--target "$t"); done
 # No MACOSX_DEPLOYMENT_TARGET: rustc applies it to the host proc macros too, and a proc macro
 # linked with 15.0 fails to load ("mis-aligned LINKEDIT string pool").
-IPHONEOS_DEPLOYMENT_TARGET=18.0 cargo build --quiet -p wheel-chat --profile "$profile" "${args[@]}"
+IPHONEOS_DEPLOYMENT_TARGET=18.0 cargo build --quiet -p wheel-chat --lib --profile "$profile" "${args[@]}"
 cargo build --quiet --manifest-path chat/bindgen/Cargo.toml --profile "$profile"
 
 # Its own folder per run, so two runs in one checkout never delete each other's files.

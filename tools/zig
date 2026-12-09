@@ -29,8 +29,10 @@ done
 shift "$n"
 
 if [ "$1" = build ] && [ -f build.zig ]; then
+  # sha256sum is coreutils' (Linux), shasum macOS's; both print the same lines, so the key matches.
+  if command -v sha256sum >/dev/null 2>&1; then sha=sha256sum; else sha="shasum -a 256"; fi
   key=$(find . -type f -not -path './zig-pkg/*' -not -path './.zig-cache/*' -not -path './zig-out/*' |
-    LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256 | cut -c1-16)
+    LC_ALL=C sort | xargs $sha | $sha | cut -c1-16)
   stable="$root/ghostty-src/$key"
   if [ ! -d "$stable" ]; then
     mkdir -p "$root/ghostty-src"

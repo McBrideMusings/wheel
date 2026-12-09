@@ -17,10 +17,10 @@ use futures_util::{SinkExt, StreamExt};
 use tokio::net::TcpListener;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
-use wheel_proto::{decode_bytes, encode_bytes, AgentPermissions, ClientMsg, ContextUse, ServerMsg};
+use wheel_proto::{AgentPermissions, ClientMsg, ContextUse, ServerMsg};
 
 use crate::perms::Perms;
-use crate::pty::{Attachment, Term, TermEvent};
+use crate::pty::Term;
 use crate::render::Side;
 use crate::resume::Harness;
 use crate::agent::{Restart, Agent, AgentAttachment, AgentConfig};
@@ -53,13 +53,9 @@ pub(crate) struct CarriedView {
     pub visited: Vec<String>,
 }
 
-/// Messages queued for one client. When a client stops reading, its terminal forwarders block
-/// here, fall behind the broadcast, and resync with a fresh replay instead of growing memory.
+/// Messages queued for one client. When a client stops reading, its agent forwarders block here,
+/// fall behind the broadcast, and resync with a fresh transcript instead of growing memory.
 const OUTBOX: usize = 256;
-
-/// The most replay bytes one `term_output` frame carries; a longer replay arrives as several
-/// frames, so a large scrollback never becomes one WebSocket frame.
-const REPLAY_CHUNK: usize = 64 * 1024;
 
 /// Who ends a terminal. A re-exec's handoff carries it.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -148,7 +144,7 @@ pub struct AppState {
     pub(crate) revoked: broadcast::Sender<String>,
     /// Told once, when wheeld receives SIGTERM or SIGINT: every connection sends its client
     /// `stopping` and closes. See [`AppState::announce_stopping`].
-    stopping: broadcast::Sender<()>,
+    pub(crate) stopping: broadcast::Sender<()>,
     /// One token per open websocket connection; `announce_stopping` waits for them all to drop.
     connections: tokio_util::task::TaskTracker,
     /// The Mac app that owns the windows, once it has attached (ADR-0014).
@@ -160,6 +156,9 @@ pub struct AppState {
     pub(crate) log_path: String,
     token: String,
     pub(crate) next_id: AtomicU64,
+    /// The Files panes each connection reported unsaved edits in (`panes_dirty`), by the id
+    /// [`crate::fs_pane::DirtyPanes`] took; a connection's entry goes with it.
+    pub(crate) dirty_panes: Mutex<HashMap<u64, HashSet<String>>>,
     /// The login shell's answers for agent home variables, per checkout.
     agent_homes: crate::agent_homes::AgentHomes,
     /// Each connection watching a space's processes (`procs_watch`), and whether the one sampler
@@ -424,6 +423,7 @@ impl AppState {
             problem: None,
         }));
         Arc::new_cyclic(|me| AppState {
+            dirty_panes: Default::default(),
             logship,
             started: Instant::now(),
             server_id,
@@ -1169,7 +1169,7 @@ impl AppState {
 
     /// Forget a `term_open` terminal whose exit a client has just been sent. Clients already
     /// streaming it hold their own reference and get the exit too; attaching later finds nothing.
-    fn exit_delivered(&self, id: &str) {
+    pub(crate) fn exit_delivered(&self, id: &str) {
         let mut terms = self.terms.lock().unwrap();
         if terms.get(id).is_some_and(|h| h.owner == Owner::Client) {
             terms.remove(id);
@@ -1393,6 +1393,7 @@ pub(crate) fn app(state: Arc<AppState>, listener: Listener) -> Router {
         .merge(crate::web::router(state.clone()))
         .merge(crate::uploads::router(state.clone()))
         .merge(crate::render::router(state.clone()))
+        .merge(crate::term_stream::router(state.clone()))
         .merge(crate::files::router(state.clone()));
     // The rewrite runs before `routes` routes, so a mirror's page requests reach its source's.
     let routed = Router::new()
@@ -1651,6 +1652,8 @@ async fn connection(
     let mut watches = crate::files::FileWatches::default();
     // The Files panes this connection has wheeld watching (`fs_watch`).
     let mut fs_watches = crate::fs_pane::FsWatches::default();
+    // The Files panes this connection reported unsaved edits in (`panes_dirty`).
+    let mut dirty = crate::fs_pane::DirtyPanes::new(state.clone());
 
     // Read apart from handling: the socket answers a client's ping only while it is being read, and
     // a client drops a link whose pings go unanswered, so a slow request must not stop the reading.
@@ -1691,7 +1694,7 @@ async fn connection(
         match ClientMsg::deserialize(&raw) {
             Ok(msg) => {
                 let started = Instant::now();
-                let reply = handle(&state, msg, &out, &mut forwards, (&mut watches, &mut fs_watches), peer, &caller).await;
+                let reply = handle(&state, msg, &out, &mut forwards, (&mut watches, &mut fs_watches, &mut dirty), peer, &caller).await;
                 // What the journal records: an error reply is a failure, any other reply a
                 // success, and no reply here (one sent later by a task of its own) is neither.
                 let outcome = match &reply {
@@ -1790,7 +1793,7 @@ async fn handle(
     msg: ClientMsg,
     out: &mpsc::Sender<ServerMsg>,
     forwards: &mut HashMap<String, JoinHandle<()>>,
-    (watches, fs_watches): (&mut crate::files::FileWatches, &mut crate::fs_pane::FsWatches),
+    (watches, fs_watches, dirty): (&mut crate::files::FileWatches, &mut crate::fs_pane::FsWatches, &mut crate::fs_pane::DirtyPanes),
     peer: SocketAddr,
     caller: &Caller,
 ) -> Option<ServerMsg> {
@@ -2648,7 +2651,11 @@ async fn handle(
             }
             done(req, moved)
         }
-        ClientMsg::PaneClose { req, pane } => done(req, state.pane_close(&pane)),
+        ClientMsg::PaneClose { req, pane, force } => done(req, state.pane_close_held(&pane, force)),
+        ClientMsg::PanesDirty { req, panes } => {
+            dirty.set(panes);
+            done(req, Ok(()))
+        }
         ClientMsg::PaneMirror { req, source, space } => created(req, state.pane_mirror(&source, &space)),
         ClientMsg::PaneSetKind {
             req,
@@ -2905,12 +2912,12 @@ async fn handle(
             reset,
             entries,
         } => {
-            // Whose copy of the page wrote it is the connection's to say, never the message's.
-            let side = match caller {
-                Caller::Local => Side::Mac,
-                Caller::Device(_) => Side::Phone,
-            };
-            match state.pane_console(&pane, side, reset, entries) {
+            // Whose copy of the page wrote it is the connection's to say, never the message's: the
+            // kind its render offer named.
+            let side = state.renderers.side_of(peer).ok_or_else(|| {
+                "a console report comes from a client that offered to render (render_offer)".to_string()
+            });
+            match side.and_then(|side| state.pane_console(&pane, side, reset, entries)) {
                 Ok(()) => req.map(|req| ServerMsg::Ok { req }),
                 Err(message) => {
                     tracing::warn!(%peer, %pane, %message, "pane console report failed");
@@ -3041,12 +3048,14 @@ async fn handle(
             });
             None
         }
-        ClientMsg::RenderOffer {} => {
-            let (device, phone) = match caller {
-                Caller::Device(id) => (Some(id.clone()), Some(state.devices.name(id).unwrap_or_else(|| id.clone()))),
-                Caller::Local => (None, None),
+        ClientMsg::RenderOffer { kind } => {
+            // What the client is comes from the offer: a Mac attached remotely is a paired device too.
+            let side = Side::of(kind);
+            let (device, name) = match caller {
+                Caller::Device(id) => (Some(id.clone()), state.devices.name(id).unwrap_or_else(|| id.clone())),
+                Caller::Local => (None, side.as_str().to_string()),
             };
-            state.renderers.offer(peer, out.clone(), device, phone);
+            state.renderers.offer(peer, out.clone(), device, side, name);
             None
         }
         ClientMsg::Inspected { id, text } => {
@@ -3729,40 +3738,11 @@ async fn handle(
             }
             req.map(|req| ServerMsg::Ok { req })
         }
-        ClientMsg::TermAttach { req, id, whole_lines } => match state.term(&id) {
-            Some(term) => {
-                if let Some(old) = forwards.insert(
-                    id,
-                    forward(state.clone(), term, req, whole_lines, out.clone(), peer),
-                )
-                {
-                    old.abort();
-                }
-                None
-            }
-            None => term_done(req, &id, Err(format!("no terminal {id}"))),
-        },
         ClientMsg::TermClose { req, id } => term_done(req, &id, state.term_close(&id)),
         ClientMsg::TermDetach { id } => {
-            if let Some(task) = forwards.remove(&id) {
-                task.abort();
-                tracing::info!(%peer, term = %id, "detach");
-            }
+            tracing::info!(%peer, term = %id, "detach");
             state.release_sizes(peer, Some(&id));
             None
-        }
-        ClientMsg::TermInput { req, id, data } => {
-            let result = state
-                .term(&id)
-                .ok_or_else(|| anyhow::anyhow!("no terminal {id}"))
-                .and_then(|t| {
-                    let bytes = decode_bytes(&data)?;
-                    state.term_input_answers_prompt(&id, &bytes);
-                    t.write(bytes)
-                });
-            // Input is logged by size only: it carries whatever the user types, passwords included.
-            tracing::debug!(term = %id, bytes = data.len(), "input");
-            term_done(req, &id, result.map_err(|e| e.to_string()))
         }
         ClientMsg::TermResize {
             req,
@@ -3894,11 +3874,14 @@ struct FeedAddress {
 }
 
 /// Send a feed subscriber its value, then each change until the connection or the feed ends. The
-/// subscription lives as long as this task: aborting it unsubscribes.
+/// subscription lives as long as this task: aborting it unsubscribes. The reply (with the
+/// subscribe's `req`) carries the feed's value: with `value` None the backend has published
+/// nothing yet, so the reply waits for its first `feed/update`, as a reader that drew the empty
+/// placeholder would take it for the feed's value (a pane shot cut before the posts arrive).
 async fn forward_feed(
     state: &AppState,
     subscription: crate::backends::Subscription,
-    (value, stale): (serde_json::Value, bool),
+    (value, stale): (Option<serde_json::Value>, bool),
     mut rx: broadcast::Receiver<crate::backends::Update>,
     mut grants: broadcast::Receiver<()>,
     at: FeedAddress,
@@ -3914,8 +3897,12 @@ async fn forward_feed(
         patch,
         stale,
     };
-    if out.send(msg(at.req, Some(value), None, stale)).await.is_err() {
-        return;
+    // The reply's `req`, until the reply is sent.
+    let mut reply = at.req;
+    if let Some(value) = value {
+        if out.send(msg(reply.take(), Some(value), None, stale)).await.is_err() {
+            return;
+        }
     }
     loop {
         let next = tokio::select! {
@@ -3935,15 +3922,16 @@ async fn forward_feed(
             update = rx.recv() => update,
         };
         let next = match next {
-            Ok(Update::Value(value)) => msg(None, Some(value), None, false),
-            Ok(Update::Patch(patch)) => msg(None, None, Some(patch), false),
-            Ok(Update::Stale(value)) => msg(None, Some(value), None, true),
-            Err(broadcast::error::RecvError::Lagged(_)) => {
-                // A fresh value and a fresh receiver taken together: the old receiver would
-                // replay patches the value already holds.
+            Ok(Update::Value(value)) => msg(reply.take(), Some(value), None, false),
+            Ok(Update::Patch(patch)) if reply.is_none() => msg(None, None, Some(patch), false),
+            Ok(Update::Stale(value)) => msg(reply.take(), Some(value), None, true),
+            // The reply carries a whole value, never a patch; and a reader that fell behind takes
+            // a fresh value and a fresh receiver together, as the old one would replay patches
+            // the value already holds.
+            Ok(Update::Patch(_)) | Err(broadcast::error::RecvError::Lagged(_)) => {
                 let (value, stale, fresh) = subscription.resync();
                 rx = fresh;
-                msg(None, Some(value), None, stale)
+                msg(reply.take(), Some(value), None, stale)
             }
             Err(broadcast::error::RecvError::Closed) => return,
         };
@@ -4085,108 +4073,6 @@ fn created(req: Option<u64>, result: Result<String, String>) -> Option<ServerMsg
             placed_by: None,
         }),
         Err(message) => Some(failed(req, message)),
-    }
-}
-
-/// Stream one terminal to one client: replay, then live output. When the client falls far
-/// enough behind that output was dropped, start over with a fresh replay.
-fn forward(
-    state: Arc<AppState>,
-    term: Arc<Term>,
-    req: Option<u64>,
-    whole_lines: bool,
-    out: mpsc::Sender<ServerMsg>,
-    peer: SocketAddr,
-) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut req = req;
-        let mut resync = false;
-        loop {
-            let Some(Attachment {
-                replay,
-                exited,
-                mut rx,
-            }) = term.attach(whole_lines).await
-            else {
-                tracing::warn!(%peer, term = %term.id, "attach failed; the terminal's screen is gone");
-                let message = format!("terminal {}'s screen is gone", term.id);
-                if let Some(error) = term_done(req.take(), &term.id, Err(message)) {
-                    let _ = out.send(error).await;
-                }
-                return;
-            };
-            tracing::info!(%peer, term = %term.id, replay_bytes = replay.len(), resync, "attach");
-            let id = term.id.clone();
-            let size = term.info();
-            if out
-                .send(ServerMsg::TermAttached {
-                    req: req.take(),
-                    id: id.clone(),
-                    replay_bytes: replay.len(),
-                    cols: size.cols,
-                    rows: size.rows,
-                })
-                .await
-                .is_err()
-            {
-                return;
-            }
-            for chunk in replay.chunks(REPLAY_CHUNK) {
-                if out
-                    .send(ServerMsg::TermOutput {
-                        id: id.clone(),
-                        data: encode_bytes(chunk),
-                    })
-                    .await
-                    .is_err()
-                {
-                    return;
-                }
-            }
-            if let Some(code) = exited {
-                exit(&state, &out, id, code).await;
-                return;
-            }
-            loop {
-                match rx.recv().await {
-                    Ok(TermEvent::Output(bytes)) => {
-                        if out
-                            .send(ServerMsg::TermOutput {
-                                id: id.clone(),
-                                data: encode_bytes(&bytes),
-                            })
-                            .await
-                            .is_err()
-                        {
-                            return;
-                        }
-                    }
-                    Ok(TermEvent::Exited(code)) => {
-                        exit(&state, &out, id, code).await;
-                        return;
-                    }
-                    Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                        tracing::warn!(%peer, term = %id, skipped, "client fell behind; resyncing");
-                        resync = true;
-                        break;
-                    }
-                    Err(broadcast::error::RecvError::Closed) => return,
-                }
-            }
-        }
-    })
-}
-
-/// Tell one client a terminal exited; once it has the message, the terminal can go.
-async fn exit(state: &AppState, out: &mpsc::Sender<ServerMsg>, id: String, code: Option<u32>) {
-    let sent = out
-        .send(ServerMsg::TermExited {
-            id: id.clone(),
-            code,
-        })
-        .await;
-    if sent.is_ok() {
-        state.exit_delivered(&id);
     }
 }
 
@@ -4454,6 +4340,40 @@ fn svg_image(req: u64, svg: &str, scale: f32, dir: &std::path::Path) -> ServerMs
 mod tests {
     use super::*;
     use wheel_proto::{NewPaneKind, Node, PluginPaneRef};
+
+    #[tokio::test]
+    async fn a_feed_subscribe_is_answered_with_the_backends_first_value_not_the_empty_one() {
+        let base = tempfile::tempdir().unwrap();
+        let state = AppState::new("/dev/null".into(), "t".into(), base.path().join("inst"), "/bin/false".into());
+        let hub = &state.backends.hub;
+        let params = serde_json::json!({});
+        let (subscription, value, stale, rx) = hub.subscribe("src", "posts", &params, None);
+        let grants = state.grants_changed.subscribe();
+        let (out, mut sent) = mpsc::channel(8);
+        let at = FeedAddress { req: Some(7), pane: "p1".into(), feed: "feed.posts".into(), params: params.clone() };
+        let forward = {
+            let state = state.clone();
+            tokio::spawn(async move { forward_feed(&state, subscription, (value, stale), rx, grants, at, out).await })
+        };
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), sent.recv()).await.is_err(),
+            "no reply before the backend sends the feed's value"
+        );
+        let posts = serde_json::json!({"posts": [{"id": 1}]});
+        hub.apply("src", "posts", &params, crate::backends::Update::Value(posts.clone())).unwrap();
+        match tokio::time::timeout(Duration::from_secs(5), sent.recv()).await.unwrap().unwrap() {
+            ServerMsg::FeedUpdate { req, value, stale, .. } => {
+                assert_eq!((req, value, stale), (Some(7), Some(posts), false), "the reply carries the first value");
+            }
+            other => panic!("expected the reply, got {other:?}"),
+        }
+        hub.apply("src", "posts", &params, crate::backends::Update::Value(serde_json::json!({"posts": []}))).unwrap();
+        match tokio::time::timeout(Duration::from_secs(5), sent.recv()).await.unwrap().unwrap() {
+            ServerMsg::FeedUpdate { req, .. } => assert_eq!(req, None, "later changes are not the reply"),
+            other => panic!("expected a change, got {other:?}"),
+        }
+        forward.abort();
+    }
 
     #[test]
     fn a_drawing_is_kept_once_under_its_bytes_and_the_folder_keeps_the_newest() {

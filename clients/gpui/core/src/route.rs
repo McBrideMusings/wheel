@@ -57,7 +57,8 @@ struct Held {
     window_offered: BTreeSet<u32>,
     /// A `render_pane` or `inspect_pane` sent to several subscribers: who has not answered yet.
     renders: HashMap<u64, Render>,
-    /// Subscribers streaming each term: wheeld keeps one stream per term per socket.
+    /// Subscribers that sized each term: wheeld keeps one size per term per socket, which
+    /// `term_detach` lets go of.
     terms: HashMap<String, BTreeSet<u32>>,
 }
 
@@ -243,8 +244,8 @@ impl Router {
             "window_offer" => {
                 held.window_offered.insert(n);
             }
-            // One stream per term per socket: the last window to let go detaches it.
-            "term_attach" => {
+            // One size per term per socket: the last window that sized it to let go detaches it.
+            "term_resize" => {
                 held.terms.entry(s(&frame, "id")).or_default().insert(n);
             }
             "term_detach" => {
@@ -511,8 +512,8 @@ mod tests {
     #[test]
     fn a_render_is_refused_only_when_every_window_refused() {
         let (mut r, _rx) = router(2);
-        sent(r.outgoing(1, r#"{"op":"render_offer"}"#));
-        sent(r.outgoing(2, r#"{"op":"render_offer"}"#));
+        sent(r.outgoing(1, r#"{"op":"render_offer","kind":"mac"}"#));
+        sent(r.outgoing(2, r#"{"op":"render_offer","kind":"mac"}"#));
         let (m, raw) = msg(json!({"ev":"render_pane","id":4,"pane":"p"}));
         assert_eq!(r.incoming(m, &raw).len(), 2);
         assert_eq!(r.outgoing(1, r#"{"op":"render_refused","id":4,"message":"the view has no size"}"#), Outgoing::Hold);
@@ -529,8 +530,8 @@ mod tests {
     #[test]
     fn a_pane_no_window_shows_is_drawn_alone_by_one_window_whose_answer_reaches_wheeld() {
         let (mut r, _rx) = router(2);
-        sent(r.outgoing(1, r#"{"op":"render_offer"}"#));
-        sent(r.outgoing(2, r#"{"op":"render_offer"}"#));
+        sent(r.outgoing(1, r#"{"op":"render_offer","kind":"mac"}"#));
+        sent(r.outgoing(2, r#"{"op":"render_offer","kind":"mac"}"#));
         let (m, raw) = msg(json!({"ev":"render_pane","id":4,"pane":"p","full":true}));
         assert_eq!(r.incoming(m, &raw).len(), 2);
         assert_eq!(r.outgoing(2, r#"{"op":"render_refused","id":4,"message":"not shown"}"#), Outgoing::Hold);
@@ -553,8 +554,8 @@ mod tests {
     #[test]
     fn a_drawer_that_leaves_refuses_and_a_window_leaving_last_hands_the_render_on() {
         let (mut r, _rx) = router(2);
-        sent(r.outgoing(1, r#"{"op":"render_offer"}"#));
-        sent(r.outgoing(2, r#"{"op":"render_offer"}"#));
+        sent(r.outgoing(1, r#"{"op":"render_offer","kind":"mac"}"#));
+        sent(r.outgoing(2, r#"{"op":"render_offer","kind":"mac"}"#));
         let (m, raw) = msg(json!({"ev":"render_pane","id":4,"pane":"p"}));
         r.incoming(m, &raw);
         r.outgoing(1, r#"{"op":"render_refused","id":4,"message":"not shown"}"#);
@@ -568,10 +569,10 @@ mod tests {
     #[test]
     fn a_term_detaches_only_when_its_last_window_lets_go() {
         let (mut r, _rx) = router(2);
-        let attach = r#"{"op":"term_attach","id":"t1"}"#;
+        let attach = r#"{"op":"term_resize","id":"t1","cols":80,"rows":24}"#;
         let detach = r#"{"op":"term_detach","id":"t1"}"#;
         sent(r.outgoing(1, attach));
-        // A second attach goes to wheeld, whose replay redraws both.
+        // A second size goes to wheeld: the last one asked wins.
         sent(r.outgoing(2, attach));
         assert_eq!(r.outgoing(2, detach), Outgoing::Hold);
         assert_eq!(sent(r.outgoing(1, detach))["op"], "term_detach");

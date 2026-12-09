@@ -23,7 +23,6 @@ struct ProtocolTests {
 
     @Test func encodesClientMessagesWithOpTags() throws {
         #expect(try ClientMsg.termOpen(req: 3, cwd: nil, cols: 80, rows: 24).json() == #"{"cols":80,"op":"term_open","req":3,"rows":24}"#)
-        #expect(try ClientMsg.termInput(req: nil, id: "t1", data: Data("ls\r".utf8)).json() == #"{"data":"bHMN","id":"t1","op":"term_input"}"#)
         #expect(try ClientMsg.permAnswer(req: 9, id: "p1", choice: "allow").json() == #"{"choice":"allow","id":"p1","op":"perm_answer","req":9}"#)
         #expect(try ClientMsg.termClose(req: 4, id: "t1").json() == #"{"id":"t1","op":"term_close","req":4}"#)
         #expect(try ClientMsg.agentAttach(req: 5, agent: "w1").json() == #"{"agent":"w1","op":"agent_attach","req":5}"#)
@@ -94,12 +93,13 @@ struct ProtocolTests {
         #expect(files == [EditedFile(path: "index.html", diff: "-a\n+b\n")])
     }
 
-    @Test func decodesTerminalOutput() throws {
-        guard case let .termOutput(id, data) = try ServerMsg.decode(#"{"ev":"term_output","id":"t1","data":"bWFjLTQy"}"#) else {
-            Issue.record("wrong case"); return
-        }
-        #expect(id == "t1")
-        #expect(String(decoding: data, as: UTF8.self) == "mac-42")
+    @Test func aTerminalStreamNamesItsTerminalAndPositionAndReadsWhatItSays() throws {
+        #expect(TermStream.target(id: "t1", from: nil) == "/term/t1")
+        #expect(TermStream.target(id: "t1", from: TermPosition(epoch: "9f00", offset: 1234)) == "/term/t1?from=9f00.1234")
+        let text = #"{"type":"attached","replay_bytes":5,"resumed":true,"at":{"epoch":"a","offset":7},"cols":80,"rows":24}"#
+        #expect(try JSONDecoder().decode(TermStreamMsg.self, from: Data(text.utf8)) == .attached(replayBytes: 5, resumed: true, at: TermPosition(epoch: "a", offset: 7), cols: 80, rows: 24))
+        #expect(try JSONDecoder().decode(TermStreamMsg.self, from: Data(#"{"type":"exited","code":3}"#.utf8)) == .exited(code: 3))
+        #expect(try JSONDecoder().decode(TermStreamMsg.self, from: Data(#"{"type":"exited","code":null}"#.utf8)) == .exited(code: nil))
     }
 
     @Test func decodesStatusWithPerms() throws {
@@ -293,7 +293,7 @@ struct ProtocolTests {
         guard case let .renderPane(id, pane, full) = try ServerMsg.decode(#"{"ev":"render_pane","id":4,"pane":"p6","full":true}"#)
         else { Issue.record("wrong case"); return }
         #expect(id == 4 && pane == "p6" && full)
-        #expect(try ClientMsg.renderOffer.json() == #"{"op":"render_offer"}"#)
+        #expect(try ClientMsg.renderOffer.json() == #"{"kind":"phone","op":"render_offer"}"#)
         let daemon = try #require(URL(string: "wss://mac.example:7421/ws?token=x"))
         #expect(Renders.address(daemon: daemon, id: 4, film: nil).absoluteString == "https://mac.example:7421/render/4")
         #expect(Renders.address(daemon: daemon, id: 7, film: (31, 2004)).absoluteString == "https://mac.example:7421/render/7?frames=31&millis=2004")

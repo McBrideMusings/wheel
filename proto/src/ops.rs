@@ -20,7 +20,9 @@ pub const BREAKS: &[(u32, &str)] = &[
     (7, "a plugin's [[view]] replaces [[mode]] (ADR-0064): mode_page and its reply, modes_changed and status's modes are removed; status lists views and views_changed sends them"),
     (8, "file bytes go over HTTP: file_image and its reply are removed, and GET /file serves a picture or video"),
     (9, "pictures go over HTTP: rendered and recorded are removed, a client PUTs its shot or movie to /render/<id>, and diagram's reply names a PNG GET /file serves"),
-    (10, "a pane holds its own directory and a space holds none: the space reply's cwd is removed, space_create's cwd is optional, and space_recent is dir_recent with its reply"),
+    (10, "render_offer carries the client's kind (mac or phone), required: a paired device is no longer taken for a phone"),
+    (11, "terminal bytes go on a stream of their own: term_attach and term_input, and term_attached, term_output and term_exited, are removed; GET /term/<id> streams one terminal"),
+    (12, "a pane holds its own directory and a space holds none: the space reply's cwd is removed, space_create's cwd is optional, and space_recent is dir_recent with its reply"),
 ];
 
 /// This build's compatibility level: the last entry of [`BREAKS`].

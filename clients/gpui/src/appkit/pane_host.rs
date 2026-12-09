@@ -206,6 +206,8 @@ pub struct PaneHost {
     maps: RefCell<HashMap<String, MapEmbed>>,
     /// The video streams pages embed, by slot key.
     streams: RefCell<HashMap<String, Rc<StreamEmbed>>>,
+    /// The Files panes' Quick Look views, by slot key, with the file each shows.
+    looks: RefCell<HashMap<String, (Retained<NSView>, Embedded)>>,
 }
 
 impl PaneHost {
@@ -228,6 +230,7 @@ impl PaneHost {
             videos: RefCell::default(),
             maps: RefCell::default(),
             streams: RefCell::default(),
+            looks: RefCell::default(),
         });
         // A press lands on a native view before GPUI sees it, so the GPUI view hears of it here
         // and closes what a press away closes (its popovers), as a Swift popover closes on one.
@@ -380,6 +383,7 @@ impl Host for PaneHost {
         self.videos.borrow_mut().remove(pane);
         self.maps.borrow_mut().remove(pane);
         self.streams.borrow_mut().remove(pane);
+        self.looks.borrow_mut().remove(pane);
         if let Some(slot) = self.slots.borrow_mut().remove(pane) {
             slot.removeFromSuperview();
         }
@@ -413,6 +417,7 @@ impl Host for PaneHost {
         self.videos.borrow_mut().clear();
         self.maps.borrow_mut().clear();
         self.streams.borrow_mut().clear();
+        self.looks.borrow_mut().clear();
         for (_, slot) in self.slots.borrow_mut().drain() {
             slot.removeFromSuperview();
         }
@@ -479,6 +484,7 @@ impl Host for PaneHost {
         let maps = self.maps.borrow();
         let streams = self.streams.borrow();
         let videos = self.videos.borrow();
+        let looks = self.looks.borrow();
         let responder = self.root.window().and_then(|w| w.firstResponder()).and_then(|r| r.downcast::<NSView>().ok());
         let top = |r: NSRect| [r.origin.x, if self.root.isFlipped() { r.origin.y } else { height - r.origin.y - r.size.height }, r.size.width, r.size.height];
         let panes = self
@@ -499,6 +505,16 @@ impl Host for PaneHost {
                 if let Some(video) = videos.get(id) {
                     facts["video"] = video.facts();
                     facts["focused"] = json!(responder.as_deref().is_some_and(|r| s.is_or_holds(r)));
+                }
+                if let Some((view, Embedded::QuickLook { path, version })) = looks.get(id) {
+                    // A PDF draws in another process (an NSRemoteView), whose pixels no snapshot here can read.
+                    let mut tree = vec![];
+                    let mut stack = vec![view.clone()];
+                    while let Some(v) = stack.pop() {
+                        tree.push(class_name(&v));
+                        stack.extend(v.subviews().iter());
+                    }
+                    facts["quick_look"] = json!({"path": path, "version": version, "class": class_name(view), "views": tree});
                 }
                 if let Some(stream) = streams.get(id) {
                     facts["stream"] = stream.facts();
@@ -540,6 +556,11 @@ impl Host for PaneHost {
         if !matches!(what, Embedded::Video { .. }) {
             self.videos.borrow_mut().remove(key);
         }
+        if !matches!(what, Embedded::QuickLook { .. })
+            && let Some((view, _)) = self.looks.borrow_mut().remove(key)
+        {
+            view.removeFromSuperview();
+        }
         slot.ivars().passes_scroll.set(false);
         match what {
             Embedded::Web { url } => self.pages.open_embedded(key, &slot, url),
@@ -569,6 +590,23 @@ impl Host for PaneHost {
                 if let Some(video) = VideoEmbed::new(url, media.as_ref(), slot.bounds(), main_thread()) {
                     slot.addSubview(&video.view);
                     videos.insert(key.to_owned(), video);
+                }
+            }
+            Embedded::QuickLook { path, .. } => {
+                self.pages.close(key);
+                let mut looks = self.looks.borrow_mut();
+                match looks.get_mut(key) {
+                    Some((view, shown)) if shown != what => {
+                        super::quick_look::show(view, path);
+                        *shown = what.clone();
+                    }
+                    Some(_) => {}
+                    None => {
+                        if let Some(view) = super::quick_look::view(path, slot.bounds(), main_thread()) {
+                            slot.addSubview(&view);
+                            looks.insert(key.to_owned(), (view, what.clone()));
+                        }
+                    }
                 }
             }
             Embedded::Stream { .. } => {
@@ -617,6 +655,8 @@ impl Host for PaneHost {
             let picture = move |png: Option<Vec<u8>>| png.map(|png| EmbedPicture { frame, visible, png });
             if let Some(map) = self.maps.borrow().get(&key) {
                 finish(picture(super::web::cached_png(&map.view)));
+            } else if let Some((view, _)) = self.looks.borrow().get(&key) {
+                finish(picture(super::web::cached_png(view)));
             } else if let Some(stream) = self.streams.borrow().get(&key) {
                 finish(picture(stream.png()));
             } else if let Some(web) = Self::web_view(&slot) {
@@ -651,6 +691,11 @@ impl Host for PaneHost {
         for (key, map) in self.maps.borrow().iter().filter(|(k, _)| slots.get(*k).is_some_and(|s| !s.isHidden())) {
             if let Some(png) = super::web::cached_png(&map.view) {
                 let _ = std::fs::write(format!("{directory}/{}-map.png", key.replace('/', "_")), png);
+            }
+        }
+        for (key, (view, _)) in self.looks.borrow().iter().filter(|(k, _)| slots.get(*k).is_some_and(|s| !s.isHidden())) {
+            if let Some(png) = super::web::cached_png(view) {
+                let _ = std::fs::write(format!("{directory}/{}-quicklook.png", key.replace('/', "_")), png);
             }
         }
         // A stream's picture is the layer's last frame, in the video's pixels.

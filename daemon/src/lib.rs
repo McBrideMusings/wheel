@@ -68,6 +68,7 @@ mod task_output;
 mod skills;
 mod submit;
 mod term_agents;
+mod term_stream;
 mod title_buttons;
 pub mod usage;
 mod views;

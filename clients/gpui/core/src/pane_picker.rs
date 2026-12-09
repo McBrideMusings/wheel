@@ -241,7 +241,7 @@ mod tests {
 
     #[test]
     fn hits_carry_the_offsets_they_matched() {
-        let items = [Item::new("artifact:project/dash", Kind::Artifact, "dash", "Dashboard"), Item::new("plugin:wheelhouse/beads", Kind::Plugin, "Beads", "Beads")];
+        let items = [Item::new("artifact:project/dash", Kind::Artifact, "dash", "Dashboard"), Item::new("plugin:work/beads", Kind::Plugin, "Beads", "Beads")];
         let hits = rank(&items, "DA");
         assert_eq!((hits[0].name_match.clone(), hits[0].score), (vec![0, 1], 0.));
         let hits = rank(&items, "bd");

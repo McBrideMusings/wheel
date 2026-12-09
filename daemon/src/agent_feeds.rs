@@ -214,7 +214,7 @@ impl AppState {
         &self,
         name: &str,
         params: &Value,
-    ) -> Result<(Subscription, Value, bool, broadcast::Receiver<Update>), String> {
+    ) -> Result<(Subscription, Option<Value>, bool, broadcast::Receiver<Update>), String> {
         let target = field(params, "agent", name, "params {agent: <agent pane id or agent name>}")?;
         let agent = self.resolve_agent(target)?.agent;
         let hub = &self.backends.hub;

@@ -64,9 +64,49 @@ impl Verb {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Category {
+    Commands,
+    Spaces,
+    Panes,
+    Artifacts,
+    Folders,
+}
+impl Category {
+    const ALL: [Self; 5] = [Self::Commands, Self::Spaces, Self::Panes, Self::Artifacts, Self::Folders];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Commands => "Commands",
+            Self::Spaces => "Spaces",
+            Self::Panes => "Panes",
+            Self::Artifacts => "Artifacts",
+            Self::Folders => "Folders",
+        }
+    }
+    pub fn prefix(self) -> String {
+        format!("{}: ", self.name().to_ascii_lowercase())
+    }
+    fn split(query: &str) -> Option<(Self, &str)> {
+        let (name, text) = query.trim_start().split_once(':')?;
+        Self::ALL.into_iter().find(|cat| cat.name().eq_ignore_ascii_case(name))
+            .map(|cat| (cat, text.trim_start()))
+    }
+    fn includes(self, item: &Item) -> bool {
+        match self {
+            Self::Commands => matches!(item, Item::Action { .. } | Item::Verb(_) | Item::Target { .. } | Item::NewSpaceHere { .. } | Item::NewSpaceMode | Item::OpenFolder),
+            Self::Spaces => matches!(item, Item::Space { .. }),
+            Self::Panes => matches!(item, Item::Pane { .. }),
+            Self::Artifacts => matches!(item, Item::Artifact { .. }),
+            Self::Folders => matches!(item, Item::Folder { .. } | Item::Recent { .. }),
+        }
+    }
+}
+
 /// What a palette row runs.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
+    Category(Category),
     Action { id: String, title: String, shortcut: String },
     /// A space that is open now.
     Space { id: String, name: String, dir: String },
@@ -86,14 +126,15 @@ pub enum Item {
     NewSpaceMode,
     /// A folder New Space mode lists; `space` is the id of the space already open there.
     Folder { path: String, space: Option<String> },
-    /// New Space mode's note that the typed folder does not exist.
-    Missing { path: String },
-    /// Ask for a folder with the system picker; New Space mode calls it "Choose in Finder…".
-    OpenFolder { choose_in_finder: bool },
+    /// New Space mode's note that the host could not list the typed folder.
+    Missing { path: String, error: String },
+    /// Open the folder picker from the command palette.
+    OpenFolder,
 }
 impl Item {
     pub fn id(&self) -> String {
         match self {
+            Item::Category(cat) => format!("category:{}", cat.name().to_ascii_lowercase()),
             Item::Action { id, .. } => format!("action:{id}"),
             Item::Space { id, .. } => format!("space:{id}"),
             Item::NewSpaceHere { dir, .. } => format!("new-space-here:{dir}"),
@@ -104,13 +145,14 @@ impl Item {
             Item::Recent { dir } => format!("recent:{dir}"),
             Item::NewSpaceMode => "action:new-space".into(),
             Item::Folder { path, .. } => format!("folder:{path}"),
-            Item::Missing { path } => format!("missing:{path}"),
-            Item::OpenFolder { .. } => format!("action:{OPEN_FOLDER_ID}"),
+            Item::Missing { path, .. } => format!("missing:{path}"),
+            Item::OpenFolder => format!("action:{OPEN_FOLDER_ID}"),
         }
     }
     /// What the log and a check call the row's kind.
     pub fn kind(&self) -> &'static str {
         match self {
+            Item::Category(_) => "category",
             Item::Action { .. } => "action",
             Item::Space { .. } => "space",
             Item::NewSpaceHere { .. } => "new_space_here",
@@ -122,11 +164,12 @@ impl Item {
             Item::NewSpaceMode => "new_space_mode",
             Item::Folder { .. } => "folder",
             Item::Missing { .. } => "missing",
-            Item::OpenFolder { .. } => "open_folder",
+            Item::OpenFolder => "open_folder",
         }
     }
     pub fn title(&self) -> String {
         match self {
+            Item::Category(cat) => cat.name().into(),
             Item::Action { title, .. } => title.clone(),
             Item::Space { name, .. } => format!("Switch to {name}"),
             Item::NewSpaceHere { name, .. } => format!("New Space in {name}"),
@@ -137,13 +180,14 @@ impl Item {
             Item::Recent { dir } => format!("New Space in {}", last_component(dir)),
             Item::NewSpaceMode => "New Space…".into(),
             Item::Folder { path, .. } => last_component(path).to_owned(),
-            Item::Missing { path } => format!("No folder at {path}"),
-            Item::OpenFolder { choose_in_finder } => if *choose_in_finder { "Choose in Finder…".into() } else { "Open Folder…".into() },
+            Item::Missing { error, .. } => error.clone(),
+            Item::OpenFolder => "Open Folder…".into(),
         }
     }
     /// The second line of the row: the shortcut or the path.
     pub fn detail(&self) -> String {
         match self {
+            Item::Category(_) => "↵ Narrow".into(),
             Item::Action { shortcut, .. } => shortcut.clone(),
             Item::Space { dir, .. } => dir.clone(),
             Item::NewSpaceHere { dir, .. } => dir.clone(),
@@ -152,7 +196,7 @@ impl Item {
             Item::Artifact { scope, name, .. } => format!("{} · {name}", crate::pane_picker::scope_name(*scope)),
             Item::Recent { dir } => dir.clone(),
             Item::Folder { path, space } => if space.is_none() { path.clone() } else { format!("open · {path}") },
-            Item::Verb(_) | Item::NewSpaceMode | Item::Missing { .. } | Item::OpenFolder { .. } => String::new(),
+            Item::Verb(_) | Item::NewSpaceMode | Item::Missing { .. } | Item::OpenFolder => String::new(),
         }
     }
 }
@@ -200,6 +244,7 @@ impl Mode {
 /// What one `dir_list` answered for a folder: its subfolders, or why it has none.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Listing {
+    pub path: String,
     pub dirs: Vec<DirEntry>,
     pub error: Option<String>,
 }
@@ -213,6 +258,7 @@ pub struct CommandPalette {
     /// Index into `rows`; 0 when there are none.
     pub selected: usize,
     pub rows: Vec<Row>,
+    revealed: bool,
     /// The window shows this Mac's wheeld, so the Finder panel picks a folder it can open.
     pub finder: bool,
     spaces: Vec<OpenSpace>,
@@ -226,18 +272,18 @@ pub struct CommandPalette {
 
 impl CommandPalette {
     pub fn new(mode: Mode) -> Self {
-        Self { mode, verb: None, query: String::new(), selected: 0, rows: vec![], finder: true, spaces: vec![], panes: vec![], artifacts: vec![], recents: vec![], actions: vec![], roots: vec![], listings: HashMap::new() }
+        Self { mode, verb: None, query: String::new(), selected: 0, rows: vec![], revealed: false, finder: true, spaces: vec![], panes: vec![], artifacts: vec![], recents: vec![], actions: vec![], roots: vec![], listings: HashMap::new() }
     }
     /// Whether Esc or Backspace on an empty field steps back instead of closing.
     pub fn is_staged(&self) -> bool {
-        self.mode == Mode::NewSpace || self.verb.is_some()
+        self.mode == Mode::NewSpace || self.verb.is_some() || !self.query.is_empty() || self.revealed
     }
     /// The search field's hint.
     pub fn placeholder(&self) -> String {
         match (self.mode, self.verb) {
             (Mode::NewSpace, _) => "Folder name or path".into(),
             (_, Some(verb)) => verb.prompt(),
-            _ => "Type an action, a space or a folder".into(),
+            _ => "Search Wheel…".into(),
         }
     }
     /// Choose a verb: the list becomes its targets, with an empty field.
@@ -250,11 +296,31 @@ impl CommandPalette {
     pub fn leave_stage(&mut self) {
         self.verb = None;
         self.mode = Mode::Root;
+        self.revealed = false;
         self.query.clear();
         self.refilter();
     }
+    pub fn visible_rows(&self) -> &[Row] {
+        if self.mode == Mode::Root && self.verb.is_none() && self.query.trim().is_empty() && !self.revealed {
+            &[]
+        } else {
+            &self.rows
+        }
+    }
     pub fn selected_item(&self) -> Option<&Item> {
-        self.rows.get(self.selected).map(|r| &r.item)
+        self.visible_rows().get(self.selected).map(|r| &r.item)
+    }
+    pub fn is_browsing(&self) -> bool {
+        self.folder_query().is_some()
+    }
+    fn folder_query(&self) -> Option<&str> {
+        if self.verb.is_some() {
+            return None;
+        }
+        if let Some((Category::Folders, text)) = Category::split(&self.query) {
+            return Some(if text.is_empty() { "~/" } else { text });
+        }
+        (self.mode == Mode::NewSpace || split_path(&self.query).is_some()).then_some(&self.query)
     }
     /// Replace what the palette lists from; the query stays and the selection returns to the top.
     pub fn list(&mut self, spaces: Vec<OpenSpace>, panes: Vec<OpenPane>, artifacts: Vec<ArtifactInfo>, recents: Vec<RecentDir>, actions: Vec<PaletteAction>) {
@@ -275,7 +341,6 @@ impl CommandPalette {
     /// Show whether the window's wheeld is this Mac's, which decides whether Finder is offered.
     pub fn set_finder(&mut self, finder: bool) {
         self.finder = finder;
-        self.refilter();
     }
     /// The browsing roots, as absolute paths.
     pub fn set_roots(&mut self, roots: Vec<String>) {
@@ -290,34 +355,70 @@ impl CommandPalette {
     /// The folder the query names the inside of, as it must be asked of the daemon, or None when
     /// the query is not a path or the palette is not in New Space mode.
     pub fn browsed_parent(&self) -> Option<String> {
-        if self.mode != Mode::NewSpace {
-            return None;
-        }
-        split_path(&self.query).map(|(parent, _)| listing_key(&parent))
+        split_path(self.folder_query()?).map(|(parent, _)| listing_key(&parent))
     }
-    /// Tab: the selected folder's path plus `/`, so the next row list is its subfolders. A path
-    /// query keeps the way it was typed (`~/Projects/wh` becomes `~/Projects/wheel/`).
+    /// Enter a folder without opening a space. Keep the typed parent for a listed child.
     pub fn tab(&mut self) {
-        if self.mode != Mode::NewSpace {
+        if !self.is_browsing() {
             return;
         }
         let Some(Item::Folder { path, .. }) = self.selected_item().cloned() else { return };
-        self.query = match split_path(&self.query) {
-            Some((parent, _)) => format!("{parent}{}/", last_component(&path)),
-            None => if path.ends_with('/') { path } else { format!("{path}/") },
+        self.browse_folder(&path);
+    }
+    pub fn browse_folder(&mut self, path: &str) {
+        let child = self.browsed_listing().and_then(|l| l.dirs.iter().find(|d| d.path == path));
+        let path = match (self.folder_query().and_then(split_path), child) {
+            (Some((parent, _)), Some(child)) => format!("{parent}{}", child.name),
+            _ => path.to_owned(),
         };
-        self.refilter();
+        self.type_text(&folder_path(&path));
+    }
+    pub fn browsed_listing(&self) -> Option<&Listing> {
+        self.listings.get(&self.browsed_parent()?)
+    }
+    pub fn folder_to_open(&self) -> Option<&str> {
+        let (_, filter) = split_path(self.folder_query()?)?;
+        let listing = self.browsed_listing()?;
+        if listing.error.is_some() {
+            return None;
+        }
+        if filter.is_empty() {
+            return Some(&listing.path);
+        }
+        listing.dirs.iter().find(|d| matches_name(&listing.path, &d.name, &filter)).map(|d| d.path.as_str())
+    }
+    pub fn open_space_at(&self, path: &str) -> Option<&str> {
+        let path = listing_key(path);
+        self.spaces.iter().find(|s| s.dir == path).map(|s| s.id.as_str()).or_else(|| {
+            // The listing can mark a folder opened through a different spelling or a symlink.
+            self.listings.values().flat_map(|l| &l.dirs).find(|d| d.path == path).and_then(|d| d.space.as_deref())
+        })
+    }
+    pub fn up_folder(&self) -> Option<String> {
+        let key = self.browsed_parent()?;
+        // Use the expanded home to allow walking above it, even when reached through ~.
+        let path = self.browsed_listing().map_or(key.as_str(), |l| &l.path);
+        let path = listing_key(path);
+        if let Some(share) = path.strip_prefix(r"\\")
+            && share.split(path_separator(&path)).count() <= 2
+        {
+            return None;
+        }
+        let (parent, leaf) = split_path(&path)?;
+        (!leaf.is_empty() && parent != "~/").then_some(parent)
     }
     pub fn type_text(&mut self, text: &str) {
         if text == self.query {
             return;
         }
         self.query = text.to_owned();
+        self.revealed = false;
         self.refilter();
     }
     /// ↑ and ↓ stop at the first and last row.
     pub fn move_by(&mut self, by: isize) {
-        if self.rows.is_empty() {
+        if self.visible_rows().is_empty() {
+            self.revealed = true;
             return;
         }
         self.selected = (self.selected as isize + by).clamp(0, self.rows.len() as isize - 1) as usize;
@@ -328,47 +429,73 @@ impl CommandPalette {
         }
     }
     fn refilter(&mut self) {
-        self.rows = match self.mode {
-            Mode::Root => verb_rows(self.verb, &self.spaces, &self.panes, &self.artifacts, &self.recents, &self.actions, &self.query),
-            Mode::NewSpace => new_space_rows(&self.spaces, &self.recents, &self.roots, &self.listings, &self.query, self.finder),
+        self.rows = if let Some(query) = self.folder_query() {
+            new_space_rows(&self.spaces, &self.recents, &self.roots, &self.listings, query)
+        } else {
+            verb_rows(self.verb, &self.spaces, &self.panes, &self.artifacts, &self.recents, &self.actions, &self.query)
         };
         self.selected = 0;
     }
 }
 
-/// A path query split at its last `/`: the folder to list (as typed, with its slash) and the
-/// rest, which picks among that folder's subfolders. None when the query starts with neither
-/// `~` nor `/`.
+/// Parse paths for the host the window is connected to, independent of the client's OS.
+fn windows_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.first().is_some_and(u8::is_ascii_alphabetic) && bytes.get(1) == Some(&b':')
+        || path.starts_with(r"\\")
+        || path.starts_with(r"~\")
+}
+fn matches_name(parent: &str, name: &str, query: &str) -> bool {
+    name == query || windows_path(parent) && name.eq_ignore_ascii_case(query)
+}
+fn path_separator(path: &str) -> impl Fn(char) -> bool {
+    let windows = windows_path(path);
+    move |c| c == '/' || windows && c == '\\'
+}
 pub fn split_path(query: &str) -> Option<(String, String)> {
     let q = query.trim_start_matches(' ');
-    if !(q.starts_with('~') || q.starts_with('/')) {
-        return None;
+    if !(q == "~" || q.starts_with("~/") || q.starts_with('/') || windows_path(q)) {
+        return q.strip_prefix('~').map(|rest| ("~/".into(), rest.into()));
     }
-    match q.rfind('/') {
+    match q.rfind(path_separator(q)) {
         Some(slash) => Some((q[..=slash].to_owned(), q[slash + 1..].to_owned())),
-        None => Some(("~/".into(), q[1..].to_owned())),
+        None if q == "~" => Some(("~/".into(), String::new())),
+        None if q.len() == 2 => Some((format!("{q}\\"), String::new())),
+        None => None,
     }
 }
-/// The form of a folder the palette stores an answer under: no trailing slash, `/` for the root.
+/// Strip the browsing separator while keeping filesystem roots absolute.
 pub fn listing_key(parent: &str) -> String {
-    let mut key = parent.to_owned();
-    while key.len() > 1 && key.ends_with('/') {
-        key.pop();
+    if parent.starts_with(r"~\") {
+        return listing_key(&parent.replace('\\', "/"));
     }
-    key
+    let trimmed = parent.trim_end_matches(path_separator(parent));
+    if trimmed.is_empty() {
+        return "/".into();
+    }
+    if windows_path(parent) && trimmed.ends_with(':') {
+        return folder_path(parent);
+    }
+    trimmed.to_owned()
+}
+fn folder_path(path: &str) -> String {
+    if path.ends_with(path_separator(path)) {
+        return path.to_owned();
+    }
+    let separator = if windows_path(path) && path.contains('\\') { '\\' } else { '/' };
+    format!("{path}{separator}")
 }
 pub fn last_component(path: &str) -> &str {
-    let trimmed = if path.ends_with('/') && path.len() > 1 { &path[..path.len() - 1] } else { path };
-    trimmed.rsplit('/').find(|p| !p.is_empty()).unwrap_or(path)
+    let separator = path_separator(path);
+    path.trim_end_matches(&separator).rsplit(separator).find(|p| !p.is_empty()).unwrap_or(path)
 }
 
 type Entry = (Item, Vec<String>);
 
 /// New Space mode. A path query lists the subfolders of its folder, scored by the rest; any
-/// other query scores the recent directories and every root's subfolders. A folder the daemon
-/// could not list gives a "No folder at" row. "Choose in Finder…" is last when `finder`: the
-/// window shows this Mac's wheeld, the only one whose folders the Finder panel shows.
-fn new_space_rows(spaces: &[OpenSpace], recents: &[RecentDir], roots: &[String], listings: &HashMap<String, Listing>, query: &str, finder: bool) -> Vec<Row> {
+/// other query scores the recent directories, roots and their subfolders. A folder the daemon
+/// could not list shows its error.
+fn new_space_rows(spaces: &[OpenSpace], recents: &[RecentDir], roots: &[String], listings: &HashMap<String, Listing>, query: &str) -> Vec<Row> {
     let open_id = |dir: &str| spaces.iter().find(|s| s.dir == dir).map(|s| s.id.clone());
     let listed_folder = |d: &DirEntry| (Item::Folder { path: d.path.clone(), space: d.space.clone().or_else(|| open_id(&d.path)) }, vec![d.name.clone()]);
     let mut items: Vec<Entry> = vec![];
@@ -376,8 +503,8 @@ fn new_space_rows(spaces: &[OpenSpace], recents: &[RecentDir], roots: &[String],
     if let Some((parent, rest)) = split_path(query) {
         needle = rest;
         if let Some(listing) = listings.get(&listing_key(&parent)) {
-            if listing.error.is_some() {
-                items.push((Item::Missing { path: parent }, vec![]));
+            if let Some(error) = &listing.error {
+                items.push((Item::Missing { path: parent, error: error.clone() }, vec![]));
             } else {
                 items.extend(listing.dirs.iter().map(listed_folder));
             }
@@ -392,6 +519,9 @@ fn new_space_rows(spaces: &[OpenSpace], recents: &[RecentDir], roots: &[String],
             }
         }
         for root in roots {
+            if seen.insert(root.clone()) {
+                items.push((Item::Folder { path: root.clone(), space: open_id(root) }, vec![root.clone()]));
+            }
             for d in listings.get(&listing_key(root)).map(|l| l.dirs.as_slice()).unwrap_or(&[]) {
                 if seen.insert(d.path.clone()) {
                     items.push(listed_folder(d));
@@ -403,8 +533,19 @@ fn new_space_rows(spaces: &[OpenSpace], recents: &[RecentDir], roots: &[String],
         Some((item @ Item::Missing { .. }, _)) => vec![Row { item: item.clone(), score: 0 }],
         _ => rank(items, &needle),
     };
-    if finder {
-        rows.push(Row { item: Item::OpenFolder { choose_in_finder: true }, score: 0 });
+    if let Some((parent, leaf)) = split_path(query)
+        && !leaf.is_empty()
+        && let Some(listing) = listings.get(&listing_key(&parent))
+        && !listing.dirs.iter().any(|dir| matches_name(&listing.path, &dir.name, &leaf))
+    {
+        let path = format!("{parent}{leaf}");
+        // Also let the daemon check literal paths omitted from the parent listing.
+        let row = Row { item: Item::Folder { path, space: None }, score: 0 };
+        if leaf.starts_with('.') || listing.error.is_some() {
+            rows.insert(0, row);
+        } else {
+            rows.push(row);
+        }
     }
     rows
 }
@@ -414,13 +555,13 @@ fn new_space_rows(spaces: &[OpenSpace], recents: &[RecentDir], roots: &[String],
 /// the verbs and every verb-and-target row together, so typing a folder finds what can be done
 /// to it and typing a verb finds what it can be done to.
 fn verb_rows(verb: Option<Verb>, spaces: &[OpenSpace], panes: &[OpenPane], artifacts: &[ArtifactInfo], recents: &[RecentDir], actions: &[PaletteAction], query: &str) -> Vec<Row> {
-    let action_item = |a: &PaletteAction| if a.id == OPEN_FOLDER_ID { Item::OpenFolder { choose_in_finder: false } } else { Item::Action { id: a.id.clone(), title: a.title.clone(), shortcut: a.shortcut.clone() } };
+    let action_item = |a: &PaletteAction| if a.id == OPEN_FOLDER_ID { Item::OpenFolder } else { Item::Action { id: a.id.clone(), title: a.title.clone(), shortcut: a.shortcut.clone() } };
     let unclaimed = |a: &&PaletteAction| a.id != "new-space" && !Verb::ALL.iter().any(|v| v.claims(&a.id));
     let targets = |verb: Verb| -> Vec<Entry> {
         match verb {
             Verb::SwitchSpace => spaces.iter().map(|s| (Item::Space { id: s.id.clone(), name: s.name.clone(), dir: s.dir.clone() }, vec![format!("Switch to {}", s.name), s.dir.clone()])).collect(),
             Verb::CloseSpace => spaces.iter().map(|s| (Item::Target { verb, id: s.id.clone(), title: format!("Close Space {}", s.name), detail: s.dir.clone() }, vec![format!("Close Space {}", s.name), s.dir.clone()])).collect(),
-            Verb::GoToPane => panes.iter().map(|p| (Item::Pane { id: p.id.clone(), space: p.space.clone(), name: p.name.clone(), space_name: p.space_name.clone() }, vec![format!("Go to {}", p.name), format!("{} {}", p.space_name, p.name)])).collect(),
+            Verb::GoToPane => panes.iter().map(|p| (Item::Pane { id: p.id.clone(), space: p.space.clone(), name: p.name.clone(), space_name: p.space_name.clone() }, vec![p.name.clone(), format!("Go to {}", p.name), format!("{} {}", p.space_name, p.name)])).collect(),
             Verb::ClosePane => panes.iter().map(|p| (Item::Target { verb, id: p.id.clone(), title: format!("Close Pane {}", p.name), detail: format!("{} · {}", p.space_name, p.id) }, vec![format!("Close Pane {}", p.name), format!("{} {}", p.space_name, p.name)])).collect(),
             Verb::ShowArtifact => artifacts.iter().map(|a| (Item::Artifact { scope: a.scope, name: a.name.clone(), title: a.title.clone() }, vec![format!("Show {}", a.title), a.name.clone()])).collect(),
             Verb::NewPane | Verb::ChangePaneType => actions.iter().filter(|a| verb.claims(&a.id)).map(|a| (action_item(a), vec![a.title.clone()])).collect(),
@@ -430,12 +571,10 @@ fn verb_rows(verb: Option<Verb>, spaces: &[OpenSpace], panes: &[OpenPane], artif
     if let Some(verb) = verb {
         return rank(targets(verb), query);
     }
-    let needle = query.trim();
-    if needle.is_empty() {
-        let mut rows: Vec<Row> = populated.iter().map(|v| Row { item: Item::Verb(*v), score: 0 }).collect();
-        rows.push(Row { item: Item::NewSpaceMode, score: 0 });
-        rows.extend(actions.iter().filter(unclaimed).map(|a| Row { item: action_item(a), score: 0 }));
-        return rows;
+    let (category, needle) = Category::split(query).map_or((None, query.trim()), |(category, text)| (Some(category), text));
+    let categories = || Category::ALL.into_iter().map(|cat| (Item::Category(cat), vec![cat.name().to_owned()]));
+    if needle == "?" && category.is_none() {
+        return rank(categories().collect(), "");
     }
     let mut items: Vec<Entry> = populated.iter().map(|v| (Item::Verb(*v), vec![v.title().to_owned()])).collect();
     items.push((Item::NewSpaceMode, vec!["New Space…".into()]));
@@ -451,6 +590,10 @@ fn verb_rows(verb: Option<Verb>, spaces: &[OpenSpace], panes: &[OpenPane], artif
         items.push((Item::Recent { dir: r.dir.clone() }, vec![format!("New Space in {}", last_component(&r.dir)), r.dir.clone()]));
     }
     items.extend(actions.iter().filter(unclaimed).map(|a| (action_item(a), vec![a.title.clone()])));
+    match category {
+        Some(category) => items.retain(|(item, _)| category.includes(item)),
+        None => items.extend(categories()),
+    }
     rank(items, needle)
 }
 
@@ -462,10 +605,21 @@ fn rank(items: Vec<Entry>, query: &str) -> Vec<Row> {
         return items.into_iter().map(|(item, _)| Row { item, score: 0 }).collect();
     }
     let mut scored: Vec<(usize, Row)> = items.into_iter().enumerate().filter_map(|(i, (item, texts))| {
-        texts.iter().filter_map(|t| score(query, t)).max().map(|s| (i, Row { item, score: s }))
+        texts.iter().filter_map(|t| query_score(query, t)).max().map(|s| (i, Row { item, score: s }))
     }).collect();
     scored.sort_by(|a, b| b.1.score.cmp(&a.1.score).then(a.0.cmp(&b.0)));
     scored.into_iter().map(|(_, r)| r).collect()
+}
+
+fn query_score(query: &str, text: &str) -> Option<i32> {
+    if query.eq_ignore_ascii_case(text) {
+        return Some(i32::MAX);
+    }
+    score(query, text).or_else(|| {
+        // Each word must match. Allow reordered words when the full query is not a match.
+        query.split_whitespace().map(|word| score(word, text)).sum::<Option<i32>>()
+            .map(|score| score / 2)
+    })
 }
 
 fn is_separator(c: char) -> bool {
@@ -530,11 +684,35 @@ mod tests {
     }
 
     #[test]
-    fn the_root_list_is_verbs_then_unclaimed_actions() {
-        let p = palette();
-        let ids: Vec<String> = p.rows.iter().map(Row::id).collect();
-        assert_eq!(ids, ["verb:switchSpace", "verb:closeSpace", "verb:goToPane", "verb:closePane", "verb:newPane", "action:new-space", "action:close-pane", "action:open-folder"]);
-        assert_eq!(p.rows[7].item.kind(), "open_folder");
+    fn the_root_opens_neutral_and_down_reveals_entries() {
+        let mut p = palette();
+        assert!(p.visible_rows().is_empty());
+        assert!(p.selected_item().is_none());
+        p.move_by(1);
+        assert!(p.visible_rows().iter().any(|row| row.id() == "action:open-folder"));
+        assert!(p.visible_rows().iter().any(|row| row.id() == "category:spaces"));
+        assert_eq!(p.selected, 0);
+    }
+
+    #[test]
+    fn categories_are_discoverable_and_direct_commands_match_reordered_terms() {
+        let mut p = palette();
+        p.type_text("right split");
+        assert_eq!(p.rows[0].id(), "action:split-right");
+        p.type_text("spac");
+        assert!(p.rows.iter().any(|row| row.id() == "category:spaces"));
+        p.type_text("?");
+        assert_eq!(p.rows.len(), 5);
+        p.type_text("spaces: wh");
+        assert_eq!(p.rows.iter().map(Row::id).collect::<Vec<_>>(), ["space:s1"]);
+        p.type_text("panes: term");
+        assert_eq!(p.rows.iter().map(Row::id).collect::<Vec<_>>(), ["pane:p1"]);
+        p.type_text("folders: ");
+        assert_eq!(p.browsed_parent().as_deref(), Some("~"));
+        p.type_text("/srv/projects/");
+        assert_eq!(p.browsed_parent().as_deref(), Some("/srv/projects"));
+        p.type_text(r"D:\Projects\");
+        assert_eq!(p.browsed_parent().as_deref(), Some(r"D:\Projects"));
     }
 
     #[test]
@@ -546,7 +724,7 @@ mod tests {
         assert_eq!(p.rows.iter().map(Row::id).collect::<Vec<_>>(), ["action:split-right"]);
         p.leave_stage();
         assert!(!p.is_staged());
-        assert_eq!(p.rows.len(), 8);
+        assert!(p.visible_rows().is_empty());
     }
 
     #[test]
@@ -558,7 +736,7 @@ mod tests {
         assert_eq!(p.rows[0].id(), "recent:/w/other");
         assert_eq!(p.rows[0].item.title(), "New Space in other");
         p.type_text("close pane");
-        assert_eq!(p.rows[0].item.kind(), "verb");
+        assert!(p.rows.iter().any(|r| r.id() == "verb:closePane"));
         assert!(p.rows.iter().any(|r| r.id() == "target:closePane/p1"));
         p.type_text("zzzz");
         assert!(p.rows.is_empty());
@@ -571,20 +749,20 @@ mod tests {
         assert_eq!(p.mode, Mode::NewSpace);
         p.set_roots(vec!["~/Projects".into()]);
         let dir = |name: &str, path: &str| DirEntry { name: name.into(), path: path.into(), space: None };
-        p.listed("~/Projects", Listing { dirs: vec![dir("alpha", "/h/Projects/alpha"), dir("wheel", "/w/wheel")], error: None });
+        p.listed("~/Projects", Listing { path: "/h/Projects".into(), dirs: vec![dir("alpha", "/h/Projects/alpha"), dir("wheel", "/w/wheel")], error: None });
         let ids: Vec<String> = p.rows.iter().map(Row::id).collect();
-        assert_eq!(ids, ["folder:/w/wheel", "folder:/w/other", "folder:/h/Projects/alpha", "action:open-folder"]);
+        assert_eq!(ids, ["folder:/w/wheel", "folder:/w/other", "folder:~/Projects", "folder:/h/Projects/alpha"]);
         assert_eq!(p.rows[0].item.detail(), "open · /w/wheel");
         p.type_text("~/Pro");
         assert_eq!(p.browsed_parent().as_deref(), Some("~"));
-        p.listed("~/", Listing { dirs: vec![dir("Projects", "/h/Projects")], error: None });
+        p.listed("~/", Listing { path: "/h".into(), dirs: vec![dir("Projects", "/h/Projects")], error: None });
         assert_eq!(p.rows[0].id(), "folder:/h/Projects");
         p.tab();
         assert_eq!(p.query, "~/Projects/");
-        assert_eq!(p.rows.iter().map(Row::id).collect::<Vec<_>>(), ["folder:/h/Projects/alpha", "folder:/w/wheel", "action:open-folder"]);
+        assert_eq!(p.rows.iter().map(Row::id).collect::<Vec<_>>(), ["folder:/h/Projects/alpha", "folder:/w/wheel"]);
         p.type_text("/nowhere/");
-        p.listed("/nowhere", Listing { dirs: vec![], error: Some("no such folder".into()) });
-        assert_eq!(p.rows[0].item.title(), "No folder at /nowhere/");
+        p.listed("/nowhere", Listing { path: "/nowhere".into(), dirs: vec![], error: Some("no such folder".into()) });
+        assert_eq!(p.rows[0].item.title(), "no such folder");
     }
 
     #[test]
@@ -592,9 +770,63 @@ mod tests {
         let mut p = palette();
         p.enter_new_space();
         p.set_finder(false);
+        assert!(!p.finder);
         p.type_text("~/");
-        p.listed("~/", Listing { dirs: vec![DirEntry { name: "src".into(), path: "/home/me/src".into(), space: None }], error: None });
+        p.listed("~/", Listing { path: "/h".into(), dirs: vec![DirEntry { name: "src".into(), path: "/home/me/src".into(), space: None }], error: None });
         assert_eq!(p.rows.iter().map(Row::id).collect::<Vec<_>>(), ["folder:/home/me/src"]);
+    }
+
+    #[test]
+    fn browsing_home_can_reach_a_nested_or_hidden_folder_and_open_it() {
+        let mut p = CommandPalette::new(Mode::NewSpace);
+        p.set_finder(false);
+        p.type_text("~/");
+        assert_eq!(p.folder_to_open(), None);
+        p.listed("~", Listing {
+            path: "/home/me".into(),
+            dirs: vec![DirEntry { name: "Projects".into(), path: "/home/me/Projects".into(), space: None }],
+            error: None,
+        });
+        assert_eq!(p.up_folder().as_deref(), Some("/home/"));
+        p.tab();
+        assert_eq!(p.browsed_parent().as_deref(), Some("~/Projects"));
+        p.listed("~/Projects", Listing { path: "/home/me/Projects".into(), dirs: vec![], error: None });
+        assert_eq!(p.folder_to_open(), Some("/home/me/Projects"));
+        p.type_text("~/Projects/.hidden");
+        p.tab();
+        assert_eq!(p.query, "~/Projects/.hidden/");
+        p.listed("~/Projects/.hidden", Listing {
+            path: "/home/me/Projects/.hidden".into(),
+            dirs: vec![],
+            error: Some("permission denied".into()),
+        });
+        assert_eq!(p.folder_to_open(), None);
+        assert_eq!(p.up_folder().as_deref(), Some("/home/me/Projects/"));
+    }
+
+    #[test]
+    fn windows_paths_browse_without_using_the_clients_path_rules() {
+        let mut p = CommandPalette::new(Mode::NewSpace);
+        p.set_finder(false);
+        p.type_text(r"D:\Projects");
+        assert_eq!(p.browsed_parent().as_deref(), Some(r"D:\"));
+        p.listed(r"D:\", Listing {
+            path: r"D:\".into(),
+            dirs: vec![DirEntry { name: "Projects".into(), path: r"D:\Projects".into(), space: None }],
+            error: None,
+        });
+        assert_eq!(p.folder_to_open(), Some(r"D:\Projects"));
+        p.tab();
+        assert_eq!(p.query, r"D:\Projects\");
+        p.listed(r"D:\Projects", Listing { path: r"D:\Projects".into(), dirs: vec![], error: None });
+        assert_eq!(p.folder_to_open(), Some(r"D:\Projects"));
+        assert_eq!(p.up_folder().as_deref(), Some(r"D:\"));
+        p.type_text(r"\\host\share\");
+        assert_eq!(p.browsed_parent().as_deref(), Some(r"\\host\share"));
+        assert_eq!(p.up_folder(), None);
+        p.type_text(r"~\Projects\");
+        assert_eq!(p.browsed_parent().as_deref(), Some("~/Projects"));
+        assert_eq!(last_component(r"D:\Projects\"), "Projects");
     }
 
     #[test]

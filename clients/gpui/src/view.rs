@@ -31,6 +31,7 @@ mod links;
 mod little;
 mod menubar;
 mod link_menu;
+mod open_file;
 mod messages;
 mod metrics;
 pub use menubar::{MenuBar, Popover, focused_client, menu_bar, reopen, start as start_menu_bar};
@@ -51,6 +52,7 @@ mod plugin_date;
 mod plugin_draw;
 pub use plugin_draw::{COMPONENTS as PLUGIN_COMPONENTS, MODIFIERS as PLUGIN_MODIFIERS};
 mod plugin_embeds;
+mod plugin_keys;
 mod modes;
 mod picker;
 mod procs;
@@ -270,6 +272,7 @@ pub struct Client {
     endpoint: Endpoint,
     /// The task feeding this window its subscription's events (`crate::pump`); a new one drops it.
     pump: Option<gpui::Task<()>>,
+    term_pump: Option<gpui::Task<()>>,
     spaces: Vec<Space>,
     /// The space shown: kept across layouts by id.
     space_id: Option<String>,
@@ -492,6 +495,7 @@ pub struct Client {
     keybind: String,
     /// The command palette over the window (⌘K), if open.
     pub command_palette: Option<CommandPalette>,
+    palette_scroll: gpui::ScrollHandle,
     recent_dirs: Vec<RecentDir>,
     palette_artifacts: Vec<ArtifactInfo>,
     palette_reqs: commands::PaletteReqs,
@@ -753,7 +757,7 @@ impl Client {
             drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_fonts: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, footer_shown: RefCell::default(), zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), motion_clock: None, metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_menu: Default::default(), plugin_panels: Default::default(), agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
-            keymap: Keymap::default(), keybind: String::new(), command_palette: None, recent_dirs: vec![], palette_artifacts: vec![], palette_reqs: commands::PaletteReqs::default(),
+            keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, asking: None, routed: vec![], actions_log: vec![], close_window_requested: false,
             settings_open: false, settings_window: None, settings_present: false, settings_query: String::new(), settings_confirmation: None, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), settings_status_poll: false, settings_edit: None, settings_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, running: Default::default(),
             posted: vec![], toast_sources, title_buttons: HashMap::new(), views: HashMap::new(), view_pins: crate::view_pins::Store::shared((!hidden).then(crate::view_pins::Store::default_file)), view_badges: HashMap::new(), view_drawn: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), surface, usage_open: false, usage_refreshing: false,
@@ -761,13 +765,12 @@ impl Client {
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
             sidebar_resizing: false, sidebar_more: false, sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
-            name_edit: None, pending_show: None, pump: None,
+            name_edit: None, pending_show: None, pump: None, term_pump: None,
         }
     }
     /// Take one thing the connection reported. Returns true when it was a layout.
     pub fn on_event(&mut self, event: Event) -> bool {
-        // A term's stream goes to the model drawing it (`terminal.rs`); the window redraws after any event.
-        if let Event::Message(message) = &event && (self.term_message(message.as_ref()) || self.on_settings_poll(message.as_ref())) {
+        if let Event::Message(message) = &event && self.on_settings_poll(message.as_ref()) {
             return false;
         }
         match event {
@@ -903,8 +906,8 @@ impl Client {
                             if drawn && self.terms.panes.contains_key(pane) {
                                 // GPUI draws a terminal: its rectangle is cut from the window's next frame.
                                 self.pane_images.render_for_wheeld(*id, pane);
-                            } else if drawn && self.plugins.contains_key(pane) {
-                                // A plugin page is cut from the next frame too, its embeds' native views drawn in.
+                            } else if drawn && (self.plugins.contains_key(pane) || self.files.has(pane)) {
+                                // A plugin page or a Files pane is cut from the next frame too, its embeds' native views drawn in.
                                 self.pane_images.render_plugin(Some(*id), pane);
                             } else if *full || (opened && !drawn) {
                                 // A page view draws its page, on screen or hidden behind another space.
@@ -1054,6 +1057,7 @@ impl Client {
                 self.plugins.mark_all();
                 self.images.reconnected();
                 self.files.reconnected();
+                self.files.opened.resume = true;
                 self.links.reconnected();
                 server::link(&self.endpoint, true);
                 // The notice follows the next `status`; closing it stays closed for the same key
@@ -1066,7 +1070,7 @@ impl Client {
                 // eval|dom|record` in its browser panes: wheeld may send it `render_pane` and `inspect_pane`.
                 // A pane drawn alone answers only the shot that opened it, through the window that asked.
                 if self.solo.is_none() {
-                    self.send(&ClientMsg::RenderOffer {});
+                    self.send(&ClientMsg::RenderOffer { kind: wheel_proto::ClientKind::Mac });
                     // This app owns its windows: wheeld may forward `wheel window` commands to it.
                     self.send(&ClientMsg::WindowOffer {});
                 }
@@ -1750,9 +1754,8 @@ impl Client {
     }
     /// Whether wheeld runs on another machine, so a file page names a path this Mac does not have.
     fn daemon_is_remote(&self) -> bool {
-        let host = self.endpoint.ws.split("://").nth(1).unwrap_or_default().split(['/', '?']).next().unwrap_or_default();
-        let host = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host).trim_matches(['[', ']']);
-        !matches!(host, "127.0.0.1" | "localhost" | "::1" | "")
+        // An ssh route reaches another machine's wheeld through a loopback forward.
+        self.endpoint.remote.is_some()
     }
     /// A press at (`x`, `y`) that no popover took, on GPUI's drawing or a native pane's view:
     /// it closes the space, title and pane menus and the tray list, and ends a rename outside its
@@ -2254,6 +2257,10 @@ impl Client {
                 self.close_command_palette();
                 return true;
             }
+            if k.modifiers.platform && k.key == "enter" && self.command_palette.as_ref().is_some_and(CommandPalette::is_browsing) {
+                self.open_browsed_folder();
+                return true;
+            }
             return self.command_palette_key(&k.key, cx);
         }
         // The sheet's own chord closes it, as the Swift app's toggle does.
@@ -2400,6 +2407,11 @@ impl Client {
         // A Terminal embed holding the keyboard types into its term.
         if let Some(embed) = self.keyboard_target().filter(|t| t.contains('#') && self.terms.panes.contains_key(t)) {
             return self.term_key(&embed, e, cx);
+        }
+        // Then a plugin page's onKeyPress, onExitCommand and keyboardShortcut, and its presented Modal's Escape.
+        let phase = if e.is_held { plugin_keys::KeyPhase::Repeat } else { plugin_keys::KeyPhase::Down };
+        if let Some(pane) = self.focus.current.clone().filter(|p| self.plugins.contains_key(p)) && self.plugin_key(&pane, k, phase, cx) {
+            return true;
         }
         let Some((agent, _)) = self.typing_agent() else { return false };
         // Files or an image on the pasteboard attach as chips; text pastes in the input.
@@ -2621,6 +2633,7 @@ impl Client {
     fn sync_native(&mut self, layers: &[Layer]) {
         self.native_panes.clear();
         self.pages.clear();
+        self.files.places.clear();
         // The first time a space with an empty pane is shown, its plugins are listed (a layout change lists them again).
         self.ask_plugins(false);
         let cwd = self.space().map(|s| s.cwd.clone()).unwrap_or_default();
@@ -2651,6 +2664,11 @@ impl Client {
                 let rect = [f64::from(p.rect.x), f64::from(p.rect.y + top), f64::from(p.rect.w), f64::from((p.rect.h - top).max(1.))];
                 if self.host_plugin(&p.leaf.id) {
                     self.pages.insert(p.leaf.id.clone(), (rect, failed, holes, alpha));
+                    continue;
+                }
+                // A Files pane's Quick Look view goes on its viewer, inside this rect (`sync_files_native`).
+                if p.leaf.kind == "files" {
+                    self.files.places.insert(p.leaf.id.clone(), (rect, failed, holes, alpha));
                     continue;
                 }
                 let scope = p.leaf.scope.as_deref().unwrap_or("project");
@@ -3264,6 +3282,7 @@ impl Render for Client {
         self.sync_fields(window, cx);
         self.tick_files(cx);
         self.sync_files(window, cx);
+        self.sync_files_native();
         let mut root = div().relative().track_focus(&self.handle).when(self.links.hover.is_some(), |d| d.cursor_pointer())
             .on_modifiers_changed(cx.listener(|this, e: &gpui::ModifiersChangedEvent, _, cx| this.talk_modifiers(&e.modifiers, cx)))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
@@ -3287,7 +3306,13 @@ impl Render for Client {
                     }
                 }
             }))
-            .on_key_up(cx.listener(|this, _: &gpui::KeyUpEvent, _, _| this.key_down = None))
+            .on_key_up(cx.listener(|this, e: &gpui::KeyUpEvent, window, cx| {
+                this.key_down = None;
+                if this.focused_input(window, cx).is_none() && !this.typing_in_field() && this.plugin_key_up(&e.keystroke, cx) {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .on_action(cx.listener(|this, a: &crate::main_menu::Cut, window, cx| this.edit_command(a, window, cx)))
             .on_action(cx.listener(|this, a: &crate::main_menu::Copy, window, cx| this.edit_command(a, window, cx)))
             .on_action(cx.listener(|this, a: &crate::main_menu::Paste, window, cx| this.edit_command(a, window, cx)))
@@ -3439,7 +3464,15 @@ impl Render for Client {
             root = root.child(self.pane_info_overlay(w, h, cx));
         }
         if let Some(palette) = &self.command_palette {
-            root = root.child(commands::command_palette_overlay(palette, self.field_element(&fields::FieldId::CommandSearch, &palette.query), w, h, cx));
+            let host = if !palette.is_browsing() {
+                String::new()
+            } else if self.server() == crate::daemon::LOCAL {
+                "This Mac".into()
+            } else {
+                crate::directory::groups().into_iter().find(|group| group.key == self.server())
+                    .map_or_else(|| self.server().to_owned(), |group| group.name)
+            };
+            root = root.child(commands::command_palette_overlay(palette, self.field_element(&fields::FieldId::CommandSearch, &palette.query), &self.palette_scroll, &host, w, h, cx));
         }
         if self.shortcuts_open {
             let groups = self.shortcut_sheet();
@@ -3449,6 +3482,9 @@ impl Render for Client {
             cx.open_url(&format!("file://{}", file_url_path(&path)));
         }
         self.tick_server(cx);
+        if std::mem::take(&mut self.files.opened.resume) {
+            self.copies_reconnected(cx);
+        }
         self.tick_pane_image(window, cx);
         if matches!(self.link, Link::Incompatible { .. }) {
             root = root.child(div().absolute().left_0().top(px(HEADER)).w(px(w)).h(px(h - HEADER)).flex().justify_center().items_center()

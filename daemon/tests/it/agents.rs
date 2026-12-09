@@ -1049,6 +1049,27 @@ async fn footer_until(ws: &mut Ws, agent: &str, done: impl Fn(&wheel_proto::Agen
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_running_workflow_reaches_clients_with_its_agents() {
+    use wheel_proto::{StepState, TaskKind};
+    let url = start_daemon().await;
+    let mut ws = connect(&url).await;
+    let agent = ready_agent(&url).await;
+
+    attach_and_send(&mut ws, &agent, "start workflow").await;
+    let footer = footer_until(&mut ws, &agent, |f| f.tasks.first().is_some_and(|t| !t.steps.is_empty())).await;
+    let wf = &footer.tasks[0];
+    assert_eq!((wf.id.as_str(), wf.kind, wf.name.as_str()), ("wf-1", TaskKind::Agent, "wrap-up"));
+    assert_eq!((wf.tokens, wf.summary.as_deref()), (Some(350700), Some("Wrap up the branch")));
+    let steps: Vec<(&str, Option<&str>, StepState)> = wf.steps.iter().map(|s| (s.label.as_str(), s.phase.as_deref(), s.state)).collect();
+    assert_eq!(steps, [
+        ("tracking", Some("Review"), StepState::Done),
+        ("docs", Some("Review"), StepState::Done),
+        ("bugs", Some("Review"), StepState::Running),
+        ("commit", Some("Land"), StepState::Queued),
+    ]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn running_background_tasks_reach_clients_with_command_call_and_live_output() {
     use wheel_proto::TaskKind;
     let url = start_daemon().await;
@@ -1777,7 +1798,7 @@ async fn an_agent_asks_under_its_own_name_and_its_pane_closing_withdraws_the_req
     // Closing the agent's pane withdraws its request and leaves the other's.
     // The withdrawal can reach this connection before the close's own reply, so both are read in
     // one loop.
-    send(&mut ws, ClientMsg::PaneClose { req: Some(6), pane }).await;
+    send(&mut ws, ClientMsg::PaneClose { req: Some(6), pane, force: false }).await;
     let (mut closed, mut withdrawn) = (false, false);
     while !(closed && withdrawn) {
         match recv(&mut ws).await {
@@ -1808,19 +1829,15 @@ async fn an_agent_asks_under_its_own_name_and_its_pane_closing_withdraws_the_req
     assert_eq!(perms, vec![other_perm]);
 }
 
-/// Everything a terminal prints over `ws` until it contains `needle`, or `secs` seconds pass.
-async fn output_until(ws: &mut Ws, needle: &str, secs: u64) -> String {
+/// Everything a terminal's stream sends until it contains `needle`, or `secs` seconds pass.
+async fn output_until(stream: &mut common::TermWs, needle: &str, secs: u64) -> String {
     let mut text = String::new();
     let until = tokio::time::Instant::now() + Duration::from_secs(secs);
-    // `recv` panics after 60s of silence, so wait in slices shorter than that.
+    // `term_next` panics after 10s of silence, so wait in slices shorter than that.
     while !text.contains(needle) && tokio::time::Instant::now() < until {
         let slice = until.min(tokio::time::Instant::now() + Duration::from_secs(5));
-        if let Ok(ServerMsg::TermOutput { data, .. }) =
-            tokio::time::timeout_at(slice, recv(ws)).await
-        {
-            text.push_str(&String::from_utf8_lossy(
-                &wheel_proto::decode_bytes(&data).unwrap(),
-            ));
+        if let Ok(common::TermFrame::Bytes(bytes)) = tokio::time::timeout_at(slice, common::term_next(stream)).await {
+            text.push_str(&String::from_utf8_lossy(&bytes));
         }
     }
     text
@@ -3632,41 +3649,18 @@ fn wheel_proto_panes(node: &wheel_proto::Node) -> Vec<(String, wheel_proto::Pane
     }
 }
 
-/// Type `line` into terminal `term`, attaching to it first so its output reaches `ws`.
-async fn type_bytes(ws: &mut Ws, term: &str, bytes: &[u8]) {
-    send(
-        ws,
-        ClientMsg::TermInput {
-            req: None,
-            id: term.into(),
-            data: wheel_proto::encode_bytes(bytes),
-        },
-    )
-    .await;
+/// Type `bytes` on a terminal's own stream.
+async fn type_bytes(stream: &mut common::TermWs, bytes: &[u8]) {
+    stream.send(Message::binary(bytes.to_vec())).await.unwrap();
 }
 
-async fn type_line(ws: &mut Ws, term: &str, line: &str) {
-    send(
-        ws,
-        ClientMsg::TermInput {
-            req: None,
-            id: term.into(),
-            data: wheel_proto::encode_bytes(format!("{line}\r").as_bytes()),
-        },
-    )
-    .await;
+async fn type_line(stream: &mut common::TermWs, line: &str) {
+    type_bytes(stream, format!("{line}\r").as_bytes()).await;
 }
 
-async fn term_attach(ws: &mut Ws, term: &str) {
-    send(
-        ws,
-        ClientMsg::TermAttach {
-            req: Some(97),
-            id: term.into(),
-            whole_lines: false,
-        },
-    )
-    .await;
+/// Terminal `term`'s own stream, from a fresh replay.
+async fn term_attach(url: &str, term: &str) -> common::TermWs {
+    common::term_attach(url, TOKEN, term).await
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3745,12 +3739,12 @@ async fn a_pane_shows_a_claude_conversation_as_a_terminal_or_a_chat_one_program_
     assert!(refused.contains("not running Claude Code"), "{refused}");
 
     // Claude Code in the terminal takes a message.
-    term_attach(&mut ws, &term).await;
-    type_line(&mut ws, &term, &format!("claude --session-id {ID}")).await;
-    let shown = output_until(&mut ws, &format!("claude-fake {ID} ready"), 30).await;
+    let mut shell = term_attach(&url, &term).await;
+    type_line(&mut shell, &format!("claude --session-id {ID}")).await;
+    let shown = output_until(&mut shell, &format!("claude-fake {ID} ready"), 30).await;
     assert!(shown.contains("ready"), "{shown:?}");
-    type_line(&mut ws, &term, "first from the terminal").await;
-    let shown = output_until(&mut ws, "echo: first from the terminal", 10).await;
+    type_line(&mut shell, "first from the terminal").await;
+    let shown = output_until(&mut shell, "echo: first from the terminal", 10).await;
     assert!(shown.contains("echo: first from"), "{shown:?}");
     // The pane reads back that it shows that conversation once the daemon has seen the agent.
     let mut seen = None;
@@ -3834,8 +3828,8 @@ async fn a_pane_shows_a_claude_conversation_as_a_terminal_or_a_chat_one_program_
     );
     let (term, term_agent) = term_of(pane_kind(&mut ws, &pane).await);
     assert_eq!(term_agent.map(|a| a.conversation).as_deref(), Some(ID));
-    term_attach(&mut ws, &term).await;
-    let shown = output_until(&mut ws, &format!("claude-fake {ID} ready"), 30).await;
+    let mut shell = term_attach(&url, &term).await;
+    let shown = output_until(&mut shell, &format!("claude-fake {ID} ready"), 30).await;
     assert!(
         shown.contains("> second from the chat") && shown.contains("> first from the terminal"),
         "{shown:?}"
@@ -3898,11 +3892,11 @@ async fn a_pane_shows_a_claude_conversation_as_a_terminal_or_a_chat_one_program_
         Ok(_) => term_of(pane_kind(&mut ws, &pane).await).0,
         Err(e) => panic!("{e}"),
     };
-    term_attach(&mut ws, &term).await;
-    output_until(&mut ws, &format!("claude-fake {ID} ready"), 30).await;
+    let mut shell = term_attach(&url, &term).await;
+    output_until(&mut shell, &format!("claude-fake {ID} ready"), 30).await;
 
     // Quitting Claude Code leaves a plain terminal with no conversation, however briefly it ran.
-    type_line(&mut ws, &term, "/exit").await;
+    type_line(&mut shell, "/exit").await;
     let mut now = pane_view(&mut ws, 406, &pane, None).await;
     for _ in 0..50 {
         if now == Ok((Some(PaneView::Terminal), None)) {
@@ -3973,11 +3967,11 @@ async fn a_pane_shows_a_codex_conversation_as_a_terminal_or_a_chat_one_program_a
     let (term, _) = term_of(pane_kind(&mut ws, &pane).await);
 
     // Codex in the terminal takes a message.
-    term_attach(&mut ws, &term).await;
-    type_line(&mut ws, &term, "codex").await;
-    output_until(&mut ws, " ready", 30).await;
-    type_line(&mut ws, &term, "first from the terminal").await;
-    output_until(&mut ws, "echo: first from the terminal", 10).await;
+    let mut shell = term_attach(&url, &term).await;
+    type_line(&mut shell, "codex").await;
+    output_until(&mut shell, " ready", 30).await;
+    type_line(&mut shell, "first from the terminal").await;
+    output_until(&mut shell, "echo: first from the terminal", 10).await;
     // The pane reads back the thread once the daemon has seen the agent.
     let mut seen = None;
     for _ in 0..50 {
@@ -4009,11 +4003,11 @@ async fn a_pane_shows_a_codex_conversation_as_a_terminal_or_a_chat_one_program_a
             "a refused switch leaves the terminal"
         );
     }
-    type_line(&mut ws, &term, "work slowly").await;
-    output_until(&mut ws, "echo: work slowly", 10).await;
+    type_line(&mut shell, "work slowly").await;
+    output_until(&mut shell, "echo: work slowly", 10).await;
     // Esc alone while it works is an interrupt: idle at once, so the switch below is allowed.
     report_status(&mut ws, 505, &pane, wheel_proto::ReportedStatus::Working).await;
-    type_bytes(&mut ws, &term, b"\x1b").await;
+    type_bytes(&mut shell, b"\x1b").await;
     tokio::time::sleep(Duration::from_millis(300)).await;
 
     // As a chat: Codex quits, the app-server loads the thread, and both exchanges are in it.
@@ -4087,8 +4081,8 @@ async fn a_pane_shows_a_codex_conversation_as_a_terminal_or_a_chat_one_program_a
         (agent.name.as_str(), agent.conversation.as_str()),
         ("codex", thread.as_str())
     );
-    term_attach(&mut ws, &term).await;
-    let shown = output_until(&mut ws, &format!("codex-fake {thread} ready"), 30).await;
+    let mut shell = term_attach(&url, &term).await;
+    let shown = output_until(&mut shell, &format!("codex-fake {thread} ready"), 30).await;
     assert!(
         shown.contains("> second from the chat") && shown.contains("> first from the terminal"),
         "{shown:?}"
@@ -4267,6 +4261,7 @@ async fn an_artifact_lives_until_its_creator_ends_it_and_a_plain_one_never_ends(
         ClientMsg::PaneClose {
             req: Some(71),
             pane,
+            force: false,
         },
     )
     .await;
@@ -6188,7 +6183,7 @@ async fn a_file_put_to_an_agent_pane_is_stored_for_its_agent_and_goes_with_the_p
     // Closing the pane removes everything uploaded to it.
     let dir = path.parent().unwrap().to_path_buf();
     let mut ws = connect(&url).await;
-    client_op(&mut ws, 72, ClientMsg::PaneClose { req: Some(72), pane: pane.clone() }).await;
+    client_op(&mut ws, 72, ClientMsg::PaneClose { req: Some(72), pane: pane.clone(), force: false }).await;
     for _ in 0..100 {
         if !dir.exists() {
             break;
@@ -6600,7 +6595,7 @@ async fn a_voiced_claude_agent_gets_a_haiku_voice_agent_that_speaks_for_it() {
     // The voiced agent ending ends it.
     op_result(&mut phone, 266, voice(266, Some(&agent))).await.unwrap();
     let pid = voice_pid(&mut chat, 267).await;
-    client_op(&mut chat, 268, ClientMsg::PaneClose { req: Some(268), pane: pane.clone() }).await;
+    client_op(&mut chat, 268, ClientMsg::PaneClose { req: Some(268), pane: pane.clone(), force: false }).await;
     assert!(ended(pid).await, "the agent ending ends the voice agent");
     assert_eq!(status_voice(&mut chat, 269).await, (None, None));
 }
@@ -7309,9 +7304,9 @@ async fn a_mirror_shows_its_terminal_source_takes_input_and_closes_with_it() {
     let wheel_proto::PaneKind::Terminal { term, .. } = pane_kind(&mut ws, &source).await else {
         panic!("not a terminal")
     };
-    term_attach(&mut ws, &term).await;
-    type_line(&mut ws, &term, "echo before-mirror").await;
-    output_until(&mut ws, "before-mirror\r\n", 30).await;
+    let mut shell = term_attach(&url, &term).await;
+    type_line(&mut shell, "echo before-mirror").await;
+    output_until(&mut shell, "before-mirror\r\n", 30).await;
 
     // Case 1: the mirror goes in another space's lone empty pane and shows the source's screen.
     let (other, empty) = space(&url, "/tmp").await;
@@ -7322,14 +7317,13 @@ async fn a_mirror_shows_its_terminal_source_takes_input_and_closes_with_it() {
     assert_eq!(shown, source);
     let wheel_proto::PaneKind::Terminal { term: through, .. } = kind else { panic!("{kind:?}") };
     assert_eq!(through, &term);
-    let mut viewer = connect(&url).await;
-    term_attach(&mut viewer, through).await;
-    assert!(output_until(&mut viewer, "before-mirror", 30).await.contains("before-mirror"));
+    let mut seen = term_attach(&url, through).await;
+    assert!(output_until(&mut seen, "before-mirror", 30).await.contains("before-mirror"));
 
     // Case 2 and 3: typed through the mirror, the line reaches the source, and both show its output.
-    type_line(&mut viewer, through, "echo typed-in-mirror").await;
-    assert!(output_until(&mut ws, "typed-in-mirror\r\n", 30).await.contains("typed-in-mirror"));
-    assert!(output_until(&mut viewer, "typed-in-mirror\r\n", 30).await.contains("typed-in-mirror"));
+    type_line(&mut seen, "echo typed-in-mirror").await;
+    assert!(output_until(&mut shell, "typed-in-mirror\r\n", 30).await.contains("typed-in-mirror"));
+    assert!(output_until(&mut seen, "typed-in-mirror\r\n", 30).await.contains("typed-in-mirror"));
 
     // Case 7: the listing carries the source and nothing else.
     let layout = layout(&url).await;
@@ -7359,7 +7353,7 @@ async fn a_mirror_shows_its_terminal_source_takes_input_and_closes_with_it() {
     assert!(refused.contains("is a mirror"), "{refused}");
 
     // Case 8: closing the source closes the mirror.
-    client_op(&mut ws, 4, ClientMsg::PaneClose { req: Some(4), pane: source.clone() }).await;
+    client_op(&mut ws, 4, ClientMsg::PaneClose { req: Some(4), pane: source.clone(), force: false }).await;
     let spaces = spaces_now(&mut ws).await;
     assert!(
         spaces.iter().all(|s| !s.site_of(&mirror).is_some()),

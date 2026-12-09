@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 470" font-family="-apple-system, Helvetica, sans-serif" font-size="14">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a8f98"/></marker>
+  </defs>
+  <rect width="860" height="470" fill="#16181c"/>
+  <g fill="#23262d" stroke="#3a3f48">
+    <rect x="30" y="30" width="190" height="70" rx="10"/>
+    <rect x="335" y="30" width="190" height="70" rx="10"/>
+    <rect x="640" y="30" width="190" height="70" rx="10"/>
+    <rect x="335" y="200" width="190" height="70" rx="10"/>
+    <rect x="640" y="200" width="190" height="70" rx="10"/>
+    <rect x="335" y="370" width="190" height="70" rx="10"/>
+    <rect x="30" y="370" width="190" height="70" rx="10"/>
+  </g>
+  <g fill="#e8e8ea" text-anchor="middle">
+    <text x="125" y="60" font-weight="600">You</text>
+    <text x="125" y="80" fill="#a0a4ab" font-size="12">one topic at a time</text>
+    <text x="430" y="60" font-weight="600">Orchestrator chat</text>
+    <text x="430" y="80" fill="#a0a4ab" font-size="12">routes; never edits or waits</text>
+    <text x="735" y="60" font-weight="600">Space agents</text>
+    <text x="735" y="80" fill="#a0a4ab" font-size="12">do the real work</text>
+    <text x="430" y="230" font-weight="600">tools/on-event</text>
+    <text x="430" y="250" fill="#a0a4ab" font-size="12">runs on every inbox file</text>
+    <text x="735" y="230" font-weight="600">inbox/new</text>
+    <text x="735" y="250" fill="#a0a4ab" font-size="12">one file per agent event</text>
+    <text x="430" y="400" font-weight="600">tasks/&lt;id&gt;.json</text>
+    <text x="430" y="420" fill="#a0a4ab" font-size="12">status recomputed each event</text>
+    <text x="125" y="400" font-weight="600">Phone push</text>
+    <text x="125" y="420" fill="#a0a4ab" font-size="12">needs decision / review</text>
+  </g>
+  <g stroke="#8a8f98" stroke-width="1.6" fill="none" marker-end="url(#a)">
+    <path d="M220 65 H333"/>
+    <path d="M525 65 H638"/>
+    <path d="M735 100 V198"/>
+    <path d="M640 235 H527"/>
+    <path d="M430 270 V368"/>
+    <path d="M335 405 H222"/>
+    <path d="M125 368 V102"/>
+  </g>
+  <g fill="#a0a4ab" font-size="12">
+    <text x="236" y="56">asks</text>
+    <text x="540" y="56">wheel agent send</text>
+    <text x="745" y="155">wheeld writes</text>
+    <text x="545" y="226">wheeld runs</text>
+    <text x="440" y="325">writes</text>
+    <text x="232" y="396">wheel push send --task</text>
+    <text x="135" y="240">you open it</text>
+  </g>
+  <path d="M700 270 C640 330 560 200 500 102" stroke="#d9822b" stroke-width="1.6" stroke-dasharray="5 4" fill="none" marker-end="url(#a)"/>
+  <text x="575" y="335" fill="#d9822b" font-size="12">also attached to your next message:</text>
+  <text x="575" y="351" fill="#d9822b" font-size="12">why it shows in the chat today</text>
+</svg>

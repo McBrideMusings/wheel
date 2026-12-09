@@ -140,6 +140,46 @@ pub(crate) struct FsWatches {
     panes: HashMap<String, (Shown, tokio::task::JoinHandle<()>)>,
 }
 
+/// The Files panes one connection reported unsaved edits in (`panes_dirty`); wheeld holds no
+/// editor text, so `pane_close` without `force` refuses these. The report ends with the connection.
+pub(crate) struct DirtyPanes {
+    state: Arc<AppState>,
+    id: u64,
+}
+
+impl DirtyPanes {
+    pub(crate) fn new(state: Arc<AppState>) -> Self {
+        let id = state.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self { state, id }
+    }
+
+    pub(crate) fn set(&self, panes: Vec<String>) {
+        let mut all = self.state.dirty_panes.lock().unwrap();
+        if panes.is_empty() {
+            all.remove(&self.id);
+        } else {
+            all.insert(self.id, panes.into_iter().collect());
+        }
+    }
+}
+
+impl Drop for DirtyPanes {
+    fn drop(&mut self) {
+        self.state.dirty_panes.lock().unwrap().remove(&self.id);
+    }
+}
+
+impl AppState {
+    /// `pane_close` for a request from a client: a pane some connection lists as holding unsaved
+    /// edits is refused unless `force`.
+    pub(crate) fn pane_close_held(&self, pane: &str, force: bool) -> Result<(), String> {
+        if !force && self.dirty_panes.lock().unwrap().values().any(|panes| panes.contains(pane)) {
+            return Err(format!("{pane} holds unsaved edits; close it with --force to drop them"));
+        }
+        self.pane_close(pane)
+    }
+}
+
 /// What a Files pane shows, as a watch compares it: its folder, and whether it is one file there.
 type Shown = (PathBuf, bool);
 
@@ -239,7 +279,7 @@ async fn report(
 }
 
 /// The pane's folder and the file `path` names in it, for `GET` and `PUT /file?pane=…`.
-fn asked(state: &AppState, query: &HashMap<String, String>, must_exist: bool) -> Result<PathBuf, Refused> {
+pub(crate) fn asked(state: &AppState, query: &HashMap<String, String>, must_exist: bool) -> Result<PathBuf, Refused> {
     let pane = query.get("pane").map(String::as_str).unwrap_or_default();
     let rel = query.get("path").map(String::as_str).unwrap_or_default();
     let root = state.files_root(pane).map_err(|e| Refused(StatusCode::NOT_FOUND, e))?;
@@ -248,22 +288,6 @@ fn asked(state: &AppState, query: &HashMap<String, String>, must_exist: bool) ->
         return Err(Refused(StatusCode::BAD_REQUEST, format!("{rel} is a folder")));
     }
     Ok(file)
-}
-
-/// `GET /file?pane=…&path=…`: any file under Files pane `pane`'s folder.
-pub(crate) async fn get_file(
-    state: &AppState,
-    query: &HashMap<String, String>,
-    headers: &HeaderMap,
-    req: axum::extract::Request,
-) -> Response {
-    match asked(state, query, true) {
-        Ok(file) => crate::web::serve_file("files pane", &file, headers, req).await,
-        Err(Refused(status, why)) => {
-            tracing::info!(query = ?query, status = status.as_u16(), %why, "files pane read refused");
-            (status, why).into_response()
-        }
-    }
 }
 
 /// wheeld's own writes, one at a time, so a version check and the write it guards are not split by
@@ -283,7 +307,8 @@ pub(crate) async fn put_file(
     if let Err(status) = state.admit("file", &headers, crate::uploads::bearer(&headers), listener) {
         return status.into_response();
     }
-    let file = match asked(&state, &query, false) {
+    // With no pane, an existing file anywhere: a copy opened in another app is saved back.
+    let file = match if query.contains_key("pane") { asked(&state, &query, false) } else { any_existing(&query) } {
         Ok(file) => file,
         Err(Refused(status, why)) => {
             tracing::info!(query = ?query, status = status.as_u16(), %why, "files pane write refused");
@@ -301,6 +326,15 @@ pub(crate) async fn put_file(
             (status, why).into_response()
         }
     }
+}
+
+/// `PUT /file?path=…`'s file: an absolute path (`~/` is this machine's home) to a file that exists.
+fn any_existing(query: &HashMap<String, String>) -> Result<PathBuf, Refused> {
+    let path = expand_home(query.get("path").map(String::as_str).unwrap_or_default());
+    if !Path::new(&path).is_absolute() {
+        return Err(Refused(StatusCode::BAD_REQUEST, format!("{path} is not an absolute path")));
+    }
+    crate::files::any_file(&path, None).map_err(|(status, why)| Refused(status, why))
 }
 
 /// Write `body` to `file` when `if_match` allows it: through a temporary file beside it and a

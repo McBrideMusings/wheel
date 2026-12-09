@@ -78,12 +78,77 @@ pub enum TermEvent {
     Exited(Option<u32>),
 }
 
-/// What an attach sees, taken at one instant: output that redraws the screen as it is now, the
-/// exit status if the shell already ended, and a receiver for everything after.
+/// What an attach sees, taken at one instant: output that redraws the screen as it is now (or,
+/// for a resume, the output written since the position asked for), the exit status if the shell
+/// already ended, and a receiver for everything after.
 pub struct Attachment {
     pub replay: Vec<u8>,
+    /// Whether `replay` is the output since the asked position rather than a redraw of the screen.
+    pub resumed: bool,
+    /// Where the output stands at the end of `replay`: live output continues from here.
+    pub at: Position,
     pub exited: Option<Option<u32>>,
     pub rx: broadcast::Receiver<TermEvent>,
+}
+
+/// A place in one screen's output: `epoch` names the screen (a new one each time the screen thread
+/// starts, so a position from before a re-exec never matches), `offset` the bytes written before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Position {
+    pub epoch: u64,
+    pub offset: u64,
+}
+
+/// Output kept for a resume: a client that lost its stream gets only what it missed.
+const RECENT_KEEP: usize = 1 << 20;
+
+/// The output this screen wrote most recently, by position.
+struct Recent {
+    epoch: u64,
+    start: u64,
+    chunks: std::collections::VecDeque<Arc<[u8]>>,
+    len: usize,
+}
+
+impl Recent {
+    fn new() -> Self {
+        let mut epoch = [0u8; 8];
+        let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut epoch);
+        Recent { epoch: u64::from_le_bytes(epoch), start: 0, chunks: Default::default(), len: 0 }
+    }
+
+    fn push(&mut self, bytes: Arc<[u8]>) {
+        self.len += bytes.len();
+        self.chunks.push_back(bytes);
+        while self.len > RECENT_KEEP && self.chunks.len() > 1 {
+            let old = self.chunks.pop_front().expect("more than one chunk");
+            self.len -= old.len();
+            self.start += old.len() as u64;
+        }
+    }
+
+    fn at(&self) -> Position {
+        Position { epoch: self.epoch, offset: self.start + self.len as u64 }
+    }
+
+    /// The output written since `from`, when it is still held.
+    fn since(&self, from: Position) -> Option<Vec<u8>> {
+        let end = self.start + self.len as u64;
+        if from.epoch != self.epoch || from.offset < self.start || from.offset > end {
+            return None;
+        }
+        let mut skip = (from.offset - self.start) as usize;
+        let mut out = Vec::with_capacity((end - from.offset) as usize);
+        for chunk in &self.chunks {
+            if skip >= chunk.len() {
+                skip -= chunk.len();
+                continue;
+            }
+            out.extend_from_slice(&chunk[skip..]);
+            skip = 0;
+        }
+        Some(out)
+    }
 }
 
 /// How [`Term::read_text`] ended.
@@ -103,8 +168,9 @@ enum ScreenMsg {
     Output(Vec<u8>),
     Resize(u16, u16),
     Exited(Option<u32>),
-    /// With whole lines or as a terminal draws it (see [`replay`]).
-    Attach(oneshot::Sender<Attachment>, bool),
+    /// With whole lines or as a terminal draws it (see [`replay`]), or the output since a
+    /// position when it is still held.
+    Attach(oneshot::Sender<Attachment>, bool, Option<Position>),
     /// The screen encoded whole (`ghostty_vt::snapshot`), and the exit status if the shell ended.
     Freeze(std_mpsc::Sender<FrozenScreen>),
 }
@@ -528,8 +594,14 @@ impl Term {
     /// The screen as it is now, then everything after. None if the screen thread is gone.
     /// `whole_lines` writes each soft-wrapped line whole, for a reader matching text.
     pub async fn attach(&self, whole_lines: bool) -> Option<Attachment> {
+        self.resume(whole_lines, None).await
+    }
+
+    /// As [`Self::attach`], but when `from` is a position this screen still holds output after,
+    /// the replay is only that output (`resumed`).
+    pub async fn resume(&self, whole_lines: bool, from: Option<Position>) -> Option<Attachment> {
         let (reply, rx) = oneshot::channel();
-        self.screen.send(ScreenMsg::Attach(reply, whole_lines)).ok()?;
+        self.screen.send(ScreenMsg::Attach(reply, whole_lines, from)).ok()?;
         rx.await.ok()
     }
 
@@ -805,6 +877,7 @@ fn run_screen(
     let _ = made.send(Ok(()));
     let _close = CloseBacklog(backlog.clone());
     let (tx, _) = broadcast::channel(1024);
+    let mut recent = Recent::new();
     let mut exited = None;
     for msg in rx {
         match msg {
@@ -823,7 +896,9 @@ fn run_screen(
                     title = set.clone();
                     on_title(set);
                 }
-                let _ = tx.send(TermEvent::Output(Arc::from(bytes)));
+                let bytes: Arc<[u8]> = Arc::from(bytes);
+                recent.push(bytes.clone());
+                let _ = tx.send(TermEvent::Output(bytes));
                 backlog.release(n);
             }
             ScreenMsg::Resize(cols, rows) => {
@@ -835,10 +910,14 @@ fn run_screen(
                 exited = Some(code);
                 let _ = tx.send(TermEvent::Exited(code));
             }
-            ScreenMsg::Attach(reply, whole_lines) => {
-                let replay = replay(&id, &screen, whole_lines);
+            ScreenMsg::Attach(reply, whole_lines, from) => {
+                let since = from.and_then(|from| recent.since(from));
+                let resumed = since.is_some();
+                let replay = since.unwrap_or_else(|| replay(&id, &screen, whole_lines));
                 let _ = reply.send(Attachment {
                     replay,
+                    resumed,
+                    at: recent.at(),
                     exited,
                     rx: tx.subscribe(),
                 });
@@ -1156,6 +1235,26 @@ impl ChildKiller for PidKiller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resume_gets_exactly_the_output_since_its_position_while_it_is_held() {
+        let mut recent = Recent::new();
+        let start = recent.at();
+        recent.push(Arc::from(&b"hello "[..]));
+        let mid = recent.at();
+        recent.push(Arc::from(&b"world"[..]));
+        assert_eq!(recent.since(start).as_deref(), Some(&b"hello world"[..]));
+        assert_eq!(recent.since(Position { offset: 3, ..mid }).as_deref(), Some(&b"lo world"[..]));
+        assert_eq!(recent.since(recent.at()).as_deref(), Some(&b""[..]));
+        assert_eq!(recent.since(Position { offset: 12, ..mid }), None, "past the end");
+        assert_eq!(recent.since(Position { epoch: mid.epoch ^ 1, ..mid }), None, "another screen");
+        for _ in 0..3 {
+            recent.push(Arc::from(vec![b'x'; RECENT_KEEP / 2]));
+        }
+        assert_eq!(recent.since(start), None, "dropped once more than RECENT_KEEP followed it");
+        let kept = recent.at().offset - recent.start;
+        assert!(kept as usize <= RECENT_KEEP, "{kept}");
+    }
 
     #[test]
     fn a_title_drops_its_spinner_and_keeps_its_text() {

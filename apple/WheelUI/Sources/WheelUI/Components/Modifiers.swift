@@ -7,9 +7,10 @@ import SwiftUI
 // font: a text style name ("caption") or {size, weight, design}; fontWeight; monospacedDigit; foregroundStyle and background: a
 // colour name; padding: n | [v, h] | [top, right, bottom, left] | {horizontal|vertical|top|bottom|leading|trailing: n};
 // frame: {width, height, minWidth, idealWidth, maxWidth, minHeight, idealHeight, maxHeight ("infinity" or n), alignment};
+// resizable (an Image's), scaledToFit, scaledToFill: true; aspectRatio: {ratio?, contentMode: fit | fill};
 // fixedSize: true | {horizontal, vertical}; overlay: {stroke: colour,
 // cornerRadius}; clipShape: {cornerRadius} or {topLeadingRadius, topTrailingRadius, bottomLeadingRadius, bottomTrailingRadius} (each absent one 0); textFieldStyle: automatic, plain or roundedBorder; opacity; lineLimit; truncationMode (head, middle, tail); multilineTextAlignment; textSelection; textCase; tracking; help;
-// disabled, accessibilityLabel; hoverEffect: "highlight" (a rounded fill while the pointer is over an enabled control: SwiftUI's own
+// disabled, accessibilityLabel; accessibilityAddTraits: one trait name or a list, SwiftUI's; hoverEffect: "highlight" (a rounded fill while the pointer is over an enabled control: SwiftUI's own
 // effect on iOS, drawn here on macOS, where SwiftUI has none) or "none" (no hover feedback, the default one included: see
 // `paneHover`); pointerStyle: "link" (the pointing-hand cursor, macOS); onHover: a table raised with `hovering` each time the
 // pointer enters or leaves the view; animation: {curve (linear, easeIn, easeOut, easeInOut), duration, delay, value} animates
@@ -144,6 +145,63 @@ func paneAnimation(_ arg: JSONValue) -> Animation? {
     return a
 }
 
+/// `containerRelativeFrame`'s argument, `{axes, count?, span?, spacing?, alignment?}`, as SwiftUI's
+/// `containerRelativeFrame(_:count:span:spacing:alignment:)`: nil without an axis, or with a `count` or `span` that is not
+/// a whole number from 1 (a `span` above `count` is `count`). The alignment is SwiftUI's centre when absent.
+struct PaneRelativeFrame {
+    let axes: SwiftUI.Axis.Set
+    let count: Int?
+    let span: Int
+    let spacing: CGFloat
+    let alignment: Alignment
+
+    init?(_ arg: JSONValue) {
+        guard let d = arg.dictionaryValue, let axes = paneAxes(d["axes"]) else { return nil }
+        func whole(_ k: String) -> Int?? {
+            guard let v = d[k] else { return .some(nil) }
+            guard let n = v.numberValue, n >= 1, n.rounded() == n else { return nil }
+            return .some(Int(n))
+        }
+        guard let count = whole("count"), let span = whole("span") else { return nil }
+        let spacing: Double
+        if let s = d["spacing"] {
+            guard let n = s.numberValue else { return nil }
+            spacing = n
+        } else {
+            spacing = 0
+        }
+        self.axes = axes
+        self.count = count
+        self.span = min(span ?? 1, count ?? 1)
+        self.spacing = spacing
+        self.alignment = WheelUI.alignment(d["alignment"]?.stringValue ?? "center")
+    }
+}
+
+/// An `axes` value, `"horizontal"`, `"vertical"` or a list of them, as SwiftUI's `Axis.Set`; nil when it names no axis or
+/// another word.
+func paneAxes(_ v: JSONValue?) -> SwiftUI.Axis.Set? {
+    let names: [String]
+    if let s = v?.stringValue {
+        names = [s]
+    } else if let a = v?.arrayValue {
+        let strings = a.compactMap(\.stringValue)
+        guard strings.count == a.count else { return nil }
+        names = strings
+    } else {
+        return nil
+    }
+    var set: SwiftUI.Axis.Set = []
+    for n in names {
+        switch n {
+        case "horizontal": set.insert(.horizontal)
+        case "vertical": set.insert(.vertical)
+        default: return nil
+        }
+    }
+    return set.isEmpty ? nil : set
+}
+
 /// Applies a component's `modifiers` list, in order.
 struct PaneModifiers: ViewModifier {
     let list: [JSONValue]
@@ -155,13 +213,90 @@ struct PaneModifiers: ViewModifier {
         var view = AnyView(content)
         for (i, entry) in list.enumerated() {
             guard let d = entry.dictionaryValue, let (name, arg) = d.first else { continue }
-            if name == "dragGesture" {
-                view = AnyView(view.modifier(PaneDragMove(node: node, tree: tree, keyPath: "modifiers.\(i).dragGesture", moved: list)))
-                continue
-            }
             if name == "onHover" {
                 let keyPath = "modifiers.\(i).onHover"
                 view = AnyView(view.onHover { over in tree.raise(node, keyPath, ["hovering": .bool(over)]) })
+                continue
+            }
+            if name == "onGeometryChange", arg.dictionaryValue != nil {
+                let keyPath = "modifiers.\(i).onGeometryChange"
+                // To the quarter point, as the Mac reports it, so float noise in a settled size raises nothing.
+                view = AnyView(view.onGeometryChange(for: CGSize.self) { proxy in
+                    CGSize(width: (proxy.size.width * 4).rounded() / 4, height: (proxy.size.height * 4).rounded() / 4)
+                } action: { size in
+                    tree.raise(node, keyPath, ["width": .number(size.width), "height": .number(size.height)])
+                })
+                continue
+            }
+            if name == "onKeyPress", let press = PaneKeyPress(arg) {
+                let keyPath = "modifiers.\(i).onKeyPress.action"
+                let raise: (KeyPress) -> KeyPress.Result = { key in
+                    tree.raise(node, keyPath, PaneKeyPress.fields(key))
+                    return .handled
+                }
+                switch press.keys {
+                case .all: view = AnyView(view.onKeyPress(phases: press.phases, action: raise))
+                case let .these(keys): view = AnyView(view.onKeyPress(keys: keys, phases: press.phases, action: raise))
+                case let .characters(set): view = AnyView(view.onKeyPress(characters: set, phases: press.phases, action: raise))
+                }
+                continue
+            }
+            if name == "onTapGesture", let count = paneTapCount(arg, closure: "action") {
+                let keyPath = "modifiers.\(i).onTapGesture.action"
+                view = AnyView(view.onTapGesture(count: count) { tree.raise(node, keyPath) })
+                continue
+            }
+            if ["gesture", "simultaneousGesture", "highPriorityGesture"].contains(name), let (kind, spec) = paneGesture(arg) {
+                let base = "modifiers.\(i).\(name).\(kind)"
+                func attach<G: Gesture>(_ g: G) -> AnyView {
+                    switch name {
+                    case "simultaneousGesture": AnyView(view.simultaneousGesture(g))
+                    case "highPriorityGesture": AnyView(view.highPriorityGesture(g))
+                    default: AnyView(view.gesture(g))
+                    }
+                }
+                let has = { (c: String) in spec.dictionaryValue?[c]?.dictionaryValue != nil }
+                switch kind {
+                case "SpatialTapGesture":
+                    if let count = paneTapCount(spec, closure: "onEnded") {
+                        view = attach(SpatialTapGesture(count: count).onEnded { tap in
+                            tree.raise(node, "\(base).onEnded", ["x": .number(tap.location.x), "y": .number(tap.location.y)])
+                        })
+                    }
+                case "DragGesture" where paneHasClosure(spec, ["onChanged", "onEnded"]):
+                    let distance = spec.dictionaryValue?["minimumDistance"]?.numberValue.flatMap { $0 >= 0 ? $0 : nil } ?? 10
+                    view = attach(DragGesture(minimumDistance: distance)
+                        .onChanged { drag in if has("onChanged") { tree.raise(node, "\(base).onChanged", paneDragValue(drag)) } }
+                        .onEnded { drag in if has("onEnded") { tree.raise(node, "\(base).onEnded", paneDragValue(drag)) } })
+                case "LongPressGesture" where paneHasClosure(spec, ["onEnded"]):
+                    let seconds = spec.dictionaryValue?["minimumDuration"]?.numberValue.flatMap { $0 >= 0 ? $0 : nil } ?? 0.5
+                    let reach = spec.dictionaryValue?["maximumDistance"]?.numberValue.flatMap { $0 >= 0 ? $0 : nil } ?? 10
+                    view = attach(LongPressGesture(minimumDuration: seconds, maximumDistance: reach).onEnded { _ in tree.raise(node, "\(base).onEnded") })
+                case "MagnifyGesture" where paneHasClosure(spec, ["onChanged", "onEnded"]):
+                    let value = { (m: MagnifyGesture.Value) -> [String: JSONValue] in
+                        ["magnification": .number(m.magnification), "startLocation": .object(["x": .number(m.startLocation.x), "y": .number(m.startLocation.y)])]
+                    }
+                    view = attach(MagnifyGesture()
+                        .onChanged { m in if has("onChanged") { tree.raise(node, "\(base).onChanged", value(m)) } }
+                        .onEnded { m in if has("onEnded") { tree.raise(node, "\(base).onEnded", value(m)) } })
+                case "RotateGesture" where paneHasClosure(spec, ["onChanged", "onEnded"]):
+                    view = attach(RotateGesture()
+                        .onChanged { r in if has("onChanged") { tree.raise(node, "\(base).onChanged", ["rotation": .number(r.rotation.degrees)]) } }
+                        .onEnded { r in if has("onEnded") { tree.raise(node, "\(base).onEnded", ["rotation": .number(r.rotation.degrees)]) } })
+                default: break
+                }
+                continue
+            }
+            if name == "onExitCommand", arg.dictionaryValue != nil {
+                // SwiftUI has onExitCommand on macOS alone; the iPhone takes Escape through onKeyPress.
+                #if os(macOS)
+                let keyPath = "modifiers.\(i).onExitCommand"
+                view = AnyView(view.onExitCommand { tree.raise(node, keyPath) })
+                #endif
+                continue
+            }
+            if name == "keyboardShortcut", let shortcut = paneShortcut(arg) {
+                view = AnyView(view.keyboardShortcut(shortcut))
                 continue
             }
             // `focusable` and `focused` are one PaneFocus, placed where the first of them stands.
@@ -196,6 +331,13 @@ struct PaneModifiers: ViewModifier {
                                        alignment: alignment(d["alignment"]?.stringValue))
                     .frame(width: length(d["width"]), height: length(d["height"]), alignment: alignment(d["alignment"]?.stringValue)))
             }
+        case "containerRelativeFrame":
+            if let r = PaneRelativeFrame(arg) {
+                if let count = r.count {
+                    return AnyView(v.containerRelativeFrame(r.axes, count: count, span: r.span, spacing: r.spacing, alignment: r.alignment))
+                }
+                return AnyView(v.containerRelativeFrame(r.axes, alignment: r.alignment))
+            }
         case "overlay":
             if let d = arg.dictionaryValue, let c = paneColor(d["stroke"]?.stringValue) {
                 let r = d["cornerRadius"]?.numberValue ?? 0
@@ -227,6 +369,18 @@ struct PaneModifiers: ViewModifier {
         case "truncationMode":
             return AnyView(v.truncationMode(arg.stringValue == "head" ? .head : arg.stringValue == "middle" ? .middle : .tail))
         case "layoutPriority": if let n = arg.numberValue { return AnyView(v.layoutPriority(n)) }
+        // The Image applied it (`PaneImage`); SwiftUI has it on no other view.
+        case "resizable": if arg.boolValue == true, node.component == "Image" { return v }
+        case "scaledToFit": if arg.boolValue == true { return AnyView(v.scaledToFit()) }
+        case "scaledToFill": if arg.boolValue == true { return AnyView(v.scaledToFill()) }
+        case "aspectRatio":
+            if let d = arg.dictionaryValue {
+                let mode: ContentMode? = switch d["contentMode"].map(\.stringValue) { case .none, .some("fit"): .fit; case .some("fill"): .fill; default: nil }
+                let ratio = d["ratio"]?.numberValue
+                if let mode, ratio.map({ $0.isFinite && $0 > 0 }) ?? (d["ratio"] == nil) {
+                    return AnyView(v.aspectRatio(ratio.map { CGFloat($0) }, contentMode: mode))
+                }
+            }
         case "fixedSize":
             if let d = arg.dictionaryValue {
                 return AnyView(v.fixedSize(horizontal: d["horizontal"]?.boolValue ?? false, vertical: d["vertical"]?.boolValue ?? false))
@@ -239,6 +393,7 @@ struct PaneModifiers: ViewModifier {
         case "tracking": if let n = arg.numberValue { return AnyView(v.tracking(n)) }
         case "help": if let s = arg.stringValue { return AnyView(v.help(s)) }
         case "accessibilityLabel": if let s = arg.stringValue { return AnyView(v.accessibilityLabel(s)) }
+        case "accessibilityAddTraits": if let traits = paneTraits(arg) { return AnyView(v.accessibilityAddTraits(traits)) }
         case "hoverEffect":
             if arg.stringValue == "highlight" {
                 #if os(macOS)
@@ -338,6 +493,162 @@ func paneDefaultHighlight(_ component: String, _ props: [String: JSONValue]) -> 
 }
 
 
+/// SwiftUI's `KeyEquivalent` names a script writes; any other key is one character.
+let paneKeyNames: [(String, KeyEquivalent)] = [
+    ("escape", .escape), ("return", .return), ("tab", .tab), ("space", .space), ("delete", .delete), ("deleteForward", .deleteForward),
+    ("upArrow", .upArrow), ("downArrow", .downArrow), ("leftArrow", .leftArrow), ("rightArrow", .rightArrow), ("home", .home), ("end", .end),
+    ("pageUp", .pageUp), ("pageDown", .pageDown), ("clear", .clear),
+]
+
+/// The key a name stands for: a `KeyEquivalent` name, or one character.
+func paneKey(_ name: String?) -> KeyEquivalent? {
+    guard let name else { return nil }
+    if let (_, key) = paneKeyNames.first(where: { $0.0 == name }) { return key }
+    return name.count == 1 ? KeyEquivalent(Character(name.lowercased())) : nil
+}
+
+/// A list of `EventModifiers` names; nil for a name SwiftUI does not have.
+func paneEventModifiers(_ v: JSONValue) -> EventModifiers? {
+    guard let names = v.arrayValue else { return nil }
+    var m: EventModifiers = []
+    for name in names {
+        switch name.stringValue {
+        case "command": m.insert(.command)
+        case "shift": m.insert(.shift)
+        case "option": m.insert(.option)
+        case "control": m.insert(.control)
+        case "function": m.insert(.function)
+        default: return nil
+        }
+    }
+    return m
+}
+
+/// `keyboardShortcut`, as SwiftUI's: `"defaultAction"`, `"cancelAction"`, one character with Command, or `{key, modifiers}`
+/// (Command when `modifiers` is absent).
+func paneShortcut(_ arg: JSONValue) -> KeyboardShortcut? {
+    if let s = arg.stringValue {
+        switch s {
+        case "defaultAction": return .defaultAction
+        case "cancelAction": return .cancelAction
+        default: return s.count == 1 ? paneKey(s).map { KeyboardShortcut($0, modifiers: .command) } : nil
+        }
+    }
+    guard let d = arg.dictionaryValue, let key = paneKey(d["key"]?.stringValue) else { return nil }
+    guard let mods = d["modifiers"] else { return KeyboardShortcut(key, modifiers: .command) }
+    return paneEventModifiers(mods).map { KeyboardShortcut(key, modifiers: $0) }
+}
+
+/// `accessibilityAddTraits`' argument, one SwiftUI trait name or a list; nil when any name is not SwiftUI's.
+func paneTraits(_ arg: JSONValue) -> AccessibilityTraits? {
+    let known: [String: AccessibilityTraits] = [
+        "allowsDirectInteraction": .allowsDirectInteraction, "causesPageTurn": .causesPageTurn, "isButton": .isButton, "isHeader": .isHeader,
+        "isImage": .isImage, "isKeyboardKey": .isKeyboardKey, "isLink": .isLink, "isModal": .isModal, "isSearchField": .isSearchField,
+        "isSelected": .isSelected, "isStaticText": .isStaticText, "isSummaryElement": .isSummaryElement, "isTabBar": .isTabBar,
+        "isToggle": .isToggle, "playsSound": .playsSound, "startsMediaSession": .startsMediaSession, "updatesFrequently": .updatesFrequently,
+    ]
+    let names: [String]
+    if let one = arg.stringValue { names = [one] } else if case let .array(list) = arg { names = list.compactMap(\.stringValue); if names.count != list.count { return nil } } else { return nil }
+    var set: AccessibilityTraits = []
+    for name in names {
+        guard let t = known[name] else { return nil }
+        set.formUnion(t)
+    }
+    return set
+}
+
+/// A gesture modifier's `{<Gesture> = {...}}`: the gesture's name and its table; nil unless it holds exactly one.
+func paneGesture(_ arg: JSONValue) -> (String, JSONValue)? {
+    guard let d = arg.dictionaryValue, d.count == 1, let (kind, spec) = d.first else { return nil }
+    return (kind, spec)
+}
+
+/// Whether gesture table `spec` has at least one of `closures`, each an action table when present.
+func paneHasClosure(_ spec: JSONValue, _ closures: [String]) -> Bool {
+    let d = spec.dictionaryValue ?? [:]
+    return closures.contains { d[$0]?.dictionaryValue != nil } && closures.allSatisfy { d[$0] == nil || d[$0]?.dictionaryValue != nil }
+}
+
+/// A DragGesture's value as the script reads it, in the view's own points.
+func paneDragValue(_ drag: DragGesture.Value) -> [String: JSONValue] {
+    [
+        "location": .object(["x": .number(drag.location.x), "y": .number(drag.location.y)]),
+        "startLocation": .object(["x": .number(drag.startLocation.x), "y": .number(drag.startLocation.y)]),
+        "translation": .object(["width": .number(drag.translation.width), "height": .number(drag.translation.height)]),
+        "velocity": .object(["width": .number(drag.velocity.width), "height": .number(drag.velocity.height)]),
+    ]
+}
+
+/// A tap gesture's `{count?, <closure>}`, `closure` an action table: SwiftUI's `count`, 1 when absent. Nil with no
+/// closure, or a count that is not a whole number of at least 1.
+func paneTapCount(_ arg: JSONValue, closure: String) -> Int? {
+    guard let d = arg.dictionaryValue, d[closure]?.dictionaryValue != nil else { return nil }
+    guard let c = d["count"] else { return 1 }
+    guard let n = c.numberValue, n >= 1, n == n.rounded() else { return nil }
+    return Int(n)
+}
+
+/// `onKeyPress = {keys?, characters?, phases?, action}`, as SwiftUI's `onKeyPress(keys:phases:action:)`,
+/// `onKeyPress(characters:phases:action:)` and `onKeyPress(phases:action:)`: `keys` is one key name or a list, `characters` a
+/// `CharacterSet` name, `phases` `down`, `repeat`, `up`, `all` or a list (`[.down, .repeat]` when absent). Nil for an
+/// argument SwiftUI has no overload for, or with no action.
+struct PaneKeyPress {
+    enum Keys { case all, these(Set<KeyEquivalent>), characters(CharacterSet) }
+    let keys: Keys
+    let phases: KeyPress.Phases
+
+    static let sets: [String: CharacterSet] = [
+        "letters": .letters, "lowercaseLetters": .lowercaseLetters, "uppercaseLetters": .uppercaseLetters, "decimalDigits": .decimalDigits,
+        "alphanumerics": .alphanumerics, "whitespaces": .whitespaces, "whitespacesAndNewlines": .whitespacesAndNewlines,
+        "punctuationCharacters": .punctuationCharacters, "symbols": .symbols,
+    ]
+
+    init?(_ arg: JSONValue) {
+        guard let d = arg.dictionaryValue, d["action"]?.dictionaryValue != nil else { return nil }
+        switch (d["keys"], d["characters"]) {
+        case (.some, .some): return nil
+        case let (.some(k), nil):
+            let names = k.stringValue.map { [$0] } ?? k.arrayValue?.map(\.stringValue) ?? []
+            let keys = names.map(paneKey)
+            guard !keys.isEmpty, keys.allSatisfy({ $0 != nil }) else { return nil }
+            self.keys = .these(Set(keys.compactMap { $0 }))
+        case let (nil, .some(c)):
+            guard let set = c.stringValue.flatMap({ Self.sets[$0] }) else { return nil }
+            self.keys = .characters(set)
+        case (nil, nil): self.keys = .all
+        }
+        func phase(_ v: JSONValue) -> KeyPress.Phases? {
+            switch v.stringValue { case "down": .down; case "repeat": .repeat; case "up": .up; default: nil }
+        }
+        switch d["phases"] {
+        case nil: phases = [.down, .repeat]
+        case let p? where p.stringValue == "all": phases = .all
+        case let p? where p.stringValue != nil:
+            guard let one = phase(p) else { return nil }
+            phases = one
+        case let p?:
+            guard let list = p.arrayValue, !list.isEmpty else { return nil }
+            var all: KeyPress.Phases = []
+            for v in list {
+                guard let one = phase(v) else { return nil }
+                all.formUnion(one)
+            }
+            phases = all
+        }
+    }
+
+    /// What the action is raised with: the key's name, its characters, the modifiers held and the phase.
+    static func fields(_ press: KeyPress) -> [String: JSONValue] {
+        let name = paneKeyNames.first(where: { $0.1 == press.key })?.0 ?? String(press.key.character)
+        let mods: [(EventModifiers, String)] = [(.command, "command"), (.shift, "shift"), (.option, "option"), (.control, "control"), (.function, "function")]
+        let phase = press.phase == .up ? "up" : press.phase == .repeat ? "repeat" : "down"
+        return [
+            "key": .string(name), "characters": .string(press.characters),
+            "modifiers": .array(mods.filter { press.modifiers.contains($0.0) }.map { .string($0.1) }), "phase": .string(phase),
+        ]
+    }
+}
+
 /// `{focusable = true}` and `{focused = {value, action}}`, as SwiftUI's `focusable()` and `focused($binding)`: a
 /// focusable view takes the keyboard when tapped or clicked; `action` is raised with `focused` whenever the view
 /// gains or loses it, and a new `value` sets the FocusState, which SwiftUI sets back when it cannot grant it.
@@ -380,32 +691,5 @@ struct PaneFocus: ViewModifier {
             }
             isFocused = v
         }
-    }
-}
-
-/// `{dragGesture = <table>}`: a drag on the view moves it with the pointer, and on release raises the table with `x` and `y`,
-/// the points it moved, for the script to add to the view's `offset`. The view keeps its moved place until the script's
-/// modifiers change, so it does not jump back while the script's answer is on its way.
-struct PaneDragMove: ViewModifier {
-    let node: ViewNode
-    let tree: ViewTree
-    let keyPath: String
-    /// The modifiers the drag ended under; a new list means the script answered.
-    let moved: [JSONValue]
-    @State private var translation: CGSize = .zero
-    @State private var answered: [JSONValue] = []
-
-    func body(content: Content) -> some View {
-        content
-            .offset(translation)
-            .gesture(
-                DragGesture()
-                    .onChanged { translation = $0.translation }
-                    .onEnded { drag in
-                        answered = moved
-                        tree.raise(node, keyPath, ["x": .number(drag.translation.width), "y": .number(drag.translation.height)])
-                    }
-            )
-            .onChange(of: moved) { if moved != answered { translation = .zero } }
     }
 }

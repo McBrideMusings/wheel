@@ -3,7 +3,8 @@
 # through the debug server: the tree lists and expands, a .rs file opens in the code editor, an
 # edit saves to disk, an outside write reloads a clean buffer and shows the bar over unsaved edits
 # (Keep Mine, Take Theirs, Diff), unsaved edits hold a click on another file, Markdown draws and
-# toggles to its source, pictures draw, binary and non-UTF-8 files never open in the editor, a
+# toggles to its source, pictures draw, binary and non-UTF-8 files never open in the editor, a PDF
+# and a .docx show in Quick Look, a file of no known type gets the card and downloads, a
 # file over 10 MB opens read-only, and --file shows the viewer alone. It times the open of a 5 MB
 # .rs file and the frames while paging through it. WHEEL_SHOTS=<dir> saves a snapshot per state.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -16,7 +17,24 @@ mkdir -p "$D/src" "$D/docs"
 printf 'fn main() {\n    println!("hello");\n}\n' >"$D/src/main.rs"
 printf '# Notes\n\nSome **bold** text.\n\n- one\n- two\n' >"$D/README.md"
 cp "$REPO/clients/gpui/Assets.xcassets/AppIconDev.appiconset/64.png" "$D/docs/icon.png"
-printf 'ab\0cd' >"$D/blob.bin"
+printf 'ab\0cd' >"$D/blob"
+printf 'Quick Look docx check\n' >"$SCR/doc.txt"
+textutil -convert docx "$SCR/doc.txt" -output "$D/doc.docx"
+python3 -c "
+import sys
+objs = [b'<< /Type /Catalog /Pages 2 0 R >>', b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+        None, b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
+text = b'BT /F1 24 Tf 40 100 Td (Quick Look PDF) Tj ET'
+objs[3] = b'<< /Length %d >>\nstream\n' % len(text) + text + b'\nendstream'
+out, offsets = b'%PDF-1.4\n%\xe2\xe3\xcf\xd3\n', []
+for i, o in enumerate(objs, 1):
+    offsets.append(len(out)); out += b'%d 0 obj\n' % i + o + b'\nendobj\n'
+xref = len(out)
+out += b'xref\n0 %d\n0000000000 65535 f \n' % (len(objs) + 1) + b''.join(b'%010d 00000 n \n' % o for o in offsets)
+out += b'trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (len(objs) + 1, xref)
+open(sys.argv[1], 'wb').write(out)
+" "$D/doc.pdf"
 printf 'caf\xe9\n' >"$D/latin1.txt"
 python3 -c "
 import sys
@@ -44,7 +62,7 @@ key() { app_key "$1" >/dev/null; }
 type_text() { app_post "/type?text=$1" >/dev/null; }
 open_text() { st "$F.open.text_head // \"\""; }
 
-check "the tree lists the folder, folders first" wait_st "$F.listings[\"\"] | map(.name) == [\"docs\",\"src\",\"README.md\",\"big.rs\",\"blob.bin\",\"huge.log\",\"latin1.txt\"]" 20
+check "the tree lists the folder, folders first" wait_st "$F.listings[\"\"] | map(.name) == [\"docs\",\"src\",\"README.md\",\"big.rs\",\"blob\",\"doc.docx\",\"doc.pdf\",\"huge.log\",\"latin1.txt\"]" 20
 check "the pane watches its folder" wait_st "$F.watched" 10
 check "the src row is drawn" wait_st "$F.frames[\"files-row:src\"] != null" 10
 shot tree
@@ -112,12 +130,73 @@ click files-row:docs/icon.png
 check "a picture opens as one" wait_st "$F.open.path == \"docs/icon.png\" and $F.open.shows == \"image\"" 10
 check "the picture loads" wait_st '[.log[] | select(test("image .*docs/icon.png.*: [0-9]+x[0-9]+"))] | length > 0' 10
 shot image
-click files-row:blob.bin
-check "a NUL in the first 8 KB is binary" wait_st "$F.open.path == \"blob.bin\" and $F.open.shows == \"binary\" and $F.open.text_len == null" 10
+# Quick Look: a PDF and a .docx draw in a QLPreviewView on the viewer.
+QL="$F.quick_look"
+for doc in doc.pdf doc.docx; do
+  click "files-row:$doc"
+  check "$doc shows in Quick Look" wait_st "$F.open.path == \"$doc\" and $F.open.shows == \"quicklook\" and $F.open.local == \"$D/$doc\"" 10
+  check "$doc's Quick Look view sits on the viewer" wait_st "$QL.quick_look.class == \"QLPreviewView\" and $QL.quick_look.path == \"$D/$doc\" and ($QL.hidden | not) and $QL.frame_top[2] > 100 and $QL.frame_top[3] > 100" 10
+  echo "     $doc: $(st -c "$QL | {quick_look, frame_top, hidden}")"
+  # Quick Look draws a PDF in another process (an NSRemoteView), whose pixels no snapshot in the app can read: the
+  # remote view being attached is what shows it drew. Every other type draws in the app and lands in the pane shot.
+  if [ "$doc" = doc.pdf ]; then
+    check "$doc's Quick Look view hosts the PDF viewer's remote view" wait_st "any($QL.quick_look.views[]; contains(\"NSRemoteView\"))" 10
+    shot "quicklook-$doc"
+    continue
+  fi
+  # `wheel pane shot` draws the pane with its Quick Look view pasted in: the view's rect must hold a drawing, not one flat colour.
+  sleep 2
+  SHOT="$SCR/shot-$doc.png"
+  expect_exit 0 "wheel pane shot draws the $doc pane" w pane shot "$P" "$SHOT"
+  check "$doc's Quick Look view drew into the pane shot" python3 -c "
+import sys, json, zlib, struct
+d = open(sys.argv[1], 'rb').read()
+i, idat, w, h = 8, b'', 0, 0
+while i < len(d):
+    n, t = struct.unpack('>I4s', d[i:i+8]); c = d[i+8:i+8+n]; i += 12 + n
+    if t == b'IHDR': w, h, depth, ctype = struct.unpack('>IIBB', c[:10])
+    if t == b'IDAT': idat += c
+bpp = {6: 4, 2: 3}[ctype]
+raw, stride = zlib.decompress(idat), w * bpp
+rows, prev = [], bytearray(stride)
+for y in range(h):
+    f, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+    for x in range(stride):
+        a = line[x - bpp] if x >= bpp else 0; b = prev[x]; cc = prev[x - bpp] if x >= bpp else 0
+        if f == 1: line[x] = (line[x] + a) & 255
+        elif f == 2: line[x] = (line[x] + b) & 255
+        elif f == 3: line[x] = (line[x] + (a + b) // 2) & 255
+        elif f == 4:
+            p = a + b - cc; pa, pb, pc = abs(p - a), abs(p - b), abs(p - cc)
+            line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else cc)) & 255
+    rows.append(bytes(line)); prev = line
+pane, ql = json.loads(sys.argv[2]), json.loads(sys.argv[3])
+scale = w / pane[2]
+x0, y0 = int((ql[0] - pane[0]) * scale), int((ql[1] - pane[1]) * scale)
+x1, y1 = int(x0 + ql[2] * scale), int(y0 + ql[3] * scale)
+colours = {rows[y][x * bpp:x * bpp + 3] for y in range(y0 + 4, y1 - 4, 3) for x in range(x0 + 4, x1 - 4, 3)}
+print('     ', w, 'x', h, 'shot;', len(colours), 'colours inside the Quick Look rect')
+sys.exit(0 if len(colours) > 4 else 1)
+" "$SHOT" "$(st -c ".panes[\"$P\"].frame")" "$(st -c "$QL.frame_top")"
+  [ -z "${WHEEL_SHOTS:-}" ] || cp "$SHOT" "$WHEEL_SHOTS/files-pane-shot-$doc.png"
+  shot "quicklook-$doc"
+done
+# A file of no type this Mac knows: the card, with Open and Download.
+click files-row:blob
+check "a file of no known type gets the card" wait_st "$F.open.path == \"blob\" and $F.open.shows == \"card\" and $F.open.text_len == null and $F.frames[\"files-card-download\"] != null" 10
+check "the Quick Look view is gone" wait_st "$F.quick_look == null" 10
+shot card
+click files-card-open
+check "Open asks for the file's app (skipped in the test app)" wait_st "[.log[] | select(contains(\"files $P: open: \") and contains(\"\\\"opened\\\":\\\"system\\\"\") and contains(\"$D/blob\\\"\") and contains(\"\\\"skipped\\\":true\"))] | length > 0" 10
+click files-card-download
+check "Download copies it to Downloads" wait_st "$F.open.downloaded.path == \"$APP_HOME/Downloads/blob\"" 10
+check "the download holds the file's bytes" cmp "$D/blob" "$APP_HOME/Downloads/blob"
+click files-card-download
+check "a second Download never overwrites the first" wait_st "$F.open.downloaded.path == \"$APP_HOME/Downloads/blob 2\"" 10
 click files-row:latin1.txt
-check "a file that is not UTF-8 is binary, never edited" wait_st "$F.open.path == \"latin1.txt\" and $F.open.shows == \"binary\"" 10
+check "a file that is not UTF-8 is never edited: Quick Look shows it" wait_st "$F.open.path == \"latin1.txt\" and $F.open.shows == \"quicklook\" and $F.open.text_len == null" 10
 printf 'caf\xe9!\n' >"$D/latin1.txt"
-check "an outside write that is still not UTF-8 keeps it binary" sh -c "sleep 1.5; [ \"\$(curl -sf -H 'Authorization: Bearer $(TOKEN)' http://127.0.0.1:$DEBUG_PORT/state | jq -r '$F.open.shows + \",\" + ($F.open.text_len | tostring)')\" = 'binary,null' ]"
+check "an outside write that is still not UTF-8 keeps it out of the editor" sh -c "sleep 1.5; [ \"\$(curl -sf -H 'Authorization: Bearer $(TOKEN)' http://127.0.0.1:$DEBUG_PORT/state | jq -r '$F.open.shows + \",\" + ($F.open.text_len | tostring)')\" = 'quicklook,null' ]"
 printf 'cafe\n' >"$D/latin1.txt"
 check "an outside write of UTF-8 opens it as text" wait_st "$F.open.shows == \"text\" and ($F.open.text_head | startswith(\"cafe\"))" 10
 click files-row:huge.log

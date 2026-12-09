@@ -74,7 +74,7 @@ public enum Racks {
     /// whether it is SF Mono, and the text style it scales with.
     public enum TypeRole: String, CaseIterable, Sendable {
         case hostName, headerTitle, headerSubtitle, chatBody, rowTitle, sectionHeader, toolRow
-        case caption, monoInline, terminal, toolOutput, sheetTitle, sheetDescription
+        case caption, monoInline, terminal, toolOutput, sheetTitle, sheetDescription, treeRow
 
         public var size: CGFloat {
             switch self {
@@ -89,6 +89,7 @@ public enum Racks {
             case .terminal: 12.5
             case .toolOutput: 12
             case .sheetTitle, .sheetDescription: 18
+            case .treeRow: 15
             }
         }
 
@@ -118,7 +119,7 @@ public enum Racks {
         public var textStyle: Font.TextStyle {
             switch self {
             case .hostName, .sheetTitle: .title3
-            case .headerTitle, .sectionHeader: .subheadline
+            case .headerTitle, .sectionHeader, .treeRow: .subheadline
             case .headerSubtitle, .caption: .caption
             case .chatBody, .rowTitle, .sheetDescription: .body
             case .toolRow: .callout
@@ -250,6 +251,18 @@ public enum Racks {
         public static let statusDot: CGFloat = 5
         public static let statusDotGap: CGFloat = 4
         public static let modelPillGap: CGFloat = 6
+    }
+
+    /// The phone's Files pane tree (R-Files).
+    public enum Files {
+        public static let side: CGFloat = 8
+        public static let top: CGFloat = 4
+        public static let rowGap: CGFloat = 2
+        public static let rowSide: CGFloat = 12
+        public static let rowRadius: CGFloat = 12
+        public static let indent: CGFloat = 18
+        public static let chevron: CGFloat = 12
+        public static let icon: CGFloat = 16
     }
 
     /// A sheet's chrome and rows (HANDOFF.md §4.9, R10).

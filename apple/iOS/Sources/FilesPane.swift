@@ -1,3 +1,5 @@
+import AVFoundation
+import AVKit
 import QuickLook
 import Runestone
 import SwiftUI
@@ -23,6 +25,7 @@ import TreeSitterYAMLRunestone
 import UIKit
 import UniformTypeIdentifiers
 import WheelKit
+import WheelUI
 
 /// One Files pane's folder listings and open file (ADR-0068), read and written through the pane's wheeld:
 /// `fs_list` and `fs_watch` on the socket, the file's bytes over `GET` and `PUT /file`.
@@ -42,6 +45,8 @@ final class FilesPaneModel {
         case image(UIImage)
         /// A copy on this phone that Quick Look shows.
         case preview(URL)
+        /// Video or audio the player streams from wheeld in byte ranges.
+        case media(VideoLoader)
         case failed(String)
     }
 
@@ -54,8 +59,10 @@ final class FilesPaneModel {
     private(set) var onlyFile: String?
     private(set) var listings: [String: Listing] = [:]
     var expanded: Set<String> = []
-    /// The open file, relative to `root`.
+    /// The open file, relative to `root`. It stays open, and highlighted in the tree, while the tree shows.
     private(set) var open: String?
+    /// The tree shows over the open file.
+    private(set) var browsing = false
     private(set) var shown: Shown = .loading
     /// The editor's text, and the text last read or saved: they differ while there are unsaved edits.
     var text = ""
@@ -74,6 +81,11 @@ final class FilesPaneModel {
     /// Close the file once the save in flight lands.
     private var closeAfterSave = false
     private(set) var saveError: String?
+    /// The disk's version against the editor's text, while the bar's Diff is open.
+    private(set) var diff: [LineDiff.Row]?
+    /// A Markdown file shows its source in the editor instead of drawn.
+    private(set) var markdownSource = false
+    var isMarkdown: Bool { ["md", "markdown"].contains(((open ?? "") as NSString).pathExtension.lowercased()) }
     /// Bumped when the editor must take `text` again (a reload), not on each keystroke.
     private(set) var textVersion = 0
     /// Bumped on each copy Quick Look shows: a reload writes the same path, which Quick Look would not read again.
@@ -125,6 +137,7 @@ final class FilesPaneModel {
         listings = [:]
         expanded = []
         open = nil
+        browsing = false
         connected()
     }
 
@@ -155,6 +168,11 @@ final class FilesPaneModel {
             for path in listings.keys where path == "" || expanded.contains(path) { list(path) }
         }
         guard let open, paths.contains(open) || paths.contains("") else { return }
+        // A streamed file has no version held and nothing to read again: the player starts over only when it changed.
+        if case .media = shown {
+            if paths.contains(open) { openFile(open) }
+            return
+        }
         // Until the save answers, its etag is unknown and a 200 would clear a bar raised now.
         if savingPath == open { recheckAfterSave = true; return }
         recheck(open)
@@ -183,23 +201,52 @@ final class FilesPaneModel {
         }
     }
 
-    func close() {
-        loadTask?.cancel()
-        open = nil
+    /// Show the tree over the open file, which stays open and highlighted there.
+    func browse() {
+        browsing = true
+        Log.info("files pane \(pane): tree over \(open ?? "no file")")
+    }
+
+    /// Drop the edits, back to the text last read or saved, and show the tree.
+    func discardAndBrowse() {
+        diff = nil
+        text = savedText
+        textVersion += 1
         changedOnDisk = false
         conflict = false
         saveError = nil
+        browse()
     }
+
+    /// A tap on a file in the tree: the open one shows again as it was; another one opens.
+    func tap(_ path: String) {
+        if path == open, !isFailed {
+            browsing = false
+            Log.info("files pane \(pane): back to \(path)")
+        } else {
+            openFile(path)
+        }
+    }
+
+    private var isFailed: Bool { if case .failed = shown { true } else { false } }
 
     func openFile(_ path: String) {
         loadTask?.cancel()
+        diff = nil
+        markdownSource = false
         open = path
+        browsing = false
         shown = .loading
         changedOnDisk = false
         conflict = false
         saveError = nil
         guard let files = files() else { shown = .failed("Not connected"); return }
         let pane = pane
+        if Self.plays((path as NSString).pathExtension.lowercased()) {
+            shown = .media(VideoLoader(files: files, pane: pane, path: path))
+            Log.info("files pane \(pane): playing \(path)")
+            return
+        }
         loadTask = Task {
             do {
                 var reply = try await files.get(pane: pane, path: path, range: 0...Int64(Self.cap - 1))
@@ -247,6 +294,13 @@ final class FilesPaneModel {
         // An extension the editor colours is source, whatever else it names (`.ts` is also an MPEG transport stream).
         guard FileViewer.language(extension: ext) == nil, let type = UTType(filenameExtension: ext), !type.isDynamic else { return false }
         return !type.conforms(to: .text)
+    }
+
+    /// A video or audio file AVFoundation plays: it streams rather than being copied whole.
+    static func plays(_ ext: String) -> Bool {
+        guard FileViewer.language(extension: ext) == nil, let type = UTType(filenameExtension: ext),
+              type.conforms(to: .audiovisualContent) else { return false }
+        return AVURLAsset.audiovisualTypes().contains { UTType($0.rawValue).map(type.conforms) ?? false }
     }
 
     /// A read stopped at the cap can end inside a character: drop the cut one rather than call the file binary.
@@ -308,9 +362,10 @@ final class FilesPaneModel {
                 case 200, 201, 204:
                     etag = reply.header("etag")
                     savedText = sent
+                    diff = nil
                     conflict = false
                     changedOnDisk = false
-                    if closeAfterSave, !edited { self.close() }
+                    if closeAfterSave, !edited { browse() }
                 case 412:
                     conflict = true
                 default:
@@ -323,6 +378,28 @@ final class FilesPaneModel {
         }
     }
 
+    /// Read the file as it is on disk and show it against the editor's text.
+    func showDiff() {
+        guard let open, case .text(false) = shown, let files = files() else { return }
+        let (pane, yours) = (pane, text)
+        Task {
+            guard let reply = try? await files.get(pane: pane, path: open, range: 0...Int64(Self.cap - 1)), self.open == open,
+                  reply.status == 200 || reply.status == 206, let disk = String(data: reply.body, encoding: .utf8) else {
+                saveError = "Could not read the file on disk"
+                return
+            }
+            diff = LineDiff.rows(onDisk: disk, yours: yours)
+            Log.info("files pane \(pane): diff \(open): \(diff?.count ?? 0) rows")
+        }
+    }
+
+    func hideDiff() { diff = nil }
+
+    func toggleMarkdownSource() {
+        markdownSource.toggle()
+        Log.info("files pane \(pane): \(open ?? "") shown as \(markdownSource ? "source" : "markdown")")
+    }
+
     /// Drop the edits and read the file as it is on disk.
     func takeTheirs() {
         if let open { openFile(open) }
@@ -332,62 +409,63 @@ final class FilesPaneModel {
 /// A Files pane's page: the folder's tree, and a file's viewer over it once one is open.
 struct FilesPage: View {
     let files: FilesPaneModel
+    /// The chat settings of this pane's space: a Markdown file draws as a reply does.
+    let look: ChatAppearance
 
     var body: some View {
-        if files.open != nil {
-            FileViewer(files: files)
+        if files.open != nil, !files.browsing {
+            FileViewer(files: files, look: look)
         } else {
             FilesTree(files: files)
         }
     }
 }
 
+/// The folder's tree in the Racks look (R-Files): 40 pt rows, folders opening in place, and the open file's row on
+/// `select.navy`.
 private struct FilesTree: View {
     let files: FilesPaneModel
 
     var body: some View {
-        List {
-            if let listing = files.listings[""] {
-                if let error = listing.error {
-                    Text(error).foregroundStyle(.secondary)
-                } else if listing.entries.isEmpty {
-                    Text("Empty folder").foregroundStyle(.secondary)
+        ScrollView {
+            LazyVStack(spacing: Racks.Files.rowGap) {
+                if let listing = files.listings[""] {
+                    if let error = listing.error {
+                        note(error)
+                    } else if listing.entries.isEmpty {
+                        note("Empty folder")
+                    }
+                    rows("", depth: 0)
+                } else {
+                    ProgressView().frame(maxWidth: .infinity).padding(.top, Racks.Space.gapLarge)
                 }
-                rows("", depth: 0)
-            } else {
-                ProgressView().frame(maxWidth: .infinity)
             }
+            .padding(.horizontal, Racks.Files.side)
+            .padding(.top, Racks.Files.top)
         }
-        .listStyle(.plain)
         .accessibilityIdentifier("files tree")
+        .background(Racks.Tone.bgPane.color)
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).racksFont(.treeRow).foregroundStyle(Racks.Tone.textTertiary.color)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Racks.Files.rowSide)
+            .frame(height: Racks.Space.treeRow)
     }
 
     private func rows(_ dir: String, depth: Int) -> AnyView {
-        AnyView(ForEach(files.listings[dir]?.entries ?? [], id: \.name) { entry in
+        // git's own folder is never a file to browse.
+        AnyView(ForEach((files.listings[dir]?.entries ?? []).filter { !(dir.isEmpty && $0.name == ".git") }, id: \.name) { entry in
             let path = dir.isEmpty ? entry.name : "\(dir)/\(entry.name)"
-            Button {
+            TreeRow(name: entry.name, kind: entry.kind, expanded: files.expanded.contains(path), depth: depth,
+                    open: files.open == path) {
                 switch entry.kind {
                 case .dir: files.toggle(path)
-                case .file: files.openFile(path)
+                case .file: files.tap(path)
                 case .other: break
                 }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: entry.kind == .dir ? (files.expanded.contains(path) ? "chevron.down" : "chevron.right") : "doc")
-                        .foregroundStyle(.secondary)
-                        .frame(width: 16)
-                    Text(entry.name).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    if entry.kind == .file {
-                        Text(ByteCountFormatter.string(fromByteCount: Int64(entry.size), countStyle: .file))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.leading, CGFloat(depth) * 16)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .disabled(entry.kind == .other)
             .accessibilityIdentifier("file \(path)")
             if entry.kind == .dir, files.expanded.contains(path) {
                 rows(path, depth: depth + 1)
@@ -396,8 +474,49 @@ private struct FilesTree: View {
     }
 }
 
+/// One 40 pt row of the Files tree: a folder's chevron, its icon and the name.
+private struct TreeRow: View {
+    let name: String
+    let kind: FsEntry.Kind
+    let expanded: Bool
+    let depth: Int
+    let open: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: Racks.Space.gapSmall) {
+                Group {
+                    if kind == .dir {
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: Racks.Files.chevron * 0.85, weight: .semibold))
+                            .foregroundStyle(Racks.Tone.textTertiary.color)
+                    }
+                }
+                .frame(width: Racks.Files.chevron)
+                Image(systemName: kind == .dir ? "folder" : "doc")
+                    .font(.system(size: Racks.Files.icon * 0.85))
+                    .foregroundStyle((kind == .dir ? Racks.Tone.textSecondary : Racks.Tone.textTertiary).color)
+                    .frame(width: Racks.Files.icon)
+                Text(name).racksFont(.treeRow).lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle((kind == .other ? Racks.Tone.textTertiary : Racks.Tone.textPrimary).color)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, Racks.Files.rowSide + CGFloat(depth) * Racks.Files.indent)
+            .padding(.trailing, Racks.Files.rowSide)
+            .frame(height: Racks.Space.treeRow)
+            .background(RoundedRectangle(cornerRadius: Racks.Files.rowRadius).fill(open ? Racks.Tone.selectNavy.color : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(kind == .other)
+        .accessibilityAddTraits(open ? .isSelected : [])
+    }
+}
+
 private struct FileViewer: View {
     let files: FilesPaneModel
+    let look: ChatAppearance
     /// Back was tapped with unsaved edits: they are saved or discarded first, never dropped by the tap.
     @State private var leaving = false
 
@@ -405,20 +524,24 @@ private struct FileViewer: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 if files.onlyFile == nil {
-                    Button { if files.edited { leaving = true } else { files.close() } } label: { Image(systemName: "chevron.left") }
+                    Button { if files.edited { leaving = true } else { files.browse() } } label: { Image(systemName: "chevron.left") }
                         .accessibilityLabel("Files")
                         .accessibilityIdentifier("files back")
                         .confirmationDialog("\((files.open as NSString?)?.lastPathComponent ?? "This file") has unsaved edits", isPresented: $leaving, titleVisibility: .visible) {
                             Button("Save") { files.save(close: true) }.accessibilityIdentifier("files leave save")
-                            Button("Discard edits", role: .destructive) { files.close() }.accessibilityIdentifier("files leave discard")
+                            Button("Discard edits", role: .destructive) { files.discardAndBrowse() }.accessibilityIdentifier("files leave discard")
                             Button("Cancel", role: .cancel) {}
                         }
                 }
                 Text((files.open.map { ($0 as NSString).lastPathComponent } ?? "") + (files.edited ? " •" : ""))
                     .font(.headline).lineLimit(1).truncationMode(.middle)
                 Spacer()
+                if files.isMarkdown, case .text = files.shown {
+                    Button(files.markdownSource ? "Preview" : "Source") { files.toggleMarkdownSource() }
+                        .accessibilityIdentifier("files source")
+                }
                 if case .text(readOnly: true) = files.shown {
-                    Text("Read-only: first 10 MB").font(.caption).foregroundStyle(.secondary)
+                    Text("Read-only: first 10 MB").font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("files read only")
                 } else if case .text = files.shown {
                     Button(files.saving ? "Saving…" : "Save") { files.save() }
                         .disabled(!files.edited || files.saving)
@@ -431,6 +554,7 @@ private struct FileViewer: View {
                 HStack {
                     Text(files.conflict ? "The file changed since you opened it." : "The file changed on disk.").font(.callout)
                     Spacer()
+                    Button("Diff") { files.showDiff() }
                     Button("Keep mine") { files.save(force: true) }
                     Button("Take theirs") { files.takeTheirs() }
                 }
@@ -449,6 +573,10 @@ private struct FileViewer: View {
         switch files.shown {
         case .loading:
             ProgressView()
+        case .text where files.diff != nil:
+            DiffView(files: files).accessibilityIdentifier("files diff view")
+        case .text where files.isMarkdown && !files.markdownSource:
+            ChatMarkdown(markdown: files.text, look: look).accessibilityIdentifier("files markdown")
         case let .text(readOnly):
             CodeEditor(files: files, readOnly: readOnly, language: Self.language(extension: ((files.open ?? "") as NSString).pathExtension.lowercased()))
                 .accessibilityIdentifier("files editor")
@@ -456,6 +584,8 @@ private struct FileViewer: View {
             ScrollView([.horizontal, .vertical]) { Image(uiImage: image) }.accessibilityIdentifier("files image")
         case let .preview(url):
             QuickLookView(url: url).id(files.previewVersion).accessibilityIdentifier("files quick look")
+        case let .media(loader):
+            MediaPlayer(loader: loader, log: "files pane \(files.pane): \(files.open ?? "")").id(ObjectIdentifier(loader)).accessibilityIdentifier("files player")
         case let .failed(why):
             Text(why).foregroundStyle(.secondary).padding()
         }
@@ -574,6 +704,68 @@ private final class OceanTheme: Runestone.Theme {
 }
 
 /// Quick Look's preview of a file copied onto this phone.
+/// The disk's version against the editor's text: `-` lines are only on disk, `+` lines only in the editor.
+private struct DiffView: View {
+    let files: FilesPaneModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("on disk (−) against yours (+)").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Close diff") { files.hideDiff() }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 6)
+            if let rows = files.diff, rows.isEmpty {
+                Text("No differences").foregroundStyle(.secondary).padding()
+            } else {
+                ScrollView([.vertical, .horizontal]) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array((files.diff ?? []).enumerated()), id: \.offset) { _, row in line(row) }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func line(_ row: LineDiff.Row) -> some View {
+        switch row {
+        case let .same(text): mark(" ", text, .clear)
+        case let .removed(text): mark("−", text, .red.opacity(0.18))
+        case let .added(text): mark("+", text, .green.opacity(0.18))
+        case let .gap(count): Text("⋯ \(count) unchanged lines").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.vertical, 2)
+        }
+    }
+
+    private func mark(_ sign: String, _ text: String, _ background: Color) -> some View {
+        Text(sign + " " + text).font(.system(.footnote, design: .monospaced)).padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, alignment: .leading).background(background)
+    }
+}
+
+/// The player for a streamed file; the view keeps the loader alive, since the player's item does not.
+private struct MediaPlayer: View {
+    let loader: VideoLoader
+    /// What the log line names the file by.
+    let log: String
+    @State private var player: AVPlayer?
+
+    var body: some View {
+        VideoPlayer(player: player)
+            .task {
+                let item = loader.item()
+                player = AVPlayer(playerItem: item)
+                do {
+                    let length = try await item.asset.load(.duration).seconds
+                    Log.info("\(log): player ready, \(String(format: "%.1f", length)) s")
+                } catch {
+                    Log.info("\(log): player failed, \(error.localizedDescription)")
+                }
+            }
+            .onDisappear { player?.pause() }
+    }
+}
+
 private struct QuickLookView: UIViewControllerRepresentable {
     let url: URL
 

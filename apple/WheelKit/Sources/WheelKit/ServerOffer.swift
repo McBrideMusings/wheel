@@ -4,7 +4,7 @@
 /// when the server lacks it. `proto/src/ops.rs` is the server's side.
 public struct ServerOffer: Equatable, Sendable {
     /// This app's compatibility level: `COMPAT` in `proto/src/ops.rs`; change both together.
-    public static let clientCompat: UInt32 = 10
+    public static let clientCompat: UInt32 = 12
 
     /// 0 from a server that predates levels.
     public var compat: UInt32
@@ -39,8 +39,8 @@ public struct ServerOffer: Equatable, Sendable {
         "push_register", "remote_info", "render_offer", "render_refused",
         "session_close", "session_move", "session_new", "session_rename", "setting_set",
         "setting_unset", "settings_file_ensure", "settings_ls", "space_close", "space_create", "space_procs",
-        "dir_recent", "space_rename", "split_ratio", "status", "svg_image", "task_output", "task_stop", "term_attach",
-        "term_close", "term_detach", "term_input", "term_open", "term_resize", "title_button_ls",
+        "dir_recent", "space_rename", "split_ratio", "status", "svg_image", "task_output", "task_stop",
+        "term_close", "term_detach", "term_open", "term_resize", "title_button_ls",
         "title_button_press", "usage", "view", "window_answer", "window_offer",
     ]
 

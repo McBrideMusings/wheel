@@ -33,7 +33,11 @@ struct SpaceCarousel: View {
             // out inside the safe area. A pinned pane's sheet ends the pages above it instead.
             let browser = shownBrowser(pages: pages)
             let bleed = browser != nil && model.activeSpace.flatMap { model.sheet(in: $0.id) } == nil
-            let frame = PageFrame(bleed: bleed, top: geo.safeAreaInsets.top, pill: showsPill(pages: pages))
+            // A browser page has no pane pill, so its toolbar is the only bottom bar, as in Safari. Its neighbours in the
+            // pager still keep room for the pill.
+            let pillShown = showsPill(pages: pages) && browser == nil
+            let frame = PageFrame(bleed: bleed, top: geo.safeAreaInsets.top, bottom: geo.safeAreaInsets.bottom,
+                                  pill: showsPill(pages: pages))
             let tucked = browser?.collapsed == true
             VStack(spacing: 0) {
                 // The sheet lies over the pages, so moving it moves none. Its header never leaves the screen, so while a
@@ -100,15 +104,15 @@ struct SpaceCarousel: View {
                     }
                 }
                 // The pill's place under the pages; the pill itself is the overlay below.
-                if showsPill(pages: pages), !bleed {
+                if pillShown, !bleed {
                     Color.clear.frame(height: Racks.Pill.top + Racks.Pill.height + Racks.Pill.bottom)
                 }
             }
             // The pill sits a fixed distance from the screen's bottom edge, whatever the safe area says, and never
             // rides up with a rising keyboard in the moment before the keyboard's notice hides it.
-            .ignoresSafeArea(.container, edges: bleed ? .vertical : (showsPill(pages: pages) ? .bottom : []))
+            .ignoresSafeArea(.container, edges: bleed ? .vertical : (pillShown ? .bottom : []))
             .overlay(alignment: .bottom) {
-                if showsPill(pages: pages) {
+                if pillShown {
                     pill(pages: pages)
                         .opacity(tucked ? 0 : 1)
                         .allowsHitTesting(!tucked)
@@ -208,7 +212,7 @@ struct SpaceCarousel: View {
     @ViewBuilder private func paneView(_ pane: (id: String, kind: PaneKind), _ frame: PageFrame) -> some View {
         if isBrowser(pane) {
             BrowserPage(model: model, pane: model.mirror(pane.id)?.source ?? pane.id, top: frame.bleed ? frame.top : 0,
-                        lift: frame.bleed && frame.pill ? Racks.Pill.bottom + Racks.Pill.height + Racks.Pill.top : Racks.Browser.gap,
+                        lift: frame.browserLift,
                         keyboardUp: keyboardUp) {
                 PaneMenu(model: model, pane: pane.id, kind: pane.kind, openSettings: { settingsShown = SettingsOpening(route: nil) }) {
                     browserItems(model.mirror(pane.id)?.source ?? pane.id)
@@ -299,7 +303,7 @@ struct SpaceCarousel: View {
         } else if let web = model.webPanes[pane.id] {
             WebBody(web: web)
         } else if let files = model.filesPanes[model.mirror(pane.id)?.source ?? pane.id] {
-            FilesPage(files: files)
+            FilesPage(files: files, look: model.appearance(forPane: pane.id))
         } else if case .empty = pane.kind {
             PanePickerView(model: model, pane: pane.id, shown: page && keysPane == pane.id).id(pane.id)
         } else if case .browser = pane.kind {
@@ -983,8 +987,11 @@ extension UIResponder {
 private struct PageFrame {
     let bleed: Bool
     let top: CGFloat
+    let bottom: CGFloat
     let pill: Bool
 
+    /// The browser toolbar rides on the home indicator's edge when the page fills the screen.
+    var browserLift: CGFloat { bleed ? max(bottom, Racks.Browser.gap) : Racks.Browser.gap }
     var keptTop: CGFloat { bleed ? top : 0 }
     var keptBottom: CGFloat { bleed && pill ? Racks.Pill.top + Racks.Pill.height + Racks.Pill.bottom : 0 }
 }
@@ -997,5 +1004,6 @@ private struct BrowserMore: View {
             .frame(width: Racks.Browser.bar, height: Racks.Browser.bar)
             .contentShape(Circle())
             .floating(Circle())
+            .accessibilityIdentifier("browser-more")
     }
 }
