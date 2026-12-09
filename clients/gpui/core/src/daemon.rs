@@ -244,7 +244,7 @@ impl std::fmt::Display for Refused {
 impl std::error::Error for Refused {}
 
 /// The TCP socket under a plain or TLS WebSocket.
-fn tcp(ws: &Socket) -> Option<&TcpStream> {
+pub(crate) fn tcp(ws: &Socket) -> Option<&TcpStream> {
     match ws.get_ref() {
         MaybeTlsStream::Plain(stream) => Some(stream),
         MaybeTlsStream::Rustls(stream) => Some(&stream.sock),

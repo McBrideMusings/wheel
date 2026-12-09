@@ -2,7 +2,7 @@
 # § iOS pane that turns terminal (wheel-cxf6): a runner splits a web pane (a new empty pane), then
 # turns the new pane into a terminal in a second broadcast with the same pane ids. The carousel
 # never re-runs show(pane:), so PhoneModel re-resolves its terminal on every layout; without that the
-# phone never sends term_attach and the page stays on "Attaching…".
+# phone never opens the terminal's stream and the page stays on "Attaching…".
 #
 # Needs WHEEL_IOS_APP: the built Wheel.app for the simulator (WheelPhone scheme), and a pool simulator.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"

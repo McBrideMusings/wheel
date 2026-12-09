@@ -23,7 +23,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 use wheel_proto::hosts::query_value as escape;
 use wheel_proto::{
-    decode_bytes, encode_bytes, ArtifactScope, ClientMsg, ConfigKind, Dir, DirEntry, NewPaneKind,
+    ArtifactScope, ClientMsg, ConfigKind, Dir, DirEntry, NewPaneKind,
     PaneView, ServerMsg, AgentEvent, AgentState, SettingInfo, SettingOrigin, StartKind,
     TimerState, ToolContent,
 };
@@ -3400,36 +3400,59 @@ async fn term_send(
     }
     // A TUI with bracketed paste reads text and Enter arriving in one read as a pasted
     // newline, so the keystrokes go in a second write after the text has been consumed.
+    let mut chunks = Vec::new();
     if !text.is_empty() {
-        let bytes = if paste {
+        chunks.push(if paste {
             // A marker inside the text would end the paste early and type the rest as keys.
             let text = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
             [b"\x1b[200~".as_slice(), text.as_bytes(), b"\x1b[201~"].concat()
         } else {
             text.into_bytes()
-        };
-        term_input(conn, &id, bytes).await?;
-        if !after.is_empty() {
-            tokio::time::sleep(TERM_SEND_KEY_DELAY).await;
-        }
+        });
     }
     if !after.is_empty() {
-        term_input(conn, &id, after).await?;
+        chunks.push(after);
     }
-    Ok(())
+    term_input(conn, &id, chunks).await
 }
 
-async fn term_input(conn: &mut Conn, id: &str, bytes: Vec<u8>) -> Result<(), Fail> {
-    let req = conn.req();
-    conn.call(
-        ClientMsg::TermInput {
-            req: Some(req),
-            id: id.to_string(),
-            data: encode_bytes(&bytes),
-        },
-        req,
-    )
-    .await?;
+/// Terminal `id`'s own stream (`GET /term/<id>`) on the wheeld `conn` reached, with its token.
+async fn term_stream(conn: &Conn, target: String) -> Result<Ws, Fail> {
+    let (url, trust) = &conn.address;
+    let url = wheel_proto::sibling_socket(url, &target)
+        .ok_or_else(|| Fail::Other("this connection has no address to open a terminal stream on".into()))?;
+    let open = async {
+        let (shown, request, io) = transport(&url, trust).await?;
+        let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+            .max_message_size(Some(wheel_proto::net::MAX_WS_MESSAGE))
+            .max_frame_size(Some(wheel_proto::net::MAX_WS_MESSAGE));
+        match tokio_tungstenite::client_async_with_config(request, io, Some(config)).await {
+            Ok((ws, _)) => Ok(ws),
+            // wheeld answers 404 for a terminal that has ended or never was: `no terminal <id>`.
+            Err(tokio_tungstenite::tungstenite::Error::Http(reply)) if reply.status() == 404 => Err(Fail::Daemon(
+                reply.body().as_deref().map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_else(|| format!("{shown}: no such terminal")),
+            )),
+            Err(e) => Err(Fail::Connect(format!("connect to {shown}: {e}"))),
+        }
+    };
+    within_link_wait(&url, open).await
+}
+
+/// Type `bytes` into terminal `id`, as binary frames on an input-only stream, and wait until wheeld
+/// has read them all: it closes in answer to our close only after the frames before it.
+async fn term_input(conn: &Conn, id: &str, chunks: Vec<Vec<u8>>) -> Result<(), Fail> {
+    use futures_util::{SinkExt as _, StreamExt as _};
+    use tokio_tungstenite::tungstenite::Message;
+    let mut ws = term_stream(conn, wheel_proto::term_input_target(id)).await?;
+    let lost = |e: tokio_tungstenite::tungstenite::Error| Fail::Lost(format!("terminal {id}'s stream: {e}"));
+    for (n, bytes) in chunks.into_iter().enumerate() {
+        if n > 0 {
+            tokio::time::sleep(TERM_SEND_KEY_DELAY).await;
+        }
+        ws.send(Message::binary(bytes)).await.map_err(lost)?;
+    }
+    ws.close(None).await.map_err(lost)?;
+    while let Some(Ok(_)) = ws.next().await {}
     Ok(())
 }
 
@@ -3440,16 +3463,14 @@ async fn term_read(
     new: bool,
     timeout: f64,
 ) -> Result<(), Fail> {
+    use futures_util::StreamExt as _;
+    use tokio_tungstenite::tungstenite::Message;
+    use wheel_proto::TermStreamMsg;
     let id = terminal_id(conn, id).await?;
-    let req = conn.req();
-    let first = conn
-        .call(ClientMsg::TermAttach { req: Some(req), id, whole_lines: true }, req)
-        .await?;
+    let mut ws = term_stream(conn, wheel_proto::term_stream_target(&id, None, true)).await?;
     // Bytes of replay still to arrive; with --new they are dropped rather than printed.
-    let mut replay_left = match first {
-        ServerMsg::TermAttached { replay_bytes, .. } if new => replay_bytes,
-        _ => 0,
-    };
+    let mut replay_left = 0;
+    let mut attached = false;
     let deadline = tokio::time::Instant::now() + Duration::from_secs_f64(timeout);
     let mut finder = until.as_deref().map(wheel_proto::TextFinder::new);
     let mut out = std::io::stdout();
@@ -3458,40 +3479,47 @@ async fn term_read(
         let left = deadline
             .saturating_duration_since(tokio::time::Instant::now())
             .max(Duration::from_millis(20));
-        match conn.recv(left).await? {
-            None => {
+        match tokio::time::timeout(left, ws.next()).await {
+            Err(_) => {
                 return match &until {
                     Some(n) => Err(Fail::Timeout(format!("timed out before {n:?} appeared"))),
                     None => Ok(()),
                 }
             }
-            Some(ServerMsg::TermOutput { data, .. }) => {
-                let mut bytes = decode_bytes(&data).map_err(other)?;
+            Ok(None) => return Err(Fail::Lost(format!("wheeld closed terminal {id}'s stream"))),
+            Ok(Some(Err(e))) => return Err(Fail::Lost(format!("terminal {id}'s stream: {e}"))),
+            Ok(Some(Ok(Message::Binary(bytes)))) => {
                 let skip = replay_left.min(bytes.len());
                 replay_left -= skip;
-                bytes.drain(..skip);
-                out.write_all(&bytes).map_err(other)?;
+                let bytes = &bytes[skip..];
+                out.write_all(bytes).map_err(other)?;
                 out.flush().map_err(other)?;
-                if finder.as_mut().is_some_and(|f| f.feed(&bytes)) {
+                if finder.as_mut().is_some_and(|f| f.feed(bytes)) {
                     return Ok(());
                 }
             }
-            Some(ServerMsg::TermAttached { replay_bytes, .. }) => {
-                // The daemon dropped output to this connection and is replaying; start over.
-                eprintln!("\n[output resynced; replaying {replay_bytes} bytes]");
-                if let Some(f) = finder.as_mut() {
-                    f.clear();
+            Ok(Some(Ok(Message::Text(text)))) => match serde_json::from_str::<TermStreamMsg>(&text) {
+                Ok(TermStreamMsg::Attached { replay_bytes, resumed, .. }) => {
+                    if attached && !resumed {
+                        // The stream fell behind and wheeld redraws the screen; start over.
+                        eprintln!("\n[output resynced; replaying {replay_bytes} bytes]");
+                        if let Some(f) = finder.as_mut() {
+                            f.clear();
+                        }
+                    }
+                    attached = true;
+                    replay_left = if new && !resumed { replay_bytes } else { 0 };
                 }
-                replay_left = if new { replay_bytes } else { 0 };
-            }
-            Some(ServerMsg::TermExited { code, .. }) => {
-                eprintln!("\n[terminal exited: {code:?}]");
-                return match until {
-                    Some(_) => Err(Fail::Exited(code)),
-                    None => Ok(()),
-                };
-            }
-            Some(_) => {}
+                Ok(TermStreamMsg::Exited { code }) => {
+                    eprintln!("\n[terminal exited: {code:?}]");
+                    return match until {
+                        Some(_) => Err(Fail::Exited(code)),
+                        None => Ok(()),
+                    };
+                }
+                Err(_) => {}
+            },
+            Ok(Some(Ok(_))) => {}
         }
         if tokio::time::Instant::now() >= deadline && until.is_none() {
             return Ok(());

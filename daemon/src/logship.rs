@@ -65,7 +65,6 @@ fn pass_span() -> tracing::Span {
 /// usage polls, render handshakes. Journaling them would bury the actions under the traffic.
 const NOT_ACTIONS: &[&str] = &[
     "status",
-    "term_input",
     "term_resize",
     "usage",
     "agent_wait",

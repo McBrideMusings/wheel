@@ -46,6 +46,7 @@ pub mod switcher;
 pub mod tab_icons;
 mod tab_glyphs;
 pub mod toasts;
+pub mod term_stream;
 pub mod terminal;
 pub mod transcript;
 pub mod tray;

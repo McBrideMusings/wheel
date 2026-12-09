@@ -57,7 +57,8 @@ struct Held {
     window_offered: BTreeSet<u32>,
     /// A `render_pane` or `inspect_pane` sent to several subscribers: who has not answered yet.
     renders: HashMap<u64, Render>,
-    /// Subscribers streaming each term: wheeld keeps one stream per term per socket.
+    /// Subscribers that sized each term: wheeld keeps one size per term per socket, which
+    /// `term_detach` lets go of.
     terms: HashMap<String, BTreeSet<u32>>,
 }
 
@@ -243,8 +244,8 @@ impl Router {
             "window_offer" => {
                 held.window_offered.insert(n);
             }
-            // One stream per term per socket: the last window to let go detaches it.
-            "term_attach" => {
+            // One size per term per socket: the last window that sized it to let go detaches it.
+            "term_resize" => {
                 held.terms.entry(s(&frame, "id")).or_default().insert(n);
             }
             "term_detach" => {
@@ -568,10 +569,10 @@ mod tests {
     #[test]
     fn a_term_detaches_only_when_its_last_window_lets_go() {
         let (mut r, _rx) = router(2);
-        let attach = r#"{"op":"term_attach","id":"t1"}"#;
+        let attach = r#"{"op":"term_resize","id":"t1","cols":80,"rows":24}"#;
         let detach = r#"{"op":"term_detach","id":"t1"}"#;
         sent(r.outgoing(1, attach));
-        // A second attach goes to wheeld, whose replay redraws both.
+        // A second size goes to wheeld: the last one asked wins.
         sent(r.outgoing(2, attach));
         assert_eq!(r.outgoing(2, detach), Outgoing::Hold);
         assert_eq!(sent(r.outgoing(1, detach))["op"], "term_detach");

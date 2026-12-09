@@ -322,7 +322,7 @@ async fn only_a_terminal_running_something_counts_as_running() {
     let idle = wait_running(&mut ws, &pane, false).await;
     assert!(idle.is_empty(), "a shell at its prompt runs nothing: {idle:?}");
     // A background job leaves the shell in the foreground; it still counts.
-    ok(&mut ws, ClientMsg::TermInput { req: Some(4), id: term, data: wheel_proto::encode_bytes(b"sleep 60 &\r") }).await;
+    common::term_type(&url, TOKEN, &term, b"sleep 60 &\r").await;
     // The person's shell may run a prompt hook of its own beside it for a moment.
     let mut busy = Vec::new();
     for _ in 0..100 {
@@ -434,15 +434,7 @@ async fn a_pane_keeps_its_exited_terminal_until_the_pane_goes() {
         "term_close refuses a pane's terminal: {refused:?}"
     );
 
-    ok(
-        &mut ws,
-        ClientMsg::TermInput {
-            req: Some(4),
-            id: term.clone(),
-            data: wheel_proto::encode_bytes(b"exit 3\r"),
-        },
-    )
-    .await;
+    common::term_type(&url, TOKEN, &term, b"exit 3\r").await;
     let mut alive = true;
     for _ in 0..1200 {
         let (_, terms) = layout(&mut ws).await;
@@ -459,19 +451,15 @@ async fn a_pane_keeps_its_exited_terminal_until_the_pane_goes() {
     assert!(!alive, "the shell exited");
 
     // The pane replays its shell's exit, and delivering it does not drop the terminal.
-    call(
-        &mut ws,
-        ClientMsg::TermAttach {
-            req: Some(6),
-            id: term.clone(),
-            whole_lines: false,
-        },
-    )
-    .await;
+    let mut stream = common::term_attach(&url, TOKEN, &term).await;
     loop {
-        if let ServerMsg::TermExited { code, .. } = recv(&mut ws).await {
-            assert_eq!(code, Some(3));
-            break;
+        match common::term_next(&mut stream).await {
+            common::TermFrame::Said(wheel_proto::TermStreamMsg::Exited { code }) => {
+                assert_eq!(code, Some(3));
+                break;
+            }
+            common::TermFrame::Closed => panic!("the stream closed with no exit"),
+            _ => {}
         }
     }
     let (_, terms) = layout(&mut ws).await;
@@ -509,15 +497,7 @@ async fn a_space_lists_the_processes_its_panes_started_and_stops_one() {
     ok(&mut ws, terminal(&pane)).await;
     let (spaces, _) = layout(&mut ws).await;
     let term = term_of(&spaces[0], &pane).expect("terminal pane");
-    ok(
-        &mut ws,
-        ClientMsg::TermInput {
-            req: Some(4),
-            id: term,
-            data: wheel_proto::encode_bytes(b"sleep 4242\r"),
-        },
-    )
-    .await;
+    common::term_type(&url, TOKEN, &term, b"sleep 4242\r").await;
 
     let mut found = None;
     for _ in 0..200 {
@@ -4522,29 +4502,21 @@ async fn panes_swap_and_move_to_every_side_and_keep_their_shells() {
     assert_eq!(root_shape(&mut ws).await, format!("({p1}|({p3}/{p4}))"));
 }
 
-/// Everything `term` prints, read until `marker` appears or two seconds pass.
-async fn term_text(ws: &mut Ws, term: &str, marker: &str) -> String {
-    call(
-        ws,
-        ClientMsg::TermAttach {
-            req: Some(60),
-            id: term.into(),
-            whole_lines: true,
-        },
-    )
-    .await;
+/// Everything `term` prints on a stream of its own, its replay first, read until `marker` appears.
+async fn term_text(url: &str, term: &str, marker: &str) -> String {
+    let mut stream = common::term_stream(url, TOKEN, &wheel_proto::term_stream_target(term, None, true)).await;
     let mut text = String::new();
     let read = async {
         loop {
-            if let ServerMsg::TermOutput { id, data } = recv(ws).await {
-                if id == term {
-                    text.push_str(&String::from_utf8_lossy(
-                        &wheel_proto::decode_bytes(&data).unwrap(),
-                    ));
+            match common::term_next(&mut stream).await {
+                common::TermFrame::Bytes(bytes) => {
+                    text.push_str(&String::from_utf8_lossy(&bytes));
                     if text.contains(marker) {
                         return;
                     }
                 }
+                common::TermFrame::Closed => return,
+                common::TermFrame::Said(_) => {}
             }
         }
     };
@@ -4642,7 +4614,7 @@ async fn a_terminal_restores_into_its_last_directory_and_resumes_its_agent() {
     );
 
     let resume = format!("--resume {AGENT}");
-    assert!(term_text(&mut ws, &term("p2"), &resume)
+    assert!(term_text(&url, &term("p2"), &resume)
         .await
         .contains(&resume));
     for plain in ["p1", "p3", "p4", "p5"] {
@@ -4651,20 +4623,8 @@ async fn a_terminal_restores_into_its_last_directory_and_resumes_its_agent() {
         // (the typed line itself reads `$((6*7))`, not 42).
         let id = term(plain);
         let mark = format!("restored-{plain}-42");
-        // Sent with no reply to wait for: p2's terminal is still attached, and its output arrives
-        // where `call` would look for an `ok`.
-        send_only(
-            &mut ws,
-            ClientMsg::TermInput {
-                req: None,
-                id: id.clone(),
-                data: wheel_proto::encode_bytes(
-                    format!("echo restored-{plain}-$((6*7))\r").as_bytes(),
-                ),
-            },
-        )
-        .await;
-        let text = term_text(&mut ws, &id, &mark).await;
+        common::term_type(&url, TOKEN, &id, format!("echo restored-{plain}-$((6*7))\r").as_bytes()).await;
+        let text = term_text(&url, &id, &mark).await;
         assert!(
             text.contains(&mark),
             "{plain} never ran the typed line: {text:?}"
@@ -4787,32 +4747,28 @@ async fn a_terminal_pane_follows_what_its_agent_reports() {
         panic!("p1 is a terminal");
     };
     let term = term.clone();
-    let typed = |req, data: &[u8]| ClientMsg::TermInput {
-        req: Some(req),
-        id: term.clone(),
-        data: wheel_proto::encode_bytes(data),
-    };
+    let typed = async |data: &[u8]| common::term_type(&url, TOKEN, &term, data).await;
     ok(&mut ws, report(ReportedStatus::NeedsYou)).await;
-    ok(&mut ws, typed(20, b"\x1b[I")).await;
+    typed(b"\x1b[I").await;
     assert_eq!(
         layout(&mut ws).await.0[0].status,
         Some(waiting(None)),
         "a terminal reply leaves the prompt waiting"
     );
-    ok(&mut ws, typed(22, b"\x1b[B")).await;
+    typed(b"\x1b[B").await;
     assert_eq!(
         layout(&mut ws).await.0[0].status,
         Some(waiting(None)),
         "moving the selection leaves the prompt waiting"
     );
-    ok(&mut ws, typed(21, b"\r")).await;
+    typed(b"\r").await;
     assert_eq!(
         layout(&mut ws).await.0[0].status,
         Some(PaneStatus::Working { progress: None }),
         "answering the prompt is working again"
     );
     ok(&mut ws, report_why(ReportedStatus::NeedsYou, Some("Bash: make"))).await;
-    ok(&mut ws, typed(23, b"\x1b")).await;
+    typed(b"\x1b").await;
     assert_eq!(
         layout(&mut ws).await.0[0].status,
         Some(PaneStatus::Idle),
@@ -6233,7 +6189,7 @@ async fn link_patterns_resolve_per_layer_skip_a_bad_entry_and_run_beside_a_pane(
     };
     let (spaces, _) = layout(&mut ws).await;
     let term = term_of(&spaces[0], &beside).expect("the run pane is a terminal");
-    let text = term_text(&mut ws, &term, "shown-42").await;
+    let text = term_text(&url, &term, "shown-42").await;
     assert!(text.contains("shown-42"), "{text:?}");
     let mut ws = connect(&url).await;
     let refused = call(
@@ -8381,10 +8337,8 @@ async fn a_terminal_reload_picks_env_the_pane_keeps_across_a_restart() {
         set: set.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
         unset: unset.iter().map(|n| n.to_string()).collect(),
     };
-    let echo = |term: String, req: u64, mark: &'static str| ClientMsg::TermInput {
-        req: Some(req),
-        id: term,
-        data: wheel_proto::encode_bytes(format!("echo \"{mark}=[$RELOAD_PICK_TEST]\"\n").as_bytes()),
+    let echo = async |url: &str, term: &str, mark: &str| {
+        common::term_type(url, TOKEN, term, format!("echo \"{mark}=[$RELOAD_PICK_TEST]\"\n").as_bytes()).await
     };
     let saved_env = |spaces: &[wheel_proto::SpaceInfo]| match find_kind(&spaces[0].root, &pane) {
         Some(PaneKind::Terminal { env, .. }) => env.clone(),
@@ -8401,8 +8355,8 @@ async fn a_terminal_reload_picks_env_the_pane_keeps_across_a_restart() {
     let (spaces, _) = layout(&mut ws).await;
     assert_eq!(saved_env(&spaces), [("RELOAD_PICK_TEST".to_string(), "two words".to_string())].into());
     let term = term_of(&spaces[0], &pane).unwrap();
-    ok(&mut ws, echo(term.clone(), 5, "picked")).await;
-    let text = term_text(&mut connect(&url).await, &term, "picked=[two words]").await;
+    echo(&url, &term, "picked").await;
+    let text = term_text(&url, &term, "picked=[two words]").await;
     assert!(text.contains("picked=[two words]"), "{text}");
 
     // The pick outlives wheeld: a restored shell starts with it.
@@ -8413,8 +8367,8 @@ async fn a_terminal_reload_picks_env_the_pane_keeps_across_a_restart() {
     let (spaces, _) = layout(&mut ws).await;
     assert_eq!(saved_env(&spaces), [("RELOAD_PICK_TEST".to_string(), "two words".to_string())].into());
     let term = term_of(&spaces[0], &pane).unwrap();
-    ok(&mut ws, echo(term.clone(), 6, "restored")).await;
-    let text = term_text(&mut connect(&url).await, &term, "restored=[two words]").await;
+    echo(&url, &term, "restored").await;
+    let text = term_text(&url, &term, "restored=[two words]").await;
     assert!(text.contains("restored=[two words]"), "{text}");
 
     // --unset-env drops it: the next shell does not have it, and the pane saves none.
@@ -8422,8 +8376,8 @@ async fn a_terminal_reload_picks_env_the_pane_keeps_across_a_restart() {
     let (spaces, _) = layout(&mut ws).await;
     assert!(saved_env(&spaces).is_empty());
     let term = term_of(&spaces[0], &pane).unwrap();
-    ok(&mut ws, echo(term.clone(), 8, "dropped")).await;
-    let text = term_text(&mut connect(&url).await, &term, "dropped=[]").await;
+    echo(&url, &term, "dropped").await;
+    let text = term_text(&url, &term, "dropped=[]").await;
     assert!(text.contains("dropped=[]"), "{text}");
 
     // A web pane runs no process of its own, so it refuses --env and says why.
@@ -8503,15 +8457,7 @@ async fn a_reload_starts_each_pane_again_on_what_it_is_on() {
     let (spaces, _) = layout(&mut ws).await;
     let old = term_of(&spaces[0], &term_pane).unwrap();
     let inner = base.join("inner").to_string_lossy().to_string();
-    ok(
-        &mut ws,
-        ClientMsg::TermInput {
-            req: Some(12),
-            id: old.clone(),
-            data: wheel_proto::encode_bytes(format!("cd '{inner}'\n").as_bytes()),
-        },
-    )
-    .await;
+    common::term_type(&url, TOKEN, &old, format!("cd '{inner}'\n").as_bytes()).await;
     // The pane saves the directory its shell is in once the shell has taken the `cd`.
     let mut moved = false;
     for _ in 0..100 {
@@ -8602,11 +8548,7 @@ async fn a_pane_keeps_its_name_and_shows_the_title_its_program_sets() {
     ok(&mut ws, terminal(&pane)).await;
     let (spaces, _) = layout(&mut ws).await;
     let term = term_of(&spaces[0], &pane).expect("a terminal");
-    ok(
-        &mut ws,
-        ClientMsg::TermInput { req: Some(4), id: term, data: wheel_proto::encode_bytes("printf '\\033]2;\u{2733} Pane names\\007'\r".as_bytes()) },
-    )
-    .await;
+    common::term_type(&url, TOKEN, &term, "printf '\\033]2;\u{2733} Pane names\\007'\r".as_bytes()).await;
     let mut title = None;
     for _ in 0..200 {
         let (spaces, _) = layout(&mut ws).await;
@@ -8819,11 +8761,7 @@ async fn any_program_in_a_terminal_reports_its_status_in_band() {
     ok(&mut ws, terminal(&pane)).await;
     let (spaces, _) = layout(&mut ws).await;
     let term = term_of(&spaces[0], &pane).expect("a terminal");
-    let mut req = 100;
-    let mut typed = async |ws: &mut Ws, text: &str| {
-        req += 1;
-        ok(ws, ClientMsg::TermInput { req: Some(req), id: term.clone(), data: wheel_proto::encode_bytes(text.as_bytes()) }).await;
-    };
+    let typed = async |_: &mut Ws, text: &str| common::term_type(&url, TOKEN, &term, text.as_bytes()).await;
     let view = |pane: Option<&str>| ClientMsg::View {
         req: Some(40),
         window: "w1".into(),
