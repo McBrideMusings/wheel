@@ -207,12 +207,14 @@ impl Draw<'_> {
                     let el = match self.host.overlays.get(&k.id) {
                         Some(o) => {
                             let (bounds, drawn) = (o.bounds.clone(), o.drawn.clone());
+                            // An `offset` moves the layer's drawing but not its layout frame, which is where this mark sits.
+                            let (dx, dy) = super::plugin_embeds::layer_offset(k);
                             let client = cx.entity().downgrade();
                             let mark = gpui::canvas(move |b, _, cx| {
                                 if let Some(c) = client.upgrade() {
                                     drawn.set(Some(c.read(cx).frames));
                                 }
-                                bounds.set([f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]);
+                                bounds.set([f32::from(b.origin.x) + dx, f32::from(b.origin.y) + dy, f32::from(b.size.width), f32::from(b.size.height)]);
                             }, |_, _, _, _| ()).absolute().top_0().left_0().size_full();
                             // The wrapper takes the width its layer would, so a layer that fills the stack's width still does.
                             let wrap = div().relative().flex().flex_col();

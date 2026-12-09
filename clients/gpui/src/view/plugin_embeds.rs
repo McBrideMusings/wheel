@@ -107,6 +107,14 @@ pub struct Overlay {
     pub drawn: Rc<Cell<Option<u64>>>,
 }
 
+/// How far `n`'s own `offset` modifiers move it from its layout frame, in points.
+pub(super) fn layer_offset(n: &ViewNode) -> (f32, f32) {
+    n.modifiers().filter_map(|m| m.get("offset")).fold((0., 0.), |(x, y), o| {
+        let at = |k: &str| o.get(k).and_then(serde_json::Value::as_f64).unwrap_or(0.) as f32;
+        (x + at("x"), y + at("y"))
+    })
+}
+
 /// The ids of every ZStack layer drawn over another in `tree`.
 pub(super) fn overlay_layers(tree: &wheel_luau::tree::ViewTree) -> Vec<String> {
     tree.all().filter(|n| n.component == "ZStack").flat_map(|n| n.parts().into_iter().skip(1).map(str::to_owned).collect::<Vec<_>>()).collect()
@@ -1061,6 +1069,17 @@ mod tests {
         assert_eq!(cut, vec![[0., 150., 400., 40.]], "the part over the header is cut away");
         let (_, hidden, _, _) = place_embed([0., -300., 400., 300.], Some(clipped(body, Some([0., 0., 0., 0.]))), &[], false, 1.);
         assert!(hidden, "an embed whose row is clipped away entirely hides");
+    }
+
+    #[test]
+    fn a_layer_offset_moves_the_cut_it_makes() {
+        let mut pane = wheel_luau::pane::PluginPane::default();
+        pane.load(r#"return { view = function() return ui.ZStack{ ui.Text("back"), ui.Text{ text = "box", modifiers = { { offset = { x = 30, y = 12 } }, { offset = { x = 5 } } } } } end }"#, Default::default(), "t.luau");
+        let ids = overlay_layers(&pane.tree);
+        let n = pane.tree.node(&ids[0]).unwrap();
+        assert_eq!(layer_offset(n), (35., 12.));
+        let back = pane.tree.all().find(|n| n.string("text") == Some("back")).unwrap();
+        assert_eq!(layer_offset(back), (0., 0.));
     }
 
     #[test]
