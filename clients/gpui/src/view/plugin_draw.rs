@@ -1379,15 +1379,44 @@ fn corner_radii(arg: &Json) -> Option<[f32; 4]> {
     r.iter().any(Option::is_some).then(|| r.map(|v| v.unwrap_or(0.) as f32))
 }
 
+/// Where a frame puts its content along an axis.
+#[derive(Debug, PartialEq)]
+enum Edge {
+    Start,
+    Center,
+    End,
+}
+
+/// A SwiftUI `Alignment`'s horizontal and then vertical edge.
+fn alignment_edges(name: &str) -> Option<(Edge, Edge)> {
+    use Edge::{Center, End, Start};
+    Some(match name {
+        "center" => (Center, Center),
+        "leading" => (Start, Center),
+        "trailing" => (End, Center),
+        "top" => (Center, Start),
+        "bottom" => (Center, End),
+        "topLeading" => (Start, Start),
+        "topTrailing" => (End, Start),
+        "bottomLeading" => (Start, End),
+        "bottomTrailing" => (End, End),
+        _ => return None,
+    })
+}
+
 fn frame(d: &Map<String, Json>, el: gpui::AnyElement, env: Env, in_row: bool, wide: bool, fills: bool) -> gpui::AnyElement {
     let len = |k: &str| d.get(k).and_then(|v| if v.as_str() == Some("infinity") { Some(f32::INFINITY) } else { v.as_f64().map(|f| f as f32) });
     let mut b = div().flex().flex_col();
-    b = match d.get("alignment").and_then(Json::as_str) {
-        Some("trailing") => b.items_end().justify_center(),
-        Some("top") => b.items_center().justify_start(),
-        Some("bottom") => b.items_center().justify_end(),
-        Some("center") => b.items_center().justify_center(),
-        _ => b.items_start().justify_center(),
+    let (across, down) = d.get("alignment").and_then(Json::as_str).and_then(alignment_edges).unwrap_or((Edge::Start, Edge::Center));
+    b = match across {
+        Edge::Start => b.items_start(),
+        Edge::Center => b.items_center(),
+        Edge::End => b.items_end(),
+    };
+    b = match down {
+        Edge::Start => b.justify_start(),
+        Edge::Center => b.justify_center(),
+        Edge::End => b.justify_end(),
     };
     if wide && len("width").is_none() { b = greedy(b, env) }
     if let Some(w) = len("width") { b = b.w(px(w)).flex_none() }
@@ -1819,6 +1848,14 @@ mod tests {
         assert_eq!(seen.get("node").map(|s| s.1), Some(64.), "{seen:?}");
         let (w, h) = seen["tall"];
         assert!((h - 160.).abs() < 0.5 && (w - 160. * 486. / 1018.).abs() < 0.5, "{seen:?}");
+    }
+
+    #[test]
+    fn a_frame_alignment_names_both_edges() {
+        assert_eq!(alignment_edges("topLeading"), Some((Edge::Start, Edge::Start)));
+        assert_eq!(alignment_edges("bottomTrailing"), Some((Edge::End, Edge::End)));
+        assert_eq!(alignment_edges("top"), Some((Edge::Center, Edge::Start)));
+        assert_eq!(alignment_edges("nowhere"), None);
     }
 
     #[test]
