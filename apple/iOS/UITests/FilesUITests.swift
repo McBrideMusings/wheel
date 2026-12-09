@@ -99,6 +99,40 @@ final class FilesUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 2)
         shot("audio")
         sync("audio")
+
+        // 11. The Mac writes the open file while the phone holds edits: the bar shows, Keep mine writes the phone's text.
+        app.buttons["files back"].tap()
+        app.buttons["file conflict.txt"].tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 10), "conflict.txt opens in the editor")
+        editor.tap()
+        app.typeText("phone edit ")
+        XCTAssertTrue(waitFor { save.isEnabled }, "typing turns Save on")
+        sync("conflict-edited")
+        let bar = app.descendants(matching: .any)["files conflict"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 15), "a write on the Mac under unsaved edits raises the bar")
+        shot("conflict")
+        app.buttons["Keep mine"].tap()
+        XCTAssertTrue(waitFor { !bar.exists }, "Keep mine takes the bar away")
+        sync("kept-mine")
+
+        // 12. The same again, and Take theirs loads the Mac's text over the edits.
+        editor.tap()
+        app.typeText("second ")
+        XCTAssertTrue(waitFor { save.isEnabled }, "typing turns Save on again")
+        sync("conflict-edited-again")
+        XCTAssertTrue(bar.waitForExistence(timeout: 15), "a second write raises the bar again")
+        app.buttons["Take theirs"].tap()
+        XCTAssertTrue(waitFor { !bar.exists && !save.isEnabled }, "Take theirs takes the bar away and drops the edits")
+        shot("taken")
+        sync("took-theirs")
+
+        // 13. A file over 10 MB opens read-only at its first 10 MB.
+        app.buttons["files back"].tap()
+        app.buttons["file big.txt"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["files read only"].waitForExistence(timeout: 20), "big.txt is read-only")
+        XCTAssertFalse(app.buttons["files save"].exists, "a read-only file has no Save")
+        shot("big")
+        sync("big")
     }
 
     private func waitFor(_ timeout: TimeInterval = 10, _ condition: () -> Bool) -> Bool {

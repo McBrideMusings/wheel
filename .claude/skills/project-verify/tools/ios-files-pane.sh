@@ -47,6 +47,9 @@ EOF
 make_pdf "$PROJ/doc.pdf" "Wheel PDF"
 # Ten seconds each, so a player that reads them whole is told apart from one that reads ranges by wheeld's log.
 ffmpeg -loglevel error -f lavfi -i testsrc=size=320x240:rate=30 -t 10 -pix_fmt yuv420p -movflags +faststart "$PROJ/clip.mp4"
+# 12 MB of text, past the 10 MB the editor holds.
+python3 -c 'import sys; sys.stdout.write("line of text for the cap\n" * 500000)' >"$PROJ/big.txt"
+printf 'the file the Mac and the phone both change\n' >"$PROJ/conflict.txt"
 ffmpeg -loglevel error -f lavfi -i sine=frequency=440 -t 10 -c:a aac "$PROJ/tone.m4a"
 W="$(w space new "$PROJ")"
 P1="$(w space ls | jq -r --arg s "$W" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id')"
@@ -56,7 +59,7 @@ check "the pane is a Files pane" test "$(w space ls | jq -r --arg p "$P1" '.. | 
 ios_ui_start FilesUITests/testFilesPane
 
 if step tree; then
-  check "phone.log records the folder listed" plog "files pane $P1: listed \"\": 7 entries"
+  check "phone.log records the folder listed" plog "files pane $P1: listed \"\": 9 entries"
   check "phone.log records sub listed" plog "files pane $P1: listed \"sub\": 1 entries"
   ack tree
 fi
@@ -115,5 +118,26 @@ if step audio; then
   check "phone.log records tone.m4a streaming to the player" plog "files pane $P1: playing tone.m4a"
   check "the player read tone.m4a and found its length" poll 15 plog "files pane $P1: tone.m4a: player ready, 10.0 s"
   ack audio
+fi
+if step conflict-edited; then
+  printf 'the Mac wrote this first\n' >"$PROJ/conflict.txt"
+  ack conflict-edited
+fi
+if step kept-mine; then
+  check "Keep mine wrote the phone's edits over the Mac's text" grep -q "phone edit " "$PROJ/conflict.txt"
+  ack kept-mine
+fi
+if step conflict-edited-again; then
+  printf 'the Mac wrote this second\n' >"$PROJ/conflict.txt"
+  ack conflict-edited-again
+fi
+if step took-theirs; then
+  check "Take theirs left the Mac's file as the Mac wrote it" test "$(cat "$PROJ/conflict.txt")" = "the Mac wrote this second"
+  check "the phone loaded the Mac's text again" plog "files pane $P1: opened conflict.txt as text, 26 bytes"
+  ack took-theirs
+fi
+if step big; then
+  check "phone.log records big.txt read-only at its first 10 MB" plog "files pane $P1: opened big.txt as text, 10485760 bytes.*read-only"
+  ack big
 fi
 ios_ui_finish files
