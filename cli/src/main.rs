@@ -833,9 +833,8 @@ enum SpaceCommand {
         #[arg(long)]
         json: bool,
     },
-    /// List the folders a space can be made for: the subfolders of a path, marking any that is
-    /// open as a space with that space's id. With no path, each browsing root (the `spaces.roots`
-    /// setting) and its subfolders.
+    /// List the folders a pane can open in: the subfolders of a path. With no path, each browsing
+    /// root (the `spaces.roots` setting) and its subfolders.
     Browse {
         /// A folder on the daemon's machine; `~` is the daemon user's home.
         path: Option<String>,
@@ -6032,10 +6031,7 @@ async fn dir_list(
 
 fn print_dirs(dirs: &[DirEntry], indent: &str) {
     for d in dirs {
-        match &d.space {
-            Some(space) => println!("{indent}{}  (space {space})", d.path),
-            None => println!("{indent}{}", d.path),
-        }
+        println!("{indent}{}", d.path);
     }
 }
 

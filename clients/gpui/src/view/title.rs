@@ -199,7 +199,7 @@ impl Client {
             if self.title_asked.insert(id.clone()) {
                 // wheeld answers only a request with an id.
                 let req = self.req();
-                self.send(&ClientMsg::TitleButtonLs { req: Some(req), space: id, pane: None });
+                self.send(&ClientMsg::TitleButtonLs { req: Some(req), space: id, pane: self.focus.current.clone() });
             }
         }
     }
@@ -287,7 +287,7 @@ impl Client {
             return;
         }
         self.log(format!("title button {id} pressed in space {space}"));
-        self.send(&ClientMsg::TitleButtonPress { req: None, space, pane: None, id: id.to_owned() });
+        self.send(&ClientMsg::TitleButtonPress { req: None, space, pane: self.focus.current.clone(), id: id.to_owned() });
     }
     /// What the window's body draws: `spaces` (the grid), `agents`, or a view's `<plugin>/<view>`.
     pub fn set_mode(&mut self, mode: &str) {

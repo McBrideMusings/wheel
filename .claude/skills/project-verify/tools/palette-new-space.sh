@@ -45,7 +45,7 @@ app_post "/key?keys=tab" >/dev/null
 settle
 eq "tab completes the query with the way it was typed" "$(st .palette.query)" "~/Projects/wheel/"
 
-# An open folder is still listed, and running it shows that space.
+# An open folder is still listed; running it makes another space, since a space holds no folder of its own.
 SP="$(w space new --dir "$FAKEHOME/Projects/wharf")"
 wait_st '.spaces | length >= 1' 10
 palette "action=type&text=~/Projects/wha"
@@ -56,9 +56,8 @@ palette "action=run"
 wait_st '.palette.folder_to_open != null' 5
 app_post "/key?keys=cmd%2Benter" >/dev/null
 settle
-eq "running an open folder opens no second space" "$(w space ls | jq '.spaces | length')" "$BEFORE"
+eq "running a folder makes a space" "$(w space ls | jq '.spaces | length')" "$((BEFORE + 1))"
 eq "and closes the palette" "$(st .palette.open)" "false"
-eq "and shows that space" "$(st -r .window_info.windows.windows[0].active)" "$SP"
 
 # A missing path.
 palette "action=open&mode=new_space"
@@ -67,14 +66,15 @@ settle
 eq "a missing path says so" "$(rows)" '["missing:~/Projcts/"]'
 shot missing
 
-# Running a folder that is not open makes its space.
+# The new space's empty pane shows the folder it was made for.
+palette "action=open&mode=new_space"
 palette "action=type&text=~/Projects/wheel"
 settle
 app_post "/key?keys=cmd%2Benter" >/dev/null
 wait_st '.palette.open == false' 5
 settle
-eq "running a closed folder creates a space for it" "$(w space ls | jq -r '[.spaces[].cwd] | map(select(endswith("/Projects/wheel"))) | length')" "1"
-NEWSP="$(w space ls | jq -r '[.spaces[] | select(.cwd | endswith("/Projects/wheel")) | .id][0]')"
-eq "and the focused window shows that new space" "$(st '[.window_info.windows.windows[] | select(.focused)][0].active')" "$NEWSP"
+NEWSP="$(w space ls | jq -r '.spaces[-1].id')"
+eq "the focused window shows that new space" "$(st '[.window_info.windows.windows[] | select(.focused)][0].active')" "$NEWSP"
+eq "its empty pane's folder line names the folder" "$(w space ls | jq -r '.spaces[-1].root.cwd')" "$FAKEHOME/Projects/wheel"
 
 finish

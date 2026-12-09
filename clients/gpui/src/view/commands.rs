@@ -221,7 +221,7 @@ impl Client {
             }
             "new-window" => self.new_window(cx),
             "new-session" => self.new_session_named(None),
-            "new-space" => self.open_new_space_palette(),
+            "new-space" => self.create_space_here(),
             "close-pane" => {
                 if let Some(pane) = focused {
                     self.ask_close_pane(&pane);
@@ -537,6 +537,7 @@ impl Client {
         if self.command_palette.is_some() {
             return;
         }
+        self.folder_target = None;
         let mut palette = CommandPalette::new(mode);
         palette.set_finder(self.endpoint.server() == crate::daemon::LOCAL);
         self.command_palette = Some(palette);
@@ -591,7 +592,7 @@ impl Client {
         let (true, Some(space)) = (self.link == Link::Up, self.space_id.clone()) else { return };
         let req = self.req();
         self.palette_reqs.artifacts = Some(req);
-        self.send(&ClientMsg::ArtifactLs { req: Some(req), space: Some(space), pane: None, dir: None });
+        self.send(&ClientMsg::ArtifactLs { req: Some(req), space: Some(space), pane: self.focus.current.clone(), dir: None });
     }
     fn ask_roots(&mut self) {
         if self.link != Link::Up || self.palette_reqs.roots.is_some() {
@@ -652,7 +653,7 @@ impl Client {
         if self.command_palette.is_none() {
             return;
         }
-        let spaces: Vec<OpenSpace> = self.spaces.iter().map(|s| OpenSpace { id: s.id.clone(), name: s.name.clone(), dir: s.cwd.clone() }).collect();
+        let spaces: Vec<OpenSpace> = self.spaces.iter().map(|s| OpenSpace { id: s.id.clone(), name: s.name.clone() }).collect();
         let panes: Vec<OpenPane> = self.spaces.iter().flat_map(|s| leaves_of(&s.root).into_iter().map(|l| OpenPane { id: l.id.clone(), space: s.id.clone(), space_name: s.name.clone(), name: palette_name(l) })).collect();
         let actions: Vec<PaletteAction> = self.all_actions().into_iter().chain(actions::title_button_actions(&self.title_button_rows()))
             .filter(|a| self.action_enabled(&a.id))
@@ -763,8 +764,7 @@ impl Client {
                 self.unzoom_for(&split);
                 self.send(&split);
             }
-            Item::Folder { space: Some(id), .. } => self.show_space_anywhere(&id),
-            Item::Recent { dir } | Item::NewSpaceHere { dir, .. } | Item::Folder { path: dir, space: None } => self.create_space(&dir),
+            Item::Recent { dir } | Item::Folder { path: dir } => self.create_space(&dir),
             Item::Target { verb: Verb::CloseSpace, id, .. } => self.ask_close_space(&id),
             Item::Target { verb: Verb::ClosePane, id, .. } => self.ask_close_pane(&id),
             Item::Target { .. } | Item::Category(_) | Item::OpenFolder | Item::NewSpaceMode | Item::Verb(_) | Item::Missing { .. } => {}
@@ -773,15 +773,8 @@ impl Client {
     pub(super) fn open_browsed_folder(&mut self) {
         let Some(palette) = &self.command_palette else { return };
         let Some(path) = palette.folder_to_open().map(str::to_owned) else { return };
-        let existing = palette.open_space_at(&path)
-            .filter(|id| self.spaces.iter().any(|space| space.id == *id))
-            .map(str::to_owned);
         self.close_command_palette();
-        if let Some(id) = existing {
-            self.show_space_anywhere(&id);
-        } else {
-            self.create_space(&path);
-        }
+        self.create_space(&path);
     }
     /// The native panel reads this Mac's filesystem.
     fn choose_in_finder(&mut self, cx: &mut App) {
@@ -805,7 +798,25 @@ impl Client {
     }
     /// Make a space for `dir` in the session shown, and show it.
     pub fn create_space(&mut self, dir: &str) {
-        self.send(&ClientMsg::SpaceCreate { req: None, cwd: Some(dir.to_owned()), name: None, focus: true, background: false, pane: None, session: self.session_id.clone() });
+        if let Some(pane) = self.folder_target.take() {
+            self.send(&ClientMsg::PaneSetDir { req: None, pane, dir: dir.to_owned() });
+            return;
+        }
+        self.create_space_in(Some(dir));
+    }
+    /// Open the New Space folder picker to choose the folder empty pane `pane` is about to open in.
+    pub fn pick_pane_folder(&mut self, pane: &str) {
+        self.open_new_space_palette();
+        self.folder_target = Some(pane.to_owned());
+    }
+    /// Make a space where the focused pane is, or in home when no pane is focused or it holds no
+    /// directory, and show it.
+    pub fn create_space_here(&mut self) {
+        let dir = self.focused_dir();
+        self.create_space_in(dir.as_deref());
+    }
+    fn create_space_in(&mut self, dir: Option<&str>) {
+        self.send(&ClientMsg::SpaceCreate { req: None, cwd: dir.map(str::to_owned), name: None, focus: true, background: false, pane: None, session: self.session_id.clone() });
     }
     /// Tell the pane host where the window-wide overlay is, so the native views leave it a hole and
     /// the GPUI view takes the keyboard while one is open.
@@ -951,7 +962,7 @@ fn icon(item: &Item) -> &'static str {
         Item::Category(_) => "›",
         Item::Action { .. } => "⌘",
         Item::Space { .. } => "▦",
-        Item::NewSpaceHere { .. } | Item::NewSpaceMode | Item::Recent { .. } => "+",
+        Item::NewSpaceMode | Item::Recent { .. } => "+",
         Item::Pane { .. } => "▥",
         Item::Artifact { .. } => "▤",
         Item::OpenFolder | Item::Folder { .. } => "▭",

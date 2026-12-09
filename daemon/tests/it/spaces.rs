@@ -5329,7 +5329,7 @@ async fn a_page_opens_a_file_of_its_folder_in_a_browser_pane() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn dir_list_names_subfolders_marks_open_spaces_and_says_why_it_cannot() {
+async fn dir_list_names_subfolders_and_says_why_it_cannot() {
     use std::os::unix::fs::PermissionsExt;
     let base = std::env::temp_dir().join(format!("wheel-dirlist-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
@@ -5341,7 +5341,6 @@ async fn dir_list_names_subfolders_marks_open_spaces_and_says_why_it_cannot() {
 
     let (url, _) = start_daemon(None).await;
     let mut ws = connect(&url).await;
-    let id = created(&mut ws, new_space(&base.join("beta").to_string_lossy())).await;
     let list = |path: String| ClientMsg::DirList { req: Some(5), path };
     let reply = |msg: ServerMsg| match msg {
         ServerMsg::DirList {
@@ -5351,18 +5350,11 @@ async fn dir_list_names_subfolders_marks_open_spaces_and_says_why_it_cannot() {
     };
     let base_str = base.to_string_lossy().into_owned();
 
-    // Sorted by name, files and the hidden folder left out, the open space's folder marked.
+    // Sorted by name, files and the hidden folder left out.
     let (path, dirs, error) = reply(call(&mut ws, list(base_str.clone())).await);
     assert_eq!((path.as_str(), error), (base_str.as_str(), None));
-    let rows: Vec<(String, Option<String>)> = dirs.into_iter().map(|d| (d.name, d.space)).collect();
-    assert_eq!(
-        rows,
-        vec![
-            ("alpha".to_string(), None),
-            ("beta".to_string(), Some(id)),
-            ("locked".to_string(), None),
-        ]
-    );
+    let names: Vec<String> = dirs.into_iter().map(|d| d.name).collect();
+    assert_eq!(names, ["alpha", "beta", "locked"]);
 
     // A path that names a hidden folder lists its hidden children too.
     let hidden = format!("{base_str}/.hidden");
@@ -9139,4 +9131,27 @@ async fn a_close_of_a_pane_a_client_reports_unsaved_edits_in_needs_force_and_the
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     panic!("the pane stayed held after its reporter disconnected");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_pane_takes_the_folder_it_is_set_to_and_a_terminal_refuses_it() {
+    let (url, _) = start_daemon(None).await;
+    let mut ws = connect(&url).await;
+    let id = created(&mut ws, new_space("/tmp")).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let space = spaces.iter().find(|s| s.id == id).unwrap();
+    let Node::Pane { id: pane, .. } = space.root.clone() else { panic!("one pane: {space:?}") };
+
+    ok(&mut ws, ClientMsg::PaneSetDir { req: Some(2), pane: pane.clone(), dir: "/usr".into() }).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let space = spaces.iter().find(|s| s.id == id).unwrap();
+    assert_eq!(space.pane_cwd(&pane), Some(resolved("/usr").as_str()));
+    assert_eq!(space.name, "usr", "a space nobody renamed follows its first pane's folder");
+
+    let refused = call(&mut ws, ClientMsg::PaneSetDir { req: Some(3), pane: pane.clone(), dir: "/no/such/folder".into() }).await;
+    assert!(matches!(refused, ServerMsg::Error { .. }), "a missing folder is refused: {refused:?}");
+
+    ok(&mut ws, terminal(&pane)).await;
+    let refused = call(&mut ws, ClientMsg::PaneSetDir { req: Some(5), pane, dir: "/tmp".into() }).await;
+    assert!(matches!(refused, ServerMsg::Error { .. }), "a terminal's folder is where its shell is: {refused:?}");
 }

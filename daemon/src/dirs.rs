@@ -21,11 +21,11 @@ pub(crate) fn expand_home(path: &str) -> String {
 }
 
 /// The subfolders of `dir` sorted by name, hidden ones only when `dir` itself is hidden, or why
-/// the folder cannot be listed. `open` maps an absolute path to the id of the space open there.
+/// the folder cannot be listed. `held` says whether a pane is in the folder at an absolute path.
 fn list(
     path: &str,
     dir: &Path,
-    open: impl Fn(&str) -> Option<String>,
+    held: impl Fn(&str) -> bool,
 ) -> Result<Vec<DirEntry>, String> {
     let show_hidden = dir
         .file_name()
@@ -47,15 +47,11 @@ fn list(
                 .is_dir()
                 .then_some(())?;
             let path = entry.path().to_string_lossy().into_owned();
-            // A linked worktree is listed only while a space is open on it.
-            if open(&path).is_none() && crate::checkout::is_linked_worktree(&entry.path()) {
+            // A linked worktree is listed only while a pane is in it.
+            if !held(&path) && crate::checkout::is_linked_worktree(&entry.path()) {
                 return None;
             }
-            Some(DirEntry {
-                space: open(&path),
-                name,
-                path,
-            })
+            Some(DirEntry { name, path })
         })
         .collect();
     dirs.sort_by(|a, b| {
@@ -73,20 +69,19 @@ impl AppState {
     pub(crate) fn dir_list(&self, path: &str) -> (String, Vec<DirEntry>, Option<String>) {
         let expanded = expand_home(path.trim());
         let result = if Path::new(&expanded).is_absolute() {
-            let open: Vec<(String, String)> = {
+            let held: Vec<String> = {
                 let spaces = self.spaces.lock().unwrap();
                 spaces
                     .spaces
                     .iter()
-                    .map(|s| (s.dir(), s.id.clone()))
+                    .flat_map(|s| s.trees().flat_map(wheel_proto::Node::cwds))
+                    .map(str::to_owned)
                     .collect()
             };
             list(&expanded, Path::new(&expanded), |p| {
-                // A space holds its folder resolved; the folder listed may be reached through a link.
+                // A pane holds its folder resolved; the folder listed may be reached through a link.
                 let p = crate::spaces::real_dir(p);
-                open.iter()
-                    .find(|(cwd, _)| *cwd == p)
-                    .map(|(_, id)| id.clone())
+                held.iter().any(|cwd| *cwd == p)
             })
         } else {
             Err(format!("no folder at {expanded}"))

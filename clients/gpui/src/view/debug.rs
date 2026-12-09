@@ -229,7 +229,7 @@ impl Client {
                 if !self.leaf(&pane).is_some_and(|l| l.kind == "empty") {
                     return refuse(MISSING, "no empty pane with that id in the shown spaces");
                 }
-                let offered = self.space().and_then(|s| self.plugin_packages.get(&s.id)).is_some_and(|list| list.iter().any(|p| p.id == plugin && p.panes.iter().any(|x| x.id == plugin_pane)));
+                let offered = self.plugin_packages.get(&self.picker_dir(&pane)).is_some_and(|list| list.iter().any(|p| p.id == plugin && p.panes.iter().any(|x| x.id == plugin_pane)));
                 if !offered {
                     return refuse(MISSING, "the shown space offers no such plugin pane button");
                 }
@@ -467,6 +467,15 @@ impl Client {
                     }
                     _ => return refuse(BAD, "action must be ls, install, update, remove or edited"),
                 }
+                None
+            }
+            // Presses the folder line of an empty pane's picker (`pane=<id>`): the New Space folder picker opens to choose the pane's folder.
+            "/picker/folder" => {
+                let Some(pane) = q("pane") else { return refuse(BAD, "pane= is required") };
+                if !self.leaf(&pane).is_some_and(|l| l.kind == "empty") {
+                    return refuse(MISSING, "no empty pane with that id in the shown spaces");
+                }
+                self.pick_pane_folder(&pane);
                 None
             }
             "/palette" => {
@@ -1141,7 +1150,7 @@ impl Client {
             "sessions": self.sessions.iter().map(|s| json!({"id": s.id, "name": s.name, "spaces": s.spaces})).collect::<Vec<_>>(),
             "session": self.session_id,
             "active": self.space_id,
-            "spaces": self.spaces.iter().map(|s| json!({"id": s.id, "name": s.name, "cwd": s.cwd, "status": s.status, "panes": leaves_of(&s.root).iter().map(|l| l.id.clone()).collect::<Vec<_>>(),
+            "spaces": self.spaces.iter().map(|s| json!({"id": s.id, "name": s.name, "dirs": s.dirs, "status": s.status, "panes": leaves_of(&s.root).iter().map(|l| l.id.clone()).collect::<Vec<_>>(),
                 "popped": s.popped.iter().flat_map(leaves_of).map(|l| l.id.clone()).collect::<Vec<_>>(), "backgrounded": s.backgrounded.iter().flat_map(leaves_of).map(|l| l.id.clone()).collect::<Vec<_>>(),
                 // The ranks of the agent marks its tab draws, the tray's and popped panes' among them.
                 "marks": status::agent_statuses(s, &self.status_dots, status::AGENT_DOT_LIMIT).0.iter().map(wheel_gpui_core::status::rank).collect::<Vec<_>>()})).collect::<Vec<_>>(),
@@ -1193,7 +1202,7 @@ impl Client {
         out["chat_images"] = self.images.json();
         out["chat_diagrams"] = self.diagrams.json();
         out["chat_charts"] = self.charts.json();
-        // The plugin panes each space's empty panes offer, as `<plugin>/<pane>` (the buttons' own list), and each plugin pane's header error.
+        // The plugin panes each folder's empty panes offer, as `<plugin>/<pane>` (the buttons' own list), and each plugin pane's header error.
         out["plugins"] = self.plugin_packages.iter().map(|(space, list)| (space.clone(), serde_json::json!(list.iter().flat_map(|p| p.panes.iter().map(move |pane| format!("{}/{}", p.id, pane.id))).collect::<Vec<_>>()))).collect::<serde_json::Map<_, _>>().into();
         out["plugin_errors"] = self.spaces.iter().flat_map(|s| s.all()).filter(|l| l.kind == "plugin" && self.plugins.contains_key(&l.id)).map(|l| (l.id.clone(), json!(self.plugin_error(l)))).collect::<serde_json::Map<_, _>>().into();
         // The popped cards, bottom first, in window coordinates.

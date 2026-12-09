@@ -854,6 +854,24 @@ impl AppState {
         self.pane_dir(pane).map(|d| project_root(&d))
     }
 
+    /// Set the folder of empty pane `pane`.
+    pub(crate) fn pane_set_dir(&self, pane: &str, dir: &str) -> Result<(), String> {
+        {
+            let spaces = self.spaces.lock().unwrap();
+            let space = &spaces.spaces[spaces.holding(pane)?];
+            if !matches!(space_find(space, pane), Some(PaneKind::Empty { .. })) {
+                return Err(format!("{pane} is not an empty pane"));
+            }
+        }
+        let expanded = crate::dirs::expand_home(dir.trim());
+        let path = Path::new(&expanded);
+        if !path.is_absolute() || !path.is_dir() {
+            return Err(format!("no folder at {expanded}"));
+        }
+        self.set_pane_cwd(pane, &real_dir(&expanded));
+        Ok(())
+    }
+
     /// The project of `pane` when it is one `space` holds, else `fallback`: a pane named beside
     /// another space's id is not the one asked about.
     pub(crate) fn project_of(&self, space: &str, pane: Option<&str>, fallback: String) -> Result<String, String> {

@@ -1735,6 +1735,15 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
     },
+    /// Set the folder empty pane `pane` is about to open in: `dir` is an absolute path or `~/..` to
+    /// an existing folder. The folder goes to the top of the recent list, and a space nobody renamed
+    /// follows its first pane's folder. Refused for a pane that is not empty.
+    PaneSetDir {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        pane: String,
+        dir: String,
+    },
     /// Give every pane of a space's grid and popped-out windows an even share, letting go of
     /// their placed dividers.
     SpaceEqualize {
@@ -3576,13 +3585,11 @@ pub struct AgentHome {
     pub state: HomeState,
 }
 
-/// One subfolder in a `dir_list` reply. `space` is the id of an open space for this folder.
+/// One subfolder in a `dir_list` reply.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DirEntry {
     pub name: String,
     pub path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub space: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -4191,6 +4198,14 @@ impl Node {
         match self {
             Node::Pane { id, cwd, .. } => (id == pane).then_some(cwd.as_deref()).flatten(),
             Node::Split { a, b, .. } => a.leaf_cwd(pane).or_else(|| b.leaf_cwd(pane)),
+        }
+    }
+
+    /// The directory of every leaf that holds one.
+    pub fn cwds(&self) -> Vec<&str> {
+        match self {
+            Node::Pane { cwd, .. } => cwd.as_deref().into_iter().collect(),
+            Node::Split { a, b, .. } => a.cwds().into_iter().chain(b.cwds()).collect(),
         }
     }
 

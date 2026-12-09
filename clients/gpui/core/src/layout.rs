@@ -94,8 +94,8 @@ impl Tree {
 pub struct Space {
     pub id: String,
     pub name: String,
-    /// The space's directory: a project artifact's page store is keyed by it.
-    pub cwd: String,
+    /// The directory each pane holds, by pane id. The space has none of its own.
+    pub dirs: HashMap<String, String>,
     pub root: Tree,
     /// The highest status among its panes, as the daemon computed it.
     pub status: Option<PaneStatus>,
@@ -112,7 +112,32 @@ pub struct Space {
     pub muted: bool,
 }
 
+/// The directory each pane of `space` holds, by pane id, the grid's, the popped trees' and the tray's.
+fn pane_dirs(space: &SpaceInfo) -> HashMap<String, String> {
+    fn walk(node: &Node, out: &mut HashMap<String, String>) {
+        match node {
+            Node::Pane { id, cwd: Some(cwd), .. } => {
+                out.insert(id.clone(), cwd.clone());
+            }
+            Node::Pane { .. } => {}
+            Node::Split { a, b, .. } => {
+                walk(a, out);
+                walk(b, out);
+            }
+        }
+    }
+    let mut out = HashMap::new();
+    for tree in space.trees() {
+        walk(tree, &mut out);
+    }
+    out
+}
+
 impl Space {
+    /// The directory `pane` holds; None for a pane that holds none (a browser, a mirror).
+    pub fn pane_dir(&self, pane: &str) -> Option<&str> {
+        self.dirs.get(pane).map(String::as_str)
+    }
     /// Every pane the space holds: the grid's, the popped trees' and the tray's.
     pub fn all(&self) -> impl Iterator<Item = &Leaf> {
         std::iter::once(&self.root).chain(&self.popped).chain(&self.backgrounded).flat_map(leaves_of)
@@ -274,7 +299,7 @@ pub struct Layout {
 impl Layout {
     fn new(spaces: &[SpaceInfo], sessions: &[SessionInfo]) -> Self {
         let mut layout = Self {
-            spaces: spaces.iter().map(|s| Space { id: s.id.clone(), name: s.name.clone(), cwd: s.first_cwd().unwrap_or_default().to_string(), root: Tree::from(&s.root), status: s.status.clone(), popped: s.popped.iter().map(Tree::from).collect(), backgrounded: s.backgrounded.iter().map(Tree::from).collect(), frames: s.frames.iter().map(|(p, f)| (p.clone(), Rect { x: f.x as f32, y: f.y as f32, w: f.w as f32, h: f.h as f32 })).collect(), background: s.background, muted: s.muted }).collect(),
+            spaces: spaces.iter().map(|s| Space { id: s.id.clone(), name: s.name.clone(), dirs: pane_dirs(s), root: Tree::from(&s.root), status: s.status.clone(), popped: s.popped.iter().map(Tree::from).collect(), backgrounded: s.backgrounded.iter().map(Tree::from).collect(), frames: s.frames.iter().map(|(p, f)| (p.clone(), Rect { x: f.x as f32, y: f.y as f32, w: f.w as f32, h: f.h as f32 })).collect(), background: s.background, muted: s.muted }).collect(),
             sessions: sessions.iter().map(|s| Session { id: s.id.clone(), name: s.name.clone(), spaces: s.spaces.clone() }).collect(),
         };
         for space in &mut layout.spaces {

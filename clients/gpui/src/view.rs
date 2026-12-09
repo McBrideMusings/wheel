@@ -498,6 +498,8 @@ pub struct Client {
     palette_scroll: gpui::ScrollHandle,
     recent_dirs: Vec<RecentDir>,
     palette_artifacts: Vec<ArtifactInfo>,
+    /// The empty pane whose folder the open folder picker is choosing; the next folder picked is its folder, not a new space's.
+    folder_target: Option<String>,
     palette_reqs: commands::PaletteReqs,
     /// The shortcut sheet (⌘/) is over the window.
     pub shortcuts_open: bool,
@@ -757,7 +759,7 @@ impl Client {
             drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_fonts: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, footer_shown: RefCell::default(), zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), motion_clock: None, metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_menu: Default::default(), plugin_panels: Default::default(), agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
-            keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], palette_reqs: commands::PaletteReqs::default(),
+            keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], folder_target: None, palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, asking: None, routed: vec![], actions_log: vec![], close_window_requested: false,
             settings_open: false, settings_window: None, settings_present: false, settings_query: String::new(), settings_confirmation: None, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), settings_status_poll: false, settings_edit: None, settings_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, running: Default::default(),
             posted: vec![], toast_sources, title_buttons: HashMap::new(), views: HashMap::new(), view_pins: crate::view_pins::Store::shared((!hidden).then(crate::view_pins::Store::default_file)), view_badges: HashMap::new(), view_drawn: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), surface, usage_open: false, usage_refreshing: false,
@@ -2428,31 +2430,46 @@ impl Client {
         }
         false
     }
-    /// Ask wheeld for the plugins and artifacts of the shown space while it has an empty pane (its picker lists them), at most
-    /// every 2 s on a layout change, so a plugin added to the project shows up, and once when the space is first shown.
+    /// The folder empty pane `pane` lists plugin panes and artifacts for: the one it holds, else home.
+    /// The lists below are keyed by it.
+    fn picker_dir(&self, pane: &str) -> String {
+        self.spaces.iter().find_map(|s| s.pane_dir(pane)).map_or_else(|| "~".to_owned(), str::to_owned)
+    }
+    /// Ask wheeld for the plugins and artifacts of each folder an empty pane of the shown space is in (its picker lists
+    /// them), at most every 2 s on a layout change, so a plugin added to the project shows up, and once when the pane first
+    /// shows.
     fn ask_plugins(&mut self, refresh: bool) {
-        let Some(space) = self.space().filter(|s| leaves_of(&s.root).iter().any(|l| l.kind == "empty")).map(|s| s.id.clone()) else { return };
+        let Some(space) = self.space() else { return };
+        let mut dirs: Vec<String> = Vec::new();
+        for leaf in space.shown().filter(|l| l.kind == "empty") {
+            let dir = space.pane_dir(&leaf.id).unwrap_or("~").to_owned();
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
         const WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
         if self.link != Link::Up {
             return;
         }
-        if let Some(at) = self.plugins_asked.get(&space) {
-            // Asked already: only a layout change asks again, and one inside the window waits for its end.
-            if refresh && at.elapsed() < WINDOW && !self.plugins_timer {
-                self.plugins_due = Some(WINDOW - at.elapsed());
+        for dir in dirs {
+            if let Some(at) = self.plugins_asked.get(&dir) {
+                // Asked already: only a layout change asks again, and one inside the window waits for its end.
+                if refresh && at.elapsed() < WINDOW && !self.plugins_timer {
+                    self.plugins_due = Some(WINDOW - at.elapsed());
+                }
+                if !refresh || at.elapsed() < WINDOW {
+                    continue;
+                }
             }
-            if !refresh || at.elapsed() < WINDOW {
-                return;
-            }
+            self.plugins_asked.insert(dir.clone(), std::time::Instant::now());
+            let req = self.req();
+            self.plugin_reqs.insert(req, dir.clone());
+            self.send(&ClientMsg::PluginLs { req: Some(req), space: None, pane: None, dir: Some(dir.clone()) });
+            let req = self.next_req;
+            self.next_req += 1;
+            self.artifact_reqs.insert(req, dir.clone());
+            self.send(&ClientMsg::ArtifactLs { req: Some(req), space: None, pane: None, dir: Some(dir) });
         }
-        self.plugins_asked.insert(space.clone(), std::time::Instant::now());
-        let req = self.req();
-        self.plugin_reqs.insert(req, space.clone());
-        self.send(&ClientMsg::PluginLs { req: Some(req), space: Some(space.clone()), pane: None, dir: None });
-        let req = self.next_req;
-        self.next_req += 1;
-        self.artifact_reqs.insert(req, space.clone());
-        self.send(&ClientMsg::ArtifactLs { req: Some(req), space: Some(space), pane: None, dir: None });
     }
     /// The wait for the ask the throttle held back, once: the host sets a timer for it and calls `plugins_timer_fired`.
     pub fn take_plugins_due(&mut self) -> Option<std::time::Duration> {
@@ -2490,9 +2507,9 @@ impl Client {
         out.push((pane_picker::Item::new("browser", pane_picker::Kind::Browser, "Browser", "Browser"), true));
         out
     }
-    /// The list at rest for `pane`'s space: its plugin panes, then its artifacts, each by name.
+    /// The list at rest for the folder `pane` is in: its project's plugin panes, then its artifacts, each by name.
     pub fn picker_list(&self, pane: &str) -> (Vec<pane_picker::Item>, Vec<pane_picker::Item>) {
-        let space = self.spaces.iter().find(|s| s.shown().any(|l| l.id == pane)).map(|s| s.id.clone()).unwrap_or_default();
+        let space = self.picker_dir(pane);
         let plugins = self.plugin_packages.get(&space).into_iter().flatten()
             .flat_map(|p| p.panes.iter().map(move |pane| pane_picker::Item::new(format!("plugin:{}/{}", p.id, pane.id), pane_picker::Kind::Plugin, pane.title.clone(), pane.title.clone()))).collect();
         let mut artifacts: Vec<&ArtifactInfo> = self.artifacts.get(&space).into_iter().flatten().collect();
@@ -2500,16 +2517,14 @@ impl Client {
         let artifacts = artifacts.into_iter().map(|a| pane_picker::Item::new(format!("artifact:{}/{}", pane_picker::scope_name(a.scope), a.name), pane_picker::Kind::Artifact, a.name.clone(), a.title.clone())).collect();
         (plugins, artifacts)
     }
-    /// wheeld's refusal of the artifacts of `pane`'s space, if the last listing failed.
+    /// wheeld's refusal of the artifacts of the folder `pane` is in, if the last listing failed.
     pub fn picker_artifact_error(&self, pane: &str) -> Option<String> {
-        let space = self.spaces.iter().find(|s| s.shown().any(|l| l.id == pane))?.id.clone();
-        self.artifact_errors.get(&space).cloned()
+        self.artifact_errors.get(&self.picker_dir(pane)).cloned()
     }
-    /// List the plugins and artifacts of `pane`'s space again now (the failure's Try Again).
+    /// List the plugins and artifacts of the folder `pane` is in again now (the failure's Try Again).
     pub fn picker_relist(&mut self, pane: &str) {
-        if let Some(space) = self.spaces.iter().find(|s| s.shown().any(|l| l.id == pane)).map(|s| s.id.clone()) {
-            self.plugins_asked.remove(&space);
-        }
+        let dir = self.picker_dir(pane);
+        self.plugins_asked.remove(&dir);
         self.ask_plugins(false);
     }
     /// Everything `pane`'s picker searches: the found quick buttons, the plugin panes, the artifacts.
@@ -2537,7 +2552,7 @@ impl Client {
         };
         let frame = |id: &str| self.controls.borrow().iter().rev().find(|c| c.agent == pane && c.id == id).map(|c| [f32::from(c.bounds.origin.x), f32::from(c.bounds.origin.y), f32::from(c.bounds.size.width), f32::from(c.bounds.size.height)]);
         Some(serde_json::json!({
-            "query": picker.query, "selected": picker.selected, "field_focused": picker.field_focused,
+            "query": picker.query, "dir": self.picker_dir(pane), "selected": picker.selected, "field_focused": picker.field_focused,
             "count": pane_picker::count(&picker.query, shown, total), "placeholder": pane_picker::placeholder(total),
             "rows": rows.iter().map(|i| serde_json::json!({"id": i.id, "kind": i.kind.word(), "name": i.name, "tile": i.tile().name()})).collect::<Vec<_>>(),
             "buttons": self.picker_buttons().iter().map(|(i, found)| serde_json::json!({"id": i.id, "enabled": found, "tile": i.tile().name()})).collect::<Vec<_>>(),
@@ -2564,8 +2579,7 @@ impl Client {
         }
     }
     fn picker_artifact(&self, pane: &str, id: &str) -> Option<ArtifactInfo> {
-        let space = self.spaces.iter().find(|s| s.shown().any(|l| l.id == pane))?.id.clone();
-        self.artifacts.get(&space)?.iter().find(|a| format!("artifact:{}/{}", pane_picker::scope_name(a.scope), a.name) == id).cloned()
+        self.artifacts.get(&self.picker_dir(pane))?.iter().find(|a| format!("artifact:{}/{}", pane_picker::scope_name(a.scope), a.name) == id).cloned()
     }
     /// Quick button `n` (⌘n, from 1) of `pane`'s picker, when it is there and its agent was found.
     fn picker_button(&mut self, pane: &str, n: usize) -> bool {
@@ -2636,7 +2650,6 @@ impl Client {
         self.files.places.clear();
         // The first time a space with an empty pane is shown, its plugins are listed (a layout change lists them again).
         self.ask_plugins(false);
-        let cwd = self.space().map(|s| s.cwd.clone()).unwrap_or_default();
         let at = |r: Rect| [f64::from(r.x), f64::from(r.y), f64::from(r.w), f64::from(r.h)];
         // The tray chip and its list, the edge bar and the toasts draw over every layer.
         let over_all: Vec<Rect> = self.tray_holes().into_iter().chain(self.edge_bar()).chain(self.toast_frames.borrow().iter().copied()).chain(self.sidebar_more_rect()).collect();
@@ -2672,8 +2685,9 @@ impl Client {
                     continue;
                 }
                 let scope = p.leaf.scope.as_deref().unwrap_or("project");
+                let cwd = self.space().and_then(|s| s.pane_dir(&p.leaf.id)).unwrap_or_default().to_owned();
                 let kind = match p.leaf.kind.as_str() {
-                    // The view is bound to its artifact's scope, name and space directory (its store and scheme handler).
+                    // The view is bound to its artifact's scope, name and the pane's directory (its store and scheme handler).
                     "web" => format!("web:{scope}:{}:{cwd}", p.leaf.label),
                     "browser" => "browser".to_owned(),
                     _ => continue,

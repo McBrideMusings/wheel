@@ -94,7 +94,7 @@ impl Category {
     }
     fn includes(self, item: &Item) -> bool {
         match self {
-            Self::Commands => matches!(item, Item::Action { .. } | Item::Verb(_) | Item::Target { .. } | Item::NewSpaceHere { .. } | Item::NewSpaceMode | Item::OpenFolder),
+            Self::Commands => matches!(item, Item::Action { .. } | Item::Verb(_) | Item::Target { .. } | Item::NewSpaceMode | Item::OpenFolder),
             Self::Spaces => matches!(item, Item::Space { .. }),
             Self::Panes => matches!(item, Item::Pane { .. }),
             Self::Artifacts => matches!(item, Item::Artifact { .. }),
@@ -109,13 +109,12 @@ pub enum Item {
     Category(Category),
     Action { id: String, title: String, shortcut: String },
     /// A space that is open now.
-    Space { id: String, name: String, dir: String },
+    Space { id: String, name: String },
     /// A verb row: choosing it lists what it can act on.
     Verb(Verb),
     /// A close verb's target: `id` is the space or pane it closes.
     Target { verb: Verb, id: String, title: String, detail: String },
     /// Make another space in the folder of one that is open now; `name` is that space's.
-    NewSpaceHere { dir: String, name: String },
     /// A pane of an open space; `space` is the id of the space holding it.
     Pane { id: String, space: String, name: String, space_name: String },
     /// An artifact a web pane can show, opened in a new pane split right of the focused one.
@@ -125,7 +124,7 @@ pub enum Item {
     /// Switch the palette to New Space mode.
     NewSpaceMode,
     /// A folder New Space mode lists; `space` is the id of the space already open there.
-    Folder { path: String, space: Option<String> },
+    Folder { path: String },
     /// New Space mode's note that the host could not list the typed folder.
     Missing { path: String, error: String },
     /// Open the folder picker from the command palette.
@@ -137,7 +136,6 @@ impl Item {
             Item::Category(cat) => format!("category:{}", cat.name().to_ascii_lowercase()),
             Item::Action { id, .. } => format!("action:{id}"),
             Item::Space { id, .. } => format!("space:{id}"),
-            Item::NewSpaceHere { dir, .. } => format!("new-space-here:{dir}"),
             Item::Verb(verb) => format!("verb:{}", verb.name()),
             Item::Target { verb, id, .. } => format!("target:{}/{id}", verb.name()),
             Item::Pane { id, .. } => format!("pane:{id}"),
@@ -155,7 +153,6 @@ impl Item {
             Item::Category(_) => "category",
             Item::Action { .. } => "action",
             Item::Space { .. } => "space",
-            Item::NewSpaceHere { .. } => "new_space_here",
             Item::Verb(_) => "verb",
             Item::Target { .. } => "target",
             Item::Pane { .. } => "pane",
@@ -172,7 +169,6 @@ impl Item {
             Item::Category(cat) => cat.name().into(),
             Item::Action { title, .. } => title.clone(),
             Item::Space { name, .. } => format!("Switch to {name}"),
-            Item::NewSpaceHere { name, .. } => format!("New Space in {name}"),
             Item::Verb(verb) => verb.title().to_owned(),
             Item::Target { title, .. } => title.clone(),
             Item::Pane { name, .. } => name.clone(),
@@ -189,13 +185,12 @@ impl Item {
         match self {
             Item::Category(_) => "↵ Narrow".into(),
             Item::Action { shortcut, .. } => shortcut.clone(),
-            Item::Space { dir, .. } => dir.clone(),
-            Item::NewSpaceHere { dir, .. } => dir.clone(),
+            Item::Space { .. } => String::new(),
             Item::Target { detail, .. } => detail.clone(),
             Item::Pane { id, space_name, .. } => format!("{space_name} · {id}"),
             Item::Artifact { scope, name, .. } => format!("{} · {name}", crate::pane_picker::scope_name(*scope)),
             Item::Recent { dir } => dir.clone(),
-            Item::Folder { path, space } => if space.is_none() { path.clone() } else { format!("open · {path}") },
+            Item::Folder { path } => path.clone(),
             Item::Verb(_) | Item::NewSpaceMode | Item::Missing { .. } | Item::OpenFolder => String::new(),
         }
     }
@@ -216,7 +211,6 @@ impl Row {
 pub struct OpenSpace {
     pub id: String,
     pub name: String,
-    pub dir: String,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct OpenPane {
@@ -387,13 +381,6 @@ impl CommandPalette {
         }
         listing.dirs.iter().find(|d| matches_name(&listing.path, &d.name, &filter)).map(|d| d.path.as_str())
     }
-    pub fn open_space_at(&self, path: &str) -> Option<&str> {
-        let path = listing_key(path);
-        self.spaces.iter().find(|s| s.dir == path).map(|s| s.id.as_str()).or_else(|| {
-            // The listing can mark a folder opened through a different spelling or a symlink.
-            self.listings.values().flat_map(|l| &l.dirs).find(|d| d.path == path).and_then(|d| d.space.as_deref())
-        })
-    }
     pub fn up_folder(&self) -> Option<String> {
         let key = self.browsed_parent()?;
         // Use the expanded home to allow walking above it, even when reached through ~.
@@ -495,9 +482,8 @@ type Entry = (Item, Vec<String>);
 /// New Space mode. A path query lists the subfolders of its folder, scored by the rest; any
 /// other query scores the recent directories, roots and their subfolders. A folder the daemon
 /// could not list shows its error.
-fn new_space_rows(spaces: &[OpenSpace], recents: &[RecentDir], roots: &[String], listings: &HashMap<String, Listing>, query: &str) -> Vec<Row> {
-    let open_id = |dir: &str| spaces.iter().find(|s| s.dir == dir).map(|s| s.id.clone());
-    let listed_folder = |d: &DirEntry| (Item::Folder { path: d.path.clone(), space: d.space.clone().or_else(|| open_id(&d.path)) }, vec![d.name.clone()]);
+fn new_space_rows(_spaces: &[OpenSpace], recents: &[RecentDir], roots: &[String], listings: &HashMap<String, Listing>, query: &str) -> Vec<Row> {
+    let listed_folder = |d: &DirEntry| (Item::Folder { path: d.path.clone() }, vec![d.name.clone()]);
     let mut items: Vec<Entry> = vec![];
     let mut needle = query.to_owned();
     if let Some((parent, rest)) = split_path(query) {
@@ -515,12 +501,12 @@ fn new_space_rows(spaces: &[OpenSpace], recents: &[RecentDir], roots: &[String],
         recent.sort_by_key(|r| std::cmp::Reverse(r.opened_ms));
         for r in recent {
             if seen.insert(r.dir.clone()) {
-                items.push((Item::Folder { path: r.dir.clone(), space: open_id(&r.dir) }, vec![r.dir.clone()]));
+                items.push((Item::Folder { path: r.dir.clone() }, vec![r.dir.clone()]));
             }
         }
         for root in roots {
             if seen.insert(root.clone()) {
-                items.push((Item::Folder { path: root.clone(), space: open_id(root) }, vec![root.clone()]));
+                items.push((Item::Folder { path: root.clone() }, vec![root.clone()]));
             }
             for d in listings.get(&listing_key(root)).map(|l| l.dirs.as_slice()).unwrap_or(&[]) {
                 if seen.insert(d.path.clone()) {
@@ -540,7 +526,7 @@ fn new_space_rows(spaces: &[OpenSpace], recents: &[RecentDir], roots: &[String],
     {
         let path = format!("{parent}{leaf}");
         // Also let the daemon check literal paths omitted from the parent listing.
-        let row = Row { item: Item::Folder { path, space: None }, score: 0 };
+        let row = Row { item: Item::Folder { path }, score: 0 };
         if leaf.starts_with('.') || listing.error.is_some() {
             rows.insert(0, row);
         } else {
@@ -559,8 +545,8 @@ fn verb_rows(verb: Option<Verb>, spaces: &[OpenSpace], panes: &[OpenPane], artif
     let unclaimed = |a: &&PaletteAction| a.id != "new-space" && !Verb::ALL.iter().any(|v| v.claims(&a.id));
     let targets = |verb: Verb| -> Vec<Entry> {
         match verb {
-            Verb::SwitchSpace => spaces.iter().map(|s| (Item::Space { id: s.id.clone(), name: s.name.clone(), dir: s.dir.clone() }, vec![format!("Switch to {}", s.name), s.dir.clone()])).collect(),
-            Verb::CloseSpace => spaces.iter().map(|s| (Item::Target { verb, id: s.id.clone(), title: format!("Close Space {}", s.name), detail: s.dir.clone() }, vec![format!("Close Space {}", s.name), s.dir.clone()])).collect(),
+            Verb::SwitchSpace => spaces.iter().map(|s| (Item::Space { id: s.id.clone(), name: s.name.clone() }, vec![format!("Switch to {}", s.name)])).collect(),
+            Verb::CloseSpace => spaces.iter().map(|s| (Item::Target { verb, id: s.id.clone(), title: format!("Close Space {}", s.name), detail: String::new() }, vec![format!("Close Space {}", s.name)])).collect(),
             Verb::GoToPane => panes.iter().map(|p| (Item::Pane { id: p.id.clone(), space: p.space.clone(), name: p.name.clone(), space_name: p.space_name.clone() }, vec![p.name.clone(), format!("Go to {}", p.name), format!("{} {}", p.space_name, p.name)])).collect(),
             Verb::ClosePane => panes.iter().map(|p| (Item::Target { verb, id: p.id.clone(), title: format!("Close Pane {}", p.name), detail: format!("{} · {}", p.space_name, p.id) }, vec![format!("Close Pane {}", p.name), format!("{} {}", p.space_name, p.name)])).collect(),
             Verb::ShowArtifact => artifacts.iter().map(|a| (Item::Artifact { scope: a.scope, name: a.name.clone(), title: a.title.clone() }, vec![format!("Show {}", a.title), a.name.clone()])).collect(),
@@ -581,10 +567,7 @@ fn verb_rows(verb: Option<Verb>, spaces: &[OpenSpace], panes: &[OpenPane], artif
     for v in &populated {
         items.extend(targets(*v));
     }
-    for s in spaces {
-        items.push((Item::NewSpaceHere { dir: s.dir.clone(), name: s.name.clone() }, vec![format!("New Space in {}", s.name), s.dir.clone()]));
-    }
-    let mut recent: Vec<&RecentDir> = recents.iter().filter(|r| !spaces.iter().any(|s| s.dir == r.dir)).collect();
+    let mut recent: Vec<&RecentDir> = recents.iter().collect();
     recent.sort_by_key(|r| std::cmp::Reverse(r.opened_ms));
     for r in recent {
         items.push((Item::Recent { dir: r.dir.clone() }, vec![format!("New Space in {}", last_component(&r.dir)), r.dir.clone()]));
@@ -674,7 +657,7 @@ mod tests {
         let mut p = CommandPalette::new(Mode::Root);
         let action = |id: &str, title: &str, shortcut: &str| PaletteAction { id: id.into(), title: title.into(), shortcut: shortcut.into() };
         p.list(
-            vec![OpenSpace { id: "s1".into(), name: "wheel".into(), dir: "/w/wheel".into() }],
+            vec![OpenSpace { id: "s1".into(), name: "wheel".into() }],
             vec![OpenPane { id: "p1".into(), space: "s1".into(), space_name: "wheel".into(), name: "Terminal".into() }],
             vec![],
             vec![RecentDir { dir: "/w/other".into(), opened_ms: 5 }, RecentDir { dir: "/w/wheel".into(), opened_ms: 9 }],
@@ -748,11 +731,11 @@ mod tests {
         p.enter_new_space();
         assert_eq!(p.mode, Mode::NewSpace);
         p.set_roots(vec!["~/Projects".into()]);
-        let dir = |name: &str, path: &str| DirEntry { name: name.into(), path: path.into(), space: None };
+        let dir = |name: &str, path: &str| DirEntry { name: name.into(), path: path.into() };
         p.listed("~/Projects", Listing { path: "/h/Projects".into(), dirs: vec![dir("alpha", "/h/Projects/alpha"), dir("wheel", "/w/wheel")], error: None });
         let ids: Vec<String> = p.rows.iter().map(Row::id).collect();
         assert_eq!(ids, ["folder:/w/wheel", "folder:/w/other", "folder:~/Projects", "folder:/h/Projects/alpha"]);
-        assert_eq!(p.rows[0].item.detail(), "open · /w/wheel");
+        assert_eq!(p.rows[0].item.detail(), "/w/wheel");
         p.type_text("~/Pro");
         assert_eq!(p.browsed_parent().as_deref(), Some("~"));
         p.listed("~/", Listing { path: "/h".into(), dirs: vec![dir("Projects", "/h/Projects")], error: None });
@@ -772,7 +755,7 @@ mod tests {
         p.set_finder(false);
         assert!(!p.finder);
         p.type_text("~/");
-        p.listed("~/", Listing { path: "/h".into(), dirs: vec![DirEntry { name: "src".into(), path: "/home/me/src".into(), space: None }], error: None });
+        p.listed("~/", Listing { path: "/h".into(), dirs: vec![DirEntry { name: "src".into(), path: "/home/me/src".into() }], error: None });
         assert_eq!(p.rows.iter().map(Row::id).collect::<Vec<_>>(), ["folder:/home/me/src"]);
     }
 
@@ -784,7 +767,7 @@ mod tests {
         assert_eq!(p.folder_to_open(), None);
         p.listed("~", Listing {
             path: "/home/me".into(),
-            dirs: vec![DirEntry { name: "Projects".into(), path: "/home/me/Projects".into(), space: None }],
+            dirs: vec![DirEntry { name: "Projects".into(), path: "/home/me/Projects".into() }],
             error: None,
         });
         assert_eq!(p.up_folder().as_deref(), Some("/home/"));
@@ -812,7 +795,7 @@ mod tests {
         assert_eq!(p.browsed_parent().as_deref(), Some(r"D:\"));
         p.listed(r"D:\", Listing {
             path: r"D:\".into(),
-            dirs: vec![DirEntry { name: "Projects".into(), path: r"D:\Projects".into(), space: None }],
+            dirs: vec![DirEntry { name: "Projects".into(), path: r"D:\Projects".into() }],
             error: None,
         });
         assert_eq!(p.folder_to_open(), Some(r"D:\Projects"));
