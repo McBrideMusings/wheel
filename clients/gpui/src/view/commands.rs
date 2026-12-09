@@ -572,7 +572,7 @@ impl Client {
         }
         let req = self.req();
         self.palette_reqs.recent = Some(req);
-        self.send(&ClientMsg::SpaceRecent { req: Some(req) });
+        self.send(&ClientMsg::DirRecent { req: Some(req) });
     }
     fn ask_palette_artifacts(&mut self) {
         self.palette_artifacts.clear();
@@ -598,7 +598,7 @@ impl Client {
     /// A reply to one of the palette's requests. Returns false when `req` is none of its.
     pub fn on_palette_reply(&mut self, message: &ServerMsg) -> bool {
         match message {
-            ServerMsg::SpaceRecent { req, dirs } if self.palette_reqs.recent == Some(*req) => {
+            ServerMsg::DirRecent { req, dirs } if self.palette_reqs.recent == Some(*req) => {
                 self.recent_dirs = dirs.clone();
                 self.refresh_command_palette();
             }
@@ -756,7 +756,7 @@ impl Client {
     }
     /// Make a space for `dir` in the session shown, and show it.
     pub fn create_space(&mut self, dir: &str) {
-        self.send(&ClientMsg::SpaceCreate { req: None, cwd: dir.to_owned(), name: None, focus: true, background: false, pane: None, session: self.session_id.clone() });
+        self.send(&ClientMsg::SpaceCreate { req: None, cwd: Some(dir.to_owned()), name: None, focus: true, background: false, pane: None, session: self.session_id.clone() });
     }
     /// Tell the pane host where the window-wide overlay is, so the native views leave it a hole and
     /// the GPUI view takes the keyboard while one is open.

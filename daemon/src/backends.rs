@@ -7,6 +7,7 @@
 //! current by applying every patch, and a broadcast of the changes. A pane's subscription is a
 //! [`Subscription`], so the backend is told `feed/unsubscribe` when the last one drops. wheeld's
 //! own feeds (`wheel.spaces`, `wheel.panes`, `wheel.agents`) live in the same hub with no backend.
+use crate::spaces::SpaceDir;
 
 use std::collections::HashMap;
 use std::ops::ControlFlow;
@@ -2019,7 +2020,7 @@ fn builtin_value(state: &AppState, spaces: &Spaces, name: &str, params: &Value) 
                         .iter()
                         .find(|s| s.spaces.contains(&space.id))
                         .map(|s| s.id.clone());
-                    json!({"id": space.id, "name": space.name, "cwd": space.cwd, "session": session})
+                    json!({"id": space.id, "name": space.name, "cwd": space.dir(), "session": session})
                 })
                 .collect(),
         ),

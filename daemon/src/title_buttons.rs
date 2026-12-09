@@ -3,6 +3,7 @@
 //!
 //! wheeld parses the entries, runs `state` on its `every` timer, runs `command` on a press, and
 //! tells every client when a space's list changes. The client only draws it.
+use crate::spaces::SpaceDir;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -250,8 +251,14 @@ impl AppState {
 
     /// Every space's buttons now, by space id, for the `status` reply.
     pub(crate) async fn title_button_lists(&self) -> BTreeMap<String, Vec<TitleButtonInfo>> {
-        let spaces: Vec<(String, String)> =
-            self.spaces.lock().unwrap().spaces.iter().map(|s| (s.id.clone(), s.cwd.clone())).collect();
+        let spaces: Vec<(String, String)> = self
+            .spaces
+            .lock()
+            .unwrap()
+            .spaces
+            .iter()
+            .map(|s| (s.id.clone(), s.dir()))
+            .collect();
         let machine = self.machine_file();
         // Reading a project folder can stall on a guarded or synced volume.
         let Ok(resolved) = tokio::task::spawn_blocking(move || resolve_all(&machine, &spaces)).await
@@ -295,7 +302,7 @@ impl AppState {
             if buttons.told.contains_key(&space.id) {
                 continue;
             }
-            let Some(entries) = buttons.ahead.remove(&space.cwd) else {
+            let Some(entries) = buttons.ahead.remove(&space.dir()) else {
                 continue;
             };
             let list: Vec<TitleButtonInfo> =
@@ -437,7 +444,7 @@ impl AppState {
     fn title_button_files(&self) -> Vec<PathBuf> {
         let mut files = vec![self.machine_file()];
         let spaces = self.spaces.lock().unwrap();
-        files.extend(spaces.spaces.iter().map(|s| Path::new(&s.cwd).join(FILE)));
+        files.extend(spaces.spaces.iter().map(|s| Path::new(&s.dir()).join(FILE)));
         files.sort();
         files.dedup();
         files
@@ -452,7 +459,7 @@ impl AppState {
             .unwrap()
             .spaces
             .iter()
-            .map(|s| (s.id.clone(), s.cwd.clone()))
+            .map(|s| (s.id.clone(), s.dir()))
             .collect();
         let machine = self.machine_file();
         let read_spaces = spaces.clone();

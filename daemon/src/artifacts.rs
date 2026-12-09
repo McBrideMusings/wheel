@@ -8,6 +8,7 @@
 //! Every reader of a definition comes through [`entry`], and every place a scope and a name become
 //! a folder comes through [`Entry::locate`]: the CLI, a client op, layout restore, serving and the
 //! refresh runner.
+use crate::spaces::SpaceDir;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -529,7 +530,7 @@ impl AppState {
             .spaces
             .iter()
             .find(|s| s.id == id)
-            .map(|s| s.cwd.clone())
+            .map(|s| s.dir())
             .ok_or(format!("no space {id}"))
     }
 
@@ -1329,8 +1330,8 @@ impl AppState {
             let mut cwds: Vec<String> = Vec::new();
             let mut live = std::collections::HashSet::new();
             for space in &spaces.spaces {
-                if !cwds.contains(&space.cwd) {
-                    cwds.push(space.cwd.clone());
+                if !cwds.contains(&space.dir()) {
+                    cwds.push(space.dir());
                 }
                 for (id, kind) in crate::spaces::space_panes(space) {
                     if matches!(kind, wheel_proto::PaneKind::Agent { .. }) {

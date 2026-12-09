@@ -117,7 +117,7 @@ async fn an_attach_to_a_kept_agent_streams_once_it_starts() {
         &url,
         ClientMsg::SpaceCreate {
             req: Some(1),
-            cwd: dir.display().to_string(),
+            cwd: Some(dir.display().to_string()),
             name: None,
             focus: false,
             background: false,

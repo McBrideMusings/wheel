@@ -6,6 +6,7 @@
 //! A space's command runs when it is set or changed, when the space's panes or its agents' states
 //! change, when the usage board changes, and every `strip.every` seconds when that is above zero.
 //! Changes that arrive while commands run are gathered into one more round.
+use crate::spaces::SpaceDir;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -152,8 +153,21 @@ async fn round(state: &AppState, last: &mut HashMap<String, Last>, all: bool) {
         let runs = if fresh { 1 } else { state.strips.lock().unwrap().get(&space.id).map_or(1, |t| t.runs + 1) };
         let env = env(state, space);
         jobs.push(async move {
-            let (line, exit) = print(&command, Path::new(&space.cwd), &env, input.as_bytes()).await;
-            (space, command, every, part, StripText { space: space.id.clone(), command: String::new(), line, exit, runs })
+            let (line, exit) =
+                print(&command, Path::new(&space.dir()), &env, input.as_bytes()).await;
+            (
+                space,
+                command,
+                every,
+                part,
+                StripText {
+                    space: space.id.clone(),
+                    command: String::new(),
+                    line,
+                    exit,
+                    runs,
+                },
+            )
         });
     }
     // Every due space at once, so one slow command holds back no other space's row.
@@ -168,7 +182,7 @@ async fn round(state: &AppState, last: &mut HashMap<String, Last>, all: bool) {
 fn env(state: &AppState, space: &SpaceInfo) -> Vec<(String, String)> {
     let mut env = state.command_env(None);
     env.push(("WHEEL_SPACE".into(), space.id.clone()));
-    env.push(("WHEEL_SPACE_DIR".into(), space.cwd.clone()));
+    env.push(("WHEEL_SPACE_DIR".into(), space.dir()));
     env
 }
 
@@ -180,7 +194,10 @@ fn space_part(state: &AppState, space: &SpaceInfo) -> serde_json::Value {
     for (id, kind) in space_panes(space) {
         let (kind_name, extra) = match kind {
             PaneKind::Empty { .. } => ("empty", json!({})),
-            PaneKind::Terminal { cwd, agent, .. } => ("terminal", json!({ "cwd": cwd, "agent": agent.as_ref().map(|a| &a.name) })),
+            PaneKind::Terminal { agent, .. } => (
+                "terminal",
+                json!({ "cwd": space.pane_cwd(id), "agent": agent.as_ref().map(|a| &a.name) }),
+            ),
             PaneKind::Web { artifact, .. } => ("web", json!({ "artifact": artifact.name() })),
             PaneKind::Browser { url, .. } => ("browser", json!({ "url": url })),
             PaneKind::Plugin { plugin, pane, .. } => ("plugin", json!({ "plugin": plugin, "plugin_pane": pane })),
@@ -204,7 +221,7 @@ fn space_part(state: &AppState, space: &SpaceInfo) -> serde_json::Value {
         panes.push(pane);
     }
     json!({
-        "space": { "id": space.id, "name": space.name, "directory": space.cwd },
+        "space": { "id": space.id, "name": space.name, "directory": space.dir() },
         "panes": panes,
         "agents": agents,
     })

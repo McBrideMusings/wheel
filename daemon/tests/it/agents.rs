@@ -227,7 +227,7 @@ async fn space(url: &str, cwd: &str) -> (String, String) {
         9001,
         ClientMsg::SpaceCreate {
             req: Some(9001),
-            cwd: cwd.into(),
+            cwd: Some(cwd.into()),
             name: None,
             focus: true,
             background: false,
@@ -3771,12 +3771,15 @@ async fn a_pane_shows_a_claude_conversation_as_a_terminal_or_a_chat_one_program_
     let PaneKind::Agent { agent, place, .. } = pane_kind(&mut ws, &pane).await else {
         panic!("the pane is an agent pane")
     };
-    // The space's own directory is not repeated; the config directory Claude Code used is picked.
+    // The config directory Claude Code used is picked.
     assert_eq!(
         place.map(|p| *p),
         Some(wheel_proto::AgentPlace {
-            cwd: None,
-            env: [("CLAUDE_CONFIG_DIR".to_string(), home.to_string_lossy().into_owned())].into(),
+            env: [(
+                "CLAUDE_CONFIG_DIR".to_string(),
+                home.to_string_lossy().into_owned()
+            )]
+            .into(),
         })
     );
     let events = transcript_when(&mut ws, &agent, |e| e.len() >= 4).await;
@@ -7339,8 +7342,17 @@ async fn a_mirror_shows_its_terminal_source_takes_input_and_closes_with_it() {
         .clone();
     assert_eq!(leaf["kind"], "mirror");
     assert_eq!(leaf["source"], source.as_str());
-    let fields: Vec<&str> = leaf.as_object().unwrap().keys().map(String::as_str).collect();
-    assert_eq!(fields, ["id", "kind", "node", "source"], "a mirror holds no screen, transcript or page");
+    let fields: Vec<&str> = leaf
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        fields,
+        ["cwd", "id", "kind", "node", "source"],
+        "a mirror holds its directory, no screen, transcript or page"
+    );
 
     // A mirror of a mirror is refused.
     let refused = mirror_reply(&mut ws, 3, &mirror, &other).await.unwrap_err();

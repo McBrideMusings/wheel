@@ -10,6 +10,7 @@
 //! does: a daemon that drops unknown top-level keys when it rewrites that file must not be able to
 //! lose them. Every read goes to the files themselves, so a value a person changes by hand is in
 //! force at the next read rather than at the next restart.
+use crate::spaces::SpaceDir;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -1231,7 +1232,7 @@ impl AppState {
             .spaces
             .iter()
             .find(|s| s.id == id)
-            .map(|s| Some((s.id.clone(), s.cwd.clone())))
+            .map(|s| Some((s.id.clone(), s.dir())))
             .ok_or(format!("no space {id}"))
     }
 

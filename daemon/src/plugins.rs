@@ -6,6 +6,7 @@
 //! A package comes from the space's project (`<project>/.wheel/plugins/<id>/`), this machine
 //! (`plugins/<id>/` beside the machine `wheel.toml`) or is compiled into wheeld. An id resolves to
 //! the first package carrying it, in that order.
+use crate::spaces::SpaceDir;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
@@ -543,7 +544,7 @@ pub(crate) fn script_host(spaces: &Spaces, pane: &str) -> Result<Host, String> {
         let found = spaces.spaces.iter().find(|s| s.id == space).ok_or_else(|| format!("no space {space}"))?;
         return Ok(Host {
             space: found.id.clone(),
-            cwd: found.cwd.clone(),
+            cwd: found.dir(),
             plugin: plugin.to_string(),
             entry: view.to_string(),
             kind: HostKind::View,
@@ -553,7 +554,7 @@ pub(crate) fn script_host(spaces: &Spaces, pane: &str) -> Result<Host, String> {
     let (plugin, entry) = shown_plugin(kind).ok_or_else(|| format!("{pane} is not a plugin or agent pane"))?;
     Ok(Host {
         space: space.id.clone(),
-        cwd: space.cwd.clone(),
+        cwd: space.dir(),
         plugin,
         entry,
         kind: if matches!(kind, PaneKind::Agent { .. }) { HostKind::Agent } else { HostKind::Pane },
@@ -776,7 +777,7 @@ fn plugin_panes_of(spaces: &Spaces) -> Vec<PluginPane> {
                 let (plugin, plugin_pane) = shown_plugin(kind)?;
                 Some(PluginPane {
                     pane: pane.to_string(),
-                    cwd: shown_space.cwd.clone(),
+                    cwd: shown_space.dir(),
                     plugin,
                     plugin_pane,
                 })
@@ -935,8 +936,14 @@ impl AppState {
 
     /// Every space's views now, by space id, for the `status` reply.
     pub(crate) async fn view_lists(&self) -> BTreeMap<String, Vec<ViewInfo>> {
-        let spaces: Vec<(String, String)> =
-            self.spaces.lock().unwrap().spaces.iter().map(|s| (s.id.clone(), s.cwd.clone())).collect();
+        let spaces: Vec<(String, String)> = self
+            .spaces
+            .lock()
+            .unwrap()
+            .spaces
+            .iter()
+            .map(|s| (s.id.clone(), s.dir()))
+            .collect();
         let machine = self.machine_plugins();
         // Reading a project folder can stall on a guarded or synced volume.
         tokio::task::spawn_blocking(move || {
@@ -952,8 +959,14 @@ impl AppState {
     /// whose script cannot be read keeps the last one, so the next good read is sent. A view no
     /// space lists any more ends its embedded pages. Blocking.
     fn views_broadcast(&self) {
-        let spaces: Vec<(String, String)> =
-            self.spaces.lock().unwrap().spaces.iter().map(|s| (s.id.clone(), s.cwd.clone())).collect();
+        let spaces: Vec<(String, String)> = self
+            .spaces
+            .lock()
+            .unwrap()
+            .spaces
+            .iter()
+            .map(|s| (s.id.clone(), s.dir()))
+            .collect();
         let machine = self.machine_plugins();
         let mut lists = Vec::new();
         let mut scripts = Vec::new();
@@ -1073,7 +1086,14 @@ impl AppState {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return false;
         };
-        let cwds: Vec<String> = self.spaces.lock().unwrap().spaces.iter().map(|s| s.cwd.clone()).collect();
+        let cwds: Vec<String> = self
+            .spaces
+            .lock()
+            .unwrap()
+            .spaces
+            .iter()
+            .map(|s| s.dir())
+            .collect();
         let mut wanted: Vec<PathBuf> = cwds.iter().map(|cwd| project_plugins(cwd)).collect();
         if !wanted.is_empty() {
             wanted.push(self.machine_plugins());

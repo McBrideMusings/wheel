@@ -1,5 +1,6 @@
 //! The folders a person can make a space for: browsing the daemon's disk, and the roots browsing
 //! starts from. Every client and the CLI read the same answer here.
+use crate::spaces::SpaceDir;
 
 use std::path::Path;
 
@@ -77,7 +78,7 @@ impl AppState {
                 spaces
                     .spaces
                     .iter()
-                    .map(|s| (s.cwd.clone(), s.id.clone()))
+                    .map(|s| (s.dir(), s.id.clone()))
                     .collect()
             };
             list(&expanded, Path::new(&expanded), |p| {

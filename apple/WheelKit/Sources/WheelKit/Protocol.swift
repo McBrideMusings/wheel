@@ -51,8 +51,8 @@ public enum ClientMsg: Sendable, Equatable {
     case windowOffer
     /// The answer to `windowRequest` `id`: `data`, a JSON document, when it worked; `error` when not.
     case windowAnswer(id: UInt64, data: String?, error: String?)
-    /// The directories spaces were made for, newest first; the daemon answers `spaceRecent`.
-    case spaceRecent(req: UInt64?)
+    /// The directories spaces were made for, newest first; the daemon answers `dirRecent`.
+    case dirRecent(req: UInt64?)
     /// The immediate subfolders of `path` on the daemon's machine (`~` starts at its user's home);
     /// the daemon answers `dirList`.
     case dirList(req: UInt64?, path: String)
@@ -308,8 +308,8 @@ public enum ClientMsg: Sendable, Equatable {
             o = ["op": "space_create", "cwd": cwd]; put(req)
             if focus { o["focus"] = true }
             if let session { o["session"] = session }
-        case let .spaceRecent(req):
-            o = ["op": "space_recent"]; put(req)
+        case let .dirRecent(req):
+            o = ["op": "dir_recent"]; put(req)
         case let .dirList(req, path):
             o = ["op": "dir_list", "path": path]; put(req)
         case let .fsList(req, pane, path):
@@ -1491,8 +1491,8 @@ public enum ServerMsg: Sendable {
     /// `builtinUpdate` with `ask` found files a person edited and changed nothing.
     case builtinEdited(req: UInt64, name: String, edited: [EditedFile])
     case created(req: UInt64, id: String)
-    /// The directories spaces were made for, newest first, in reply to `spaceRecent`.
-    case spaceRecent(req: UInt64, dirs: [RecentDir])
+    /// The directories spaces were made for, newest first, in reply to `dirRecent`.
+    case dirRecent(req: UInt64, dirs: [RecentDir])
     /// The subfolders of `path` (expanded, absolute), in reply to `dirList`; `error` says why there are none.
     case dirList(req: UInt64, path: String, dirs: [DirEntry], error: String?)
     /// The entries of `path` under Files pane `pane`'s folder, in reply to `fsList`.
@@ -1714,7 +1714,7 @@ extension ServerMsg: Decodable {
             self = .builtinEdited(req: try c.decode(UInt64.self, forKey: .req), name: try c.decode(String.self, forKey: .name),
                                   edited: try c.decode([EditedFile].self, forKey: .edited))
         case "created": self = .created(req: try c.decode(UInt64.self, forKey: .req), id: try c.decode(String.self, forKey: .id))
-        case "space_recent": self = .spaceRecent(req: try c.decode(UInt64.self, forKey: .req), dirs: try c.decode([RecentDir].self, forKey: .dirs))
+        case "dir_recent": self = .dirRecent(req: try c.decode(UInt64.self, forKey: .req), dirs: try c.decode([RecentDir].self, forKey: .dirs))
         case "dir_list":
             self = .dirList(req: try c.decode(UInt64.self, forKey: .req), path: try c.decode(String.self, forKey: .path),
                             dirs: try c.decode([DirEntry].self, forKey: .dirs), error: try c.decodeIfPresent(String.self, forKey: .error))

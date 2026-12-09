@@ -1076,7 +1076,7 @@ final class PhoneModel {
             filesPanes[pane]?.listed(req: req, path: path, entries: entries, error: error)
         case let .fsChanged(pane, paths):
             filesPanes[pane]?.changed(paths)
-        case let .spaceRecent(req, dirs):
+        case let .dirRecent(req, dirs):
             guard req == recentReq else { break }
             recentReq = nil
             recentDirs = dirs
@@ -1776,7 +1776,7 @@ final class PhoneModel {
         guard let client else { return }
         let recent = client.req()
         recentReq = recent
-        client.send(.spaceRecent(req: recent))
+        client.send(.dirRecent(req: recent))
         let roots = client.req()
         rootsReq = roots
         client.send(.dirRoots(req: roots))

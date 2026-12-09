@@ -36,6 +36,7 @@ mod agent_homes;
 pub(crate) mod fswatch;
 pub mod logship;
 mod mac_windows;
+mod migrate_dirs;
 mod page;
 mod page_open;
 mod page_run;

@@ -136,7 +136,7 @@ async fn a_restored_agent_asks_the_shell_for_any_home_it_did_not_pick() {
         &url,
         ClientMsg::SpaceCreate {
             req: Some(1),
-            cwd: dir.display().to_string(),
+            cwd: Some(dir.display().to_string()),
             name: None,
             focus: false,
             background: false,

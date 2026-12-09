@@ -7,6 +7,7 @@
 //! setting changes (a `settings` broadcast, which a hand edit of a `wheel.toml` also sends), and
 //! every `every` seconds when that is above zero. Changes that arrive while a command runs are
 //! gathered into one more run.
+use crate::spaces::SpaceDir;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
@@ -105,7 +106,7 @@ impl AppState {
             .spaces
             .iter()
             .find(|s| space_panes(s).into_iter().any(|(p, _)| p == pane))
-            .map(|s| (s.id.clone(), s.name.clone(), s.cwd.clone()))
+            .map(|s| (s.id.clone(), s.name.clone(), s.dir()))
     }
 }
 

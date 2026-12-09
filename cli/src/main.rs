@@ -3700,12 +3700,13 @@ fn agent_rows(node: &wheel_proto::Node, space: &wheel_proto::SpaceInfo, out: &mu
             work,
             name,
             title,
-            kind: wheel_proto::PaneKind::Agent { agent, harness, model, place, .. },
+            cwd,
+            kind: wheel_proto::PaneKind::Agent { agent, harness, model, .. },
             ..
         } => out.push(serde_json::json!({
             "name": name.as_ref().or(title.as_ref()),
             "space": space.name,
-            "cwd": place.as_ref().and_then(|p| p.cwd.as_deref()).unwrap_or(&space.cwd),
+            "cwd": cwd,
             "pane": id,
             "agent": agent,
             "harness": harness,
@@ -4570,7 +4571,7 @@ async fn space_ls(conn: &mut Conn, flat: bool) -> Result<(), Fail> {
                     ids
                 };
                 serde_json::json!({
-                    "id": space.id, "name": space.name, "cwd": space.cwd,
+                    "id": space.id, "name": space.name, "cwd": space.first_cwd(),
                     "status": space.status, "panes": panes,
                     "popped": ids(&space.popped), "backgrounded": ids(&space.backgrounded),
                 })
@@ -5931,7 +5932,7 @@ async fn space_new(
     let cwd = absolute(&cwd)?;
     create(conn, |req| ClientMsg::SpaceCreate {
         req: Some(req),
-        cwd,
+        cwd: Some(cwd),
         name,
         focus,
         background,
@@ -5941,11 +5942,11 @@ async fn space_new(
     .await
 }
 
-async fn space_recent(conn: &mut Conn, json: bool) -> Result<(), Fail> {
+async fn dir_recent(conn: &mut Conn, json: bool) -> Result<(), Fail> {
     let req = conn.req();
-    let msg = ClientMsg::SpaceRecent { req: Some(req) };
-    let ServerMsg::SpaceRecent { dirs, .. } = conn.call(msg, req).await? else {
-        return Err(Fail::Other("unexpected reply to space_recent".into()));
+    let msg = ClientMsg::DirRecent { req: Some(req) };
+    let ServerMsg::DirRecent { dirs, .. } = conn.call(msg, req).await? else {
+        return Err(Fail::Other("unexpected reply to dir_recent".into()));
     };
     if json {
         println!("{}", serde_json::to_string_pretty(&dirs).map_err(other)?);
@@ -6048,7 +6049,7 @@ async fn space(conn: &mut Conn, command: SpaceCommand) -> Result<(), Fail> {
             pane,
             session,
         } => space_new(conn, cwd, name, focus, background, pane, session).await,
-        SpaceCommand::Recent { json } => space_recent(conn, json).await,
+        SpaceCommand::Recent { json } => dir_recent(conn, json).await,
         SpaceCommand::Browse { path, json } => space_browse(conn, path, json).await,
         SpaceCommand::Close { id } => {
             simple(conn, |req| ClientMsg::SpaceClose {

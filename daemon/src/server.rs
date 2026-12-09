@@ -1,3 +1,4 @@
+use crate::spaces::SpaceDir;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::SocketAddr;
@@ -684,11 +685,11 @@ impl AppState {
         env
     }
 
-    /// The artifacts section of the brief for a pane in the space whose directory is `space_cwd`,
+    /// The artifacts section of the brief for a pane in `dir`,
     /// and the pane's brief file (`WHEEL_BRIEF_FILE`) written with it. A listing that cannot be
     /// read is said so in the section, not left out.
-    pub(crate) fn pane_brief(&self, pane: &str, space_cwd: &str) -> String {
-        let section = match self.artifact_ls_in(space_cwd) {
+    pub(crate) fn pane_brief(&self, pane: &str, dir: &str) -> String {
+        let section = match self.artifact_ls_in(dir) {
             Ok((artifacts, _)) => crate::brief::artifacts_section(&artifacts),
             Err(e) => {
                 tracing::warn!(%pane, error = %e, "the brief cannot list the artifacts");
@@ -777,8 +778,8 @@ impl AppState {
         picked: &BTreeMap<String, String>,
     ) -> Result<Arc<Term>, String> {
         let id = format!("t{}", self.next_id.fetch_add(1, Ordering::SeqCst));
-        if let Some((pane, space_cwd)) = seat {
-            self.pane_brief(pane, space_cwd);
+        if let Some((pane, dir)) = seat {
+            self.pane_brief(pane, dir);
         }
         let launch = self.term_launch(shell, seat.map(|(pane, _)| pane), picked);
         let callbacks = self.term_callbacks(&id);
@@ -931,7 +932,7 @@ impl AppState {
         &self,
         name: &str,
         (pane, agent): (&str, &str),
-        (cwd, space_cwd): (&str, &str),
+        cwd: &str,
         start: AgentStart,
     ) -> Result<(), String> {
         let AgentStart {
@@ -950,7 +951,12 @@ impl AppState {
             command,
             cwd: cwd.into(),
             home: home.map(PathBuf::from).or_else(|| self.agent_home(agent)),
-            brief: Some(crate::brief::text(pane, name, &self.pane_brief(pane, space_cwd), &self.guidance_for(agent))),
+            brief: Some(crate::brief::text(
+                pane,
+                name,
+                &self.pane_brief(pane, cwd),
+                &self.guidance_for(agent),
+            )),
             env: {
                 let mut env = self.agent_env(pane);
                 env.extend(picked);
@@ -1225,7 +1231,7 @@ impl AppState {
             .collect();
         terms.sort_by(|a, b| a.id.cmp(&b.id));
         let Spaces { spaces, sessions } = self.listing();
-        let dirs: Vec<std::path::PathBuf> = spaces.iter().map(|s| s.cwd.clone().into()).collect();
+        let dirs: Vec<std::path::PathBuf> = spaces.iter().map(|s| s.dir().into()).collect();
         // Reading a project folder can stall on a guarded or synced volume.
         let scanner = self.clone();
         let agents = tokio::task::spawn_blocking(move || scanner.agent_status(&dirs))
@@ -2477,14 +2483,15 @@ async fn handle(
             let made = if focus && background {
                 Err("a space with no window cannot be shown; give focus or background, not both"
                     .to_string())
-            } else {
-                state.read_title_buttons_ahead(&cwd).await;
-                let made = state
-                    .space_create(cwd.clone(), name, background, pane.as_deref(), session.as_deref())
-                    .map(|s| s.id);
-                state.forget_title_buttons_ahead(&cwd);
-                made
-            };
+                } else {
+                    let dir = cwd.clone().unwrap_or_else(crate::spaces::home_dir);
+                    state.read_title_buttons_ahead(&dir).await;
+                    let made = state
+                        .space_create(cwd, name, background, pane.as_deref(), session.as_deref())
+                        .map(|s| s.id);
+                    state.forget_title_buttons_ahead(&dir);
+                    made
+                };
             if let (true, Ok(id)) = (focus, &made) {
                 let _ = state.focus_requested(Some(id), None);
             }
@@ -2509,7 +2516,7 @@ async fn handle(
             session,
             index,
         } => done(req, state.session_move(&space, &session, index)),
-        ClientMsg::SpaceRecent { req } => req.map(|req| ServerMsg::SpaceRecent {
+        ClientMsg::DirRecent { req } => req.map(|req| ServerMsg::DirRecent {
             req,
             dirs: state.recent.lock().unwrap().clone(),
         }),
@@ -4494,10 +4501,22 @@ mod tests {
         let link = base.join("link");
         std::os::unix::fs::symlink(&real, &link).unwrap();
         let machine = base.join("wheel.toml");
-        std::fs::write(&machine, format!("[agent.claude]\nhome = \"{}\"\n", link.display())).unwrap();
-        let state = AppState::with_machine_file("/dev/null".into(), "t".into(), base.join("inst"), machine.clone(), "/bin/false".into());
-        let space = state.space_create(link.display().to_string(), None, true, None, None).unwrap();
-        assert_eq!(space.cwd, real.display().to_string());
+        std::fs::write(
+            &machine,
+            format!("[agent.claude]\nhome = \"{}\"\n", link.display()),
+        )
+        .unwrap();
+        let state = AppState::with_machine_file(
+            "/dev/null".into(),
+            "t".into(),
+            base.join("inst"),
+            machine.clone(),
+            "/bin/false".into(),
+        );
+        let space = state
+            .space_create(Some(link.display().to_string()), None, true, None, None)
+            .unwrap();
+        assert_eq!(space.first_cwd(), Some(real.display().to_string().as_str()));
         let (_, settings) = state.settings_ls(None).unwrap();
         let dir = settings.iter().find(|s| s.key == "agent.claude.home").unwrap();
         assert_eq!(dir.value, real.display().to_string());
@@ -4546,7 +4565,13 @@ mod tests {
         .unwrap();
         let state = AppState::new("/dev/null".into(), "t".into(), base.join("inst"), "/bin/false".into());
         let space = state
-            .space_create(space_dir.to_str().unwrap().into(), None, true, None, None)
+            .space_create(
+                Some(space_dir.to_str().unwrap().into()),
+                None,
+                true,
+                None,
+                None,
+            )
             .unwrap();
         let Node::Pane { id: pane, .. } = space.root else { panic!("a new space is one pane") };
         let plugin = PluginPaneRef { plugin: "reader".into(), pane: "main".into() };
