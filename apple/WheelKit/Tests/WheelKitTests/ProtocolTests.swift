@@ -293,7 +293,7 @@ struct ProtocolTests {
         guard case let .renderPane(id, pane, full) = try ServerMsg.decode(#"{"ev":"render_pane","id":4,"pane":"p6","full":true}"#)
         else { Issue.record("wrong case"); return }
         #expect(id == 4 && pane == "p6" && full)
-        #expect(try ClientMsg.renderOffer.json() == #"{"op":"render_offer"}"#)
+        #expect(try ClientMsg.renderOffer.json() == #"{"kind":"phone","op":"render_offer"}"#)
         let daemon = try #require(URL(string: "wss://mac.example:7421/ws?token=x"))
         #expect(Renders.address(daemon: daemon, id: 4, film: nil).absoluteString == "https://mac.example:7421/render/4")
         #expect(Renders.address(daemon: daemon, id: 7, film: (31, 2004)).absoluteString == "https://mac.example:7421/render/7?frames=31&millis=2004")

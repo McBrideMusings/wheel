@@ -70,7 +70,7 @@ async fn recv(ws: &mut Ws) -> ServerMsg {
 /// A client that offered to render and has been heard by the daemon.
 async fn renderer(url: &str) -> Ws {
     let mut ws = connect(url).await;
-    send(&mut ws, ClientMsg::RenderOffer {}).await;
+    send(&mut ws, ClientMsg::RenderOffer { kind: wheel_proto::ClientKind::Mac }).await;
     // A request that comes back proves the offer was read before the next client's.
     send(&mut ws, ClientMsg::Status { req: Some(1) }).await;
     loop {

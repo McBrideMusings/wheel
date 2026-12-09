@@ -59,6 +59,11 @@ struct Args {
     /// beside the bundled wheeld, so the app can tell whether the running one differs.
     #[arg(long)]
     source_hash: bool,
+    /// Print this wheeld's compatibility level (the last entry of `BREAKS`) and exit. The app's
+    /// build writes it beside the bundled wheeld, so a deploy can tell whether the running one is
+    /// at the level the new app needs.
+    #[arg(long)]
+    compat: bool,
     /// Print the plugin packages in DIR as `wheel plugin ls --json` does, with no wheeld running,
     /// and exit. The Linux plugin deploy reads this Mac's with it.
     #[arg(long, value_name = "DIR")]
@@ -157,6 +162,10 @@ fn main() -> anyhow::Result<()> {
     let mut args = Args::parse();
     if args.source_hash {
         println!("{}", env!("WHEELD_SOURCE_HASH"));
+        return Ok(());
+    }
+    if args.compat {
+        println!("{}", wheel_proto::COMPAT);
         return Ok(());
     }
     if let Some(dir) = &args.list_plugins {

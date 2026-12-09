@@ -37,8 +37,8 @@ pub trait Host {
     /// The check's key (`post_key`'s `text`, `code` and modifier flags) sent through the window as a
     /// hardware key is; `claimed_by` names the first responder's class when a view took it as a key equivalent.
     fn post_key(&self, value: &Value) -> Value;
-    /// The main menu's ⌘`key` item sent as AppKit sends it: `sent`, `item` and `target`.
-    fn menu_key(&self, key: &str) -> Value;
+    /// The main menu's ⌘`key` item (⇧⌘ with `shift`) sent as AppKit sends it: `sent`, `item`, `target` and `enabled`.
+    fn menu_key(&self, key: &str, shift: bool) -> Value;
     /// The window's keyboard and visibility (`root_focused`, `held_slot`, `first_responder`,
     /// `key_window`, `visible`, `app_active`, `native_subviews`), with `panes` empty for [`Native`] to fill.
     fn window_status(&self) -> Value;
@@ -122,6 +122,9 @@ pub enum Embedded {
     /// A video with player controls: `url` is an http or https address, or with `media` the path
     /// of a file on that wheeld's machine.
     Video { url: String, media: Option<Media> },
+    /// A Files pane's file in Quick Look: `path` is a file on this Mac (a remote file's cached
+    /// copy), and a new `version` shows it again.
+    QuickLook { path: String, version: Option<String> },
 }
 
 /// The wheeld a file is read from: its `/ws` URL, the token it takes and the certificate pinned
@@ -304,7 +307,7 @@ impl Native {
                 self.status()
             }
             (Some("post_key"), Some(h)) => h.post_key(&value),
-            (Some("menu_key"), Some(h)) => h.menu_key(value["key"].as_str().unwrap_or_default()),
+            (Some("menu_key"), Some(h)) => h.menu_key(value["key"].as_str().unwrap_or_default(), value["shift"] == true),
             (_, Some(h)) => self.with_facts(h.window_status()),
             (_, None) => json!({}),
         }

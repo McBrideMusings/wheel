@@ -1472,8 +1472,8 @@ pub enum ClientMsg {
     /// A client reports what its copy of a browser pane's page wrote to its console: `entries`,
     /// oldest first. With `reset`, that copy was just loaded, so the daemon drops what it kept for
     /// it before it appends `entries`. The daemon keeps the Mac's copy and the phone's apart and
-    /// tells them by the connection: a paired phone's report is the phone's. Refused for a
-    /// pane that is not a browser pane.
+    /// tells them by the connection: the kind its `render_offer` named. Refused from a connection
+    /// that made no offer, and for a pane that is not a browser pane.
     PaneConsole {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
@@ -1628,7 +1628,8 @@ pub enum ClientMsg {
         req: Option<u64>,
         pane: String,
         path: String,
-        /// Which client draws it: `mac` (the default) or `phone`, a paired device's connection.
+        /// Which client draws it: `mac` (the default) or `phone`, by the kind each `render_offer`
+        /// named.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         on: Option<String>,
         /// Draw the pane's whole scrollable content as one tall image, not the part in view.
@@ -1664,15 +1665,16 @@ pub enum ClientMsg {
         arg: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         path: Option<String>,
-        /// Which client runs it: `mac` (the default) or `phone`, a paired device's connection that
-        /// offered rendering. With no phone attached the request fails with "the phone is not
+        /// Which client runs it: `mac` (the default) or `phone`, a connection whose `render_offer`
+        /// named it a phone. With no phone attached the request fails with "the phone is not
         /// attached".
         #[serde(default, skip_serializing_if = "Option::is_none")]
         on: Option<String>,
     },
     /// This connection can draw any pane it shows as a PNG, so the daemon may send it
-    /// `render_pane`. Sent once after connecting; it lasts until the connection closes.
-    RenderOffer {},
+    /// `render_pane`. Sent once after connecting; it lasts until the connection closes. `kind`
+    /// says which app it is: a pane shot goes to a `mac` offer unless it asks `--on phone`.
+    RenderOffer { kind: ClientKind },
     /// The answer to `inspect_pane` `id` for `eval` and `dom`: the text the page produced.
     Inspected { id: u64, text: String },
     /// The answer to `render_pane` `id` when this client cannot draw the pane: it does not show it,
@@ -2446,8 +2448,9 @@ pub enum ServerMsg {
         layout_saves: u64,
         /// How many client messages this daemon has handled since it started, keyed
         /// `<client> <op>`: client `mac` (the Mac app), `local` (the CLI and other local
-        /// connections) or `device` (a paired phone). A rate is two readings apart; it is how a
-        /// check tells a client that asks once from one that asks on every redraw.
+        /// connections) or `device` (a paired device: a phone, or a Mac attached remotely). A
+        /// rate is two readings apart; it is how a check tells a client that asks once from one
+        /// that asks on every redraw.
         #[serde(default)]
         requests: std::collections::BTreeMap<String, u64>,
         /// One per web pane whose folder is watched, sorted by pane.
@@ -4206,6 +4209,16 @@ pub enum ReportedStatus {
     Working,
     /// The agent waits for a message.
     Idle,
+}
+
+/// Which app a client connection is: the Mac app or the iPhone app. A client says it in its
+/// `render_offer`; how the connection authenticated says nothing about it, since a Mac attached
+/// to a remote wheeld is a paired device too.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum ClientKind {
+    Mac,
+    Phone,
 }
 
 /// What a tracker calls an item an agent works on.

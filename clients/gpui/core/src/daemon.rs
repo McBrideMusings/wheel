@@ -99,6 +99,21 @@ impl Endpoint {
     pub fn fetch(&self, ask: &wheel_proto::fetch::Ask) -> Result<wheel_proto::fetch::Reply, String> {
         fetch(&self.ws, self.pin(), &self.token, ask)
     }
+    /// A link wheeld signs to the file `ask` names, which streams it with no token: the reply's
+    /// body is its path on [`Endpoint::http_base`]. Blocks until answered.
+    pub fn link(&self, ask: &wheel_proto::fetch::Ask) -> Result<wheel_proto::fetch::Reply, String> {
+        let config = tls(self.pin(), self.ws.starts_with("wss://")).map_err(|e| e.to_string())?;
+        wheel_proto::fetch::link_blocking(&self.ws, config, &self.token, ask)
+    }
+    /// This wheeld's HTTP address, `http://host:port` or `https://host:port`, from its socket's.
+    pub fn http_base(&self) -> String {
+        let (scheme, rest) = match self.ws.split_once("://") {
+            Some(("wss", rest)) => ("https", rest),
+            Some((_, rest)) => ("http", rest),
+            None => ("http", self.ws.as_str()),
+        };
+        format!("{scheme}://{}", rest.split(['/', '?']).next().unwrap_or_default())
+    }
     /// Send `write` to this wheeld, secured as its socket is. Blocks until answered.
     pub fn put(&self, write: wheel_proto::fetch::Put) -> Result<wheel_proto::fetch::Reply, String> {
         let config = tls(self.pin(), self.ws.starts_with("wss://")).map_err(|e| e.to_string())?;
@@ -153,6 +168,8 @@ pub type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 /// How long reaching a wheeld may take, the TCP connect and the TLS and WebSocket handshakes
 /// each.
 const REMOTE_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long a wheeld that took the socket has to answer the first `status` before it is dialled again.
+const STATUS_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How a connection to wheeld is secured: `pin` replaces the certificate checks; a secure address
 /// without one gets the ordinary ones.
@@ -660,14 +677,27 @@ fn session(endpoint: &Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os:
     }
     let mut offer: Option<wheel_proto::Offer> = None;
     let Some(socket_fd) = tcp(&ws).map(std::os::fd::AsRawFd::as_raw_fd) else { return lost(false, "wheeld is not a socket".into()) };
+    let status_due = std::time::Instant::now() + STATUS_TIMEOUT;
     loop {
+        // Until the first status arrives, poll waits only as long as is left of STATUS_TIMEOUT.
+        let wait = match offer {
+            Some(_) => -1,
+            None => match status_due.checked_duration_since(std::time::Instant::now()).filter(|left| !left.is_zero()) {
+                Some(left) => i32::try_from(left.as_millis()).unwrap_or(i32::MAX).max(1),
+                None => {
+                    let why = format!("wheeld at {} took the connection but sent no status within {} s", endpoint.url, STATUS_TIMEOUT.as_secs());
+                    eprintln!("wheel: {why}; dialling again");
+                    return lost(false, why);
+                }
+            },
+        };
         // Sleep until wheeld sends, a subscriber queues a frame, or a held frame can go out.
         let mut fds = [
             libc::pollfd { fd: socket_fd, events: libc::POLLIN | if unsent { libc::POLLOUT } else { 0 }, revents: 0 },
             libc::pollfd { fd: std::os::fd::AsRawFd::as_raw_fd(woken), events: libc::POLLIN, revents: 0 },
         ];
         // SAFETY: two pollfds owned by this frame, for descriptors this session keeps open.
-        if unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) } < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+        if unsafe { libc::poll(fds.as_mut_ptr(), 2, wait) } < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
             return lost(offer.is_some(), format!("waiting on wheeld's socket: {}", std::io::Error::last_os_error()));
         }
         let mut drain = [0u8; 64];
@@ -1033,6 +1063,30 @@ pub(crate) mod tests {
         assert_eq!(kinds, [(None, json!("text")), (Some(7), json!("hologram")), (None, json!("text"))]);
         // Kept whole: written back exactly as it arrived.
         assert_eq!(serde_json::to_value(&events[1]).unwrap(), json!({"kind":"hologram","at":7,"frames":3}));
+    }
+
+    #[test]
+    fn a_wheeld_that_never_answers_status_is_dialled_again() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            // The first wheeld takes the socket and the status request, then says nothing.
+            let (stream, _) = listener.accept().unwrap();
+            let mut silent = tungstenite::accept(stream).unwrap();
+            silent.read().unwrap();
+            let (stream, _) = listener.accept().unwrap();
+            let mut ws = tungstenite::accept(stream).unwrap();
+            ws.read().unwrap();
+            ws.send(Message::text(status_frame(COMPAT))).unwrap();
+            while ws.read().is_ok() {}
+            drop(silent);
+        });
+        let (endpoint, _) = endpoint(port, "t");
+        let (_held, _out, mut connection) = open(endpoint);
+        let started = std::time::Instant::now();
+        assert!(matches!(next(&mut connection), Event::Down(why) if why.contains("sent no status within 5 s")));
+        assert!(started.elapsed() >= STATUS_TIMEOUT, "gave up before the deadline");
+        assert!(matches!(next(&mut connection), Event::Up(_)), "the second wheeld never came up");
     }
 
     #[test]

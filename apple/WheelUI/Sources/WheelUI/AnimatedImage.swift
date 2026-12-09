@@ -14,7 +14,6 @@ struct AnimatedImage {
     /// What the data was read from; a new source starts a new player.
     let source: String
     let data: Data
-    let fill: Bool
 }
 
 /// One ImageIO player at a time for a view; a stopped one ends at its next frame.
@@ -62,7 +61,8 @@ extension AnimatedImage: UIViewRepresentable {
     }
 
     func updateUIView(_ view: AnimatedImageView, context: Context) {
-        view.contentMode = fill ? .scaleAspectFill : .scaleAspectFit
+        // The frame is already the shape the page's `aspectRatio` gives it, as a resizable Image stretches to it.
+        view.contentMode = .scaleToFill
         view.player.play(self) { [weak view] frame in view?.image = UIImage(cgImage: frame) }
     }
 

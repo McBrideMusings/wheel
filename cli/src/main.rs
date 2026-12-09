@@ -2157,8 +2157,26 @@ impl Conn {
             ClientMsg::Hello { .. } => ClientMsg::Hello { req: Some(req) },
             _ => ClientMsg::Status { req: Some(req) },
         };
-        let op = serde_json::to_value(&ask).ok().and_then(|v| v["op"].as_str().map(String::from)).unwrap_or_default();
-        self.send(&ask).await?;
+        let is_hello = matches!(ask, ClientMsg::Hello { .. });
+        let (text, value) = self.raw_reply(&ask, req).await?;
+        if let Some(refused) = refusal(&value) {
+            // `hello` failing means this wheeld has none, and `status` says what it offers.
+            return match is_hello {
+                true => Ok(None),
+                false => Err(refused),
+            };
+        }
+        wheel_proto::Offer::read(&text)
+            .map(Some)
+            .ok_or_else(|| Fail::Daemon(format!("wheeld answered {} with no offer", value["ev"])))
+    }
+
+    /// Send `msg` under `req` and return its reply undecoded, as text and as JSON, so a wheeld at
+    /// any compatibility level can answer: its other frames, and a reply this build could not
+    /// decode as a `ServerMsg`, never fail the read. An `error` reply is returned, not raised.
+    async fn raw_reply(&mut self, msg: &ClientMsg, req: u64) -> Result<(String, serde_json::Value), Fail> {
+        let op = serde_json::to_value(msg).ok().and_then(|v| v["op"].as_str().map(String::from)).unwrap_or_default();
+        self.send(msg).await?;
         let deadline = tokio::time::Instant::now() + LINK_WAIT;
         loop {
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -2172,26 +2190,50 @@ impl Conn {
             let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
                 continue;
             };
-            let message = value["message"].as_str().unwrap_or("error");
             // A wheeld from before it named unsupported ops answers one with a "bad message" that
-            // carries no `req`; one that does carries it. Either way, `hello` failing means this
-            // wheeld has none, and `status` says what it offers.
-            let refused = value["ev"] == "error"
-                && (value["req"] == req || (value["req"].is_null() && message.contains(&format!("`{op}`"))));
-            if refused && op == "hello" {
-                return Ok(None);
-            }
-            if value["req"] != req {
-                continue;
-            }
-            if value["ev"] == "error" {
-                return Err(Fail::Daemon(message.to_string()));
-            }
-            if let Some(offer) = wheel_proto::Offer::read(&text) {
-                return Ok(Some(offer));
+            // carries no `req`; one that does carries it.
+            let unnamed_refusal = value["ev"] == "error"
+                && value["req"].is_null()
+                && value["message"].as_str().is_some_and(|m| m.contains(&format!("`{op}`")));
+            if value["req"] == req || unnamed_refusal {
+                return Ok((text, value));
             }
         }
     }
+
+    /// Ask this machine's wheeld to re-execute itself (`staged: false`) or run its staged
+    /// version (`staged: true`) at whatever compatibility level it is: a restart is how a wheeld
+    /// behind this build's level reaches it, so it is never refused for the level it is moving off.
+    async fn restart(&mut self, staged: bool) -> Result<(), Fail> {
+        let req = self.req();
+        let msg = match staged {
+            false => ClientMsg::ServerReexec { req: Some(req) },
+            true => ClientMsg::ServerUpdate { req: Some(req) },
+        };
+        let (_, value) = self.raw_reply(&msg, req).await?;
+        refusal(&value).map_or(Ok(()), Err)
+    }
+}
+
+/// The failure an `error` reply from `Conn::raw_reply` stands for; None for any other reply.
+fn refusal(reply: &serde_json::Value) -> Option<Fail> {
+    (reply["ev"] == "error").then(|| Fail::Daemon(reply["message"].as_str().unwrap_or("error").to_string()))
+}
+
+/// Whether `command` needs a wheeld at this build's compatibility level. `status` is how a person
+/// finds out what the server is, the reports are hooks that decode only an acknowledgement, and
+/// `restart` is how a wheeld at another level gets to this one.
+fn checks_level(command: &Command) -> bool {
+    !matches!(
+        command,
+        Command::Status { .. }
+            | Command::Restart { .. }
+            | Command::Pane(
+                PaneCommand::Report { .. }
+                    | PaneCommand::ReportContext { .. }
+                    | PaneCommand::ReportConversation { .. }
+            )
+    )
 }
 
 /// Add `site` (grid, popped or backgrounded) to every pane of a listing of spaces, so a reader
@@ -2229,10 +2271,14 @@ fn mark_sites(spaces: &mut serde_json::Value) {
     }
 }
 
+/// `wheel status` prints the reply as wheeld sent it: a status from another compatibility level
+/// is one this build may not decode, and reading its `compat` is how a deploy finds that level.
 async fn status(conn: &mut Conn) -> Result<(), Fail> {
     let req = conn.req();
-    let reply = conn.call(ClientMsg::Status { req: Some(req) }, req).await?;
-    let mut reply = serde_json::to_value(&reply).map_err(other)?;
+    let (_, mut reply) = conn.raw_reply(&ClientMsg::Status { req: Some(req) }, req).await?;
+    if let Some(refused) = refusal(&reply) {
+        return Err(refused);
+    }
     if let Some(spaces) = reply.get_mut("spaces") {
         mark_sites(spaces);
     }
@@ -7438,17 +7484,7 @@ async fn run() -> ExitCode {
                 open_server(&path, server).await?.0
             }
         };
-        // `status` is how a person finds out what the server is; the reports are hooks that
-        // decode only an acknowledgement.
-        if !matches!(
-            command,
-            Command::Status { .. }
-                | Command::Pane(
-                    PaneCommand::Report { .. }
-                        | PaneCommand::ReportContext { .. }
-                        | PaneCommand::ReportConversation { .. }
-                )
-        ) {
+        if checks_level(&command) {
             conn.require_compatible_server().await?;
         }
         match command {
@@ -7456,8 +7492,7 @@ async fn run() -> ExitCode {
                 unreachable!("handled before connecting")
             }
             Command::Status { .. } => status(&mut conn).await,
-            Command::Restart { staged: false } => simple(&mut conn, |req| ClientMsg::ServerReexec { req: Some(req) }).await,
-            Command::Restart { staged: true } => simple(&mut conn, |req| ClientMsg::ServerUpdate { req: Some(req) }).await,
+            Command::Restart { staged } => conn.restart(staged).await,
             Command::Usage => usage(&mut conn).await,
             Command::Strip(StripCommand::Usage { text }) => strip_usage(&mut conn, text).await,
             Command::Notify {
@@ -8111,6 +8146,61 @@ mod older_server_tests {
         let err = conn.require_compatible_server().await.unwrap_err().to_string();
         assert!(err.contains("compatibility level 0"), "{err}");
         assert!(started.elapsed() < Duration::from_secs(5), "waited out the timeout: {err}");
+    }
+
+    #[tokio::test]
+    async fn restart_reaches_a_wheeld_at_another_level_past_frames_it_cannot_decode() {
+        assert!(!checks_level(&Command::Restart { staged: false }));
+        assert!(!checks_level(&Command::Restart { staged: true }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+        let (seen, mut ops) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            while let Some(Ok(frame)) = ws.next().await {
+                let Ok(text) = frame.into_text() else { continue };
+                let request: serde_json::Value = serde_json::from_str(&text).unwrap();
+                let _ = seen.send(request["op"].as_str().unwrap_or_default().to_string());
+                // An event from another level first, then the acknowledgement.
+                let event = serde_json::json!({ "ev": "from_another_level", "x": 1 });
+                ws.send(Message::Text(event.to_string().into())).await.unwrap();
+                let ok = serde_json::json!({ "ev": "ok", "req": request["req"] });
+                ws.send(Message::Text(ok.to_string().into())).await.unwrap();
+            }
+        });
+        let mut conn = open(&url).await;
+        conn.restart(false).await.unwrap();
+        conn.restart(true).await.unwrap();
+        drop(conn);
+        let mut asked = Vec::new();
+        while let Some(op) = ops.recv().await {
+            asked.push(op);
+        }
+        assert_eq!(asked, ["server_reexec", "server_update"]);
+    }
+
+    #[tokio::test]
+    async fn status_reads_a_wheeld_at_another_level_whose_body_this_build_cannot_decode() {
+        assert!(!checks_level(&Command::Status { json: false }));
+        let url = server(serde_json::json!({
+            "ev": "status", "protocol": 3, "compat": 8,
+            "spaces": [{"id": "s1", "panes": [{"kind": "agent"}]}],
+        }))
+        .await;
+        let mut conn = open(&url).await;
+        status(&mut conn).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_restart_the_wheeld_refuses_says_why() {
+        let url = server(serde_json::json!({
+            "ev": "error", "message": "wheeld is restarted from the machine it runs on",
+        }))
+        .await;
+        let mut conn = open(&url).await;
+        let err = conn.restart(false).await.unwrap_err().to_string();
+        assert!(err.contains("restarted from the machine it runs on"), "{err}");
     }
 
     #[tokio::test]

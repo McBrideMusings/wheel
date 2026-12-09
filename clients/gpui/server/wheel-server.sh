@@ -39,6 +39,13 @@ PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 DOMAIN="gui/$(id -u)"
 say() { echo "$*"; }
 
+# One run at a time per instance: the app's `start` at launch and a deploy's `restart` would
+# otherwise each clear the other's staging copy in install_version.
+if [ -z "${WHEEL_SERVER_LOCKED:-}" ]; then
+  mkdir -p "$ROOT"
+  WHEEL_SERVER_LOCKED=1 exec /usr/bin/lockf -k "$ROOT/.lock" /bin/bash "$0" "$@"
+fi
+
 loaded() { launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; }
 
 install_version() {
@@ -122,7 +129,11 @@ wheel_cli() {
 # Ask the running wheeld to re-execute itself, then wait for it to answer as this version. Returns 1
 # when it took no request (one built before server_reexec), so the caller restarts the job instead.
 reexec() {
-  wheel_cli restart >/dev/null 2>&1 || return 1
+  local refused
+  if ! refused="$(wheel_cli restart 2>&1 >/dev/null)"; then
+    echo "$LABEL took no re-exec request (${refused:-no reason given}); restarting the job ends its terminals" >&2
+    return 1
+  fi
   local source
   for _ in $(seq 300); do
     sleep 0.1

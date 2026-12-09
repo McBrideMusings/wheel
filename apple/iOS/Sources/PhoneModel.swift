@@ -165,6 +165,8 @@ final class PhoneModel {
     private(set) var browsers: [String: PhoneBrowser] = [:]
     /// The script, state and feeds of each plugin pane in the layout (ADR-0041), kept across swipes and layout changes.
     private(set) var pluginPanes: [String: PluginPaneLink] = [:]
+    /// Each Files pane in the layout: its listings and open file (ADR-0068).
+    private(set) var filesPanes: [String: FilesPaneModel] = [:]
     /// What `phone.log` last said about each plugin pane, so a line is written only when it changes.
     private var pluginLogged: [String: String] = [:]
     private let pageDaemon = PageDaemon()
@@ -581,6 +583,7 @@ final class PhoneModel {
         syncWebPanes()
         syncBrowsers()
         syncPluginPanes()
+        syncFilesPanes()
         chats = [:]
         perms = []
         agents = []
@@ -792,6 +795,7 @@ final class PhoneModel {
             self.perms = perms
             let known = Array(chats.values)
             let heldPlugins = Array(pluginPanes.values)
+            let heldFiles = Array(filesPanes.values)
             reportedView = nil
             // This connection's reqs start over, and the offer may now hold `plugin_ls`.
             forgetListingRequests()
@@ -801,6 +805,8 @@ final class PhoneModel {
             flushConsole(resend: true)
             // A new connection holds no feeds: each plugin pane kept from the last one asks for its script and feeds again.
             for link in heldPlugins where pluginPanes[link.pane] === link { link.start() }
+            // And each Files pane watches its folder and lists what it shows again.
+            for files in heldFiles where filesPanes[files.pane] === files { files.connected() }
             artifactEmbeds?.connected()
             // A wheeld without `page_watch` serves each page's event stream over a connection of its own.
             if offer.has("page_watch") {
@@ -1030,6 +1036,10 @@ final class PhoneModel {
                 }
             }
             Log.info("daemon error: \(message)")
+        case let .fsList(req, pane, path, entries, error):
+            filesPanes[pane]?.listed(req: req, path: path, entries: entries, error: error)
+        case let .fsChanged(pane, paths):
+            filesPanes[pane]?.changed(paths)
         case let .spaceRecent(req, dirs):
             guard req == recentReq else { break }
             recentReq = nil
@@ -1235,6 +1245,31 @@ final class PhoneModel {
         }
     }
 
+    /// Hold a `FilesPaneModel` for each Files pane in the layout, and let go of the rest.
+    private func syncFilesPanes() {
+        var wanted: [String: (root: String, file: String?)] = [:]
+        for space in spaces {
+            for pane in space.allPanes {
+                // A mirror shows its source's files, which wheeld knows by the source's id.
+                if let files = pane.kind.files { wanted[mirror(pane.id)?.source ?? pane.id] = files }
+            }
+        }
+        for (pane, files) in filesPanes {
+            if let want = wanted[pane] { files.moved(root: want.root, file: want.file) } else { filesPanes[pane] = nil }
+        }
+        for (pane, want) in wanted where filesPanes[pane] == nil {
+            let files = FilesPaneModel(pane: pane, root: want.root, file: want.file, client: { [weak self] in
+                guard let self, case .connected = self.connection else { return nil }
+                return self.client
+            }, files: { [weak self] in
+                self?.daemonHTTP().map { Files(client: $0.client, daemon: $0.url, token: $0.token) }
+            })
+            filesPanes[pane] = files
+            Log.info("files pane \(pane): \(want.file ?? want.root)")
+            files.connected()
+        }
+    }
+
     /// One `phone.log` line per change of what a plugin pane shows: which script, how many reloads, the error, the state.
     private func logPlugin(_ link: PluginPaneLink) {
         let plugin = link.plugin
@@ -1299,6 +1334,7 @@ final class PhoneModel {
         syncWebPanes()
         syncBrowsers()
         syncPluginPanes()
+        syncFilesPanes()
         relistPicker()
         dropGoneTerminals()
         showTerm()
@@ -2197,6 +2233,12 @@ final class PhoneModel {
     /// The appearance of the chat showing `agent`, from its space's resolved `chat.*` settings.
     func appearance(forAgent agent: String) -> ChatAppearance {
         appearances.appearance(forAgent: agent, in: spaces)
+    }
+
+    /// The chat settings of the space holding `pane`.
+    func appearance(forPane pane: String) -> ChatAppearance {
+        guard let space = spaces.first(where: { $0.ownedPanes.contains { $0.id == pane } }) else { return .standard }
+        return appearances.bySpace[space.id] ?? .standard
     }
 
     /// Ask for the settings of every space an appearance is not held for.
