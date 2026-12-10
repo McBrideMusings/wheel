@@ -265,7 +265,9 @@ struct PaneModifiers: ViewModifier {
                     }
                 case "DragGesture" where paneHasClosure(spec, ["onChanged", "onEnded"]):
                     let distance = spec.dictionaryValue?["minimumDistance"]?.numberValue.flatMap { $0 >= 0 ? $0 : nil } ?? 10
-                    view = attach(DragGesture(minimumDistance: distance)
+                    // The window's space, not the view's own: a script moves the view by `offset` as the drag goes, and in the view's own
+                    // space that shifts the pointer by the same amount, so the translation would shrink as the view follows it and the view shakes.
+                    view = attach(DragGesture(minimumDistance: distance, coordinateSpace: .global)
                         .onChanged { drag in if has("onChanged") { tree.raise(node, "\(base).onChanged", paneDragValue(drag)) } }
                         .onEnded { drag in if has("onEnded") { tree.raise(node, "\(base).onEnded", paneDragValue(drag)) } })
                 case "LongPressGesture" where paneHasClosure(spec, ["onEnded"]):
@@ -578,7 +580,7 @@ func paneHasClosure(_ spec: JSONValue, _ closures: [String]) -> Bool {
     return closures.contains { d[$0]?.dictionaryValue != nil } && closures.allSatisfy { d[$0] == nil || d[$0]?.dictionaryValue != nil }
 }
 
-/// A DragGesture's value as the script reads it, in the view's own points.
+/// A DragGesture's value as the script reads it, in window points.
 func paneDragValue(_ drag: DragGesture.Value) -> [String: JSONValue] {
     [
         "location": .object(["x": .number(drag.location.x), "y": .number(drag.location.y)]),
