@@ -37,7 +37,6 @@ const TITLE_MIN: f32 = 64.0;
 
 /// The level a pane menu is opened at for the Browser controls' own menu: Back, Forward, Reload
 /// Page or Stop Loading, and Home (BrowserMenu). It is the level of Close, which no header reaches.
-pub const BROWSER_MENU: u8 = u8::MAX;
 /// The menu the browser row's ⋯ opens: only the controls a narrow row drops.
 pub const BROWSER_MORE: u8 = u8::MAX - 1;
 
@@ -198,7 +197,7 @@ impl Client {
     /// when Settings hides it. It switches as `switch_view` does.
     pub(super) fn view_float(&self, leaf: &Leaf, width: f32, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
         let view = self.other_view(leaf).filter(|_| crate::saved::shows_view_button())?;
-        let symbol = if view == PaneView::Agent { Control::SwitchView.symbol() } else { "terminal" };
+        let symbol = if view == PaneView::Agent { "bubble.left.and.text.bubble.right" } else { "terminal" };
         let pane = leaf.id.clone();
         Some(div().id(gpui::ElementId::Name(format!("view-float-{pane}").into())).absolute().left(px(width - BUTTON - 10.)).top(px(TITLE + 6.)).w(px(BUTTON)).h(px(BUTTON)).rounded_md().flex().items_center().justify_center()
             .bg(gpui::rgba(0x0000_0099)).cursor_pointer().hover(|s| s.bg(gpui::rgba(0x0000_00cc))).tooltip(crate::tooltip::tip(switch_title(view)))
@@ -247,31 +246,25 @@ impl Client {
                 item("browser:home".into(), format!("{prefix}Home"), true),
             ]
         };
-        if level == BROWSER_MENU {
-            return browser_items("");
-        }
         if level == BROWSER_MORE {
             return browser_items("").split_off(1);
         }
         let mut items = vec![];
-        if leaf.kind == "browser" && layout.in_menu(Control::Browser, kind, level) {
-            items.extend(browser_items("Browser ▸ "));
-        }
-        for control in [Control::Conversations, Control::Info, Control::Screenshot, Control::Pop, Control::Background, Control::SwitchView, Control::Duplicate, Control::Zoom] {
+        for control in [Control::Info, Control::Screenshot, Control::Pop, Control::Background, Control::Duplicate, Control::Zoom] {
+            // The switch is always in the menu, whatever Settings says of the floating button.
+            if control == Control::Duplicate
+                && let Some(view) = self.other_view(&leaf)
+            {
+                items.push(item("switch-view".into(), switch_title(view).into(), true));
+            }
             if !layout.in_menu(control, kind, level) || self.pinned_control(pane) == Some(control) {
                 continue;
             }
             match control {
-                Control::Conversations if leaf.agent.is_some() => items.push(item("conversations".into(), "Conversations…".into(), true)),
                 Control::Info => items.push(item("info".into(), "Pane Info".into(), true)),
                 Control::Screenshot => items.push(item("screenshot".into(), "Copy Pane Image".into(), true)),
                 Control::Pop => items.push(item("pop".into(), "Pop out".into(), true)),
                 Control::Background => items.push(item("background".into(), "Background".into(), true)),
-                Control::SwitchView => {
-                    if let Some(view) = self.other_view(&leaf) {
-                        items.push(item("switch-view".into(), switch_title(view).into(), true));
-                    }
-                }
                 Control::Duplicate => items.push(item("duplicate".into(), "Duplicate".into(), true)),
                 Control::Zoom => {
                     let (enabled, zoomed) = self.zoom_button(pane);
@@ -286,8 +279,8 @@ impl Client {
         if known {
             for word in ["right", "left", "down", "up"] {
                 let off = match word {
-                    "right" => layout.is_off(Control::SplitRight, kind),
-                    "down" => layout.is_off(Control::SplitDown, kind),
+                    "right" => layout.is_off(Control::SplitRight),
+                    "down" => layout.is_off(Control::SplitDown),
                     _ => false,
                 };
                 if !off {
@@ -318,7 +311,7 @@ impl Client {
         items.push(item("rename".into(), "Rename Pane…".into(), self.server_has("pane_rename")));
         items.push(item("move-new-space".into(), "Move Pane to New Space".into(), true));
         items.push(item("move-new-little".into(), "Move Pane to New Little Window".into(), false));
-        if !layout.is_off(Control::Close, kind) {
+        if !layout.is_off(Control::Close) {
             items.push(item("close".into(), "Close Pane".into(), true));
         }
         items
@@ -354,12 +347,6 @@ impl Client {
             }
             "info" => self.toggle_pane_info(&pane),
             "screenshot" => self.copy_pane_image(&pane),
-            // The Browser controls button: its menu opens under the button, as BrowserMenu hangs from it.
-            "browser" => {
-                let at = self.header_button_frames(&pane).and_then(|f| f["browser"]["frame"].as_array().cloned()).map(|f| (f[0].as_f64().unwrap_or(0.) as f32, f[1].as_f64().unwrap_or(0.) as f32));
-                let (x, y) = at.unwrap_or((40., 40.));
-                self.open_pane_menu_at(&pane, x + BUTTON - MENU_W, y + BUTTON + 4., BROWSER_MENU);
-            }
             "browser:back" => self.browser_press(&pane, Press::Back),
             "browser:forward" => self.browser_press(&pane, Press::Forward),
             "browser:reload" => {
@@ -377,9 +364,6 @@ impl Client {
             "kind:shell" => self.ask_set_kind(&pane, NewPaneKind::Terminal),
             "kind:browser" => self.ask_set_kind(&pane, NewPaneKind::Browser),
             "kind:empty" => self.ask_set_kind(&pane, NewPaneKind::Empty),
-            "conversations" => {
-                self.open_conversations(&pane);
-            }
             "move-new-space" => self.send_layout(|req| ClientMsg::PaneMove { req: Some(req), pane, to: MoveTarget::NewSpace { name: None, focus: false } }),
             other => {
                 if let Some(agent) = other.strip_prefix("kind:agent:") {
@@ -488,29 +472,18 @@ impl Client {
     }
     /// The level of a header `width` points wide over `leaf`.
     pub(super) fn header_level_for(&self, leaf: &Leaf, width: f32) -> u8 {
-        let drawn = |control: Control| control != Control::SwitchView || self.other_view(leaf).is_some();
-        self.header_layout.borrow().level(pane_header::kind_name(&leaf.kind), width - 2. * HEADER_PAD - DOT, TITLE_MIN, self.pinned_control(&leaf.id), buttons_width, drawn)
+        self.header_layout.borrow().level(pane_header::kind_name(&leaf.kind), width - 2. * HEADER_PAD - DOT, TITLE_MIN, self.pinned_control(&leaf.id), buttons_width)
     }
     /// The buttons `pane`'s header draws at `level`, left to right: the controls its kind's layout
     /// puts in the bar, the pane menu, then Close.
     pub fn header_buttons_at(&self, pane: &str, level: u8) -> Vec<HeaderButton> {
         let Some(leaf) = self.space_holding(pane).and_then(|s| s.shown().find(|l| l.id == pane)) else { return vec![] };
-        let (kind, has_agent, other_view) = (pane_header::kind_name(&leaf.kind), leaf.agent.is_some(), self.other_view(leaf));
+        let kind = pane_header::kind_name(&leaf.kind);
         let (zoom_enabled, zoomed) = self.zoom_button(pane);
         let popped = self.site_of(pane) == Some(PaneSite::Popped);
         let mut out = vec![];
         for control in self.header_layout.borrow().bar(kind, level, self.pinned_control(pane)) {
-            // The switch is drawn only for a pane with another view.
-            if control == Control::SwitchView && other_view.is_none() {
-                continue;
-            }
             out.push(match control {
-                Control::SwitchView => {
-                    let view = other_view.unwrap_or(PaneView::Agent);
-                    HeaderButton { id: control.id(), symbol: if view == PaneView::Agent { control.symbol() } else { "terminal" }, label: switch_title(view), enabled: true, on: false }
-                }
-                Control::Conversations => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Conversations", enabled: has_agent, on: false },
-                Control::Browser => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Browser controls", enabled: true, on: false },
                 Control::Screenshot => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Copy pane image", enabled: true, on: false },
                 Control::Info => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Pane info", enabled: true, on: false },
                 Control::SplitRight => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Split Right", enabled: true, on: false },
@@ -588,14 +561,14 @@ impl Client {
         }).collect()))
     }
     /// Settings › General › Pane header, and its debug route: place `control` for `kind`.
-    pub fn set_header_placement(&mut self, control: Control, kind: &str, placement: Placement) {
-        self.header_layout.borrow_mut().update(|l| l.set(control, kind, placement));
-        self.log(format!("pane header: {kind} {} -> {}", control.name(), placement.name()));
+    pub fn set_header_placement(&mut self, control: Control, placement: Placement) {
+        self.header_layout.borrow_mut().update(|l| l.set(control, placement));
+        self.log(format!("pane header: {} -> {}", control.name(), placement.name()));
         self.close_pane_menu();
     }
-    pub fn reset_header_layout(&mut self, kind: &str) {
-        self.header_layout.borrow_mut().update(|l| l.reset(kind));
-        self.log(format!("pane header: {kind} reset"));
+    pub fn reset_header_layout(&mut self) {
+        self.header_layout.borrow_mut().update(|l| l.reset());
+        self.log("pane header: reset".to_owned());
         self.close_pane_menu();
     }
 
