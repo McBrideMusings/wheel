@@ -34,7 +34,7 @@ final class ServerList {
     func start() {
         #if DEBUG
         let env = ProcessInfo.processInfo.environment
-        if let marks = env["WHEEL_LOG_MARKS"] { Log.file.writeMarks(marks) }
+        if let marks = env["WHEEL_LOG_MARKS"] { Log.writeMarks(marks) }
         // A UI test starts from no paired server: the simulator's Keychain outlives an uninstall.
         if env["WHEEL_FORGET_SERVERS"] != nil {
             for host in PairingStore.all() { PairingStore.remove(host) }

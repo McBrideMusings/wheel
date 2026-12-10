@@ -66,14 +66,11 @@ private final class Harness {
     var states: [DaemonClient.Connection] = []
     let client: DaemonClient
 
-    init(token: @escaping @Sendable () async throws -> String = { "tok" }, pairingAs: String? = nil, logTimeout: Duration = .seconds(30), logWait: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }, pingInterval: Duration = .seconds(5), pongTimeout: Duration = .seconds(10), now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }) {
+    init(token: @escaping @Sendable () async throws -> String = { "tok" }, pairingAs: String? = nil, pingInterval: Duration = .seconds(5), pongTimeout: Duration = .seconds(10), now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }) {
         var made: ((FakeSocket) -> Void)?
         client = DaemonClient(
             endpoint: DaemonEndpoint(url: URL(string: "ws://127.0.0.1:7499/ws")!, token: token, pairingAs: pairingAs),
             retryDelay: .milliseconds(20),
-            logTimeout: logTimeout,
-            logWait: logWait,
-            logBatchDelay: .milliseconds(5),
             pingInterval: pingInterval,
             pongTimeout: pongTimeout,
             now: now,
@@ -102,7 +99,7 @@ private final class Harness {
     }
 
     /// The ops the stand-in wheeld lists: what these tests send, never `push_register`.
-    static let ops = #"["status","log","term_detach","pane_info"]"#
+    static let ops = #"["status","term_detach","pane_info"]"#
 
     static func status(req: Int?, uptime: Int, compat: UInt32 = ServerOffer.clientCompat) -> String {
         let r = req.map { "\"req\":\($0)," } ?? ""
@@ -356,203 +353,5 @@ struct DaemonClientTests {
         try await Task.sleep(for: .milliseconds(20))
         // Two starts, two token reads, one socket: only the newest generation connects.
         #expect(h.sockets.count == 1)
-    }
-}
-
-@MainActor
-struct AppLogTests {
-    private func tempLog(cap: UInt64 = 10 << 20) throws -> URL {
-        let dir = FileManager.default.temporaryDirectory.appending(path: "applog-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appending(path: "app.log")
-    }
-
-    private func logFrames(_ socket: FakeSocket) -> [[String: Any]] {
-        socket.sent.compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }.filter { $0["op"] as? String == "log" }
-    }
-
-    /// Lines written while wheeld is unreachable go out once it answers, and once acknowledged they
-    /// are never sent again: not on the next connection, and not by the next launch.
-    @Test func linesWrittenWhileDisconnectedGoOutOnceOnReconnect() async throws {
-        let url = try tempLog()
-        let log = AppLog(url: url, client: "iphone")
-        let h = Harness()
-        h.client.appLog = log
-        for i in 1...5 { log.write("line \(i)\nsecond part") }
-        h.client.start()
-        await h.until { h.sockets.first?.sent.count == 1 }
-        let first = try #require(h.sockets.first)
-        try h.answerProbe(first)
-        await h.until { !logFrames(first).isEmpty }
-        let frame = try #require(logFrames(first).first)
-        #expect(frame["client"] as? String == "iphone")
-        let lines = try #require(frame["lines"] as? [[String: Any]])
-        #expect(lines.map { $0["msg"] as? String } == (1...5).map { "line \($0)\nsecond part" })
-        #expect(lines.allSatisfy { ($0["ts_ms"] as? Int ?? 0) > 1_700_000_000_000 })
-        first.deliver(#"{"ev":"ok","req":\#(frame["req"] as! Int)}"#)
-        await h.until { log.pending() == nil }
-
-        first.fail("closed")
-        await h.until { h.sockets.count == 2 && h.sockets[1].sent.count == 1 }
-        try h.answerProbe(h.sockets[1])
-        await h.until { h.client.connection == .connected }
-        log.write("line 6")
-        await h.until { !logFrames(h.sockets[1]).isEmpty }
-        let again = logFrames(h.sockets[1]).flatMap { $0["lines"] as? [[String: Any]] ?? [] }
-        #expect(again.map { $0["msg"] as? String } == ["line 6"])
-        #expect(h.messages.isEmpty)
-    }
-
-    /// The connection drops after the log frame left and before the `ok`: the batch goes again on
-    /// the next connection, carrying the same file inode and the same per-line end offsets, which
-    /// is what lets wheeld drop the lines it already took.
-    @Test func aBatchSentAgainAfterADroppedOkCarriesTheSamePositions() async throws {
-        let url = try tempLog()
-        let log = AppLog(url: url, client: "mac")
-        let h = Harness()
-        h.client.appLog = log
-        for i in 1...3 { log.write("line \(i)") }
-        h.client.start()
-        await h.until { h.sockets.first?.sent.count == 1 }
-        let first = try #require(h.sockets.first)
-        try h.answerProbe(first)
-        await h.until { !logFrames(first).isEmpty }
-        let sent = try #require(logFrames(first).first)
-
-        first.fail("closed")
-        await h.until { h.sockets.count == 2 && h.sockets[1].sent.count == 1 }
-        try h.answerProbe(h.sockets[1])
-        await h.until { !logFrames(h.sockets[1]).isEmpty }
-        let again = try #require(logFrames(h.sockets[1]).first)
-
-        let ends = { (frame: [String: Any]) in (frame["lines"] as? [[String: Any]] ?? []).map { $0["end"] as? Int } }
-        #expect(sent["inode"] as? Int != nil)
-        #expect(again["inode"] as? Int == sent["inode"] as? Int)
-        #expect(ends(sent).count == 3 && !ends(sent).contains { $0 == nil })
-        #expect(ends(again) == ends(sent))
-        #expect(zip(ends(sent), ends(sent).dropFirst()).allSatisfy { $0! < $1! })
-    }
-
-    /// The lines leave the device, so no URL in one keeps a password or a query, whoever logged it.
-    @Test func aURLsCredentialsNeverReachTheFile() throws {
-        let url = try tempLog()
-        let log = AppLog(url: url, client: "mac")
-        log.write("setting set logs.push_url = https://u:secret@loki.example/push in this machine's wheel.toml")
-        log.write("browser pane p2 loaded \"http://127.0.0.1:7489/cb?token=abc#top\", status 200")
-        let msgs = try #require(log.pending()).lines.map(\.msg)
-        #expect(msgs == ["setting set logs.push_url = https://loki.example/push in this machine's wheel.toml",
-                         "browser pane p2 loaded \"http://127.0.0.1:7489/cb\", status 200"])
-        let file = try String(contentsOf: url, encoding: .utf8)
-        #expect(!file.contains("secret") && !file.contains("token=abc"))
-    }
-
-    /// A roll before wheeld had everything sends the rest of the rolled file first, then the new one.
-    @Test func linesInARolledFileStillGoOut() throws {
-        let url = try tempLog()
-        let log = AppLog(url: url, client: "mac", cap: 200)
-        let long = String(repeating: "x", count: 60)
-        for i in 1...3 { log.write("\(i) \(long)") }
-        var sent: [String] = []
-        while let batch = log.pending() {
-            sent += batch.lines.map(\.msg)
-            log.acknowledge(batch.end)
-        }
-        #expect(sent == (1...3).map { "\($0) \(long)" })
-        #expect(AppLog(url: url, client: "mac").pending() == nil)
-    }
-
-    /// A request wheeld never answers, on a socket that stays open, goes out again after the timeout.
-    @Test func anUnansweredLogRequestIsSentAgain() async throws {
-        let log = AppLog(url: try tempLog(), client: "mac")
-        let h = Harness(logTimeout: .milliseconds(100))
-        h.client.appLog = log
-        log.write("only line")
-        h.client.start()
-        await h.until { h.sockets.first?.sent.count == 1 }
-        let socket = try #require(h.sockets.first)
-        try h.answerProbe(socket)
-        await h.until { logFrames(socket).count >= 2 }
-        let frames = logFrames(socket)
-        #expect(frames.count >= 2)
-        #expect(frames[0]["req"] as? Int != frames[1]["req"] as? Int)
-        let msgs = frames.map { ($0["lines"] as? [[String: Any]])?.map { $0["msg"] as? String } }
-        #expect(msgs[0] == ["only line"] && msgs[1] == ["only line"])
-    }
-
-    /// wheeld answers the first request after the client sent the batch again: that late `ok` still
-    /// counts, so the batch is not left unacknowledged.
-    @Test func aLateOkForATimedOutRequestAcknowledgesItsBatch() async throws {
-        let log = AppLog(url: try tempLog(), client: "mac")
-        let h = Harness(logTimeout: .milliseconds(100))
-        h.client.appLog = log
-        log.write("only line")
-        h.client.start()
-        await h.until { h.sockets.first?.sent.count == 1 }
-        let socket = try #require(h.sockets.first)
-        try h.answerProbe(socket)
-        await h.until { logFrames(socket).count >= 2 }
-        let first = try #require(logFrames(socket).first?["req"] as? Int)
-        #expect(log.pending() != nil)
-        socket.deliver(#"{"ev":"ok","req":\#(first)}"#)
-        await h.until { log.pending() == nil }
-        #expect(log.pending() == nil)
-    }
-
-    /// A wheeld that never answers is sent the batch again after 1, 2, 4, 8 and 16 timeouts, and
-    /// never waits longer than 16.
-    @Test func anUnansweredLogRequestIsRetriedWithBackoff() async throws {
-        let log = AppLog(url: try tempLog(), client: "mac")
-        let waits = Waits()
-        // Each wait is recorded and returns at once, so the order of waits is tested, not the scheduler.
-        let h = Harness(logTimeout: .milliseconds(30), logWait: { waits.all.append($0); await Task.yield() })
-        h.client.appLog = log
-        log.write("only line")
-        h.client.start()
-        await h.until { h.sockets.first?.sent.count == 1 }
-        let socket = try #require(h.sockets.first)
-        try h.answerProbe(socket)
-        await h.until { waits.all.count >= 7 }
-        #expect(Array(waits.all.prefix(7)) == [30, 60, 120, 240, 480, 480, 480].map { Duration.milliseconds($0) })
-        #expect(logFrames(socket).count >= 7)
-    }
-
-    /// A batch wheeld refuses is skipped, so the lines written after it still go on the next connection.
-    @Test func aRefusedBatchDoesNotBlockLaterLines() async throws {
-        let log = AppLog(url: try tempLog(), client: "mac")
-        let h = Harness()
-        h.client.appLog = log
-        log.write("refused line")
-        h.client.start()
-        await h.until { h.sockets.first?.sent.count == 1 }
-        let first = try #require(h.sockets.first)
-        try h.answerProbe(first)
-        await h.until { !logFrames(first).isEmpty }
-        let req = try #require(logFrames(first).first?["req"] as? Int)
-        first.deliver(#"{"ev":"error","req":\#(req),"code":"bad","message":"too big"}"#)
-        await h.until { log.pending() == nil }
-        #expect(log.pending() == nil)
-
-        log.write("later line")
-        first.fail("closed")
-        await h.until { h.sockets.count == 2 && h.sockets[1].sent.count == 1 }
-        try h.answerProbe(h.sockets[1])
-        await h.until { !logFrames(h.sockets[1]).isEmpty }
-        let sent = logFrames(h.sockets[1]).flatMap { $0["lines"] as? [[String: Any]] ?? [] }.map { $0["msg"] as? String }
-        #expect(sent == ["later line"])
-    }
-
-    /// Two rolls before wheeld takes anything leave the saved file nowhere; the lines that vanished
-    /// are reported as a line of their own ahead of the ones that remain.
-    @Test func aDoubleRollIsReportedAsAGap() throws {
-        let log = AppLog(url: try tempLog(), client: "mac", cap: 200)
-        let long = String(repeating: "x", count: 60)
-        for i in 1...10 { log.write("\(i) \(long)") }
-        let batch = try #require(log.pending())
-        let msgs = batch.lines.map(\.msg)
-        // The notice carries an end offset, so wheeld drops it when the batch is sent again.
-        #expect(batch.lines[0].end != nil)
-        #expect(msgs[0].hasPrefix("app log gap:"))
-        #expect(msgs.dropFirst().last == "10 \(long)")
-        #expect(!msgs.dropFirst().contains { $0.hasPrefix("1 ") })
     }
 }

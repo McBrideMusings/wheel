@@ -31,7 +31,7 @@ public struct ServerOffer: Equatable, Sendable {
         "agent_send", "agent_send_now", "agent_unsend", "agent_voice", "artifact_ls", "builtin_install",
         "builtin_ls", "builtin_remove", "builtin_update", "client_ls", "device_list", "device_revoke",
         "diagram", "dir_list", "dir_roots", "feed_subscribe", "feed_unsubscribe", "file_peek",
-        "focus", "fs_list", "fs_watch", "guidance_ls", "guidance_path", "inspected", "lease_claim", "lease_release", "log",
+        "focus", "fs_list", "fs_watch", "guidance_ls", "guidance_path", "inspected", "lease_claim", "lease_release",
         "page_unwatch", "page_watch", "pairing_cancel", "pairing_issue", "pane_browser_open", "pane_close",
         "pane_console", "pane_home", "pane_info", "pane_move", "pane_open", "pane_push", "pane_run",
         "pane_set_dir", "pane_set_kind", "pane_set_site", "pane_split", "pane_start", "pane_swap", "pane_view",

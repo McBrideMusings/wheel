@@ -632,9 +632,7 @@ final class PhoneModel {
                 }
             }
         }
-        client.log = { Log.info($0) }
-        Log.file.client = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
-        client.appLog = Log.file
+        client.log = { Log.ship($0) }
         client.onConnection = { [weak self] state in
             guard let self else { return }
             let wasConnected = connection == .connected
@@ -785,7 +783,7 @@ final class PhoneModel {
             }
             #endif
             if serverOffer != offer {
-                Log.info("server protocol \(offer.protocolVersion), level \(offer.compat), this app's \(ServerOffer.clientCompat); attachments \(offer.has("agent_send") ? "offered" : "hidden"); lacks \(offer.lacks.isEmpty ? "nothing" : offer.lacks.joined(separator: ", "))")
+                Log.ship("server protocol \(offer.protocolVersion), level \(offer.compat), this app's \(ServerOffer.clientCompat); attachments \(offer.has("agent_send") ? "offered" : "hidden"); lacks \(offer.lacks.isEmpty ? "nothing" : offer.lacks.joined(separator: ", "))")
             }
             serverOffer = offer
             if offer.lacks.isEmpty, closedLacks != nil { closedLacks = nil }
@@ -874,12 +872,12 @@ final class PhoneModel {
         case .toastClear:
             break
         case .stopping:
-            Log.info("server is stopping; read as restarting for \(Self.restartGrace)")
+            Log.ship("server is stopping; read as restarting for \(Self.restartGrace)")
             restarting = true
             Task { [weak self] in
                 try? await Task.sleep(for: Self.restartGrace)
                 guard let self, restarting, !isConnected else { return }
-                Log.info("server did not answer within \(Self.restartGrace) of stopping")
+                Log.ship("server did not answer within \(Self.restartGrace) of stopping")
                 restarting = false
             }
         case let .agentNotice(agent, notice):

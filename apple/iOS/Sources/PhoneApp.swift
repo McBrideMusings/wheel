@@ -9,7 +9,10 @@ struct PhoneApp: App {
     /// Activity's Allow) connects no scene, and still reaches the servers.
     private let servers = ServerList.shared
 
-    init() { UILog.sink = { Log.info($0) } }
+    init() {
+        Log.start()
+        UILog.sink = { Log.info($0) }
+    }
 
     var body: some Scene {
         WindowGroup {

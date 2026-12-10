@@ -25,6 +25,10 @@ packages:
   TreeSitterLanguages:
     url: https://github.com/simonbs/TreeSitterLanguages.git
     exactVersion: 0.1.9
+  # Ships the app's own log lines to Loki with no wheeld in between; off unless LOGSHIP_ENDPOINT is set.
+  LogShip:
+    url: https://github.com/McBrideMusings/logship
+    revision: 5ededdbd677ff30be2f278266790314ceba84d1c
 targets:
   WheelPhone:
     type: application
@@ -39,6 +43,7 @@ targets:
       - target: WheelPhoneWidgets
       - package: WheelKit
       - package: WheelUI
+      - package: LogShip
       - package: libghostty-spm
         product: GhosttyTerminal
       - package: textual
@@ -82,6 +87,9 @@ targets:
         product: TreeSitterSQLRunestone
       - package: TreeSitterLanguages
         product: TreeSitterRubyRunestone
+    configFiles:
+      Debug: iOS/Logship.xcconfig
+      Release: iOS/Logship.xcconfig
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.piercemakes.wheel.phone

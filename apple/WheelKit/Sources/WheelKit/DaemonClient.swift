@@ -69,13 +69,6 @@ public final class DaemonClient {
     /// has stopped retrying by then; only a new endpoint (a fresh pairing) gets a different answer.
     public var onRefused: (() -> Void)?
     public var log: ((String) -> Void)?
-    /// The app's log file, whose lines this client sends to wheeld while connected.
-    public var appLog: AppLog? {
-        didSet {
-            appLog?.onWrite = { [weak self] in Task { @MainActor in self?.logsWritten() } }
-            shipLogs()
-        }
-    }
 
     /// Where this client connects; a phone replaces its one-time token with the credential it is given.
     public var endpoint: DaemonEndpoint
@@ -84,34 +77,14 @@ public final class DaemonClient {
     private var task: (any DaemonSocket)?
     private var nextReq: UInt64 = 0
     private var generation = 0
-    /// The `log` request wheeld has not answered yet, and where the log stands once it does.
-    private var logInFlight: (req: UInt64, end: AppLog.Position)?
-    /// A batch is being read off the log's queue.
-    private var logReading = false
-    private var logShipQueued = false
-    /// How long a written line waits for others before the batch goes out.
-    private let logBatchDelay: Duration
     /// Refused handshakes in a row since the last connection; 0 after any other outcome.
     public private(set) var refusals = 0
-    /// Set when wheeld refused a batch; nothing more is sent until the next connection, so a wheeld
-    /// that refuses every batch costs one batch per connection, not a loop.
-    private var logRefused = false
-    /// How long a `log` request may go unanswered before it is sent again.
-    private let logTimeout: Duration
-    /// Waits out one `log` request's timeout.
-    private let logWait: @MainActor (Duration) async -> Void
-    /// Requests that timed out and were sent again, with the log position each carried: wheeld may
-    /// still answer one, and that answer is as good as the answer to the resend.
-    private var logExpired: [UInt64: AppLog.Position] = [:]
-    /// Requests in a row that timed out; each doubles the wait for the next answer.
-    private var logTimeouts = 0
-    /// The furthest position wheeld has acknowledged on this connection, so a late answer never
-    /// moves the saved position back.
-    private var logAcked: AppLog.Position?
     /// Requests sent on this connection that wheeld has not replied to, by id, with each one's op.
     private var unanswered: [UInt64: String] = [:]
+    /// When each unanswered request went out and which pane it named, for the request line.
+    private var askedAt: [UInt64: (pane: String, at: Date)] = [:]
     /// Ops the client sends again on its own after a reconnect, so losing one is not reported.
-    private static let resent: Set<String> = ["log", "agent_attach"]
+    private static let resent: Set<String> = ["agent_attach"]
     /// How often a connection is pinged, and how long a ping may go unanswered, with nothing else
     /// moving, before the connection counts as dead. A sleeping Mac keeps TCP open, so only an
     /// answer from wheeld itself shows it is there.
@@ -126,15 +99,10 @@ public final class DaemonClient {
     private static let sending = 16 << 10
 
     /// `makeSocket` opens the socket for a URL (not yet resumed); `retryDelay` is how long a failed
-    /// connection waits before the next attempt; `logTimeout` is how long a `log` request waits for
-    /// its answer, and `logWait` sleeps through it; `logBatchDelay` is how long written lines gather
-    /// into one batch. `pingWait` sleeps between pings and `now` times those sleeps.
-    public init(endpoint: DaemonEndpoint, retryDelay: Duration = .seconds(2), logTimeout: Duration = .seconds(30), logWait: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }, logBatchDelay: Duration = .seconds(1), pingInterval: Duration = .seconds(5), pongTimeout: Duration = .seconds(10), pingWait: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }, now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }, makeSocket: @escaping (URL) -> any DaemonSocket) {
+    /// connection waits before the next attempt. `pingWait` sleeps between pings and `now` times those sleeps.
+    public init(endpoint: DaemonEndpoint, retryDelay: Duration = .seconds(2), pingInterval: Duration = .seconds(5), pongTimeout: Duration = .seconds(10), pingWait: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }, now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }, makeSocket: @escaping (URL) -> any DaemonSocket) {
         self.endpoint = endpoint
         self.retryDelay = retryDelay
-        self.logTimeout = logTimeout
-        self.logWait = logWait
-        self.logBatchDelay = logBatchDelay
         self.pingInterval = pingInterval
         self.pongTimeout = pongTimeout
         self.pingWait = pingWait
@@ -150,8 +118,8 @@ public final class DaemonClient {
     /// certificate did not match.
     public func stop() {
         generation += 1
-        resetLogRequests()
         unanswered = [:]
+        askedAt = [:]
         task?.cancel(with: .goingAway, reason: nil)
         task = nil
     }
@@ -184,7 +152,11 @@ public final class DaemonClient {
                 return
             }
             let text = try ClientMsg.text(fields)
-            if let id, !Self.resent.contains(op) { unanswered[id] = op }
+            if let id, !Self.resent.contains(op) {
+                unanswered[id] = op
+                let pane = ["pane", "term", "agent", "space"].lazy.compactMap { fields[$0] as? String }.first ?? "-"
+                askedAt[id] = (pane, Date())
+            }
             task.send(.string(text)) { [weak self] error in
                 if let error {
                     Task { @MainActor in self?.log?("send failed: \(error.localizedDescription)") }
@@ -212,8 +184,6 @@ public final class DaemonClient {
     private func connect() {
         generation += 1
         let gen = generation
-        resetLogRequests()
-        logRefused = false
         connection = .connecting
         Task { @MainActor in
             let token: String
@@ -308,7 +278,16 @@ public final class DaemonClient {
                         do {
                             let reply = try Reply.decode(text)
                             let msg = reply.msg
-                            if let id = reply.req { self.unanswered[id] = nil }
+                            if let id = reply.req {
+                                // Only op, pane, outcome and duration: never a field a person typed.
+                                if let op = self.unanswered[id], let asked = self.askedAt[id] {
+                                    var failed = false
+                                    if case .error = msg { failed = true }
+                                    self.log?("request op=\(op) pane=\(asked.pane) ok=\(!failed) ms=\(Int(Date().timeIntervalSince(asked.at) * 1000))")
+                                }
+                                self.unanswered[id] = nil
+                                self.askedAt[id] = nil
+                            }
                             if case let .status(req, _, _, _, _, _, _, _, _, _, _, _, offer, _) = msg {
                                 if let mismatch = offer.mismatch {
                                     self.fail(gen, mismatch)
@@ -321,11 +300,9 @@ public final class DaemonClient {
                                 self.refusals = 0
                                 self.log?("connected to \(self.endpoint.url.absoluteString)")
                                 self.onConnect?(msg)
-                                self.shipLogs()
                                 self.receive(task, gen: gen, probe: probe)
                                 return
                             }
-                            if self.logAnswered(msg) { self.receive(task, gen: gen, probe: probe); return }
                             self.onMessage?(msg)
                         } catch {
                             self.log?("bad frame: \(error)")
@@ -337,102 +314,12 @@ public final class DaemonClient {
         }
     }
 
-    /// A line was written: send it within a second, with whatever else is written by then.
-    private func logsWritten() {
-        guard !logShipQueued else { return }
-        logShipQueued = true
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: self?.logBatchDelay ?? .seconds(1))
-            self?.logShipQueued = false
-            self?.shipLogs()
-        }
-    }
-
-    private func resetLogRequests() {
-        logInFlight = nil
-        logExpired = [:]
-        logTimeouts = 0
-        logAcked = nil
-    }
-
-    /// Sends the oldest batch wheeld has not accepted, one request at a time.
-    private func shipLogs() {
-        guard connection == .connected, logInFlight == nil, !logReading, !logRefused, let appLog else { return }
-        logReading = true
-        let gen = generation
-        appLog.pending { batch in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                logReading = false
-                guard gen == generation, connection == .connected, let batch else { return }
-                let id = req()
-                logInFlight = (id, batch.end)
-                send(.log(req: id, client: appLog.client, inode: batch.end.inode, lines: batch.lines))
-                expireLogRequest(id, end: batch.end, gen: gen)
-            }
-        }
-    }
-
-    /// Sends the batch again when wheeld has not answered request `id` within `logTimeout`, which
-    /// doubles for each request in a row that went unanswered, up to 16 times `logTimeout`, so a wheeld that
-    /// is slow is not sent the batch every `logTimeout`.
-    private func expireLogRequest(_ id: UInt64, end: AppLog.Position, gen: Int) {
-        let timeout = logTimeout * (1 << min(logTimeouts, 4))
-        Task { @MainActor [weak self, logWait] in
-            await logWait(timeout)
-            guard let self, gen == generation, logInFlight?.req == id else { return }
-            logInFlight = nil
-            logExpired[id] = end
-            logTimeouts += 1
-            log?("wheeld did not answer log request \(id) in \(timeout); sending it again")
-            shipLogs()
-        }
-    }
-
-    /// Whether `msg` answers the `log` request in flight. Neither answer is logged on success, since
-    /// that line would itself be sent.
-    private func logAnswered(_ msg: ServerMsg) -> Bool {
-        if case let .ok(req) = msg, let end = logExpired[req] {
-            acknowledgeLog(end)
-            shipLogs()
-            return true
-        }
-        guard let inFlight = logInFlight else { return false }
-        switch msg {
-        case let .ok(req) where req == inFlight.req:
-            logInFlight = nil
-            acknowledgeLog(inFlight.end)
-            shipLogs()
-            return true
-        case let .error(req, _, message) where req == inFlight.req:
-            logInFlight = nil
-            // Skip the refused batch, so the same lines are not refused on every connection and
-            // the lines after them still go. Nothing more is sent on this connection.
-            logRefused = true
-            acknowledgeLog(inFlight.end)
-            log?("wheeld refused this app's log lines and they were skipped: \(message)")
-            return true
-        default:
-            return false
-        }
-    }
-
-    /// wheeld has everything before `end`: save it, unless a later answer already saved more of the
-    /// same file. Any answer ends the run of timeouts and the requests still waiting on one.
-    private func acknowledgeLog(_ end: AppLog.Position) {
-        logTimeouts = 0
-        if let acked = logAcked, acked.inode == end.inode, end.offset <= acked.offset { return }
-        logAcked = end
-        // A request on another file is older than this answer, so its late answer must not count.
-        logExpired = logExpired.filter { $0.value.inode == end.inode && $0.value.offset > end.offset }
-        appLog?.acknowledge(end)
-    }
-
     /// Answers every request the lost connection left waiting. wheeld may hold any of them already
     /// and run it later, so none is called undone.
     private func abandon() {
         let lost = unanswered.sorted { $0.key < $1.key }
         unanswered = [:]
+        askedAt = [:]
         guard !lost.isEmpty else { return }
         log?("unanswered when the connection dropped: \(lost.map { "`\($0.value)` \($0.key)" }.joined(separator: ", "))")
         for (id, _) in lost {
@@ -445,7 +332,6 @@ public final class DaemonClient {
     /// connection that looks the same, and each further one counts against wheeld's wrong-token limit.
     private func fail(_ gen: Int, _ reason: String, refused: Bool = false) {
         guard gen == generation else { return }
-        resetLogRequests()
         refusals = refused ? refusals + 1 : 0
         let giveUp = refusals >= 2
         if giveUp {
