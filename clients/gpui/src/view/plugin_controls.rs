@@ -206,15 +206,24 @@ impl Draw<'_> {
                     // A layer over the first records where it drew, so the native embeds under it are cut there.
                     let el = match self.host.overlays.get(&k.id) {
                         Some(o) => {
-                            let (bounds, drawn) = (o.bounds.clone(), o.drawn.clone());
+                            let (bounds, drawn, radius) = (o.bounds.clone(), o.drawn.clone(), o.radius.clone());
                             // An `offset` moves the layer's drawing but not its layout frame, which is where this mark sits.
                             let (dx, dy) = super::plugin_embeds::layer_offset(k);
+                            let corner = super::plugin_embeds::layer_radius(k);
                             let client = cx.entity().downgrade();
                             let mark = gpui::canvas(move |b, _, cx| {
                                 if let Some(c) = client.upgrade() {
                                     drawn.set(Some(c.read(cx).frames));
                                 }
-                                bounds.set([f32::from(b.origin.x) + dx, f32::from(b.origin.y) + dy, f32::from(b.size.width), f32::from(b.size.height)]);
+                                let now = [f32::from(b.origin.x) + dx, f32::from(b.origin.y) + dy, f32::from(b.size.width), f32::from(b.size.height)];
+                                // The native views under it are cut where this frame drew it, which they learn on the next frame: ask for it.
+                                if bounds.get() != now || radius.get() != corner {
+                                    bounds.set(now);
+                                    radius.set(corner);
+                                    cx.defer(move |cx| {
+                                        client.update(cx, |_, cx| cx.notify()).ok();
+                                    });
+                                }
                             }, |_, _, _, _| ()).absolute().top_0().left_0().size_full();
                             // The wrapper takes the width its layer would, so a layer that fills the stack's width still does.
                             let wrap = div().relative().flex().flex_col();

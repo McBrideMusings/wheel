@@ -79,6 +79,8 @@ pub struct SlotIvars {
     holes: RefCell<Vec<NSRect>>,
     /// The cards over the slot as GPUI placed them (x, y, w, h from the window's top left).
     holes_top: RefCell<Vec<[f64; 4]>>,
+    /// The corner radius of each of `holes_top`, in points (0, or missing, is square): the picture shows in a rounded hole's corners.
+    radii: RefCell<Vec<f64>>,
     /// How many rects the mask keeps: 1 with no hole over the slot.
     shown: Cell<usize>,
     /// The slot's page is as tall as its document, so a scroll over it scrolls the GPUI page around it.
@@ -157,11 +159,12 @@ impl Slot {
         this
     }
 
-    /// Cut `rects` (the root's coordinates) out of the slot.
-    fn cut(&self, rects: &[NSRect]) {
+    /// Cut `rects` (the root's coordinates, each with its corner radius) out of the slot.
+    fn cut(&self, rects: &[(NSRect, f64)]) {
         let superview = unsafe { self.superview() };
         let bounds = self.bounds();
-        let holes: Vec<NSRect> = rects.iter().map(|r| self.convertRect_fromView(*r, superview.as_deref())).filter(|h| intersection(*h, bounds).is_some()).collect();
+        let cuts: Vec<(NSRect, f64)> = rects.iter().map(|(r, radius)| (self.convertRect_fromView(*r, superview.as_deref()), *radius)).filter(|(h, _)| intersection(*h, bounds).is_some()).collect();
+        let holes: Vec<NSRect> = cuts.iter().map(|(h, _)| *h).collect();
         let left = remainder(bounds, &holes);
         *self.ivars().holes.borrow_mut() = holes;
         self.ivars().shown.set(left.len());
@@ -169,6 +172,25 @@ impl Slot {
         for r in &left {
             // SAFETY: a null transform adds the rect as it is.
             unsafe { CGMutablePath::add_rect(Some(&path), std::ptr::null(), *r) };
+        }
+        // A rounded hole gives back the four slivers between its rect's corners and its arcs.
+        for (h, radius) in &cuts {
+            let r = radius.min(h.size.width / 2.).min(h.size.height / 2.);
+            if r <= 0. {
+                continue;
+            }
+            const K: f64 = 0.552_284_75;
+            let (x0, y0, x1, y1) = (h.origin.x, h.origin.y, h.origin.x + h.size.width, h.origin.y + h.size.height);
+            // Each corner: its point, and the direction into the hole along x and y.
+            for (cx, cy, sx, sy) in [(x0, y0, 1., 1.), (x1, y0, -1., 1.), (x0, y1, 1., -1.), (x1, y1, -1., -1.)] {
+                // SAFETY: a null transform adds the points as they are.
+                unsafe {
+                    CGMutablePath::move_to_point(Some(&path), std::ptr::null(), cx, cy);
+                    CGMutablePath::add_line_to_point(Some(&path), std::ptr::null(), cx + sx * r, cy);
+                    CGMutablePath::add_curve_to_point(Some(&path), std::ptr::null(), cx + sx * r * (1. - K), cy, cx, cy + sy * r * (1. - K), cx, cy + sy * r);
+                }
+                CGMutablePath::close_subpath(Some(&path));
+            }
         }
         let mask = CAShapeLayer::new();
         mask.setPath(Some(&path));
@@ -312,8 +334,9 @@ impl PaneHost {
     }
 
     /// What is cut out of `slot`: the overlay's rect and the cards over it, in the root's coordinates.
-    fn cuts(&self, slot: &Slot) -> Vec<NSRect> {
-        self.overlay.get().into_iter().chain(slot.ivars().holes_top.borrow().iter().map(|a| self.rect_from_top(*a))).collect()
+    fn cuts(&self, slot: &Slot) -> Vec<(NSRect, f64)> {
+        let radii = slot.ivars().radii.borrow();
+        self.overlay.get().into_iter().map(|r| (r, 0.)).chain(slot.ivars().holes_top.borrow().iter().enumerate().map(|(i, a)| (self.rect_from_top(*a), radii.get(i).copied().unwrap_or(0.)))).collect()
     }
 
     /// The WKWebView a slot holds, made here or by the pane host.
@@ -357,6 +380,15 @@ impl Host for PaneHost {
         if let Some(map) = self.maps.borrow_mut().get_mut(pane) {
             map.look();
         }
+    }
+
+    fn hole_radii(&self, pane: &str, radii: &[f64]) {
+        let Some(slot) = self.slots.borrow().get(pane).cloned() else { return };
+        if *slot.ivars().radii.borrow() == radii {
+            return;
+        }
+        *slot.ivars().radii.borrow_mut() = radii.to_vec();
+        slot.cut(&self.cuts(&slot));
     }
 
     fn overlay(&self, rect: Option<[f64; 4]>) {
