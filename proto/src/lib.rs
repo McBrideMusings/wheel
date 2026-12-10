@@ -15,6 +15,7 @@ mod finder;
 #[cfg(feature = "hosts")]
 pub mod hosts;
 mod ops;
+pub mod pane_ref;
 #[cfg(feature = "tls")]
 pub mod net;
 #[cfg(feature = "pairing")]
@@ -3292,6 +3293,9 @@ pub enum ServerMsg {
         /// for any other pane.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         login: Option<PaneLogin>,
+        /// The block another agent reads to reach this pane ([`pane_ref::PaneRef::block`]).
+        #[serde(default)]
+        reference: String,
     },
     /// The panes of a `pane_running` that hold a running process; empty when closing them all
     /// stops nothing.

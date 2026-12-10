@@ -244,6 +244,12 @@ fn credentials_dir(list: &Path) -> PathBuf {
         .join("credentials")
 }
 
+/// Whether `selector` names this machine's wheeld: `local`, or the id in `$WHEEL_SERVER_ID` that
+/// wheeld puts in every pane's environment, which is the id a pane reference carries.
+pub fn is_local(selector: &str) -> bool {
+    selector == LOCAL || std::env::var("WHEEL_SERVER_ID").is_ok_and(|id| !id.is_empty() && id == selector)
+}
+
 /// The value `--server` was given on the command line, read before clap parses so a remote
 /// server's command never takes a default from this machine's `WHEEL_PANE` or `WHEEL_SPACE`.
 pub fn selector_in(args: &[String]) -> Option<String> {
@@ -265,6 +271,16 @@ pub fn selector_in(args: &[String]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_is_the_word_or_this_wheelds_own_id_and_never_an_empty_one() {
+        assert!(is_local(LOCAL));
+        std::env::set_var("WHEEL_SERVER_ID", "abc");
+        assert!(is_local("abc") && !is_local("abd"));
+        std::env::set_var("WHEEL_SERVER_ID", "");
+        assert!(!is_local(""));
+        std::env::remove_var("WHEEL_SERVER_ID");
+    }
 
     #[test]
     fn the_app_takes_only_ssh_and_tailnet_addresses_without_a_device() {

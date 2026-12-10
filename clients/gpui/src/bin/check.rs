@@ -10058,9 +10058,11 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     let shown_fields: Vec<(String, String)> = info_open["pane_info"]["fields"].as_array().into_iter().flatten().map(|f| (f["label"].as_str().unwrap_or_default().to_owned(), f["value"].as_str().unwrap_or_default().to_owned())).collect();
     ensure!(shown_fields == cli_fields, "the popover lists {shown_fields:?}, wheel pane info {cli_fields:?}");
     draw(window, Some(output.join("client-pane-info.png")), cx)?;
-    window.update(cx, |c, _, cx| c.copy_info_field(0, cx))?;
+    window.update(cx, |c, _, cx| c.copy_info_reference(cx))?;
     let copied = window.update(cx, |c, _, cx| (cx.read_from_clipboard().and_then(|i| i.text()), c.pane_info_json()["copied"].clone()))?;
-    ensure!(copied.0.as_deref() == Some(cli_fields[0].1.as_str()) && copied.1 == cli_fields[0].0.as_str(), "copying {} put {:?} on the clipboard ({})", cli_fields[0].0, copied.0, copied.1);
+    let cli_reference = serde_json::from_str::<Value>(&cli_info)?["reference"].as_str().unwrap_or_default().to_owned();
+    ensure!(!cli_reference.is_empty() && cli_reference.starts_with("wheel-pane: "), "wheel pane info gave no pane reference: {cli_info}");
+    ensure!(copied.0.as_deref() == Some(cli_reference.as_str()) && copied.1 == true, "the copy button put {:?} on the clipboard ({}), wheel pane info says {cli_reference:?}", copied.0, copied.1);
     let (code, _) = call!("POST", "/key?keys=escape");
     ensure!(code == 200 && state!()["pane_info"].is_null(), "Esc left the Pane info popover open");
     // Reset, it is Pane Info in the ⋯ menu and the bar leaves it out; the menu item opens it.
@@ -10074,7 +10076,7 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     until!("the menu item opening the Pane info popover", |s: &Value| s["pane_info"]["pane"] == grid_a.as_str() && s["pane_info"]["fields"].is_array());
     let (code, _) = call!("POST", "/key?keys=escape");
     ensure!(code == 200 && state!()["pane_info"].is_null(), "Esc left the Pane info popover open");
-    header_report["info"] = json!({"fields": cli_fields.len(), "copied": copied.1, "menu_item": info_item["title"]});
+    header_report["info"] = json!({"fields": cli_fields.len(), "copied": copied.1.clone(), "menu_item": info_item["title"]});
     // Copy pane image (wheel-ynjo.8.4.3): the header's camera by a real press puts a PNG of the
     // pane on the clipboard and posts "Copied <pane> as an image", which goes 3 s later; it is in
     // the bar by default, and set to the ⋯ menu it is Copy Pane Image there and copies the same way.

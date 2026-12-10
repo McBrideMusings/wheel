@@ -345,7 +345,7 @@ def fixture():
 
         daemon = start()
         try:
-            space = cli('space', 'new', str(project)).splitlines()[-1]
+            space = cli('space', 'new', '--dir', str(project)).splitlines()[-1]
             web = tree(space)['root']['id']
             cli('pane', 'kind', web, 'web', '--artifact', 'fixture-html')
             term_pane = cli('pane', 'split', web, 'right').splitlines()[-1]
@@ -384,12 +384,12 @@ def fixture():
             second_dir = root / 'project2'
             second_dir.mkdir()
             second_session = cli('session', 'new', 'Second').splitlines()[-1]
-            second_space = cli('space', 'new', str(second_dir), '--name', 'other', '--session', second_session).splitlines()[-1]
+            second_space = cli('space', 'new', '--dir', str(second_dir), '--name', 'other', '--session', second_session).splitlines()[-1]
             env.update(WHEEL_CLIENT_SECOND_SESSION=second_session, WHEEL_CLIENT_SECOND_SPACE=second_space)
             # A third session holds one space on the plugins project with one empty pane, which the check
             # moves through each of `PLUGIN_PANES` as a plugin pane.
             plugins_session = cli('session', 'new', 'Plugins').splitlines()[-1]
-            plugins_space = cli('space', 'new', str(plugins_dir), '--name', 'plugins', '--session', plugins_session).splitlines()[-1]
+            plugins_space = cli('space', 'new', '--dir', str(plugins_dir), '--name', 'plugins', '--session', plugins_session).splitlines()[-1]
             env.update(WHEEL_CLIENT_PLUGINS_SESSION=plugins_session, WHEEL_CLIENT_PLUGINS_PANE=tree(plugins_space)['root']['id'], WHEEL_CLIENT_PLUGIN_PANES=json.dumps(PLUGIN_PANES), WHEEL_CLIENT_TALL_ROWS=str(TALL_ROWS))
             env.update(WHEEL_URL=url, WHEEL_TOKEN_FILE=str(token), WHEEL_CLIENT_SPACE=space, WHEEL_CLIENT_CLI=str(root / 'wheel'), WHEEL_CLIENT_MARKERS=json.dumps(markers),
                        WHEEL_CLIENT_AGENT_PANE=agent_pane, WHEEL_CLIENT_AGENT=started['agent'], WHEEL_CLIENT_HTML=str(page), WHEEL_CLIENT_PAGES=str(pages))
