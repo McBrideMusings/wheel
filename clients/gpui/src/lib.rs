@@ -1,5 +1,5 @@
 //! Wheel's GPUI client: a window over wheeld, drawn in Rust.
-pub use wheel_gpui_core::{artifact_page, cards, chat_links, command_palette, composer, conversations, crash_guard, daemon, debug, dictation, earlier, focus, footer, grid_drop, header, layout, link_menu, markdown, menubar, motion, native, pairing, pane_header, pane_picker, perms, popped, procs, racks, running, server, servers, settings, sidebar, speech_models, speech_settings, spoken, strip, switcher, tab_icons, toasts, transcript, tray, view_pins, voice, windows};
+pub use wheel_gpui_core::{applog, artifact_page, cards, chat_links, command_palette, composer, conversations, crash_guard, daemon, debug, dictation, earlier, focus, footer, grid_drop, header, layout, link_menu, markdown, menubar, motion, native, pairing, pane_header, pane_picker, perms, popped, procs, racks, running, server, servers, settings, sidebar, speech_models, speech_settings, spoken, strip, switcher, tab_icons, toasts, transcript, tray, view_pins, voice, windows};
 pub mod actions;
 pub mod appkit;
 pub mod browser;
@@ -805,7 +805,7 @@ pub fn switch_server(cx: &mut App, window: view::ClientWindow, endpoint: daemon:
             window.update(cx, |current, _, _| current.await_switch(&server))
         };
         if let Err(e) = shown {
-            eprintln!("wheel-gpui: switch to {server}: {e:#}");
+            wheel_gpui_core::say!(wheel_gpui_core::applog::area::APP, "switch to {server}: {e:#}");
         }
         return;
     }
@@ -821,7 +821,7 @@ pub fn switch_server(cx: &mut App, window: view::ClientWindow, endpoint: daemon:
         .and_then(|()| window.update(cx, |current, _, _| current.await_switch(&server)));
     match made {
         Ok(()) => pump(cx, window, client, incoming),
-        Err(e) => eprintln!("wheel-gpui: switch to {server}: {e:#}"),
+        Err(e) => wheel_gpui_core::say!(wheel_gpui_core::applog::area::APP, "switch to {server}: {e:#}"),
     }
 }
 
@@ -1063,7 +1063,7 @@ enum Reach {
 /// Open the windows `saved` says launch opens.
 pub fn open_saved(cx: &mut App, endpoint: daemon::Endpoint, space: Option<String>, hidden: bool, saved: &saved::Saved) -> Result<Vec<view::ClientWindow>> {
     let plan = saved.launch_plan();
-    eprintln!("wheel-gpui: launch opens {} window(s), restore windows at launch {}", plan.len(), if saved.restore { "on" } else { "off" });
+    wheel_gpui_core::say!(wheel_gpui_core::applog::area::APP, "launch opens {} window(s), restore windows at launch {}", plan.len(), if saved.restore { "on" } else { "off" });
     // A window saved on a paired wheeld opens on it again. One whose wheeld is turned off or has
     // no readable credential, or when the list itself cannot be read, stays closed and stays in
     // the file; one whose wheeld is no longer paired stays closed and leaves it.
@@ -1073,23 +1073,23 @@ pub fn open_saved(cx: &mut App, endpoint: daemon::Endpoint, space: Option<String
         let paired = match &paired {
             Ok(paired) => paired,
             Err(e) => {
-                eprintln!("wheel-gpui: a saved window on {id} stays closed: {e:#}");
+                wheel_gpui_core::say!(wheel_gpui_core::applog::area::APP, "a saved window on {id} stays closed: {e:#}");
                 return Reach::Hold;
             }
         };
         match paired.iter().find(|s| &s.id == id) {
             None => {
-                eprintln!("wheel-gpui: a saved window on {id} is dropped: that wheeld is not paired");
+                wheel_gpui_core::say!(wheel_gpui_core::applog::area::APP, "a saved window on {id} is dropped: that wheeld is not paired");
                 Reach::Drop
             }
             Some(s) if !s.enabled => {
-                eprintln!("wheel-gpui: a saved window on {id} stays closed: that wheeld is turned off");
+                wheel_gpui_core::say!(wheel_gpui_core::applog::area::APP, "a saved window on {id} stays closed: that wheeld is turned off");
                 Reach::Hold
             }
             Some(s) => match servers::endpoint(s, None) {
                 Ok(endpoint) => Reach::Open(Box::new(endpoint)),
                 Err(e) => {
-                    eprintln!("wheel-gpui: a saved window on {id} stays closed: {e:#}");
+                    wheel_gpui_core::say!(wheel_gpui_core::applog::area::APP, "a saved window on {id} stays closed: {e:#}");
                     Reach::Hold
                 }
             },

@@ -1258,7 +1258,7 @@ impl Client {
                 let rename = self.rename.as_mut().unwrap();
                 rename.error = None;
                 rename.req = Some(req);
-                self.log(format!("rename pane {pane} to {name:?}"));
+                self.log_local(format!("rename pane {pane} to {name:?}"));
                 self.send(&ClientMsg::PaneRename { req: Some(req), pane, name });
             }
             Ok(name) => {
@@ -1271,7 +1271,7 @@ impl Client {
                 let rename = self.rename.as_mut().unwrap();
                 rename.error = None;
                 rename.req = Some(req);
-                self.log(format!("rename space {space} to {name}"));
+                self.log_local(format!("rename space {space} to {name}"));
                 self.send(&ClientMsg::SpaceRename { req: Some(req), space, name });
             }
         }

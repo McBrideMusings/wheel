@@ -284,7 +284,7 @@ impl Client {
         }
     }
     fn answer_probe(&mut self, key: (String, String), resolved: &str, found: bool) {
-        self.log(format!("link file {} in {}: {}", key.1, key.0, if found { resolved } else { "missing" }));
+        self.log_local(format!("link file {} in {}: {}", key.1, key.0, if found { resolved } else { "missing" }));
         let answer = if found { Probe::Found(resolved.to_owned()) } else { Probe::Missing };
         // The same answer again (a re-ask after a row) changes nothing a link shows.
         if self.links.probes.borrow_mut().insert(key.clone(), answer.clone()).as_ref() != Some(&answer) {
@@ -373,7 +373,7 @@ impl Client {
     /// Do what a click on `address` in `agent`'s chat does with `keys` held.
     pub(super) fn open_link(&mut self, agent: &str, address: &str, keys: Held, cx: &mut Context<Self>) {
         let Some(target) = Target::from_address(address) else {
-            self.log(format!("link from {agent}: {address} is no link"));
+            self.log_local(format!("link from {agent}: {address} is no link"));
             return;
         };
         let place = self.agent_place(agent);
@@ -448,7 +448,7 @@ impl Client {
             }
             Target::System(url) => system_open(self, url, &mut record, cx),
         }
-        self.log(format!("link from {agent}: {record}"));
+        self.log_local(format!("link from {agent}: {record}"));
         self.links.last = Some(record);
     }
     /// A file card's button on `address` in `agent`'s chat: Reveal in Finder selects the file in
@@ -459,7 +459,7 @@ impl Client {
         let path = in_dir(self.agent_place(agent).as_ref().map(|p| p.2.as_str()), path);
         let mut record = json!({"agent": agent, "address": address, "card": true});
         self.open_wheeld_file(FileAt::Path(path), if reveal { How::Reveal } else { How::Default }, &mut record, cx);
-        self.log(format!("link card from {agent}: {record}"));
+        self.log_local(format!("link card from {agent}: {record}"));
         self.links.last = Some(record);
     }
     /// A link that leaves pane `pane`'s page (`BrowserEvent::Link`), clicked with `keys` held: it
@@ -468,7 +468,7 @@ impl Client {
     /// system.
     pub(super) fn open_page_link(&mut self, pane: &str, url: &str, keys: Held, cx: &mut Context<Self>) {
         let Some((space, kind)) = self.spaces.iter().find_map(|s| s.all().find(|l| l.id == pane).map(|l| (s.id.clone(), l.kind.clone()))) else {
-            self.log(format!("page link from {pane}, which no space holds: {url}"));
+            self.log_local(format!("page link from {pane}, which no space holds: {url}"));
             return;
         };
         let settings = self.link_settings(Some(&space));
@@ -495,7 +495,7 @@ impl Client {
             let (pane, url) = (pane.to_owned(), url.to_owned());
             self.send_layout(|req| ClientMsg::PaneOpen { req: Some(req), pane, dir: Some(wheel_proto::Dir::Right), url: Some(url), home: None, artifact: None, scope: None, focus: false, site: None });
         }
-        self.log(format!("page link from {pane}: {record}"));
+        self.log_local(format!("page link from {pane}: {record}"));
         self.links.last = Some(record);
     }
 }

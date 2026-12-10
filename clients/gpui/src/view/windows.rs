@@ -106,7 +106,7 @@ impl Client {
     pub fn set_window_name(&mut self, name: Option<String>) {
         let name = name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
         if self.win.window_name != name {
-            self.log(format!("window {} named {}", self.short_id(), name.as_deref().unwrap_or("(none)")));
+            self.log_local(format!("window {} named {}", self.short_id(), name.as_deref().unwrap_or("(none)")));
             self.win.window_name = name;
         }
         self.publish();
@@ -148,7 +148,7 @@ impl Client {
                 }
                 let session = session.clone();
                 if self.sessions.iter().any(|s| s.id == session && s.name != name) {
-                    self.log(format!("rename session {session} to {name}"));
+                    self.log_local(format!("rename session {session} to {name}"));
                     self.send_layout(|req| ClientMsg::SessionRename { req: Some(req), session, name });
                 }
             }
@@ -464,7 +464,7 @@ impl Client {
         match result {
             Ok(name) => {
                 self.name_edit = None;
-                self.log(format!("add host: added {name}"));
+                self.log_local(format!("add host: added {name}"));
                 self.sync_overlay();
             }
             Err(error) => {

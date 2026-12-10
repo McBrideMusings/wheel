@@ -229,7 +229,18 @@ mod tests {
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
-    fn CGSGetRegionBounds(region: *const c_void, bounds: *mut NSRect) -> i32;
+    fn CGSGetRegionBounds(region: *const CGSRegionObject, bounds: *mut NSRect) -> i32;
+}
+
+/// CoreGraphics' opaque region. Declared so a `msg_send!` that returns a pointer to it carries the
+/// encoding AppKit's selector has (`^{CGSRegionObject=}`); a debug build checks it and `*const c_void` fails the check.
+#[repr(C)]
+struct CGSRegionObject {
+    _opaque: [u8; 0],
+}
+// SAFETY: matches the CGSRegionObject struct AppKit's `_regionForOpaqueViewsBlockingDraggableFrame:` returns a pointer to.
+unsafe impl objc2::RefEncode for CGSRegionObject {
+    const ENCODING_REF: objc2::Encoding = objc2::Encoding::Pointer(&objc2::Encoding::Struct("CGSRegionObject", &[]));
 }
 
 /// The strip AppKit would drag the window from (window points, y up; empty for a window it never
@@ -252,7 +263,7 @@ pub fn title_bar_left_to_app(ptr: *mut c_void) -> Option<(bool, [f64; 4])> {
         // A window AppKit never drags (not movable, or full screen) leaves the strip to the app.
         return Some((true, at));
     }
-    let region: *const c_void = unsafe { msg_send![&*window, _regionForOpaqueViewsBlockingDraggableFrame: strip] };
+    let region: *const CGSRegionObject = unsafe { msg_send![&*window, _regionForOpaqueViewsBlockingDraggableFrame: strip] };
     if region.is_null() {
         return Some((false, at));
     }

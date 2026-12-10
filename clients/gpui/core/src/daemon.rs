@@ -399,6 +399,8 @@ impl UpBatch {
 }
 
 /// Pause between attempts: doubles from the first to the last, then stays.
+/// Ops sent with no `req` that are traffic, not actions: the app log carries none of them.
+const QUIET_OPS: &[&str] = &["status", "term_resize", "term_input", "term_detach", "usage", "agent_wait", "render_offer", "window_offer", "render_refused", "artifact_state", "pane_report", "pane_report_context", "pane_console", "inspected", "artifact_data"];
 const BACKOFF: [Duration; 4] = [Duration::from_millis(250), Duration::from_millis(500), Duration::from_secs(1), Duration::from_secs(2)];
 
 /// One wheeld's connection, which every window showing that wheeld's sessions subscribes to.
@@ -445,8 +447,47 @@ struct Hub {
     announced: Option<String>,
     /// The last outage, told again to a subscriber that joins during it.
     outage: Option<Event>,
+    /// Requests sent on this socket and not answered yet, by the `req` they went out with: the op,
+    /// the pane it named and when it left. Their answers become `request` lines in the app log.
+    asked: std::collections::HashMap<u64, (String, Option<String>, std::time::Instant)>,
+    /// The key this connection's lines carry: the wheeld's id, or `local`.
+    server: String,
+    /// Failed tries since the link was last up.
+    tries: usize,
 }
 impl Hub {
+    /// Whether a connection line is worth shipping: the first few tries, then one in thirty, so a
+    /// wheeld that stays down for days leaves a trail and not a flood.
+    fn chatty(&self) -> bool {
+        self.tries < 5 || self.tries % 30 == 0
+    }
+    /// A frame about to go out: remember it when an answer is due, else log it unless it is traffic.
+    fn asked(&mut self, text: &str) {
+        let Some((op, pane, req)) = crate::applog::frame_summary(text) else { return };
+        match req {
+            Some(req) => {
+                self.asked.insert(req, (op, pane, std::time::Instant::now()));
+            }
+            None if !QUIET_OPS.contains(&op.as_str()) => crate::applog::info(crate::applog::area::NET, &crate::applog::request_line(&self.server, &op, pane.as_deref(), "sent", 0)),
+            None => {}
+        }
+    }
+    /// A frame from wheeld: when it answers a request, log how that ended.
+    fn answered(&mut self, message: &ServerMsg) {
+        let Some(req) = message.req() else { return };
+        let Some((op, pane, since)) = self.asked.remove(&req) else { return };
+        let (outcome, level) = match message {
+            ServerMsg::Error { message, .. } => (format!("ok=false err={}", message.chars().take(160).collect::<String>().replace(' ', "_")), crate::applog::Level::Warning),
+            _ => ("ok=true".to_owned(), crate::applog::Level::Info),
+        };
+        crate::applog::log(level, crate::applog::area::NET, &crate::applog::request_line(&self.server, &op, pane.as_deref(), &outcome, since.elapsed().as_millis()));
+    }
+    /// The socket ended: the requests it never answered are logged as lost.
+    fn lost_requests(&mut self) {
+        for (_, (op, pane, since)) in self.asked.drain() {
+            crate::applog::warn(crate::applog::area::NET, &crate::applog::request_line(&self.server, &op, pane.as_deref(), "ok=false err=the_link_ended_before_wheeld_answered", since.elapsed().as_millis()));
+        }
+    }
     /// A subscriber whose events are gone leaves through the router, so wheeld lets go of what
     /// only it held ([`crate::route::Router::gone`]).
     fn tell(&mut self, n: u32, event: Event) {
@@ -526,7 +567,10 @@ fn take(hub: &mut Hub, out: Out, live: Option<(&mut Socket, &wheel_proto::Offer,
                 return Ok(());
             }
             match hub.router.outgoing(n, &text) {
-                crate::route::Outgoing::Send(text) => write(ws, unsent, text)?,
+                crate::route::Outgoing::Send(text) => {
+                    hub.asked(&text);
+                    write(ws, unsent, text)?
+                }
                 crate::route::Outgoing::Hold => {}
                 crate::route::Outgoing::Answer(message) => hub.tell(n, Event::Message(message)),
             }
@@ -571,17 +615,28 @@ fn would_block(e: &tungstenite::Error) -> bool {
 }
 
 fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::unix::net::UnixStream) {
-    let mut hub = Hub { router: crate::route::Router::default(), up: None, announced: None, outage: None };
+    let mut hub = Hub { router: crate::route::Router::default(), up: None, announced: None, outage: None, asked: Default::default(), server: first.server().to_owned(), tries: 0 };
     let (mut endpoint, mut failures) = (first, 0usize);
     // A remote wheeld that is unpaired or turned off is not dialled again with its old credential.
     let mut paused = false;
     loop {
         // A remote whose attempt never came up tries its next address on the next round.
         let mut advance = false;
+        hub.tries = failures;
         match if paused { None } else { Some(session(&endpoint, outgoing, woken, &mut hub)) } {
             None => {}
             Some(Ended::ClientGone) => return,
             Some(Ended::Lost { was_up, reason }) => {
+                hub.lost_requests();
+                let (area, how) = (crate::applog::area::NET, if was_up { "closed" } else { "not opened" });
+                let why = match &reason {
+                    Event::Down(why) => why.clone(),
+                    Event::Incompatible { server, client } => format!("compat level {server} on wheeld, {client} in this app"),
+                    _ => String::new(),
+                };
+                if hub.chatty() {
+                    crate::applog::warn(area, &format!("link server={} {how} after {failures} failed tries: {why}", hub.server));
+                }
                 advance = !was_up;
                 hub.up = None;
                 if was_up {
@@ -604,7 +659,12 @@ fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::u
             }
         }
         // Joins and leaves that came while the socket was down still count.
-        std::thread::sleep(BACKOFF[failures.min(BACKOFF.len() - 1)]);
+        let pause = BACKOFF[failures.min(BACKOFF.len() - 1)];
+        hub.tries = failures + 1;
+        if hub.chatty() {
+            crate::applog::info(crate::applog::area::NET, &format!("reconnect server={} try={} wait_ms={}", hub.server, failures + 1, pause.as_millis()));
+        }
+        std::thread::sleep(pause);
         failures += 1;
         loop {
             match outgoing.try_recv() {
@@ -620,6 +680,7 @@ fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::u
             Ok(fresh) => endpoint = fresh,
             Err(error) => {
                 paused = endpoint.remote.is_some();
+                crate::applog::error(crate::applog::area::NET, &format!("reconnect server={} cannot read its endpoint{}: {error:#}", hub.server, if paused { " (paused, not dialled again until paired)" } else { "" }));
                 if hub.announced.as_deref() != Some("down") {
                     hub.announced = Some("down".to_owned());
                     let why = format!("{error:#}");
@@ -662,6 +723,10 @@ fn session(endpoint: &Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os:
         _ => endpoint,
     };
     let pin = endpoint.remote.as_ref().map(|r| r.fingerprint.as_str()).filter(|f| !f.is_empty());
+    let route = endpoint.remote.as_ref().map_or("local".to_owned(), |r| format!("{:?}", r.route));
+    if hub.chatty() {
+        crate::applog::info(crate::applog::area::NET, &format!("dial server={} route={route} pinned={}", hub.server, pin.is_some()));
+    }
     let mut ws = match socket(&endpoint.ws, pin) {
         Ok(ws) => ws,
         Err(error) => return lost(false, unopened(&error, endpoint, crate::servers::enroll_tailnet)),
@@ -745,6 +810,7 @@ fn session(endpoint: &Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os:
                     };
                     if let Some(fresh) = fresh {
                         if let Err(mismatch) = fresh.check() {
+                            crate::applog::error(crate::applog::area::NET, &format!("handshake server={} refused: wheeld is at compat level {}, this app at {}", hub.server, mismatch.server, mismatch.client));
                             return Ended::Lost { was_up: offer.is_some(), reason: Event::Incompatible { server: mismatch.server, client: mismatch.client } };
                         }
                         let first = offer.is_none();
@@ -755,6 +821,7 @@ fn session(endpoint: &Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os:
                             {
                                 eprintln!("wheel: keeping which address answered for {}: {error:#}", remote.id);
                             }
+                            crate::applog::info(crate::applog::area::NET, &format!("handshake server={} up: compat={} protocol={} ops={}", hub.server, offer.as_ref().map_or(0, |o| o.compat), offer.as_ref().map_or(0, |o| o.protocol), offer.as_ref().map_or(0, |o| o.ops.len())));
                             hub.up = Some(endpoint.clone());
                             hub.outage = None;
                             hub.announced = None;
@@ -764,6 +831,7 @@ fn session(endpoint: &Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os:
                         continue;
                     }
                     let Some(message) = message else { continue };
+                    hub.answered(&message);
                     for (n, message) in hub.router.incoming(message, &t) {
                         hub.tell(n, Event::Message(Box::new(message)));
                     }

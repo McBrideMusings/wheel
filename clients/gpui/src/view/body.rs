@@ -69,6 +69,7 @@ impl Bodies {
         self.seen.extend(self.inner.get(pane).into_iter().flatten().cloned());
         let client = cx.weak_entity();
         let entity = self.views.entry(pane.to_owned()).or_insert_with(|| {
+            wheel_gpui_core::applog::info(wheel_gpui_core::applog::area::UI, &format!("pane {pane}: body built ({})", if page.is_some() { "page" } else { "chat" }));
             let pane = pane.to_owned();
             cx.new(|_| PaneBody { client, pane })
         });

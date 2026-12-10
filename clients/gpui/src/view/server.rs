@@ -137,6 +137,7 @@ fn tick(cx: &mut App) {
 impl Server {
     fn note(&mut self, line: String) {
         eprintln!("wheel-gpui: {line}");
+        wheel_gpui_core::applog::info(wheel_gpui_core::applog::area::APP, &line);
         self.log.push(line);
         if self.log.len() > 200 {
             self.log.remove(0);

@@ -13,6 +13,12 @@ use wheel_gpui::daemon::*;
 fn main() -> Result<()> {
     let (mut url, mut token_file, mut space) = (None::<String>, std::env::var_os("WHEEL_TOKEN_FILE").map(PathBuf::from), None);
     let mut hidden = std::env::var("WHEEL_HIDDEN").is_ok_and(|v| v == "1");
+    // Before anything can fail: the app log carries every line of this run, panics included.
+    if let Err(error) = wheel_gpui::applog::init() {
+        eprintln!("wheel-gpui: the app log is off: {error}");
+    }
+    wheel_gpui::applog::log_panics();
+    wheel_gpui::applog::info(wheel_gpui::applog::area::APP, &format!("start pid={} args={}", std::process::id(), std::env::args().skip(1).filter(|a| a.starts_with("--")).collect::<Vec<_>>().join(" ")));
     let debug_port = std::env::var("WHEEL_DEBUG_PORT").ok().map(|p| p.parse::<u16>().map_err(|_| anyhow::anyhow!("WHEEL_DEBUG_PORT must be a port number, not {p:?}"))).transpose()?;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {

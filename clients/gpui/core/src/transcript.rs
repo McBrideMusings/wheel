@@ -162,6 +162,9 @@ impl Transcript {
                 for event in events {
                     self.event(&event.event);
                 }
+                crate::applog::info(crate::applog::area::CHAT, &format!(
+                    "transcript {agent}: replaced by an attach, {} events in, {} rows drawn from them, state={} context={} attach={}",
+                    events.len(), self.rows.len(), self.state, self.context.map_or("none".to_owned(), |c| format!("{}%", c.percent())), self.attaches));
                 true
             }
             ServerMsg::Agent { agent: a, event } if a == agent => {

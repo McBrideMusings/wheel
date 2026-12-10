@@ -4216,6 +4216,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "logship"
+version = "0.1.0"
+source = "git+https://github.com/McBrideMusings/logship?rev=5ededdbd677ff30be2f278266790314ceba84d1c#5ededdbd677ff30be2f278266790314ceba84d1c"
+dependencies = [
+ "serde_json",
+ "ureq 3.5.2",
+]
+
+[[package]]
 name = "loop9"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9529,6 +9538,7 @@ dependencies = [
  "image",
  "json-patch",
  "libc",
+ "logship",
  "pulldown-cmark",
  "regex",
  "rustls",

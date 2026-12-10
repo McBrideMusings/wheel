@@ -19,6 +19,11 @@ impl Client {
     }
     /// A line for a check to read; the last 200 are kept, as the Mac app's and the pane host's logs are.
     pub fn log(&mut self, line: String) {
+        wheel_gpui_core::applog::info(wheel_gpui_core::applog::area::UI, &line);
+        self.log_local(line);
+    }
+    /// A line for a check to read that never leaves this app: one that quotes a name the person typed or an address.
+    pub fn log_local(&mut self, line: String) {
         self.toast_log.push(line);
         if self.toast_log.len() > 200 {
             self.toast_log.drain(..self.toast_log.len() - 200);
@@ -97,7 +102,7 @@ impl Client {
             }
             ServerMsg::DeviceConnected { name, address, paired, .. } => {
                 self.pairing.device_connected(now_ms(), name, address, *paired);
-                self.log(format!("device {name} connected from {address}, paired={paired}"));
+                self.log_local(format!("device {name} connected from {address}, paired={paired}"));
             }
             ServerMsg::Error { req: Some(req), message, .. } if self.layout_reqs.remove(req) => {
                 self.toast_sources.layout_error = Some(message.clone());

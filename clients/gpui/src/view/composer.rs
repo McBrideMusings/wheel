@@ -562,7 +562,7 @@ impl Client {
             tray.add_file(path);
         }
         self.composer_errors.remove(agent);
-        self.log(format!("attach {} to {agent}", paths.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy()).collect::<Vec<_>>().join(", ")));
+        self.log_local(format!("attach {} to {agent}", paths.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy()).collect::<Vec<_>>().join(", ")));
     }
 
     fn remove_attachment(&mut self, agent: &str, id: u64) {

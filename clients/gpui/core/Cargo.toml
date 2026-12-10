@@ -18,6 +18,8 @@ json-patch = "5.0.0"
 futures = "0.3"
 security-framework = "3"
 tungstenite = { version = "0.30", features = ["__rustls-tls"] }
+# Ships the app's log lines to Loki; off unless an endpoint is configured (applog.rs).
+logship = { git = "https://github.com/McBrideMusings/logship", rev = "5ededdbd677ff30be2f278266790314ceba84d1c" }
 wheel-proto = { path = "../../../proto", features = ["tls", "hosts", "fetch"] }
 # The chat logic the iPhone app shares (ADR-0067).
 wheel-chat = { path = "../../../chat" }

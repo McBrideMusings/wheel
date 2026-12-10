@@ -179,6 +179,7 @@ pub fn reopen(cx: &mut App) {
 impl MenuBar {
     fn log(&mut self, line: String) {
         eprintln!("wheel-gpui: {line}");
+        wheel_gpui_core::applog::info(wheel_gpui_core::applog::area::UI, &format!("menu bar: {line}"));
         self.log.push(line);
         if self.log.len() > 200 {
             self.log.remove(0);

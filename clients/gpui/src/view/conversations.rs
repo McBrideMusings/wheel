@@ -176,6 +176,7 @@ impl Client {
     /// first time it is drawn for an agent; its three card places are always laid out, so the
     /// prompt never moves when the list arrives.
     pub(super) fn empty_conversation(&mut self, pane: &str, agent: &str, cx: &mut Context<Self>) -> gpui::Div {
+        self.note_blank(pane, agent);
         if !self.conversations.recent.contains_key(agent) && self.link == Link::Up {
             let req = self.req();
             self.conversations.begin_recent(req, agent);
@@ -461,3 +462,22 @@ fn styled_reply(t: Text) -> StyledText {
     StyledText::new(t.text).with_highlights(highlights)
 }
 
+
+impl Client {
+    /// Say in the app log, once per change, that an agent pane drew its empty prompt and what the
+    /// client held for it: the state wheeld last sent, how many times an attach replaced the
+    /// rows, the context readout. A blank pane that holds a busy agent or a used context is a
+    /// warning, since the transcript it should show did not arrive or was dropped.
+    fn note_blank(&mut self, pane: &str, agent: &str) {
+        let Some(t) = self.transcripts.get(agent) else { return };
+        let context = t.context.map_or("none".to_owned(), |c| format!("{}%", c.percent()));
+        let facts = format!("state={} attaches={} context={context} earlier={} link={:?} server={}", t.state, t.attaches, self.earlier_len(agent), self.link, self.endpoint.server());
+        if self.blank_logged.get(agent) == Some(&facts) {
+            return;
+        }
+        let suspicious = t.busy() || t.context.is_some_and(|c| c.used > 0);
+        let level = if suspicious { wheel_gpui_core::applog::Level::Warning } else { wheel_gpui_core::applog::Level::Info };
+        wheel_gpui_core::applog::log(level, wheel_gpui_core::applog::area::CHAT, &format!("transcript {agent} in pane {pane}: empty prompt drawn, {facts}{}", if suspicious { " (the agent is busy or has context, yet no rows)" } else { "" }));
+        self.blank_logged.insert(agent.to_owned(), facts);
+    }
+}
