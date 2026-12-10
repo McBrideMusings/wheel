@@ -38,6 +38,8 @@ const TITLE_MIN: f32 = 64.0;
 /// The level a pane menu is opened at for the Browser controls' own menu: Back, Forward, Reload
 /// Page or Stop Loading, and Home (BrowserMenu). It is the level of Close, which no header reaches.
 pub const BROWSER_MENU: u8 = u8::MAX;
+/// The menu the browser row's ⋯ opens: only the controls a narrow row drops.
+pub const BROWSER_MORE: u8 = u8::MAX - 1;
 
 /// The agents whose conversation a pane shows either in a terminal or as a chat.
 const SWITCHABLE_AGENTS: [&str; 2] = ["claude", "codex"];
@@ -231,6 +233,9 @@ impl Client {
         if level == BROWSER_MENU {
             return browser_items("");
         }
+        if level == BROWSER_MORE {
+            return browser_items("").split_off(1);
+        }
         let mut items = vec![];
         if leaf.kind == "browser" && layout.in_menu(Control::Browser, kind, level) {
             items.extend(browser_items("Browser ▸ "));
@@ -407,6 +412,10 @@ impl Client {
         self.open_pane_menu_at(pane, x, y, level);
     }
     /// Open the menu `header_menu` lists for `level`, which may be `BROWSER_MENU`.
+    /// The browser row's ⋯, pressed at (`x`, `y`): its menu hangs under it, right-aligned.
+    pub fn open_browser_more(&mut self, pane: &str, x: f32, y: f32) {
+        self.open_pane_menu_at(pane, x - MENU_W + 13., y + 16., BROWSER_MORE);
+    }
     fn open_pane_menu_at(&mut self, pane: &str, x: f32, y: f32, level: u8) {
         self.close_space_menu();
         self.message_menu = None;

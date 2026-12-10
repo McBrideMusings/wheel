@@ -6552,6 +6552,7 @@ async fn browser_pane(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
     ensure!(window.update(cx, |c, _, _| c.address_edit())?.is_none(), "the field is still being edited after Return");
     let back = window.update(cx, |c, _, _| c.control_bounds(&browser_pane, "browser:back"))?.ok_or_else(|| anyhow::anyhow!("the back button was not drawn"))?;
     ensure!(state_of(cx)?.is_some_and(|s| s.can_go_back), "back is not enabled on page two");
+    ensure!(window.update(cx, |c, _, _| c.control_bounds(&browser_pane, "browser:more"))?.is_none(), "a full-width browser row drew the ⋯");
     press(&native, back);
     let mut back_on_one = false;
     for _ in 0..100 {
