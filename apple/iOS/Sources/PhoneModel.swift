@@ -169,6 +169,8 @@ final class PhoneModel {
     private(set) var filesPanes: [String: FilesPaneModel] = [:]
     /// What `phone.log` last said about each plugin pane, so a line is written only when it changes.
     private var pluginLogged: [String: String] = [:]
+    /// The video streams plugin pages show, read through wheeld's `/stream` relay on this connection.
+    @ObservationIgnored lazy var videoStreams = PhoneVideoStreams { [weak self] target in await self?.client?.socket(at: target) }
     private let pageDaemon = PageDaemon()
     /// The values pushed into the web panes' pages, carried on this app's connection (`page_watch`).
     @ObservationIgnored private lazy var pageFeed = PageFeed(send: { [weak self] in self?.client?.send($0) })
