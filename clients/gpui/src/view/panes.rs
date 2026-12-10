@@ -262,6 +262,7 @@ impl Client {
             // What a narrow row dropped (Forward, Reload or Stop, Home), then the actions that never fit on it.
             let mut items = if self.browser_row_narrow(pane) { browser_items("").split_off(1) } else { vec![] };
             items.push(item("browser:set-home".into(), "Set Current Page as Home".into(), self.browser_state(pane).is_some_and(|s| !s.url.is_empty())));
+            items.push(item("browser:open-external".into(), "Open in Default Browser".into(), self.browser_state(pane).is_some_and(|s| s.url.starts_with("http"))));
             items.extend(self.bookmarks.get(pane).into_iter().flatten().enumerate().map(|(i, b)| item(format!("bookmark:{i}"), b.title.clone(), true)));
             return items;
         }
@@ -375,6 +376,14 @@ impl Client {
                 if let Some(url) = url {
                     self.focus_pane(&pane);
                     self.native.browser(&pane, "open", serde_json::json!({"text": url}));
+                }
+            }
+            "browser:open-external" => {
+                if let Some(url) = self.browser_state(&pane).map(|s| s.url.clone()).filter(|u| u.starts_with("http")) {
+                    self.log(format!("browser {pane}: open in default browser {url}"));
+                    if !self.hidden {
+                        crate::appkit::workspace::open_url_with(&url, "");
+                    }
                 }
             }
             "browser:set-home" => {

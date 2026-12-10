@@ -268,6 +268,10 @@ struct SpaceCarousel: View {
             .accessibilityIdentifier(BrowserButton.forward.accessibilityID)
         Button("Reload", systemImage: BrowserButton.reload.symbol) { model.press(.reload, in: pane) }
             .accessibilityIdentifier(BrowserButton.reload.accessibilityID)
+        if let url = model.browsers[pane].flatMap({ URL(string: $0.address) }), url.scheme?.hasPrefix("http") == true {
+            Button("Open in Default Browser", systemImage: "safari") { UIApplication.shared.open(url) }
+                .accessibilityIdentifier("browser-open-external")
+        }
     }
 
     private func openOverview() {
