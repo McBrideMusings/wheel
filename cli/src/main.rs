@@ -1422,6 +1422,55 @@ enum PaneCommand {
         #[arg(long, value_parser = ["mac", "phone"])]
         on: Option<String>,
     },
+    /// List a browser pane's controls for an agent to drive, as one JSON object: `snapshot` (n),
+    /// `width`, `height`, `elements` `[{id, role, label, frame, offscreen, checked, value}]` and the
+    /// page's visible `text`. An id is `<snapshot>:<k>`; the act commands refuse one from an
+    /// older snapshot with `stale_snapshot`. `--shot <path>` also writes the pane's PNG. Reads the
+    /// main frame only; a cross-origin or nested iframe's controls are not listed.
+    Observe {
+        pane: String,
+        /// Also write the pane's picture to this absolute path.
+        #[arg(long)]
+        shot: Option<String>,
+    },
+    /// Click an element of the latest `observe`: the Mac's mouse events at the middle of its
+    /// visible part, which the page sees as the person's click. Prints `{element, action, detail}`.
+    Click {
+        pane: String,
+        /// An element id from the latest observe, `<snapshot>:<k>`.
+        element: String,
+    },
+    /// Focus an element of the latest `observe` and type text into it, one key event per character.
+    Type {
+        pane: String,
+        element: String,
+        text: String,
+    },
+    /// Focus an element of the latest `observe`, select what it holds and type text over it (an
+    /// empty text clears it).
+    Set {
+        pane: String,
+        element: String,
+        text: String,
+    },
+    /// Press a key in a browser pane: `Enter`, `Tab`, `Escape`, `Backspace`, `Delete`, `Up`, `Down`,
+    /// `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown`, `Space` or one character, with `cmd+`,
+    /// `ctrl+`, `alt+` or `shift+` in front. With `--element` the element takes focus first.
+    Key {
+        pane: String,
+        key: String,
+        #[arg(long)]
+        element: Option<String>,
+    },
+    /// Scroll a browser pane's page, or with `--element` the nearest scrollable parent of an
+    /// element of the latest `observe`, by `dx,dy` CSS pixels (positive scrolls right and down).
+    Scroll {
+        pane: String,
+        /// `dx,dy`, for example `0,600`.
+        by: String,
+        #[arg(long)]
+        element: Option<String>,
+    },
     /// Print a browser pane's document HTML, or the outer HTML of every element a CSS selector
     /// matches. No match fails with "no element matches <selector>".
     Dom {
@@ -4596,6 +4645,22 @@ fn utc(ms: u64) -> String {
     )
 }
 
+/// What a browser pane's page answers to inspect op `action`, as text.
+async fn inspect_text(conn: &mut Conn, pane: &str, action: &str, arg: Option<String>, on: Option<String>) -> Result<String, Fail> {
+    let req = conn.req();
+    let msg = ClientMsg::PaneInspect { req: Some(req), pane: pane.into(), action: action.into(), arg, path: None, on };
+    match conn.call_within(msg, req, Duration::from_secs(60)).await? {
+        ServerMsg::Inspected { text, .. } => Ok(text),
+        other => Err(Fail::Other(format!("unexpected reply {other:?}"))),
+    }
+}
+
+/// An act on a browser pane (`click`, `type`, `set`, `key`, `scroll`): the request goes as JSON, the page's account of what it did is printed.
+async fn drive_pane(conn: &mut Conn, pane: &str, action: &str, request: serde_json::Value, on: Option<String>) -> Result<(), Fail> {
+    println!("{}", inspect_text(conn, pane, action, Some(request.to_string()), on).await?);
+    Ok(())
+}
+
 async fn wait_reload(conn: &mut Conn, pane: String, timeout: f64) -> Result<(), Fail> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs_f64(timeout);
     loop {
@@ -7135,10 +7200,11 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
                     kind,
                     fields,
                     login,
+                    reference,
                     ..
                 } => {
                     if json {
-                        let value = serde_json::json!({"pane": pane, "kind": kind, "fields": fields, "login": login});
+                        let value = serde_json::json!({"pane": pane, "kind": kind, "fields": fields, "login": login, "reference": reference});
                         println!(
                             "{}",
                             serde_json::to_string_pretty(&value).unwrap_or_default()
@@ -7148,6 +7214,7 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
                         for f in &fields {
                             println!("{}: {}", f.label, f.value);
                         }
+                        println!("\n{reference}");
                     }
                     Ok(())
                 }
@@ -7459,6 +7526,40 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
                 other => Err(Fail::Other(format!("unexpected reply {other:?}"))),
             }
         }
+        PaneCommand::Observe { pane, shot } => {
+            let text = inspect_text(conn, &pane, "observe", None, None).await?;
+            let mut seen: serde_json::Value = serde_json::from_str(&text).map_err(other)?;
+            if let Some(out) = shot {
+                let path = std::path::absolute(&out).map_err(other)?.to_string_lossy().into_owned();
+                let req = conn.req();
+                let msg = ClientMsg::PaneShot { req: Some(req), pane, path, on: None, full: false };
+                let ServerMsg::PaneShot { path, .. } = conn.call_within(msg, req, Duration::from_secs(60)).await? else {
+                    return Err(Fail::Other("unexpected reply to pane shot".into()));
+                };
+                seen["shot"] = path.into();
+            }
+            println!("{seen}");
+            Ok(())
+        }
+        PaneCommand::Click { pane, element } => {
+            drive_pane(conn, &pane, "click", serde_json::json!({"id": element}), None).await
+        }
+        PaneCommand::Type { pane, element, text } => {
+            drive_pane(conn, &pane, "type", serde_json::json!({"id": element, "text": text}), None).await
+        }
+        PaneCommand::Set { pane, element, text } => {
+            drive_pane(conn, &pane, "set", serde_json::json!({"id": element, "text": text}), None).await
+        }
+        PaneCommand::Key { pane, key, element } => {
+            drive_pane(conn, &pane, "key", serde_json::json!({"id": element, "key": key}), None).await
+        }
+        PaneCommand::Scroll { pane, by, element } => {
+            let (dx, dy) = by
+                .split_once(',')
+                .and_then(|(x, y)| Some((x.trim().parse::<f64>().ok()?, y.trim().parse::<f64>().ok()?)))
+                .ok_or_else(|| Fail::Other(format!("scroll takes dx,dy, not {by}")))?;
+            drive_pane(conn, &pane, "scroll", serde_json::json!({"id": element, "dx": dx, "dy": dy}), None).await
+        }
         PaneCommand::Dom { pane, selector, on } => {
             let req = conn.req();
             let msg = ClientMsg::PaneInspect {
@@ -7647,7 +7748,7 @@ fn main() -> ExitCode {
     // default: ids belong to the server that made them. Cleared before clap reads the environment
     // and before any other thread starts.
     let args: Vec<String> = std::env::args().collect();
-    if servers::selector_in(&args).is_some_and(|s| s != servers::LOCAL) {
+    if servers::selector_in(&args).is_some_and(|s| !servers::is_local(&s)) {
         for var in ["WHEEL_PANE", "WHEEL_SPACE", "WHEEL_URL", "WHEEL_TOKEN_FILE"] {
             std::env::remove_var(var);
         }
@@ -7711,7 +7812,8 @@ async fn run() -> ExitCode {
     }
     let result = async {
         let mut conn = match cli.server.as_deref() {
-            None | Some(servers::LOCAL) => Conn::open(&cli.url, cli.token_file).await?,
+            None => Conn::open(&cli.url, cli.token_file).await?,
+            Some(selector) if servers::is_local(selector) => Conn::open(&cli.url, cli.token_file).await?,
             Some(selector) => {
                 let (path, list) = server_list()?;
                 let server = server_named(&list, selector)?;

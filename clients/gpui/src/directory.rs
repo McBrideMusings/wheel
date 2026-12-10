@@ -25,6 +25,8 @@ pub const RESTART_GRACE: Duration = Duration::from_secs(45);
 pub struct Group {
     /// `Endpoint::server()`: `local`, or a paired server's id.
     pub key: String,
+    /// The `host.id` it reported: what `wheel --server` takes. Empty until its first `status`.
+    pub id: String,
     pub name: String,
     /// The `host.color` it reported, a macOS system colour's name.
     pub color: Option<String>,
@@ -221,6 +223,29 @@ pub fn groups() -> Vec<Group> {
     ENTRIES.with(|e| e.borrow().iter().map(|e| e.group.clone()).collect())
 }
 
+/// Every pane of every server that is up and has said its id, as the `@` picker offers them.
+pub fn panes() -> Vec<crate::pane_mention::Candidate> {
+    ENTRIES.with(|e| e.borrow().iter().filter(|e| e.group.up && !e.group.id.is_empty()).flat_map(|e| candidates(&e.group, &e.spaces)).collect())
+}
+
+/// The panes of `spaces` on `group`'s server.
+pub fn candidates(group: &Group, spaces: &[layout::Space]) -> Vec<crate::pane_mention::Candidate> {
+    spaces.iter().flat_map(|space| space.all().map(move |leaf| crate::pane_mention::Candidate {
+        server_key: group.key.clone(),
+        server_id: group.id.clone(),
+        server_name: group.name.clone(),
+        space_id: space.id.clone(),
+        space_name: space.name.clone(),
+        pane: leaf.id.clone(),
+        name: leaf.name.clone().or_else(|| leaf.title.clone()).unwrap_or_else(|| leaf.label.clone()),
+        kind: leaf.kind.clone(),
+        agent: leaf.agent.clone().filter(|_| leaf.kind == "agent"),
+        program: leaf.program.as_ref().map(|p| p.name.clone()).or_else(|| leaf.harness.clone()).unwrap_or_default(),
+        folder: space.dirs.get(&leaf.id).cloned().unwrap_or_default(),
+        tile: header::tile(leaf),
+    })).collect()
+}
+
 /// How many servers the app knows; the menus group by server only when it is more than one.
 pub fn count() -> usize {
     ENTRIES.with(|e| e.borrow().len())
@@ -241,7 +266,7 @@ fn add(cx: &mut App, endpoint: Endpoint, name: String) {
         }
     });
     log(format!("server {key} ({name}): connecting to {}", endpoint.url()));
-    let group = Group { key, name, color: None, platform: String::new(), up: false, restarting: false, update: None, sessions: vec![], tabs: vec![] };
+    let group = Group { key, id: String::new(), name, color: None, platform: String::new(), up: false, restarting: false, update: None, sessions: vec![], tabs: vec![] };
     ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], next_req: 100, _pump: pump }));
     crate::refresh_windows(cx);
 }
@@ -280,6 +305,7 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                     if !host.name.is_empty() {
                         entry.group.name = host.name.clone();
                     }
+                    entry.group.id = host.id.clone();
                     entry.group.color = Some(host.color.clone()).filter(|c| !c.is_empty());
                     entry.group.platform = host.platform.clone();
                     let updates = entry.endpoint.manages() && message.offer().is_some_and(|o| o.has("server_update"));
@@ -556,3 +582,15 @@ fn tell(cx: &mut App, window: &str, text: String) {
     }
 }
 
+
+/// A server with `spaces`, listed as up, for a check that has no connection to dial.
+#[cfg(test)]
+pub fn seed(group: Group, endpoint: Endpoint, spaces: Vec<layout::Space>) {
+    let (out, _) = Outbox::detached();
+    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces, layout_sessions: vec![], pending: vec![], updating: vec![], next_req: 100, _pump: Task::ready(()) }));
+}
+
+#[cfg(test)]
+pub fn clear() {
+    ENTRIES.with(|e| e.borrow_mut().clear());
+}

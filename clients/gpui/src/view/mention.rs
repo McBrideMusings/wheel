@@ -1,0 +1,196 @@
+//! `@` in an agent's composer: the list of panes across every server, the chip a pick leaves in
+//! the draft and the paste that collapses to one. The model is `crate::pane_mention`; the input
+//! paints each chip over its tag (`gpui_component::input::ChipView`).
+use super::*;
+use crate::pane_mention::{self, Candidate};
+use crate::view::title::{TileArt, tile_div};
+use crate::composer::Picker;
+use gpui::{Hsla, ImageSource, KeyDownEvent, img};
+use gpui_component::input::ChipView;
+
+/// One row of the list, and how many show at most before the rest wait for the arrows.
+const ROW: f32 = 24.;
+const ROWS: usize = 7;
+/// The most panes ranked into the list.
+const MOST: usize = 50;
+const TILE: f32 = 14.;
+
+/// The room the list takes for `count` rows (the "No match" row for none), zero while shut.
+pub(super) fn list_height(open: Option<usize>) -> f32 {
+    open.map_or(0., |n| n.clamp(1, ROWS) as f32 * ROW + 4.)
+}
+
+type MachineIcon = (std::sync::Arc<gpui::Image>, f32, f32);
+
+/// What a chip draws: the pane's tile and name, and the machine it is on when that is not the agent's.
+#[derive(Clone)]
+struct Face {
+    art: TileArt,
+    name: String,
+    machine: Option<(Option<MachineIcon>, String)>,
+}
+
+fn chip_element(face: &Face) -> gpui::AnyElement {
+    let tint = Hsla::from(rgb(crate::racks::ACCENT)).opacity(0.2);
+    let machine = face.machine.as_ref().map(|(icon, name)| {
+        div().flex_none().flex().items_center().gap(px(3.))
+            .children(icon.as_ref().map(|(image, w, h)| img(ImageSource::Image(image.clone())).w(px(*w)).h(px(*h)).flex_none()))
+            .child(div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(name.clone()))
+    });
+    div().size_full().bg(rgb(crate::racks::SURFACE_CARD)).child(
+        div().size_full().rounded(px(5.)).bg(tint).flex().items_center().gap(px(4.)).px(px(3.)).overflow_hidden().whitespace_nowrap().text_xs()
+            .child(tile_div(&face.art, TILE, 4., 8.))
+            .child(div().min_w_0().flex_shrink(1.).overflow_hidden().text_ellipsis().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(face.name.clone()))
+            .children(machine),
+    ).into_any_element()
+}
+
+impl Client {
+    /// The list `agent`'s draft opens: the panes its `@` words match, best first (empty for "No
+    /// match"), and the highlighted one; None while there is no `@` word or Esc shut the list.
+    pub(super) fn mention_matches(&self, agent: &str) -> Option<(Vec<Candidate>, usize)> {
+        let draft = self.drafts.get(agent)?;
+        let query = pane_mention::query(draft)?;
+        let none = Picker::default();
+        let picker = self.pickers.get(agent).unwrap_or(&none);
+        if picker.is_shut(draft) {
+            return None;
+        }
+        let all = crate::directory::panes();
+        let here = (self.endpoint.server(), self.space_id.as_deref().unwrap_or(""));
+        let rows: Vec<Candidate> = pane_mention::rank(query, &all, here).into_iter().take(MOST).map(|i| all[i].clone()).collect();
+        let at = picker.highlighted(rows.len());
+        Some((rows, at))
+    }
+
+    /// The rows `agent`'s `@` list shows, for the room it takes; None while the command list holds the place or the list is shut.
+    pub(super) fn mention_open(&self, agent: &str, harness: &str) -> Option<usize> {
+        if !self.command_matches(agent, harness).0.is_empty() {
+            return None;
+        }
+        self.mention_matches(agent).map(|(rows, _)| rows.len())
+    }
+
+    /// A key while the `@` list is open, the commands' keys: Up and Down move, Tab takes the
+    /// highlighted pane, Return takes it once the arrows chose, Esc shuts the list. False leaves
+    /// the key to the rest, so `@README` typed out and sent goes as typed.
+    pub(super) fn mention_key(&mut self, agent: &str, e: &KeyDownEvent) -> bool {
+        let k = &e.keystroke;
+        let Some((rows, at)) = self.mention_matches(agent).filter(|(rows, _)| !rows.is_empty()) else { return false };
+        let draft = self.drafts.get(agent).cloned().unwrap_or_default();
+        let picker = self.pickers.entry(agent.to_owned()).or_default();
+        match k.key.as_str() {
+            "down" | "up" => picker.step(rows.len(), k.key == "down"),
+            "escape" => picker.dismiss(&draft),
+            "tab" | "enter" if k.key == "tab" || (!k.modifiers.shift && picker.chosen()) => self.accept_mention(agent, &rows[at]),
+            _ => return false,
+        }
+        true
+    }
+
+    /// `pane` replaces the `@` words in `agent`'s draft as a chip.
+    fn accept_mention(&mut self, agent: &str, pane: &Candidate) {
+        let r = pane.reference();
+        let tag = self.pane_chips.add(&r, r.block(&pane.kind));
+        let draft = self.drafts.get(agent).cloned().unwrap_or_default();
+        self.log(format!("mention in {agent}: {}", tag.replace(pane_mention::NBSP, " ")));
+        self.set_draft(agent, pane_mention::accepted(&draft, &tag));
+    }
+
+    /// A click on row `index` of `agent`'s `@` list.
+    fn pick_mention(&mut self, agent: &str, index: usize) {
+        if let Some((rows, _)) = self.mention_matches(agent)
+            && let Some(pane) = rows.get(index)
+        {
+            self.press(format!("mention {agent} {}", pane.pane));
+            self.accept_mention(agent, pane);
+        }
+    }
+
+    /// The list over the composer: up to `ROWS` rows around the highlight, each the pane's tile and
+    /// name, then where it is (its machine's mark first when there is more than one server).
+    pub(super) fn mention_list(&self, agent: &str, rows: &[Candidate], at: usize, query: &str, cx: &mut Context<Self>) -> gpui::Div {
+        let mut list = div().flex_none().flex().flex_col().mt_1().p(px(2.)).rounded_sm().bg(rgb(crate::racks::SURFACE_SHEET)).border_1().border_color(rgb(crate::racks::LINE_HAIRLINE))
+            .child(recorded(agent, "mention-list", &self.controls));
+        if rows.is_empty() {
+            return list.child(div().h(px(ROW)).flex().items_center().px_2().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("No match"));
+        }
+        let groups = crate::directory::groups();
+        let many = groups.len() > 1;
+        let start = (at + 1).saturating_sub(ROWS);
+        for (i, c) in rows.iter().enumerate().skip(start).take(ROWS) {
+            let a = agent.to_owned();
+            let group = groups.iter().find(|g| g.key == c.server_key);
+            let machine = many.then(|| group.and_then(|g| self.symbol(g.icon(), 12., crate::racks::TEXT_SECONDARY))).flatten();
+            let place = [c.space_name.as_str(), c.folder.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+            let mut name = div().flex().items_center().text_color(rgb(crate::racks::TEXT_PRIMARY));
+            for (text, hit) in pane_mention::marked(&c.name, query) {
+                name = name.child(div().when(hit, |d| d.text_color(rgb(crate::racks::ACCENT)).font_weight(FontWeight::SEMIBOLD)).child(text));
+            }
+            list = list.child(div().relative().h(px(ROW)).flex().items_center().gap_2().px_2().rounded_sm().cursor_pointer().overflow_hidden().whitespace_nowrap()
+                .when(i == at, |d| d.bg(rgb(crate::racks::SURFACE_RAISED)))
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                    this.pick_mention(&a, i);
+                    cx.stop_propagation();
+                    cx.notify();
+                }))
+                .child(self.pane_tile(c.tile, TILE, 4., 8., cx))
+                .child(name)
+                .children(machine)
+                .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(place))
+                .child(recorded(agent, &format!("mention:{}/{}", c.server_id, c.pane), &self.controls)));
+        }
+        list
+    }
+
+    /// The view the input paints over each chip in `agent`'s draft: the tile and name of the pane
+    /// it names, and its machine when that is not this agent's. A tag nobody made a chip of
+    /// (typed by hand) gets none.
+    pub(super) fn chip_view(&self, agent: &str, cx: &App) -> Option<ChipView> {
+        let draft = self.drafts.get(agent)?;
+        let ranges = pane_mention::chips(draft);
+        if ranges.is_empty() {
+            return None;
+        }
+        let all = crate::directory::panes();
+        let groups = crate::directory::groups();
+        let here = groups.iter().find(|g| g.key == self.endpoint.server()).map(|g| g.id.as_str()).unwrap_or_default();
+        let mut faces: HashMap<String, Face> = HashMap::new();
+        for range in ranges {
+            let tag = &draft[range];
+            let Some(r) = self.pane_chips.get(tag) else { continue };
+            let found = all.iter().find(|c| c.server_id == r.server_id && c.pane == r.pane);
+            let tile = found.map_or(header::Tile::Letters("•"), |c| c.tile);
+            let machine = (r.server_id != here && !r.server_name.is_empty()).then(|| {
+                let icon = groups.iter().find(|g| g.id == r.server_id).map_or("laptopcomputer", |g| g.icon());
+                (title::symbol_image(&self.symbols, icon, 11., crate::racks::TEXT_SECONDARY), r.server_name.clone())
+            });
+            faces.insert(tag.to_owned(), Face { art: self.tile_art(tile, TILE, cx), name: found.map_or_else(|| r.name.clone(), |c| c.name.clone()), machine });
+        }
+        Some(ChipView {
+            find: Rc::new(pane_mention::chips),
+            render: Rc::new(move |tag| faces.get(tag).map(chip_element)),
+        })
+    }
+
+    /// `agent`'s draft was edited from `old` to `value` in `input`: a chip the edit cut into goes
+    /// whole, and a pasted reference block becomes its chip. Returns the draft after.
+    pub(super) fn reshape_chips(&mut self, input: &gpui::Entity<InputState>, old: &str, value: String, window: &mut Window, cx: &mut Context<Self>) -> String {
+        if let Some(range) = pane_mention::leftover(old, &value) {
+            input.update(cx, |state, cx| state.replace_range(range, "", window, cx));
+            return input.read(cx).value().to_string();
+        }
+        let cursor = input.read(cx).cursor();
+        if let Some(collapsed) = self.pane_chips.collapse(&value) {
+            // What follows the caret stays after the chip.
+            let caret = collapsed.len().saturating_sub(value.len().saturating_sub(cursor));
+            input.update(cx, |state, cx| {
+                let len = state.text().len();
+                state.replace_range(0..len, &collapsed, window, cx);
+                state.set_cursor_offset(caret.min(collapsed.len()), cx);
+            });
+            return collapsed;
+        }
+        value
+    }
+}

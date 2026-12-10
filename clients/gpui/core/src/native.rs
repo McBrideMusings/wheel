@@ -18,6 +18,8 @@ pub trait Host {
     /// The slot view of `pane` as an address, made and added to the window on first ask.
     fn slot(&self, pane: &str) -> usize;
     fn place(&self, pane: &str, rect: [f64; 4], hidden: bool, holes: &[[f64; 4]], alpha: f64);
+    /// The corner radius of each of `pane`'s holes, in the order `place` gave them (0 for a square one); cuts again when it changed.
+    fn hole_radii(&self, pane: &str, radii: &[f64]);
     /// Cut `rect` (the palette's, a sheet's) out of every slot, or close the cut with None.
     fn overlay(&self, rect: Option<[f64; 4]>);
     /// Give the keyboard to `pane`'s content view, else to the GPUI view; whether the window took it.
@@ -398,6 +400,12 @@ impl Native {
     pub fn place(&self, pane: &str, rect: [f64; 4], hidden: bool, holes: &[[f64; 4]], alpha: f64) {
         if let Some(host) = self.host() {
             host.place(pane, rect, hidden || self.parked.get(), holes, alpha);
+        }
+    }
+    /// Round `pane`'s holes: `radii` by hole, in the order `place` takes them.
+    pub fn hole_radii(&self, pane: &str, radii: &[f64]) {
+        if let Some(host) = self.host() {
+            host.hole_radii(pane, radii);
         }
     }
     /// Cut `rect` (the palette's, a sheet's; window points from the top left) out of every native

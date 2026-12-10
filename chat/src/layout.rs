@@ -139,7 +139,7 @@ pub fn layout_items(rows: Vec<ChatRow>, layout: ChatLayout, busy: bool) -> Vec<L
     items(&rows, &layout, busy)
 }
 
-pub(crate) fn items(rows: &[ChatRow], layout: &ChatLayout, busy: bool) -> Vec<LayoutItem> {
+pub fn items(rows: &[ChatRow], layout: &ChatLayout, busy: bool) -> Vec<LayoutItem> {
     let hidden = |row: &ChatRow| matches!(row.kind, RowKind::Thought) && layout.thinking == Thinking::Hidden;
     let is_work = |row: &ChatRow| match row.kind {
         RowKind::Tool { .. } => true,

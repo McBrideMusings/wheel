@@ -21,16 +21,27 @@ public final class PluginPaneLink {
     /// False between `dropped` and the next `start`: a `wheel.action` then fails at once instead of waiting on a reply
     /// that cannot come, and feed changes wait for `start`.
     private var live = true
+    /// Where `wheel.local` values live: this device, keyed by `server`, the plugin and the pane.
+    private let local: PluginLocalStore
+    private let server: String
 
     /// `context` is what the script's `view` gets beside its feeds: `pane`, `space`, `cwd`, `plugin` and `plugin_pane`.
-    public init(pane: String, context: [String: JSONValue], send: @escaping (ClientMsg) -> Void, nextReq: @escaping () -> UInt64) {
+    public init(pane: String, context: [String: JSONValue], server: String = "", local: PluginLocalStore = PluginLocalStore(url: nil),
+                send: @escaping (ClientMsg) -> Void, nextReq: @escaping () -> UInt64) {
         self.pane = pane
+        self.server = server
+        self.local = local
         self.send = send
         self.nextReq = nextReq
         plugin.context = context
         plugin.onFeeds = { [weak self] subscribe, unsubscribe in
+            guard let self else { return }
+            // The device's own values need no connection.
+            for (feed, params) in subscribe where feed == PluginLocalStore.feed { self.serveLocal(params) }
+            let subscribe = subscribe.filter { $0.0 != PluginLocalStore.feed }
+            let unsubscribe = unsubscribe.filter { $0.0 != PluginLocalStore.feed }
             // Offline, the pane keeps its feeds' last values; `start` subscribes what it reads by then.
-            guard let self, self.live else { return }
+            guard self.live else { return }
             for (feed, params) in unsubscribe {
                 let req = self.nextReq()
                 self.pending[req] = .unsubscribe
@@ -40,6 +51,10 @@ public final class PluginPaneLink {
         }
         plugin.onAction = { [weak self] action, args in
             guard let self else { return }
+            if action == PluginLocalStore.put || action == PluginLocalStore.delete {
+                self.runLocal(action, args)
+                return
+            }
             guard self.live else {
                 // The script is inside `update` or `view` now; its answer comes as the next message, as a reply would.
                 Task { @MainActor [weak self] in self?.plugin.actionFailed(action: action, message: "no connection to wheeld") }
@@ -58,7 +73,7 @@ public final class PluginPaneLink {
         let req = nextReq()
         pending[req] = .source
         send(.pluginSource(req: req, pane: pane))
-        for (feed, params) in plugin.feeds { subscribe(feed, params) }
+        for (feed, params) in plugin.feeds where feed != PluginLocalStore.feed { subscribe(feed, params) }
     }
 
     /// The connection to wheeld dropped: every request waiting on it is lost. The pane keeps its last view and says so
@@ -74,6 +89,41 @@ public final class PluginPaneLink {
     public func close() {
         plugin.close()
         pending = [:]
+    }
+
+    private var owner: (plugin: String, pane: String)? {
+        guard case let .string(plugin)? = plugin.context["plugin"] else { return nil }
+        return (plugin, pane)
+    }
+
+    /// The value of the script's `wheel.local` feed `{key}`, from this device: `{key, value}`, or null when none is saved.
+    private func serveLocal(_ params: JSONValue) {
+        guard let owner, case let .string(key)? = params.dictionaryValue?["key"] else { return }
+        let value = local.get(server: server, plugin: owner.plugin, pane: owner.pane, key: key)
+            .map { JSONValue.object(["key": .string(key), "value": $0]) } ?? .null
+        // Inside the script's own render: the value arrives on the next main-queue turn, as wheeld's would.
+        Task { @MainActor [weak self] in
+            self?.plugin.feedUpdate(feed: PluginLocalStore.feed, params: params.foundation, value: value.foundation, patch: nil)
+        }
+    }
+
+    /// `wheel.local.put {key, value}` and `wheel.local.delete {key}`: save or remove the value here, answer the script as
+    /// wheeld's store does (`{key}`, and `{key, deleted}` for a delete), and give each reader of that key its new value.
+    private func runLocal(_ action: String, _ args: JSONValue) {
+        guard let owner, case let .string(key)? = args.dictionaryValue?["key"] else {
+            plugin.actionFailedLater(action: action, message: "\(action) needs a text `key`")
+            return
+        }
+        let result: JSONValue
+        if action == PluginLocalStore.put {
+            local.put(server: server, plugin: owner.plugin, pane: owner.pane, key: key, value: args.dictionaryValue?["value"] ?? .null)
+            result = .object(["key": .string(key)])
+        } else {
+            let deleted = local.delete(server: server, plugin: owner.plugin, pane: owner.pane, key: key)
+            result = .object(["key": .string(key), "deleted": .bool(deleted)])
+        }
+        for (feed, params) in plugin.feeds where feed == PluginLocalStore.feed && params.dictionaryValue?["key"] == .string(key) { serveLocal(params) }
+        Task { @MainActor [weak self] in self?.plugin.actionResult(action: action, result: result.foundation) }
     }
 
     private func subscribe(_ feed: String, _ params: JSONValue) {

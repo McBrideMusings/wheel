@@ -656,7 +656,7 @@ impl AppState {
         };
         *self.shell_problem.lock().unwrap() = problem;
         tracing::info!(%url, token_file = %token_file.display(), cli = ?cli, "wheel control for terminals and agents");
-        *self.control.lock().unwrap() = Some(Control { url, token_file });
+        *self.control.lock().unwrap() = Some(Control { url, token_file, server_id: self.server_id.clone() });
     }
 
     /// How to start a terminal for `seat` (its space and pane), running `shell` or the login shell.
@@ -1302,17 +1302,21 @@ impl AppState {
         &self.server_id
     }
 
-    /// Fill in who this wheeld is: its id, its name and colour from this machine's settings, and
-    /// its platform (ADR-0057).
-    fn identify(&self, host: &mut wheel_proto::HostAccess) {
-        use crate::settings::{SERVER_COLOR, SERVER_NAME};
-        host.id = self.server_id.clone();
-        host.name = self
-            .setting(SERVER_NAME, None)
+    /// This wheeld's name for people: the `server.name` setting, else the machine's hostname.
+    pub(crate) fn server_name(&self) -> String {
+        self.setting(crate::settings::SERVER_NAME, None)
             .ok()
             .filter(|n| !n.is_empty())
             .or_else(crate::remote::hostname)
-            .unwrap_or_default();
+            .unwrap_or_default()
+    }
+
+    /// Fill in who this wheeld is: its id, its name and colour from this machine's settings, and
+    /// its platform (ADR-0057).
+    fn identify(&self, host: &mut wheel_proto::HostAccess) {
+        use crate::settings::SERVER_COLOR;
+        host.id = self.server_id.clone();
+        host.name = self.server_name();
         host.color = self
             .setting(SERVER_COLOR, None)
             .ok()
@@ -2865,12 +2869,13 @@ async fn handle(
             let (state, out) = (state.clone(), out.clone());
             tokio::spawn(async move {
                 let reply = match (req, state.pane_info(&pane).await) {
-                    (Some(req), Ok((pane, kind, fields, login))) => Some(ServerMsg::PaneInfo {
+                    (Some(req), Ok((pane, kind, fields, login, reference))) => Some(ServerMsg::PaneInfo {
                         req,
                         pane,
                         kind,
                         fields,
                         login,
+                        reference,
                     }),
                     (_, Ok(_)) => None,
                     (req, Err(message)) => {

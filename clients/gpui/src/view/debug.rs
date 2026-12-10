@@ -1224,6 +1224,7 @@ impl Client {
         out["message_menu"] = self.message_menu_json();
         out["link_menu"] = self.link_menu_json();
         out["opened_files"] = self.files.opened.json();
+        out["chat_lines"] = self.chat_lines_json();
         out["reply_ends"] = json!(self.columns.iter().map(|(a, c)| (a.clone(), json!(c.reply_ends))).collect::<serde_json::Map<_, _>>());
         let (d, v) = (&self.speech.dictation, &self.speech.voice);
         let last_user = self.voice.as_ref().and_then(|s| self.transcripts.get(&s.agent)).and_then(|t| t.rows.iter().rev().find_map(|r| match &r.kind {

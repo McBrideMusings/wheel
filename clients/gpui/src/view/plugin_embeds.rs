@@ -104,7 +104,14 @@ impl Embed {
 #[derive(Default)]
 pub struct Overlay {
     pub bounds: Rc<Cell<[f32; 4]>>,
+    /// The layer's `clipShape` corner radius: the cut under it has the same corners.
+    pub radius: Rc<Cell<f32>>,
     pub drawn: Rc<Cell<Option<u64>>>,
+}
+
+/// The corner radius of `n`'s `clipShape`, in points; 0 when it has none.
+pub(super) fn layer_radius(n: &ViewNode) -> f32 {
+    n.modifiers().filter_map(|m| m.get("clipShape")).find_map(|c| c.get("cornerRadius").and_then(serde_json::Value::as_f64)).unwrap_or(0.) as f32
 }
 
 /// How far `n`'s own `offset` modifiers move it from its layout frame, in points.
@@ -841,7 +848,7 @@ impl Client {
     /// is more than a body's height off screen. A VideoStream's slot
     /// is closed too while the frame did not draw it, as its SwiftUI view disappears, so its sound stops. `hosts` are the previewed panes drawn this frame.
     pub(super) fn sync_embed_slots(&mut self, hosts: &[String]) {
-        let mut wanted: HashMap<String, (Embedded, Placement)> = HashMap::new();
+        let mut wanted: HashMap<String, (Embedded, Placement, Vec<f64>)> = HashMap::new();
         for (h, host) in self.plugins.iter() {
             let cwd = host.pane.context.get("cwd").and_then(serde_json::Value::as_str).unwrap_or("");
             let page = self.pages.get(h);
@@ -903,10 +910,15 @@ impl Client {
                     continue;
                 }
                 // What the page stacks over its embeds (a ZStack's later layers) is cut out of them, so it shows and takes clicks.
-                let holes: Vec<[f64; 4]> = page.map_or(&[][..], |p| &p.2).iter().copied().chain(host.overlays.values().filter(|o| o.drawn.get() == Some(self.frames)).map(|o| o.bounds.get().map(f64::from))).collect();
+                let layers: Vec<&Overlay> = host.overlays.values().filter(|o| o.drawn.get() == Some(self.frames)).collect();
+                let holes: Vec<[f64; 4]> = page.map_or(&[][..], |p| &p.2).iter().copied().chain(layers.iter().map(|o| o.bounds.get().map(f64::from))).collect();
+                // Cards cut square; a layer's cut has the corners it draws, so the picture shows in them.
+                let mut radii = vec![0.; page.map_or(0, |p| p.2.len())];
+                radii.extend(layers.iter().map(|o| f64::from(o.radius.get())));
                 let clip = host.embeds.get(&n.id).and_then(|e| e.clip.get());
                 let placement = place_embed(bounds, body.map(|b| clipped(b, clip)), &holes, hidden, page.map_or(1., |p| p.3));
-                wanted.insert(embed_key(h, &n.id), (what, placement));
+                radii.resize(placement.2.len(), 0.);
+                wanted.insert(embed_key(h, &n.id), (what, placement, radii));
             }
         }
         let gone: Vec<String> = self.embed_slots.keys().filter(|k| !wanted.contains_key(*k)).cloned().collect();
@@ -914,12 +926,14 @@ impl Client {
             self.native.close_embed(&key);
             self.embed_slots.remove(&key);
         }
-        for (key, (what, placement)) in wanted {
+        for (key, (what, placement, radii)) in wanted {
             let slot = self.embed_slots.entry(key.clone()).or_insert_with(|| (what.clone(), None));
             if slot.1.is_none() || slot.0 != what {
                 self.native.open_embed(&key, &what);
                 slot.0 = what;
             }
+            // Before `place`, which cuts with them; the host re-cuts only when they differ.
+            self.native.hole_radii(&key, &radii);
             if slot.1.as_ref() != Some(&placement) {
                 self.native.place(&key, placement.0, placement.1, &placement.2, placement.3);
                 slot.1 = Some(placement);
@@ -1080,6 +1094,16 @@ mod tests {
         assert_eq!(layer_offset(n), (35., 12.));
         let back = pane.tree.all().find(|n| n.string("text") == Some("back")).unwrap();
         assert_eq!(layer_offset(back), (0., 0.));
+    }
+
+    #[test]
+    fn a_layer_cuts_with_the_corners_it_clips_to() {
+        let mut pane = wheel_luau::pane::PluginPane::default();
+        pane.load(r#"return { view = function() return ui.ZStack{ ui.Text("back"), ui.Text{ text = "box", modifiers = { { padding = 4 }, { clipShape = { cornerRadius = 10 } } } } } end }"#, Default::default(), "t.luau");
+        let ids = overlay_layers(&pane.tree);
+        assert_eq!(layer_radius(pane.tree.node(&ids[0]).unwrap()), 10.);
+        let back = pane.tree.all().find(|n| n.string("text") == Some("back")).unwrap();
+        assert_eq!(layer_radius(back), 0.);
     }
 
     #[test]

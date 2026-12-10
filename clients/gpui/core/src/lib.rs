@@ -25,6 +25,7 @@ pub mod native;
 pub mod pairing;
 pub mod pane_picker;
 pub mod pane_header;
+pub mod pane_mention;
 pub mod perms;
 pub mod prefs;
 pub mod popped;

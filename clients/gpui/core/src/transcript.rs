@@ -6,7 +6,7 @@
 //! place, the turn's rows follow it, a retract takes a message back, tool calls update in place
 //! by id, the one plan row is replaced whole, and a turn's end or an error closes everything open.
 use std::collections::HashMap;
-use wheel_proto::{AgentEvent, AgentFooter, CardRef, ConfigOption, ContextUse, PlanItem, ServerMsg, ToolContent};
+use wheel_proto::{AgentEvent, AgentFooter, CardRef, ConfigOption, ContextUse, PlanItem, ServerMsg, StampedEvent, ToolContent};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
@@ -40,6 +40,66 @@ pub struct Row {
     pub turn: Option<u64>,
     /// A tool call or a thought still in progress: no final status yet and its turn has not ended.
     pub open: bool,
+    /// When the row's first event arrived, in seconds since 1970 on this client's clock; none for
+    /// replayed history.
+    pub started: Option<f64>,
+    /// When a tool call or thought ended; none while it runs and for replayed history.
+    pub ended: Option<f64>,
+    /// On a `User` row: its turn ended, when (none for replayed history), and the person stopped it.
+    pub turn_done: bool,
+    pub turn_ended: Option<f64>,
+    pub turn_stopped: bool,
+}
+
+impl Row {
+    pub(crate) fn new(id: usize, kind: Kind, turn: Option<u64>, started: Option<f64>) -> Row {
+        Row { id, kind, turn, open: false, started, ended: None, turn_done: false, turn_ended: None, turn_stopped: false }
+    }
+
+    /// The row as the shared chat library lays it out.
+    pub fn chat_row(&self) -> wheel_chat::ChatRow {
+        use wheel_chat::RowKind;
+        let kind = match &self.kind {
+            Kind::User { queued, .. } => RowKind::User { queued: *queued },
+            Kind::Reload { .. } => RowKind::User { queued: true },
+            Kind::Reply(_) => RowKind::Agent,
+            Kind::Thought(_) => RowKind::Thought,
+            Kind::Tool { title, kind, status, content, detail, .. } => RowKind::Tool {
+                title: title.clone(),
+                kind: kind.clone(),
+                status: status.clone(),
+                content: content.iter().map(tool_part).collect(),
+                detail: detail.clone(),
+            },
+            Kind::Plan(_) => RowKind::Plan,
+            Kind::Mode(_) => RowKind::Mode,
+            Kind::Card(_) => RowKind::Card,
+            Kind::Notice(_) => RowKind::Notice,
+            Kind::Error(_) => RowKind::Error,
+        };
+        wheel_chat::ChatRow {
+            id: self.id as i64,
+            kind,
+            started: self.started,
+            ended: self.ended,
+            open: self.open,
+            turn_done: self.turn_done,
+            turn_ended: self.turn_ended,
+            turn_stopped: self.turn_stopped,
+        }
+    }
+}
+
+fn tool_part(content: &ToolContent) -> wheel_chat::ToolPart {
+    match content {
+        ToolContent::Text { text } => wheel_chat::ToolPart::Text { text: text.clone() },
+        ToolContent::Diff { path, old_text, new_text } => wheel_chat::ToolPart::Diff { path: path.clone(), old_text: old_text.clone(), new_text: new_text.clone() },
+        ToolContent::Unknown => wheel_chat::ToolPart::Other,
+    }
+}
+
+fn now_secs() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0., |d| d.as_secs_f64())
 }
 
 /// Statuses after which a tool call does no more work.
@@ -75,6 +135,9 @@ pub struct Transcript {
     replaced: bool,
     /// How many times an attach replaced the rows.
     pub attaches: u64,
+    /// This client's clock minus the daemon's, in seconds, as of the last attach: event stamps are
+    /// on the daemon's clock.
+    clock_offset: f64,
 }
 
 /// What a right-click on a message offers (WheelUI's `MessageMenu.swift`): its two copies, then,
@@ -147,7 +210,8 @@ impl Transcript {
     /// Take one server message. Returns whether it was about `agent`.
     pub fn on_message(&mut self, message: &ServerMsg, agent: &str) -> bool {
         match message {
-            ServerMsg::AgentAttached { agent: a, state, events, config, context, .. } if a == agent => {
+            ServerMsg::AgentAttached { agent: a, state, events, config, context, now, .. } if a == agent => {
+                self.clock_offset = now_secs() - *now as f64 / 1000.;
                 self.context = *context;
                 self.config = crate::footer::sorted_config(config);
                 self.rows.clear();
@@ -160,7 +224,7 @@ impl Transcript {
                 self.unanswered_turn = None;
                 self.state = state.phase().to_owned();
                 for event in events {
-                    self.event(&event.event);
+                    self.stamped(event);
                 }
                 crate::applog::info(crate::applog::area::CHAT, &format!(
                     "transcript {agent}: replaced by an attach, {} events in, {} rows drawn from them, state={} context={} attach={}",
@@ -168,7 +232,7 @@ impl Transcript {
                 true
             }
             ServerMsg::Agent { agent: a, event } if a == agent => {
-                self.event(&event.event);
+                self.stamped(event);
                 true
             }
             ServerMsg::AgentStateChanged { agent: a, state } if a == agent => {
@@ -288,9 +352,9 @@ impl Transcript {
         self.settled().checked_sub(1)
     }
 
-    fn append(&mut self, kind: Kind) -> usize {
+    fn append(&mut self, kind: Kind, started: Option<f64>) -> usize {
         let at = self.settled();
-        self.rows.insert(at, Row { id: self.next_id, kind, turn: None, open: false });
+        self.rows.insert(at, Row::new(self.next_id, kind, None, started));
         self.next_id += 1;
         self.touch(at);
         at
@@ -311,13 +375,53 @@ impl Transcript {
         std::mem::take(&mut self.replaced)
     }
 
-    fn close_all(&mut self) {
-        for row in &mut self.rows {
-            row.open = false;
+    fn close_all(&mut self, at: Option<f64>) {
+        for i in 0..self.rows.len() {
+            self.close(i, at);
         }
     }
 
+    /// Take an event that carries no time (replayed history, a past conversation).
     pub fn event(&mut self, event: &AgentEvent) {
+        self.event_at(event, None);
+    }
+
+    /// Take an event the daemon stamped `stamp` milliseconds since 1970 on its clock.
+    pub fn stamped(&mut self, event: &StampedEvent) {
+        let at = event.at.map(|ms| ms as f64 / 1000. + self.clock_offset);
+        self.event_at(&event.event, at);
+    }
+
+    /// End row `i`: it stops running and, when it started with a time, ends at `at`.
+    fn close(&mut self, i: usize, at: Option<f64>) {
+        let row = &mut self.rows[i];
+        if row.open {
+            row.open = false;
+            if row.started.is_some() {
+                row.ended = at;
+            }
+            self.touch(i);
+        }
+    }
+
+    /// Mark the turn in progress as ended: its message is the last settled one that has not ended.
+    fn finish_turn(&mut self, at: Option<f64>, stopped: bool) {
+        let settled = self.settled();
+        if let Some(i) = self.rows[..settled].iter().rposition(|r| matches!(r.kind, Kind::User { .. }))
+            && !self.rows[i].turn_done
+        {
+            let row = &mut self.rows[i];
+            (row.turn_done, row.turn_ended, row.turn_stopped) = (true, at, stopped);
+            self.touch(i);
+        }
+    }
+
+    /// The rows as the shared chat library lays them out.
+    pub fn chat_rows(&self) -> Vec<wheel_chat::ChatRow> {
+        self.rows.iter().map(Row::chat_row).collect()
+    }
+
+    fn event_at(&mut self, event: &AgentEvent, at: Option<f64>) {
         // A thought ends when its turn moves on to something else: a reply, a tool call, a plan,
         // or the turn's end. An update to an earlier call, or a later message being queued, is not
         // the turn moving on.
@@ -325,7 +429,7 @@ impl Transcript {
             && let Some(last) = self.last_settled()
             && matches!(self.rows[last].kind, Kind::Thought(_))
         {
-            self.rows[last].open = false;
+            self.close(last, at);
         }
         // Only an event that answers the turn clears it; one this build cannot read answers nothing.
         if !matches!(event, AgentEvent::User { .. } | AgentEvent::Reload { .. } | AgentEvent::TurnStart { .. } | AgentEvent::Retract { .. } | AgentEvent::TextRevised { .. } | AgentEvent::ThoughtRevised { .. } | AgentEvent::Unknown(_)) {
@@ -334,13 +438,13 @@ impl Transcript {
         match event {
             AgentEvent::User { turn, text } => {
                 self.touch(self.rows.len());
-                self.rows.push(Row { id: self.next_id, kind: Kind::User { text: without_inbox(text), queued: true }, turn: Some(*turn), open: false });
+                self.rows.push(Row::new(self.next_id, Kind::User { text: without_inbox(text), queued: true }, Some(*turn), at));
                 self.next_id += 1;
                 self.queued_turns.push(*turn);
             }
             AgentEvent::Reload { turn, text } => {
                 self.touch(self.rows.len());
-                self.rows.push(Row { id: self.next_id, kind: Kind::Reload { text: text.clone() }, turn: Some(*turn), open: false });
+                self.rows.push(Row::new(self.next_id, Kind::Reload { text: text.clone() }, Some(*turn), at));
                 self.next_id += 1;
                 self.queued_turns.push(*turn);
             }
@@ -379,7 +483,7 @@ impl Transcript {
                     self.touch(i);
                 }
                 _ => {
-                    self.append(Kind::Reply(text.clone()));
+                    self.append(Kind::Reply(text.clone()), at);
                 }
             },
             AgentEvent::Thought { text } => match self.last_settled().map(|i| (i, &mut self.rows[i])) {
@@ -388,8 +492,8 @@ impl Transcript {
                     self.touch(i);
                 }
                 _ => {
-                    let at = self.append(Kind::Thought(text.clone()));
-                    self.rows[at].open = true;
+                    let row = self.append(Kind::Thought(text.clone()), at);
+                    self.rows[row].open = true;
                 }
             },
             AgentEvent::TextRevised { streamed, text } => {
@@ -411,52 +515,59 @@ impl Transcript {
             AgentEvent::ToolCall { id, title, tool_kind, status, content, detail } => {
                 // A second call with the same id takes over the id; the earlier row gets no more updates.
                 if let Some(&earlier) = self.tool_rows.get(id) {
-                    self.rows[earlier].open = false;
+                    self.close(earlier, at);
                 }
-                let at = self.append(Kind::Tool { id: id.clone(), title: title.clone(), kind: tool_kind.clone(), status: status.clone(), content: content.clone(), detail: detail.clone() });
-                self.rows[at].open = !is_final(status);
-                self.tool_rows.insert(id.clone(), at);
+                let row = self.append(Kind::Tool { id: id.clone(), title: title.clone(), kind: tool_kind.clone(), status: status.clone(), content: content.clone(), detail: detail.clone() }, at);
+                if is_final(status) {
+                    self.rows[row].ended = at;
+                } else {
+                    self.rows[row].open = true;
+                }
+                self.tool_rows.insert(id.clone(), row);
             }
             AgentEvent::ToolUpdate { id, title: new_title, status: new_status, content: new_content, .. } => {
-                let Some(&at) = self.tool_rows.get(id) else { return };
-                let Row { kind: Kind::Tool { title, status, content, .. }, open, .. } = &mut self.rows[at] else { return };
+                let Some(&row) = self.tool_rows.get(id) else { return };
+                let Row { kind: Kind::Tool { title, status, content, .. }, .. } = &mut self.rows[row] else { return };
                 if let Some(t) = new_title {
                     *title = t.clone();
                 }
+                let finished = new_status.as_ref().is_some_and(|s| is_final(s));
                 if let Some(s) = new_status {
                     *status = s.clone();
-                    if is_final(s) {
-                        *open = false;
-                    }
                 }
                 if let Some(c) = new_content {
                     *content = c.clone();
                 }
-                self.touch(at);
+                if finished {
+                    self.close(row, at);
+                }
+                self.touch(row);
             }
             AgentEvent::Plan { entries } => match self.plan_row {
                 Some(at) => {
                     self.rows[at].kind = Kind::Plan(entries.clone());
                     self.touch(at);
                 }
-                None => self.plan_row = Some(self.append(Kind::Plan(entries.clone()))),
+                None => self.plan_row = Some(self.append(Kind::Plan(entries.clone()), at)),
             },
             AgentEvent::Mode { mode } => {
-                self.append(Kind::Mode(mode.clone()));
+                self.append(Kind::Mode(mode.clone()), at);
             }
             AgentEvent::Card { card } => {
-                self.append(Kind::Card(card.clone()));
+                self.append(Kind::Card(card.clone()), at);
             }
             AgentEvent::TurnEnd { stop_reason, .. } => {
-                self.close_all();
+                self.close_all(at);
+                self.finish_turn(at, stop_reason == "cancelled");
                 if let Some(words) = stop_reason_words(stop_reason) {
-                    self.append(Kind::Notice(format!("Turn ended: {words}")));
+                    self.append(Kind::Notice(format!("Turn ended: {words}")), at);
                 }
             }
             AgentEvent::Error { message, .. } => {
                 // A failed turn, or an agent that stopped: nothing it started is still running.
-                self.close_all();
-                self.append(Kind::Error(message.clone()));
+                self.close_all(at);
+                self.finish_turn(at, false);
+                self.append(Kind::Error(message.clone()), at);
             }
             // A kind a newer wheeld added: nothing here draws it (WheelKit's `AgentEvent.other`).
             AgentEvent::Unknown(_) => {}
@@ -502,28 +613,20 @@ pub struct ToolRow {
 }
 
 impl ToolRow {
+    /// The words and counts come from the shared chat library; the glyph is this client's own mark.
     pub fn new(title: &str, kind: &str, status: &str, content: &[ToolContent], detail: Option<&str>) -> Self {
-        let diffs: Vec<(&str, Option<&str>, &str)> = content
-            .iter()
-            .filter_map(|c| match c {
-                ToolContent::Diff { path, old_text, new_text } => Some((path.as_str(), old_text.as_deref(), new_text.as_str())),
-                _ => None,
-            })
-            .collect();
-        let creates = diffs.first().is_some_and(|d| d.1.is_none());
-        let (added, removed) = if diffs.is_empty() || status == "failed" {
-            (None, None)
-        } else {
-            let (mut a, mut r) = (0, 0);
-            for (_, old, new) in &diffs {
-                let counts = wheel_chat::line_counts(*old, new);
-                a += counts.added as usize;
-                r += counts.removed as usize;
-            }
-            (Some(a), Some(r))
-        };
-        let reason = (status == "failed").then(|| failure_reason(content)).flatten();
-        Self { glyph: glyph(kind, creates), label: label(&title.replace(['\r', '\n'], " "), kind, creates, detail.is_some()), added, removed, reason }
+        let creates = content.iter().find_map(|c| match c {
+            ToolContent::Diff { old_text, .. } => Some(old_text.is_none()),
+            _ => None,
+        }).unwrap_or(false);
+        let words = wheel_chat::words::tool_row_words(title.replace(['\r', '\n'], " "), kind.to_owned(), status.to_owned(), content.iter().map(tool_part).collect(), detail.map(str::to_owned));
+        Self {
+            glyph: glyph(kind, creates),
+            label: words.label,
+            added: words.counts.map(|c| c.added as usize),
+            removed: words.counts.map(|c| c.removed as usize),
+            reason: words.reason,
+        }
     }
 
     /// The paths of the row's diffs, in order, each once.
@@ -572,67 +675,6 @@ fn glyph(kind: &str, creates: bool) -> &'static str {
         "think" => "◌",
         _ => "⚒",
     }
-}
-
-fn label(title: &str, kind: &str, creates: bool, described: bool) -> String {
-    let rest = |prefix: &str| title.strip_prefix(prefix).map(str::to_owned);
-    let name = |path: &str| path.rsplit('/').find(|p| !p.is_empty()).unwrap_or(path).to_owned();
-    match kind {
-        "execute" => if described { title.to_owned() } else { format!("Ran {title}") },
-        "read" => rest("Read ").map(|p| format!("Read {}", name(&p))).unwrap_or_else(|| title.to_owned()),
-        "edit" => {
-            if let Some(path) = rest("Edit ") {
-                return format!("Edited {}", name(&path));
-            }
-            if let Some(path) = rest("Write ") {
-                return format!("{} {}", if creates { "Created" } else { "Edited" }, name(&path));
-            }
-            title.to_owned()
-        }
-        "delete" => rest("Delete ").map(|p| format!("Deleted {}", name(&p))).unwrap_or_else(|| title.to_owned()),
-        "search" => {
-            if let Some(pattern) = rest("grep ") {
-                // `grep <pattern> in <path>`: the path is named by its last component.
-                return match pattern.rfind(" in ") {
-                    Some(at) => format!("Searched for {} in {}", &pattern[..at], name(&pattern[at + 4..])),
-                    None => format!("Searched for {pattern}"),
-                };
-            }
-            if let Some(pattern) = rest("Find ") {
-                return format!("Searched for files matching {pattern}");
-            }
-            title.to_owned()
-        }
-        "fetch" => {
-            if let Some(url) = rest("Fetch ") {
-                return format!("Fetched {url}");
-            }
-            if let Some(query) = rest("Search ") {
-                return format!("Searched the web for {query}");
-            }
-            title.to_owned()
-        }
-        "skill" => rest("Skill ").map(|s| format!("Used the {s} skill")).unwrap_or_else(|| title.to_owned()),
-        "mcp" => {
-            // `mcp__server__tool` reads `server: tool`.
-            let parts: Vec<&str> = title.split("__").collect();
-            if parts.len() >= 3 && parts[0] == "mcp" { format!("{}: {}", parts[1], parts[2..].join("__")) } else { title.to_owned() }
-        }
-        _ => title.to_owned(),
-    }
-}
-
-/// The first non-empty line of a failed call's output, at most 80 characters.
-fn failure_reason(content: &[ToolContent]) -> Option<String> {
-    for c in content {
-        if let ToolContent::Text { text } = c
-            && let Some(line) = text.lines().map(str::trim).find(|l| !l.is_empty())
-        {
-            let chars: Vec<char> = line.chars().collect();
-            return Some(if chars.len() > 80 { chars[..79].iter().collect::<String>() + "…" } else { line.to_owned() });
-        }
-    }
-    None
 }
 
 /// The person's words with the `<wheel-inbox>` block wheeld attaches for an orchestrator taken out
@@ -695,9 +737,9 @@ mod tests {
     fn the_message_menu_matches_the_swift_one_and_opens_only_on_messages() {
         assert_eq!(MessageAction::lines(), ["Copy message", "Copy message as Markdown", "-", "Attach message as context"]);
         let mut t = Transcript::default();
-        t.rows.push(Row { id: 0, kind: Kind::User { text: "hi".into(), queued: false }, turn: None, open: false });
-        t.rows.push(Row { id: 1, kind: Kind::Thought("hm".into()), turn: None, open: false });
-        t.rows.push(Row { id: 2, kind: Kind::Reply("**yes**".into()), turn: None, open: false });
+        t.rows.push(Row::new(0, Kind::User { text: "hi".into(), queued: false }, None, None));
+        t.rows.push(Row::new(1, Kind::Thought("hm".into()), None, None));
+        t.rows.push(Row::new(2, Kind::Reply("**yes**".into()), None, None));
         assert_eq!(t.message_markdown(0), Some("hi"));
         assert_eq!(t.message_markdown(1), None);
         assert_eq!(t.message_markdown(2), Some("**yes**"));
@@ -973,5 +1015,34 @@ mod tests {
         ev(&mut t, json!({"kind":"text","text":"draft"}));
         ev(&mut t, json!({"kind":"text_revised","streamed":"draft","text":"final"}));
         assert_eq!(kinds(&t), vec![&Kind::Reply("final".into())]);
+    }
+
+    #[test]
+    fn stamped_events_give_the_shared_library_the_times_it_words_a_finished_turn_from() {
+        let mut t = Transcript::default();
+        let at = |t: &mut Transcript, ms: u64, event: serde_json::Value| {
+            let mut event = event;
+            event["at"] = json!(ms);
+            t.stamped(&serde_json::from_value(event).unwrap());
+        };
+        t.clock_offset = 0.;
+        at(&mut t, 100_000, json!({"kind":"user","turn":1,"text":"go"}));
+        at(&mut t, 100_000, json!({"kind":"turn_start","turn":1}));
+        at(&mut t, 101_000, json!({"kind":"thought","text":"hm"}));
+        at(&mut t, 102_000, json!({"kind":"tool_call","id":"c1","title":"Edit /s/x.txt","tool_kind":"edit","status":"pending",
+            "content":[{"type":"diff","path":"x.txt","old_text":"one\n","new_text":"two\n"}]}));
+        at(&mut t, 103_000, json!({"kind":"tool_update","id":"c1","status":"completed"}));
+        at(&mut t, 104_000, json!({"kind":"text","text":"done"}));
+        at(&mut t, 112_000, json!({"kind":"turn_end","turn":1,"stop_reason":"end_turn"}));
+        let lines = wheel_chat::chat_lines(t.chat_rows(), wheel_chat::ChatLayout::default(), false, 200.);
+        let words: Vec<&str> = lines.iter().map(|l| l.words.as_str()).collect();
+        assert_eq!(words, ["user", "Worked for 12s +1 \u{2212}1", "agent", "Edited 1 file +1 \u{2212}1 | x.txt +1 \u{2212}1"]);
+        // While the call runs, the work line says what it is doing and the card waits.
+        let mut t = Transcript::default();
+        at(&mut t, 100_000, json!({"kind":"user","turn":1,"text":"go"}));
+        at(&mut t, 100_000, json!({"kind":"turn_start","turn":1}));
+        at(&mut t, 101_000, json!({"kind":"tool_call","id":"c1","title":"ls","tool_kind":"execute","status":"in_progress"}));
+        let lines = wheel_chat::chat_lines(t.chat_rows(), wheel_chat::ChatLayout::default(), true, 105.);
+        assert_eq!(lines.iter().map(|l| l.words.as_str()).collect::<Vec<_>>(), ["user", "Running 1 command"]);
     }
 }
