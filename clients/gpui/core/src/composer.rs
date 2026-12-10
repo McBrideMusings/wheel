@@ -106,6 +106,11 @@ impl Picker {
         }
     }
 
+    /// Whether Esc shut the list for exactly this draft.
+    pub fn is_shut(&self, draft: &str) -> bool {
+        self.dismissed.as_deref() == Some(draft)
+    }
+
     /// The highlighted row among `count`.
     pub fn highlighted(&self, count: usize) -> usize {
         self.highlighted.min(count.saturating_sub(1))

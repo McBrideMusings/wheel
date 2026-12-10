@@ -13,6 +13,7 @@ pub use card_rows::PAGE_H as CARD_PAGE_H;
 mod closing;
 mod commands;
 mod composer;
+mod mention;
 #[cfg(test)]
 mod composer_tests;
 #[cfg(test)]
@@ -349,6 +350,8 @@ pub struct Client {
     drafts: HashMap<String, String>,
     /// Each composer's command list: its highlight and whether Esc shut it.
     pickers: HashMap<String, crate::composer::Picker>,
+    /// What each `@` chip in a draft stands for, by its tag (`pane_mention`).
+    pane_chips: crate::pane_mention::Chips,
     /// The files each agent's composer holds for its next message.
     attachments: HashMap<String, crate::composer::Tray>,
     /// Files dragged from outside the window and held over an agent's composer: the agent and
@@ -758,7 +761,7 @@ impl Client {
         Self {
             win: WindowState::default(), parked: false, switching_to: None, resets: 0, attaches: 0, native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), pending_zoom: None, motion: None, motion_hold: None, grid_drawn: HashMap::new(), drawn_now: HashSet::new(), last_sizes: HashMap::new(), solo: None, terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
             popped_frames, card_drag: None, toast_frames: Rc::default(), tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), header_settings_kind: "terminal", tray_open: None, tray_drag: None, tray_move: None,
-            native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
+            native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_fonts: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, footer_shown: RefCell::default(), zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), motion_clock: None, metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_menu: Default::default(), plugin_panels: Default::default(), agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
@@ -2897,8 +2900,13 @@ impl Client {
         let voice_room = body - LABEL - voice::PILL - COMPOSER_ABOVE - footer_height(agent.and_then(|a| self.transcripts.get(a))) - STACK_GAPS - STATUS_LINE;
         let voice_prompt_h = self.voice_prompt_height(slot, voice_room);
         let prompt_h = if typing { composer::dictation_prompt_height(&self.speech.dictation, agent) } else { voice_prompt_h };
-        let list_h = composer::command_list_height(rows.len()) + prompt_h;
-        let list = agent.zip(prefix).filter(|_| !rows.is_empty()).map(|(a, prefix)| composer::command_list(a, harness, &rows, at, prefix, &self.controls, cx));
+        let mention = agent.filter(|_| typing && rows.is_empty()).and_then(|a| self.mention_matches(a).map(|(listed, at)| (a, listed, at)));
+        let list_h = composer::command_list_height(rows.len()) + mention::list_height(mention.as_ref().map(|(_, listed, _)| listed.len())) + prompt_h;
+        let list = agent.zip(prefix).filter(|_| !rows.is_empty()).map(|(a, prefix)| composer::command_list(a, harness, &rows, at, prefix, &self.controls, cx))
+            .or_else(|| mention.map(|(a, listed, at)| {
+                let query = self.drafts.get(a).and_then(|d| crate::pane_mention::query(d)).unwrap_or_default().to_owned();
+                self.mention_list(a, &listed, at, &query, cx)
+            }));
         let prompt = agent.filter(|_| prompt_h > 0.).map(|a| if typing { composer::dictation_prompt(a, &self.speech.dictation, &self.speech.manage.chosen, &self.controls, cx) } else { self.voice_prompt(a, cx) });
         let list = match (list, prompt) {
             (Some(list), Some(prompt)) => Some(div().flex_none().flex().flex_col().child(list).child(prompt)),
@@ -3035,7 +3043,7 @@ impl Client {
                     // Read at the press from what the body drew last, which a cached body did not redo.
                     let composer_h = this.bodies.composer_h.get(&id).copied().unwrap_or(COMPOSER);
                     let listed = agent.as_deref().map_or(0, |a| this.command_matches(a, &harness).0.len());
-                    let card_h = this.card_height(agent.as_deref(), r.h - TITLE - 2. * PAD, composer_h) + composer::command_list_height(listed)
+                    let card_h = this.card_height(agent.as_deref(), r.h - TITLE - 2. * PAD, composer_h) + composer::command_list_height(listed) + agent.as_deref().map_or(0., |a| mention::list_height(this.mention_open(a, &harness)))
                         + composer::dictation_prompt_height(&this.speech.dictation, agent.as_deref())
                         + this.above_composer_height(agent.as_deref());
                     let footer_h = footer_height(agent.as_deref().and_then(|a| this.transcripts.get(a)));

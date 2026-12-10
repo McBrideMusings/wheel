@@ -594,7 +594,7 @@ fn rank(items: Vec<Entry>, query: &str) -> Vec<Row> {
     scored.into_iter().map(|(_, r)| r).collect()
 }
 
-fn query_score(query: &str, text: &str) -> Option<i32> {
+pub fn query_score(query: &str, text: &str) -> Option<i32> {
     if query.eq_ignore_ascii_case(text) {
         return Some(i32::MAX);
     }

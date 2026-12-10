@@ -319,6 +319,15 @@ impl LastLayout {
 }
 
 /// InputState to keep editing state of the [`super::Input`].
+/// A view painted over stretches of the text: `find` returns each stretch's byte range in the
+/// whole text, and `render` the element drawn over the one holding that text. The text under it
+/// stays in the input, so editing, selection and the caret treat it as text.
+#[derive(Clone)]
+pub struct ChipView {
+    pub find: Rc<dyn Fn(&str) -> Vec<Range<usize>>>,
+    pub render: Rc<dyn Fn(&str) -> Option<gpui::AnyElement>>,
+}
+
 pub struct InputState {
     pub(super) focus_handle: FocusHandle,
     pub(super) mode: InputMode,
@@ -352,6 +361,8 @@ pub struct InputState {
     pub(super) size: Size,
     pub(super) disabled: bool,
     pub(super) masked: bool,
+    /// Draws a view over each stretch of text the view says is a chip (wheel's `@` pane chips).
+    pub(super) chip_view: Option<ChipView>,
     pub(super) clean_on_escape: bool,
     pub(super) soft_wrap: bool,
     pub(super) pattern: Option<regex::Regex>,
@@ -446,6 +457,7 @@ impl InputState {
             selecting: false,
             disabled: false,
             masked: false,
+            chip_view: None,
             clean_on_escape: false,
             soft_wrap: true,
             loading: false,
@@ -704,6 +716,25 @@ impl InputState {
         let range_utf16 = self.range_to_utf16(&(self.cursor()..self.cursor()));
         self.replace_text_in_range_silent(Some(range_utf16), &text, window, cx);
         self.selected_range = (self.selected_range.end..self.selected_range.end).into();
+    }
+
+    /// Set the view painted over chip stretches of the text, or none.
+    pub fn set_chip_view(&mut self, view: Option<ChipView>) {
+        self.chip_view = view;
+    }
+
+    /// Move the caret to byte `offset`.
+    pub fn set_cursor_offset(&mut self, offset: usize, cx: &mut Context<Self>) {
+        self.move_to(offset, None, cx);
+    }
+
+    /// Replace the bytes `range` with `text` and put the caret after it. Silent: no `Change`.
+    pub fn replace_range(&mut self, range: Range<usize>, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let utf16 = self.range_to_utf16(&range);
+        self.replace_text_in_range_silent(Some(utf16), text, window, cx);
+        let end = range.start + text.len();
+        self.selected_range = (end..end).into();
+        cx.notify();
     }
 
     /// Replace text at the current cursor position.
