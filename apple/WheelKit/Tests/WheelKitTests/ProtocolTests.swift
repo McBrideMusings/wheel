@@ -148,6 +148,9 @@ struct ProtocolTests {
         #expect(now.mismatch == nil)
         #expect(now.protocolVersion == 52)
         #expect(now.has("agent_fork") && !now.has("pane_reload"))
+        #expect(now.quietOps.isEmpty && old.quietOps.isEmpty)
+        guard case let .status(_, _, _, _, _, _, _, _, _, _, _, _, quiet, _) = try ServerMsg.decode(base + #","protocol":52,"compat":\#(ServerOffer.clientCompat),"ops":["file_watch"],"quiet_ops":["file_watch"]}"#) else { Issue.record("wrong case"); return }
+        #expect(quiet.quietOps == ["file_watch"])
         #expect(ServerOffer(compat: ServerOffer.clientCompat + 1, protocolVersion: 99, ops: []).mismatch?.hasPrefix("This wheeld is newer than this Wheel") == true)
     }
 

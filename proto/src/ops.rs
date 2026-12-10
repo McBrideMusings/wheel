@@ -65,6 +65,37 @@ pub fn ops() -> &'static [&'static str] {
 /// `status` lists them after the ops, so a client reads both from one list (ADR-0050).
 pub const EVENTS: &[&str] = &["voice_said"];
 
+/// The ops that are traffic, not a person's action: keystrokes, resizes, polls, subscriptions,
+/// reads a pane makes on its own, reports programs send. A client logs a request of one only when
+/// it fails, and the usage journal records one only then. wheeld sends the list in `status`, so
+/// every client reads the same one and none keeps a copy.
+pub const QUIET_OPS: &[&str] = &[
+    "status",
+    "usage",
+    "term_resize",
+    "term_detach",
+    "agent_wait",
+    "render_offer",
+    "render_refused",
+    "window_offer",
+    "view",
+    "artifact_state",
+    "artifact_data",
+    "artifact_ls",
+    "pane_report",
+    "pane_report_context",
+    "pane_console",
+    "inspected",
+    "file_watch",
+    "file_peek",
+    "settings_ls",
+    "feed_subscribe",
+    "feed_unsubscribe",
+    "space_procs",
+    "plugin_source",
+    "plugin_ls",
+];
+
 /// What `status` lists: every op, then every event in [`EVENTS`].
 pub fn offered() -> impl Iterator<Item = &'static str> {
     ops().iter().chain(EVENTS).copied()
@@ -89,6 +120,9 @@ pub struct Offer {
     pub protocol: u32,
     #[serde(default)]
     pub ops: BTreeSet<String>,
+    /// [`QUIET_OPS`] as the server sends them; empty from a server that predates the list.
+    #[serde(default)]
+    pub quiet_ops: BTreeSet<String>,
 }
 
 impl Offer {
@@ -98,6 +132,7 @@ impl Offer {
             compat: COMPAT,
             protocol: crate::PROTOCOL_VERSION,
             ops: offered().map(str::to_owned).collect(),
+            quiet_ops: QUIET_OPS.iter().map(|op| (*op).to_owned()).collect(),
         }
     }
 
@@ -220,6 +255,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn quiet_ops_are_ops_without_repeats() {
+        let all = ops();
+        for op in QUIET_OPS {
+            assert!(all.contains(op), "{op} is not an op");
+        }
+        assert_eq!(QUIET_OPS.iter().collect::<BTreeSet<_>>().len(), QUIET_OPS.len(), "no op twice");
+        assert!(Offer::ours().quiet_ops.contains("file_watch") && !Offer::ours().quiet_ops.contains("agent_send"));
+    }
+
+    #[test]
     fn the_ops_are_every_client_msg_variant() {
         let ops = ops();
         assert_eq!(ops[0], "status", "declaration order");
@@ -264,13 +309,15 @@ mod tests {
             Some(Offer {
                 compat: 0,
                 protocol: 52,
-                ops: BTreeSet::new()
+                ops: BTreeSet::new(),
+                quiet_ops: BTreeSet::new()
             })
         );
         assert_eq!(Offer::read(r#"{"ev":"spaces"}"#), None);
-        let new = r#"{"ev":"status","protocol":53,"compat":1,"ops":["status","term_open"]}"#;
+        let new = r#"{"ev":"status","protocol":53,"compat":1,"ops":["status","term_open"],"quiet_ops":["file_watch"]}"#;
         let offer = Offer::read(new).unwrap();
         assert_eq!((offer.compat, offer.protocol), (1, 53));
+        assert_eq!(offer.quiet_ops, BTreeSet::from(["file_watch".to_owned()]));
         assert!(offer.has("term_open") && !offer.has("pane_reload"));
     }
 

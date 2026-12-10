@@ -69,6 +69,9 @@ public final class DaemonClient {
     /// has stopped retrying by then; only a new endpoint (a fresh pairing) gets a different answer.
     public var onRefused: (() -> Void)?
     public var log: ((String) -> Void)?
+    /// Takes the request lines `log` does not: an op wheeld calls traffic ([`ServerOffer.quietOps`]),
+    /// answered without error. A phone keeps them in its own file and ships none.
+    public var quietLog: ((String) -> Void)?
 
     /// Where this client connects; a phone replaces its one-time token with the credential it is given.
     public var endpoint: DaemonEndpoint
@@ -283,7 +286,8 @@ public final class DaemonClient {
                                 if let op = self.unanswered[id], let asked = self.askedAt[id] {
                                     var failed = false
                                     if case .error = msg { failed = true }
-                                    self.log?("request op=\(op) pane=\(asked.pane) ok=\(!failed) ms=\(Int(Date().timeIntervalSince(asked.at) * 1000))")
+                                    let line = "request op=\(op) pane=\(asked.pane) ok=\(!failed) ms=\(Int(Date().timeIntervalSince(asked.at) * 1000))"
+                                    if !failed && self.offer.quietOps.contains(op) { self.quietLog?(line) } else { self.log?(line) }
                                 }
                                 self.unanswered[id] = nil
                                 self.askedAt[id] = nil

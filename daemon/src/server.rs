@@ -1270,6 +1270,7 @@ impl AppState {
             protocol: wheel_proto::PROTOCOL_VERSION,
             compat: wheel_proto::COMPAT,
             ops: wheel_proto::offered().map(str::to_owned).collect(),
+            quiet_ops: wheel_proto::QUIET_OPS.iter().map(|op| (*op).to_owned()).collect(),
             leases: self.leases.holders(),
             voice,
             voice_agent,

@@ -22,7 +22,7 @@ pub mod pairing;
 #[cfg(feature = "tls")]
 pub mod tls;
 pub use finder::{TermText, TextFinder};
-pub use ops::{offered, op_of, ops, Mismatch, Offer, Refused, BREAKS, COMPAT, EVENTS};
+pub use ops::{offered, op_of, ops, Mismatch, Offer, Refused, BREAKS, COMPAT, EVENTS, QUIET_OPS};
 
 use serde::{Deserialize, Serialize};
 
@@ -2534,6 +2534,9 @@ pub enum ServerMsg {
         /// The op of every `ClientMsg` the server handles (`ops()`); a client sends no other.
         #[serde(default)]
         ops: Vec<String>,
+        /// The ops a client logs only when one fails ([`QUIET_OPS`]).
+        #[serde(default)]
+        quiet_ops: Vec<String>,
         /// Each held lease (`lease_claim`) and its holder's connection id, so a client that missed a
         /// `lease` event, or connected after it, reads who holds what.
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -3415,11 +3418,13 @@ impl ServerMsg {
                 compat,
                 protocol,
                 ops,
+                quiet_ops,
                 ..
             } => Some(Offer {
                 compat: *compat,
                 protocol: *protocol,
                 ops: ops.iter().cloned().collect(),
+                quiet_ops: quiet_ops.iter().cloned().collect(),
             }),
             _ => None,
         }

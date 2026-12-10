@@ -57,30 +57,6 @@ fn pass_span() -> tracing::Span {
     tracing::error_span!(target: OWN_TARGET, "wheeld::logship")
 }
 
-/// The request kinds that are not a person's action: keystrokes, resizes, the apps' status and
-/// usage polls, render handshakes. Journaling them would bury the actions under the traffic.
-const NOT_ACTIONS: &[&str] = &[
-    "status",
-    "term_resize",
-    "usage",
-    "agent_wait",
-    "render_offer",
-    "render_refused",
-    "artifact_state",
-    "log",
-];
-
-/// The reports programs send on their own: one per dashboard push, per status-line tick, per
-/// agent state change, per batch a browser pane's page writes to its console, per inspect reply.
-/// Journaled only when one fails, so a failing report stays visible.
-const REPORTS: &[&str] = &[
-    "artifact_data",
-    "pane_report_context",
-    "pane_report",
-    "pane_console",
-    "inspected",
-];
-
 /// One request a client made, as the journal records it.
 pub(crate) struct Action<'a> {
     pub op: &'a str,
@@ -306,11 +282,9 @@ impl Logship {
         let _ = self.lines.lock().unwrap().send(line);
     }
 
-    /// Record one request in the journal, unless it is traffic rather than an action.
+    /// Record one request in the journal, unless it is traffic ([`wheel_proto::QUIET_OPS`]) that worked.
     pub(crate) fn journal(&self, action: &Action) {
-        if NOT_ACTIONS.contains(&action.op)
-            || (REPORTS.contains(&action.op) && action.ok != Some(false))
-        {
+        if wheel_proto::QUIET_OPS.contains(&action.op) && action.ok != Some(false) {
             return;
         }
         let mut line = Map::new();

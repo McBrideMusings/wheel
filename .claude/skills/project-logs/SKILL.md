@@ -54,8 +54,9 @@ window, say the window used in UTC beside their local time, and filter on the pr
 
 - **File:** `<support dir>/usage.jsonl` (`~/Library/Application Support/wheel/usage.jsonl`), one
   JSON line per request a client made: `ts_ms`, `op`, `client`, `device` (a paired device's
-  name), `space`, `pane`, `ok`, `ms`, `err`. Keystrokes, resizes, status and usage polls and
-  render handshakes are not journaled; nothing a person typed or an agent said is.
+  name), `space`, `pane`, `ok`, `ms`, `err`. A request of an op in `QUIET_OPS`
+  (`proto/src/ops.rs`: keystrokes, resizes, polls, subscriptions, file watches, reports) is
+  journaled only when it fails; nothing a person typed or an agent said is.
 - **Fetch:** Loki `source="journal"` (above), or the file.
 - **Retention:** past 20 MB the file rolls to `usage.jsonl.1` once its lines are in Loki, or at
   40 MB regardless.
@@ -69,7 +70,8 @@ window, say the window used in UTC beside their local time, and filter on the pr
   (`wheel-mac-dev`): every connect, handshake and level, refusal for a level mismatch, close with
   its reason, reconnect with its back-off (per wheeld, and while attached to none), every request
   as `request server=<s> op=<op> pane=<id> ok=<bool> ms=<n>` (never typed text, prompts or
-  tokens), transcript lines (`replaced by an attach, N events in`, `empty prompt drawn, state=…
+  tokens) except one of an op in `QUIET_OPS` that worked, which leaves no line (wheeld sends that
+  list in `status` as `quiet_ops`, so an app that never reached a wheeld logs every request), transcript lines (`replaced by an attach, N events in`, `empty prompt drawn, state=…
   context=…`, which says why a blank agent pane is blank), pane builds and panics (the place,
   never the message). A URL becomes `<url>` and a double-quoted span `"…"`; lines that name a
   space, a host, a path or typed text stay in memory.
@@ -95,7 +97,8 @@ window, say the window used in UTC beside their local time, and filter on the pr
 ## iOS app — the phone
 
 - **File:** `Documents/phone.log` inside the app's container; past 10 MB it rolls to
-  `phone.log.1`. It holds every line; only connection, request and level lines also ship.
+  `phone.log.1`. It holds every line; only connection, request and level lines also ship, and a
+  request that worked of an op in `QUIET_OPS` (above) stays in the file.
 - **Fetch:** Loki `app="wheel-phone", device="iphone"` (or `ipad`), as soon as the phone has a
   network path to Loki, wheeld or not.
 - **Simulator:** `xcrun simctl get_app_container booted <bundle id> data` gives the container;

@@ -5,7 +5,8 @@
 # its lines back through logcli: the handshake with its compat level, a request with op, pane,
 # ok and ms, the empty prompt an agent pane drew with the state the client held, the link closing
 # with its reason when the daemon stops, the reconnect that follows, and a start with no wheeld
-# running at all. No typed text may be in any of them.
+# running at all. A request of an op wheeld calls traffic (`quiet_ops` in its `status`) that
+# worked leaves no line and one that failed does. No typed text may be in any of them.
 #
 # Needs a built clients/gpui binary (cargo build -p wheel-gpui, or $WHEEL_GPUI_BIN), the endpoint
 # in WHEEL_LOGSHIP_ENDPOINT (~/.claude/.env), LOKI_ADDR and logcli.
@@ -32,6 +33,7 @@ launch() {
   APP_PID=$!
 }
 app_get() { curl -sf -H "Authorization: Bearer $(TOKEN)" "http://127.0.0.1:$DEBUG_PORT$1"; }
+app_post() { curl -sf -X POST -H "Authorization: Bearer $(TOKEN)" "http://127.0.0.1:$DEBUG_PORT$1"; }
 st() { app_get /state | jq -r "$@"; }
 wait_st() {
   local i secs=10
@@ -58,6 +60,16 @@ P="$(w space ls | jq -r --arg s "$S" '[.spaces[] | select(.id==$s) | .root | .. 
 launch
 check "the app connects" wait_st '.connection == "connected"' 30
 w pane start "$P" agent >/dev/null
+
+# A quiet op's request that worked is not logged, one that failed is: space_procs is on wheeld's
+# list, answered for a space that exists and refused for one that does not.
+quiet_listed() { w status --json | jq -e '.quiet_ops | index("space_procs")' >/dev/null; }
+check "wheeld sends its quiet ops in status" quiet_listed
+check "the app asks wheeld for a space's processes" app_post "/procs?action=list&space=$S"
+check "the app asks for a space that is not there" app_post "/procs?action=list&space=s0nope"
+check "wheeld answered the one that worked" bash -c 'for i in $(seq 1 50); do grep -q "space procs.*$1" "$0" && exit 0; sleep 0.2; done; exit 1' "$(LOG)" "$S"
+check "a failed request of a quiet op reaches Loki" loki 'request server=local op=space_procs pane=s0nope ok=false'
+check "a request of a quiet op that worked does not" bash -c '! grep -E "op=space_procs pane=$1 ok=true" "$0"' "$LINES" "$S"
 
 check "the handshake reaches Loki with the compat level" loki 'handshake server=local up: compat=[0-9]+ protocol=[0-9]+'
 check "a request line has op, pane, ok and ms" loki 'request server=local op=[a-z_]+ pane=[^ ]+ ok=true ms=[0-9]+'

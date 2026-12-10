@@ -399,8 +399,6 @@ impl UpBatch {
 }
 
 /// Pause between attempts: doubles from the first to the last, then stays.
-/// Ops sent with no `req` that are traffic, not actions: the app log carries none of them.
-const QUIET_OPS: &[&str] = &["status", "term_resize", "term_input", "term_detach", "usage", "agent_wait", "render_offer", "window_offer", "render_refused", "artifact_state", "pane_report", "pane_report_context", "pane_console", "inspected", "artifact_data"];
 const BACKOFF: [Duration; 4] = [Duration::from_millis(250), Duration::from_millis(500), Duration::from_secs(1), Duration::from_secs(2)];
 
 /// One wheeld's connection, which every window showing that wheeld's sessions subscribes to.
@@ -454,6 +452,14 @@ struct Hub {
     server: String,
     /// Failed tries since the link was last up.
     tries: usize,
+    /// The ops wheeld's last `status` named as traffic: a request of one is logged only when it
+    /// fails. Empty until a `status` arrives, so a link that never came up logs every request.
+    quiet: std::collections::HashSet<String>,
+}
+/// Whether a request that worked is worth a line: not when wheeld calls its op traffic. A failure
+/// is always logged and never asks.
+fn worth_a_line(quiet: &std::collections::HashSet<String>, op: &str) -> bool {
+    !quiet.contains(op)
 }
 impl Hub {
     /// Whether a connection line is worth shipping: the first few tries, then one in thirty, so a
@@ -468,7 +474,7 @@ impl Hub {
             Some(req) => {
                 self.asked.insert(req, (op, pane, std::time::Instant::now()));
             }
-            None if !QUIET_OPS.contains(&op.as_str()) => crate::applog::info(crate::applog::area::NET, &crate::applog::request_line(&self.server, &op, pane.as_deref(), "sent", 0)),
+            None if worth_a_line(&self.quiet, &op) => crate::applog::info(crate::applog::area::NET, &crate::applog::request_line(&self.server, &op, pane.as_deref(), "sent", 0)),
             None => {}
         }
     }
@@ -478,6 +484,8 @@ impl Hub {
         let Some((op, pane, since)) = self.asked.remove(&req) else { return };
         let (outcome, level) = match message {
             ServerMsg::Error { message, .. } => (format!("ok=false err={}", message.chars().take(160).collect::<String>().replace(' ', "_")), crate::applog::Level::Warning),
+            // Traffic that worked leaves no line: a failure of any op always does.
+            _ if !worth_a_line(&self.quiet, &op) => return,
             _ => ("ok=true".to_owned(), crate::applog::Level::Info),
         };
         crate::applog::log(level, crate::applog::area::NET, &crate::applog::request_line(&self.server, &op, pane.as_deref(), &outcome, since.elapsed().as_millis()));
@@ -615,7 +623,7 @@ fn would_block(e: &tungstenite::Error) -> bool {
 }
 
 fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::unix::net::UnixStream) {
-    let mut hub = Hub { router: crate::route::Router::default(), up: None, announced: None, outage: None, asked: Default::default(), server: first.server().to_owned(), tries: 0 };
+    let mut hub = Hub { router: crate::route::Router::default(), up: None, announced: None, outage: None, asked: Default::default(), server: first.server().to_owned(), tries: 0, quiet: Default::default() };
     let (mut endpoint, mut failures) = (first, 0usize);
     // A remote wheeld that is unpaired or turned off is not dialled again with its old credential.
     let mut paused = false;
@@ -814,6 +822,7 @@ fn session(endpoint: &Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os:
                             return Ended::Lost { was_up: offer.is_some(), reason: Event::Incompatible { server: mismatch.server, client: mismatch.client } };
                         }
                         let first = offer.is_none();
+                        hub.quiet = fresh.quiet_ops.iter().cloned().collect();
                         offer = Some(fresh);
                         if first {
                             if let Some(remote) = &endpoint.remote
@@ -862,6 +871,13 @@ fn refuse(hub: &mut Hub, n: u32, text: &str, refused: wheel_proto::Refused) {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn a_request_that_worked_is_logged_unless_its_op_is_traffic() {
+        let quiet: std::collections::HashSet<String> = ["file_watch".to_owned()].into();
+        assert!(!super::worth_a_line(&quiet, "file_watch"), "a watch that worked is traffic");
+        assert!(super::worth_a_line(&quiet, "agent_send"), "an action is logged");
+        assert!(super::worth_a_line(&Default::default(), "file_watch"), "with no list every request is logged");
+    }
     #[test]
     fn a_tailnet_node_refusing_the_credential_enrolls_again_and_nothing_else_does() {
         // A server that answers every upgrade with 401, as a node does to a refused device.

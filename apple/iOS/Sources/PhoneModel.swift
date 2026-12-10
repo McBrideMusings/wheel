@@ -635,6 +635,7 @@ final class PhoneModel {
             }
         }
         client.log = { Log.ship($0) }
+        client.quietLog = { Log.info($0) }
         client.onConnection = { [weak self] state in
             guard let self else { return }
             let wasConnected = connection == .connected

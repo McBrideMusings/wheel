@@ -11,11 +11,15 @@ public struct ServerOffer: Equatable, Sendable {
     /// The server's `PROTOCOL_VERSION`, for logs; nothing is decided from it.
     public var protocolVersion: UInt32
     public var ops: Set<String>
+    /// The ops wheeld calls traffic (`QUIET_OPS` in `proto/src/ops.rs`, sent in `status`): a request
+    /// of one is logged to Loki only when it fails. Empty from a wheeld that predates the list.
+    public var quietOps: Set<String>
 
-    public init(compat: UInt32, protocolVersion: UInt32, ops: Set<String>) {
+    public init(compat: UInt32, protocolVersion: UInt32, ops: Set<String>, quietOps: Set<String> = []) {
         self.compat = compat
         self.protocolVersion = protocolVersion
         self.ops = ops
+        self.quietOps = quietOps
     }
 
     /// Nothing offered: before a server answered.

@@ -103,7 +103,7 @@ private final class Harness {
 
     static func status(req: Int?, uptime: Int, compat: UInt32 = ServerOffer.clientCompat) -> String {
         let r = req.map { "\"req\":\($0)," } ?? ""
-        return "{\(r)\"ev\":\"status\",\"version\":\"0\",\"log_path\":\"/l\",\"uptime_secs\":\(uptime),\"compat\":\(compat),\"ops\":\(ops),\"terms\":[],\"perms\":[],\"spaces\":[],\"agents\":[]}"
+        return "{\(r)\"ev\":\"status\",\"version\":\"0\",\"log_path\":\"/l\",\"uptime_secs\":\(uptime),\"compat\":\(compat),\"ops\":\(ops),\"quiet_ops\":[\"pane_info\"],\"terms\":[],\"perms\":[],\"spaces\":[],\"agents\":[]}"
     }
 }
 
@@ -205,6 +205,24 @@ struct DaemonClientTests {
         h.client.send(.termDetach(id: "t1"))
         #expect(socket.sent.count == 2)
         #expect(socket.sent.last?.contains("term_detach") == true)
+    }
+
+    /// A request of an op wheeld calls traffic is logged to the quiet sink when it worked and to
+    /// the shipped one when it failed; any other op's goes to the shipped one either way.
+    @Test func aQuietOpIsShippedOnlyWhenItFails() async throws {
+        let (h, socket) = try await pinged { _ in }
+        var shipped: [String] = [], quiet: [String] = []
+        h.client.log = { shipped.append($0) }
+        h.client.quietLog = { quiet.append($0) }
+        h.client.send(.paneInfo(req: 1, pane: "p1"))
+        h.client.send(.paneInfo(req: 2, pane: "p1"))
+        socket.deliver(#"{"ev":"ok","req":1}"#)
+        await h.until { !quiet.isEmpty }
+        socket.deliver(#"{"ev":"error","req":2,"message":"no such pane"}"#)
+        await h.until { shipped.contains { $0.hasPrefix("request op=pane_info") } }
+        #expect(quiet.count == 1 && quiet[0].contains("ok=true"))
+        #expect(shipped.filter { $0.hasPrefix("request ") }.count == 1)
+        #expect(shipped.first { $0.hasPrefix("request ") }?.contains("ok=false") == true)
     }
 
     /// A connected client whose pings go out every 10 ms and may go unanswered for 30 ms.
