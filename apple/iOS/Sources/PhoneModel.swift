@@ -170,6 +170,8 @@ final class PhoneModel {
     /// What `phone.log` last said about each plugin pane, so a line is written only when it changes.
     private var pluginLogged: [String: String] = [:]
     /// The video streams plugin pages show, read through wheeld's `/stream` relay on this connection.
+    /// What plugin panes keep with `wheel.local`: on this phone only.
+    @ObservationIgnored private let pluginLocalStore = PluginLocalStore.standard()
     @ObservationIgnored lazy var videoStreams = PhoneVideoStreams { [weak self] target in await self?.client?.socket(at: target) }
     private let pageDaemon = PageDaemon()
     /// The values pushed into the web panes' pages, carried on this app's connection (`page_watch`).
@@ -1221,6 +1223,10 @@ final class PhoneModel {
             guard let want = wanted[pane], link.plugin.context["plugin"] == .string(want.plugin),
                   link.plugin.context["plugin_pane"] == .string(want.pane),
                   link.plugin.context["space"] == .string(want.space.id) else {
+                // A pane no space holds any more is closed: its device-local values go with it.
+                if wanted[pane] == nil, !spaces.isEmpty, case let .string(plugin)? = link.plugin.context["plugin"] {
+                    pluginLocalStore.forget(server: serverId ?? "", plugin: plugin, pane: pane)
+                }
                 link.close()
                 pluginPanes[pane] = nil
                 pluginLogged[pane] = nil
@@ -1235,7 +1241,7 @@ final class PhoneModel {
                 "cwd": want.space.dir.isEmpty ? .null : .string(want.space.dir),
                 "plugin": .string(want.plugin), "plugin_pane": .string(want.pane),
             ]
-            let link = PluginPaneLink(pane: pane, context: context, send: { client.send($0) }, nextReq: { client.req() })
+            let link = PluginPaneLink(pane: pane, context: context, server: serverId ?? "", local: pluginLocalStore, send: { client.send($0) }, nextReq: { client.req() })
             link.plugin.onUpdate = { [weak self, weak link] in
                 guard let self, let link else { return }
                 self.logPlugin(link)
