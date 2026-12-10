@@ -2029,19 +2029,6 @@ async fn handle(
             compat: wheel_proto::COMPAT,
             ops: wheel_proto::offered().map(str::to_owned).collect(),
         }),
-        ClientMsg::Log {
-            req,
-            client,
-            inode,
-            lines,
-        } => {
-            let source = match caller {
-                Caller::Device(id) => id.as_str(),
-                Caller::Local => "local",
-            };
-            state.logship.app_lines(&client, source, inode, &lines);
-            req.map(|req| ServerMsg::Ok { req })
-        }
         ClientMsg::RemoteInfo { req } => req.map(|req| crate::remote::info(state, req)),
         // A coding agent's TUI in a terminal pane has no event stream to attach to: the reply says
         // which agent it is, and `agent send` types into it.

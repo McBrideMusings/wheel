@@ -15,7 +15,7 @@ use serde_json::Value;
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
-use wheel_proto::{AppLogLine, ClientMsg, LogShipping, ServerMsg};
+use wheel_proto::{ClientMsg, LogShipping, ServerMsg};
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 const TOKEN: &str = "logship-test-token";
@@ -186,24 +186,6 @@ async fn new_space(ws: &mut Ws, base: &std::path::Path) {
     assert!(matches!(created, ServerMsg::Created { .. }), "{created:?}");
 }
 
-async fn app_log(ws: &mut Ws, client: &str, ts_ms: u64, msg: &str) {
-    let reply = call(
-        ws,
-        ClientMsg::Log {
-            req: Some(5),
-            client: client.into(),
-            inode: None,
-            lines: vec![AppLogLine {
-                ts_ms,
-                msg: msg.into(),
-                end: None,
-            }],
-        },
-    )
-    .await;
-    assert!(matches!(reply, ServerMsg::Ok { .. }), "{reply:?}");
-}
-
 async fn shipping(ws: &mut Ws) -> LogShipping {
     match call(ws, ClientMsg::Status { req: Some(2) }).await {
         ServerMsg::Status { logs, .. } => *logs,
@@ -219,7 +201,7 @@ async fn ship(daemon: &common::Daemon) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn actions_and_app_lines_reach_the_store_once_with_their_labels() {
+async fn actions_reach_the_store_once_with_their_labels() {
     let store = fake_loki().await;
     let base = dir("labels");
     let (mut ws, daemon) = start_daemon(base.join("instance"), "/dev/null").await;
@@ -248,21 +230,6 @@ async fn actions_and_app_lines_reach_the_store_once_with_their_labels() {
     )
     .await;
     assert!(matches!(report, ServerMsg::Error { .. }), "{report:?}");
-    app_log(
-        &mut ws,
-        "iphone",
-        1_792_692_085_869,
-        "phone could not reach wheeld",
-    )
-    .await;
-    // An app name the daemon does not know is a label value, so it is kept as `other`.
-    app_log(
-        &mut ws,
-        "../../made-up-app",
-        1_792_692_085_870,
-        "from elsewhere",
-    )
-    .await;
 
     ship(&daemon).await;
     let got = lines(&store.pushes);
@@ -304,25 +271,10 @@ async fn actions_and_app_lines_reach_the_store_once_with_their_labels() {
         (Some(false), Some("no-such-pane"))
     );
 
-    // Polls and the apps' own lines are not actions.
+    // Polls are not actions.
     assert!(
-        !journal
-            .iter()
-            .any(|(l, _)| l["kind"] == "status" || l["kind"] == "log"),
+        !journal.iter().any(|(l, _)| l["kind"] == "status"),
         "{journal:#?}"
-    );
-
-    let app: Vec<(Option<&str>, &str)> = got
-        .iter()
-        .filter(|(l, _)| l["source"] == "app")
-        .map(|(l, line)| (l["client"].as_str(), line.as_str()))
-        .collect();
-    assert_eq!(
-        app,
-        vec![
-            (Some("iphone"), "phone could not reach wheeld"),
-            (Some("other"), "from elsewhere"),
-        ]
     );
 
     // Delivered lines are not sent again.
@@ -411,11 +363,20 @@ async fn a_batch_the_store_refuses_is_skipped_shown_as_failing_and_not_asked_aga
     // A store that takes lines: the refused batch stays skipped, later lines arrive.
     let store = fake_loki().await;
     set_push_url(&mut ws, &store.url).await;
-    app_log(&mut ws, "mac", 1_792_692_085_871, "after the refusal").await;
+    let closed = call(
+        &mut ws,
+        ClientMsg::SpaceClose {
+            req: Some(4),
+            id: "after-the-refusal".into(),
+            if_empty: false,
+        },
+    )
+    .await;
+    assert!(matches!(closed, ServerMsg::Error { .. }), "{closed:?}");
     ship(&daemon).await;
     let got = lines(&store.pushes);
     assert!(
-        got.iter().any(|(_, line)| line == "after the refusal"),
+        got.iter().any(|(l, _)| l["kind"] == "space_close"),
         "{got:#?}"
     );
     assert!(
@@ -531,106 +492,9 @@ async fn another_instance_ships_only_to_its_own_push_url_with_its_label() {
     let text = std::fs::read_to_string(&machine).unwrap();
     let own = format!("{text}\n[logs.wheel-dev]\npush_url = \" {}\"\n", store.url);
     std::fs::write(&machine, own).unwrap();
-    app_log(&mut ws, "phone", 1_700_000_000_000, "dev line").await;
     ship(&daemon).await;
     let got = lines(&store.pushes);
     assert!(!got.is_empty(), "nothing shipped to the instance's own URL");
     assert!(got.iter().all(|(l, _)| l["instance"] == "wheel-dev"), "{got:#?}");
-    daemon.abort();
-}
-
-/// An app sends a batch again when the connection dropped after wheeld took it and before the
-/// `ok` arrived, and the longer batch it sends next carries the lines written since. The store
-/// gets each line once.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_batch_sent_again_after_a_dropped_ok_reaches_the_store_once() {
-    let store = fake_loki().await;
-    let base = dir("resent");
-    let (mut ws, daemon) = start_daemon(base.join("instance"), "/dev/null").await;
-    set_push_url(&mut ws, &store.url).await;
-    let line = |n: u64| AppLogLine {
-        ts_ms: 1_792_692_086_000 + n,
-        msg: format!("resend line {n}"),
-        end: Some(n * 40),
-    };
-    let send = |inode: u64, lines: Vec<AppLogLine>| ClientMsg::Log {
-        req: Some(6),
-        client: "mac".into(),
-        inode: Some(inode),
-        lines,
-    };
-    for msg in [
-        send(77, vec![line(1), line(2)]),
-        // The connection dropped before the ok: the same lines go again, with one more.
-        send(77, vec![line(1), line(2), line(3)]),
-        // The whole batch again.
-        send(77, vec![line(1), line(2), line(3)]),
-        // A rolled file is a different inode, read from its start.
-        send(78, vec![line(1)]),
-    ] {
-        let reply = call(&mut ws, msg).await;
-        assert!(matches!(reply, ServerMsg::Ok { .. }), "{reply:?}");
-    }
-
-    ship(&daemon).await;
-    let got: Vec<String> = lines(&store.pushes)
-        .into_iter()
-        .filter(|(l, _)| l["source"] == "app")
-        .map(|(_, line)| line)
-        .collect();
-    assert_eq!(
-        got,
-        [
-            "resend line 1",
-            "resend line 2",
-            "resend line 3",
-            "resend line 1"
-        ],
-        "{got:#?}"
-    );
-}
-
-/// wheeld restarts between taking a batch and the app's `ok`: the app sends the batch again to the
-/// new process, which still knows where in the app's file the lines it took end.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_batch_sent_again_after_a_daemon_restart_reaches_the_store_once() {
-    let store = fake_loki().await;
-    let base = dir("restart");
-    let instance = base.join("instance");
-    let line = |n: u64| AppLogLine {
-        ts_ms: 1_792_692_087_000 + n,
-        msg: format!("restart line {n}"),
-        end: Some(n * 40),
-    };
-    let send = |lines: Vec<AppLogLine>| ClientMsg::Log {
-        req: Some(6),
-        client: "mac".into(),
-        inode: Some(91),
-        lines,
-    };
-
-    let (mut ws, daemon) = start_daemon(instance.clone(), "/dev/null").await;
-    set_push_url(&mut ws, &store.url).await;
-    let reply = call(&mut ws, send(vec![line(1), line(2)])).await;
-    assert!(matches!(reply, ServerMsg::Ok { .. }), "{reply:?}");
-    // Waits for the writer thread, which has saved the taken position once this returns.
-    ship(&daemon).await;
-    daemon.abort();
-
-    let (mut ws, daemon) = start_daemon(instance, "/dev/null").await;
-    set_push_url(&mut ws, &store.url).await;
-    let reply = call(&mut ws, send(vec![line(1), line(2), line(3)])).await;
-    assert!(matches!(reply, ServerMsg::Ok { .. }), "{reply:?}");
-    ship(&daemon).await;
-    let got: Vec<String> = lines(&store.pushes)
-        .into_iter()
-        .filter(|(l, _)| l["source"] == "app")
-        .map(|(_, line)| line)
-        .collect();
-    assert_eq!(
-        got,
-        ["restart line 1", "restart line 2", "restart line 3"],
-        "{got:#?}"
-    );
     daemon.abort();
 }

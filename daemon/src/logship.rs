@@ -1,10 +1,10 @@
-//! The daemon's log lines, its usage journal and the apps' log lines, kept on this machine and
+//! The daemon's log lines and its usage journal, kept on this machine and
 //! shipped to a Loki push endpoint (`logs.push_url`) whenever one is set and reachable.
 //!
-//! Three files are the record, and each is also the outbox for its own lines: `wheeld.log` (the
+//! Two files are the record, and each is also the outbox for its own lines: `wheeld.log` (the
 //! daemon's tracing output), `usage.jsonl` (one line per request a client made: what, by whom, on
 //! which space and pane, whether it worked and how long it took — never terminal input, prompt
-//! text or a token) and `applog.jsonl` (lines the Mac and iOS apps sent over their connection).
+//! text or a token). The apps ship their own lines to the log store themselves.
 //!
 //! A shipper reads each file past the position Loki last accepted, posts the lines, and moves the
 //! position only on a 2xx, so a Mac that sleeps, or a store that is down, delays lines rather than
@@ -22,7 +22,6 @@
 //! Labels are few and fixed (`app`, `source`, `host`, `client`, and `kind` for journal lines), so
 //! the store indexes a handful of streams; identifiers stay in the line.
 
-use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::MetadataExt;
@@ -32,7 +31,7 @@ use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
-use wheel_proto::{AppLogLine, LogShipping};
+use wheel_proto::LogShipping;
 
 /// How often the shipper looks for lines to send.
 pub(crate) const SHIP_EVERY: Duration = Duration::from_secs(5);
@@ -44,14 +43,11 @@ const BATCH: u64 = 512 * 1024;
 const PUSH_TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest the shipper waits after failures before trying again, whatever the store asks.
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
-/// The longest app line kept, and the longest error text a journal line carries.
-const MAX_TEXT: usize = 8 * 1024;
+/// The longest error text a journal line carries.
 const MAX_ERR: usize = 200;
 /// The journal `op` of a verdict on a usage-review suggestion, and the longest note it carries.
 const REVIEW_FLAG: &str = "review.flag";
 const MAX_NOTE: usize = 1000;
-/// The apps a `log` message may name; any other name is kept as `other`.
-const APPS: &[&str] = &["mac", "iphone", "ipad"];
 /// The tracing target of this module's own lines, which never ship.
 const OWN_TARGET: &str = "wheeld::logship";
 
@@ -103,17 +99,15 @@ pub(crate) struct Action<'a> {
 #[derive(Clone, Copy)]
 enum Source {
     Journal,
-    App,
     Wheeld,
 }
 
 impl Source {
-    const ALL: [Source; 3] = [Source::Journal, Source::App, Source::Wheeld];
+    const ALL: [Source; 2] = [Source::Journal, Source::Wheeld];
 
     fn name(self) -> &'static str {
         match self {
             Source::Journal => "journal",
-            Source::App => "app",
             Source::Wheeld => "wheeld",
         }
     }
@@ -165,18 +159,6 @@ fn write_atomic(path: &Path, text: &str) -> bool {
         tracing::warn!(target: OWN_TARGET, file = %path.display(), error = %e, "cannot save the log shipper's state");
     }
     done.is_ok()
-}
-
-/// Where the apps' taken positions are kept: `logship/applog.taken.json` in `dir`.
-fn taken_path(dir: &Path) -> PathBuf {
-    dir.join("logship").join("applog.taken.json")
-}
-
-fn read_taken(path: &Path) -> HashMap<String, (u64, u64)> {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
 }
 
 /// An append-only log file that rolls to `<name>.1` past [`CAP`] once Loki has all of it (by the
@@ -262,14 +244,11 @@ struct Shipping {
     backoff: Duration,
 }
 
-/// A line for the writer thread to append: the journal's or an app's.
+/// A line for the writer thread to append: the journal's.
 enum Line {
     Journal(Map<String, Value>),
-    App(String, AppLogLine),
     /// Answered once every line sent before it is written.
     Drained(mpsc::Sender<()>),
-    /// The apps' taken positions, saved once the lines before it are written.
-    Taken(HashMap<String, (u64, u64)>),
 }
 
 pub(crate) struct Logship {
@@ -279,7 +258,7 @@ pub(crate) struct Logship {
     /// The `instance` label: which daemon on the host wrote the lines (`wheel`, `wheel-dev`). Set
     /// once as the daemon starts; a daemon that never sets it is the default instance.
     instance: std::sync::OnceLock<String>,
-    /// Lines for the writer thread, which owns the journal and app files: appends never run on
+    /// Lines for the writer thread, which owns the journal file: appends never run on
     /// the async runtime, and lines land in the order they were sent.
     lines: Mutex<mpsc::Sender<Line>>,
     /// One push at a time: the timer and a test's `ship_now` never send the same lines twice.
@@ -287,10 +266,6 @@ pub(crate) struct Logship {
     shipping: Mutex<Shipping>,
     /// Bytes Loki does not have yet, as the last shipping pass counted them.
     waiting: AtomicU64,
-    /// Per app on one connecting device (or `local`), where in its log file the lines already taken
-    /// end: its file's inode and offset. Saved to [`taken_path`] after each batch, so a daemon
-    /// restart remembers it.
-    taken: Mutex<HashMap<String, (u64, u64)>>,
 }
 
 impl Logship {
@@ -298,14 +273,10 @@ impl Logship {
         let dir = instance_dir.to_path_buf();
         let (tx, rx) = mpsc::channel::<Line>();
         let journal = dir.join("usage.jsonl");
-        let applog = dir.join("applog.jsonl");
         let journal_at = position_path(&dir, &journal);
-        let applog_at = position_path(&dir, &applog);
-        let taken_at = taken_path(&dir);
-        let taken = read_taken(&taken_at);
         std::thread::Builder::new()
             .name("logship-writer".into())
-            .spawn(move || write_lines(rx, journal, journal_at, applog, applog_at, taken_at))
+            .spawn(move || write_lines(rx, journal, journal_at))
             .expect("the log writer thread starts");
         Self {
             dir,
@@ -316,7 +287,6 @@ impl Logship {
             pushing: Mutex::new(()),
             shipping: Mutex::new(Shipping::default()),
             waiting: AtomicU64::new(0),
-            taken: Mutex::new(taken),
         }
     }
 
@@ -328,7 +298,6 @@ impl Logship {
     fn path(&self, source: Source) -> PathBuf {
         match source {
             Source::Journal => self.dir.join("usage.jsonl"),
-            Source::App => self.dir.join("applog.jsonl"),
             Source::Wheeld => self.log_path.clone(),
         }
     }
@@ -380,51 +349,6 @@ impl Logship {
             line.insert("note".into(), json!(cut(note, MAX_NOTE)));
         }
         self.send(Line::Journal(line));
-    }
-
-    /// Keep lines an app sent. `client` becomes a label, so only a known app's name is kept as
-    /// itself. `source` names the device the app runs on (`local` for the Mac app). Lines the app
-    /// places in `inode` at or before the offset already taken from it are dropped: the app sends
-    /// a batch again when the connection dropped before the `ok`.
-    pub(crate) fn app_lines(
-        &self,
-        client: &str,
-        source: &str,
-        inode: Option<u64>,
-        lines: &[AppLogLine],
-    ) {
-        let client = if APPS.contains(&client) {
-            client
-        } else {
-            "other"
-        };
-        let key = format!("{client}:{source}");
-        let mut taken = self.taken.lock().unwrap();
-        let mut seen = inode.and_then(|i| taken.get(&key).filter(|t| t.0 == i).map(|t| t.1));
-        let mut moved = false;
-        for l in lines {
-            if let (Some(end), Some(seen)) = (l.end, seen) {
-                if end <= seen {
-                    continue;
-                }
-            }
-            self.send(Line::App(
-                client.to_string(),
-                AppLogLine {
-                    ts_ms: l.ts_ms,
-                    msg: cut(&l.msg, MAX_TEXT),
-                    end: None,
-                },
-            ));
-            if let (Some(i), Some(end)) = (inode, l.end) {
-                taken.insert(key.clone(), (i, end));
-                seen = Some(end);
-                moved = true;
-            }
-        }
-        if moved {
-            self.send(Line::Taken(taken.clone()));
-        }
     }
 
     /// What `status` shows. `waiting_bytes` is as of the last shipping pass, at most
@@ -644,59 +568,37 @@ impl Logship {
                 let ns = rfc3339_ns(raw).unwrap_or(previous_ns);
                 (ns, labels, raw.to_string())
             }
-            Source::Journal | Source::App => {
+            Source::Journal => {
                 let parsed: Value = serde_json::from_str(raw).unwrap_or(Value::Null);
                 let ns = parsed["ts_ms"]
                     .as_u64()
                     .map_or(previous_ns, |ms| ms as u128 * 1_000_000);
                 let client = parsed["client"].as_str().unwrap_or("unknown");
                 labels.insert("client".into(), json!(client));
-                if let Source::Journal = source {
-                    let kind = parsed["op"].as_str().unwrap_or("unknown");
-                    labels.insert("kind".into(), json!(kind));
-                    return (ns, labels, raw.to_string());
-                }
-                let msg = parsed["msg"].as_str().unwrap_or(raw).to_string();
-                (ns, labels, msg)
+                let kind = parsed["op"].as_str().unwrap_or("unknown");
+                labels.insert("kind".into(), json!(kind));
+                (ns, labels, raw.to_string())
             }
         }
     }
 }
 
-/// The writer thread: append each line to its file, stamping a journal line with the time it is
-/// written, so the journal's lines are in time order.
-fn write_lines(
-    rx: mpsc::Receiver<Line>,
-    journal: PathBuf,
-    journal_at: PathBuf,
-    applog: PathBuf,
-    applog_at: PathBuf,
-    taken_at: PathBuf,
-) {
+/// The writer thread: append each line to the journal, stamping it with the time it is written,
+/// so the journal's lines are in time order.
+fn write_lines(rx: mpsc::Receiver<Line>, journal: PathBuf, journal_at: PathBuf) {
     let mut journal = RollingFile::open(journal, journal_at);
-    let mut applog = RollingFile::open(applog, applog_at);
     for line in rx {
         let (file, text) = match line {
             Line::Drained(done) => {
-                for f in [&mut journal, &mut applog].into_iter().flatten() {
+                if let Ok(f) = &mut journal {
                     let _ = f.flush();
                 }
                 let _ = done.send(());
                 continue;
             }
-            Line::Taken(taken) => {
-                if let Ok(text) = serde_json::to_string(&taken) {
-                    write_atomic(&taken_at, &text);
-                }
-                continue;
-            }
             Line::Journal(mut fields) => {
                 fields.insert("ts_ms".into(), json!(now_ms()));
                 (&mut journal, Value::Object(fields).to_string())
-            }
-            Line::App(client, l) => {
-                let text = json!({ "ts_ms": l.ts_ms, "client": client, "msg": l.msg });
-                (&mut applog, text.to_string())
             }
         };
         let written = match file {
@@ -704,7 +606,7 @@ fn write_lines(
             Err(e) => Err(io::Error::new(e.kind(), e.to_string())),
         };
         if let Err(e) = written {
-            tracing::warn!(target: OWN_TARGET, error = %e, "cannot write a journal or app log line");
+            tracing::warn!(target: OWN_TARGET, error = %e, "cannot write a journal line");
         }
     }
 }
