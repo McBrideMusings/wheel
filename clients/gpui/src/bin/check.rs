@@ -582,7 +582,7 @@ async fn connect_fixture(output: PathBuf, cx: &mut AsyncApp) -> Result<(Run, Pat
     // The windows are saved as the app saves them (saved.rs), to a file of the check's own.
     let saved_file = output.join("saved-windows.json");
     let _ = std::fs::remove_file(&saved_file);
-    cx.update(|app| wheel_gpui::saved::start(app, Some(saved_file.clone()), true, true));
+    cx.update(|app| wheel_gpui::saved::start(app, Some(saved_file.clone()), true, true, true));
     let window = cx.update(|app| wheel_gpui::create_window(app, connection.send.clone(), endpoint, None, std::env::var("WHEEL_CLIENT_SPACE").ok(), true, wheel_gpui::Opening::Main, None))?;
     let native = window.update(cx, |c, _, _| c.native())?;
     let markers: Value = serde_json::from_str(&std::env::var("WHEEL_CLIENT_MARKERS")?)?;
@@ -10117,7 +10117,7 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     let offers_switch = |s: &Value, title: &str| -> bool {
         s["panes"][grid_b.as_str()]["menu"].as_array().is_some_and(|m| m.iter().any(|i| i["id"] == "switch-view" && i["title"] == title && i["enabled"] == true))
     };
-    let switchable = until!("the agent pane offering Show in Terminal", |s: &Value| offers_switch(s, "Show in Terminal"));
+    until!("the agent pane offering Show in Terminal", |s: &Value| offers_switch(s, "Show in Terminal"));
     let agent_offer = "Show in Terminal";
     // The floating button by a real press; it draws a frame later than the menu item.
     let mut float = None;
