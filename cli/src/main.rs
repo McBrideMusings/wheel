@@ -171,6 +171,9 @@ enum Command {
     /// The window's title-row buttons: list them or press one.
     #[command(subcommand)]
     Title(TitleCommand),
+    /// The browser bookmarks a pane's ⋯ lists: `[[bookmarks]]` in this machine's `wheel.toml` and the pane's project's.
+    #[command(subcommand)]
+    Bookmark(BookmarkCommand),
     /// Plugin storage: the JSON values plugins save through wheeld, by plugin, scope and key,
     /// for inspecting and testing them. A secret value shows as null.
     #[command(subcommand)]
@@ -251,6 +254,20 @@ enum StoreCommand {
         #[arg(long)]
         plugin: Option<String>,
         /// Print the rows as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum BookmarkCommand {
+    /// List the bookmarks for a pane: this machine's entries, then the project's, a project entry
+    /// replacing the machine's with the same `url`.
+    Ls {
+        /// The pane; the calling pane when omitted.
+        #[arg(long)]
+        pane: Option<String>,
+        /// Print the list as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -7968,6 +7985,21 @@ async fn run() -> ExitCode {
             Command::Plugin(PluginCommand::Stream { pane, stream }) => plugin_stream(&mut conn, pane, stream).await,
             Command::Stream(command) => stream(&mut conn, command).await,
             Command::Store(command) => store(&mut conn, command).await,
+            Command::Bookmark(BookmarkCommand::Ls { pane, json }) => {
+                let pane = pane.or_else(calling_pane).ok_or_else(|| Fail::Other("bookmark ls needs --pane".into()))?;
+                let req = conn.req();
+                let ServerMsg::Bookmarks { bookmarks, .. } = conn.call(ClientMsg::BookmarkLs { req: Some(req), pane }, req).await? else {
+                    return Err(Fail::Other("unexpected reply to bookmark ls".into()));
+                };
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&bookmarks).map_err(other)?);
+                } else {
+                    for b in &bookmarks {
+                        println!("{}\t{}\t{:?}", b.title, b.url, b.origin);
+                    }
+                }
+                Ok(())
+            }
             Command::Title(TitleCommand::Ls { space, json }) => {
                 let space = default_space(&mut conn, space)
                     .await?

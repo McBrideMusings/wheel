@@ -364,6 +364,9 @@ pub struct Client {
     pub pane_info: Option<pane_info::PaneInfo>,
     /// Copy Pane Image: the renders asked of the pane host, what came back, and when the notice goes.
     pane_images: pane_image::PaneImages,
+    /// The bookmarks wheeld last listed for each browser pane, and the requests waiting for a list.
+    bookmarks: HashMap<String, Vec<wheel_proto::BookmarkInfo>>,
+    bookmark_reqs: HashMap<u64, String>,
     /// wheeld's last refusal of a request about an agent's messages, shown under its composer.
     composer_errors: HashMap<String, String>,
     /// Each agent's composer text input, made when its composer is first drawn. `drafts` stays
@@ -766,7 +769,7 @@ impl Client {
             session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], blank_logged: HashMap::new(), toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
-            sidebar_resizing: false, sidebar_more: false, sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
+            sidebar_resizing: false, sidebar_more: false, sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), bookmarks: HashMap::new(), bookmark_reqs: HashMap::new(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
             name_edit: None, pending_show: None, pump: None, term_pump: None,
         }
     }

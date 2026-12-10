@@ -262,6 +262,7 @@ impl Client {
             // What a narrow row dropped (Forward, Reload or Stop, Home), then the actions that never fit on it.
             let mut items = if self.browser_row_narrow(pane) { browser_items("").split_off(1) } else { vec![] };
             items.push(item("browser:set-home".into(), "Set Current Page as Home".into(), self.browser_state(pane).is_some_and(|s| !s.url.is_empty())));
+            items.extend(self.bookmarks.get(pane).into_iter().flatten().enumerate().map(|(i, b)| item(format!("bookmark:{i}"), b.title.clone(), true)));
             return items;
         }
         let mut items = vec![];
@@ -369,6 +370,13 @@ impl Client {
                 self.browser_press(&pane, if loading { Press::Stop } else { Press::Reload });
             }
             "browser:home" => self.browser_press(&pane, Press::Home),
+            bookmark if bookmark.starts_with("bookmark:") => {
+                let url = bookmark[9..].parse::<usize>().ok().and_then(|i| self.bookmarks.get(&pane)?.get(i)).map(|b| b.url.clone());
+                if let Some(url) = url {
+                    self.focus_pane(&pane);
+                    self.native.browser(&pane, "open", serde_json::json!({"text": url}));
+                }
+            }
             "browser:set-home" => {
                 if let Some(url) = self.browser_state(&pane).map(|s| s.url.clone()).filter(|u| !u.is_empty()) {
                     self.set_browser_home(&pane, &url);
@@ -435,6 +443,11 @@ impl Client {
     /// Open the menu `header_menu` lists for `level`, which may be `BROWSER_MENU`.
     /// The browser row's ⋯, pressed at (`x`, `y`): its popover hangs under it, right-aligned.
     pub fn open_browser_more(&mut self, pane: &str, x: f32, y: f32) {
+        if self.server_has("bookmark_ls") {
+            let req = self.req();
+            self.bookmark_reqs.insert(req, pane.to_owned());
+            self.send(&ClientMsg::BookmarkLs { req: Some(req), pane: pane.to_owned() });
+        }
         self.open_pane_menu_at(pane, x - MORE_W + 13., y + 16., BROWSER_MORE);
     }
     /// Whether `pane`'s browser row is too narrow to draw Forward, Reload and Home.
@@ -461,7 +474,8 @@ impl Client {
         let items = self.header_menu(pane, level);
         if level == BROWSER_MORE {
             let strip = items.iter().any(|i| more_strip_glyph(&i.id).is_some());
-            return items.iter().filter(|i| more_strip_glyph(&i.id).is_none()).count() as f32 * MORE_ROW_H + if strip { MORE_STRIP_H + 8. } else { 0. } + 16.;
+            let marks = items.iter().any(|i| i.id.starts_with("bookmark:"));
+            return items.iter().filter(|i| more_strip_glyph(&i.id).is_none()).count() as f32 * MORE_ROW_H + if strip { MORE_STRIP_H + 8. } else { 0. } + if marks { 32. } else { 0. } + 16.;
         }
         items.len() as f32 * MENU_ROW_H + 8.
     }
@@ -489,7 +503,13 @@ impl Client {
             }
             panel = panel.child(row);
         }
+        let mut heading_drawn = false;
         for item in items.iter().filter(|i| more_strip_glyph(&i.id).is_none()) {
+            if item.id.starts_with("bookmark:") && !heading_drawn {
+                heading_drawn = true;
+                panel = panel.child(div().h(px(1.)).my(px(4.)).bg(rgb(crate::racks::LINE_DIVIDER)))
+                    .child(div().px(px(8.)).py(px(2.)).text_color(rgb(crate::racks::TEXT_TERTIARY)).child("BOOKMARKS"));
+            }
             let colour = if item.enabled { crate::racks::TEXT_PRIMARY } else { crate::racks::TEXT_TERTIARY };
             let mut row = div().h(px(MORE_ROW_H)).px(px(8.)).rounded_md().flex().items_center().whitespace_nowrap().overflow_hidden().text_color(rgb(colour)).child(item.title.clone());
             if item.enabled {
@@ -689,6 +709,11 @@ impl Client {
     /// wheeld's answers to what the header sent: a split's new pane takes the focus.
     pub fn on_pane_reply(&mut self, message: &ServerMsg) -> bool {
         match message {
+            ServerMsg::Bookmarks { req, bookmarks } => {
+                let Some(pane) = self.bookmark_reqs.remove(req) else { return false };
+                self.bookmarks.insert(pane, bookmarks.clone());
+                true
+            }
             ServerMsg::Created { req, id, .. } if self.split_reqs.remove(req) => {
                 match self.duplicates.remove(req) {
                     Some(Duplicate::Agent(agent)) => self.send(&ClientMsg::PaneStart { req: None, pane: id.clone(), kind: wheel_proto::StartKind::Agent, message: None, agent: Some(agent), model: None, permission_mode: None, sandbox: None, dir: None }),

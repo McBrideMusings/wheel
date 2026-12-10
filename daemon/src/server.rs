@@ -3366,6 +3366,10 @@ async fn handle(
             state.artifact_show(&name, scope, crate::artifacts::Place { space: space.as_deref(), pane: pane.as_deref(), ..Default::default() }),
             "artifact show",
         ),
+        ClientMsg::BookmarkLs { req, pane } => match state.bookmarks(&pane) {
+            Ok(bookmarks) => req.map(|req| ServerMsg::Bookmarks { req, bookmarks }),
+            Err(message) => Some(failed(req, message)),
+        },
         ClientMsg::TitleButtonLs { req, space, pane } => match state.title_buttons(&space, pane.as_deref()) {
             Ok(buttons) => req.map(|req| ServerMsg::TitleButtons {
                 req,
