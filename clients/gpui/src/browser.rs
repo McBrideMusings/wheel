@@ -158,7 +158,7 @@ pub fn chrome(pane: &str, state: &BrowserState, width: f32, editing: Option<gpui
         field
     };
     row = row.child(field);
-    if narrow {
+    {
         let pane = pane.to_owned();
         let more = div().relative().w(px(26.)).h(px(24.)).rounded_sm().flex().items_center().justify_center().flex_none().ml(px(2.)).cursor_pointer()
             .text_color(rgb(crate::racks::TEXT_PRIMARY)).child("⋯").child(crate::view::recorded(&pane, "browser:more", controls));

@@ -20,6 +20,20 @@ pub struct HeaderMenuItem {
 /// The width and row height the header menu draws with.
 pub const MENU_W: f32 = 300.0;
 pub const MENU_ROW_H: f32 = 22.0;
+/// The browser ⋯ popover's width and the height of its icon strip.
+const MORE_W: f32 = 214.0;
+const MORE_STRIP_H: f32 = 52.0;
+const MORE_ROW_H: f32 = 28.0;
+
+/// The glyph a ⋯ popover's icon strip draws for a navigation item, none for a row.
+fn more_strip_glyph(id: &str) -> Option<&'static str> {
+    match id {
+        "browser:forward" => Some("›"),
+        "browser:reload" => Some("↻"),
+        "browser:home" => Some("⌂"),
+        _ => None,
+    }
+}
 /// The side of one header button, the gap between two, and the glyph's size (D-Main: 22 pt
 /// buttons with 13 pt glyphs in `pane.chromeIcon`).
 const BUTTON: f32 = 22.0;
@@ -245,7 +259,10 @@ impl Client {
             ]
         };
         if level == BROWSER_MORE {
-            return browser_items("").split_off(1);
+            // What a narrow row dropped (Forward, Reload or Stop, Home), then the actions that never fit on it.
+            let mut items = if self.browser_row_narrow(pane) { browser_items("").split_off(1) } else { vec![] };
+            items.push(item("browser:set-home".into(), "Set Current Page as Home".into(), self.browser_state(pane).is_some_and(|s| !s.url.is_empty())));
+            return items;
         }
         let mut items = vec![];
         for control in [Control::Info, Control::Screenshot, Control::Pop, Control::Background, Control::Duplicate, Control::Zoom] {
@@ -352,6 +369,11 @@ impl Client {
                 self.browser_press(&pane, if loading { Press::Stop } else { Press::Reload });
             }
             "browser:home" => self.browser_press(&pane, Press::Home),
+            "browser:set-home" => {
+                if let Some(url) = self.browser_state(&pane).map(|s| s.url.clone()).filter(|u| !u.is_empty()) {
+                    self.set_browser_home(&pane, &url);
+                }
+            }
             "close" => self.ask_close_pane(&pane),
             "rename" => self.begin_pane_rename(&pane),
             "push" => {
@@ -411,9 +433,14 @@ impl Client {
         self.open_pane_menu_at(pane, x, y, level);
     }
     /// Open the menu `header_menu` lists for `level`, which may be `BROWSER_MENU`.
-    /// The browser row's ⋯, pressed at (`x`, `y`): its menu hangs under it, right-aligned.
+    /// The browser row's ⋯, pressed at (`x`, `y`): its popover hangs under it, right-aligned.
     pub fn open_browser_more(&mut self, pane: &str, x: f32, y: f32) {
-        self.open_pane_menu_at(pane, x - MENU_W + 13., y + 16., BROWSER_MORE);
+        self.open_pane_menu_at(pane, x - MORE_W + 13., y + 16., BROWSER_MORE);
+    }
+    /// Whether `pane`'s browser row is too narrow to draw Forward, Reload and Home.
+    fn browser_row_narrow(&self, pane: &str) -> bool {
+        let (leaves, _) = self.scene();
+        leaves.iter().find(|p| p.leaf.id == pane).is_some_and(|p| p.rect.w < crate::browser::FULL_WIDTH)
     }
     fn open_pane_menu_at(&mut self, pane: &str, x: f32, y: f32, level: u8) {
         self.close_space_menu();
@@ -431,11 +458,58 @@ impl Client {
         }
     }
     pub(super) fn pane_menu_height(&self, pane: &str, level: u8) -> f32 {
-        self.header_menu(pane, level).len() as f32 * MENU_ROW_H + 8.
+        let items = self.header_menu(pane, level);
+        if level == BROWSER_MORE {
+            let strip = items.iter().any(|i| more_strip_glyph(&i.id).is_some());
+            return items.iter().filter(|i| more_strip_glyph(&i.id).is_none()).count() as f32 * MORE_ROW_H + if strip { MORE_STRIP_H + 8. } else { 0. } + 16.;
+        }
+        items.len() as f32 * MENU_ROW_H + 8.
+    }
+    /// The browser ⋯ popover: an icon strip for the navigation buttons the row dropped, then rows.
+    fn browser_more_popover(&self, pane: &str, x: f32, y: f32, cx: &mut Context<Self>) -> gpui::Div {
+        let items = self.header_menu(pane, BROWSER_MORE);
+        let mut panel = div().absolute().left(px(x)).top(px(y)).w(px(MORE_W)).p(px(8.)).rounded_xl().bg(rgb(crate::racks::SURFACE_CONTROL)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).flex().flex_col().gap(px(2.)).text_xs()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        let strip: Vec<_> = items.iter().filter_map(|i| more_strip_glyph(&i.id).map(|g| (i, g))).collect();
+        if !strip.is_empty() {
+            let mut row = div().flex().gap(px(6.)).pb(px(8.)).mb(px(6.)).border_b_1().border_color(rgb(crate::racks::LINE_DIVIDER));
+            for (item, glyph) in strip {
+                let colour = if item.enabled { crate::racks::TEXT_PRIMARY } else { crate::racks::TEXT_TERTIARY };
+                let mut cell = div().flex_1().h(px(MORE_STRIP_H)).rounded_lg().bg(rgb(crate::racks::SURFACE_SELECTED)).flex().flex_col().items_center().justify_center().gap(px(2.)).text_color(rgb(colour))
+                    .child(div().text_sm().child(glyph)).child(div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(item.title.clone()));
+                if item.enabled {
+                    let (id, pane) = (item.id.clone(), pane.to_owned());
+                    cell = cell.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.choose_header_menu(&id, &pane);
+                        cx.notify();
+                    }));
+                }
+                row = row.child(cell);
+            }
+            panel = panel.child(row);
+        }
+        for item in items.iter().filter(|i| more_strip_glyph(&i.id).is_none()) {
+            let colour = if item.enabled { crate::racks::TEXT_PRIMARY } else { crate::racks::TEXT_TERTIARY };
+            let mut row = div().h(px(MORE_ROW_H)).px(px(8.)).rounded_md().flex().items_center().whitespace_nowrap().overflow_hidden().text_color(rgb(colour)).child(item.title.clone());
+            if item.enabled {
+                let (id, pane) = (item.id.clone(), pane.to_owned());
+                row = row.cursor_pointer().hover(|s| s.bg(rgb(crate::racks::SURFACE_SELECTED))).on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.choose_header_menu(&id, &pane);
+                    cx.notify();
+                }));
+            }
+            panel = panel.child(row);
+        }
+        panel
     }
     /// The pane menu, anchored at the press that opened it.
     pub fn pane_menu_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let (pane, x, y, level) = self.pane_menu.clone()?;
+        if level == BROWSER_MORE {
+            return Some(self.browser_more_popover(&pane, x, y, cx));
+        }
         let mut list = div().absolute().left(px(x)).top(px(y)).w(px(MENU_W)).py(px(4.)).rounded_md().bg(rgb(crate::racks::SURFACE_CONTROL)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).flex().flex_col().text_xs()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         for item in self.header_menu(&pane, level) {
