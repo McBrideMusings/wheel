@@ -5,24 +5,30 @@ description: "wheel: where wheeld, the Mac app and the iOS app write their logs,
 
 # Logs — wheel
 
-wheeld keeps three files and ships them to Loki whenever the machine setting `logs.push_url`
-names a push endpoint (`~/.claude/skills/ref-cells/observability/production.md`; another instance reads `logs.<instance>.push_url`, and a wheeld run with `--support-dir` but no `--machine-file` ships nothing): its own log,
-the usage journal, and the lines the iOS app sends it. `wheel status` shows the shipping as `logs`:
-`off`, `ok` with `last_ok_ms`, or `failing` with the error, and `waiting_bytes` either way. The
-iOS app sends its own lines to the wheeld it is connected to, which ships them as
-`source="app"`; a line written while disconnected waits in the app's file and goes out on
-reconnect. The Mac app sends none.
+wheeld keeps two files and ships them to Loki whenever the machine setting `logs.push_url`
+names a push endpoint (`~/.claude/skills/ref-cells/observability/production.md`; another instance reads `logs.<instance>.push_url`, and a wheeld run with `--support-dir` but no `--machine-file` ships nothing): its own log
+and the usage journal. `wheel status` shows the shipping as `logs`: `off`, `ok` with `last_ok_ms`,
+or `failing` with the error, and `waiting_bytes` either way. The Mac app and the iPhone app ship
+their own lines to Loki themselves, through the `logship` library, with no wheeld in between, so a
+window or phone attached to no wheeld, or to one that is down, still leaves a record. A build ships
+only when `WHEEL_LOGSHIP_ENDPOINT` (in `~/.claude/.env`) was set when it was made; the deploys
+write it into the Mac bundle's `Info.plist` and the phone's, and an unset one ships nothing.
 
-**Fetch from Loki** (`LOKI_ADDR` in `~/.claude/.env`). Labels: `app="wheel"`, `source`
-(`wheeld`, `journal`, `app`), `host` (the Mac wheeld runs on), `instance` (the wheeld that shipped it: `wheel` for the installed server, `wheel-dev` for the dev build), `client` (`mac`, `local`,
-`device`, or for `source="app"` the app: `iphone`, `ipad`) and, for journal lines, `kind` (the request's op):
+**Fetch from Loki** (`LOKI_ADDR` in `~/.claude/.env`). wheeld's labels: `app="wheel"`, `source`
+(`wheeld`, `journal`), `host` (the Mac wheeld runs on), `instance` (the wheeld that shipped it: `wheel` for the installed server, `wheel-dev` for the dev build), `client` (`mac`, `local`,
+`device`) and, for journal lines, `kind` (the request's op). The apps' labels, from `logship`:
+`app` (`wheel-mac`, `wheel-mac-dev`, `wheel-phone`; a check's scratch run uses `wheel-e2e`),
+`device` (the Mac's host name; `iphone` or `ipad`), `platform`, `env`, `build` and `level`. An app
+line reads `[area] message` with the area `net`, `chat`, `ui` or `app`.
 
 ```
 logcli query --since=12h '{app="wheel", source="journal"}'
 logcli query --since=12h '{app="wheel", source="journal"} | json | ok="false"'
 logcli query --from=2026-10-22T02:00:00Z --to=2026-10-22T09:00:00Z '{app="wheel", source="wheeld"} |= "error"'
 logcli query --since=1h '{app="wheel", client="device"}'
-logcli query --since=12h '{app="wheel", source="app", client="iphone"}'
+logcli query --since=12h '{app="wheel-mac"} |= "[net]"'
+logcli query --since=12h '{app="wheel-mac"} |= "empty prompt drawn"'
+logcli query --since=12h '{app="wheel-phone", device="iphone"}'
 ```
 
 Every line starts with an ISO 8601 timestamp. Read the user's "last night" or "just now" as a
@@ -52,18 +58,26 @@ window, say the window used in UTC beside their local time, and filter on the pr
   render handshakes are not journaled; nothing a person typed or an agent said is.
 - **Fetch:** Loki `source="journal"` (above), or the file.
 - **Retention:** past 20 MB the file rolls to `usage.jsonl.1` once its lines are in Loki, or at
-  40 MB regardless. The apps' lines (`applog.jsonl`) follow the same rule.
+  40 MB regardless.
 - **Shipper's position:** `<support dir>/logship/<file>.offset` holds the file's inode and the
   byte offset Loki has; a rolled file is a new inode and is read from its start.
 
 ## Mac app — this Mac
 
 - **The GPUI client** (`clients/gpui`, installed as `Wheel.app` and `Wheel Dev.app` by
-  `make deploy-client` and `deploy-dev`, ADR-0040) writes no `WheelMac.log` and ships nothing to
-  Loki. Its lines are kept in memory, the last 200 each, and
-  read with `WHEEL_DEBUG_PORT` set from `GET /state`'s `log` arrays (the window's, its `server`
-  block's and the menu bar's); the menu bar's also go to stderr (`wheel-gpui: <line>`), which an
-  app opened from Finder loses.
+  `make deploy-client` and `deploy-dev`, ADR-0040) ships to Loki as `app="wheel-mac"`
+  (`wheel-mac-dev`): every connect, handshake and level, refusal for a level mismatch, close with
+  its reason, reconnect with its back-off (per wheeld, and while attached to none), every request
+  as `request server=<s> op=<op> pane=<id> ok=<bool> ms=<n>` (never typed text, prompts or
+  tokens), transcript lines (`replaced by an attach, N events in`, `empty prompt drawn, state=…
+  context=…`, which says why a blank agent pane is blank), pane builds and panics (the place,
+  never the message). A URL becomes `<url>` and a double-quoted span `"…"`; lines that name a
+  space, a host, a path or typed text stay in memory.
+- **File:** its spool is `~/Library/Logs/<wheel|wheel-dev>/mac-app/spool.jsonl`, where lines wait
+  while Loki is unreachable. The last 200 lines of each log are also in memory, read with
+  `WHEEL_DEBUG_PORT` set from `GET /state`'s `log` arrays (the window's, its `server` block's and
+  the menu bar's); the menu bar's also go to stderr (`wheel-gpui: <line>`), which an app opened
+  from Finder loses.
 - **File:** `~/Library/Logs/wheel/sidebar-edge.log`, one line per press and release of the sidebar's
   resize edge: Unix seconds, then the width in points.
 
@@ -81,18 +95,17 @@ window, say the window used in UTC beside their local time, and filter on the pr
 ## iOS app — the phone
 
 - **File:** `Documents/phone.log` inside the app's container; past 10 MB it rolls to
-  `phone.log.1`, and `phone.log.sent` holds how far wheeld has it.
-- **Fetch:** Loki `source="app", client="iphone"` (or `ipad`), once the phone has reconnected to
-  its Mac since writing the line.
+  `phone.log.1`. It holds every line; only connection, request and level lines also ship.
+- **Fetch:** Loki `app="wheel-phone", device="iphone"` (or `ipad`), as soon as the phone has a
+  network path to Loki, wheeld or not.
 - **Simulator:** `xcrun simctl get_app_container booted <bundle id> data` gives the container;
   the log is under `Documents/`.
 - **A real phone on this Mac's network** (Loki refused on `localhost:3100`, or the phone has not
   reconnected): pull the file out of the app's container while the phone is paired and reachable:
   `xcrun devicectl device copy from --device "$WHEEL_IOS_DEVICE" --domain-type appDataContainer --domain-identifier com.piercemakes.wheel.phone --source Documents/phone.log <dest>`.
   `WHEEL_IOS_DEVICE` is the phone's id in `~/.claude/.env` (`xcrun devicectl list devices`).
-- **A phone out and about:** its lines reach Loki the next time it connects to its Mac. Until
-  then, read the wheeld side of the same window: every phone request reaches wheeld and is in the
-  journal as `client="device"` with the device's name.
+- **A phone out and about:** it ships its own lines (above); its requests also reach wheeld and
+  are in the journal as `client="device"` with the device's name.
 
 ## Devices
 

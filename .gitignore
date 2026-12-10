@@ -30,6 +30,3 @@ node_modules/
 *.db
 .beads-credential-key
 .beads/proxieddb/
-
-# The Loki push address the phone build bakes in.
-apple/iOS/Secrets.xcconfig

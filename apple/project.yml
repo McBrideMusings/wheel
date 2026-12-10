@@ -87,9 +87,6 @@ targets:
         product: TreeSitterSQLRunestone
       - package: TreeSitterLanguages
         product: TreeSitterRubyRunestone
-    configFiles:
-      Debug: iOS/Logship.xcconfig
-      Release: iOS/Logship.xcconfig
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.piercemakes.wheel.phone

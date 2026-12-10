@@ -102,6 +102,13 @@ with tempfile.TemporaryDirectory() as tmp:
         shutil.copy2(iconset_src / f'{size * 2}.png', iconset / f'icon_{size}x{size}@2x.png')
     subprocess.run(['iconutil', '-c', 'icns', str(iconset), '-o', str(fresh(contents / 'Resources/AppIcon.icns'))], check=True)
 
+# The Loki push address the app ships its log to, from the build environment or ~/.claude/.env as
+# WHEEL_LOGSHIP_ENDPOINT; none leaves the key out, and the app ships nothing.
+logship_endpoint = os.environ.get('WHEEL_LOGSHIP_ENDPOINT')
+if logship_endpoint is None and (pathlib.Path.home() / '.claude/.env').is_file():
+    logship_endpoint = subprocess.run(['bash', '-c', 'set -a; . "$HOME/.claude/.env"; printf %s "${WHEEL_LOGSHIP_ENDPOINT:-}"'],
+                                      capture_output=True, text=True).stdout
+logship = dict(LogShipEndpoint=logship_endpoint.strip()) if logship_endpoint and logship_endpoint.strip() else {}
 (contents / 'Info.plist').write_bytes(plistlib.dumps(dict(
     CFBundleDevelopmentRegion='en', CFBundleExecutable='Wheel', CFBundleIdentifier=spec['bundle_id'],
     CFBundleName=spec['name'], CFBundleDisplayName=spec['name'], CFBundlePackageType='APPL',
@@ -110,7 +117,7 @@ with tempfile.TemporaryDirectory() as tmp:
     NSHighResolutionCapable=True,
     NSMicrophoneUsageDescription='Wheel turns what you say into the text of a message, on this Mac. Your voice never leaves it.',
     # A browser pane opens whatever address it is given, plain http on a Tailscale or LAN host included.
-    NSAppTransportSecurity=dict(NSAllowsArbitraryLoadsInWebContent=True))))
+    NSAppTransportSecurity=dict(NSAllowsArbitraryLoadsInWebContent=True), **logship)))
 subprocess.run(['bash', str(client / 'tools/embed-wheeld.sh')], check=True, env=dict(os.environ,
     CONFIGURATION=spec['configuration'], CONTENTS=str(contents), SIGN_IDENTITY=identity))
 # The bundle is signed last, after every file inside it is in place and signed.

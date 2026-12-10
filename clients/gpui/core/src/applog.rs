@@ -175,6 +175,19 @@ mod tests {
     }
 
     #[test]
+    fn the_bundles_info_plist_names_the_endpoint_and_a_missing_key_ships_nothing() {
+        let dir = std::env::temp_dir().join(format!("applog-plist-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let plist = |body: &str| format!(r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>{body}<key>CFBundleIdentifier</key><string>com.example.dev</string></dict></plist>"#);
+        std::fs::write(dir.join("with.plist"), plist("<key>LogShipEndpoint</key><string>https://loki.invalid/push</string>")).unwrap();
+        std::fs::write(dir.join("without.plist"), plist("")).unwrap();
+        let with = Bundle::from_plist(&dir.join("with.plist")).unwrap();
+        assert_eq!(with.endpoint.as_deref(), Some("https://loki.invalid/push"));
+        assert_eq!(Bundle::from_plist(&dir.join("without.plist")).unwrap().endpoint, None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn the_environment_names_the_app_and_a_bare_binary_ships_nothing_by_default() {
         let config = config(None, PathBuf::from("/nonexistent"));
         assert_eq!(config.endpoint, std::env::var("LOGSHIP_ENDPOINT").unwrap_or_default());

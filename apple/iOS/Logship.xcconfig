@@ -1,3 +1,0 @@
-// The Loki push address comes from the build environment (LOGSHIP_ENDPOINT) or from the untracked
-// Secrets.xcconfig, where `//` is written `/$()/`; with neither, the app ships nothing.
-#include? "Secrets.xcconfig"

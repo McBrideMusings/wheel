@@ -38,7 +38,7 @@ xcodegen generate --spec "$root/apple/project.yml" --project "$root/apple" || ex
 xcodebuild -project "$root/apple/Wheel.xcodeproj" -scheme WheelPhone -configuration Debug \
   -destination 'generic/platform=iOS' -derivedDataPath "$DD" -allowProvisioningUpdates \
   -archivePath "$work/Wheel.xcarchive" DEVELOPMENT_TEAM="$IOS_DEVELOPMENT_TEAM" \
-  CURRENT_PROJECT_VERSION="$stamp" archive || exit 1
+  CURRENT_PROJECT_VERSION="$stamp" LOGSHIP_ENDPOINT="${WHEEL_LOGSHIP_ENDPOINT:-}" archive || exit 1
 
 plutil -create xml1 "$work/export.plist"
 plutil -insert method -string "$METHOD" "$work/export.plist"
