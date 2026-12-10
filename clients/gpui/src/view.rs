@@ -45,6 +45,7 @@ pub use panes::focus_target;
 pub use pairing_copy::{copied as copied_pairing_code, ensure as ensure_pairing_copy};
 pub use sidebar::pane_window_closed;
 mod perms;
+mod local_store;
 mod plugin;
 mod plugin_canvas;
 mod plugin_controls;

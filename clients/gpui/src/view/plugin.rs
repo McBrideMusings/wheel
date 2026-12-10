@@ -3,6 +3,7 @@
 //! `feed_subscribe`, `feed_update` and `plugin_action`, and `plugin_draw.rs` draws the tree. Every
 //! plugin pane runs this way, and so does an agent pane shown as its `agent/view` page.
 use super::*;
+use super::local_store;
 use serde_json::Value as Json;
 use wheel_luau::pane::{Effect, PluginPane};
 use wheel_luau::same_params;
@@ -562,6 +563,9 @@ impl Client {
     /// pane's script and its view's badge share one forward, which wheeld keys by pane, feed and
     /// params, so whichever lets go first leaves it to the other.
     pub(super) fn release_feed(&self, pane: &str, feed: String, params: Json) {
+        if feed == local_store::FEED {
+            return;
+        }
         let script_reads = self.plugins.get(pane).is_some_and(|h| h.pane.feeds().iter().any(|(f, p)| *f == feed && same_params(p, &params)));
         if script_reads || self.reads_badge(pane, &feed, &params) {
             return;
@@ -583,6 +587,51 @@ impl Client {
         self.send(&ClientMsg::PluginSource { req: Some(req), pane: pane.into() });
     }
 
+    /// Where pane `pane`'s device-local values are kept: this server, its plugin and its id.
+    fn local_owner(&self, pane: &str) -> Option<local_store::Owner> {
+        let plugin = self.plugins.get(pane)?.runs.0.split('/').next()?.to_owned();
+        Some(local_store::Owner { server: self.server().to_owned(), plugin, pane: pane.to_owned() })
+    }
+
+    /// Gives the script the value of its `wheel.local` feed `{key}`, from this device: `{key, value}`, or null when none is saved.
+    fn serve_local_feed(&mut self, pane: &str, feed: &str, params: &Json) {
+        let Some(owner) = self.local_owner(pane) else { return };
+        let key = params.get("key").and_then(Json::as_str).unwrap_or_default();
+        let value = local_store::with(|s| s.get(&owner, key)).map(|v| serde_json::json!({"key": key, "value": v}));
+        if let Some(host) = self.plugins.get_mut(pane) {
+            host.pane.feed_update(feed, params, Some(&value.unwrap_or(Json::Null)), None, false);
+        }
+    }
+
+    /// `wheel.local.put {key, value}` and `wheel.local.delete {key}`: saves or removes the value here, answers the
+    /// script like wheeld's store does (`{key}`, and `{key, deleted}` for a delete), and gives each of the pane's
+    /// readers of that key its new value.
+    fn run_local_action(&mut self, pane: &str, name: &str, args: &Json) {
+        let Some(owner) = self.local_owner(pane) else { return };
+        let Some(key) = args.get("key").and_then(Json::as_str).map(str::to_owned) else {
+            if let Some(host) = self.plugins.get_mut(pane) {
+                host.pane.action_failed(name, &format!("{name} needs a text `key`"));
+            }
+            return;
+        };
+        let result = if name == local_store::PUT {
+            local_store::with(|s| s.put(&owner, &key, args.get("value").cloned().unwrap_or(Json::Null)));
+            serde_json::json!({"key": key})
+        } else {
+            let deleted = local_store::with(|s| s.delete(&owner, &key));
+            serde_json::json!({"key": key, "deleted": deleted})
+        };
+        let readers: Vec<Json> = self.plugins.get(pane).map(|h| {
+            h.pane.feeds().into_iter().filter(|(f, p)| f == local_store::FEED && p.get("key").and_then(Json::as_str) == Some(&key)).map(|(_, p)| p).collect()
+        }).unwrap_or_default();
+        for params in readers {
+            self.serve_local_feed(pane, local_store::FEED, &params);
+        }
+        if let Some(host) = self.plugins.get_mut(pane) {
+            host.pane.action_result(name, result);
+        }
+    }
+
     /// Sends what pane `pane`'s script asked for since the last call: its feed changes, its actions
     /// and the text its buttons copy.
     pub(super) fn drain_plugin(&mut self, pane: &str) {
@@ -598,6 +647,10 @@ impl Client {
                             self.release_feed(pane, feed, params);
                         }
                         for (feed, params) in subscribe {
+                            if feed == local_store::FEED {
+                                self.serve_local_feed(pane, &feed, &params);
+                                continue;
+                            }
                             // With no connection nothing is sent: the reconnect subscribes every feed the pane holds.
                             if self.link != Link::Up {
                                 continue;
@@ -606,6 +659,9 @@ impl Client {
                             self.plugins.get_mut(pane).unwrap().feed_reqs.insert(req, (feed.clone(), params.clone()));
                             self.send(&ClientMsg::FeedSubscribe { req: Some(req), pane: pane.into(), feed, params });
                         }
+                    }
+                    Effect::Action { name, args } if name == local_store::PUT || name == local_store::DELETE => {
+                        self.run_local_action(pane, &name, &args);
                     }
                     Effect::Action { name, args } => {
                         if self.link == Link::Up {
@@ -702,7 +758,7 @@ impl Client {
         for pane in panes {
             self.request_plugin_source(&pane);
             let feeds = self.plugins[&pane].pane.feeds();
-            for (feed, params) in feeds {
+            for (feed, params) in feeds.into_iter().filter(|(f, _)| f != local_store::FEED) {
                 let req = self.req();
                 self.plugins.get_mut(&pane).unwrap().feed_reqs.insert(req, (feed.clone(), params.clone()));
                 self.send(&ClientMsg::FeedSubscribe { req: Some(req), pane: pane.clone(), feed, params });
@@ -727,6 +783,12 @@ impl Client {
     pub(super) fn prune_plugins(&mut self) {
         let gone: Vec<String> = self.plugins.keys().filter(|p| self.pane_runs(p).is_none()).cloned().collect();
         for pane in gone {
+            // A pane no space holds any more is closed: its device-local values go with it.
+            if self.link == Link::Up && !self.spaces.is_empty() && self.pane_space(&pane).is_none() {
+                if let Some(owner) = self.local_owner(&pane) {
+                    local_store::with(|s| s.forget(&owner));
+                }
+            }
             self.end_plugin(&pane);
         }
     }

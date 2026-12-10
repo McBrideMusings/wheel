@@ -165,4 +165,39 @@ import WheelKit
         #expect(kind.plugin?.pane == "counter")
         #expect(PaneKind.empty.plugin == nil)
     }
+
+    @Test func wheelLocalValuesStayOnTheDeviceAndAreKeptPerServerAndPane() async throws {
+        let script = """
+        return {
+            init = function(previous) return previous or {} end,
+            update = function(state, msg)
+                if msg.type == "save" then wheel.action("wheel.local.put", { key = "pos", value = { x = 7 } }) end
+            end,
+            view = function(state, data)
+                local f = data.feed("wheel.local", { key = "pos" })
+                return ui.Column{ ui.Text("pos " .. tostring(if f == nil then "none" else f.value.x)), ui.Button{ child = ui.Text("Save"), action = { type = "save" } } }
+            end,
+        }
+        """
+        let local = PluginLocalStore(url: nil)
+        func link(_ server: String, _ wire: Wire) -> PluginPaneLink {
+            let l = PluginPaneLink(pane: "p1", context: ["pane": .string("p1"), "plugin": .string("p"), "plugin_pane": .string("c")], server: server, local: local,
+                                   send: { wire.sent.append($0) }, nextReq: { wire.req += 1; return wire.req })
+            l.start()
+            return l
+        }
+        let wire = Wire()
+        let mine = link("a", wire)
+        #expect(mine.handle(try source(script, req: 1)))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(texts(mine).first == "pos none")
+        #expect(mine.plugin.press(component: "root/Button0"))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(texts(mine).first == "pos 7", "the saved value reaches the reader")
+        #expect(!wire.sent.contains { if case .feedSubscribe = $0 { return true }; if case .pluginAction = $0 { return true }; return false }, "nothing goes to wheeld")
+        #expect(local.get(server: "a", plugin: "p", pane: "p1", key: "pos") != nil)
+        #expect(local.get(server: "b", plugin: "p", pane: "p1", key: "pos") == nil, "another server's pane has its own")
+        local.forget(server: "a", plugin: "p", pane: "p1")
+        #expect(local.get(server: "a", plugin: "p", pane: "p1", key: "pos") == nil)
+    }
 }
