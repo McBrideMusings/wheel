@@ -960,7 +960,7 @@ impl Client {
         } else {
             match self.settings.tab {
                 Tab::General | Tab::Agents | Tab::Usage | Tab::Keys => self.topic_page(self.settings.tab.topic().unwrap(), cx),
-                Tab::Interface => div().flex().flex_col().gap_4().child(self.views_box(cx)).child(self.pane_header_box(cx)),
+                Tab::Interface => div().flex().flex_col().gap_4().child(self.views_box(cx)).child(self.pane_header_box(cx)).child(self.view_button_box(cx)),
                 Tab::Chat | Tab::Terminal => self.chat_like_page(self.settings.tab.topic().unwrap(), cx),
                 Tab::Artifacts => self.builtins_page(cx),
                 Tab::Guidance => self.guidance_page(cx),
@@ -1196,6 +1196,18 @@ impl Client {
         rows = rows.child(divider()).child(div().px_3().py_2().text_xs().text_color(rgb(DIM))
             .child("Drag a view between Pinned and More. The first pins take ⌥⌘2 to ⌥⌘9 in order; ⌥⌘1 shows Spaces."));
         titled("Views", boxed(rows))
+    }
+
+    /// Settings › Interface › Chat / terminal button: whether the floating switch shows on a pane
+    /// with another view, this Mac's own preference (saved.rs).
+    fn view_button_box(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let on = crate::saved::shows_view_button();
+        titled("Chat / terminal button", boxed(preference_switch("Show chat / terminal button", "Float a button over the top right of an agent pane or a terminal running an agent that switches it to the other view. The pane menu and ⇧⌘T switch either way.", on,
+            cx.listener(move |_, _: &MouseDownEvent, _, cx| {
+                crate::saved::set_shows_view_button(!on);
+                cx.stop_propagation();
+                cx.notify();
+            }))))
     }
 
     /// Settings › Interface › Pane header (PaneHeaderSettings): a kind picker, Reset, and for each

@@ -194,6 +194,23 @@ impl Client {
             _ => None,
         }
     }
+    /// The icon-only button floating at the top right of a pane body that has another view; none
+    /// when Settings hides it. It switches as `switch_view` does.
+    pub(super) fn view_float(&self, leaf: &Leaf, width: f32, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
+        let view = self.other_view(leaf).filter(|_| crate::saved::shows_view_button())?;
+        let symbol = if view == PaneView::Agent { Control::SwitchView.symbol() } else { "terminal" };
+        let pane = leaf.id.clone();
+        Some(div().id(gpui::ElementId::Name(format!("view-float-{pane}").into())).absolute().left(px(width - BUTTON - 10.)).top(px(TITLE + 6.)).w(px(BUTTON)).h(px(BUTTON)).rounded_md().flex().items_center().justify_center()
+            .bg(gpui::rgba(0x0000_0099)).cursor_pointer().hover(|s| s.bg(gpui::rgba(0x0000_00cc))).tooltip(crate::tooltip::tip(switch_title(view)))
+            .children(self.symbol(symbol, 12., crate::racks::TEXT_PRIMARY))
+            .child(crate::view::recorded(&pane, "view-float", &self.controls))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.focus_pane(&pane);
+                this.switch_view(&pane);
+                cx.notify();
+            })))
+    }
     /// Show `pane`'s conversation the other way (AppModel.switchView); a refusal shows above the grid.
     pub fn switch_view(&mut self, pane: &str) {
         let Some(view) = self.space_holding(pane).and_then(|s| s.shown().find(|l| l.id == pane)).and_then(|l| self.other_view(l)) else { return };

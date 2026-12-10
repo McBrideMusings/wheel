@@ -1045,7 +1045,7 @@ pub fn launch(cx: &mut App, endpoint: daemon::Endpoint, space: Option<String>, h
         r.closed = saved.closed.clone();
         r.placed = saved.placed();
     });
-    saved::start(cx, file, saved.restore, saved.badge_dock);
+    saved::start(cx, file, saved.restore, saved.badge_dock, saved.view_button);
     let opened = open_saved(cx, endpoint, space, hidden, &saved);
     if opened.is_err() {
         saved::stop();
