@@ -160,7 +160,7 @@ def run_cli(env, *args, timeout=60):
 def make_space(env, root, n):
     """A space on the fixture wheeld: artifact, terminal, popped terminal, browser, two agents."""
     cli = lambda *a, **k: run_cli(env, *a, **k)  # noqa: E731
-    space = cli('space', 'new', str(root / 'project'), '--name', f'compare-{n}').splitlines()[-1]
+    space = cli('space', 'new', '--dir', str(root / 'project'), '--name', f'compare-{n}').splitlines()[-1]
     tree = next(s for s in json.loads(cli('status', '--json'))['spaces'] if s['id'] == space)
     web = tree['root']['id']
     cli('pane', 'kind', web, 'web', '--artifact', 'fixture-html')

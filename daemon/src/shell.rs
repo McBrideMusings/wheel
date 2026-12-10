@@ -30,6 +30,8 @@ pub struct Control {
     pub url: String,
     /// The file holding the client token.
     pub token_file: PathBuf,
+    /// This daemon's `host.id`, so `wheel --server <id>` in a pane reaches it.
+    pub server_id: String,
 }
 
 /// How to start one process: the program (the user's login shell when None), its arguments and its
@@ -284,6 +286,7 @@ pub(crate) fn env(
     let mut env = vec![
         ("WHEEL_ENV".to_string(), "1".to_string()),
         ("WHEEL_URL".to_string(), control.url.clone()),
+        ("WHEEL_SERVER_ID".to_string(), control.server_id.clone()),
         (
             "WHEEL_TOKEN_FILE".to_string(),
             control.token_file.display().to_string(),
@@ -407,6 +410,7 @@ mod tests {
         Control {
             url: "ws://127.0.0.1:7420/ws".into(),
             token_file: "/s/token".into(),
+            server_id: "id-1".into(),
         }
     }
 
@@ -421,6 +425,7 @@ mod tests {
         assert_eq!(get(&env, "WHEEL_ENV"), Some("1"));
         assert_eq!(get(&env, "WHEEL_URL"), Some("ws://127.0.0.1:7420/ws"));
         assert_eq!(get(&env, "WHEEL_TOKEN_FILE"), Some("/s/token"));
+        assert_eq!(get(&env, "WHEEL_SERVER_ID"), Some("id-1"));
         assert_eq!(get(&env, "WHEEL_SPACE"), None);
         assert_eq!(get(&env, "WHEEL_PANE"), Some("p4"));
         assert_eq!(get(&env, "WHEEL_BRIEF_FILE"), Some("/s/shell/briefs/p4.md"));

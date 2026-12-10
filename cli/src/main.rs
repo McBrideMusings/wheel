@@ -7118,10 +7118,11 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
                     kind,
                     fields,
                     login,
+                    reference,
                     ..
                 } => {
                     if json {
-                        let value = serde_json::json!({"pane": pane, "kind": kind, "fields": fields, "login": login});
+                        let value = serde_json::json!({"pane": pane, "kind": kind, "fields": fields, "login": login, "reference": reference});
                         println!(
                             "{}",
                             serde_json::to_string_pretty(&value).unwrap_or_default()
@@ -7131,6 +7132,7 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
                         for f in &fields {
                             println!("{}: {}", f.label, f.value);
                         }
+                        println!("\n{reference}");
                     }
                     Ok(())
                 }
@@ -7630,7 +7632,7 @@ fn main() -> ExitCode {
     // default: ids belong to the server that made them. Cleared before clap reads the environment
     // and before any other thread starts.
     let args: Vec<String> = std::env::args().collect();
-    if servers::selector_in(&args).is_some_and(|s| s != servers::LOCAL) {
+    if servers::selector_in(&args).is_some_and(|s| !servers::is_local(&s)) {
         for var in ["WHEEL_PANE", "WHEEL_SPACE", "WHEEL_URL", "WHEEL_TOKEN_FILE"] {
             std::env::remove_var(var);
         }
@@ -7694,7 +7696,8 @@ async fn run() -> ExitCode {
     }
     let result = async {
         let mut conn = match cli.server.as_deref() {
-            None | Some(servers::LOCAL) => Conn::open(&cli.url, cli.token_file).await?,
+            None => Conn::open(&cli.url, cli.token_file).await?,
+            Some(selector) if servers::is_local(selector) => Conn::open(&cli.url, cli.token_file).await?,
             Some(selector) => {
                 let (path, list) = server_list()?;
                 let server = server_named(&list, selector)?;
