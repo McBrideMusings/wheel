@@ -35,8 +35,6 @@ const DOT: f32 = 14.0;
 /// The title's ideal width: a header that would squeeze it below this drops controls instead.
 const TITLE_MIN: f32 = 64.0;
 
-/// The level a pane menu is opened at for the Browser controls' own menu: Back, Forward, Reload
-/// Page or Stop Loading, and Home (BrowserMenu). It is the level of Close, which no header reaches.
 /// The menu the browser row's ⋯ opens: only the controls a narrow row drops.
 pub const BROWSER_MORE: u8 = u8::MAX - 1;
 
@@ -238,7 +236,7 @@ impl Client {
         let browser_items = |prefix: &str| {
             let state = self.browser_state(pane);
             let can = |f: fn(&crate::native::BrowserState) -> bool| state.is_some_and(f);
-            let reload = if state.is_some_and(|s| s.loading) { "Stop Loading" } else { "Reload Page" };
+            let reload = if state.is_some_and(|s| s.loading) { "Stop" } else { "Reload" };
             vec![
                 item("browser:back".into(), format!("{prefix}Back"), can(|s| s.can_go_back)),
                 item("browser:forward".into(), format!("{prefix}Forward"), can(|s| s.can_go_forward)),

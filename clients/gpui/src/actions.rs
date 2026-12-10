@@ -62,7 +62,7 @@ pub fn fixed() -> Vec<Action> {
         action("pane-info", "Pane Info", None),
         action("browser-back", "Browser Back", None),
         action("browser-forward", "Browser Forward", None),
-        action("browser-reload", "Browser Reload Page", None),
+        action("browser-reload", "Browser Reload", None),
         action("browser-home", "Browser Home", None),
         action("voice-here", "Move Voice to This Pane", None),
         action("pane-terminal", "Show a Terminal in This Pane", None),
