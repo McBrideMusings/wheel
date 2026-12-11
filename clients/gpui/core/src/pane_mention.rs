@@ -56,14 +56,14 @@ pub fn query(draft: &str) -> Option<&str> {
 }
 
 /// The indexes into `all` that `query` keeps, best first. Words match in any order against each
-/// pane's one line (the palette's matcher). A bare `@` keeps every pane: agents first, then
-/// this space's panes above the rest. `here` is the agent's server key and space.
+/// pane's one line (the palette's matcher), across every server. A bare `@` keeps only this
+/// space's panes, agents first. `here` is the agent's server key and space.
 pub fn rank(query: &str, all: &[Candidate], here: (&str, &str)) -> Vec<usize> {
     let query = query.trim();
-    let mut kept: Vec<(usize, i32)> = all.iter().enumerate().filter_map(|(i, c)| {
-        if query.is_empty() { Some((i, 0)) } else { query_score(query, &c.haystack()).map(|s| (i, s)) }
-    }).collect();
     let local = |c: &Candidate| c.server_key == here.0 && c.space_id == here.1;
+    let mut kept: Vec<(usize, i32)> = all.iter().enumerate().filter_map(|(i, c)| {
+        if query.is_empty() { local(c).then_some((i, 0)) } else { query_score(query, &c.haystack()).map(|s| (i, s)) }
+    }).collect();
     kept.sort_by(|a, b| {
         let (ca, cb) = (&all[a.0], &all[b.0]);
         b.1.cmp(&a.1).then(cb.agent.is_some().cmp(&ca.agent.is_some())).then(local(cb).cmp(&local(ca))).then(a.0.cmp(&b.0))
@@ -162,6 +162,67 @@ pub fn chip_before(draft: &str, cursor: usize) -> Option<Range<usize>> {
 /// A pasted reference block: its first line is the tag, then its command lines.
 fn is_block_line(line: &str) -> bool {
     ["read:", "ask:", "state:", "type:", "page:", "shot:"].iter().any(|p| line.starts_with(p))
+}
+
+/// A piece of a sent message: plain text, or the pane a chip names.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Piece {
+    Text(String),
+    Pane(PaneRef),
+}
+
+/// A sent message as the chat draws it: the reference blocks `Chips::expand` put at its end are
+/// dropped, and each `[pane <server>/<pane>]` tag they belong to becomes the pane's chip. None
+/// when the message holds no block, so a tag typed by hand stays text.
+pub fn history(text: &str) -> Option<Vec<Piece>> {
+    if !text.contains(TAG) {
+        return None;
+    }
+    let lines: Vec<&str> = text.split('\n').collect();
+    let (mut body, mut refs) = (vec![], vec![]);
+    let mut i = 0;
+    while i < lines.len() {
+        match PaneRef::parse_tag(lines[i]) {
+            Some(r) => {
+                refs.push(r);
+                i += 1;
+                while i < lines.len() && is_block_line(lines[i].trim_start()) {
+                    i += 1;
+                }
+            }
+            None => {
+                body.push(lines[i]);
+                i += 1;
+            }
+        }
+    }
+    if refs.is_empty() {
+        return None;
+    }
+    let body = body.join("\n");
+    let body = body.trim_end();
+    let mut pieces = vec![];
+    let mut rest = body;
+    while let Some((at, r, len)) = refs.iter().filter_map(|r| {
+        let tag = chip_tag(r).replace(NBSP, " ");
+        rest.find(&tag).map(|at| (at, r, tag.len()))
+    }).min_by_key(|(at, ..)| *at) {
+        if at > 0 {
+            pieces.push(Piece::Text(rest[..at].to_owned()));
+        }
+        pieces.push(Piece::Pane(r.clone()));
+        rest = &rest[at + len..];
+    }
+    if !rest.is_empty() {
+        pieces.push(Piece::Text(rest.to_owned()));
+    }
+    // A block whose tag the text never names (pasted alone) still shows its chip.
+    for r in &refs {
+        if !pieces.contains(&Piece::Pane(r.clone())) {
+            pieces.push(Piece::Pane(r.clone()));
+        }
+    }
+    Some(pieces)
 }
 
 /// What a draft holds for each chip: the reference and the block the agent gets for it.
@@ -267,14 +328,14 @@ mod tests {
     }
 
     #[test]
-    fn words_match_in_any_order_and_a_bare_at_puts_agents_and_this_space_first() {
+    fn words_match_in_any_order_and_a_bare_at_lists_only_this_space() {
         let all = vec![
             cand("mac", "other", "p1", "build", None),
             cand("dev", "wheel", "p2", "shell", None),
             cand("dev", "wheel", "p3", "design", Some("w3")),
             cand("mac", "other", "p4", "notes", Some("w4")),
         ];
-        assert_eq!(rank("", &all, ("dev", "wheel")), [2, 3, 1, 0]);
+        assert_eq!(rank("", &all, ("dev", "wheel")), [2, 1], "only this space, the agent first");
         assert_eq!(rank("design dev", &all, ("dev", "wheel")), [2]);
         assert_eq!(rank("dev design", &all, ("dev", "wheel")), [2]);
         assert!(rank("zzzz", &all, ("dev", "wheel")).is_empty());
@@ -289,6 +350,16 @@ mod tests {
         assert_eq!(chips(&draft), vec![4..4 + tag.len()]);
         assert_eq!(chip_before(&format!("see {tag}"), 4 + tag.len()), Some(4..4 + tag.len()));
         assert_eq!(chip_before(&draft, draft.len()), None, "the space after the chip is not the chip");
+    }
+
+    #[test]
+    fn a_sent_message_shows_its_chip_and_hides_its_block() {
+        let mut chips_table = Chips::default();
+        let rf = r("moonlight B");
+        let tag = chips_table.add(&rf, format!("{}\nshot: wheel pane shot p19500 <file.png>", rf.tag()));
+        let sent = chips_table.expand(&format!("see {tag} now"));
+        assert_eq!(history(&sent), Some(vec![Piece::Text("see ".into()), Piece::Pane(rf.clone()), Piece::Text(" now".into())]));
+        assert_eq!(history("plain [pane dev/p1] text"), None);
     }
 
     #[test]

@@ -7,6 +7,7 @@ use crate::view::title::{TileArt, tile_div};
 use crate::composer::Picker;
 use gpui::{Hsla, ImageSource, KeyDownEvent, img};
 use gpui_component::input::ChipView;
+use wheel_proto::pane_ref::PaneRef;
 
 /// One row of the list, and how many show at most before the rest wait for the arrows.
 const ROW: f32 = 24.;
@@ -71,8 +72,8 @@ impl Client {
         self.mention_matches(agent).map(|(rows, _)| rows.len())
     }
 
-    /// A key while the `@` list is open, the commands' keys: Up and Down move, Tab takes the
-    /// highlighted pane, Return takes it once the arrows chose, Esc shuts the list. False leaves
+    /// A key while the `@` list is open, the commands' keys: Up and Down move, Tab and Return take the
+    /// highlighted pane (Return never sends while the list shows panes), Esc shuts the list. False leaves
     /// the key to the rest, so `@README` typed out and sent goes as typed.
     pub(super) fn mention_key(&mut self, agent: &str, e: &KeyDownEvent) -> bool {
         let k = &e.keystroke;
@@ -82,7 +83,7 @@ impl Client {
         match k.key.as_str() {
             "down" | "up" => picker.step(rows.len(), k.key == "down"),
             "escape" => picker.dismiss(&draft),
-            "tab" | "enter" if k.key == "tab" || (!k.modifiers.shift && picker.chosen()) => self.accept_mention(agent, &rows[at]),
+            "tab" | "enter" if k.key == "tab" || !k.modifiers.shift => self.accept_mention(agent, &rows[at]),
             _ => return false,
         }
         true
@@ -143,6 +144,34 @@ impl Client {
         list
     }
 
+    /// What the chip for `r` draws: its pane's tile and name, and its machine when that is not this window's.
+    fn chip_face(&self, r: &PaneRef, cx: &App) -> Face {
+        let all = crate::directory::panes();
+        let groups = crate::directory::groups();
+        let here = groups.iter().find(|g| g.key == self.endpoint.server()).map(|g| g.id.as_str()).unwrap_or_default();
+        let found = all.iter().find(|c| c.server_id == r.server_id && c.pane == r.pane);
+        let tile = found.map_or(header::Tile::Letters("•"), |c| c.tile);
+        let machine = (r.server_id != here && !r.server_name.is_empty()).then(|| {
+            let icon = groups.iter().find(|g| g.id == r.server_id).map_or("laptopcomputer", |g| g.icon());
+            (title::symbol_image(&self.symbols, icon, 11., crate::racks::TEXT_SECONDARY), r.server_name.clone())
+        });
+        Face { art: self.tile_art(tile, TILE, cx), name: found.map_or_else(|| r.name.clone(), |c| c.name.clone()), machine }
+    }
+
+    /// A sent message's bubble content: its text with each pane reference drawn as the chip, one
+    /// line of flowing pieces; None when the message holds no reference block.
+    pub(super) fn history_pieces(&self, text: &str, mut inline: impl FnMut(&str) -> gpui::Div, cx: &App) -> Option<gpui::Div> {
+        let pieces = pane_mention::history(text)?;
+        let mut row = div().flex().flex_wrap().items_center().gap_x(px(4.)).gap_y(px(2.));
+        for piece in pieces {
+            row = match piece {
+                pane_mention::Piece::Text(t) => row.child(inline(&t)),
+                pane_mention::Piece::Pane(r) => row.child(div().flex_none().h(px(20.)).child(chip_element(&self.chip_face(&r, cx)))),
+            };
+        }
+        Some(row)
+    }
+
     /// The view the input paints over each chip in `agent`'s draft: the tile and name of the pane
     /// it names, and its machine when that is not this agent's. A tag nobody made a chip of
     /// (typed by hand) gets none.
@@ -152,20 +181,11 @@ impl Client {
         if ranges.is_empty() {
             return None;
         }
-        let all = crate::directory::panes();
-        let groups = crate::directory::groups();
-        let here = groups.iter().find(|g| g.key == self.endpoint.server()).map(|g| g.id.as_str()).unwrap_or_default();
         let mut faces: HashMap<String, Face> = HashMap::new();
         for range in ranges {
             let tag = &draft[range];
             let Some(r) = self.pane_chips.get(tag) else { continue };
-            let found = all.iter().find(|c| c.server_id == r.server_id && c.pane == r.pane);
-            let tile = found.map_or(header::Tile::Letters("•"), |c| c.tile);
-            let machine = (r.server_id != here && !r.server_name.is_empty()).then(|| {
-                let icon = groups.iter().find(|g| g.id == r.server_id).map_or("laptopcomputer", |g| g.icon());
-                (title::symbol_image(&self.symbols, icon, 11., crate::racks::TEXT_SECONDARY), r.server_name.clone())
-            });
-            faces.insert(tag.to_owned(), Face { art: self.tile_art(tile, TILE, cx), name: found.map_or_else(|| r.name.clone(), |c| c.name.clone()), machine });
+            faces.insert(tag.to_owned(), self.chip_face(r, cx));
         }
         Some(ChipView {
             find: Rc::new(pane_mention::chips),

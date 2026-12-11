@@ -3797,7 +3797,8 @@ impl Client {
         let el = if own.is_none() { div() } else if let Some(k) = item { self.work_el(agent, t, ix, k, &mut texts, cx) } else { match &row.kind {
             Kind::User { text, queued } => div().flex().flex_col().items_end().pb_1()
                 .when(*queued, |d| d.child(div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("queued")))
-                .child(user_bubble(texts.inline("user", &self.linked_text(agent, text), crate::racks::TEXT_PRIMARY)))
+                .child(user_bubble(self.history_pieces(text, |piece| texts.inline("user", &self.linked_text(agent, piece), crate::racks::TEXT_PRIMARY), cx)
+                    .unwrap_or_else(|| texts.inline("user", &self.linked_text(agent, text), crate::racks::TEXT_PRIMARY))))
                 .children(row.turn.zip(queue).and_then(|(turn, queue)| composer::queue_line(agent, turn, *queued, false, queue, &self.controls, cx))),
             // Drawn as a queued message is, with the same line under it less Edit.
             Kind::Reload { text } => div().flex().flex_col().items_end().pb_1()

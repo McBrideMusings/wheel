@@ -449,7 +449,7 @@ fn an_at_lists_panes_across_servers_and_tab_makes_a_chip_that_sends_its_block_on
     let mut rig = rig(cx);
     with_servers(&mut rig);
     rig.typed("@");
-    assert_eq!(mention(&mut rig), ["mac-id/p1", "mac-id/p2", "dev-id/p9"], "the agent first, then this space, then the other server");
+    assert_eq!(mention(&mut rig), ["mac-id/p1", "mac-id/p2"], "a bare @ lists this space, the agent first");
     rig.typed("build dev");
     assert_eq!(mention(&mut rig), ["dev-id/p9"]);
     rig.keys("tab");
@@ -460,6 +460,16 @@ fn an_at_lists_panes_across_servers_and_tab_makes_a_chip_that_sends_its_block_on
     assert!(sent.contains("[pane dev/p9] and again [pane dev/p9] ok"), "{sent}");
     assert_eq!(sent.matches("wheel-pane: dev dev-id p9").count(), 1, "one block for a pane named twice: {sent}");
     assert!(sent.contains("term read p9"), "{sent}");
+}
+
+#[gpui::test]
+fn return_on_the_pane_list_takes_the_highlighted_pane_and_sends_nothing(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    with_servers(&mut rig);
+    rig.typed("@");
+    rig.keys("down enter");
+    assert_eq!(rig.draft(), "[pane\u{a0}mac/p2] ");
+    assert!(rig.messages().is_empty(), "nothing was sent");
 }
 
 #[gpui::test]
