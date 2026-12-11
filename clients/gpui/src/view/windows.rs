@@ -233,6 +233,10 @@ impl Client {
         true
     }
     /// Show `space` once this window's session holds it, now when it does already.
+    pub fn show_pane_when_listed(&mut self, space: String, pane: String) {
+        self.pending_pane = Some(pane);
+        self.show_when_listed(space);
+    }
     pub fn show_when_listed(&mut self, space: String) {
         self.pending_show = Some((space, settings::now_ms()));
         // While the link is down the layout held is the last server's, whose ids may match: the
@@ -251,6 +255,9 @@ impl Client {
         } else if self.session_spaces().iter().any(|s| s.id == space) {
             self.pending_show = None;
             self.space_id = Some(space);
+            if let Some(pane) = self.pending_pane.take() {
+                self.reveal_pane(&pane);
+            }
         }
     }
 

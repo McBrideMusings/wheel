@@ -97,6 +97,9 @@ pub struct Saved {
     /// Whether unseen permission requests badge the macOS Dock icon.
     #[serde(default = "yes")]
     pub badge_dock: bool,
+    /// Whether a pane with another view (chat or terminal) floats a button that switches to it.
+    #[serde(default = "yes")]
+    pub view_button: bool,
     #[serde(default)]
     pub windows: Vec<SavedWindow>,
     #[serde(default)]
@@ -123,7 +126,7 @@ fn yes() -> bool {
 
 impl Default for Saved {
     fn default() -> Self {
-        Self { restore: true, badge_dock: true, windows: vec![], littles: vec![], closed: None, placed: vec![] }
+        Self { restore: true, badge_dock: true, view_button: true, windows: vec![], littles: vec![], closed: None, placed: vec![] }
     }
 }
 
@@ -226,6 +229,7 @@ struct Writer {
     file: Option<PathBuf>,
     restore: bool,
     badge_dock: bool,
+    view_button: bool,
     quitting: bool,
     started: bool,
     held: Held,
@@ -237,7 +241,7 @@ thread_local! {
 
 /// Point the writer at `file` with the setting `restore` as the file had it; true the first time
 /// in the app, when the caller wires the writer to the app's changes.
-pub fn begin(file: Option<PathBuf>, restore: bool, badge_dock: bool) -> bool {
+pub fn begin(file: Option<PathBuf>, restore: bool, badge_dock: bool, view_button: bool) -> bool {
     WRITER.with(|w| {
         let mut w = w.borrow_mut();
         let first = !w.started;
@@ -245,6 +249,7 @@ pub fn begin(file: Option<PathBuf>, restore: bool, badge_dock: bool) -> bool {
         w.file = file;
         w.restore = restore;
         w.badge_dock = badge_dock;
+        w.view_button = view_button;
         w.quitting = false;
         first
     })
@@ -252,14 +257,15 @@ pub fn begin(file: Option<PathBuf>, restore: bool, badge_dock: bool) -> bool {
 
 /// Write the windows now, unless the app is quitting or keeps no file.
 pub fn save() {
-    let Some((file, restore, badge_dock, held)) = WRITER.with(|w| {
+    let Some((file, restore, badge_dock, view_button, held)) = WRITER.with(|w| {
         let w = w.borrow();
-        (!w.quitting).then(|| w.file.clone().map(|f| (f, w.restore, w.badge_dock, w.held.clone()))).flatten()
+        (!w.quitting).then(|| w.file.clone().map(|f| (f, w.restore, w.badge_dock, w.view_button, w.held.clone()))).flatten()
     }) else {
         return;
     };
     let mut saved = crate::windows::with(|r| Saved::of(r, restore).keeping(&held));
     saved.badge_dock = badge_dock;
+    saved.view_button = view_button;
     if let Err(error) = saved.write(&file) {
         eprintln!("wheel-gpui: the windows were not saved to {}: {error}", file.display());
     }
@@ -302,6 +308,19 @@ pub fn set_badges_dock(on: bool) {
     save();
 }
 
+/// "Show chat / terminal button" as it stands.
+pub fn shows_view_button() -> bool {
+    WRITER.with(|w| {
+        let w = w.borrow();
+        !w.started || w.view_button
+    })
+}
+
+pub fn set_shows_view_button(on: bool) {
+    WRITER.with(|w| w.borrow_mut().view_button = on);
+    save();
+}
+
 /// The file the writer writes, if any.
 pub fn file() -> Option<PathBuf> {
     WRITER.with(|w| w.borrow().file.clone())
@@ -318,6 +337,12 @@ mod tests {
 
     fn window(session: &str, active: &str, focused: bool, frame: Frame) -> SavedWindow {
         SavedWindow { session: Some(session.into()), active: Some(active.into()), sidebar: true, place: Some(place("main", frame)), focused, ..Default::default() }
+    }
+
+    #[test]
+    fn the_view_button_is_on_unless_the_file_turns_it_off() {
+        assert!(serde_json::from_str::<Saved>("{}").unwrap().view_button);
+        assert!(!serde_json::from_str::<Saved>(r#"{"view_button": false}"#).unwrap().view_button);
     }
 
     #[test]

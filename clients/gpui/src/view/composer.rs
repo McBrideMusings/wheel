@@ -214,10 +214,12 @@ impl Client {
             None => {
                 let input = cx.new(|cx| InputState::new(window, cx).multi_line(true));
                 let name = agent.to_owned();
-                cx.subscribe_in(&input, window, move |this: &mut Self, input, event: &InputEvent, _, cx| {
+                cx.subscribe_in(&input, window, move |this: &mut Self, input, event: &InputEvent, window, cx| {
                     if let InputEvent::Change = event {
                         let value = input.read(cx).value().to_string();
-                        if this.drafts.get(&name).map(String::as_str).unwrap_or("") != value {
+                        let old = this.drafts.get(&name).cloned().unwrap_or_default();
+                        if old != value {
+                            let value = this.reshape_chips(input, &old, value, window, cx);
                             this.drafts.insert(name.clone(), value);
                             this.draft_edited(&name);
                             cx.notify();
@@ -236,6 +238,8 @@ impl Client {
             self.composer_placeholders.insert(agent.to_owned(), placeholder.to_owned());
             input.update(cx, |state, cx| state.set_placeholder(placeholder.to_owned(), window, cx));
         }
+        let view = self.chip_view(agent, cx);
+        input.update(cx, |state, _| state.set_chip_view(view));
         if self.stale_inputs.remove(agent) && input.read(cx).value() != draft.as_str() {
             input.update(cx, |state, cx| {
                 // Text goes in by `insert`, which leaves the caret after it.
@@ -330,10 +334,8 @@ impl Client {
             return false;
         }
         let Some((agent, harness)) = self.typing_agent() else { return false };
-        let (rows, at, Some(prefix)) = self.command_matches(&agent, &harness) else { return false };
-        if rows.is_empty() {
-            return false;
-        }
+        let (rows, at, prefix) = self.command_matches(&agent, &harness);
+        let (true, Some(prefix)) = (!rows.is_empty(), prefix) else { return self.mention_key(&agent, e) };
         let draft = self.drafts.get(&agent).cloned().unwrap_or_default();
         let picker = self.pickers.entry(agent.clone()).or_default();
         match k.key.as_str() {
@@ -409,7 +411,7 @@ impl Client {
     pub(super) fn send_draft(&mut self, agent: &str, now: bool) {
         let tray = self.attachments.get(agent);
         let paths = tray.map(Tray::paths).unwrap_or_default();
-        let text = composer::message(self.drafts.get(agent).map(String::as_str).unwrap_or(""), &paths);
+        let text = composer::message(&self.pane_chips.expand(self.drafts.get(agent).map(String::as_str).unwrap_or("")), &paths);
         if text.is_empty() {
             return;
         }
@@ -542,6 +544,8 @@ impl Client {
             "offered": self.commands_for(agent, harness).iter().map(|c| c.name.clone()).collect::<Vec<_>>(),
             "listed": rows.iter().map(|c| c.name.clone()).collect::<Vec<_>>(),
             "highlighted": (!rows.is_empty()).then_some(at),
+            "mention": self.mention_matches(agent).map(|(rows, at)| json!({"listed": rows.iter().map(|c| format!("{}/{}", c.server_id, c.pane)).collect::<Vec<_>>(), "highlighted": (!rows.is_empty()).then_some(at)})),
+            "chips": self.drafts.get(agent).map(|d| crate::pane_mention::chips(d).into_iter().map(|r| d[r].replace(crate::pane_mention::NBSP, " ")).collect::<Vec<_>>()).unwrap_or_default(),
             "queued": t.map(|t| t.queued_turns().to_vec()).unwrap_or_default(),
             "unanswered": t.and_then(Transcript::unanswered_turn),
             "sending_now": self.sending_now_for(agent),

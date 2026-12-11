@@ -14,10 +14,10 @@ use objc2::{
     rc::Retained,
     runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject},
 };
-use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSEventModifierFlags, NSImage, NSView, NSWorkspace};
+use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSEvent, NSEventModifierFlags, NSEventType, NSImage, NSView, NSWorkspace};
 use objc2_foundation::{
     NSArray, NSDictionary, NSError, NSHTTPURLResponse, NSJSONSerialization, NSJSONWritingOptions, NSKeyValueChangeKey,
-    NSKeyValueObservingOptions, NSNumber, NSObjectNSKeyValueObserverRegistration, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, NSUUID,
+    NSKeyValueObservingOptions, NSNumber, NSObjectNSKeyValueObserverRegistration, NSPoint, NSProcessInfo, NSRect, NSSize, NSString, NSURL, NSURLRequest, NSUUID,
 };
 use objc2_web_kit::{
     WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
@@ -358,6 +358,170 @@ fn evaluate(view: &WKWebView, script: &str, done: impl FnOnce(Result<Option<Reta
         done(outcome);
     });
     unsafe { view.evaluateJavaScript_completionHandler(&NSString::from_str(script), Some(&block)) };
+}
+
+/// `call` run on the page's drive object (`drive.js`): `observe()`, `target(id)`, `focus(id, replace)`, `scroll(id, dx, dy)`.
+fn drive(call: &str) -> String {
+    format!("({}).{call}", include_str!("drive.js").trim_end().trim_end_matches(';'))
+}
+
+/// What `drive.js`'s `target`, `focus` and `scroll` answer: where to aim, or why not.
+fn drive_reply(reply: Result<Option<String>, String>) -> Result<Value, String> {
+    let text = reply?.ok_or("the page gave no answer")?;
+    let value: Value = serde_json::from_str(&text).map_err(|e| format!("the page's answer is not JSON: {e}"))?;
+    match value["error"].as_str() {
+        Some(code) => Err(format!("{code}: {}", value["message"].as_str().unwrap_or_default())),
+        None => Ok(value),
+    }
+}
+
+/// A browser pane's act (`click`, `type`, `set`, `key`, `scroll`). The page finds the element and
+/// says where it is; the mouse and key events go to the web view as the AppKit events a person's
+/// hardware makes, so the page sees them as trusted.
+fn act(action: &str, request: Value, view: Retained<WKWebView>, done: Box<dyn FnOnce(Result<String, String>)>) {
+    let id = request["id"].as_str().map(str::to_owned);
+    let reply = {
+        let (element, action) = (id.clone().unwrap_or_default(), action.to_owned());
+        move |detail: String| json!({"element": element, "action": action, "detail": detail}).to_string()
+    };
+    let text = request["text"].as_str().unwrap_or_default().to_owned();
+    match (action, id) {
+        ("click" | "type" | "set", None) => done(Err(format!("{action} needs an element"))),
+        ("click", Some(id)) => evaluate_text(&view.clone(), &drive(&format!("target({})", literal(&id))), move |r| {
+            done(drive_reply(r).and_then(|v| {
+                let (x, y) = (v["point"][0].as_f64().unwrap_or(0.), v["point"][1].as_f64().unwrap_or(0.));
+                click_at(&view, x, y)?;
+                Ok(reply(format!("clicked at {x:.0},{y:.0}")))
+            }))
+        }),
+        ("type" | "set", Some(id)) => {
+            let replace = action == "set";
+            evaluate_text(&view.clone(), &drive(&format!("focus({}, {replace})", literal(&id))), move |r| {
+                done(drive_reply(r).and_then(|v| {
+                    if v["focused"] != true {
+                        return Err(format!("{id} took no focus; it is not a field"));
+                    }
+                    if replace && text.is_empty() {
+                        press(&view, "Backspace")?;
+                    }
+                    for ch in text.chars() {
+                        type_char(&view, ch)?;
+                    }
+                    Ok(reply(format!("{} {} characters", if replace { "set" } else { "typed" }, text.chars().count())))
+                }))
+            });
+        }
+        ("key", id) => {
+            let Some(key) = request["key"].as_str().map(str::to_owned) else { return done(Err("key needs a key".into())) };
+            let send = move |view: &WKWebView| press(view, &key).map(|()| reply("pressed".into()));
+            match id {
+                Some(id) => evaluate_text(&view.clone(), &drive(&format!("focus({}, false)", literal(&id))), move |r| {
+                    done(drive_reply(r).and_then(|_| send(&view)))
+                }),
+                None => done(send(&view)),
+            }
+        }
+        (_, id) => {
+            let (dx, dy) = (request["dx"].as_f64().unwrap_or(0.), request["dy"].as_f64().unwrap_or(0.));
+            let target = id.as_deref().map_or("null".into(), literal);
+            evaluate_text(&view, &drive(&format!("scroll({target}, {dx}, {dy})")), move |r| {
+                done(drive_reply(r).map(|v| reply(format!("scrolled to {},{}", v["scrolled"][0], v["scrolled"][1]))))
+            });
+        }
+    }
+}
+
+/// A left click at viewport point `(x, y)`: move, press, release, as AppKit events to the web view.
+fn click_at(view: &WKWebView, x: f64, y: f64) -> Result<(), String> {
+    let height = view.bounds().size.height;
+    let at = view.convertPoint_toView(NSPoint::new(x, if view.isFlipped() { y } else { height - y }), None);
+    let number = view.window().map_or(0, |w| w.windowNumber());
+    for (kind, pressure) in [(NSEventType::MouseMoved, 0.), (NSEventType::LeftMouseDown, 1.), (NSEventType::LeftMouseUp, 0.)] {
+        let time = NSProcessInfo::processInfo().systemUptime();
+        let clicks = if kind == NSEventType::MouseMoved { 0 } else { 1 };
+        let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(kind, at, NSEventModifierFlags::empty(), time, number, None, 0, clicks, pressure)
+            .ok_or("AppKit made no mouse event")?;
+        match kind {
+            NSEventType::MouseMoved => view.mouseMoved(&event),
+            NSEventType::LeftMouseDown => view.mouseDown(&event),
+            _ => view.mouseUp(&event),
+        }
+    }
+    Ok(())
+}
+
+/// The US-layout virtual key code of `ch`, which the page reads as `keyCode`.
+fn key_code(ch: char) -> u16 {
+    const ROWS: [(&str, [u16; 10]); 3] = [
+        ("qwertyuiop", [12, 13, 14, 15, 17, 16, 32, 34, 31, 35]),
+        ("asdfghjkl", [0, 1, 2, 3, 5, 4, 38, 40, 37, 0]),
+        ("zxcvbnm", [6, 7, 8, 9, 11, 45, 46, 0, 0, 0]),
+    ];
+    let lower = ch.to_ascii_lowercase();
+    for (letters, codes) in ROWS {
+        if let Some(i) = letters.find(lower) {
+            return codes[i];
+        }
+    }
+    match lower {
+        '1' => 18, '2' => 19, '3' => 20, '4' => 21, '5' => 23, '6' => 22, '7' => 26, '8' => 28, '9' => 25, '0' => 29,
+        ' ' => 49, '-' => 27, '=' => 24, '[' => 33, ']' => 30, ';' => 41, '\'' => 39, ',' => 43, '.' => 47, '/' => 44, '`' => 50,
+        _ => 0,
+    }
+}
+
+/// One character typed into the focused element: a key down and a key up with the character.
+fn type_char(view: &WKWebView, ch: char) -> Result<(), String> {
+    let shift = if ch.is_ascii_uppercase() { NSEventModifierFlags::Shift } else { NSEventModifierFlags::empty() };
+    key_events(view, &ch.to_string(), key_code(ch), shift)
+}
+
+/// A named key, with `cmd+`, `ctrl+`, `alt+` and `shift+` in front: `Enter`, `Tab`, `Escape`, `Backspace`, `Delete`, an arrow, `Home`, `End`, `PageUp`, `PageDown`, `Space` or a single character.
+fn press(view: &WKWebView, key: &str) -> Result<(), String> {
+    let mut flags = NSEventModifierFlags::empty();
+    let mut name = key;
+    while let Some((prefix, rest)) = name.split_once('+').filter(|(_, rest)| !rest.is_empty()) {
+        flags |= match prefix.to_ascii_lowercase().as_str() {
+            "cmd" | "meta" | "command" => NSEventModifierFlags::Command,
+            "ctrl" | "control" => NSEventModifierFlags::Control,
+            "alt" | "option" => NSEventModifierFlags::Option,
+            "shift" => NSEventModifierFlags::Shift,
+            other => return Err(format!("unknown modifier {other} in {key}")),
+        };
+        name = rest;
+    }
+    let pad = NSEventModifierFlags::Function | NSEventModifierFlags::NumericPad;
+    let (characters, code, flags) = match name.to_ascii_lowercase().as_str() {
+        "enter" | "return" => ("\r".to_owned(), 36, flags),
+        "tab" => ("\t".to_owned(), 48, flags),
+        "escape" | "esc" => ("\u{1b}".to_owned(), 53, flags),
+        "backspace" => ("\u{7f}".to_owned(), 51, flags),
+        "space" => (" ".to_owned(), 49, flags),
+        "delete" => ("\u{f728}".to_owned(), 117, flags | NSEventModifierFlags::Function),
+        "up" | "arrowup" => ("\u{f700}".to_owned(), 126, flags | pad),
+        "down" | "arrowdown" => ("\u{f701}".to_owned(), 125, flags | pad),
+        "left" | "arrowleft" => ("\u{f702}".to_owned(), 123, flags | pad),
+        "right" | "arrowright" => ("\u{f703}".to_owned(), 124, flags | pad),
+        "home" => ("\u{f729}".to_owned(), 115, flags | pad),
+        "end" => ("\u{f72b}".to_owned(), 119, flags | pad),
+        "pageup" => ("\u{f72c}".to_owned(), 116, flags | pad),
+        "pagedown" => ("\u{f72d}".to_owned(), 121, flags | pad),
+        single if single.chars().count() == 1 => (name.to_owned(), key_code(name.chars().next().unwrap_or(' ')), flags),
+        other => return Err(format!("unknown key {other}")),
+    };
+    key_events(view, &characters, code, flags)
+}
+
+fn key_events(view: &WKWebView, characters: &str, code: u16, flags: NSEventModifierFlags) -> Result<(), String> {
+    let number = view.window().map_or(0, |w| w.windowNumber());
+    let text = NSString::from_str(characters);
+    for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
+        let time = NSProcessInfo::processInfo().systemUptime();
+        let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(kind, NSPoint::ZERO, flags, time, number, None, &text, &text, false, code)
+            .ok_or("AppKit made no key event")?;
+        if kind == NSEventType::KeyDown { view.keyDown(&event) } else { view.keyUp(&event) }
+    }
+    Ok(())
 }
 
 /// `script`'s result as text, for a script that returns a string.
@@ -1237,6 +1401,22 @@ impl Pages {
                 }),
                 None => answer(refused("record needs a number of seconds".into())),
             },
+            "observe" => evaluate_text(&view, &drive("observe()"), move |r| {
+                answer(match r {
+                    Ok(Some(json)) => text(json),
+                    Ok(None) => refused("the page returned no snapshot".into()),
+                    Err(message) => refused(message),
+                });
+            }),
+            "click" | "type" | "set" | "key" | "scroll" => {
+                let request: Value = arg.and_then(|a| serde_json::from_str(a).ok()).unwrap_or(Value::Null);
+                act(action, request, view, Box::new(move |r| {
+                    answer(match r {
+                        Ok(detail) => text(detail),
+                        Err(message) => refused(message),
+                    })
+                }));
+            }
             other => answer(refused(format!("unknown inspect op {other}"))),
         }
     }

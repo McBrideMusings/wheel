@@ -158,6 +158,17 @@ pub fn chrome(pane: &str, state: &BrowserState, width: f32, editing: Option<gpui
         field
     };
     row = row.child(field);
+    {
+        let pane = pane.to_owned();
+        let more = div().relative().w(px(26.)).h(px(24.)).rounded_sm().flex().items_center().justify_center().flex_none().ml(px(2.)).cursor_pointer()
+            .text_color(rgb(crate::racks::TEXT_PRIMARY)).child("⋯").child(crate::view::recorded(&pane, "browser:more", controls));
+        row = row.child(more.on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+            let (x, y): (f32, f32) = (e.position.x.into(), e.position.y.into());
+            this.open_browser_more(&pane, x, y);
+            cx.stop_propagation();
+            cx.notify();
+        })));
+    }
     if state.loading {
         let w = (width - 16.) * state.progress.max(0.05) as f32;
         row = row.child(div().absolute().left(px(8.)).bottom_0().h(px(2.)).w(px(w.max(0.))).bg(rgb(crate::racks::ACCENT)));

@@ -24,6 +24,8 @@ public final class ChatLinkResolver {
     @ObservationIgnored public var locate: (String) -> Place? = { _ in nil }
     /// The chip text for pane `id` ("p1958 · Claude"); nil when no pane has that id.
     @ObservationIgnored public var paneChip: (String) -> String? = { _ in nil }
+    /// Show pane `pane` of the wheeld whose `host.id` is `server`, moving to its server and space; false when no layout holds it.
+    @ObservationIgnored public var showPane: (_ server: String, _ pane: String) -> Bool = { _, _ in false }
     /// Send a request; returns its id, or nil while the client is offline.
     @ObservationIgnored public var request: (_ make: (UInt64) -> ClientMsg) -> UInt64? = { _ in nil }
     /// Whether the connected wheeld handles the op named.

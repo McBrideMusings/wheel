@@ -960,7 +960,7 @@ impl Client {
         } else {
             match self.settings.tab {
                 Tab::General | Tab::Agents | Tab::Usage | Tab::Keys => self.topic_page(self.settings.tab.topic().unwrap(), cx),
-                Tab::Interface => div().flex().flex_col().gap_4().child(self.views_box(cx)).child(self.pane_header_box(cx)),
+                Tab::Interface => div().flex().flex_col().gap_4().child(self.views_box(cx)).child(self.pane_header_box(cx)).child(self.view_button_box(cx)),
                 Tab::Chat | Tab::Terminal => self.chat_like_page(self.settings.tab.topic().unwrap(), cx),
                 Tab::Artifacts => self.builtins_page(cx),
                 Tab::Guidance => self.guidance_page(cx),
@@ -1198,29 +1198,36 @@ impl Client {
         titled("Views", boxed(rows))
     }
 
-    /// Settings › Interface › Pane header (PaneHeaderSettings): a kind picker, Reset, and for each
-    /// control that kind has, where it goes: the top bar, the ⋯ menu, or nowhere.
+    /// Settings › Interface › Chat / terminal button: whether the floating switch shows on a pane
+    /// with another view, this Mac's own preference (saved.rs).
+    fn view_button_box(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let on = crate::saved::shows_view_button();
+        titled("Chat / terminal button", boxed(preference_switch("Show chat / terminal button", "Float a button over the top right of an agent pane or a terminal running an agent that switches it to the other view. The pane menu and ⇧⌘T switch either way.", on,
+            cx.listener(move |_, _: &MouseDownEvent, _, cx| {
+                crate::saved::set_shows_view_button(!on);
+                cx.stop_propagation();
+                cx.notify();
+            }))))
+    }
+
+    /// Settings › Interface › Pane header (PaneHeaderSettings): Reset, and for each control, where
+    /// it goes on every pane: the top bar, the ⋯ menu, or nowhere.
     fn pane_header_box(&self, cx: &mut Context<Self>) -> gpui::Div {
-        use crate::pane_header::{Control, KINDS, Placement};
-        let kind = self.header_settings_kind;
+        use crate::pane_header::{Control, Placement};
         let store = self.header_layout.borrow();
-        let kinds: Vec<String> = KINDS.iter().map(|k| super::commands::capitalized(k)).collect();
-        let picker = segmented(&kinds.iter().zip(KINDS).map(|(t, k)| (t.as_str(), k == kind)).collect::<Vec<_>>(), false, cx, |this, index| {
-            this.header_settings_kind = KINDS[index];
-        });
-        let changed = store.choices.contains_key(kind);
+        let changed = !store.choices.is_empty();
         let mut rows = div().flex().flex_col()
-            .child(div().flex().items_center().justify_between().gap_2().px_3().py_2().child(picker)
+            .child(div().flex().items_center().justify_end().gap_2().px_3().py_2()
                 .child(button_state("Reset", !changed, click(cx, move |this| {
                     if changed {
-                        this.reset_header_layout(kind);
+                        this.reset_header_layout();
                     }
                 }))));
-        for control in Control::ALL.into_iter().filter(|c| c.applies(kind)) {
-            let now = store.placement(control, kind);
+        for control in Control::ALL {
+            let now = store.placement(control);
             let icon = self.symbol(control.symbol(), 12., TEXT).unwrap_or_else(|| div().into_any_element());
             let places = segmented(&Placement::ALL.iter().map(|p| (p.title(), *p == now)).collect::<Vec<_>>(), false, cx, move |this, index| {
-                this.set_header_placement(control, kind, Placement::ALL[index]);
+                this.set_header_placement(control, Placement::ALL[index]);
             });
             rows = rows.child(divider()).child(div().flex().items_center().gap_2().px_3().py_2()
                 .child(div().w(px(20.)).flex().justify_center().child(icon))
@@ -1228,7 +1235,7 @@ impl Client {
                 .child(places));
         }
         rows = rows.child(divider()).child(div().px_3().py_2().text_xs().text_color(rgb(DIM))
-            .child(format!("Where each icon button of a {kind} pane’s header goes. A narrow header moves what does not fit into the ⋯ menu.")));
+            .child("Where each icon button of a pane’s header goes. A narrow header moves what does not fit into the ⋯ menu."));
         titled("Pane header", boxed(rows))
     }
 

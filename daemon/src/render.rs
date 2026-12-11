@@ -262,7 +262,7 @@ impl AppState {
     }
 
     /// Run `op` with `arg` on browser pane `pane` through a client that shows it. `eval` and `dom`
-    /// return the page's text; `open` sends that client's browser to the page `arg` and returns no text; `shot` writes the PNG of the first element `arg` matches to `path`
+    /// return the page's text, `observe` the numbered controls as JSON, and `click`, `type`, `set`, `key` and `scroll` (`arg` a JSON request) what they did; `open` sends that client's browser to the page `arg` and returns no text; `shot` writes the PNG of the first element `arg` matches to `path`
     /// and returns no text.
     pub async fn pane_inspect(
         &self,
@@ -274,7 +274,7 @@ impl AppState {
     ) -> Result<InspectOutcome, String> {
         self.browser_pane(pane)?;
         let target = match (op, path) {
-            ("eval" | "dom", _) => None,
+            ("eval" | "dom" | "observe" | "click" | "type" | "set" | "key" | "scroll", _) => None,
             ("where", _) => None,
             ("open", _) => {
                 if arg.as_deref().is_none_or(str::is_empty) {
@@ -298,7 +298,12 @@ impl AppState {
         if op == "eval" && arg.as_deref().is_none_or(str::is_empty) {
             return Err("eval needs a script".into());
         }
-        tracing::info!(pane, op, arg = ?arg, "pane inspect requested");
+        // A typing act's `arg` holds the text typed, which may be a password: only the op is logged.
+        if matches!(op, "type" | "set" | "key" | "click" | "scroll") {
+            tracing::info!(pane, op, "pane inspect requested");
+        } else {
+            tracing::info!(pane, op, arg = ?arg, "pane inspect requested");
+        }
         let wait = if op == "where" { where_wait() } else { RENDER_WAIT };
         let bytes = self
             .ask_clients(pane, side, None, target.is_some(), wait, |id| {

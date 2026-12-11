@@ -36,6 +36,7 @@ wheel-luau = { path = "luau" }
 regex = "1"
 pulldown-cmark = { version = "0.13", default-features = false }
 wheel-diagrams = { path = "../../diagrams" }
+wheel-chat = { path = "../../chat" }
 # The stroke caps and joins GPUI's PathBuilder takes (the version gpui links).
 lyon = "1.0"
 smallvec = "1"

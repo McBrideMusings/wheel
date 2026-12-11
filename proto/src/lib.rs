@@ -15,6 +15,7 @@ mod finder;
 #[cfg(feature = "hosts")]
 pub mod hosts;
 mod ops;
+pub mod pane_ref;
 #[cfg(feature = "tls")]
 pub mod net;
 #[cfg(feature = "pairing")]
@@ -1220,6 +1221,16 @@ pub enum ClientMsg {
         req: Option<u64>,
         pane: String,
     },
+    /// Make Files pane `pane` show the folder `path` (absolute, `~`, or read against the folder it
+    /// shows now) as its root, with no file open. Replies `ok`, or an error when the path is not
+    /// there, is not a folder, or the pane is not a Files pane or holds unsaved edits a client
+    /// reported (`panes_dirty`). The root is part of the pane, so it survives a restart.
+    FsSetRoot {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        pane: String,
+        path: String,
+    },
     /// The lines of a file on the daemon's machine around `line` (the first lines without one),
     /// `context` lines each side of it (5 when absent, 200 at most; 0 with no `line` reads nothing
     /// and only says whether the file is there). Only the first 2 MB of a file are read. `~` starts at the daemon
@@ -1256,12 +1267,16 @@ pub enum ClientMsg {
         svg: String,
         scale: f32,
     },
-    /// Split `pane`, putting a new pane on its `dir` side that shows `url` in a browser pane, or
-    /// the artifact `artifact` in a web pane. Give one. Replies `created` with the new pane's id.
+    /// Split `pane`, putting a new pane on its `dir` side that shows `url` in a browser pane, the
+    /// artifact `artifact` in a web pane, or `files` in a Files pane. Give one. Replies `created` with the new pane's id.
     PaneOpen {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
         pane: String,
+        /// A Files pane showing this folder or file instead (a relative path is read against
+        /// `pane`'s directory). Given alone, with no `url` and no `artifact`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        files: Option<FilesPath>,
         /// The side of `pane` the new pane goes on. With none and no `site`, `panes.placement`
         /// chooses it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1877,6 +1892,14 @@ pub enum ClientMsg {
         /// Without it, the space's first pane's.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pane: Option<String>,
+    },
+    /// The bookmarks `[[bookmarks]]` tables define for `pane`: this machine's `wheel.toml` then the
+    /// pane's project's, a project entry with the same `url` replacing the machine's. Replies
+    /// `bookmarks`; the files are read on every request.
+    BookmarkLs {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        pane: String,
     },
     /// A press of title-row button `id` in `space`: wheeld runs its `command` in the space's
     /// directory. Refused for an id with no command.
@@ -3218,6 +3241,11 @@ pub enum ServerMsg {
         req: u64,
         path: String,
     },
+    /// The bookmarks `BookmarkLs` asked for.
+    Bookmarks {
+        req: u64,
+        bookmarks: Vec<BookmarkInfo>,
+    },
     /// The title-row buttons `TitleButtonLs` asked for.
     TitleButtons {
         req: u64,
@@ -3292,6 +3320,9 @@ pub enum ServerMsg {
         /// for any other pane.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         login: Option<PaneLogin>,
+        /// The block another agent reads to reach this pane ([`pane_ref::PaneRef::block`]).
+        #[serde(default)]
+        reference: String,
     },
     /// The panes of a `pane_running` that hold a running process; empty when closing them all
     /// stops nothing.
@@ -3483,6 +3514,7 @@ impl ServerMsg {
             | ServerMsg::Clients { req, .. }
             | ServerMsg::Started { req, .. }
             | ServerMsg::TitleButtons { req, .. }
+            | ServerMsg::Bookmarks { req, .. }
             | ServerMsg::Guidance { req, .. }
             | ServerMsg::GuidancePath { req, .. }
             | ServerMsg::PaneView { req, .. }
@@ -5105,6 +5137,14 @@ pub struct TitleButtonInfo {
     /// Whether a press runs something.
     pub has_command: bool,
     /// The file that set it: the project's, or this machine's when the project does not.
+    pub origin: SettingOrigin,
+}
+
+/// One `[[bookmarks]]` entry: a page the browser pane's ⋯ lists, and the file that set it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BookmarkInfo {
+    pub title: String,
+    pub url: String,
     pub origin: SettingOrigin,
 }
 

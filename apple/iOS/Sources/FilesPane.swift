@@ -95,12 +95,18 @@ final class FilesPaneModel {
 
     private var etag: String?
     private var listReqs: [UInt64: String] = [:]
+    private var rootReqs: Set<UInt64> = []
+    /// Why the folder typed in the path bar was not taken.
+    private(set) var pathError: String?
     private var loadTask: Task<Void, Never>?
     private let client: () -> DaemonClient?
     private let files: () -> Files?
+    /// Whether the pane's wheeld has `fs_set_root`.
+    let canSetRoot: () -> Bool
 
     /// `client` is the connection while there is one; `files` the HTTP side of it.
-    init(pane: String, root: String, file: String?, client: @escaping () -> DaemonClient?, files: @escaping () -> Files?) {
+    init(pane: String, root: String, file: String?, client: @escaping () -> DaemonClient?, files: @escaping () -> Files?, canSetRoot: @escaping () -> Bool) {
+        self.canSetRoot = canSetRoot
         self.pane = pane
         self.root = root
         self.client = client
@@ -133,12 +139,34 @@ final class FilesPaneModel {
         let only = file.map { Self.relative($0, to: root) }
         guard root != self.root || only != onlyFile else { return }
         self.root = root
+        pathError = nil
         onlyFile = only
         listings = [:]
         expanded = []
         open = nil
         browsing = false
         connected()
+    }
+
+    /// Show another folder, typed in the path bar or `..` for up one. wheeld reads it on its own machine and moves
+    /// the pane; this model follows when the layout arrives (`moved`). Unsaved edits keep the folder as it is.
+    func setRoot(_ path: String) {
+        pathError = nil
+        let path = path.trimmingCharacters(in: .whitespaces)
+        guard !path.isEmpty, let client = client() else { return }
+        guard canSetRoot() else { pathError = "This server cannot change a Files pane's folder; restart it to update."; return }
+        guard !edited else { pathError = "Save or discard your edits first."; return }
+        let req = client.req()
+        rootReqs.insert(req)
+        Log.info("files pane \(pane): set root \"\(path)\"")
+        client.send(.fsSetRoot(req: req, pane: pane, path: path))
+    }
+
+    /// wheeld's `ok` or `error` for a `setRoot`.
+    func rootAnswered(req: UInt64, error: String?) {
+        guard rootReqs.remove(req) != nil else { return }
+        pathError = error
+        if let error { Log.info("files pane \(pane): root refused: \(error)") }
     }
 
     func list(_ path: String) {
@@ -425,8 +453,50 @@ struct FilesPage: View {
 /// `select.navy`.
 private struct FilesTree: View {
     let files: FilesPaneModel
+    @State private var draft = ""
+    @FocusState private var typing: Bool
 
     var body: some View {
+        VStack(spacing: 0) {
+            if files.onlyFile == nil { pathBar }
+            tree
+        }
+        .background(Racks.Tone.bgPane.color)
+    }
+
+    /// The folder shown, as a field to type or paste another into, and up one folder.
+    private var pathBar: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                Button { files.setRoot("..") } label: {
+                    Image(systemName: "arrow.up").frame(width: Racks.Space.hitTarget, height: Racks.Space.treeRow)
+                }
+                .disabled(files.root == "/")
+                .accessibilityLabel("Up one folder")
+                .accessibilityIdentifier("files up")
+                TextField("Folder on this machine", text: $draft)
+                    .racksFont(.treeRow)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                    .submitLabel(.go)
+                    .focused($typing)
+                    .onSubmit { files.setRoot(draft) }
+                    .lineLimit(1)
+                    .accessibilityIdentifier("files path")
+            }
+            if let error = files.pathError {
+                Text(error).racksFont(.caption).foregroundStyle(Color.red)
+                    .padding(.horizontal, Racks.Files.rowSide)
+                    .accessibilityIdentifier("files path error")
+            }
+        }
+        .padding(.horizontal, Racks.Files.side)
+        .onAppear { draft = files.root }
+        .onChange(of: files.root) { _, root in draft = root }
+    }
+
+    private var tree: some View {
         ScrollView {
             LazyVStack(spacing: Racks.Files.rowGap) {
                 if let listing = files.listings[""] {
@@ -444,7 +514,6 @@ private struct FilesTree: View {
             .padding(.top, Racks.Files.top)
         }
         .accessibilityIdentifier("files tree")
-        .background(Racks.Tone.bgPane.color)
     }
 
     private func note(_ text: String) -> some View {
