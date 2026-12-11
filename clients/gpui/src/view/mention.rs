@@ -158,15 +158,43 @@ impl Client {
         Face { art: self.tile_art(tile, TILE, cx), name: found.map_or_else(|| r.name.clone(), |c| c.name.clone()), machine }
     }
 
+    /// A click on a chip: show the pane it names, on this wheeld or another, or say it is closed.
+    pub(super) fn open_pane_ref(&mut self, r: &PaneRef, cx: &mut Context<Self>) {
+        let here = crate::directory::groups().into_iter().find(|g| g.key == self.endpoint.server()).map(|g| g.id).unwrap_or_default();
+        let opened = if r.server_id.is_empty() || r.server_id == here {
+            self.reveal_pane(&r.pane)
+        } else if crate::directory::panes().iter().any(|c| c.server_id == r.server_id && c.pane == r.pane) {
+            crate::directory::ask(crate::directory::Ask::ShowPane { window: self.window_id.clone(), server_id: r.server_id.clone(), pane: r.pane.clone() });
+            true
+        } else {
+            false
+        };
+        self.log(format!("pane chip {}/{}: {}", r.server_id, r.pane, if opened { "shown" } else { "closed" }));
+        if !opened {
+            self.post(crate::toasts::Toast::posted(format!("pane-chip:{}", r.pane), crate::toasts::Level::Warning, format!("{} is closed.", if r.name.is_empty() { &r.pane } else { &r.name }), None));
+        }
+        cx.notify();
+    }
+
     /// A sent message's bubble content: its text with each pane reference drawn as the chip, one
     /// line of flowing pieces; None when the message holds no reference block.
-    pub(super) fn history_pieces(&self, text: &str, mut inline: impl FnMut(&str) -> gpui::Div, cx: &App) -> Option<gpui::Div> {
+    pub(super) fn history_pieces(&self, text: &str, mut inline: impl FnMut(&str) -> gpui::Div, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let pieces = pane_mention::history(text)?;
         let mut row = div().flex().flex_wrap().items_center().gap_x(px(4.)).gap_y(px(2.));
         for piece in pieces {
             row = match piece {
                 pane_mention::Piece::Text(t) => row.child(inline(&t)),
-                pane_mention::Piece::Pane(r) => row.child(div().flex_none().h(px(20.)).child(chip_element(&self.chip_face(&r, cx)))),
+                pane_mention::Piece::Pane(r) => {
+                    let face = self.chip_face(&r, cx);
+                    row.child(div().id(gpui::ElementId::Name(format!("pane-chip-{}-{}", r.server_id, r.pane).into())).flex_none().h(px(20.)).cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                            this.press(format!("pane chip {}/{}", r.server_id, r.pane));
+                            this.open_pane_ref(&r, cx);
+                            cx.stop_propagation();
+                            cx.notify();
+                        }))
+                        .child(chip_element(&face)))
+                }
             };
         }
         Some(row)
@@ -175,7 +203,7 @@ impl Client {
     /// The view the input paints over each chip in `agent`'s draft: the tile and name of the pane
     /// it names, and its machine when that is not this agent's. A tag nobody made a chip of
     /// (typed by hand) gets none.
-    pub(super) fn chip_view(&self, agent: &str, cx: &App) -> Option<ChipView> {
+    pub(super) fn chip_view(&self, agent: &str, cx: &mut Context<Self>) -> Option<ChipView> {
         let draft = self.drafts.get(agent)?;
         let ranges = pane_mention::chips(draft);
         if ranges.is_empty() {
@@ -187,9 +215,18 @@ impl Client {
             let Some(r) = self.pane_chips.get(tag) else { continue };
             faces.insert(tag.to_owned(), self.chip_face(r, cx));
         }
+        let client = cx.entity().downgrade();
         Some(ChipView {
             find: Rc::new(pane_mention::chips),
             render: Rc::new(move |tag| faces.get(tag).map(chip_element)),
+            click: Rc::new(move |tag, _, cx| {
+                let tag = tag.to_owned();
+                client.update(cx, |client, cx| {
+                    if let Some(r) = client.pane_chips.get(&tag).cloned() {
+                        client.open_pane_ref(&r, cx);
+                    }
+                }).ok();
+            }),
         })
     }
 

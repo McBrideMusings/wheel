@@ -473,6 +473,24 @@ fn return_on_the_pane_list_takes_the_highlighted_pane_and_sends_nothing(cx: &mut
 }
 
 #[gpui::test]
+fn a_clicked_chip_shows_its_pane_and_a_closed_pane_says_so(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    with_servers(&mut rig);
+    let r = |pane: &str| wheel_proto::pane_ref::PaneRef { server_name: "mac".into(), server_id: "mac-id".into(), pane: pane.into(), agent: None, name: "shell".into() };
+    let focused = rig.window.update(&mut rig.cx, |c, _, cx| {
+        c.spaces[0].root = Tree::Split { id: "x".into(), horizontal: true, ratio: 0.5, a: Box::new(Tree::Pane(leaf("p1", "agent", Some("a1")))), b: Box::new(Tree::Pane(leaf("p2", "terminal", None))) };
+        c.open_pane_ref(&r("p2"), cx);
+        c.focus.current.clone()
+    }).unwrap();
+    assert_eq!(focused.as_deref(), Some("p2"), "the pane has the keyboard");
+    let toasts = rig.window.update(&mut rig.cx, |c, _, cx| {
+        c.open_pane_ref(&r("p404"), cx);
+        c.toasts().into_iter().map(|t| t.text).collect::<Vec<_>>()
+    }).unwrap();
+    assert!(toasts.iter().any(|t| t == "shell is closed."), "{toasts:?}");
+}
+
+#[gpui::test]
 fn backspace_removes_a_chip_whole_and_leaves_the_text_before_it(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     with_servers(&mut rig);

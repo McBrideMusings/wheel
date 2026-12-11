@@ -326,6 +326,8 @@ impl LastLayout {
 pub struct ChipView {
     pub find: Rc<dyn Fn(&str) -> Vec<Range<usize>>>,
     pub render: Rc<dyn Fn(&str) -> Option<gpui::AnyElement>>,
+    /// A click on a chip, given its text; the caret stays where it was.
+    pub click: Rc<dyn Fn(&str, &mut Window, &mut gpui::App)>,
 }
 
 pub struct InputState {
@@ -1360,8 +1362,19 @@ impl InputState {
             }
         }
 
-        self.selecting = true;
         let offset = self.index_for_mouse_position(event.position);
+
+        if event.button == MouseButton::Left && event.click_count == 1 {
+            if let Some(view) = self.chip_view.clone() {
+                let text = self.text.to_string();
+                if let Some(range) = (view.find)(&text).into_iter().find(|r| r.start < offset && offset < r.end) {
+                    self.selecting = false;
+                    (view.click)(&text[range], window, cx);
+                    return;
+                }
+            }
+        }
+        self.selecting = true;
 
         if self.handle_click_hover_definition(event, offset, window, cx) {
             return;

@@ -2206,6 +2206,15 @@ final class PhoneModel {
         resolver.paneChip = { [unowned self] id in
             return ChatLinks.chip(for: id, in: spaces)
         }
+        resolver.showPane = { server, pane in
+            let list = ServerList.shared
+            let model = list.servers.first { $0.serverId == server } ?? self
+            guard let space = model.spaces.first(where: { $0.allPanes.contains { $0.id == pane } }) else { return false }
+            list.show(model)
+            model.focus(space: space.id, pane: pane)
+            list.leaveHome("pane chip \(pane)")
+            return true
+        }
         resolver.request = { [unowned self] make in
             guard let client, isConnected else { return nil }
             let req = client.req()

@@ -673,6 +673,8 @@ pub struct Client {
     pub name_edit: Option<NameEdit>,
     /// A space `wheel window space-move` put in this window's session, shown once the layout holds it, and when (unix ms).
     pending_show: Option<(String, u64)>,
+    /// A pane a chip named on another wheeld: given the keyboard once that wheeld shows its space.
+    pending_pane: Option<String>,
 }
 
 /// One footer control as drawn: the context meter (`context`) or a config option by id.
@@ -781,7 +783,7 @@ impl Client {
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], blank_logged: HashMap::new(), toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
             sidebar_resizing: false, sidebar_more: false, sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), bookmarks: HashMap::new(), bookmark_reqs: HashMap::new(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
-            name_edit: None, pending_show: None, pump: None, term_pump: None,
+            name_edit: None, pending_show: None, pending_pane: None, pump: None, term_pump: None,
         }
     }
     /// Take one thing the connection reported. Returns true when it was a layout.
@@ -3803,7 +3805,8 @@ impl Client {
             // Drawn as a queued message is, with the same line under it less Edit.
             Kind::Reload { text } => div().flex().flex_col().items_end().pb_1()
                 .child(div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("queued"))
-                .child(user_bubble(texts.inline("user", &self.linked_text(agent, text), crate::racks::TEXT_PRIMARY)))
+                .child(user_bubble(self.history_pieces(text, |piece| texts.inline("user", &self.linked_text(agent, piece), crate::racks::TEXT_PRIMARY), cx)
+                    .unwrap_or_else(|| texts.inline("user", &self.linked_text(agent, text), crate::racks::TEXT_PRIMARY))))
                 .children(row.turn.zip(queue).and_then(|(turn, queue)| composer::queue_line(agent, turn, true, true, queue, &self.controls, cx))),
             Kind::Reply(x) => {
                 let blocks = {

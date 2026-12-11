@@ -82,6 +82,8 @@ pub enum Ask {
     Switch { window: String, server: String, session: String },
     /// `Switch`, landing on `space` of that session.
     Show { window: String, server: String, session: String, space: String },
+    /// Show the pane `pane` of the server whose `host.id` is `server_id` in `window`: its space, and the pane with the keyboard.
+    ShowPane { window: String, server_id: String, pane: String },
     /// Make a session on `server` and show it in `window`.
     NewSession { window: String, server: String },
     /// Move `session` of `server` one place up or down among its sessions.
@@ -393,6 +395,7 @@ fn run(cx: &mut App, ask: Ask) {
                 });
             }
         }
+        Ask::ShowPane { window, server_id, pane } => show_pane(cx, &window, &server_id, &pane),
         Ask::NewSession { window, server } => new_session(cx, window, server),
         Ask::Reorder { server, session, up } => reorder(server, session, up),
         Ask::Pair { window, attempt, code, address } => {
@@ -493,6 +496,28 @@ fn switch(cx: &mut App, window: &str, server: &str, session: &str) {
         return;
     };
     crate::switch_server(cx, handle, endpoint, session.to_owned());
+}
+
+/// Show `pane` of the server with `host.id` `server_id` in `window`, moving the window's connection there first.
+fn show_pane(cx: &mut App, window: &str, server_id: &str, pane: &str) {
+    let found = ENTRIES.with(|e| {
+        e.borrow().iter().find(|e| e.group.id == server_id).and_then(|e| {
+            let space = e.spaces.iter().find(|s| s.all().any(|l| l.id == pane))?.id.clone();
+            let session = crate::windows::session_holding(&e.layout_sessions, &space)?.id.clone();
+            Some((e.group.key.clone(), session, space))
+        })
+    });
+    let Some((server, session, space)) = found else {
+        log(format!("window {window}: pane {pane} of server {server_id} is gone"));
+        return;
+    };
+    switch(cx, window, &server, &session);
+    if let Some(client) = crate::window_handle(window).and_then(|handle| handle.loaded(cx, &server)) {
+        client.update(cx, |client, cx| {
+            client.show_pane_when_listed(space, pane.to_owned());
+            cx.notify();
+        });
+    }
 }
 
 /// Send `server` the move of one of its sessions.
