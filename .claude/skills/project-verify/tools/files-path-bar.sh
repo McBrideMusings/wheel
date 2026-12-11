@@ -71,6 +71,6 @@ eq "the root still did not move" "$(root)" "$START/other"
 app_key escape >/dev/null
 
 # It survives a restart of the client: the root is the pane's, held by wheeld.
-check "wheeld holds the root" sh -c "w status --json | grep -q '$START/other'"
+eq "wheeld holds the root" "$(w status --json | grep -c "\"$START/other\"" | sed 's/^[1-9].*/yes/')" yes
 check "the app is still up" app_get /state
 finish
