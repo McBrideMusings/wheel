@@ -961,6 +961,7 @@ final class PhoneModel {
                 Log.info("picker listing \(pane): \(list.count) plugins")
             }
         case let .ok(req):
+            for files in filesPanes.values { files.rootAnswered(req: req, error: nil) }
             if let task = taskStopAsks.removeValue(forKey: req) { Log.info("task stop \(task): taken") }
             voiceNameReqs.remove(req)
             consoleAnswered(req)
@@ -995,6 +996,7 @@ final class PhoneModel {
             case nil: break
             }
         case let .error(req, _, message):
+            if let req { for files in filesPanes.values { files.rootAnswered(req: req, error: message) } }
             if let req, req == voiceClaimReq {
                 voiceClaimReq = nil
                 voice.refused(message)
@@ -1270,7 +1272,7 @@ final class PhoneModel {
                 return self.client
             }, files: { [weak self] in
                 self?.daemonHTTP().map { Files(client: $0.client, daemon: $0.url, token: $0.token) }
-            })
+            }, canSetRoot: { [weak self] in self?.serverOffer.has("fs_set_root") ?? false })
             filesPanes[pane] = files
             Log.info("files pane \(pane): \(want.file ?? want.root)")
             files.connected()

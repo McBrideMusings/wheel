@@ -12,6 +12,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum FieldId {
     Address(String),
+    FilesPath(String),
     SpaceName,
     WindowName,
     CommandSearch,
@@ -85,6 +86,9 @@ impl Client {
         if let Some((pane, draft)) = &self.address_edit {
             open.push((FieldId::Address(pane.clone()), draft.clone(), crate::browser::PLACEHOLDER.into()));
         }
+        if let Some((pane, draft)) = &self.files.path_edit {
+            open.push((FieldId::FilesPath(pane.clone()), draft.clone(), "Folder on this machine".into()));
+        }
         open
     }
 
@@ -104,6 +108,11 @@ impl Client {
         match id {
             FieldId::Address(pane) => {
                 if let Some((_, draft)) = self.address_edit.as_mut().filter(|(p, _)| p == pane) {
+                    *draft = text.replace(['\n', '\r'], "");
+                }
+            }
+            FieldId::FilesPath(pane) => {
+                if let Some((_, draft)) = self.files.path_edit.as_mut().filter(|(p, _)| p == pane) {
                     *draft = text.replace(['\n', '\r'], "");
                 }
             }

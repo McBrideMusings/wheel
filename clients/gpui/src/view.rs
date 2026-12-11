@@ -2173,6 +2173,9 @@ impl Client {
         if self.address_edit.as_ref().is_some_and(|(p, _)| p != pane) {
             self.address_edit = None;
         }
+        if self.files.path_edit.as_ref().is_some_and(|(p, _)| p != pane) {
+            self.files.path_edit = None;
+        }
         self.focus.current = Some(pane.to_owned());
         self.native.focus(if self.native_panes.iter().any(|p| p == pane) { pane } else { "" });
         self.sync_view();
@@ -2389,7 +2392,7 @@ impl Client {
         if let Some(leaf) = &focused
             && !k.modifiers.platform
             && !k.modifiers.control
-            && (self.address_key(&leaf.id, &k.key) || (leaf.kind == "empty" && self.picker_field_key(&leaf.id, &k.key, k.key_char.as_deref())))
+            && (self.address_key(&leaf.id, &k.key) || self.files_path_key(&leaf.id, &k.key) || (leaf.kind == "empty" && self.picker_field_key(&leaf.id, &k.key, k.key_char.as_deref())))
         {
             return true;
         }
@@ -3047,6 +3050,7 @@ impl Client {
                     if this.address_edit.take().is_some() {
                         this.native.focus(&id);
                     }
+                    this.files.path_edit = None;
                     // A press in the band starts a selection; one anywhere else drops the old one.
                     if let Some(agent) = &agent
                         && band.contains(&f32::from(e.position.y))

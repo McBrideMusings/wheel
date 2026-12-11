@@ -9,6 +9,10 @@ The pane opens one of two ways, and an agent opens either one through the CLI:
 - `wheel pane kind <pane> files --dir <path>`: a tree of `<path>` beside a viewer. The tree goes down into subfolders and never up past `<path>`.
 - `wheel pane kind <pane> files --file <path>`: that one file in the viewer, with no tree.
 
+`wheel pane open <pane> [side] --dir <path>` (or `--file <path>`) splits `pane` and opens that Files pane in one request (`pane_open`'s `files`); `--dir .` is the folder the command runs in. The side stays the positional argument, so `--dir` reads the same on `pane open` and `pane kind`.
+
+A folder pane's tree starts with a path bar: an up-one-folder button and the root folder as a text field that takes a typed or pasted path. Both ask wheeld with `fs_set_root { pane, path }`, which reads the path on wheeld's machine (absolute, `~`, or against the current root, `..` being up one) and makes that folder the pane's root with no file open, the way `pane kind … files --dir` does, so the new root is saved with the pane and survives a restart. A path that is missing or not a folder gets an error in the bar and leaves the root as it was. A pane a client reported unsaved edits in (`panes_dirty`) is refused with an error, and the iPhone, which holds its own edits, refuses before asking: edits are never dropped by changing folder. No native folder picker is involved, because the folder is on wheeld's machine.
+
 The viewer picks by file:
 
 - Text and code open in an editor with line numbers, search and syntax colours. A file over 10 MB opens read-only. A file with a NUL byte in its first 8 KB is binary and goes to the rows below.

@@ -60,6 +60,10 @@ public enum ClientMsg: Sendable, Equatable {
     case fsList(req: UInt64?, pane: String, path: String)
     /// Watch Files pane `pane`'s folder: the daemon sends `fsChanged` while this connection lasts.
     case fsWatch(req: UInt64?, pane: String)
+    /// Make Files pane `pane` show the folder `path` (absolute, `~`, or read against the folder it
+    /// shows now, `..` being up one); the daemon answers `ok`, or `error` when the path is not a
+    /// folder or the pane holds unsaved edits it knows of.
+    case fsSetRoot(req: UInt64?, pane: String, path: String)
     /// A few lines of a file on the daemon's machine around `line`; the daemon answers `filePeek`.
     case filePeek(req: UInt64?, path: String, cwd: String?, line: Int?, context: Int?)
     /// A Mermaid diagram laid out in `palette` on the daemon's machine, whose fonts the layout
@@ -308,6 +312,8 @@ public enum ClientMsg: Sendable, Equatable {
             o = ["op": "fs_list", "pane": pane, "path": path]; put(req)
         case let .fsWatch(req, pane):
             o = ["op": "fs_watch", "pane": pane]; put(req)
+        case let .fsSetRoot(req, pane, path):
+            o = ["op": "fs_set_root", "pane": pane, "path": path]; put(req)
         case let .filePeek(req, path, cwd, line, context):
             o = ["op": "file_peek", "path": path]; put(req)
             if let cwd { o["cwd"] = cwd }

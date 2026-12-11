@@ -1038,7 +1038,7 @@ enum PaneCommand {
         scope: Option<ArtifactScope>,
         /// A files pane on this folder, on the server's machine: `.` is this directory. Named
         /// `--dir` as in `pane kind`; the positional above is the side the pane goes on.
-        #[arg(long = "dir", id = "files_dir", conflicts_with_all = ["page", "artifact", "file"])]
+        #[arg(long = "dir", id = "files_dir", value_name = "DIR", conflicts_with_all = ["page", "artifact", "file"])]
         files_dir: Option<String>,
         /// A files pane on this one file, with no tree, on the server's machine.
         #[arg(long, conflicts_with_all = ["page", "artifact"])]
