@@ -1,7 +1,8 @@
 //! `wheel pane shot` of a pane no window draws: in a space no window shows, in the tray, or in a
-//! window parked on another wheeld. The app opens a window that is never shown and never key,
-//! whose client draws that one pane alone at the size it last had, cuts its picture once the pane
-//! has loaded, answers wheeld and closes. That client reports no view, offers to render nothing,
+//! window parked on another wheeld. The app opens a window nobody sees and nothing reaches (clear,
+//! past every screen's edge, behind every window, never key; `appkit::window::run_unseen`), whose
+//! client draws that one pane alone at the size it last had, cuts its picture once the pane and the
+//! web pages it holds have loaded, answers wheeld and closes. That client reports no view, offers to render nothing,
 //! sizes no terminal and answers no program's query, so nothing a person sees or a program reads
 //! changes.
 use super::*;
@@ -87,18 +88,52 @@ impl Client {
                 let model = leaf.term.as_ref().and_then(|t| self.terms.models.get(t));
                 (!model.is_some_and(|m| m.replayed())).then(|| "its terminal's screen".to_owned())
             }
-            "plugin" => (!self.plugins.get(&leaf.id).is_some_and(|h| h.settled())).then(|| "its script and feeds".to_owned()),
+            "plugin" if !self.plugins.get(&leaf.id).is_some_and(|h| h.settled()) => Some("its script and feeds".to_owned()),
+            // A WebView's page loads after the script settles; the shot waits for it, as a web pane's does.
+            "plugin" => self.embed_pages_loading(&leaf.id),
             "agent" if self.agent_view_shown(&leaf.id) => (!self.plugins.get(&leaf.id).is_some_and(|h| h.settled())).then(|| "its view's script and feeds".to_owned()),
             "agent" => leaf.agent.as_ref().filter(|a| !self.transcripts.get(*a).is_some_and(|t| t.attaches > 0)).map(|_| "its conversation".to_owned()),
-            "web" | "browser" => {
-                let page = &self.native.status()["panes"][leaf.id.as_str()];
-                let loaded = page["loads"].as_array().is_some_and(|l| !l.is_empty()) && page["loading"] != true;
-                (!loaded).then(|| "its page".to_owned())
-            }
+            "web" | "browser" => (!page_loaded(&self.native.status()["panes"][leaf.id.as_str()])).then(|| "its page".to_owned()),
             _ => None,
         };
         Ok(waiting)
     }
+    /// The first WebView embed that plugin pane `pane`'s page drew whose page has not loaded, as
+    /// what the shot waits for; None once each has. Only a WebView that opens a page counts: one on
+    /// a url, or on an artifact wheeld has not refused and that is near enough to hold its page.
+    fn embed_pages_loading(&self, pane: &str) -> Option<String> {
+        use super::plugin_embeds::{WebChoice, embed_key, web_choice};
+        let host = self.plugins.get(pane)?;
+        // The frame just painted counts too: `counted` is only set as the next frame begins.
+        let painted = Some(self.frames);
+        let drawn: Vec<String> = host.pane.tree.all()
+            .filter(|n| n.component == "WebView")
+            .filter(|n| {
+                let Some(e) = host.embeds.get(&n.id).filter(|e| e.counted || e.drawn.get() == painted) else { return false };
+                match web_choice(n.string("url").unwrap_or(""), n.string("artifact").unwrap_or("")) {
+                    WebChoice::Url(_) => true,
+                    WebChoice::Artifact(_) => e.artifact.as_ref().is_some_and(|a| a.error.is_none()),
+                    WebChoice::Note(_) => false,
+                }
+            })
+            .map(|n| embed_key(pane, &n.id))
+            .collect();
+        if drawn.is_empty() {
+            return None;
+        }
+        first_unloaded(&drawn, &self.native.status()["panes"]).map(|key| format!("its web view {key}"))
+    }
+}
+
+/// Whether a page's entry in the pane host's status has finished or failed a load and is not loading again.
+fn page_loaded(page: &serde_json::Value) -> bool {
+    let tried = page["loads"].as_array().is_some_and(|l| !l.is_empty()) || page["failures"].as_u64().is_some_and(|n| n > 0);
+    tried && page["loading"] != true
+}
+
+/// The first of `keys` whose page in `panes` (the host status's) has not loaded; a key with no page yet counts as unloaded.
+fn first_unloaded<'a>(keys: &'a [String], panes: &serde_json::Value) -> Option<&'a str> {
+    keys.iter().map(String::as_str).find(|key| !page_loaded(&panes[*key]))
 }
 
 /// wheeld asked for a picture of `pane` (render `id`) and no window of `drawer`'s app draws it:
@@ -143,6 +178,8 @@ pub fn draw_alone(cx: &mut App, drawer: gpui::Entity<Client>, id: u64, pane: Str
         let _ = window.update(cx, |_, w, _| w.remove_window());
         return refuse(cx, format!("no pane host to draw it in ({e})"));
     }
+    // On screen where nobody sees it, so WebKit runs its pages' animation frames (a WebGL page draws only in them).
+    crate::appkit::window::run_unseen(client.read(cx).native.ns_view());
     crate::pump(cx, window, client.clone(), incoming);
     // Every change the client makes wakes the drawing: a never-shown window draws no frame of its own.
     let (wake, mut woken) = futures::channel::mpsc::unbounded::<()>();
@@ -261,5 +298,25 @@ impl Client {
             crate::layout::place(tree, body, &HashMap::new(), &mut leaves, &mut dividers);
         }
         leaves.into_iter().find(|p| p.leaf.id == pane).map_or(DEFAULT_SIZE, |p| (p.rect.w, p.rect.h))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shot_waits_for_each_embedded_page_to_load() {
+        let keys = vec!["p1#a".to_owned(), "p1#b".to_owned()];
+        let panes = serde_json::json!({"p1#a": {"loads": ["A"]}, "p1#b": {"loads": []}});
+        assert_eq!(first_unloaded(&keys, &panes), Some("p1#b"), "a page with no finished load is waited for");
+        let panes = serde_json::json!({"p1#a": {"loads": ["A"]}});
+        assert_eq!(first_unloaded(&keys, &panes), Some("p1#b"), "a page the host has not opened yet is waited for");
+        let panes = serde_json::json!({"p1#a": {"loads": ["A"]}, "p1#b": {"loads": ["B"], "loading": true}});
+        assert_eq!(first_unloaded(&keys, &panes), Some("p1#b"), "a page loading again is waited for");
+        let panes = serde_json::json!({"p1#a": {"loads": ["A"]}, "p1#b": {"loads": ["B"]}});
+        assert_eq!(first_unloaded(&keys, &panes), None);
+        let panes = serde_json::json!({"p1#a": {"loads": ["A"]}, "p1#b": {"loads": [], "failures": 1}});
+        assert_eq!(first_unloaded(&keys, &panes), None, "a page whose load failed is not waited for");
     }
 }

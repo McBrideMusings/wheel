@@ -1351,8 +1351,9 @@ enum PaneCommand {
     /// The daemon asks a connected client that draws its panes (the Mac app) for the pane's own
     /// view, so no screen-recording permission and no window focus is needed. Any pane can be
     /// shot: in any space, in a window or not, popped out or in the tray. A pane no window draws
-    /// is drawn alone in a window that is never shown, at the size it last had, so nothing on
-    /// screen changes. Exits after the file is complete; fails when no client that draws panes is
+    /// is drawn alone in a window nobody sees (clear, past every screen's edge, never key), at the
+    /// size it last had, once its web pages have loaded and drawn a frame, so nothing on screen
+    /// changes. Exits after the file is complete; fails when no client that draws panes is
     /// connected.
     ///
     /// With `--selector`, a browser pane's page is cropped to the first element the CSS selector

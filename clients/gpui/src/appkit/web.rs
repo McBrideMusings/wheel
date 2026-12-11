@@ -20,7 +20,7 @@ use objc2_foundation::{
     NSKeyValueObservingOptions, NSNumber, NSObjectNSKeyValueObserverRegistration, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, NSUUID,
 };
 use objc2_web_kit::{
-    WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
+    WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
     WKNavigationResponsePolicy, WKNavigationType, WKScriptMessage, WKScriptMessageHandler, WKSnapshotConfiguration, WKUIDelegate,
     WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
 };
@@ -110,6 +110,8 @@ struct Page {
     url: String,
     /// Each finished load's title.
     loads: Vec<String>,
+    /// Loads that failed, a stopped or replaced one aside: what waits on a load (a shot) stops waiting.
+    failures: u32,
     reloads: u64,
     /// When the page last loaded again because its content process ended.
     lost_at: Option<Instant>,
@@ -363,8 +365,28 @@ fn evaluate_text(view: &WKWebView, script: &str, done: impl FnOnce(Result<Option
     evaluate(view, script, move |r| done(r.map(|v| v.and_then(|v| v.downcast::<NSString>().ok()).map(|s| s.to_string()))));
 }
 
-/// The view's own drawing of the page, or why WebKit drew none.
+/// Waits for the page's next animation frame to be drawn (two `requestAnimationFrame`s: the first
+/// runs with the page's own frame callbacks, the second after that frame painted), or 250 ms when
+/// WebKit gives the page no frames (it counts it hidden). Run in Wheel's own script world, so it
+/// never touches the page's globals.
+const NEXT_FRAME: &str = "await new Promise(done => { requestAnimationFrame(() => requestAnimationFrame(done)); setTimeout(done, 250); });";
+
+/// The view's own drawing of the page once it has drawn its next animation frame, or why WebKit drew
+/// none: a WebGL or canvas page draws only in its frames, so a page that just loaded may not have
+/// drawn yet.
 pub fn snapshot_image(view: &WKWebView, configuration: Option<&WKSnapshotConfiguration>, done: impl FnOnce(Result<Retained<NSImage>, String>) + 'static) {
+    let view_after = view.retain();
+    let configuration = configuration.map(|c| c.retain());
+    let snap = once(move |()| snapshot_now(&view_after, configuration.as_deref(), done));
+    // A page whose script fails, or that runs none, is snapshot as it is.
+    let block = RcBlock::new(move |_: *mut AnyObject, _: *mut NSError| snap(()));
+    let world = unsafe { WKContentWorld::defaultClientWorld(main_thread()) };
+    unsafe { view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(&NSString::from_str(NEXT_FRAME), None, None, &world, Some(&block)) };
+}
+
+/// The view's own drawing of the page as it is now, or why WebKit drew none: a movie's frames, which
+/// must not wait for the page's.
+pub fn snapshot_now(view: &WKWebView, configuration: Option<&WKSnapshotConfiguration>, done: impl FnOnce(Result<Retained<NSImage>, String>) + 'static) {
     let done = once(done);
     let block = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
         // SAFETY: WebKit hands the block an image or an error, each nil or alive for the call.
@@ -600,7 +622,7 @@ impl Pages {
         });
         self.pages
             .borrow_mut()
-            .insert(pane.to_owned(), Page { view, delegate, browser: model, artifact: None, embedded: false, url: url.to_owned(), loads: vec![], reloads: 0, lost_at: None, status: None, text: None });
+            .insert(pane.to_owned(), Page { view, delegate, browser: model, artifact: None, embedded: false, url: url.to_owned(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None });
         if browser {
             self.go(pane, url);
         } else if let (Some(view), Some(target)) = (self.view(pane), url_of(url)) {
@@ -635,7 +657,7 @@ impl Pages {
         slot.addSubview(&view);
         self.pages
             .borrow_mut()
-            .insert(key.to_owned(), Page { view, delegate, browser: None, artifact: None, embedded: true, url: url.to_owned(), loads: vec![], reloads: 0, lost_at: None, status: None, text: None });
+            .insert(key.to_owned(), Page { view, delegate, browser: None, artifact: None, embedded: true, url: url.to_owned(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None });
         if let (Some(view), Some(target)) = (self.view(key), url_of(url)) {
             unsafe { drop(view.loadRequest(&NSURLRequest::requestWithURL(&target))) };
         }
@@ -695,7 +717,7 @@ impl Pages {
         let url = artifact_page::page_url(id);
         self.pages.borrow_mut().insert(
             pane.to_owned(),
-            Page { view, delegate, browser: None, artifact: Some(Artifact { key, id: id.to_owned(), store, scheme }), embedded: false, url: url.clone(), loads: vec![], reloads: 0, lost_at: None, status: None, text: None },
+            Page { view, delegate, browser: None, artifact: Some(Artifact { key, id: id.to_owned(), store, scheme }), embedded: false, url: url.clone(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None },
         );
         self.load_page(pane);
     }
@@ -1034,15 +1056,22 @@ impl Pages {
     }
 
     fn failed(&self, pane: &str, error: &NSError, provisional: bool) {
+        let (domain, code) = (error.domain().to_string(), error.code());
+        // A load the person stopped, or replaced with another, is not a failure.
+        let stopped = (domain == "NSURLErrorDomain" && code == -999) || (domain == "WebKitErrorDomain" && code == 102);
+        if !stopped && let Some(page) = self.pages.borrow_mut().get_mut(pane) {
+            page.failures += 1;
+        }
         if !self.is_browser(pane) {
             if provisional {
                 self.errors.borrow_mut().push(error.localizedDescription().to_string());
             }
+            if !stopped {
+                self.emit(json!({"event": "loaded", "pane": pane}));
+            }
             return;
         }
-        let (domain, code) = (error.domain().to_string(), error.code());
-        // A load the person stopped, or replaced with another, is not a failure.
-        if (domain == "NSURLErrorDomain" && code == -999) || (domain == "WebKitErrorDomain" && code == 102) {
+        if stopped {
             return;
         }
         let info = error.userInfo();
@@ -1267,7 +1296,7 @@ impl Pages {
                 let view: &NSView = &p.view;
                 let focused = first_responder.is_some_and(|r| std::ptr::eq(r, view) || r.isDescendantOf(view));
                 let mut entry = json!({"kind": if p.browser.is_some() { "browser" } else { "web" }, "focused": focused,
-                    "view_identity": format!("{:p}", Retained::as_ptr(&p.view)), "url": p.url, "loads": p.loads, "reloads": p.reloads,
+                    "view_identity": format!("{:p}", Retained::as_ptr(&p.view)), "url": p.url, "loads": p.loads, "failures": p.failures, "reloads": p.reloads,
                     "status": p.status, "text": p.text.clone().unwrap_or_default(),
                     "web_pid": process_id(&p.view, false), "gpu_pid": process_id(&p.view, true)});
                 if let Some(a) = &p.artifact {
