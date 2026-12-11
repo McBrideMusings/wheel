@@ -180,6 +180,20 @@ impl AppState {
     }
 }
 
+impl AppState {
+    /// `fs_set_root`: Files pane `pane` shows folder `path` from now on. A pane some connection
+    /// lists as holding unsaved edits keeps its root, because the open file may leave with it.
+    pub(crate) fn fs_set_root(&self, pane: &str, path: &str) -> Result<(), String> {
+        self.files_shown(pane)?;
+        if self.dirty_panes.lock().unwrap().values().any(|panes| panes.contains(pane)) {
+            return Err(format!("{pane} holds unsaved edits; save or discard them first"));
+        }
+        self.pane_set_files(pane, &FilesPath::Dir(path.to_string()))?;
+        tracing::info!(%pane, %path, "fs_set_root");
+        Ok(())
+    }
+}
+
 /// What a Files pane shows, as a watch compares it: its folder, and whether it is one file there.
 type Shown = (PathBuf, bool);
 

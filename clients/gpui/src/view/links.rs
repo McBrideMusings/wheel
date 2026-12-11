@@ -398,7 +398,7 @@ impl Client {
             record["beside"] = json!(pane);
             record["url"] = json!(url);
             record["artifact"] = json!(artifact);
-            this.send_layout(|req| ClientMsg::PaneOpen { req: Some(req), pane, dir: Some(wheel_proto::Dir::Right), url, home: None, artifact, scope: None, focus: false, site: None });
+            this.send_layout(|req| ClientMsg::PaneOpen { req: Some(req), pane, files: None, dir: Some(wheel_proto::Dir::Right), url, home: None, artifact, scope: None, focus: false, site: None });
         };
         match target {
             Target::Web(url) => {
@@ -493,7 +493,7 @@ impl Client {
             record["opened"] = json!("pane");
             record["beside"] = json!(pane);
             let (pane, url) = (pane.to_owned(), url.to_owned());
-            self.send_layout(|req| ClientMsg::PaneOpen { req: Some(req), pane, dir: Some(wheel_proto::Dir::Right), url: Some(url), home: None, artifact: None, scope: None, focus: false, site: None });
+            self.send_layout(|req| ClientMsg::PaneOpen { req: Some(req), pane, files: None, dir: Some(wheel_proto::Dir::Right), url: Some(url), home: None, artifact: None, scope: None, focus: false, site: None });
         }
         self.log_local(format!("page link from {pane}: {record}"));
         self.links.last = Some(record);

@@ -1220,6 +1220,16 @@ pub enum ClientMsg {
         req: Option<u64>,
         pane: String,
     },
+    /// Make Files pane `pane` show the folder `path` (absolute, `~`, or read against the folder it
+    /// shows now) as its root, with no file open. Replies `ok`, or an error when the path is not
+    /// there, is not a folder, or the pane is not a Files pane or holds unsaved edits a client
+    /// reported (`panes_dirty`). The root is part of the pane, so it survives a restart.
+    FsSetRoot {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        pane: String,
+        path: String,
+    },
     /// The lines of a file on the daemon's machine around `line` (the first lines without one),
     /// `context` lines each side of it (5 when absent, 200 at most; 0 with no `line` reads nothing
     /// and only says whether the file is there). Only the first 2 MB of a file are read. `~` starts at the daemon
@@ -1256,12 +1266,16 @@ pub enum ClientMsg {
         svg: String,
         scale: f32,
     },
-    /// Split `pane`, putting a new pane on its `dir` side that shows `url` in a browser pane, or
-    /// the artifact `artifact` in a web pane. Give one. Replies `created` with the new pane's id.
+    /// Split `pane`, putting a new pane on its `dir` side that shows `url` in a browser pane, the
+    /// artifact `artifact` in a web pane, or `files` in a Files pane. Give one. Replies `created` with the new pane's id.
     PaneOpen {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
         pane: String,
+        /// A Files pane showing this folder or file instead (a relative path is read against
+        /// `pane`'s directory). Given alone, with no `url` and no `artifact`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        files: Option<FilesPath>,
         /// The side of `pane` the new pane goes on. With none and no `site`, `panes.placement`
         /// chooses it.
         #[serde(default, skip_serializing_if = "Option::is_none")]

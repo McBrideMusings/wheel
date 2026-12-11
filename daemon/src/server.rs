@@ -2601,6 +2601,7 @@ async fn handle(
         }),
         ClientMsg::FileWatch { req, path, cwd } => req.map(|req| watches.watch(req, path, cwd, out)),
         ClientMsg::FsList { req, pane, path } => req.map(|req| crate::fs_pane::fs_list(state, req, pane, path)),
+        ClientMsg::FsSetRoot { req, pane, path } => done(req, state.fs_set_root(&pane, &path)),
         ClientMsg::FsWatch { req, pane } => done(req, fs_watches.watch(state, &pane, out)),
         ClientMsg::FilePeek {
             req,
@@ -2627,6 +2628,7 @@ async fn handle(
         ClientMsg::PaneOpen {
             req,
             pane,
+            files,
             dir,
             url,
             home,
@@ -2636,7 +2638,7 @@ async fn handle(
             site,
         } => {
             let opened = state
-                .pane_open(&pane, dir, site, home.or(url), artifact, scope)
+                .pane_open(&pane, dir, site, home.or(url), artifact, scope, files)
                 .await;
             if let (true, Ok(new)) = (focus, &opened) {
                 state.show_pane(new);

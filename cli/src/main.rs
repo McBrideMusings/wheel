@@ -1015,13 +1015,13 @@ enum PaneCommand {
         #[arg(long, conflicts_with_all = ["pop", "dir"])]
         background: bool,
     },
-    /// Split a pane and show a page (`--page`) or an artifact (`--artifact`) in the new pane;
-    /// prints the new pane's id.
+    /// Split a pane and show a page (`--page`), an artifact (`--artifact`), a folder (`--dir`) or
+    /// a file (`--file`) in the new pane; prints the new pane's id.
     Open {
         pane: String,
         /// Side the new pane goes on: left, right, up or down. With none, the `panes.placement`
         /// setting chooses it.
-        #[arg(value_parser = wheel_proto::from_wire::<Dir>)]
+        #[arg(value_name = "SIDE", value_parser = wheel_proto::from_wire::<Dir>)]
         dir: Option<Dir>,
         /// A browser pane on this page. Not `--url`, which is the daemon's address.
         #[arg(long)]
@@ -1036,6 +1036,13 @@ enum PaneCommand {
         /// Which registry holds the artifact: project or machine. With none, the first with an entry.
         #[arg(long, value_parser = wheel_proto::from_wire::<ArtifactScope>)]
         scope: Option<ArtifactScope>,
+        /// A files pane on this folder, on the server's machine: `.` is this directory. Named
+        /// `--dir` as in `pane kind`; the positional above is the side the pane goes on.
+        #[arg(long = "dir", id = "files_dir", conflicts_with_all = ["page", "artifact", "file"])]
+        files_dir: Option<String>,
+        /// A files pane on this one file, with no tree, on the server's machine.
+        #[arg(long, conflicts_with_all = ["page", "artifact"])]
+        file: Option<String>,
         /// Give the new pane the focus and show its space.
         #[arg(long)]
         focus: bool,
@@ -6971,6 +6978,22 @@ async fn pane_toggle(
     Ok(())
 }
 
+/// What `--dir` or `--file` names for a Files pane. The server's machine may be another, so a
+/// relative path is made absolute here and left unresolved: the server canonicalizes it.
+fn files_path(dir: Option<String>, file: Option<String>) -> Result<Option<wheel_proto::FilesPath>, Fail> {
+    let here = |path: String| -> Result<String, Fail> {
+        match path.starts_with('~') || std::path::Path::new(&path).is_absolute() {
+            true => Ok(path),
+            false => Ok(std::path::absolute(&path).map_err(other)?.to_string_lossy().into_owned()),
+        }
+    };
+    Ok(match (dir, file) {
+        (Some(dir), _) => Some(wheel_proto::FilesPath::Dir(here(dir)?)),
+        (_, Some(file)) => Some(wheel_proto::FilesPath::File(here(file)?)),
+        _ => None,
+    })
+}
+
 async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
     match command {
         PaneCommand::Open {
@@ -6980,14 +7003,18 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
             home,
             artifact,
             scope,
+            files_dir,
+            file,
             focus,
             pop,
             background,
         } => {
             let site = site_flag(pop, background);
+            let files = files_path(files_dir, file)?;
             create(conn, |req| ClientMsg::PaneOpen {
                 req: Some(req),
                 pane,
+                files,
                 dir,
                 url: page,
                 home,
@@ -7233,19 +7260,7 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
             dir,
             file,
         } => {
-            // The server's machine may be another, so a relative path is made absolute here and
-            // left unresolved: the server canonicalizes it.
-            let here = |path: String| -> Result<String, Fail> {
-                match path.starts_with('~') || std::path::Path::new(&path).is_absolute() {
-                    true => Ok(path),
-                    false => Ok(std::path::absolute(&path).map_err(other)?.to_string_lossy().into_owned()),
-                }
-            };
-            let files = match (dir, file) {
-                (Some(dir), _) => Some(wheel_proto::FilesPath::Dir(here(dir)?)),
-                (_, Some(file)) => Some(wheel_proto::FilesPath::File(here(file)?)),
-                _ => None,
-            };
+            let files = files_path(dir, file)?;
             simple(conn, |req| ClientMsg::PaneSetKind {
                 files,
                 req: Some(req),
