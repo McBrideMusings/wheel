@@ -89,7 +89,11 @@ pub(super) enum Line {
 }
 
 /// Cell padding on each side of a Table column, outside its width as NSTableView's intercell spacing is.
-const CELL_PAD: f32 = 6.;
+pub(super) const CELL_PAD: f32 = 6.;
+/// The narrowest a dragged column gets, in content points.
+pub(super) const COL_MIN: f32 = 40.;
+/// The width of the strip at a header's right edge that a press drags to resize.
+const COL_REACH: f32 = 6.;
 
 /// `d` sized as Table column `c`: a column with a width holds that much content, shrinkable to 40 pt; one
 /// without fills what is left.
@@ -98,6 +102,63 @@ fn column_sized(d: gpui::Div, c: &serde_json::Map<String, Json>) -> gpui::Div {
         Some(w) => d.w(px(w as f32 + 2. * CELL_PAD)).min_w(px((w as f32).min(40.) + 2. * CELL_PAD)),
         None => d.flex_1().min_w_0(),
     }
+}
+
+/// A Table's columns after the person drags a header: the content width each resized column holds and the
+/// order of the columns (keys; a column it does not name keeps its place after those it does).
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct ColLayout {
+    pub widths: std::collections::BTreeMap<String, f32>,
+    pub order: Vec<String>,
+}
+
+impl ColLayout {
+    /// This layout with column `key` `width` wide.
+    pub fn sized(mut self, key: &str, width: f32) -> Self {
+        self.widths.insert(key.to_owned(), width);
+        self
+    }
+
+    /// This layout with column `key` moved to where column `onto` is, `shown` being the columns in the order drawn.
+    pub fn moved(mut self, shown: &[String], key: &str, onto: &str) -> Self {
+        let mut order: Vec<String> = shown.to_vec();
+        let (Some(from), Some(to)) = (order.iter().position(|k| k == key), order.iter().position(|k| k == onto)) else { return self };
+        let moved = order.remove(from);
+        order.insert(to, moved);
+        self.order = order;
+        self
+    }
+
+    /// `{widths: {key: width}, order: [key]}`, what `columnsAction` raises and a Table's `layout` holds.
+    pub fn json(&self) -> Json {
+        json!({"widths": self.widths, "order": self.order})
+    }
+
+    fn from_json(v: &Json) -> Self {
+        let widths = v.get("widths").and_then(Json::as_object).into_iter().flatten().filter_map(|(k, w)| Some((k.clone(), w.as_f64()? as f32))).collect();
+        let order = v.get("order").and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_str).map(str::to_owned).collect();
+        Self { widths, order }
+    }
+}
+
+/// Table `id`'s layout: the one its headers were dragged to here, else the `layout` its page gave.
+pub(super) fn layout_of(host: &super::plugin::PluginHost, id: &str) -> ColLayout {
+    host.cols.get(id).cloned().or_else(|| host.pane.tree.node(id).and_then(|n| n.props.get("layout")).map(ColLayout::from_json)).unwrap_or_default()
+}
+
+/// Table `n`'s columns as drawn: its `columns` (without a `wide` one when `narrow`) in the layout's order, each
+/// resized one with the layout's width.
+pub(super) fn table_columns(host: &super::plugin::PluginHost, n: &ViewNode, narrow: bool) -> Vec<serde_json::Map<String, Json>> {
+    let mut cols: Vec<serde_json::Map<String, Json>> = n.props.get("columns").and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_object).filter(|c| !(narrow && c.get("wide").and_then(Json::as_bool) == Some(true))).cloned().collect();
+    let layout = layout_of(host, &n.id);
+    let rank = |c: &serde_json::Map<String, Json>| layout.order.iter().position(|k| Some(k.as_str()) == c.get("key").and_then(Json::as_str)).unwrap_or(usize::MAX);
+    cols.sort_by_key(rank);
+    for c in &mut cols {
+        if let Some(w) = c.get("key").and_then(Json::as_str).and_then(|k| layout.widths.get(k)) {
+            c.insert("width".to_owned(), json!(w));
+        }
+    }
+    cols
 }
 
 /// The lines of Table `n`'s sections, each section's rows sorted by `sort` when the view sorts.
@@ -356,8 +417,8 @@ impl Draw<'_> {
     // MARK: Table
 
     fn table(&self, n: &ViewNode, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
-        let narrow = self.width < 640.;
-        let cols: Vec<serde_json::Map<String, Json>> = n.props.get("columns").and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_object).filter(|c| !(narrow && c.get("wide").and_then(Json::as_bool) == Some(true))).cloned().collect();
+        let cols = table_columns(self.host, n, self.width < 640.);
+        let shown: Vec<String> = cols.iter().filter_map(|c| c.get("key").and_then(Json::as_str)).map(str::to_owned).collect();
         let sortable = cols.iter().any(|c| c.get("sortable").and_then(Json::as_bool) == Some(true));
         let page_sorts = !n.action("sortAction").is_empty();
         let sort = if page_sorts {
@@ -370,7 +431,7 @@ impl Draw<'_> {
         for (ci, c) in cols.iter().enumerate() {
             let key = c.get("key").and_then(Json::as_str).unwrap_or("").to_owned();
             let label = c.get("label").and_then(Json::as_str).unwrap_or("").to_owned();
-            let mut h = column_sized(div(), c).id(el_id(self.pane, &n.id, &format!("head{ci}"))).flex().flex_row().items_center().gap(px(4.)).px(px(CELL_PAD)).overflow_hidden().child(Self::label(label));
+            let mut h = column_sized(div(), c).id(el_id(self.pane, &n.id, &format!("head{ci}"))).relative().flex().flex_row().items_center().gap(px(4.)).px(px(CELL_PAD)).overflow_hidden().child(Self::label(label)).child(recorded(self.pane, &format!("{}#col:{key}", n.id), self.controls));
             let arrow = sort.as_ref().filter(|(k, _)| sortable && *k == key).map(|(_, asc)| if *asc { "chevron.up" } else { "chevron.down" });
             h = h.children(arrow.and_then(|a| title::symbol(self.symbols, a, 9., SECONDARY >> 8)));
             if sortable && c.get("sortable").and_then(Json::as_bool) == Some(true) {
@@ -381,6 +442,7 @@ impl Draw<'_> {
                     cx.notify();
                 }));
             }
+            h = self.column_drag(n, &key, &shown, h, cx);
             header = header.child(h);
         }
         let (pane, id) = (self.pane.to_owned(), n.id.clone());
@@ -396,10 +458,49 @@ impl Draw<'_> {
         greedy(div().relative().flex().flex_col().flex_1().min_h(px(120.)), outer).child(header).child(rows).children(empty).child(recorded(self.pane, &format!("{}#rows", n.id), self.controls)).into_any_element()
     }
 
+    /// Header cell `h` of Table `n`'s column `key` with its drag behaviour: a drag on the cell moves the column
+    /// (dropped on another header it takes that header's place), and a drag on the strip at its right edge
+    /// resizes it. `shown` are the columns as drawn.
+    fn column_drag(&self, n: &ViewNode, key: &str, shown: &[String], h: gpui::Stateful<gpui::Div>, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
+        let drag = ColMove { pane: self.pane.to_owned(), id: n.id.clone(), key: key.to_owned() };
+        let (pane, id, onto, order) = (self.pane.to_owned(), n.id.clone(), key.to_owned(), shown.to_vec());
+        let h = h
+            .on_drag(drag, |d, _, _, cx| cx.new(|_| ColGhost(d.key.clone())))
+            .drag_over::<ColMove>(|d, _, _, _| d.bg(rgba(0xffffff1a)))
+            .on_drop(cx.listener(move |this, d: &ColMove, _, cx| {
+                if d.pane == pane && d.id == id && d.key != onto {
+                    this.plugin_col_drop(&pane, &id, &d.key, &onto, &order, cx);
+                    cx.notify();
+                }
+            }));
+        let along = |p: gpui::Point<Pixels>| f32::from(p.x);
+        let (pane, id, k) = (self.pane.to_owned(), n.id.clone(), key.to_owned());
+        let resize = ColResize { pane: pane.clone(), id: id.clone(), key: k.clone() };
+        let (down_pane, down_id, down_key, up_pane, out_pane) = (pane.clone(), id.clone(), k.clone(), pane.clone(), pane.clone());
+        let handle = div().id(el_id(self.pane, &n.id, &format!("resize:{key}"))).absolute().top_0().bottom_0().right_0().w(px(COL_REACH)).cursor_ew_resize()
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                this.plugin_col_press(&down_pane, &down_id, &down_key, along(e.position));
+                cx.stop_propagation();
+            }))
+            .on_drag(resize, |_, _, _, cx| cx.new(|_| gpui::Empty))
+            // Every column's handle hears every resize drag; only the one pressed moves.
+            .on_drag_move(cx.listener(move |this, e: &gpui::DragMoveEvent<ColResize>, _, cx| {
+                let d = e.drag(cx);
+                if d.pane == pane && d.id == id && d.key == k {
+                    this.plugin_col_move(&pane, &id, &k, along(e.event.position));
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(move |this, _, _, cx| this.plugin_cols_done(&up_pane, cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(move |this, _, _, cx| this.plugin_cols_done(&out_pane, cx)))
+            // A click on the strip must not sort the column under it.
+            .on_click(|_, _, cx| cx.stop_propagation());
+        h.child(handle)
+    }
+
     /// Lines `range` of Table `n`, drawn for its list.
     pub(super) fn table_rows(&self, n: &ViewNode, range: Range<usize>, cx: &mut Context<Client>) -> Vec<gpui::AnyElement> {
-        let narrow = self.width < 640.;
-        let cols: Vec<&serde_json::Map<String, Json>> = n.props.get("columns").and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_object).filter(|c| !(narrow && c.get("wide").and_then(Json::as_bool) == Some(true))).collect();
+        let cols = table_columns(self.host, n, self.width < 640.);
         let page_sorts = !n.action("sortAction").is_empty();
         let lines = table_lines(self.tree, n, if page_sorts { None } else { self.host.sorts.get(&n.id) });
         let selects = !n.action("selectAction").is_empty();
@@ -1015,6 +1116,29 @@ fn align(name: &str) -> (fn(gpui::Div) -> gpui::Div, fn(gpui::Div) -> gpui::Div)
     (h, v)
 }
 
+/// The Table column a header drag moves: its pane, Table node and column key.
+struct ColMove {
+    pane: String,
+    id: String,
+    key: String,
+}
+
+/// The column edge a drag resizes.
+struct ColResize {
+    pane: String,
+    id: String,
+    key: String,
+}
+
+/// What follows the pointer while a header is dragged: the column's label.
+struct ColGhost(String);
+
+impl Render for ColGhost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().px(px(8.)).py(px(3.)).rounded(px(4.)).bg(rgba(0x3a3a3cf0)).text_size(px(12.)).text_color(rgba(0xffffffd9)).child(self.0.clone())
+    }
+}
+
 /// The Slider a drag moves: its pane and its node. The drag keeps tracking outside the slider.
 struct SliderDrag {
     pane: String,
@@ -1198,5 +1322,16 @@ mod tests {
         // Only the divider's neighbours change; a divider past the last part moves nothing.
         assert_eq!(split_drag(&[100., 100., 100.], 1, 30., &[]), [100., 130., 70.]);
         assert_eq!(split_drag(&[100., 100.], 1, 30., &[]), [100., 100.]);
+    }
+
+    #[test]
+    fn a_dragged_column_takes_the_place_of_the_one_it_is_dropped_on() {
+        let shown: Vec<String> = ["a", "b", "c", "d"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(ColLayout::default().moved(&shown, "d", "b").order, ["a", "d", "b", "c"]);
+        assert_eq!(ColLayout::default().moved(&shown, "a", "c").order, ["b", "c", "a", "d"]);
+        // A key the table does not draw changes nothing.
+        assert_eq!(ColLayout::default().moved(&shown, "x", "b"), ColLayout::default());
+        let l = ColLayout::default().sized("b", 120.).moved(&shown, "d", "a");
+        assert_eq!(ColLayout::from_json(&l.json()), l);
     }
 }
