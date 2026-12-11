@@ -435,7 +435,7 @@ impl Draw<'_> {
             let arrow = sort.as_ref().filter(|(k, _)| sortable && *k == key).map(|(_, asc)| if *asc { "chevron.up" } else { "chevron.down" });
             h = h.children(arrow.and_then(|a| title::symbol(self.symbols, a, 9., SECONDARY >> 8)));
             if sortable && c.get("sortable").and_then(Json::as_bool) == Some(true) {
-                let (pane, id) = (self.pane.to_owned(), n.id.clone());
+                let (pane, id, key) = (self.pane.to_owned(), n.id.clone(), key.clone());
                 h = h.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
                     this.plugin_taken(&pane);
                     this.plugin_table_sort(&pane, &id, &key, cx);
