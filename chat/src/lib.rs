@@ -8,11 +8,13 @@ uniffi::setup_scaffolding!();
 pub mod edits;
 pub mod layout;
 pub mod metrics;
+pub mod pane_chips;
 pub mod rows;
 pub mod words;
 
 pub use edits::{DiffLine, TurnEditedFile, EditsSummary, EditsRest, LineCounts};
 pub use layout::{ChatLayout, ItemKind, LayoutItem, Thinking, ToolSummary, TurnSpan, WorkSummary};
+pub use pane_chips::{MessagePiece, PaneChip};
 pub use metrics::{ChatGaps, ChatMetrics, Density};
 pub use rows::{ChatRow, RowKind, ToolPart};
 pub use words::{Activity, ToolRowWords, WorkEntry};

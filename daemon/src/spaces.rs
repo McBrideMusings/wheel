@@ -2033,17 +2033,26 @@ impl AppState {
         url: Option<String>,
         artifact: Option<String>,
         scope: Option<ArtifactScope>,
+        files: Option<wheel_proto::FilesPath>,
     ) -> Result<String, String> {
-        let kind = match (&url, &artifact) {
-            (Some(_), None) => NewPaneKind::Browser,
-            (None, Some(_)) => NewPaneKind::Web,
-            _ => return Err("pane_open needs a url or an artifact, and only one".into()),
+        let kind = match (&url, &artifact, &files) {
+            (Some(_), None, None) => NewPaneKind::Browser,
+            (None, Some(_), None) => NewPaneKind::Web,
+            (None, None, Some(_)) => NewPaneKind::Files,
+            _ => return Err("pane_open needs a url, an artifact or files, and only one".into()),
         };
+        if files.is_some() && scope.is_some() {
+            return Err("scope is only for a web pane, not a files pane".into());
+        }
         let new = self.pane_split(pane, dir, site)?.0;
-        if let Err(e) = self
-            .pane_set_kind(&new, kind, artifact, scope, url, None)
-            .await
-        {
+        let set = match &files {
+            Some(target) => self.pane_set_files(&new, target).map(|_| ()),
+            None => self
+                .pane_set_kind(&new, kind, artifact, scope, url, None)
+                .await
+                .map(|_| ()),
+        };
+        if let Err(e) = set {
             let _ = self.pane_close(&new);
             return Err(e);
         }

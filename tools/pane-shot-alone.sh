@@ -1,15 +1,22 @@
 #!/bin/bash
 # Check `wheel pane shot` of panes no window draws. A throwaway wheeld holds two spaces: A, the one
 # the hidden GPUI app's window shows, with a terminal; B, which no window shows, with a project
-# plugin pane, an artifact web pane, a browser pane on a local page, an agent pane (the fake
-# agent), a popped-out terminal and a terminal moved to the tray. The check
+# plugin pane (whose two WebViews never open a page: a missing artifact and a refused address), a
+# plugin pane whose WebView shows a local http page, an artifact web pane, a browser
+# pane on a local page, an agent pane (the fake agent), a popped-out terminal and a terminal moved
+# to the tray. The check
 #   1. shoots A's terminal (the window's own drawing) and each pane of B (drawn alone in a window
-#      that is never shown), and reads each PNG's size;
+#      nobody sees), and reads each PNG's size;
 #   2. confirms `wheel client ls` and the terminals' sizes in `wheel status --json` are the same
-#      before and after, and that the app logged each pane of B as drawn alone;
+#      before and after, and that the app logged each pane of B as drawn alone and loaded, not
+#      shot while still waiting;
 #   3. confirms `p999` is refused as `no pane p999`;
-#   4. shows B in the window and goes back to A, then shoots B's web pane again: its view, open and
-#      hidden behind A, renders its own page.
+#   4. shows B in the window, shoots the WebView plugin pane there (its page must be in the shot),
+#      goes back to A, then shoots B's web pane again: its view, open and hidden behind A, renders
+#      its own page;
+#   5. counts the WebView plugin pane's colours: the page's background (0,192,128) must fill part
+#      of the shot, and the canvas a requestAnimationFrame paints (192,0,128) must show, so the page
+#      drawn alone loaded, ran its script and was drawn into the shot.
 # SHOTS=<dir> keeps the PNGs.
 #
 #   tools/pane-shot-alone.sh [path to a Wheel*.app holding Contents/MacOS/Wheel]
@@ -25,6 +32,7 @@ SHOTS=${SHOTS:-$T/shots}
 free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 PORT=$(free_port)
 DEBUG=$(free_port)
+PAGE_PORT=$(free_port)
 PIDS=()
 FAILS=0
 cleanup() {
@@ -37,11 +45,23 @@ pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1"; FAILS=$((FAILS + 1)); }
 
 rm -rf "$T"
-mkdir -p "$T/support" "$T/logs" "$T/a" "$T/b/.wheel/plugins/alone/panes" "$SHOTS"
+mkdir -p "$T/support" "$T/logs" "$T/a" "$T/b/.wheel/plugins/alone/panes" "$T/site" "$SHOTS"
 printf '[agent.claude]\ncommand = "%s"\n' "$FAKE" > "$T/machine.toml"
+# B's folder is its own project, whatever wheel.toml a folder above it holds.
+: > "$T/b/wheel.toml"
 printf '<!doctype html><title>browser page</title><h1>ALONE BROWSER MARKER</h1><p>a file page in a browser pane no window shows</p>\n' > "$T/b/page.html"
-printf '[plugin]\nid = "alone"\nversion = "0.1.0"\n\n[[pane]]\nid = "main"\ntitle = "Alone"\nscript = "panes/main.luau"\n' > "$T/b/.wheel/plugins/alone/wheel-plugin.toml"
-printf 'return { init = function() return {} end, update = function() end, view = function() return ui.Column({ ui.Text("ALONE PLUGIN MARKER"), ui.Text("drawn with no window on its space") }) end }\n' > "$T/b/.wheel/plugins/alone/panes/main.luau"
+printf '[plugin]\nid = "alone"\nversion = "0.1.0"\n\n[[pane]]\nid = "main"\ntitle = "Alone"\nscript = "panes/main.luau"\n\n[[pane]]\nid = "web"\ntitle = "Alone web"\nscript = "panes/web.luau"\n' > "$T/b/.wheel/plugins/alone/wheel-plugin.toml"
+printf 'return { init = function() return {} end, update = function() end, view = function() return ui.WebView({ url = "http://127.0.0.1:%s/", height = 400, modifiers = { { frame = { maxWidth = "infinity" } } } }) end }\n' "$PAGE_PORT" > "$T/b/.wheel/plugins/alone/panes/web.luau"
+# One colour fills the page; a canvas a requestAnimationFrame paints covers its left half.
+cat > "$T/site/index.html" <<'HTML'
+<!doctype html><title>embedded page</title>
+<style>html, body { margin: 0; height: 100%; background: rgb(0, 192, 128); } canvas { position: fixed; left: 0; top: 0; width: 50%; height: 100%; }</style>
+<canvas id="c" width="64" height="64"></canvas>
+<script>requestAnimationFrame(() => { const g = document.getElementById("c").getContext("2d"); g.fillStyle = "rgb(192, 0, 128)"; g.fillRect(0, 0, 64, 64); });</script>
+HTML
+python3 -m http.server "$PAGE_PORT" --bind 127.0.0.1 --directory "$T/site" > "$T/site.out" 2>&1 &
+PIDS+=($!)
+printf 'return { init = function() return {} end, update = function() end, view = function() return ui.Column({ ui.Row({ ui.WebView({ artifact = "no-such-artifact", height = 40 }), ui.WebView({ url = "http://127.0.0.1:1/", height = 40 }) }), ui.Text("ALONE PLUGIN MARKER"), ui.Text("drawn with no window on its space") }) end }\n' > "$T/b/.wheel/plugins/alone/panes/main.luau"
 
 env -u WHEEL_SPACE -u WHEEL_PANE "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
   --log-dir "$T/logs" --cli "$WHEEL" > "$T/wheeld.out" 2>&1 &
@@ -66,6 +86,8 @@ printf '<!doctype html><title>site</title><h1>ALONE WEB MARKER</h1><p>an artifac
 w pane kind "$WEB_B" web --artifact site > /dev/null
 BROWSER_B=$(w pane split "$WEB_B" right)
 w pane kind "$BROWSER_B" browser --page "file://$T/b/page.html" > /dev/null
+WEBVIEW_B=$(w pane split "$PLUGIN_B" down)
+w pane kind "$WEBVIEW_B" plugin --plugin alone --plugin-pane web > /dev/null
 AGENT_B=$(w pane split "$BROWSER_B" down)
 w pane start "$AGENT_B" agent --agent claude > "$T/start.txt" 2>&1
 POP_B=$(w pane split "$AGENT_B" right)
@@ -75,7 +97,7 @@ w pane background "$TRAY_B" > /dev/null
 w term send "$TRAY_B" 'echo tray-$((6*7))' --enter > /dev/null 2>&1 || true
 w term send "$POP_B" 'echo popped-$((6*7))' --enter > /dev/null 2>&1 || true
 w term send "$TERM_A" 'echo shown-$((6*7))' --enter > /dev/null 2>&1 || true
-echo "space A $SPACE_A: terminal $TERM_A; space B $SPACE_B: plugin $PLUGIN_B, tray terminal $TRAY_B, web $WEB_B, browser $BROWSER_B, agent $AGENT_B, popped terminal $POP_B"
+echo "space A $SPACE_A: terminal $TERM_A; space B $SPACE_B: plugin $PLUGIN_B, plugin with a WebView $WEBVIEW_B, tray terminal $TRAY_B, web $WEB_B, browser $BROWSER_B, agent $AGENT_B, popped terminal $POP_B"
 w pane ls
 
 env -u WHEEL_SPACE -u WHEEL_PANE WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$PORT/ws" \
@@ -121,6 +143,7 @@ shoot() { # pane name
 }
 shoot "$TERM_A" shown-terminal
 shoot "$PLUGIN_B" unshown-plugin
+shoot "$WEBVIEW_B" unshown-plugin-webview
 shoot "$TRAY_B" tray-terminal
 shoot "$WEB_B" unshown-web
 shoot "$BROWSER_B" unshown-browser
@@ -134,7 +157,7 @@ echo "terms after:"; echo "$AFTER_SIZES"
 [ "$BEFORE_VIEWS" = "$AFTER_VIEWS" ] && pass "2 wheel client ls lists the same windows and views before and after" || fail "2 the views changed"
 [ "$BEFORE_SIZES" = "$AFTER_SIZES" ] && pass "2 no terminal changed size" || fail "2 a terminal changed size"
 curl -s -H "$AUTH" "http://127.0.0.1:$DEBUG/state" | python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["log"]))' > "$T/client.log"
-for pane in "$PLUGIN_B" "$TRAY_B" "$WEB_B" "$BROWSER_B" "$AGENT_B" "$POP_B"; do
+for pane in "$PLUGIN_B" "$WEBVIEW_B" "$TRAY_B" "$WEB_B" "$BROWSER_B" "$AGENT_B" "$POP_B"; do
   grep -q "pane $pane: shot .* drawn alone, " "$T/client.log" && pass "2 the app drew $pane alone" || fail "2 the app log has no 'pane $pane: shot … drawn alone'"
   grep -q "pane $pane: drawn alone while still waiting" "$T/client.log" && fail "2 $pane did not finish loading: $(grep "pane $pane: drawn alone while" "$T/client.log")" || pass "2 $pane loaded before it was drawn"
 done
@@ -150,11 +173,35 @@ p = json.load(sys.stdin)["panes"].get(sys.argv[1]) or {}
 sys.exit(0 if (p.get("bridge") or {}).get("page") or p.get("native") else 1)' "$WEB_B" 2>/dev/null && break
   sleep 0.2
 done
+# While the window shows B, the WebView plugin pane's shot is the window's cut with its web view's page drawn in.
+for _ in $(seq 1 100); do
+  curl -s -G -X POST -H "$AUTH" "http://127.0.0.1:$DEBUG/plugin" --data-urlencode "pane=$WEBVIEW_B" --data-urlencode action=state | python3 -c 'import json,sys
+e = [e for e in json.load(sys.stdin).get("embeds", []) if e.get("component") == "WebView"]
+sys.exit(0 if e and ((e[0].get("slot") or {}).get("loads") or []) else 1)' 2>/dev/null && break
+  sleep 0.2
+done
+shoot "$WEBVIEW_B" shown-plugin-webview
+if [ -f "$SHOTS/shown-plugin-webview.png" ]; then
+  SHOWN=$(python3 "$ROOT/tools/png-colours.py" "$SHOTS/shown-plugin-webview.png" 0,192,128 | awk '{print $2}')
+  [ "$SHOWN" -gt 1000 ] && pass "4 the shown WebView's page is in its shot ($SHOWN px)" || fail "4 the shown WebView's page is not in its shot ($SHOWN px of its background)"
+fi
 curl -s -X POST -H "$AUTH" "http://127.0.0.1:$DEBUG/focus?space=$SPACE_A" > /dev/null
 for _ in $(seq 1 100); do views | grep -q "space $SPACE_A " && break; sleep 0.2; done
 shoot "$WEB_B" hidden-web
 curl -s -H "$AUTH" "http://127.0.0.1:$DEBUG/state" | python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["log"]))' > "$T/client.log"
 [ "$(grep -c "pane $WEB_B: shot .* drawn alone, " "$T/client.log")" = 1 ] && pass "4 the hidden web view drew its own page, not a page drawn alone" || fail "4 $WEB_B was drawn alone again"
+
+# 5. The WebView's page is in the shot: its background and the canvas its animation frame painted.
+if [ -f "$SHOTS/unshown-plugin-webview.png" ]; then
+  COLOURS=$(python3 "$ROOT/tools/png-colours.py" "$SHOTS/unshown-plugin-webview.png" 0,192,128 192,0,128 255,255,255)
+  echo "WebView shot colours (count of total):"; echo "$COLOURS"
+  count() { echo "$COLOURS" | awk -v c="$1" '$1 == c {print $2}'; }
+  [ "$(count 0,192,128)" -gt 1000 ] && pass "5 the WebView's page background is in the shot ($(count 0,192,128) px)" || fail "5 the WebView's page is not in the shot: $(count 0,192,128) px of its background, $(count 255,255,255) px white"
+  [ "$(count 192,0,128)" -gt 100 ] && pass "5 the page's requestAnimationFrame ran and its canvas is in the shot ($(count 192,0,128) px)" || fail "5 the page's requestAnimationFrame canvas is not in the shot: $(count 192,0,128) px"
+  grep -q '"GET / ' "$T/site.out" && pass "5 the WebView fetched its page" || fail "5 the page server logged no GET /"
+else
+  fail "5 no WebView shot to read"
+fi
 
 msg=$(w pane shot p999 "$SHOTS/p999.png" 2>&1) && fail "3 p999 was shot" || { echo "$msg" | grep -q "no pane p999" && pass "3 p999: $msg" || fail "3 p999: $msg"; }
 

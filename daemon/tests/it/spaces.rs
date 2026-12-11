@@ -3096,6 +3096,7 @@ async fn a_browser_panes_home_is_opened_at_read_set_refused_and_kept() {
     assert_eq!(browser_url(&spaces[0], &pane), "https://two.example");
     // `pane_open` takes the same pair: a new pane at a page, and one with its own home.
     let open = |url: &str, home: Option<&str>| ClientMsg::PaneOpen {
+        files: None,
         req: Some(62),
         pane: pane.clone(),
         dir: None,
@@ -5447,6 +5448,72 @@ async fn a_file_opened_in_another_app_is_read_whole_saved_back_and_streamed_from
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn pane_open_makes_a_files_pane_and_fs_set_root_moves_its_folder() {
+    let base = std::env::temp_dir().join(format!("wheel-filesroot-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(base.join("root/src")).unwrap();
+    std::fs::write(base.join("root/notes.txt"), "one").unwrap();
+    let real_base = resolved(&base.to_string_lossy());
+    let real_root = format!("{real_base}/root");
+
+    let (url, _daemon) = start_daemon(None).await;
+    let mut ws = connect(&url).await;
+    created(&mut ws, new_space(&base.to_string_lossy())).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let first = first_pane(&spaces[0].root);
+
+    // One request splits and shows the folder, a relative path read against the pane's directory.
+    let open = |files| ClientMsg::PaneOpen {
+        files,
+        req: Some(3),
+        pane: first.clone(),
+        dir: Some(Dir::Right),
+        url: None,
+        home: None,
+        artifact: None,
+        scope: None,
+        focus: false,
+        site: None,
+    };
+    let ServerMsg::Created { id: pane, .. } = call(&mut ws, open(Some(wheel_proto::FilesPath::Dir("root".into())))).await else {
+        panic!("pane_open files")
+    };
+    macro_rules! shows {
+        () => {{
+            let (spaces, _) = layout(&mut ws).await;
+            wheeld::spaces::find_pane(&spaces[0].root, &pane).cloned()
+        }};
+    }
+    let kind = shows!();
+    assert!(matches!(&kind, Some(PaneKind::Files { root, file: None, .. }) if *root == real_root), "{kind:?}");
+    assert!(matches!(call(&mut ws, open(None)).await, ServerMsg::Error { .. }), "pane_open needs one of url, artifact, files");
+
+    let set_root = |path: &str| ClientMsg::FsSetRoot { req: Some(4), pane: pane.clone(), path: path.into() };
+    // Up one folder, then a typed absolute path back down.
+    ok(&mut ws, set_root("..")).await;
+    let kind = shows!();
+    assert!(matches!(&kind, Some(PaneKind::Files { root, .. }) if *root == real_base), "{kind:?}");
+    ok(&mut ws, set_root(&format!("{real_root}/src"))).await;
+    let kind = shows!();
+    assert!(matches!(&kind, Some(PaneKind::Files { root, file: None, .. }) if *root == format!("{real_root}/src")), "{kind:?}");
+
+    // A missing path and a file leave the root alone.
+    for bad in ["nope", &format!("{real_root}/notes.txt")] {
+        assert!(matches!(call(&mut ws, set_root(bad)).await, ServerMsg::Error { .. }), "{bad}");
+    }
+    let kind = shows!();
+    assert!(matches!(&kind, Some(PaneKind::Files { root, .. }) if *root == format!("{real_root}/src")), "{kind:?}");
+
+    // A pane a client reports unsaved edits in keeps its root until they are gone.
+    ok(&mut ws, ClientMsg::PanesDirty { req: Some(5), panes: vec![pane.clone()] }).await;
+    let reply = call(&mut ws, set_root("..")).await;
+    assert!(matches!(&reply, ServerMsg::Error { message, .. } if message.contains("unsaved")), "{reply:?}");
+    ok(&mut ws, ClientMsg::PanesDirty { req: Some(6), panes: vec![] }).await;
+    ok(&mut ws, set_root("..")).await;
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_files_pane_lists_reads_writes_and_watches_its_folder_and_nothing_outside_it() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let base = std::env::temp_dir().join(format!("wheel-filespane-test-{}", std::process::id()));
@@ -5678,7 +5745,7 @@ async fn file_peek_reads_lines_around_one_and_pane_open_shows_a_page_beside_a_pa
     created(&mut ws, new_space(&cwd)).await;
     let (spaces, _) = layout(&mut ws).await;
     let first = first_pane(&spaces[0].root);
-    let open = |url: Option<&str>, artifact: Option<&str>| ClientMsg::PaneOpen {
+    let open = |url: Option<&str>, artifact: Option<&str>| ClientMsg::PaneOpen { files: None,
         home: None,
         req: Some(8),
         pane: first.clone(),
@@ -7171,7 +7238,7 @@ async fn a_new_pane_or_space_is_shown_only_when_asked() {
     created(&mut ws, split(12, &b_first, false)).await;
     created(
         &mut ws,
-        ClientMsg::PaneOpen {
+        ClientMsg::PaneOpen { files: None,
             home: None,
             req: Some(13),
             pane: b_first.clone(),
@@ -7798,7 +7865,7 @@ async fn pane_open_and_pane_run_create_a_pane_popped_out_or_backgrounded() {
     created(&mut ws, new_space("/tmp")).await;
     let (spaces, _) = layout(&mut ws).await;
     let a = first_pane(&spaces[0].root);
-    let open = |req: u64, dir: Option<Dir>, site| ClientMsg::PaneOpen {
+    let open = |req: u64, dir: Option<Dir>, site| ClientMsg::PaneOpen { files: None,
         home: None,
         req: Some(req),
         pane: a.clone(),

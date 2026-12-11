@@ -171,6 +171,9 @@ enum Command {
     /// The window's title-row buttons: list them or press one.
     #[command(subcommand)]
     Title(TitleCommand),
+    /// The browser bookmarks a pane's ⋯ lists: `[[bookmarks]]` in this machine's `wheel.toml` and the pane's project's.
+    #[command(subcommand)]
+    Bookmark(BookmarkCommand),
     /// Plugin storage: the JSON values plugins save through wheeld, by plugin, scope and key,
     /// for inspecting and testing them. A secret value shows as null.
     #[command(subcommand)]
@@ -251,6 +254,20 @@ enum StoreCommand {
         #[arg(long)]
         plugin: Option<String>,
         /// Print the rows as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum BookmarkCommand {
+    /// List the bookmarks for a pane: this machine's entries, then the project's, a project entry
+    /// replacing the machine's with the same `url`.
+    Ls {
+        /// The pane; the calling pane when omitted.
+        #[arg(long)]
+        pane: Option<String>,
+        /// Print the list as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -1015,13 +1032,13 @@ enum PaneCommand {
         #[arg(long, conflicts_with_all = ["pop", "dir"])]
         background: bool,
     },
-    /// Split a pane and show a page (`--page`) or an artifact (`--artifact`) in the new pane;
-    /// prints the new pane's id.
+    /// Split a pane and show a page (`--page`), an artifact (`--artifact`), a folder (`--dir`) or
+    /// a file (`--file`) in the new pane; prints the new pane's id.
     Open {
         pane: String,
         /// Side the new pane goes on: left, right, up or down. With none, the `panes.placement`
         /// setting chooses it.
-        #[arg(value_parser = wheel_proto::from_wire::<Dir>)]
+        #[arg(value_name = "SIDE", value_parser = wheel_proto::from_wire::<Dir>)]
         dir: Option<Dir>,
         /// A browser pane on this page. Not `--url`, which is the daemon's address.
         #[arg(long)]
@@ -1036,6 +1053,13 @@ enum PaneCommand {
         /// Which registry holds the artifact: project or machine. With none, the first with an entry.
         #[arg(long, value_parser = wheel_proto::from_wire::<ArtifactScope>)]
         scope: Option<ArtifactScope>,
+        /// A files pane on this folder, on the server's machine: `.` is this directory. Named
+        /// `--dir` as in `pane kind`; the positional above is the side the pane goes on.
+        #[arg(long = "dir", id = "files_dir", value_name = "DIR", conflicts_with_all = ["page", "artifact", "file"])]
+        files_dir: Option<String>,
+        /// A files pane on this one file, with no tree, on the server's machine.
+        #[arg(long, conflicts_with_all = ["page", "artifact"])]
+        file: Option<String>,
         /// Give the new pane the focus and show its space.
         #[arg(long)]
         focus: bool,
@@ -1351,8 +1375,9 @@ enum PaneCommand {
     /// The daemon asks a connected client that draws its panes (the Mac app) for the pane's own
     /// view, so no screen-recording permission and no window focus is needed. Any pane can be
     /// shot: in any space, in a window or not, popped out or in the tray. A pane no window draws
-    /// is drawn alone in a window that is never shown, at the size it last had, so nothing on
-    /// screen changes. Exits after the file is complete; fails when no client that draws panes is
+    /// is drawn alone in a window nobody sees (clear, past every screen's edge, never key), at the
+    /// size it last had, once its web pages have loaded and drawn a frame, so nothing on screen
+    /// changes. Exits after the file is complete; fails when no client that draws panes is
     /// connected.
     ///
     /// With `--selector`, a browser pane's page is cropped to the first element the CSS selector
@@ -1404,6 +1429,55 @@ enum PaneCommand {
         /// with "the phone is not attached" while the app is suspended.
         #[arg(long, value_parser = ["mac", "phone"])]
         on: Option<String>,
+    },
+    /// List a browser pane's controls for an agent to drive, as one JSON object: `snapshot` (n),
+    /// `width`, `height`, `elements` `[{id, role, label, frame, offscreen, checked, value}]` and the
+    /// page's visible `text`. An id is `<snapshot>:<k>`; the act commands refuse one from an
+    /// older snapshot with `stale_snapshot`. `--shot <path>` also writes the pane's PNG. Reads the
+    /// main frame only; a cross-origin or nested iframe's controls are not listed.
+    Observe {
+        pane: String,
+        /// Also write the pane's picture to this absolute path.
+        #[arg(long)]
+        shot: Option<String>,
+    },
+    /// Click an element of the latest `observe`: the Mac's mouse events at the middle of its
+    /// visible part, which the page sees as the person's click. Prints `{element, action, detail}`.
+    Click {
+        pane: String,
+        /// An element id from the latest observe, `<snapshot>:<k>`.
+        element: String,
+    },
+    /// Focus an element of the latest `observe` and type text into it, one key event per character.
+    Type {
+        pane: String,
+        element: String,
+        text: String,
+    },
+    /// Focus an element of the latest `observe`, select what it holds and type text over it (an
+    /// empty text clears it).
+    Set {
+        pane: String,
+        element: String,
+        text: String,
+    },
+    /// Press a key in a browser pane: `Enter`, `Tab`, `Escape`, `Backspace`, `Delete`, `Up`, `Down`,
+    /// `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown`, `Space` or one character, with `cmd+`,
+    /// `ctrl+`, `alt+` or `shift+` in front. With `--element` the element takes focus first.
+    Key {
+        pane: String,
+        key: String,
+        #[arg(long)]
+        element: Option<String>,
+    },
+    /// Scroll a browser pane's page, or with `--element` the nearest scrollable parent of an
+    /// element of the latest `observe`, by `dx,dy` CSS pixels (positive scrolls right and down).
+    Scroll {
+        pane: String,
+        /// `dx,dy`, for example `0,600`.
+        by: String,
+        #[arg(long)]
+        element: Option<String>,
     },
     /// Print a browser pane's document HTML, or the outer HTML of every element a CSS selector
     /// matches. No match fails with "no element matches <selector>".
@@ -4579,6 +4653,22 @@ fn utc(ms: u64) -> String {
     )
 }
 
+/// What a browser pane's page answers to inspect op `action`, as text.
+async fn inspect_text(conn: &mut Conn, pane: &str, action: &str, arg: Option<String>, on: Option<String>) -> Result<String, Fail> {
+    let req = conn.req();
+    let msg = ClientMsg::PaneInspect { req: Some(req), pane: pane.into(), action: action.into(), arg, path: None, on };
+    match conn.call_within(msg, req, Duration::from_secs(60)).await? {
+        ServerMsg::Inspected { text, .. } => Ok(text),
+        other => Err(Fail::Other(format!("unexpected reply {other:?}"))),
+    }
+}
+
+/// An act on a browser pane (`click`, `type`, `set`, `key`, `scroll`): the request goes as JSON, the page's account of what it did is printed.
+async fn drive_pane(conn: &mut Conn, pane: &str, action: &str, request: serde_json::Value, on: Option<String>) -> Result<(), Fail> {
+    println!("{}", inspect_text(conn, pane, action, Some(request.to_string()), on).await?);
+    Ok(())
+}
+
 async fn wait_reload(conn: &mut Conn, pane: String, timeout: f64) -> Result<(), Fail> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs_f64(timeout);
     loop {
@@ -6971,6 +7061,22 @@ async fn pane_toggle(
     Ok(())
 }
 
+/// What `--dir` or `--file` names for a Files pane. The server's machine may be another, so a
+/// relative path is made absolute here and left unresolved: the server canonicalizes it.
+fn files_path(dir: Option<String>, file: Option<String>) -> Result<Option<wheel_proto::FilesPath>, Fail> {
+    let here = |path: String| -> Result<String, Fail> {
+        match path.starts_with('~') || std::path::Path::new(&path).is_absolute() {
+            true => Ok(path),
+            false => Ok(std::path::absolute(&path).map_err(other)?.to_string_lossy().into_owned()),
+        }
+    };
+    Ok(match (dir, file) {
+        (Some(dir), _) => Some(wheel_proto::FilesPath::Dir(here(dir)?)),
+        (_, Some(file)) => Some(wheel_proto::FilesPath::File(here(file)?)),
+        _ => None,
+    })
+}
+
 async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
     match command {
         PaneCommand::Open {
@@ -6980,14 +7086,18 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
             home,
             artifact,
             scope,
+            files_dir,
+            file,
             focus,
             pop,
             background,
         } => {
             let site = site_flag(pop, background);
+            let files = files_path(files_dir, file)?;
             create(conn, |req| ClientMsg::PaneOpen {
                 req: Some(req),
                 pane,
+                files,
                 dir,
                 url: page,
                 home,
@@ -7118,10 +7228,11 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
                     kind,
                     fields,
                     login,
+                    reference,
                     ..
                 } => {
                     if json {
-                        let value = serde_json::json!({"pane": pane, "kind": kind, "fields": fields, "login": login});
+                        let value = serde_json::json!({"pane": pane, "kind": kind, "fields": fields, "login": login, "reference": reference});
                         println!(
                             "{}",
                             serde_json::to_string_pretty(&value).unwrap_or_default()
@@ -7131,6 +7242,7 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
                         for f in &fields {
                             println!("{}: {}", f.label, f.value);
                         }
+                        println!("\n{reference}");
                     }
                     Ok(())
                 }
@@ -7233,19 +7345,7 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
             dir,
             file,
         } => {
-            // The server's machine may be another, so a relative path is made absolute here and
-            // left unresolved: the server canonicalizes it.
-            let here = |path: String| -> Result<String, Fail> {
-                match path.starts_with('~') || std::path::Path::new(&path).is_absolute() {
-                    true => Ok(path),
-                    false => Ok(std::path::absolute(&path).map_err(other)?.to_string_lossy().into_owned()),
-                }
-            };
-            let files = match (dir, file) {
-                (Some(dir), _) => Some(wheel_proto::FilesPath::Dir(here(dir)?)),
-                (_, Some(file)) => Some(wheel_proto::FilesPath::File(here(file)?)),
-                _ => None,
-            };
+            let files = files_path(dir, file)?;
             simple(conn, |req| ClientMsg::PaneSetKind {
                 files,
                 req: Some(req),
@@ -7442,6 +7542,40 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
                 other => Err(Fail::Other(format!("unexpected reply {other:?}"))),
             }
         }
+        PaneCommand::Observe { pane, shot } => {
+            let text = inspect_text(conn, &pane, "observe", None, None).await?;
+            let mut seen: serde_json::Value = serde_json::from_str(&text).map_err(other)?;
+            if let Some(out) = shot {
+                let path = std::path::absolute(&out).map_err(other)?.to_string_lossy().into_owned();
+                let req = conn.req();
+                let msg = ClientMsg::PaneShot { req: Some(req), pane, path, on: None, full: false };
+                let ServerMsg::PaneShot { path, .. } = conn.call_within(msg, req, Duration::from_secs(60)).await? else {
+                    return Err(Fail::Other("unexpected reply to pane shot".into()));
+                };
+                seen["shot"] = path.into();
+            }
+            println!("{seen}");
+            Ok(())
+        }
+        PaneCommand::Click { pane, element } => {
+            drive_pane(conn, &pane, "click", serde_json::json!({"id": element}), None).await
+        }
+        PaneCommand::Type { pane, element, text } => {
+            drive_pane(conn, &pane, "type", serde_json::json!({"id": element, "text": text}), None).await
+        }
+        PaneCommand::Set { pane, element, text } => {
+            drive_pane(conn, &pane, "set", serde_json::json!({"id": element, "text": text}), None).await
+        }
+        PaneCommand::Key { pane, key, element } => {
+            drive_pane(conn, &pane, "key", serde_json::json!({"id": element, "key": key}), None).await
+        }
+        PaneCommand::Scroll { pane, by, element } => {
+            let (dx, dy) = by
+                .split_once(',')
+                .and_then(|(x, y)| Some((x.trim().parse::<f64>().ok()?, y.trim().parse::<f64>().ok()?)))
+                .ok_or_else(|| Fail::Other(format!("scroll takes dx,dy, not {by}")))?;
+            drive_pane(conn, &pane, "scroll", serde_json::json!({"id": element, "dx": dx, "dy": dy}), None).await
+        }
         PaneCommand::Dom { pane, selector, on } => {
             let req = conn.req();
             let msg = ClientMsg::PaneInspect {
@@ -7630,7 +7764,7 @@ fn main() -> ExitCode {
     // default: ids belong to the server that made them. Cleared before clap reads the environment
     // and before any other thread starts.
     let args: Vec<String> = std::env::args().collect();
-    if servers::selector_in(&args).is_some_and(|s| s != servers::LOCAL) {
+    if servers::selector_in(&args).is_some_and(|s| !servers::is_local(&s)) {
         for var in ["WHEEL_PANE", "WHEEL_SPACE", "WHEEL_URL", "WHEEL_TOKEN_FILE"] {
             std::env::remove_var(var);
         }
@@ -7694,7 +7828,8 @@ async fn run() -> ExitCode {
     }
     let result = async {
         let mut conn = match cli.server.as_deref() {
-            None | Some(servers::LOCAL) => Conn::open(&cli.url, cli.token_file).await?,
+            None => Conn::open(&cli.url, cli.token_file).await?,
+            Some(selector) if servers::is_local(selector) => Conn::open(&cli.url, cli.token_file).await?,
             Some(selector) => {
                 let (path, list) = server_list()?;
                 let server = server_named(&list, selector)?;
@@ -7968,6 +8103,21 @@ async fn run() -> ExitCode {
             Command::Plugin(PluginCommand::Stream { pane, stream }) => plugin_stream(&mut conn, pane, stream).await,
             Command::Stream(command) => stream(&mut conn, command).await,
             Command::Store(command) => store(&mut conn, command).await,
+            Command::Bookmark(BookmarkCommand::Ls { pane, json }) => {
+                let pane = pane.or_else(calling_pane).ok_or_else(|| Fail::Other("bookmark ls needs --pane".into()))?;
+                let req = conn.req();
+                let ServerMsg::Bookmarks { bookmarks, .. } = conn.call(ClientMsg::BookmarkLs { req: Some(req), pane }, req).await? else {
+                    return Err(Fail::Other("unexpected reply to bookmark ls".into()));
+                };
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&bookmarks).map_err(other)?);
+                } else {
+                    for b in &bookmarks {
+                        println!("{}\t{}\t{:?}", b.title, b.url, b.origin);
+                    }
+                }
+                Ok(())
+            }
             Command::Title(TitleCommand::Ls { space, json }) => {
                 let space = default_space(&mut conn, space)
                     .await?

@@ -363,9 +363,10 @@ mod tests {
     }
 
     fn rows(content: Vec<ToolContent>) -> Vec<Row> {
-        let tool = |id: &str, title: &str, content: Vec<ToolContent>| Row {
-            id: 0, turn: None, open: true,
-            kind: Kind::Tool { id: id.into(), title: title.into(), kind: "execute".into(), status: "pending".into(), content, detail: None },
+        let tool = |id: &str, title: &str, content: Vec<ToolContent>| {
+            let mut row = Row::new(0, Kind::Tool { id: id.into(), title: title.into(), kind: "execute".into(), status: "pending".into(), content, detail: None }, None, None);
+            row.open = true;
+            row
         };
         vec![tool("call-0", "ls", vec![]), tool("call-1", "rm -rf old", vec![]), tool("call-1", "rm -rf build", content)]
     }

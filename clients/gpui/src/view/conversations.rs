@@ -104,8 +104,13 @@ impl Client {
     /// the keyboard, or, for a backgrounded one, the tray that lists it.
     pub fn go_to_open_conversation(&mut self, pane: &str) {
         self.close_conversations();
-        let Some(space) = self.space_holding(pane).map(|s| s.id.clone()) else { return };
         self.log(format!("conversation is open in pane {pane}: showing it"));
+        self.reveal_pane(pane);
+    }
+    /// Show `pane`: its space, then the pane with the keyboard, or, for a backgrounded one, the
+    /// tray that lists it. False when no space holds it.
+    pub fn reveal_pane(&mut self, pane: &str) -> bool {
+        let Some(space) = self.space_holding(pane).map(|s| s.id.clone()) else { return false };
         self.show_space_anywhere(&space);
         if self.site_of(pane) == Some(wheel_proto::PaneSite::Backgrounded) {
             if !self.tray_is_open() {
@@ -114,6 +119,7 @@ impl Client {
         } else {
             self.focus_pane(pane);
         }
+        true
     }
     /// Whether `agent`'s harness and wheeld can fork its conversation at a turn (`AppModel`'s
     /// `canFork`: `AgentPanes.canFork` and wheeld listing `agent_fork`).

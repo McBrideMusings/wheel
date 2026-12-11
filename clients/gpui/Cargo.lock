@@ -9506,6 +9506,7 @@ dependencies = [
  "ureq 3.5.2",
  "usvg",
  "uuid",
+ "wheel-chat",
  "wheel-diagrams",
  "wheel-gpui-core",
  "wheel-luau",

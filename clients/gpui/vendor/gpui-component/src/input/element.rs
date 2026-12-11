@@ -247,6 +247,48 @@ impl TextElement {
         (cursor_bounds, scroll_offset, current_row)
     }
 
+    /// Each chip stretch of the text that sits on one visual line, as its view prepainted over the
+    /// text it covers. A stretch a soft wrap splits stays plain text.
+    fn layout_chips(
+        &self,
+        last_layout: &LastLayout,
+        bounds: &Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<gpui::AnyElement> {
+        let state = self.state.read(cx);
+        let Some(view) = state.chip_view.clone() else { return vec![] };
+        let text = state.text.to_string();
+        let line_height = last_layout.line_height;
+        let mut out = vec![];
+        for range in (view.find)(&text) {
+            if range.start < last_layout.visible_range_offset.start || range.end > last_layout.visible_range_offset.end {
+                continue;
+            }
+            let mut line_start = last_layout.visible_range_offset.start;
+            let mut offset_y = last_layout.visible_top;
+            for line in last_layout.lines.iter() {
+                if range.start >= line_start && range.end <= line_start + line.len() {
+                    let (Some(from), Some(to)) = (
+                        line.position_for_index(range.start - line_start, line_height),
+                        line.position_for_index(range.end - line_start, line_height),
+                    ) else { break };
+                    if from.y == to.y && to.x > from.x {
+                        let origin = bounds.origin + point(last_layout.line_number_width + from.x, offset_y + from.y);
+                        if let Some(mut el) = (view.render)(&text[range.clone()]) {
+                            el.prepaint_as_root(origin, size(to.x - from.x, line_height).into(), window, cx);
+                            out.push(el);
+                        }
+                    }
+                    break;
+                }
+                offset_y += line.size(line_height).height;
+                line_start += line.len() + 1;
+            }
+        }
+        out
+    }
+
     /// Layout the match range to a Path.
     pub(crate) fn layout_match_range(
         range: Range<usize>,
@@ -817,6 +859,8 @@ pub(super) struct PrepaintState {
     /// First line of inline completion (painted after cursor on same line)
     ghost_first_line: Option<ShapedLine>,
     ghost_lines_height: Pixels,
+    /// Chip views over their text, ready to paint.
+    chips: Vec<gpui::AnyElement>,
 }
 
 impl PrepaintState {
@@ -1220,6 +1264,7 @@ impl Element for TextElement {
         let indent_guides_path =
             self.layout_indent_guides(state, &bounds, &last_layout, &text_style, window);
 
+        let chips = self.layout_chips(&last_layout, &bounds, window, cx);
         PrepaintState {
             bounds,
             last_layout,
@@ -1237,6 +1282,7 @@ impl Element for TextElement {
             ghost_first_line,
             ghost_lines,
             ghost_lines_height,
+            chips,
         }
     }
 
@@ -1406,6 +1452,10 @@ impl Element for TextElement {
                     offset_y += line_height;
                 }
             }
+        }
+
+        for chip in prepaint.chips.iter_mut() {
+            chip.paint(window, cx);
         }
 
         // Paint blinking cursor

@@ -719,17 +719,16 @@ impl Client {
                 }
                 None
             }
-            // Where a pane kind's header puts a control, as Settings › General › Pane header does:
-            // `kind`, `control` (a Swift HeaderControl name) and `placement` bar|menu|off, or `reset`.
+            // Where every pane's header puts a control, as Settings › Interface › Pane header does:
+            // `control` (a Swift HeaderControl name) and `placement` bar|menu|off, or `reset`.
             "/paneheader" => {
-                let Some(kind) = q("kind") else { return refuse(BAD, "kind= is required") };
                 if q("reset").is_some() {
-                    self.reset_header_layout(&kind);
+                    self.reset_header_layout();
                 } else {
                     let (Some(control), Some(placement)) = (q("control").as_deref().and_then(crate::pane_header::Control::named), q("placement").as_deref().and_then(crate::pane_header::Placement::named)) else {
                         return refuse(BAD, "control= and placement= (bar, menu or off) are required");
                     };
-                    self.set_header_placement(control, &kind, placement);
+                    self.set_header_placement(control, placement);
                 }
                 None
             }
@@ -1214,7 +1213,6 @@ impl Client {
         // The turning arcs the window's layers show, and those the last snapshot drew, `[x, y, w, h]` in device pixels.
         out["spinners"] = json!({"layers": gpui_macos::shown_spinners(), "snapshot": gpui_macos::imaged_spinners()});
         out["header_layout"] = self.header_layout.borrow().choices_json();
-        out["header_settings_kind"] = json!(self.header_settings_kind);
         out["builtins"] = self.builtins_json();
         out["grid_motion"] = self.motion_json();
         out["live_resize"] = json!(self.terms.hold.live_resize());
@@ -1226,6 +1224,7 @@ impl Client {
         out["message_menu"] = self.message_menu_json();
         out["link_menu"] = self.link_menu_json();
         out["opened_files"] = self.files.opened.json();
+        out["chat_lines"] = self.chat_lines_json();
         out["reply_ends"] = json!(self.columns.iter().map(|(a, c)| (a.clone(), json!(c.reply_ends))).collect::<serde_json::Map<_, _>>());
         let (d, v) = (&self.speech.dictation, &self.speech.voice);
         let last_user = self.voice.as_ref().and_then(|s| self.transcripts.get(&s.agent)).and_then(|t| t.rows.iter().rev().find_map(|r| match &r.kind {

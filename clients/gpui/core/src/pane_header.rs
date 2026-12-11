@@ -1,15 +1,13 @@
-//! Which icon buttons a pane's header draws (HeaderControls.swift): each control's place for each
-//! kind of pane, the person's choice of top bar, ⋯ menu or off, kept in this client's own file
-//! (the header is this client's drawing, so no server holds it), and the level a narrow header
-//! falls to, where it drops controls group by group and the ⋯ menu offers each one it dropped.
+//! Which icon buttons a pane's header draws (HeaderControls.swift): each control's place, the
+//! person's choice of top bar, ⋯ menu or off, one choice for every kind of pane, kept in this
+//! client's own file (the header is this client's drawing, so no server holds it), and the level a
+//! narrow header falls to, where it drops controls group by group and the ⋯ menu offers each one
+//! it dropped.
 use std::collections::BTreeMap;
 
 /// A control a pane's header can draw as an icon button, in the order Settings lists them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
-    Browser,
-    SwitchView,
-    Conversations,
     Info,
     SplitRight,
     SplitDown,
@@ -25,9 +23,9 @@ pub enum Control {
 impl Control {
     /// The order the header draws the bar in. By default it holds copy pane image, split right,
     /// split down, duplicate, maximize and close.
-    pub const BAR: [Control; 12] = [Control::Browser, Control::SwitchView, Control::Conversations, Control::Info, Control::Screenshot, Control::Pop, Control::Background, Control::SplitRight, Control::SplitDown, Control::Duplicate, Control::Zoom, Control::Close];
+    pub const BAR: [Control; 9] = [Control::Info, Control::Screenshot, Control::Pop, Control::Background, Control::SplitRight, Control::SplitDown, Control::Duplicate, Control::Zoom, Control::Close];
 
-    pub const ALL: [Control; 12] = [Control::Browser, Control::SwitchView, Control::Conversations, Control::Info, Control::SplitRight, Control::SplitDown, Control::Duplicate, Control::Pop, Control::Background, Control::Zoom, Control::Screenshot, Control::Close];
+    pub const ALL: [Control; 9] = [Control::Info, Control::SplitRight, Control::SplitDown, Control::Duplicate, Control::Pop, Control::Background, Control::Zoom, Control::Screenshot, Control::Close];
 
     /// Where the control is offered while the person has chosen nothing for it (ADR-0060).
     pub fn default_placement(self) -> Placement {
@@ -40,9 +38,6 @@ impl Control {
     /// The name the Swift client stores it under.
     pub fn name(self) -> &'static str {
         match self {
-            Control::Browser => "browser",
-            Control::SwitchView => "switchView",
-            Control::Conversations => "conversations",
             Control::Info => "info",
             Control::SplitRight => "splitRight",
             Control::SplitDown => "splitDown",
@@ -59,9 +54,6 @@ impl Control {
     }
     pub fn title(self) -> &'static str {
         match self {
-            Control::Browser => "Browser controls",
-            Control::SwitchView => "Chat / terminal switch",
-            Control::Conversations => "Conversations",
             Control::Info => "Pane info",
             Control::SplitRight => "Split right",
             Control::SplitDown => "Split down",
@@ -75,9 +67,6 @@ impl Control {
     }
     pub fn symbol(self) -> &'static str {
         match self {
-            Control::Browser => "ellipsis.circle",
-            Control::SwitchView => "bubble.left.and.text.bubble.right",
-            Control::Conversations => "clock.arrow.circlepath",
             Control::Info => "info.circle",
             Control::SplitRight => "square.split.2x1",
             Control::SplitDown => "square.split.1x2",
@@ -92,7 +81,6 @@ impl Control {
     /// The id the header's button and its menu item go by (`header_buttons`, `/panemenu`).
     pub fn id(self) -> &'static str {
         match self {
-            Control::SwitchView => "switch-view",
             Control::SplitRight => "split-right",
             Control::SplitDown => "split-down",
             other => other.name(),
@@ -101,8 +89,7 @@ impl Control {
     /// The header level at which a narrow header stops drawing this control.
     pub fn drop_level(self) -> u8 {
         match self {
-            Control::Browser | Control::Conversations | Control::Info | Control::Pop | Control::Background | Control::Screenshot => 1,
-            Control::SwitchView => 2,
+            Control::Info | Control::Pop | Control::Background | Control::Screenshot => 1,
             Control::SplitRight | Control::SplitDown | Control::Duplicate => 3,
             Control::Zoom => 4,
             Control::Close => u8::MAX,
@@ -111,9 +98,6 @@ impl Control {
     /// Whether panes of `kind` (a kind name, `unknown` for one this client does not know) have it.
     pub fn applies(self, kind: &str) -> bool {
         match self {
-            Control::Browser => kind == "browser",
-            Control::SwitchView => kind == "terminal" || kind == "agent",
-            Control::Conversations => kind == "agent",
             Control::Info | Control::SplitRight | Control::SplitDown | Control::Duplicate => kind != "unknown",
             Control::Pop | Control::Background | Control::Zoom | Control::Screenshot | Control::Close => true,
         }
@@ -123,10 +107,10 @@ impl Control {
 /// The levels a header can fall to: 0 draws every control, 4 only the menu and Close.
 pub const LEVELS: std::ops::RangeInclusive<u8> = 0..=4;
 
-/// The pane kinds Settings sets a header up for, in its order.
-pub const KINDS: [&str; 6] = ["terminal", "agent", "web", "browser", "files", "empty"];
+/// The pane kinds this client knows.
+const KINDS: [&str; 6] = ["terminal", "agent", "web", "browser", "files", "empty"];
 
-/// The name a pane kind's header is set up under: one of `KINDS`, else `unknown`.
+/// The name a pane kind goes by: one of the known kinds, else `unknown`.
 pub fn kind_name(kind: &str) -> &str {
     KINDS.into_iter().find(|k| *k == kind).unwrap_or("unknown")
 }
@@ -160,47 +144,43 @@ impl Placement {
     }
 }
 
-/// Each kind's choices; a control with no choice is where `Control::default_placement` puts it.
+/// The choices, one for every kind of pane; a control with no choice is where
+/// `Control::default_placement` puts it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layout {
-    /// Placement by kind name, then control name.
-    pub choices: BTreeMap<String, BTreeMap<String, Placement>>,
+    /// Placement by control name.
+    pub choices: BTreeMap<String, Placement>,
 }
 
 impl Layout {
-    pub fn placement(&self, control: Control, kind: &str) -> Placement {
-        self.choices.get(kind).and_then(|c| c.get(control.name())).copied().unwrap_or_else(|| control.default_placement())
+    pub fn placement(&self, control: Control) -> Placement {
+        self.choices.get(control.name()).copied().unwrap_or_else(|| control.default_placement())
     }
-    pub fn set(&mut self, control: Control, kind: &str, placement: Placement) {
+    pub fn set(&mut self, control: Control, placement: Placement) {
         if placement == control.default_placement() {
-            if let Some(choices) = self.choices.get_mut(kind) {
-                choices.remove(control.name());
-                if choices.is_empty() {
-                    self.choices.remove(kind);
-                }
-            }
+            self.choices.remove(control.name());
         } else {
-            self.choices.entry(kind.to_owned()).or_default().insert(control.name().to_owned(), placement);
+            self.choices.insert(control.name().to_owned(), placement);
         }
     }
-    pub fn reset(&mut self, kind: &str) {
-        self.choices.remove(kind);
+    pub fn reset(&mut self) {
+        self.choices.clear();
     }
-    /// Drawn as an icon in a header of `level`.
+    /// Drawn as an icon in a header of `level` over a pane of `kind`.
     pub fn in_bar(&self, control: Control, kind: &str, level: u8) -> bool {
-        control.applies(kind) && self.placement(control, kind) == Placement::Bar && level < control.drop_level()
+        control.applies(kind) && self.placement(control) == Placement::Bar && level < control.drop_level()
     }
     /// Offered in the ⋯ menu of a header of `level`: chosen for the menu, or dropped from the bar.
     pub fn in_menu(&self, control: Control, kind: &str, level: u8) -> bool {
         control.applies(kind)
-            && match self.placement(control, kind) {
+            && match self.placement(control) {
                 Placement::Menu => true,
                 Placement::Bar => level >= control.drop_level(),
                 Placement::Off => false,
             }
     }
-    pub fn is_off(&self, control: Control, kind: &str) -> bool {
-        self.placement(control, kind) == Placement::Off
+    pub fn is_off(&self, control: Control) -> bool {
+        self.placement(control) == Placement::Off
     }
     /// The controls a header of `level` draws, in their order. `pinned` is drawn whatever its
     /// placement or the header's width (a popped pane's way back into the grid).
@@ -209,29 +189,25 @@ impl Layout {
     }
     /// The first level whose buttons leave the title `title_min` points in a header with
     /// `room` points for the title and the buttons (ViewThatFits picks the first row that
-    /// fits); the last level when none does. `buttons` is the width `n` buttons take, and
-    /// `drawn` says whether the pane has a button for a control that applies to its kind (the
-    /// switch is drawn only for a pane with another view).
-    pub fn level(&self, kind: &str, room: f32, title_min: f32, pinned: Option<Control>, buttons: impl Fn(usize) -> f32, drawn: impl Fn(Control) -> bool) -> u8 {
-        let count = |level: u8| Control::BAR.into_iter().filter(|c| drawn(*c) && (Some(*c) == pinned || self.in_bar(*c, kind, level))).count();
+    /// fits); the last level when none does. `buttons` is the width `n` buttons take.
+    pub fn level(&self, kind: &str, room: f32, title_min: f32, pinned: Option<Control>, buttons: impl Fn(usize) -> f32) -> u8 {
+        let count = |level: u8| Control::BAR.into_iter().filter(|c| Some(*c) == pinned || self.in_bar(*c, kind, level)).count();
         LEVELS.into_iter().find(|level| title_min + buttons(count(*level)) <= room).unwrap_or(*LEVELS.end())
     }
-    /// The choices as the Swift client writes them: `{"choices": {kind: {control: placement}}}`.
+    /// The choices as the file holds them: `{"choices": {control: placement}}`.
     pub fn json(&self) -> serde_json::Value {
         serde_json::json!({ "choices": self.choices_json() })
     }
     pub fn choices_json(&self) -> serde_json::Value {
-        serde_json::Value::Object(self.choices.iter().map(|(kind, c)| (kind.clone(), serde_json::Value::Object(c.iter().map(|(k, p)| (k.clone(), p.name().into())).collect()))).collect())
+        serde_json::Value::Object(self.choices.iter().map(|(control, p)| (control.clone(), p.name().into())).collect())
     }
     /// Read what `json` wrote, keeping every entry that names a known control and placement.
     pub fn parse(text: &str) -> Layout {
         let mut layout = Layout::default();
         let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else { return layout };
-        for (kind, choices) in value["choices"].as_object().into_iter().flatten() {
-            for (control, placement) in choices.as_object().into_iter().flatten() {
-                if let (Some(control), Some(placement)) = (Control::named(control), placement.as_str().and_then(Placement::named)) {
-                    layout.set(control, kind, placement);
-                }
+        for (control, placement) in value["choices"].as_object().into_iter().flatten() {
+            if let (Some(control), Some(placement)) = (Control::named(control), placement.as_str().and_then(Placement::named)) {
+                layout.set(control, placement);
             }
         }
         layout
@@ -267,53 +243,51 @@ mod tests {
         assert_eq!(names(1), ["split-right", "split-down", "duplicate", "zoom", "close"]);
         assert_eq!(names(3), ["zoom", "close"]);
         assert_eq!(names(4), ["close"]);
-        let all = |_| true;
-        assert_eq!(layout.level("agent", 64. + width(6), 64., None, width, all), 0);
-        assert_eq!(layout.level("agent", 64. + width(6) - 1., 64., None, width, all), 1);
-        assert_eq!(layout.level("agent", 64. + width(5) - 1., 64., None, width, all), 3);
-        assert_eq!(layout.level("agent", 10., 64., None, width, all), 4);
+        assert_eq!(layout.level("agent", 64. + width(6), 64., None, width), 0);
+        assert_eq!(layout.level("agent", 64. + width(6) - 1., 64., None, width), 1);
+        assert_eq!(layout.level("agent", 64. + width(5) - 1., 64., None, width), 3);
+        assert_eq!(layout.level("agent", 10., 64., None, width), 4);
         // A pinned control is drawn at every level and counts toward the width.
         assert_eq!(layout.bar("agent", 4, Some(Control::Pop)).iter().map(|c| c.id()).collect::<Vec<_>>(), ["pop", "close"]);
-        assert_eq!(layout.level("agent", 64. + width(6), 64., Some(Control::Pop), width, all), 1);
+        assert_eq!(layout.level("agent", 64. + width(6), 64., Some(Control::Pop), width), 1);
         // Every other control is in the ⋯ menu until the person moves it.
-        for control in [Control::Browser, Control::SwitchView, Control::Conversations, Control::Info, Control::Pop, Control::Background] {
-            assert_eq!(layout.placement(control, "agent"), Placement::Menu, "{control:?}");
+        for control in [Control::Info, Control::Pop, Control::Background] {
+            assert_eq!(layout.placement(control), Placement::Menu, "{control:?}");
         }
-        assert!(layout.in_menu(Control::Browser, "browser", 0) && !layout.in_bar(Control::Browser, "browser", 0));
         assert!(layout.in_menu(Control::Duplicate, "agent", 3), "a narrow header offers duplicate in the menu");
     }
 
     #[test]
-    fn the_menu_offers_what_the_bar_dropped_or_the_person_moved_and_off_is_in_neither() {
+    fn one_choice_holds_for_every_kind_and_off_is_in_neither() {
         let mut layout = Layout::default();
-        layout.set(Control::Pop, "terminal", Placement::Bar);
-        assert!(layout.in_bar(Control::Pop, "terminal", 0) && !layout.in_menu(Control::Pop, "terminal", 0));
-        assert!(layout.in_menu(Control::Pop, "terminal", 1));
-        assert!(!layout.in_menu(Control::Conversations, "terminal", 4));
-        layout.set(Control::Zoom, "terminal", Placement::Menu);
-        layout.set(Control::Info, "terminal", Placement::Off);
-        assert!(!layout.in_bar(Control::Zoom, "terminal", 0) && layout.in_menu(Control::Zoom, "terminal", 0));
-        assert!(!layout.in_bar(Control::Info, "terminal", 0) && !layout.in_menu(Control::Info, "terminal", 4));
-        // Another kind keeps its own layout.
-        assert!(layout.in_bar(Control::Zoom, "agent", 0));
-        // Choosing a control's default removes the choice.
-        layout.set(Control::Zoom, "terminal", Placement::Bar);
-        layout.set(Control::Pop, "terminal", Placement::Menu);
-        assert_eq!(layout.choices["terminal"].len(), 1);
-        layout.reset("terminal");
+        layout.set(Control::Pop, Placement::Bar);
+        for kind in ["terminal", "agent", "web", "browser", "files", "empty", "unknown"] {
+            assert!(layout.in_bar(Control::Pop, kind, 0) && !layout.in_menu(Control::Pop, kind, 0), "{kind}");
+            assert!(layout.in_menu(Control::Pop, kind, 1), "{kind}");
+        }
+        layout.set(Control::Zoom, Placement::Menu);
+        layout.set(Control::Info, Placement::Off);
+        assert!(!layout.in_bar(Control::Zoom, "terminal", 0) && layout.in_menu(Control::Zoom, "agent", 0));
+        assert!(!layout.in_bar(Control::Info, "terminal", 0) && !layout.in_menu(Control::Info, "files", 4) && layout.is_off(Control::Info));
+        // Choosing a control's default removes the choice; reset removes them all.
+        layout.set(Control::Zoom, Placement::Bar);
+        assert_eq!(layout.choices.len(), 2);
+        layout.reset();
         assert!(layout.choices.is_empty());
     }
 
     #[test]
-    fn the_layout_reads_back_the_swift_form_and_skips_what_it_does_not_know() {
+    fn the_layout_reads_back_what_it_wrote_and_a_per_kind_file_reads_as_defaults() {
         let mut layout = Layout::default();
-        layout.set(Control::SplitDown, "web", Placement::Off);
-        layout.set(Control::Conversations, "agent", Placement::Bar);
+        layout.set(Control::SplitDown, Placement::Off);
+        layout.set(Control::Pop, Placement::Bar);
         let text = layout.json().to_string();
-        assert_eq!(text, r#"{"choices":{"agent":{"conversations":"bar"},"web":{"splitDown":"off"}}}"#);
+        assert_eq!(text, r#"{"choices":{"pop":"bar","splitDown":"off"}}"#);
         assert_eq!(Layout::parse(&text), layout);
-        let read = Layout::parse(r#"{"choices":{"web":{"splitDown":"off","teleport":"menu","zoom":"sideways"}}}"#);
-        assert_eq!(read.choices["web"].len(), 1);
+        let read = Layout::parse(r#"{"choices":{"splitDown":"off","teleport":"menu","zoom":"sideways"}}"#);
+        assert_eq!(read.choices.len(), 1);
+        // The per-kind shape an earlier client wrote is not read.
+        assert_eq!(Layout::parse(r#"{"choices":{"agent":{"conversations":"bar","zoom":"menu"},"web":{"splitDown":"off"}}}"#), Layout::default());
         assert_eq!(Layout::parse("not json"), Layout::default());
         assert_eq!(kind_name("agent"), "agent");
         assert_eq!(kind_name("future-kind"), "unknown");

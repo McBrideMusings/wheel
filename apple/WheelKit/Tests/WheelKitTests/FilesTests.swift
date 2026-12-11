@@ -29,3 +29,7 @@ import Testing
     #expect(panes[0].kind.files?.root == "/w" && panes[0].kind.files?.file == nil)
     #expect(panes[1].kind.files?.file == "/w/a.txt")
 }
+
+@Test func aFilesPaneRootChangeEncodesItsPaneAndPath() throws {
+    #expect(try ClientMsg.fsSetRoot(req: 4, pane: "p1", path: "..").json() == #"{"op":"fs_set_root","pane":"p1","path":"..","req":4}"#)
+}

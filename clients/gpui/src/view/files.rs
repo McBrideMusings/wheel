@@ -44,6 +44,10 @@ pub struct FilesState {
     pub(super) opened: super::open_file::Opened,
     /// A close's Save: the panes still saving, and the step to run once each has saved.
     then: Option<(Vec<String>, super::commands::Pending)>,
+    /// The path bar being edited: the pane and the draft.
+    pub(super) path_edit: Option<(String, String)>,
+    /// `fs_set_root` requests by id: the pane asked.
+    roots: HashMap<u64, String>,
 }
 
 impl FilesState {
@@ -55,6 +59,7 @@ impl FilesState {
     pub fn reconnected(&mut self) {
         self.connection += 1;
         self.lists.clear();
+        self.roots.clear();
         // A close waiting on a save the old connection carried is dropped, so a later save never runs it.
         self.then = None;
         for pane in self.panes.values_mut() {
@@ -78,6 +83,8 @@ pub struct FilesPane {
     listings: HashMap<String, Vec<FsEntry>>,
     /// Why a folder could not be listed.
     errors: HashMap<String, String>,
+    /// Why wheeld refused the folder the path bar asked for.
+    path_error: Option<String>,
     expanded: BTreeSet<String>,
     tree: Option<gpui::Entity<TreeState>>,
     /// The tree's items need building again from `listings` and `expanded`.
@@ -412,6 +419,9 @@ impl Client {
             .filter_map(|l| l.files.clone().map(|(root, file)| (l.id.clone(), root, file)))
             .collect();
         self.files.panes.retain(|id, _| shown.iter().any(|(s, _, _)| s == id));
+        if self.files.path_edit.as_ref().is_some_and(|(pane, _)| !self.files.panes.contains_key(pane)) {
+            self.files.path_edit = None;
+        }
         let connection = self.files.connection;
         let up = self.link == Link::Up && self.server_has("fs_watch");
         // wheeld holds no editor text, so it learns which panes `wheel pane close` must refuse.
@@ -429,7 +439,7 @@ impl Client {
             let same = self.files.panes.get(&id).is_some_and(|p| p.root == root && p.file == file);
             if !same {
                 self.log(format!("files {id}: shows {root}{}", file.as_deref().map(|f| format!(" file {f}")).unwrap_or_default()));
-                self.files.panes.insert(id.clone(), FilesPane { root, file: file.clone(), watched: None, listings: HashMap::new(), errors: HashMap::new(), expanded: BTreeSet::new(), tree: None, tree_stale: true, open: None });
+                self.files.panes.insert(id.clone(), FilesPane { root, file: file.clone(), watched: None, listings: HashMap::new(), errors: HashMap::new(), path_error: None, expanded: BTreeSet::new(), tree: None, tree_stale: true, open: None });
             }
             if !up || self.files.panes.get(&id).is_some_and(|p| p.watched == Some(connection)) {
                 continue;
@@ -661,8 +671,78 @@ impl Client {
                 }
                 true
             }
+            ServerMsg::Ok { req } => {
+                let Some(pane) = self.files.roots.remove(req) else { return false };
+                self.files.path_edit = None;
+                if let Some(p) = self.files.panes.get_mut(&pane) {
+                    p.path_error = None;
+                }
+                self.log(format!("files {pane}: root changed"));
+                true
+            }
+            ServerMsg::Error { req: Some(req), message, .. } => {
+                let Some(pane) = self.files.roots.remove(req) else { return false };
+                self.log(format!("files {pane}: root refused: {message}"));
+                if let Some(p) = self.files.panes.get_mut(&pane) {
+                    p.path_error = Some(message.clone());
+                }
+                true
+            }
             _ => false,
         }
+    }
+
+    /// Ask wheeld to show `path` as the pane's folder: absolute, `~`, or read against the folder
+    /// shown now (`..` is up one). The pane changes when wheeld answers `ok` and the layout follows.
+    fn files_set_root(&mut self, pane: &str, path: &str) {
+        if !self.server_has("fs_set_root") {
+            if let Some(p) = self.files.panes.get_mut(pane) {
+                p.path_error = Some("This server cannot change a Files pane's folder; restart it to update.".into());
+            }
+            return;
+        }
+        let req = self.req();
+        self.files.roots.insert(req, pane.to_owned());
+        self.log(format!("files {pane}: set root {path:?}"));
+        self.send(&ClientMsg::FsSetRoot { req: Some(req), pane: pane.to_owned(), path: path.to_owned() });
+    }
+
+    /// The path bar's Up button: the folder above the pane's.
+    fn files_up(&mut self, pane: &str, _cx: &mut Context<Self>) {
+        self.files_set_root(pane, "..");
+    }
+
+    /// A press on the path: its text becomes a field holding the folder, ready to type over.
+    fn files_path_start(&mut self, pane: &str, _cx: &mut Context<Self>) {
+        let Some(p) = self.files.panes.get_mut(pane) else { return };
+        p.path_error = None;
+        self.files.path_edit = Some((pane.to_owned(), p.root.clone()));
+        self.native.focus("");
+    }
+
+    /// A key typed while `pane`'s path field is being edited: Return asks for the folder typed,
+    /// Escape puts the field away. Returns false when `pane` has no field open.
+    pub(super) fn files_path_key(&mut self, pane: &str, key: &str) -> bool {
+        let Some((editing, draft)) = self.files.path_edit.as_mut().filter(|(p, _)| p == pane) else { return false };
+        let editing = editing.clone();
+        match key {
+            "escape" => {
+                self.files.path_edit = None;
+                if let Some(p) = self.files.panes.get_mut(&editing) {
+                    p.path_error = None;
+                }
+            }
+            "enter" => {
+                let typed = draft.trim().to_owned();
+                if typed.is_empty() {
+                    self.files.path_edit = None;
+                } else {
+                    self.files_set_root(&editing, &typed);
+                }
+            }
+            _ => {}
+        }
+        true
     }
 
     /// A press on a tree row: a folder opens or closes, a file opens in the viewer.
@@ -1165,6 +1245,7 @@ impl Client {
 
     fn files_tree(&self, pane: &str, p: &FilesPane, (w, h): (f32, f32), cx: &mut Context<Self>) -> gpui::Div {
         let col = div().w(px(w)).h(px(h)).flex_none().flex().flex_col().border_r_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).text_size(px(12.5));
+        let col = col.child(self.files_path_bar(pane, p, cx));
         if let Some(error) = p.errors.get("") {
             return col.child(div().p_2().text_color(rgb(crate::racks::STOPPED)).child(error.clone()));
         }
@@ -1196,6 +1277,38 @@ impl Client {
                     });
                 }))
         }).size_full())
+    }
+
+    /// The tree's top: Up one folder, and the folder as text that a press turns into a field.
+    fn files_path_bar(&self, pane: &str, p: &FilesPane, cx: &mut Context<Self>) -> gpui::Div {
+        let editing = self.files.path_edit.as_ref().filter(|(edit, _)| edit == pane).map(|(_, draft)| draft.clone());
+        let name = if p.root.len() > 1 { p.root.clone() } else { "/".to_owned() };
+        let path = match editing {
+            Some(draft) => div().flex_1().min_w_0().overflow_hidden().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(self.field_element(&fields::FieldId::FilesPath(pane.to_owned()), &draft)).into_any_element(),
+            None => {
+                let key = pane.to_owned();
+                div().id(gpui::ElementId::Name(format!("files-path-{pane}").into())).relative().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().cursor_text()
+                    .text_color(rgb(crate::racks::TEXT_SECONDARY))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.focus_pane(&key);
+                        this.files_path_start(&key, cx);
+                        cx.notify();
+                    }))
+                    .child(name)
+                    .child(recorded(pane, "files-path", &self.controls))
+                    .into_any_element()
+            }
+        };
+        let mut bar = div().flex_none().flex().flex_col().border_b_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).child(
+            div().h(px(BAR_H)).px_2().flex().items_center().gap_2().text_xs()
+                .child(self.files_button(pane, "files-up", "↑", p.root.len() > 1, cx, Self::files_up))
+                .child(path),
+        );
+        if let Some(error) = &p.path_error {
+            bar = bar.child(div().px_2().pb_1().text_xs().text_color(rgb(crate::racks::STOPPED)).child(error.clone()));
+        }
+        bar
     }
 
     fn files_viewer(&self, pane: &str, p: &FilesPane, (w, h): (f32, f32), cx: &mut Context<Self>) -> gpui::Div {
@@ -1318,7 +1431,8 @@ impl Client {
         serde_json::json!({
             "root": p.root, "file": p.file, "watched": p.watched == Some(self.files.connection),
             "listings": p.listings.iter().map(|(dir, entries)| (dir.clone(), entries.iter().map(|e| serde_json::json!({"name": e.name, "kind": match e.kind { FsKind::Dir => "dir", FsKind::File => "file", FsKind::Other => "other" }, "size": e.size})).collect::<serde_json::Value>())).collect::<serde_json::Map<_, _>>(),
-            "errors": p.errors, "expanded": p.expanded,
+            "errors": p.errors, "expanded": p.expanded, "path_error": p.path_error,
+            "path_edit": self.files.path_edit.as_ref().filter(|(edit, _)| edit == pane).map(|(_, draft)| draft),
             "open": p.open.as_ref().map(|o| serde_json::json!({
                 "path": o.path, "shows": o.shows.name(), "error": match &o.shows { Shows::Failed(e) => Some(e.clone()), _ => None },
                 "language": o.language, "size": o.size, "etag": o.etag, "dirty": o.dirty, "read_only": o.read_only, "note": o.note,
