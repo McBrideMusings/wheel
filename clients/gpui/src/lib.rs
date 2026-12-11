@@ -1,5 +1,5 @@
 //! Wheel's GPUI client: a window over wheeld, drawn in Rust.
-pub use wheel_gpui_core::{applog, artifact_page, cards, chat_links, command_palette, composer, conversations, crash_guard, daemon, debug, dictation, earlier, focus, footer, grid_drop, header, layout, link_menu, markdown, menubar, motion, native, pairing, pane_header, pane_picker, perms, popped, procs, racks, running, server, servers, settings, sidebar, speech_models, speech_settings, spoken, strip, switcher, tab_icons, toasts, transcript, tray, view_pins, voice, windows};
+pub use wheel_gpui_core::{applog, artifact_page, cards, chat_links, command_palette, composer, conversations, crash_guard, daemon, debug, dictation, earlier, focus, footer, grid_drop, header, layout, link_menu, markdown, menubar, motion, native, pairing, pane_header, pane_mention, pane_picker, perms, popped, procs, racks, running, server, servers, settings, sidebar, speech_models, speech_settings, spoken, strip, switcher, tab_icons, toasts, transcript, tray, view_pins, voice, windows};
 pub mod actions;
 pub mod appkit;
 pub mod browser;
@@ -1045,7 +1045,7 @@ pub fn launch(cx: &mut App, endpoint: daemon::Endpoint, space: Option<String>, h
         r.closed = saved.closed.clone();
         r.placed = saved.placed();
     });
-    saved::start(cx, file, saved.restore, saved.badge_dock);
+    saved::start(cx, file, saved.restore, saved.badge_dock, saved.view_button);
     let opened = open_saved(cx, endpoint, space, hidden, &saved);
     if opened.is_err() {
         saved::stop();

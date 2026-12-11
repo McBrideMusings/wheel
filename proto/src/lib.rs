@@ -15,6 +15,7 @@ mod finder;
 #[cfg(feature = "hosts")]
 pub mod hosts;
 mod ops;
+pub mod pane_ref;
 #[cfg(feature = "tls")]
 pub mod net;
 #[cfg(feature = "pairing")]
@@ -1892,6 +1893,14 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pane: Option<String>,
     },
+    /// The bookmarks `[[bookmarks]]` tables define for `pane`: this machine's `wheel.toml` then the
+    /// pane's project's, a project entry with the same `url` replacing the machine's. Replies
+    /// `bookmarks`; the files are read on every request.
+    BookmarkLs {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        pane: String,
+    },
     /// A press of title-row button `id` in `space`: wheeld runs its `command` in the space's
     /// directory. Refused for an id with no command.
     TitleButtonPress {
@@ -3232,6 +3241,11 @@ pub enum ServerMsg {
         req: u64,
         path: String,
     },
+    /// The bookmarks `BookmarkLs` asked for.
+    Bookmarks {
+        req: u64,
+        bookmarks: Vec<BookmarkInfo>,
+    },
     /// The title-row buttons `TitleButtonLs` asked for.
     TitleButtons {
         req: u64,
@@ -3306,6 +3320,9 @@ pub enum ServerMsg {
         /// for any other pane.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         login: Option<PaneLogin>,
+        /// The block another agent reads to reach this pane ([`pane_ref::PaneRef::block`]).
+        #[serde(default)]
+        reference: String,
     },
     /// The panes of a `pane_running` that hold a running process; empty when closing them all
     /// stops nothing.
@@ -3497,6 +3514,7 @@ impl ServerMsg {
             | ServerMsg::Clients { req, .. }
             | ServerMsg::Started { req, .. }
             | ServerMsg::TitleButtons { req, .. }
+            | ServerMsg::Bookmarks { req, .. }
             | ServerMsg::Guidance { req, .. }
             | ServerMsg::GuidancePath { req, .. }
             | ServerMsg::PaneView { req, .. }
@@ -5119,6 +5137,14 @@ pub struct TitleButtonInfo {
     /// Whether a press runs something.
     pub has_command: bool,
     /// The file that set it: the project's, or this machine's when the project does not.
+    pub origin: SettingOrigin,
+}
+
+/// One `[[bookmarks]]` entry: a page the browser pane's ⋯ lists, and the file that set it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BookmarkInfo {
+    pub title: String,
+    pub url: String,
     pub origin: SettingOrigin,
 }
 

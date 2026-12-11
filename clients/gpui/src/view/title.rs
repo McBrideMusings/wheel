@@ -120,14 +120,18 @@ pub type Symbols = RefCell<HashMap<(String, u32, u32), Option<(Arc<Image>, f32, 
 /// An SF Symbol as an image AppKit drew, cached in `cache`; None for a name the system lacks.
 /// Every window and the menu bar's popover draw their symbols through this.
 pub fn symbol(cache: &Symbols, name: &str, size: f32, color: u32) -> Option<gpui::AnyElement> {
+    symbol_image(cache, name, size, color).map(|(image, w, h)| img(ImageSource::Image(image)).w(px(w)).h(px(h)).flex_none().into_any_element())
+}
+
+/// The image `symbol` draws, cached by name, size and colour, and its size.
+pub fn symbol_image(cache: &Symbols, name: &str, size: f32, color: u32) -> Option<(Arc<Image>, f32, f32)> {
     let key = (name.to_owned(), (size * 10.) as u32, color);
     let mut cache = cache.borrow_mut();
     let channel = |shift: u32| f64::from((color >> shift) & 255) / 255.;
-    let drawn = cache.entry(key).or_insert_with(|| {
+    cache.entry(key).or_insert_with(|| {
         crate::appkit::images::symbol(name, f64::from(size), [channel(16), channel(8), channel(0), 1.])
             .map(|(png, w, h)| (Arc::new(Image::from_bytes(ImageFormat::Png, png)), w as f32, h as f32))
-    });
-    drawn.as_ref().map(|(image, w, h)| img(ImageSource::Image(image.clone())).w(px(*w)).h(px(*h)).flex_none().into_any_element())
+    }).clone()
 }
 
 /// Program marks drawn as images, by glyph id and size in tenths of a point.
@@ -429,16 +433,18 @@ impl Client {
     /// program's colour (a terminal's or browser's own among them), or its kind's lettermark
     /// `letters` points tall on a raised surface. The title row's tabs, the pane header and the sidebar's tabs all draw it.
     pub(super) fn pane_tile(&self, tile: header::Tile, size: f32, radius: f32, letters: f32, cx: &App) -> gpui::Div {
-        let base = div().w(px(size)).h(px(size)).flex_none().rounded(px(radius)).flex().items_center().justify_center();
+        tile_div(&self.tile_art(tile, size, cx), size, radius, letters)
+    }
+
+    /// What a tile draws, made once and cloneable: the mark's image on the tile's colour, or its lettermark.
+    pub(super) fn tile_art(&self, tile: header::Tile, size: f32, cx: &App) -> TileArt {
         let glyph = match tile {
-            header::Tile::Letters(mark) => {
-                return base.bg(rgb(racks::SURFACE_RAISED)).text_size(px(letters)).font_weight(FontWeight::BOLD).text_color(rgb(racks::TEXT_PRIMARY)).child(mark);
-            }
+            header::Tile::Letters(mark) => return TileArt::Letters(mark),
             header::Tile::Glyph(g) => g,
         };
         let side = size * MARK_SHARE;
         let mark = match glyph.art {
-            tab_icons::Art::Symbol(name) => self.symbol(name, side, glyph.fg),
+            tab_icons::Art::Symbol(name) => symbol_image(&self.symbols, name, side, glyph.fg).map(|(image, w, h)| (TileImage::Png(image), w, h)),
             tab_icons::Art::Paths(shapes) => {
                 let mut cache = self.tiles.borrow_mut();
                 let drawn = cache.entry((glyph.id, (side * 10.) as u32)).or_insert_with(|| {
@@ -446,10 +452,10 @@ impl Client {
                         .inspect_err(|e| eprintln!("wheel-gpui: tile mark {} not drawn: {e}", glyph.id))
                         .ok()
                 });
-                drawn.as_ref().map(|image| img(ImageSource::Render(image.clone())).w(px(side)).h(px(side)).flex_none().into_any_element())
+                drawn.clone().map(|image| (TileImage::Render(image), side, side))
             }
         };
-        base.bg(rgb(glyph.bg)).children(mark)
+        TileArt::Glyph { bg: glyph.bg, mark }
     }
 
     /// A press on chrome that stands for the window's title bar: one press moves the window, a
@@ -1146,7 +1152,7 @@ mod tests {
     use super::*;
 
     fn group(key: &str, up: bool, sessions: &[&str]) -> crate::directory::Group {
-        crate::directory::Group { key: key.into(), name: key.to_uppercase(), color: Some("blue".into()), platform: "linux_amd64".into(), up, restarting: false, update: None, sessions: sessions.iter().map(|s| (s.to_string(), format!("{s} name"))).collect(), tabs: vec![] }
+        crate::directory::Group { key: key.into(), id: String::new(), name: key.to_uppercase(), color: Some("blue".into()), platform: "linux_amd64".into(), up, restarting: false, update: None, sessions: sessions.iter().map(|s| (s.to_string(), format!("{s} name"))).collect(), tabs: vec![] }
     }
 
     #[test]
@@ -1184,4 +1190,30 @@ mod tests {
         assert_eq!(tint(None), None);
     }
 
+}
+
+/// The image on a tile.
+#[derive(Clone)]
+pub enum TileImage {
+    Png(Arc<Image>),
+    Render(Arc<gpui::RenderImage>),
+}
+
+/// What a pane's tile draws, kept so a view built later can draw it again.
+#[derive(Clone)]
+pub enum TileArt {
+    Letters(&'static str),
+    Glyph { bg: u32, mark: Option<(TileImage, f32, f32)> },
+}
+
+/// A tile `size` points square with `radius` corners: its mark on the program's colour, or its lettermark `letters` points tall.
+pub fn tile_div(art: &TileArt, size: f32, radius: f32, letters: f32) -> gpui::Div {
+    let base = div().w(px(size)).h(px(size)).flex_none().rounded(px(radius)).flex().items_center().justify_center();
+    match art {
+        TileArt::Letters(mark) => base.bg(rgb(racks::SURFACE_RAISED)).text_size(px(letters)).font_weight(FontWeight::BOLD).text_color(rgb(racks::TEXT_PRIMARY)).child(*mark),
+        TileArt::Glyph { bg, mark } => base.bg(rgb(*bg)).children(mark.as_ref().map(|(image, w, h)| match image {
+            TileImage::Png(i) => img(ImageSource::Image(i.clone())).w(px(*w)).h(px(*h)).flex_none().into_any_element(),
+            TileImage::Render(i) => img(ImageSource::Render(i.clone())).w(px(*w)).h(px(*h)).flex_none().into_any_element(),
+        })),
+    }
 }

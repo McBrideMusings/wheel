@@ -69,8 +69,8 @@ impl AppState {
     pub async fn pane_info(
         &self,
         name: &str,
-    ) -> Result<(String, String, Vec<InfoField>, Option<PaneLogin>), String> {
-        let (pane, kind, pane_cwd, site) = {
+    ) -> Result<(String, String, Vec<InfoField>, Option<PaneLogin>, String), String> {
+        let (pane, kind, pane_cwd, site, pane_name) = {
             let spaces = self.spaces.lock().unwrap();
             let found = spaces.spaces.iter().find_map(|space| {
                 space_panes(space)
@@ -87,6 +87,10 @@ impl AppState {
                                 .pane_cwd(id)
                                 .map_or_else(crate::spaces::home_dir, str::to_string),
                             space.site_of(id),
+                            space.trees().find_map(|t| crate::authorship::leaf(t, id)).and_then(|n| match n {
+                                wheel_proto::Node::Pane { name, title, .. } => name.clone().or_else(|| title.clone()),
+                                _ => None,
+                            }),
                         )
                     })
             });
@@ -97,6 +101,10 @@ impl AppState {
             pane.clone(),
             "wheel pane … and wheel agent … take it",
         );
+        let agent_name = match &kind {
+            PaneKind::Agent { agent, .. } => Some(agent.clone()),
+            _ => None,
+        };
         let mut login = None;
         let (kind_name, fields) = match kind {
             PaneKind::Agent {
@@ -275,6 +283,14 @@ impl AppState {
             );
         }
         tracing::info!(pane = %pane, kind = kind_name, fields = fields.len(), "pane info");
-        Ok((pane, kind_name.into(), fields, login))
+        let reference = wheel_proto::pane_ref::PaneRef {
+            server_name: self.server_name(),
+            server_id: self.server_id().to_string(),
+            pane: pane.clone(),
+            agent: agent_name,
+            name: pane_name.unwrap_or_default(),
+        }
+        .block(kind_name);
+        Ok((pane, kind_name.into(), fields, login, reference))
     }
 }

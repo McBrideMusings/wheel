@@ -75,7 +75,7 @@ fn history(file: &Path, artifact: &str) -> Vec<ArtifactEvent> {
 }
 
 /// The leaf of `pane` in `node`'s tree.
-fn leaf<'a>(node: &'a Node, pane: &str) -> Option<&'a Node> {
+pub(crate) fn leaf<'a>(node: &'a Node, pane: &str) -> Option<&'a Node> {
     match node {
         Node::Pane { id, .. } => (id == pane).then_some(node),
         Node::Split { a, b, .. } => leaf(a, pane).or_else(|| leaf(b, pane)),

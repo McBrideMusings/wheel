@@ -60,10 +60,9 @@ pub fn fixed() -> Vec<Action> {
         action("background-pane", "Background Pane", None),
         action("copy-pane-image", "Copy Pane Image", None),
         action("pane-info", "Pane Info", None),
-        action("pane-conversations", "Conversations…", None),
         action("browser-back", "Browser Back", None),
         action("browser-forward", "Browser Forward", None),
-        action("browser-reload", "Browser Reload Page", None),
+        action("browser-reload", "Browser Reload", None),
         action("browser-home", "Browser Home", None),
         action("voice-here", "Move Voice to This Pane", None),
         action("pane-terminal", "Show a Terminal in This Pane", None),
@@ -114,7 +113,7 @@ pub fn shortcut_groups() -> Vec<(&'static str, Vec<String>)> {
         ("Spaces", spaces),
         ("Windows", ["new-session", "new-window", "close-window", "rename-window", "open-folder", "toggle-sidebar", "processes", "pin-on-top", "settings", "command-palette", "shortcuts"].map(String::from).to_vec()),
         ("Views", std::iter::once("mode-spaces".to_owned()).chain((1..=crate::view_pins::MAX).map(|n| format!("pin-{n}"))).chain(["mode-agents".to_owned()]).collect()),
-        ("Agent", vec!["switch-view".into(), "pane-conversations".into(), "voice-here".into()]),
+        ("Agent", vec!["switch-view".into(), "voice-here".into()]),
     ]
 }
 
@@ -139,9 +138,6 @@ pub fn shortcut_sheet(all: &[Action], keymap: &Keymap) -> Vec<(&'static str, Vec
 pub fn header_actions(control: crate::pane_header::Control) -> &'static [&'static str] {
     use crate::pane_header::Control;
     match control {
-        Control::Browser => &["browser-back", "browser-forward", "browser-reload", "browser-home"],
-        Control::SwitchView => &["switch-view"],
-        Control::Conversations => &["pane-conversations"],
         Control::Info => &["pane-info"],
         Control::SplitRight => &["split-right"],
         Control::SplitDown => &["split-down"],

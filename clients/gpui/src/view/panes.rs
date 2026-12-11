@@ -20,6 +20,20 @@ pub struct HeaderMenuItem {
 /// The width and row height the header menu draws with.
 pub const MENU_W: f32 = 300.0;
 pub const MENU_ROW_H: f32 = 22.0;
+/// The browser ⋯ popover's width and the height of its icon strip.
+const MORE_W: f32 = 214.0;
+const MORE_STRIP_H: f32 = 52.0;
+const MORE_ROW_H: f32 = 28.0;
+
+/// The glyph a ⋯ popover's icon strip draws for a navigation item, none for a row.
+fn more_strip_glyph(id: &str) -> Option<&'static str> {
+    match id {
+        "browser:forward" => Some("›"),
+        "browser:reload" => Some("↻"),
+        "browser:home" => Some("⌂"),
+        _ => None,
+    }
+}
 /// The side of one header button, the gap between two, and the glyph's size (D-Main: 22 pt
 /// buttons with 13 pt glyphs in `pane.chromeIcon`).
 const BUTTON: f32 = 22.0;
@@ -35,9 +49,8 @@ const DOT: f32 = 14.0;
 /// The title's ideal width: a header that would squeeze it below this drops controls instead.
 const TITLE_MIN: f32 = 64.0;
 
-/// The level a pane menu is opened at for the Browser controls' own menu: Back, Forward, Reload
-/// Page or Stop Loading, and Home (BrowserMenu). It is the level of Close, which no header reaches.
-pub const BROWSER_MENU: u8 = u8::MAX;
+/// The menu the browser row's ⋯ opens: only the controls a narrow row drops.
+pub const BROWSER_MORE: u8 = u8::MAX - 1;
 
 /// The agents whose conversation a pane shows either in a terminal or as a chat.
 const SWITCHABLE_AGENTS: [&str; 2] = ["claude", "codex"];
@@ -192,6 +205,23 @@ impl Client {
             _ => None,
         }
     }
+    /// The icon-only button floating at the top right of a pane body that has another view; none
+    /// when Settings hides it. It switches as `switch_view` does.
+    pub(super) fn view_float(&self, leaf: &Leaf, width: f32, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
+        let view = self.other_view(leaf).filter(|_| crate::saved::shows_view_button())?;
+        let symbol = if view == PaneView::Agent { "bubble.left.and.text.bubble.right" } else { "terminal" };
+        let pane = leaf.id.clone();
+        Some(div().id(gpui::ElementId::Name(format!("view-float-{pane}").into())).absolute().left(px(width - BUTTON - 10.)).top(px(TITLE + 6.)).w(px(BUTTON)).h(px(BUTTON)).rounded_md().flex().items_center().justify_center()
+            .bg(gpui::rgba(0x0000_0099)).cursor_pointer().hover(|s| s.bg(gpui::rgba(0x0000_00cc))).tooltip(crate::tooltip::tip(switch_title(view)))
+            .children(self.symbol(symbol, 12., crate::racks::TEXT_PRIMARY))
+            .child(crate::view::recorded(&pane, "view-float", &self.controls))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.focus_pane(&pane);
+                this.switch_view(&pane);
+                cx.notify();
+            })))
+    }
     /// Show `pane`'s conversation the other way (AppModel.switchView); a refusal shows above the grid.
     pub fn switch_view(&mut self, pane: &str) {
         let Some(view) = self.space_holding(pane).and_then(|s| s.shown().find(|l| l.id == pane)).and_then(|l| self.other_view(l)) else { return };
@@ -220,7 +250,7 @@ impl Client {
         let browser_items = |prefix: &str| {
             let state = self.browser_state(pane);
             let can = |f: fn(&crate::native::BrowserState) -> bool| state.is_some_and(f);
-            let reload = if state.is_some_and(|s| s.loading) { "Stop Loading" } else { "Reload Page" };
+            let reload = if state.is_some_and(|s| s.loading) { "Stop" } else { "Reload" };
             vec![
                 item("browser:back".into(), format!("{prefix}Back"), can(|s| s.can_go_back)),
                 item("browser:forward".into(), format!("{prefix}Forward"), can(|s| s.can_go_forward)),
@@ -228,28 +258,30 @@ impl Client {
                 item("browser:home".into(), format!("{prefix}Home"), true),
             ]
         };
-        if level == BROWSER_MENU {
-            return browser_items("");
+        if level == BROWSER_MORE {
+            // What a narrow row dropped (Forward, Reload or Stop, Home), then the actions that never fit on it.
+            let mut items = if self.browser_row_narrow(pane) { browser_items("").split_off(1) } else { vec![] };
+            items.push(item("browser:set-home".into(), "Set Current Page as Home".into(), self.browser_state(pane).is_some_and(|s| !s.url.is_empty())));
+            items.push(item("browser:open-external".into(), "Open in Default Browser".into(), self.browser_state(pane).is_some_and(|s| s.url.starts_with("http"))));
+            items.extend(self.bookmarks.get(pane).into_iter().flatten().enumerate().map(|(i, b)| item(format!("bookmark:{i}"), b.title.clone(), true)));
+            return items;
         }
         let mut items = vec![];
-        if leaf.kind == "browser" && layout.in_menu(Control::Browser, kind, level) {
-            items.extend(browser_items("Browser ▸ "));
-        }
-        for control in [Control::Conversations, Control::Info, Control::Screenshot, Control::Pop, Control::Background, Control::SwitchView, Control::Duplicate, Control::Zoom] {
+        for control in [Control::Info, Control::Screenshot, Control::Pop, Control::Background, Control::Duplicate, Control::Zoom] {
+            // The switch is always in the menu, whatever Settings says of the floating button.
+            if control == Control::Duplicate
+                && let Some(view) = self.other_view(&leaf)
+            {
+                items.push(item("switch-view".into(), switch_title(view).into(), true));
+            }
             if !layout.in_menu(control, kind, level) || self.pinned_control(pane) == Some(control) {
                 continue;
             }
             match control {
-                Control::Conversations if leaf.agent.is_some() => items.push(item("conversations".into(), "Conversations…".into(), true)),
                 Control::Info => items.push(item("info".into(), "Pane Info".into(), true)),
                 Control::Screenshot => items.push(item("screenshot".into(), "Copy Pane Image".into(), true)),
                 Control::Pop => items.push(item("pop".into(), "Pop out".into(), true)),
                 Control::Background => items.push(item("background".into(), "Background".into(), true)),
-                Control::SwitchView => {
-                    if let Some(view) = self.other_view(&leaf) {
-                        items.push(item("switch-view".into(), switch_title(view).into(), true));
-                    }
-                }
                 Control::Duplicate => items.push(item("duplicate".into(), "Duplicate".into(), true)),
                 Control::Zoom => {
                     let (enabled, zoomed) = self.zoom_button(pane);
@@ -264,8 +296,8 @@ impl Client {
         if known {
             for word in ["right", "left", "down", "up"] {
                 let off = match word {
-                    "right" => layout.is_off(Control::SplitRight, kind),
-                    "down" => layout.is_off(Control::SplitDown, kind),
+                    "right" => layout.is_off(Control::SplitRight),
+                    "down" => layout.is_off(Control::SplitDown),
                     _ => false,
                 };
                 if !off {
@@ -296,7 +328,7 @@ impl Client {
         items.push(item("rename".into(), "Rename Pane…".into(), self.server_has("pane_rename")));
         items.push(item("move-new-space".into(), "Move Pane to New Space".into(), true));
         items.push(item("move-new-little".into(), "Move Pane to New Little Window".into(), false));
-        if !layout.is_off(Control::Close, kind) {
+        if !layout.is_off(Control::Close) {
             items.push(item("close".into(), "Close Pane".into(), true));
         }
         items
@@ -332,12 +364,6 @@ impl Client {
             }
             "info" => self.toggle_pane_info(&pane),
             "screenshot" => self.copy_pane_image(&pane),
-            // The Browser controls button: its menu opens under the button, as BrowserMenu hangs from it.
-            "browser" => {
-                let at = self.header_button_frames(&pane).and_then(|f| f["browser"]["frame"].as_array().cloned()).map(|f| (f[0].as_f64().unwrap_or(0.) as f32, f[1].as_f64().unwrap_or(0.) as f32));
-                let (x, y) = at.unwrap_or((40., 40.));
-                self.open_pane_menu_at(&pane, x + BUTTON - MENU_W, y + BUTTON + 4., BROWSER_MENU);
-            }
             "browser:back" => self.browser_press(&pane, Press::Back),
             "browser:forward" => self.browser_press(&pane, Press::Forward),
             "browser:reload" => {
@@ -345,6 +371,26 @@ impl Client {
                 self.browser_press(&pane, if loading { Press::Stop } else { Press::Reload });
             }
             "browser:home" => self.browser_press(&pane, Press::Home),
+            bookmark if bookmark.starts_with("bookmark:") => {
+                let url = bookmark[9..].parse::<usize>().ok().and_then(|i| self.bookmarks.get(&pane)?.get(i)).map(|b| b.url.clone());
+                if let Some(url) = url {
+                    self.focus_pane(&pane);
+                    self.native.browser(&pane, "open", serde_json::json!({"text": url}));
+                }
+            }
+            "browser:open-external" => {
+                if let Some(url) = self.browser_state(&pane).map(|s| s.url.clone()).filter(|u| u.starts_with("http")) {
+                    self.log(format!("browser {pane}: open in default browser {url}"));
+                    if !self.hidden {
+                        crate::appkit::workspace::open_url_with(&url, "");
+                    }
+                }
+            }
+            "browser:set-home" => {
+                if let Some(url) = self.browser_state(&pane).map(|s| s.url.clone()).filter(|u| !u.is_empty()) {
+                    self.set_browser_home(&pane, &url);
+                }
+            }
             "close" => self.ask_close_pane(&pane),
             "rename" => self.begin_pane_rename(&pane),
             "push" => {
@@ -355,9 +401,6 @@ impl Client {
             "kind:shell" => self.ask_set_kind(&pane, NewPaneKind::Terminal),
             "kind:browser" => self.ask_set_kind(&pane, NewPaneKind::Browser),
             "kind:empty" => self.ask_set_kind(&pane, NewPaneKind::Empty),
-            "conversations" => {
-                self.open_conversations(&pane);
-            }
             "move-new-space" => self.send_layout(|req| ClientMsg::PaneMove { req: Some(req), pane, to: MoveTarget::NewSpace { name: None, focus: false } }),
             other => {
                 if let Some(agent) = other.strip_prefix("kind:agent:") {
@@ -407,6 +450,20 @@ impl Client {
         self.open_pane_menu_at(pane, x, y, level);
     }
     /// Open the menu `header_menu` lists for `level`, which may be `BROWSER_MENU`.
+    /// The browser row's ⋯, pressed at (`x`, `y`): its popover hangs under it, right-aligned.
+    pub fn open_browser_more(&mut self, pane: &str, x: f32, y: f32) {
+        if self.server_has("bookmark_ls") {
+            let req = self.req();
+            self.bookmark_reqs.insert(req, pane.to_owned());
+            self.send(&ClientMsg::BookmarkLs { req: Some(req), pane: pane.to_owned() });
+        }
+        self.open_pane_menu_at(pane, x - MORE_W + 13., y + 16., BROWSER_MORE);
+    }
+    /// Whether `pane`'s browser row is too narrow to draw Forward, Reload and Home.
+    fn browser_row_narrow(&self, pane: &str) -> bool {
+        let (leaves, _) = self.scene();
+        leaves.iter().find(|p| p.leaf.id == pane).is_some_and(|p| p.rect.w < crate::browser::FULL_WIDTH)
+    }
     fn open_pane_menu_at(&mut self, pane: &str, x: f32, y: f32, level: u8) {
         self.close_space_menu();
         self.message_menu = None;
@@ -423,11 +480,65 @@ impl Client {
         }
     }
     pub(super) fn pane_menu_height(&self, pane: &str, level: u8) -> f32 {
-        self.header_menu(pane, level).len() as f32 * MENU_ROW_H + 8.
+        let items = self.header_menu(pane, level);
+        if level == BROWSER_MORE {
+            let strip = items.iter().any(|i| more_strip_glyph(&i.id).is_some());
+            let marks = items.iter().any(|i| i.id.starts_with("bookmark:"));
+            return items.iter().filter(|i| more_strip_glyph(&i.id).is_none()).count() as f32 * MORE_ROW_H + if strip { MORE_STRIP_H + 8. } else { 0. } + if marks { 32. } else { 0. } + 16.;
+        }
+        items.len() as f32 * MENU_ROW_H + 8.
+    }
+    /// The browser ⋯ popover: an icon strip for the navigation buttons the row dropped, then rows.
+    fn browser_more_popover(&self, pane: &str, x: f32, y: f32, cx: &mut Context<Self>) -> gpui::Div {
+        let items = self.header_menu(pane, BROWSER_MORE);
+        let mut panel = div().absolute().left(px(x)).top(px(y)).w(px(MORE_W)).p(px(8.)).rounded_xl().bg(rgb(crate::racks::SURFACE_CONTROL)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).flex().flex_col().gap(px(2.)).text_xs()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        let strip: Vec<_> = items.iter().filter_map(|i| more_strip_glyph(&i.id).map(|g| (i, g))).collect();
+        if !strip.is_empty() {
+            let mut row = div().flex().gap(px(6.)).pb(px(8.)).mb(px(6.)).border_b_1().border_color(rgb(crate::racks::LINE_DIVIDER));
+            for (item, glyph) in strip {
+                let colour = if item.enabled { crate::racks::TEXT_PRIMARY } else { crate::racks::TEXT_TERTIARY };
+                let mut cell = div().flex_1().h(px(MORE_STRIP_H)).rounded_lg().bg(rgb(crate::racks::SURFACE_SELECTED)).flex().flex_col().items_center().justify_center().gap(px(2.)).text_color(rgb(colour))
+                    .child(div().text_sm().child(glyph)).child(div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(item.title.clone()));
+                if item.enabled {
+                    let (id, pane) = (item.id.clone(), pane.to_owned());
+                    cell = cell.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.choose_header_menu(&id, &pane);
+                        cx.notify();
+                    }));
+                }
+                row = row.child(cell);
+            }
+            panel = panel.child(row);
+        }
+        let mut heading_drawn = false;
+        for item in items.iter().filter(|i| more_strip_glyph(&i.id).is_none()) {
+            if item.id.starts_with("bookmark:") && !heading_drawn {
+                heading_drawn = true;
+                panel = panel.child(div().h(px(1.)).my(px(4.)).bg(rgb(crate::racks::LINE_DIVIDER)))
+                    .child(div().px(px(8.)).py(px(2.)).text_color(rgb(crate::racks::TEXT_TERTIARY)).child("BOOKMARKS"));
+            }
+            let colour = if item.enabled { crate::racks::TEXT_PRIMARY } else { crate::racks::TEXT_TERTIARY };
+            let mut row = div().h(px(MORE_ROW_H)).px(px(8.)).rounded_md().flex().items_center().whitespace_nowrap().overflow_hidden().text_color(rgb(colour)).child(item.title.clone());
+            if item.enabled {
+                let (id, pane) = (item.id.clone(), pane.to_owned());
+                row = row.cursor_pointer().hover(|s| s.bg(rgb(crate::racks::SURFACE_SELECTED))).on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.choose_header_menu(&id, &pane);
+                    cx.notify();
+                }));
+            }
+            panel = panel.child(row);
+        }
+        panel
     }
     /// The pane menu, anchored at the press that opened it.
     pub fn pane_menu_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let (pane, x, y, level) = self.pane_menu.clone()?;
+        if level == BROWSER_MORE {
+            return Some(self.browser_more_popover(&pane, x, y, cx));
+        }
         let mut list = div().absolute().left(px(x)).top(px(y)).w(px(MENU_W)).py(px(4.)).rounded_md().bg(rgb(crate::racks::SURFACE_CONTROL)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).flex().flex_col().text_xs()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         for item in self.header_menu(&pane, level) {
@@ -462,29 +573,18 @@ impl Client {
     }
     /// The level of a header `width` points wide over `leaf`.
     pub(super) fn header_level_for(&self, leaf: &Leaf, width: f32) -> u8 {
-        let drawn = |control: Control| control != Control::SwitchView || self.other_view(leaf).is_some();
-        self.header_layout.borrow().level(pane_header::kind_name(&leaf.kind), width - 2. * HEADER_PAD - DOT, TITLE_MIN, self.pinned_control(&leaf.id), buttons_width, drawn)
+        self.header_layout.borrow().level(pane_header::kind_name(&leaf.kind), width - 2. * HEADER_PAD - DOT, TITLE_MIN, self.pinned_control(&leaf.id), buttons_width)
     }
     /// The buttons `pane`'s header draws at `level`, left to right: the controls its kind's layout
     /// puts in the bar, the pane menu, then Close.
     pub fn header_buttons_at(&self, pane: &str, level: u8) -> Vec<HeaderButton> {
         let Some(leaf) = self.space_holding(pane).and_then(|s| s.shown().find(|l| l.id == pane)) else { return vec![] };
-        let (kind, has_agent, other_view) = (pane_header::kind_name(&leaf.kind), leaf.agent.is_some(), self.other_view(leaf));
+        let kind = pane_header::kind_name(&leaf.kind);
         let (zoom_enabled, zoomed) = self.zoom_button(pane);
         let popped = self.site_of(pane) == Some(PaneSite::Popped);
         let mut out = vec![];
         for control in self.header_layout.borrow().bar(kind, level, self.pinned_control(pane)) {
-            // The switch is drawn only for a pane with another view.
-            if control == Control::SwitchView && other_view.is_none() {
-                continue;
-            }
             out.push(match control {
-                Control::SwitchView => {
-                    let view = other_view.unwrap_or(PaneView::Agent);
-                    HeaderButton { id: control.id(), symbol: if view == PaneView::Agent { control.symbol() } else { "terminal" }, label: switch_title(view), enabled: true, on: false }
-                }
-                Control::Conversations => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Conversations", enabled: has_agent, on: false },
-                Control::Browser => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Browser controls", enabled: true, on: false },
                 Control::Screenshot => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Copy pane image", enabled: true, on: false },
                 Control::Info => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Pane info", enabled: true, on: false },
                 Control::SplitRight => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Split Right", enabled: true, on: false },
@@ -562,14 +662,14 @@ impl Client {
         }).collect()))
     }
     /// Settings › General › Pane header, and its debug route: place `control` for `kind`.
-    pub fn set_header_placement(&mut self, control: Control, kind: &str, placement: Placement) {
-        self.header_layout.borrow_mut().update(|l| l.set(control, kind, placement));
-        self.log(format!("pane header: {kind} {} -> {}", control.name(), placement.name()));
+    pub fn set_header_placement(&mut self, control: Control, placement: Placement) {
+        self.header_layout.borrow_mut().update(|l| l.set(control, placement));
+        self.log(format!("pane header: {} -> {}", control.name(), placement.name()));
         self.close_pane_menu();
     }
-    pub fn reset_header_layout(&mut self, kind: &str) {
-        self.header_layout.borrow_mut().update(|l| l.reset(kind));
-        self.log(format!("pane header: {kind} reset"));
+    pub fn reset_header_layout(&mut self) {
+        self.header_layout.borrow_mut().update(|l| l.reset());
+        self.log("pane header: reset".to_owned());
         self.close_pane_menu();
     }
 
@@ -618,6 +718,11 @@ impl Client {
     /// wheeld's answers to what the header sent: a split's new pane takes the focus.
     pub fn on_pane_reply(&mut self, message: &ServerMsg) -> bool {
         match message {
+            ServerMsg::Bookmarks { req, bookmarks } => {
+                let Some(pane) = self.bookmark_reqs.remove(req) else { return false };
+                self.bookmarks.insert(pane, bookmarks.clone());
+                true
+            }
             ServerMsg::Created { req, id, .. } if self.split_reqs.remove(req) => {
                 match self.duplicates.remove(req) {
                     Some(Duplicate::Agent(agent)) => self.send(&ClientMsg::PaneStart { req: None, pane: id.clone(), kind: wheel_proto::StartKind::Agent, message: None, agent: Some(agent), model: None, permission_mode: None, sandbox: None, dir: None }),

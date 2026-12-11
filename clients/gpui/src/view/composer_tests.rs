@@ -423,3 +423,122 @@ fn a_client_the_window_leaves_closes_its_cards_and_takes_only_its_own(cx: &mut T
         assert!(c.draft("a1").to_lowercase().contains("ours"), "this client's own dictation was dropped");
     }).unwrap();
 }
+
+/// Two servers in the directory: this one (`mac`) with the agent pane and a terminal, and `dev` with a terminal named build.
+fn with_servers(rig: &mut Rig) {
+    crate::directory::clear();
+    let endpoint = rig.window.update(&mut rig.cx, |c, _, _| c.endpoint.clone()).unwrap();
+    let group = |key: &str, id: &str, name: &str, platform: &str| crate::directory::Group { key: key.into(), id: id.into(), name: name.into(), color: None, platform: platform.into(), up: true, restarting: false, update: None, sessions: vec![], tabs: vec![] };
+    let space = |id: &str, root: Tree| Space { id: id.into(), name: id.into(), dirs: Default::default(), root, status: None, popped: vec![], backgrounded: vec![], frames: Default::default(), background: false, muted: false };
+    let mut shell = leaf("p2", "terminal", None);
+    shell.name = Some("shell".into());
+    let mut build = leaf("p9", "terminal", None);
+    build.name = Some("build".into());
+    let here = Tree::Split { id: "x".into(), horizontal: true, ratio: 0.5, a: Box::new(Tree::Pane(leaf("p1", "agent", Some("a1")))), b: Box::new(Tree::Pane(shell)) };
+    crate::directory::seed(group("local", "mac-id", "mac", "darwin_arm64"), endpoint.clone(), vec![space("s1", here)]);
+    crate::directory::seed(group("dev-key", "dev-id", "dev", "linux_amd64"), endpoint, vec![space("work", Tree::Pane(build))]);
+    rig.window.update(&mut rig.cx, |c, _, _| c.endpoint = c.endpoint.clone()).unwrap();
+}
+
+fn mention(rig: &mut Rig) -> Vec<String> {
+    rig.window.update(&mut rig.cx, |c, _, _| c.mention_matches("a1").map(|(rows, _)| rows.into_iter().map(|r| format!("{}/{}", r.server_id, r.pane)).collect()).unwrap_or_default()).unwrap()
+}
+
+#[gpui::test]
+fn an_at_lists_panes_across_servers_and_tab_makes_a_chip_that_sends_its_block_once(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    with_servers(&mut rig);
+    rig.typed("@");
+    assert_eq!(mention(&mut rig), ["mac-id/p1", "mac-id/p2"], "a bare @ lists this space, the agent first");
+    rig.typed("build dev");
+    assert_eq!(mention(&mut rig), ["dev-id/p9"]);
+    rig.keys("tab");
+    assert_eq!(rig.draft(), "[pane\u{a0}dev/p9] ");
+    rig.typed("and again [pane\u{a0}dev/p9] ok");
+    rig.keys("enter");
+    let sent = rig.messages().join("");
+    assert!(sent.contains("[pane dev/p9] and again [pane dev/p9] ok"), "{sent}");
+    assert_eq!(sent.matches("wheel-pane: dev dev-id p9").count(), 1, "one block for a pane named twice: {sent}");
+    assert!(sent.contains("term read p9"), "{sent}");
+}
+
+#[gpui::test]
+fn return_on_the_pane_list_takes_the_highlighted_pane_and_sends_nothing(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    with_servers(&mut rig);
+    rig.typed("@");
+    rig.keys("down enter");
+    assert_eq!(rig.draft(), "[pane\u{a0}mac/p2] ");
+    assert!(rig.messages().is_empty(), "nothing was sent");
+}
+
+#[gpui::test]
+fn a_clicked_chip_shows_its_pane_and_a_closed_pane_says_so(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    with_servers(&mut rig);
+    let r = |pane: &str| wheel_proto::pane_ref::PaneRef { server_name: "mac".into(), server_id: "mac-id".into(), pane: pane.into(), agent: None, name: "shell".into() };
+    let focused = rig.window.update(&mut rig.cx, |c, _, cx| {
+        c.spaces[0].root = Tree::Split { id: "x".into(), horizontal: true, ratio: 0.5, a: Box::new(Tree::Pane(leaf("p1", "agent", Some("a1")))), b: Box::new(Tree::Pane(leaf("p2", "terminal", None))) };
+        c.open_pane_ref(&r("p2"), cx);
+        c.focus.current.clone()
+    }).unwrap();
+    assert_eq!(focused.as_deref(), Some("p2"), "the pane has the keyboard");
+    let toasts = rig.window.update(&mut rig.cx, |c, _, cx| {
+        c.open_pane_ref(&r("p404"), cx);
+        c.toasts().into_iter().map(|t| t.text).collect::<Vec<_>>()
+    }).unwrap();
+    assert!(toasts.iter().any(|t| t == "shell is closed."), "{toasts:?}");
+}
+
+#[gpui::test]
+fn backspace_removes_a_chip_whole_and_leaves_the_text_before_it(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    with_servers(&mut rig);
+    rig.typed("see @build");
+    rig.keys("tab backspace backspace");
+    assert_eq!(rig.draft(), "see ");
+    rig.typed("x");
+    assert_eq!(rig.draft(), "see x", "the caret stayed where the chip was");
+}
+
+#[gpui::test]
+fn a_pasted_reference_block_collapses_to_a_chip(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    with_servers(&mut rig);
+    let block = wheel_proto::pane_ref::PaneRef { server_name: "dev".into(), server_id: "dev-id".into(), pane: "p9".into(), agent: None, name: "build".into() }.block("terminal");
+    rig.typed("look:\n");
+    rig.cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(block)));
+    rig.cx.dispatch_action(crate::main_menu::Paste);
+    rig.cx.update(|window, cx| window.draw(cx).clear());
+    assert_eq!(rig.draft(), "look:\n[pane\u{a0}dev/p9] ");
+    rig.typed("x");
+    assert_eq!(rig.draft(), "look:\n[pane\u{a0}dev/p9] x", "the caret is after the chip");
+    rig.keys("enter");
+    let sent = rig.messages().join("");
+    assert!(sent.contains("term read p9"), "{sent}");
+}
+
+#[gpui::test]
+fn an_at_word_that_matches_no_pane_goes_out_as_typed(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    with_servers(&mut rig);
+    rig.typed("read @README.md");
+    assert!(mention(&mut rig).is_empty());
+    let open = rig.window.update(&mut rig.cx, |c, _, _| c.mention_matches("a1").is_some()).unwrap();
+    assert!(open, "the list shows its No match row");
+    rig.keys("enter");
+    let sent = rig.messages().join("");
+    assert!(sent.contains("read @README.md") && !sent.contains("wheel-pane"), "{sent}");
+}
+
+#[gpui::test]
+fn escape_shuts_the_at_list_until_the_draft_changes(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    with_servers(&mut rig);
+    rig.typed("@sh");
+    assert_eq!(mention(&mut rig), ["mac-id/p2"]);
+    rig.keys("escape");
+    assert!(mention(&mut rig).is_empty());
+    rig.typed("e");
+    assert_eq!(mention(&mut rig), ["mac-id/p2"]);
+}

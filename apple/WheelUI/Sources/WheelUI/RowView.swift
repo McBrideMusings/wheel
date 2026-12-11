@@ -149,7 +149,13 @@ public struct RowView: View {
 
 /// The person's message, drawn by `chat.message.style` and `.align`, with its send time under it
 /// when `chat.timestamps` is on.
+extension PaneChip: @retroactive Identifiable {
+    public var id: String { "\(serverId)/\(pane)" }
+}
+
 struct UserMessage: View {
+    @Environment(\.chatLinks) private var links
+    @State private var closedChip: PaneChip?
     @Environment(\.chatAppearance) private var look
     @Environment(\.colorScheme) private var colorScheme
     let chat: AgentChat
@@ -214,6 +220,40 @@ struct UserMessage: View {
         .frame(maxWidth: .infinity, alignment: right ? .trailing : .leading)
     }
 
+    /// `pieces` as one string: the text as written, each pane as its name on the accent tint, a link
+    /// carrying the pane's server and id.
+    private func chipText(_ pieces: [MessagePiece]) -> AttributedString {
+        var out = AttributedString()
+        for piece in pieces {
+            switch piece {
+            case let .text(text): out += AttributedString(text)
+            case let .pane(chip):
+                var label = AttributedString("\u{2009}\(chip.name.isEmpty ? chip.pane : chip.name)\u{2009}")
+                var url = URLComponents()
+                url.scheme = "wheel-pane"
+                url.host = "show"
+                url.queryItems = [URLQueryItem(name: "server", value: chip.serverId), URLQueryItem(name: "pane", value: chip.pane)]
+                label.link = url.url
+                label.backgroundColor = Color.accentColor.opacity(0.2)
+                label.foregroundColor = .primary
+                out += label
+            }
+        }
+        return out
+    }
+
+    /// A tap on a chip: show its pane, or say it is closed.
+    private func openChip(_ url: URL, _ pieces: [MessagePiece]) -> OpenURLAction.Result {
+        guard url.scheme == "wheel-pane", let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              let pane = items.first(where: { $0.name == "pane" })?.value else { return .systemAction }
+        let server = items.first(where: { $0.name == "server" })?.value ?? ""
+        UILog.info("message \(row.id) of \(chat.name): pane chip \(server)/\(pane) tapped")
+        if links?.showPane(server, pane) != true {
+            closedChip = pieces.compactMap { if case let .pane(c) = $0, c.pane == pane, c.serverId == server { c } else { nil } }.first
+        }
+        return .handled
+    }
+
     /// The message inside its bubble: attached images first, as in Messages, then the words with
     /// the image paths left out, since the pictures stand for them.
     @ViewBuilder private var message: some View {
@@ -222,10 +262,23 @@ struct UserMessage: View {
         let content = VStack(alignment: look.messageAlign == .right ? .trailing : .leading, spacing: 6) {
             UserImages(chat: chat, id: row.id, paths: paths)
             if !words.isEmpty || paths.isEmpty {
-                Text(words)
-                    .font(look.body)
-                    .lineSpacing(look.lineSpacing(for: look.size))
-                    .selectableText(.plain(words), source: words, id: row.id, chat: chat, style: look.bodyProse)
+                if let pieces = messagePieces(text: words) {
+                    // The pane references the person picked draw as chips, each opening its pane.
+                    let drawn = chipText(pieces)
+                    Text(drawn)
+                        .font(look.body)
+                        .lineSpacing(look.lineSpacing(for: look.size))
+                        .environment(\.openURL, OpenURLAction { url in openChip(url, pieces) })
+                        .selectableText(.plain(String(drawn.characters)), source: words, id: row.id, chat: chat, style: look.bodyProse)
+                        .popover(item: $closedChip) { _ in
+                            Text("This pane is closed.").font(look.body).padding(10).presentationCompactAdaptation(.popover)
+                        }
+                } else {
+                    Text(words)
+                        .font(look.body)
+                        .lineSpacing(look.lineSpacing(for: look.size))
+                        .selectableText(.plain(words), source: words, id: row.id, chat: chat, style: look.bodyProse)
+                }
             }
         }
         let tight = !paths.isEmpty && words.isEmpty

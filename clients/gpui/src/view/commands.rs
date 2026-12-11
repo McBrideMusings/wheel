@@ -142,10 +142,9 @@ impl Client {
             other if header_item(other).is_some() => {
                 let Some(leaf) = self.focused_leaf() else { return false };
                 let control = crate::pane_header::Control::ALL.into_iter().find(|c| crate::actions::header_actions(*c).contains(&other));
-                let applies = control.is_some_and(|c| c.applies(crate::pane_header::kind_name(&leaf.kind)));
+                let applies = control.map_or(other.starts_with("browser-") && leaf.kind == "browser", |c| c.applies(crate::pane_header::kind_name(&leaf.kind)));
                 let state = || self.browser_state(&leaf.id);
                 applies && match other {
-                    "pane-conversations" => leaf.agent.is_some(),
                     "browser-back" => state().is_some_and(|s| s.can_go_back),
                     "browser-forward" => state().is_some_and(|s| s.can_go_forward),
                     _ => true,
@@ -1108,7 +1107,6 @@ fn header_item(action: &str) -> Option<&'static str> {
         "background-pane" => "background",
         "copy-pane-image" => "screenshot",
         "pane-info" => "info",
-        "pane-conversations" => "conversations",
         "browser-back" => "browser:back",
         "browser-forward" => "browser:forward",
         "browser-reload" => "browser:reload",
