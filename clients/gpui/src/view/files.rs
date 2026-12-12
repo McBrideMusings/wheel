@@ -1528,7 +1528,7 @@ impl Client {
         serde_json::json!({
             "root": p.root, "file": p.file, "watched": p.watched == Some(self.files.connection),
             "listings": p.listings.iter().map(|(dir, entries)| (dir.clone(), entries.iter().map(|e| serde_json::json!({"name": e.name, "kind": match e.kind { FsKind::Dir => "dir", FsKind::File => "file", FsKind::Other => "other" }, "size": e.size})).collect::<serde_json::Value>())).collect::<serde_json::Map<_, _>>(),
-            "errors": p.errors, "expanded": p.expanded, "path_error": p.path_error,
+            "errors": p.errors, "expanded": p.expanded, "path_error": p.path_error, "tree_hidden": p.tree_hidden, "tree_w": p.tree_w,
             "path_edit": self.files.path_edit.as_ref().filter(|(edit, _)| edit == pane).map(|(_, draft)| draft),
             "open": p.open.as_ref().map(|o| serde_json::json!({
                 "path": o.path, "shows": o.shows.name(), "error": match &o.shows { Shows::Failed(e) => Some(e.clone()), _ => None },
