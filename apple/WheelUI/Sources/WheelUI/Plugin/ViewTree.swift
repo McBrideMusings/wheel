@@ -69,8 +69,8 @@ public final class ViewTree {
     public private(set) var root: ViewNode?
     /// The Modals with `presented` set, drawn over the pane.
     public private(set) var modals: [ViewNode] = []
-    /// Whether the view takes the pane's height itself (a frame-less Table, vertical List or height-less VideoStream), so the
-    /// pane has no ScrollView.
+    /// Whether the view takes the pane's height itself (a frame-less Table or vertical List, or a height-less WebView or
+    /// VideoStream), so the pane has no ScrollView.
     public private(set) var fillsPane = false
     /// Which nodes show hover feedback, and the pointer a check holds on one.
     @ObservationIgnored public let hover = PaneHoverProbe()
@@ -276,7 +276,8 @@ public final class ViewTree {
     }
 
     /// The view fills the pane, with no ScrollView around it, when it holds a node whose `frame` asks for `maxHeight =
-    /// "infinity"` or a Table or vertical List with no `frame` (that component scrolls itself). A node whose `frame` fixes a
+    /// "infinity"`, a Table or vertical List with no `frame` (that component scrolls itself), or a WebView or VideoStream
+    /// with no `height` and no `frame`. A node whose `frame` fixes a
     /// height (`height` or a numeric `maxHeight`), or a vertical `containerRelativeFrame`, bounds what it holds, so nothing
     /// inside it makes the pane fill.
     private static func fills(_ n: ViewNode) -> Bool {
@@ -287,7 +288,7 @@ public final class ViewTree {
         if relativeHeight || frames.contains(where: { $0["height"] != nil || $0["maxHeight"]?.numberValue != nil }) { return false }
         if frames.contains(where: { $0["maxHeight"]?.stringValue == "infinity" }) { return true }
         let scrolls = n.component == "Table" || (n.component == "List" && n.props["direction"]?.stringValue != "horizontal")
-            || (n.component == "VideoStream" && n.props["height"] == nil)
+            || (["WebView", "VideoStream"].contains(n.component) && n.props["height"] == nil)
         if scrolls, frames.isEmpty { return true }
         return n.parts.contains(where: fills)
     }

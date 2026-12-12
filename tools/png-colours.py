@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Count the pixels of a PNG that match each colour asked for, within a tolerance per channel.
 
-    tools/png-colours.py <file.png> <r,g,b> [<r,g,b> ...]
+    tools/png-colours.py [--rows] <file.png> <r,g,b> [<r,g,b> ...]
 
-Prints one line per colour: `r,g,b <count> of <total>`. Reads 8-bit RGB or RGBA PNGs with the
+Prints one line per colour: `r,g,b <count> of <total>`. With `--rows` first, prints instead
+`r,g,b rows <first> <last> of <height> width <width>`: the first and last pixel rows holding the
+colour (-1 -1 when none does). Reads 8-bit RGB or RGBA PNGs with the
 standard library only, so a check can run it with no image package installed.
 """
 import struct
@@ -51,16 +53,34 @@ def pixels(path):
             yield tuple(line[x * channels:x * channels + 3])
 
 
+def size(path):
+    width, height = struct.unpack(">II", open(path, "rb").read(24)[16:24])
+    return width, height
+
+
 def main():
-    path, wanted = sys.argv[1], [tuple(int(v) for v in arg.split(",")) for arg in sys.argv[2:]]
+    args = sys.argv[1:]
+    rows = args[:1] == ["--rows"]
+    if rows:
+        args = args[1:]
+    path, wanted = args[0], [tuple(int(v) for v in arg.split(",")) for arg in args[1:]]
+    width, height = size(path)
     counts, total = [0] * len(wanted), 0
+    spans = [[-1, -1] for _ in wanted]
     for px in pixels(path):
+        y = total // width
         total += 1
         for i, w in enumerate(wanted):
             if all(abs(p - q) <= TOLERANCE for p, q in zip(px, w)):
                 counts[i] += 1
-    for w, n in zip(wanted, counts):
-        print("%d,%d,%d %d of %d" % (*w, n, total))
+                if spans[i][0] < 0:
+                    spans[i][0] = y
+                spans[i][1] = y
+    for w, n, (first, last) in zip(wanted, counts, spans):
+        if rows:
+            print("%d,%d,%d rows %d %d of %d width %d" % (*w, first, last, height, width))
+        else:
+            print("%d,%d,%d %d of %d" % (*w, n, total))
 
 
 if __name__ == "__main__":

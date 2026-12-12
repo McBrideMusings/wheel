@@ -921,8 +921,13 @@ local function own_class(data, state)
                 put("AgentChat", nil, { pane = "p1", height = 120 }) },
         } },
         { "WebView", "WebView", {
-            { "url: an http or https address, height: points tall (default 320), as wide as it is offered; any other scheme shows a dashed note in place",
+            { "url: an http or https address, height: points tall, as wide as it is offered; any other scheme shows a dashed note in place",
                 put("WebView", nil, { url = "https://example.com", height = 220 }) },
+            { "No height: the WebView takes the height the rest of the pane leaves, as a frame-less Table does, so controls above or below it stay put. Here a Column 220 points tall holds a line of text and a WebView with no height, which takes the rest",
+                put("Column", {
+                    txt("controls above the page", "caption"),
+                    put("WebView", nil, { url = "https://example.com" }),
+                }, { spacing = 4, modifiers = { { frame = { height = 220 } } } }) },
             { "artifact: an artifact's name, resolved in this space as `wheel artifact` does (project, then machine); its page as a web pane shows it, reloading when its files change. \"gallery-sample\" is no artifact in most spaces, so wheeld's refusal shows in place; a space with that artifact shows its page",
                 put("WebView", nil, { artifact = "gallery-sample", height = 220 }) },
             { "height = \"content\" (artifact only): as tall as the page's document says it is (160 until it says), growing and shrinking with it; the page never scrolls inside it, so a scroll over it scrolls the pane. An embedded artifact's web view draws no background of its own: a page whose CSS sets none shows the pane under it",

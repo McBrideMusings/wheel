@@ -42,9 +42,10 @@ struct PaneEmbedView: View {
     }
 }
 
-/// `WebView{url, height?}`: WebKit's view of an http or https address, `height` points tall (default 320). Links inside it
-/// navigate in place and only to http or https; another `url` loads that address. An artifact's page with
-/// `height = "content"` is as tall as its document says it is and never scrolls inside itself.
+/// `WebView{url, height?}`: WebKit's view of an http or https address, `height` points tall, or with no `height` the
+/// height the rest of the pane leaves (as a height-less VideoStream, `ViewTree.fillsPane`). Links inside it navigate in
+/// place and only to http or https; another `url` loads that address. An artifact's page with `height = "content"` is as
+/// tall as its document says it is and never scrolls inside itself; any other `height` that is not a number is 320.
 struct PaneWebViewView: View {
     let node: ViewNode
     @Environment(\.paneEmbed) private var embed
@@ -54,7 +55,7 @@ struct PaneWebViewView: View {
         let raw = p["url"]?.stringValue ?? ""
         let artifact = p["artifact"]?.stringValue ?? ""
         let fits = !artifact.isEmpty && p["height"]?.stringValue == "content"
-        let height = fits ? (measured ?? EmbedSize.unmeasured) : (p["height"]?.numberValue ?? 320)
+        let height: Double? = fits ? (measured ?? EmbedSize.unmeasured) : p["height"] == nil ? nil : (p["height"]?.numberValue ?? 320)
         Group {
             if !artifact.isEmpty && !raw.isEmpty {
                 PaneEmbedNote(text: "WebView names both a url and an artifact")
@@ -69,8 +70,8 @@ struct PaneWebViewView: View {
         }
         .environment(\.embedFitsContent, fits)
         .onPreferenceChange(EmbedContentHeight.self) { h in if fits, let h { measured = h } }
-        .frame(maxWidth: .infinity)
-        .frame(height: height)
+        .frame(maxWidth: .infinity, maxHeight: height == nil ? .infinity : nil)
+        .frame(height: height.map { CGFloat($0) })
         .clipShape(Rectangle())
         .accessibilityIdentifier("pane.webview")
     }

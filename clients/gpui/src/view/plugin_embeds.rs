@@ -5,7 +5,7 @@
 //! (`PaneMapView`) an MKMapView; `ui.VideoStream` (`PaneVideoStreamView`, ADR-0053, wheel-4d1o.6)
 //! the live stream wheeld names a socket for (`plugin_stream`), played in its slot by
 //! `appkit::video_stream`. Each is as wide as it is offered and `height` tall (default 320; a Map
-//! at least 160; a VideoStream with none the height the pane leaves), or shows a note saying why it
+//! at least 160; a WebView or VideoStream with none the height the pane leaves), or shows a note saying why it
 //! shows nothing (`PaneEmbedNote` in WheelUI's `Embed.swift`). Everything an embed shows goes under
 //! its own key, `<host pane>#<node id>`: a terminal pane and agent body GPUI draws, or the native
 //! slot a WebView, Map or VideoStream is placed in on the embed's drawn rect, cut to the page's
@@ -944,8 +944,8 @@ impl Client {
 
 impl Draw<'_> {
     /// A Terminal, AgentChat, WebView, Map or VideoStream node: the body `sync_plugin_embeds` built,
-    /// as wide as it is offered and `height` tall (a Map at least 160, a VideoStream with no
-    /// `height` the height the pane leaves), recording where it drew so the next frame
+    /// as wide as it is offered and `height` tall (a Map at least 160, a WebView or VideoStream with
+    /// no `height` the height the pane leaves), recording where it drew so the next frame
     /// sizes the terminal or the agent to it, or places the native view on it.
     pub(super) fn embed(&self, n: &ViewNode, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
         let fits = fits_content(n);
@@ -988,10 +988,12 @@ impl Draw<'_> {
             }
         }, |_, _, _, _| ()).absolute().top_0().left_0().size_full();
         let frame = greedy(div().relative().flex().flex_col(), outer);
-        let frame = match (n.component.as_str(), n.number("height")) {
-            ("Map", _) => frame.min_h(px(MAP_HEIGHT)),
-            ("VideoStream", None) => frame.flex_1().min_h_0(),
-            _ => frame.h(px(height)),
+        let frame = if n.component == "Map" {
+            frame.min_h(px(MAP_HEIGHT))
+        } else if n.takes_height_itself() {
+            frame.flex_1().min_h_0()
+        } else {
+            frame.h(px(height))
         };
         frame.overflow_hidden().child(mark).child(body).into_any_element()
     }
