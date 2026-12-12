@@ -68,7 +68,7 @@ fn dictionary(pairs: &[(&NSString, &AnyObject)]) -> Retained<NSDictionary<NSStri
 fn frame(view: &WKWebView, done: impl FnOnce(Result<Retained<CGImage>, String>) + 'static) {
     let configuration = unsafe { WKSnapshotConfiguration::new(super::main_thread()) };
     unsafe { configuration.setSnapshotWidth(Some(&NSNumber::new_f64(view.bounds().size.width))) };
-    super::web::snapshot_image(view, Some(&configuration), move |r| {
+    super::web::snapshot_now(view, Some(&configuration), move |r| {
         done(r.and_then(|image: Retained<NSImage>| {
             let mut rect = objc2_foundation::NSRect::new(NSPoint::ZERO, image.size());
             unsafe { image.CGImageForProposedRect_context_hints(&mut rect, None, None) }.ok_or_else(|| "the snapshot has no bitmap".to_owned())

@@ -120,6 +120,11 @@ pub struct PluginHost {
     /// keep in proportion; and the divider press a drag moves from.
     pub(super) splits: HashMap<String, Vec<f32>>,
     split_press: Option<SplitPress>,
+    /// Each Table's column layout after a header drag (widths and order), by node id; the column
+    /// resize in progress; and the Table whose layout changed since its `columnsAction` last ran.
+    pub(super) cols: HashMap<String, super::plugin_controls::ColLayout>,
+    col_press: Option<ColPress>,
+    cols_dirty: Option<String>,
     /// Each drag or long-press gesture's press, by `<node id>#<modifier index>`.
     pub(super) presses: RefCell<HashMap<String, super::plugin_draw::Press>>,
     /// Each MagnifyGesture's pinch in progress, by `<node id>#<modifier index>`: the scale so far and where it began.
@@ -195,6 +200,15 @@ struct SplitPress {
     at: f32,
     sizes: Vec<f32>,
     mins: Vec<f32>,
+}
+
+/// A press on a Table column's resize handle: the table's node id, the column's key, the pointer's x and the
+/// column's drawn content width then.
+struct ColPress {
+    id: String,
+    key: String,
+    at: f32,
+    width: f32,
 }
 
 /// The child a ViewThatFits drew, at what width, and that child's height there.
@@ -368,6 +382,7 @@ impl PluginHost {
         self.tabs.retain(|id, _| tree.node(id).is_some());
         self.sorts.retain(|id, _| tree.node(id).is_some());
         self.splits.retain(|id, _| tree.node(id).is_some());
+        self.cols.retain(|id, _| tree.node(id).is_some());
         self.dates.retain(|id, _| tree.node(id).is_some_and(|n| n.component == "DateTimeInput"));
         self.anchors.retain(|id, _| tree.node(id).is_some());
         self.hovered.retain(|id| tree.node(id).is_some());
@@ -879,6 +894,50 @@ impl Client {
         let Some(p) = host.split_press.as_ref().filter(|p| p.id == id && p.divider == divider) else { return };
         let sizes = super::plugin_controls::split_drag(&p.sizes, divider, at - p.at, &p.mins);
         host.splits.insert(id.to_owned(), sizes);
+    }
+
+    /// A press at `at` on the resize handle of Table `id`'s column `key`: the drag that follows moves from the
+    /// column's content width as last drawn.
+    pub fn plugin_col_press(&mut self, pane: &str, id: &str, key: &str, at: f32) {
+        let controls = self.controls.borrow();
+        let drawn = controls.iter().rev().find(|c| c.agent == pane && c.id == format!("{id}#col:{key}")).map(|c| f32::from(c.bounds.size.width));
+        drop(controls);
+        let (Some(host), Some(w)) = (self.plugins.get_mut(pane), drawn) else { return };
+        host.col_press = Some(ColPress { id: id.to_owned(), key: key.to_owned(), at, width: w - 2. * super::plugin_controls::CELL_PAD });
+    }
+
+    /// The pointer at `at` while Table `id`'s column `key` is resized.
+    pub fn plugin_col_move(&mut self, pane: &str, id: &str, key: &str, at: f32) {
+        let Some(host) = self.plugins.get_mut(pane) else { return };
+        let Some(p) = host.col_press.as_ref().filter(|p| p.id == id && p.key == key) else { return };
+        let width = (p.width + at - p.at).max(super::plugin_controls::COL_MIN);
+        let layout = super::plugin_controls::layout_of(host, id);
+        host.cols.insert(id.to_owned(), layout.sized(key, width));
+        host.cols_dirty = Some(id.to_owned());
+    }
+
+    /// Column `key` of Table `id` dropped on column `onto`, `shown` being the columns as drawn: the order the
+    /// Table now draws.
+    pub fn plugin_col_drop(&mut self, pane: &str, id: &str, key: &str, onto: &str, shown: &[String], cx: &mut App) {
+        let Some(host) = self.plugins.get_mut(pane) else { return };
+        let layout = super::plugin_controls::layout_of(host, id);
+        host.cols.insert(id.to_owned(), layout.moved(shown, key, onto));
+        host.cols_dirty = Some(id.to_owned());
+        self.plugin_cols_done(pane, cx);
+    }
+
+    /// The end of a column drag: the page's `columnsAction` hears the layout when it changed.
+    pub fn plugin_cols_done(&mut self, pane: &str, cx: &mut App) {
+        let Some(host) = self.plugins.get_mut(pane) else { return };
+        host.col_press = None;
+        let Some(id) = host.cols_dirty.take() else { return };
+        let Some(n) = host.pane.tree.node(&id) else { return };
+        let action = n.action("columnsAction");
+        if action.is_empty() {
+            return;
+        }
+        let context = super::plugin_controls::layout_of(host, &id).json();
+        self.plugin_raise(pane, &id, "columnsAction", &context, cx);
     }
 
     /// A header click on Table `id`'s column `key`: the page sorts when it has a `sortAction`,

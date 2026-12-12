@@ -199,6 +199,30 @@ pub fn grow(ptr: *mut c_void, from: [f64; 4], point: [f64; 2], still: bool) -> b
     true
 }
 
+/// Put the window holding `view` on screen where nobody sees it or reaches it, as WebKit's test
+/// runner puts its pages: fully clear, deaf to the pointer, out of the window cycle and Mission
+/// Control, behind every window, past every screen's right edge, and never key or the app active.
+/// WebKit counts a page in a window never ordered on screen as hidden and gives it no animation
+/// frames, so a WebGL or canvas page drawn alone for a shot would draw nothing. False with no window.
+pub fn run_unseen(ptr: *mut c_void) -> bool {
+    let Some(view) = view(ptr) else { return false };
+    later(view, |_, window, mtm| {
+        window.setAlphaValue(0.);
+        window.setIgnoresMouseEvents(true);
+        window.setHasShadow(false);
+        window.setExcludedFromWindowsMenu(true);
+        // Transient: hidden by Mission Control (NSWindow.h allows one of Managed, Transient and Stationary).
+        window.setCollectionBehavior(NSWindowCollectionBehavior::Transient | NSWindowCollectionBehavior::IgnoresCycle);
+        let right = NSScreen::screens(mtm).iter().map(|s| s.frame().origin.x + s.frame().size.width).fold(0., f64::max);
+        let far = NSPoint::new(right + 10_000., 0.);
+        window.setFrameOrigin(far);
+        window.orderBack(None);
+        // Ordering in may pull a titled window back onto a screen; a move afterwards is never constrained.
+        window.setFrameOrigin(far);
+    });
+    true
+}
+
 /// The title row's pin: the window floats over every other while it is on. Whether it floats now.
 pub fn pin(ptr: *mut c_void, on: bool) -> bool {
     let Some(view) = view(ptr) else { return false };
@@ -223,7 +247,7 @@ mod tests {
     fn a_null_view_does_nothing() {
         let null = std::ptr::null_mut();
         assert_eq!(frame(null), None);
-        assert!(!move_to(null, [0., 0.]) && !fit(null, None, None) && !pin(null, true) && !grow(null, [0.; 4], [0., 0.], true));
+        assert!(!move_to(null, [0., 0.]) && !fit(null, None, None) && !pin(null, true) && !run_unseen(null) && !grow(null, [0.; 4], [0., 0.], true));
     }
 }
 
