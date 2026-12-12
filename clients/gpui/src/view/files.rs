@@ -6,7 +6,7 @@ use super::*;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::list::ListItem;
 use gpui_component::tree::{tree, TreeItem, TreeState};
-use gpui::Focusable as _;
+use gpui::{img, Focusable as _, ImageSource};
 use std::collections::BTreeSet;
 use std::time::Instant;
 use std::cell::Cell;
