@@ -1256,7 +1256,7 @@ final class PhoneModel {
 
     /// Hold a `FilesPaneModel` for each Files pane in the layout, and let go of the rest.
     private func syncFilesPanes() {
-        var wanted: [String: (root: String, file: String?)] = [:]
+        var wanted: [String: (root: String, file: String?, free: Bool)] = [:]
         for space in spaces {
             for pane in space.allPanes {
                 // A mirror shows its source's files, which wheeld knows by the source's id.
@@ -1264,10 +1264,10 @@ final class PhoneModel {
             }
         }
         for (pane, files) in filesPanes {
-            if let want = wanted[pane] { files.moved(root: want.root, file: want.file) } else { filesPanes[pane] = nil }
+            if let want = wanted[pane] { files.moved(root: want.root, file: want.file, free: want.free) } else { filesPanes[pane] = nil }
         }
         for (pane, want) in wanted where filesPanes[pane] == nil {
-            let files = FilesPaneModel(pane: pane, root: want.root, file: want.file, client: { [weak self] in
+            let files = FilesPaneModel(pane: pane, root: want.root, file: want.file, free: want.free, client: { [weak self] in
                 guard let self, case .connected = self.connection else { return nil }
                 return self.client
             }, files: { [weak self] in

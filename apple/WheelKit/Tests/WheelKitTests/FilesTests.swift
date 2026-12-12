@@ -28,6 +28,13 @@ import Testing
     let panes = try JSONDecoder().decode(Node.self, from: Data(json.utf8)).panes
     #expect(panes[0].kind.files?.root == "/w" && panes[0].kind.files?.file == nil)
     #expect(panes[1].kind.files?.file == "/w/a.txt")
+    #expect(panes[0].kind.files?.free == false)
+}
+
+@Test func aFilesPaneOpenedWithBrowseIsFree() throws {
+    let json = #"{"node":"pane","id":"p1","kind":"files","root":"/w","free":true}"#
+    let pane = try JSONDecoder().decode(Node.self, from: Data(json.utf8)).panes[0]
+    #expect(pane.kind.files?.free == true)
 }
 
 @Test func aFilesPaneRootChangeEncodesItsPaneAndPath() throws {

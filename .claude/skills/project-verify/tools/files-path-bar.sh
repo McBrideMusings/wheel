@@ -20,7 +20,7 @@ launch_app
 check "the app connects" wait_st '.connection == "connected"' 20
 
 # One command from the pane's own folder.
-N="$(cd "$D" && w pane open "$P" right --dir .)"
+N="$(cd "$D" && w pane open "$P" right --dir . --browse)"
 [ -n "$N" ] || fail "pane open printed no pane id"
 F=".panes[\"$N\"].files"
 check "the new pane is a Files pane on the folder" wait_st "$F.root | endswith(\"/proj\")" 20
@@ -69,6 +69,12 @@ app_key enter >/dev/null
 check "a file shows an error" wait_st "$F.path_error | test(\"not a folder\")" 10
 eq "the root still did not move" "$(root)" "$START/other"
 app_key escape >/dev/null
+
+# A pane opened without --browse has no path bar (wheeld's refusal is `pane_open_makes_a_files_pane_and_fs_set_root_moves_its_folder`).
+L="$(cd "$D" && w pane open "$N" down --dir .)"
+FL=".panes[\"$L\"].files"
+check "the fixed pane lists its folder" wait_st "$FL.listings[\"\"] | length > 0" 20
+eq "the fixed pane draws no path bar" "$(st "$FL.frames[\"files-path\"] // \"none\"")" none
 
 # It survives a restart of the client: the root is the pane's, held by wheeld.
 eq "wheeld holds the root" "$(w status --json | grep -c "\"$START/other\"" | sed 's/^[1-9].*/yes/')" yes

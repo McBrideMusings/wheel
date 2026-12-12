@@ -362,11 +362,12 @@ public enum PaneKind: Sendable, Equatable {
 
     /// The folder a Files pane serves and, for a one-file pane, the file under it (`kind = "files"`,
     /// ADR-0068), which this build carries as `unknown` with its fields; nil for any other pane.
-    /// Both are absolute paths on the pane's wheeld.
-    public var files: (root: String, file: String?)? {
+    /// Both are absolute paths on the pane's wheeld. `free` is whether the pane may change its folder.
+    public var files: (root: String, file: String?, free: Bool)? {
         guard case let .unknown("files", raw) = self, case let .string(root)? = raw["root"] else { return nil }
-        if case let .string(file)? = raw["file"] { return (root, file) }
-        return (root, nil)
+        let free = raw["free"] == .bool(true)
+        if case let .string(file)? = raw["file"] { return (root, file, free) }
+        return (root, nil, free)
     }
 
     /// The pane a mirror pane draws (`kind = "mirror"`), which this build carries as `unknown`

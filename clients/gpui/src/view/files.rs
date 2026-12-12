@@ -75,6 +75,8 @@ impl FilesState {
 
 pub struct FilesPane {
     root: String,
+    /// The pane may change its folder: it shows the path bar.
+    free: bool,
     /// A one-file pane's file, relative to `root`.
     file: Option<String>,
     /// The connection `fs_watch` and the first listing were sent on.
@@ -414,11 +416,11 @@ impl Client {
     /// Keep a state for every Files pane the spaces hold, the tray's included so a pane put away
     /// keeps its unsaved edits; on a new connection list each one's folder and watch it.
     pub(super) fn tick_files(&mut self, cx: &mut Context<Self>) {
-        let shown: Vec<(String, String, Option<String>)> = self.spaces.iter().flat_map(|s| s.all())
+        let shown: Vec<(String, String, Option<String>, bool)> = self.spaces.iter().flat_map(|s| s.all())
             .filter(|l| l.kind == "files")
-            .filter_map(|l| l.files.clone().map(|(root, file)| (l.id.clone(), root, file)))
+            .filter_map(|l| l.files.clone().map(|(root, file, free)| (l.id.clone(), root, file, free)))
             .collect();
-        self.files.panes.retain(|id, _| shown.iter().any(|(s, _, _)| s == id));
+        self.files.panes.retain(|id, _| shown.iter().any(|(s, _, _, _)| s == id));
         if self.files.path_edit.as_ref().is_some_and(|(pane, _)| !self.files.panes.contains_key(pane)) {
             self.files.path_edit = None;
         }
@@ -434,12 +436,12 @@ impl Client {
                 self.files.dirty_sent = Some((connection, dirty));
             }
         }
-        for (id, root, file) in shown {
+        for (id, root, file, free) in shown {
             let file = file.map(|f| f.strip_prefix(&format!("{root}/")).map(str::to_owned).unwrap_or(f));
-            let same = self.files.panes.get(&id).is_some_and(|p| p.root == root && p.file == file);
+            let same = self.files.panes.get(&id).is_some_and(|p| p.root == root && p.file == file && p.free == free);
             if !same {
                 self.log(format!("files {id}: shows {root}{}", file.as_deref().map(|f| format!(" file {f}")).unwrap_or_default()));
-                self.files.panes.insert(id.clone(), FilesPane { root, file: file.clone(), watched: None, listings: HashMap::new(), errors: HashMap::new(), path_error: None, expanded: BTreeSet::new(), tree: None, tree_stale: true, open: None });
+                self.files.panes.insert(id.clone(), FilesPane { root, free, file: file.clone(), watched: None, listings: HashMap::new(), errors: HashMap::new(), path_error: None, expanded: BTreeSet::new(), tree: None, tree_stale: true, open: None });
             }
             if !up || self.files.panes.get(&id).is_some_and(|p| p.watched == Some(connection)) {
                 continue;
@@ -1245,13 +1247,16 @@ impl Client {
 
     fn files_tree(&self, pane: &str, p: &FilesPane, (w, h): (f32, f32), cx: &mut Context<Self>) -> gpui::Div {
         let col = div().w(px(w)).h(px(h)).flex_none().flex().flex_col().border_r_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).text_size(px(12.5));
-        let col = col.child(self.files_path_bar(pane, p, cx));
+        let col = if p.free { col.child(self.files_path_bar(pane, p, cx)) } else { col };
         if let Some(error) = p.errors.get("") {
             return col.child(div().p_2().text_color(rgb(crate::racks::STOPPED)).child(error.clone()));
         }
         let Some(state) = p.tree.clone() else { return col };
         let open = p.open.as_ref().map(|o| o.path.clone());
         let (client, key, controls) = (cx.entity().downgrade(), pane.to_owned(), self.controls.clone());
+        // Drawn before the tree, which holds no client to ask for them.
+        let folder_icon = title::symbol_image(&self.symbols, "folder.fill", 13., crate::racks::TEXT_TERTIARY);
+        let file_icon = title::symbol_image(&self.symbols, "doc", 13., crate::racks::TEXT_TERTIARY);
         col.child(tree(&state, move |ix, entry, _selected, _, _| {
             let item = entry.item();
             let (id, folder) = (item.id.to_string(), item.is_folder());
@@ -1261,14 +1266,20 @@ impl Client {
                 (true, false) => "▸",
                 (false, _) => "",
             };
+            let icon = match (placeholder, folder) {
+                (true, _) => None,
+                (false, true) => folder_icon.clone(),
+                (false, false) => file_icon.clone(),
+            };
             let lit = open.as_deref() == Some(id.as_str());
             let label = div().relative().flex().items_center().gap_1().w_full().overflow_hidden().whitespace_nowrap()
                 .text_color(rgb(if placeholder { crate::racks::TEXT_TERTIARY } else if lit { crate::racks::TEXT_PRIMARY } else { crate::racks::TEXT_SECONDARY }))
-                .child(div().w(px(10.)).flex_none().child(glyph))
+                .child(div().w(px(10.)).flex_none().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(glyph))
+                .child(div().w(px(16.)).flex_none().flex().justify_center().children(icon.map(|(image, w, h)| img(ImageSource::Image(image)).w(px(w)).h(px(h)).flex_none())))
                 .child(item.label.clone())
                 .child(recorded(&key, &format!("files-row:{id}"), &controls));
             let (client, key) = (client.clone(), key.clone());
-            ListItem::new(ix).pl(px(6. + 12. * entry.depth() as f32)).py(px(1.)).when(lit, |l| l.bg(rgb(crate::racks::SURFACE_RAISED))).child(label)
+            ListItem::new(ix).mx(px(4.)).pl(px(4. + 12. * entry.depth() as f32)).py(px(2.)).rounded(px(8.)).when(lit, |l| l.bg(rgb(crate::racks::SELECT_NAVY))).child(label)
                 .when(!placeholder, |l| l.on_click(move |_, _, cx| {
                     let (id, key) = (id.clone(), key.clone());
                     let _ = client.update(cx, |this, cx| {
@@ -1282,27 +1293,32 @@ impl Client {
     /// The tree's top: Up one folder, and the folder as text that a press turns into a field.
     fn files_path_bar(&self, pane: &str, p: &FilesPane, cx: &mut Context<Self>) -> gpui::Div {
         let editing = self.files.path_edit.as_ref().filter(|(edit, _)| edit == pane).map(|(_, draft)| draft.clone());
-        let name = if p.root.len() > 1 { p.root.clone() } else { "/".to_owned() };
+        let (parent, name) = match p.root.rsplit_once('/') {
+            Some((parent, name)) if !name.is_empty() => (if parent.is_empty() { "/" } else { parent }, name),
+            _ => ("", "/"),
+        };
         let path = match editing {
-            Some(draft) => div().flex_1().min_w_0().overflow_hidden().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(self.field_element(&fields::FieldId::FilesPath(pane.to_owned()), &draft)).into_any_element(),
+            Some(draft) => div().flex_1().min_w_0().overflow_hidden().rounded_full().bg(rgb(crate::racks::SURFACE_CONTROL)).px_3().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(self.field_element(&fields::FieldId::FilesPath(pane.to_owned()), &draft)).into_any_element(),
             None => {
                 let key = pane.to_owned();
                 div().id(gpui::ElementId::Name(format!("files-path-{pane}").into())).relative().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().cursor_text()
-                    .text_color(rgb(crate::racks::TEXT_SECONDARY))
+                    .rounded_full().bg(rgb(crate::racks::SURFACE_CONTROL)).px_3().py(px(3.))
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
                         this.focus_pane(&key);
                         this.files_path_start(&key, cx);
                         cx.notify();
                     }))
-                    .child(name)
+                    .flex().items_center().gap_2()
+                    .child(div().flex_none().max_w_full().overflow_hidden().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(name.to_owned()))
+                    .child(div().flex_1().min_w_0().overflow_hidden().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(parent.to_owned()))
                     .child(recorded(pane, "files-path", &self.controls))
                     .into_any_element()
             }
         };
         let mut bar = div().flex_none().flex().flex_col().border_b_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).child(
             div().h(px(BAR_H)).px_2().flex().items_center().gap_2().text_xs()
-                .child(self.files_button(pane, "files-up", "↑", p.root.len() > 1, cx, Self::files_up))
+                .child(self.files_icon_button(pane, "files-up", "arrow.up", if p.root.len() > 1 { "Up one folder" } else { "Already at the top" }, p.root.len() > 1, cx, Self::files_up))
                 .child(path),
         );
         if let Some(error) = &p.path_error {
@@ -1314,17 +1330,19 @@ impl Client {
     fn files_viewer(&self, pane: &str, p: &FilesPane, (w, h): (f32, f32), cx: &mut Context<Self>) -> gpui::Div {
         let col = div().w(px(w)).h(px(h)).flex().flex_col().overflow_hidden().relative();
         let Some(open) = &p.open else {
-            return col.child(div().p_3().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("Choose a file"));
+            let (folders, files) = p.listings.get("").map_or((0, 0), |l| (l.iter().filter(|e| e.kind == FsKind::Dir).count(), l.iter().filter(|e| e.kind != FsKind::Dir).count()));
+            let summary = if p.file.is_none() && p.listings.contains_key("") { format!("{folders} folders, {files} files") } else { String::new() };
+            return col.child(div().p_3().flex().flex_col().gap_1().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("Choose a file to open it").child(div().text_xs().child(summary)));
         };
         let name = open.path.rsplit('/').next().unwrap_or(&open.path).to_owned();
         let mut bar = div().h(px(BAR_H)).flex_none().px_2().flex().items_center().gap_2().border_b_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).text_xs()
             .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(format!("{}{}", open.path, if open.dirty { " ●" } else { "" })));
         if open.shows == Shows::Markdown {
-            bar = bar.child(self.files_button(pane, "files-source", if open.source { "Preview" } else { "Source" }, true, cx, |this, pane, _| this.files_toggle_source(pane)));
+            bar = bar.child(self.files_icon_button(pane, "files-source", if open.source { "doc.richtext" } else { "doc.plaintext" }, if open.source { "Show the rendered page" } else { "Show the Markdown source" }, true, cx, |this, pane, _| this.files_toggle_source(pane)));
         }
         if matches!(open.shows, Shows::Text | Shows::Markdown) {
             let can = open.dirty && !open.read_only && !open.saving;
-            bar = bar.child(self.files_button(pane, "files-save", if open.saving { "Saving…" } else { "Save" }, can, cx, |this, pane, cx| { this.files_save(pane, cx); }));
+            bar = bar.child(self.files_icon_button(pane, "files-save", "square.and.arrow.down", if open.saving { "Saving…" } else if open.read_only { "Read-only" } else if open.dirty { "Save (⌘S)" } else { "No unsaved edits" }, can, cx, |this, pane, cx| { this.files_save(pane, cx); }));
         }
         let mut col = col.child(bar);
         if open.conflict.is_some() {
@@ -1422,6 +1440,23 @@ impl Client {
             .child(recorded(pane, id, &self.controls))
     }
 
+    /// A round icon button (an SF Symbol) with a tooltip, dimmed and inert while `enabled` is false.
+    fn files_icon_button(&self, pane: &str, id: &'static str, symbol: &str, tip: &str, enabled: bool, cx: &mut Context<Self>, act: fn(&mut Self, &str, &mut Context<Self>)) -> gpui::Stateful<gpui::Div> {
+        let key = pane.to_owned();
+        let colour = if enabled { crate::racks::TEXT_PRIMARY } else { crate::racks::TEXT_TERTIARY };
+        let icon = self.symbol(symbol, 13., colour).unwrap_or_else(|| div().text_xs().child(symbol.to_owned()).into_any_element());
+        div().id(gpui::ElementId::Name(format!("{id}-{pane}").into())).relative().flex_none().w(px(24.)).h(px(24.)).flex().items_center().justify_center().rounded_full()
+            .tooltip(crate::tooltip::tip(tip))
+            .when(enabled, |d| d.cursor_pointer().hover(|s| s.bg(rgb(crate::racks::SURFACE_CONTROL))).on_mouse_down(MouseButton::Left, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.focus_pane(&key);
+                act(this, &key, cx);
+                cx.notify();
+            })))
+            .child(icon)
+            .child(recorded(pane, id, &self.controls))
+    }
+
     /// A Files pane's state for `/state`: what is listed and open, and where the rows and buttons are.
     pub(super) fn files_json(&self, pane: &str) -> serde_json::Value {
         let Some(p) = self.files.panes.get(pane) else { return serde_json::Value::Null };
@@ -1467,7 +1502,10 @@ impl OpenFile {
 /// being listed (gpui-component's tree draws an item as a folder only when it has children).
 fn tree_items(p: &FilesPane, dir: &str) -> Vec<TreeItem> {
     let Some(entries) = p.listings.get(dir) else { return vec![] };
-    entries.iter().map(|e| {
+    // wheeld sends folders first, each group by name; dot-entries go to the end of their group.
+    let mut entries: Vec<&FsEntry> = entries.iter().collect();
+    entries.sort_by_key(|e| (e.kind != FsKind::Dir, e.name.starts_with('.')));
+    entries.into_iter().map(|e| {
         let path = join(dir, &e.name);
         match e.kind {
             FsKind::Dir => {

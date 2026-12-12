@@ -55,6 +55,8 @@ final class FilesPaneModel {
 
     let pane: String
     private(set) var root: String
+    /// The pane may change its folder: its tree shows the path bar.
+    private(set) var free: Bool
     /// The one file a one-file pane shows, relative to `root`; nil for a folder pane.
     private(set) var onlyFile: String?
     private(set) var listings: [String: Listing] = [:]
@@ -105,10 +107,11 @@ final class FilesPaneModel {
     let canSetRoot: () -> Bool
 
     /// `client` is the connection while there is one; `files` the HTTP side of it.
-    init(pane: String, root: String, file: String?, client: @escaping () -> DaemonClient?, files: @escaping () -> Files?, canSetRoot: @escaping () -> Bool) {
+    init(pane: String, root: String, file: String?, free: Bool, client: @escaping () -> DaemonClient?, files: @escaping () -> Files?, canSetRoot: @escaping () -> Bool) {
         self.canSetRoot = canSetRoot
         self.pane = pane
         self.root = root
+        self.free = free
         self.client = client
         self.files = files
         self.onlyFile = file.map { Self.relative($0, to: root) }
@@ -135,8 +138,9 @@ final class FilesPaneModel {
     }
 
     /// The pane now shows `root` (and `file`): a moved pane starts over.
-    func moved(root: String, file: String?) {
+    func moved(root: String, file: String?, free: Bool) {
         let only = file.map { Self.relative($0, to: root) }
+        self.free = free
         guard root != self.root || only != onlyFile else { return }
         self.root = root
         pathError = nil
@@ -458,7 +462,7 @@ private struct FilesTree: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if files.onlyFile == nil { pathBar }
+            if files.onlyFile == nil, files.free { pathBar }
             tree
         }
         .background(Racks.Tone.bgPane.color)
@@ -474,16 +478,37 @@ private struct FilesTree: View {
                 .disabled(files.root == "/")
                 .accessibilityLabel("Up one folder")
                 .accessibilityIdentifier("files up")
-                TextField("Folder on this machine", text: $draft)
-                    .racksFont(.treeRow)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(.URL)
-                    .submitLabel(.go)
-                    .focused($typing)
-                    .onSubmit { files.setRoot(draft) }
-                    .lineLimit(1)
+                if typing {
+                    TextField("Folder on this machine", text: $draft)
+                        .racksFont(.treeRow)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                        .submitLabel(.go)
+                        .focused($typing)
+                        .onSubmit { files.setRoot(draft) }
+                        .lineLimit(1)
+                        .padding(.horizontal, Racks.Files.rowSide)
+                        .frame(height: Racks.Space.treeRow)
+                        .background(Racks.Tone.surfaceControl.color, in: Capsule())
+                        .accessibilityIdentifier("files path")
+                } else {
+                    Button { draft = files.root; typing = true } label: {
+                        HStack(spacing: 8) {
+                            Text((files.root as NSString).lastPathComponent.isEmpty ? "/" : (files.root as NSString).lastPathComponent)
+                                .racksFont(.treeRow).foregroundStyle(Racks.Tone.textPrimary.color).lineLimit(1)
+                            Text((files.root as NSString).deletingLastPathComponent)
+                                .racksFont(.treeRow).foregroundStyle(Racks.Tone.textTertiary.color).lineLimit(1).truncationMode(.head)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, Racks.Files.rowSide)
+                        .frame(height: Racks.Space.treeRow)
+                        .background(Racks.Tone.surfaceControl.color, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Folder \(files.root)")
                     .accessibilityIdentifier("files path")
+                }
             }
             if let error = files.pathError {
                 Text(error).racksFont(.caption).foregroundStyle(Color.red)
@@ -492,8 +517,7 @@ private struct FilesTree: View {
             }
         }
         .padding(.horizontal, Racks.Files.side)
-        .onAppear { draft = files.root }
-        .onChange(of: files.root) { _, root in draft = root }
+        .onChange(of: files.root) { _, root in draft = root; typing = false }
     }
 
     private var tree: some View {
@@ -523,9 +547,15 @@ private struct FilesTree: View {
             .frame(height: Racks.Space.treeRow)
     }
 
+    /// wheeld sends folders first, each group by name; dot-entries go to the end of their group.
+    private static func dotEntriesLast(_ entries: [FsEntry]) -> [FsEntry] {
+        func rank(_ e: FsEntry) -> Int { (e.kind == .dir ? 0 : 2) + (e.name.hasPrefix(".") ? 1 : 0) }
+        return entries.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+    }
+
     private func rows(_ dir: String, depth: Int) -> AnyView {
         // git's own folder is never a file to browse.
-        AnyView(ForEach((files.listings[dir]?.entries ?? []).filter { !(dir.isEmpty && $0.name == ".git") }, id: \.name) { entry in
+        AnyView(ForEach(Self.dotEntriesLast((files.listings[dir]?.entries ?? []).filter { !(dir.isEmpty && $0.name == ".git") }), id: \.name) { entry in
             let path = dir.isEmpty ? entry.name : "\(dir)/\(entry.name)"
             TreeRow(name: entry.name, kind: entry.kind, expanded: files.expanded.contains(path), depth: depth,
                     open: files.open == path) {
@@ -606,15 +636,21 @@ private struct FileViewer: View {
                     .font(.headline).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 if files.isMarkdown, case .text = files.shown {
-                    Button(files.markdownSource ? "Preview" : "Source") { files.toggleMarkdownSource() }
-                        .accessibilityIdentifier("files source")
+                    Button { files.toggleMarkdownSource() } label: {
+                        Image(systemName: files.markdownSource ? "doc.richtext" : "doc.plaintext")
+                    }
+                    .accessibilityLabel(files.markdownSource ? "Preview" : "Source")
+                    .accessibilityIdentifier("files source")
                 }
                 if case .text(readOnly: true) = files.shown {
                     Text("Read-only: first 10 MB").font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("files read only")
                 } else if case .text = files.shown {
-                    Button(files.saving ? "Saving…" : "Save") { files.save() }
-                        .disabled(!files.edited || files.saving)
-                        .accessibilityIdentifier("files save")
+                    Button { files.save() } label: {
+                        Image(systemName: "square.and.arrow.down")
+                    }
+                    .disabled(!files.edited || files.saving)
+                    .accessibilityLabel(files.saving ? "Saving" : "Save")
+                    .accessibilityIdentifier("files save")
                 }
             }
             .padding(.horizontal, 16)
