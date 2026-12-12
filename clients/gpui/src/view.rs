@@ -2813,6 +2813,15 @@ impl Client {
             }
             cx.notify();
         }
+        if self.files.tree_drag.is_some() {
+            // A release GPUI never saw ends the drag where it is.
+            if e.pressed_button.is_none() {
+                self.end_files_divider();
+            } else {
+                self.move_files_divider(x);
+            }
+            cx.notify();
+        }
         if self.tray_drag.is_some() {
             if e.pressed_button.is_none() {
                 self.tray_release(x, y);
@@ -2848,6 +2857,7 @@ impl Client {
     pub(super) fn window_mouse_up(&mut self, e: &MouseUpEvent, cx: &mut Context<Self>) {
         self.end_drag();
         self.end_sidebar_edge();
+        self.end_files_divider();
         self.end_card_drag();
         self.surface_release();
         self.tray_release(f32::from(e.position.x), f32::from(e.position.y));
@@ -3486,12 +3496,12 @@ impl Render for Client {
         root = root.children(self.preview_card()).children(self.pane_menu_overlay(cx)).children(self.message_menu_overlay(cx)).children(self.link_menu_overlay(cx)).children(self.title_overlays(cx)).children(self.space_menu_overlay(cx)).children(self.sidebar_more_menu(cx)).children(self.space_drop_outline()).children(self.drag_chip()).children(self.space_drag_capture(cx));
         // While a card, a divider or a pane is dragged, a layer over the whole window takes the
         // pointer: a card's backdrop occludes the root, whose listeners hear only a pointer over nothing else.
-        if self.card_drag.is_some() || self.drag.is_some() || self.sidebar_resizing || self.pane_drag.is_some() || self.tray_drag.is_some() || self.surface_holds_pointer() {
+        if self.card_drag.is_some() || self.drag.is_some() || self.sidebar_resizing || self.files.tree_drag.is_some() || self.pane_drag.is_some() || self.tray_drag.is_some() || self.surface_holds_pointer() {
             let resize = self.card_drag.as_ref().is_some_and(|d| d.resize);
             let layer = div().absolute().left_0().top_0().size_full().occlude()
                 .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.window_mouse_move(e, cx)))
                 .on_mouse_up(MouseButton::Left, cx.listener(|this, e: &MouseUpEvent, _, cx| this.window_mouse_up(e, cx)));
-            root = root.child(if resize { layer.cursor_crosshair() } else if self.sidebar_resizing { layer.cursor_col_resize() } else { layer });
+            root = root.child(if resize { layer.cursor_crosshair() } else if self.sidebar_resizing || self.files.tree_drag.is_some() { layer.cursor_col_resize() } else { layer });
         }
         let (w, h) = self.win.viewport;
         if space_held && let Some(space) = self.space_id.clone() {

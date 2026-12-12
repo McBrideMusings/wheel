@@ -23,6 +23,10 @@ const MARKDOWN: &[&str] = &["md", "markdown", "mdx"];
 /// The tree column's width, at most, and its share of a narrow pane.
 const TREE_MOST: f32 = 240.;
 const TREE_SHARE: f32 = 0.35;
+const TREE_LEAST: f32 = 120.;
+/// Never let the tree squeeze the viewer below this.
+const VIEWER_LEAST: f32 = 160.;
+const DIVIDER_GRAB: f32 = 8.;
 /// The viewer's top line: the file's name, Save and the Markdown toggle.
 const BAR_H: f32 = 26.;
 
@@ -48,6 +52,8 @@ pub struct FilesState {
     pub(super) path_edit: Option<(String, String)>,
     /// `fs_set_root` requests by id: the pane asked.
     roots: HashMap<u64, String>,
+    /// The divider being dragged: the pane, the pointer's x at the press and the tree's width then.
+    pub(super) tree_drag: Option<(String, f32, f32)>,
 }
 
 impl FilesState {
@@ -92,6 +98,10 @@ pub struct FilesPane {
     /// The tree's items need building again from `listings` and `expanded`.
     tree_stale: bool,
     open: Option<OpenFile>,
+    /// The tree's width once dragged; none means the default share.
+    tree_w: Option<f32>,
+    /// The tree is collapsed: the viewer takes the whole pane.
+    tree_hidden: bool,
 }
 
 /// What the viewer shows of the open file.
@@ -441,7 +451,7 @@ impl Client {
             let same = self.files.panes.get(&id).is_some_and(|p| p.root == root && p.file == file && p.free == free);
             if !same {
                 self.log(format!("files {id}: shows {root}{}", file.as_deref().map(|f| format!(" file {f}")).unwrap_or_default()));
-                self.files.panes.insert(id.clone(), FilesPane { root, free, file: file.clone(), watched: None, listings: HashMap::new(), errors: HashMap::new(), path_error: None, expanded: BTreeSet::new(), tree: None, tree_stale: true, open: None });
+                self.files.panes.insert(id.clone(), FilesPane { root, free, file: file.clone(), watched: None, listings: HashMap::new(), errors: HashMap::new(), path_error: None, expanded: BTreeSet::new(), tree: None, tree_stale: true, open: None, tree_w: None, tree_hidden: false });
             }
             if !up || self.files.panes.get(&id).is_some_and(|p| p.watched == Some(connection)) {
                 continue;
@@ -1235,14 +1245,52 @@ impl Client {
         let Some(p) = self.files.panes.get(pane) else {
             return div().w(px(w)).h(px(h));
         };
-        let mut row = div().w(px(w)).h(px(h)).flex().flex_row().overflow_hidden();
+        let mut row = div().w(px(w)).h(px(h)).flex().flex_row().overflow_hidden().relative();
         let mut viewer_w = w;
-        if p.file.is_none() {
-            let tree_w = TREE_MOST.min(w * TREE_SHARE);
+        if p.file.is_none() && !p.tree_hidden {
+            let tree_w = p.tree_w.map_or(TREE_MOST.min(w * TREE_SHARE), |t| t.clamp(TREE_LEAST, (w - VIEWER_LEAST).max(TREE_LEAST)));
             viewer_w = w - tree_w;
-            row = row.child(self.files_tree(pane, p, (tree_w, h), cx));
+            row = row.child(self.files_tree(pane, p, (tree_w, h), cx)).child(self.files_divider(pane, tree_w, h, cx));
         }
         row.child(self.files_viewer(pane, p, (viewer_w, h), cx))
+    }
+
+    /// The grab strip over the tree's right edge: a drag sets the tree's width, a double click collapses it.
+    fn files_divider(&self, pane: &str, tree_w: f32, h: f32, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let key = pane.to_owned();
+        div().id(gpui::ElementId::Name(format!("files-divider-{pane}").into())).absolute().left(px(tree_w - DIVIDER_GRAB / 2.)).top_0().w(px(DIVIDER_GRAB)).h(px(h)).cursor_col_resize()
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.focus_pane(&key);
+                if e.click_count >= 2 {
+                    this.files_set_tree_hidden(&key, true);
+                } else {
+                    this.files.tree_drag = Some((key.clone(), f32::from(e.position.x), tree_w));
+                }
+                cx.notify();
+            }))
+            .child(recorded(pane, "files-divider", &self.controls))
+    }
+
+    /// Collapse the tree, or bring it back.
+    pub(super) fn files_set_tree_hidden(&mut self, pane: &str, hidden: bool) {
+        if let Some(p) = self.files.panes.get_mut(pane) {
+            p.tree_hidden = hidden;
+            let line = format!("files {pane}: tree {}", if hidden { "collapsed" } else { "shown" });
+            self.log(line);
+        }
+    }
+
+    /// The divider is dragged to window x `x`.
+    pub(super) fn move_files_divider(&mut self, x: f32) {
+        if let Some((pane, from, start)) = self.files.tree_drag.clone() && let Some(p) = self.files.panes.get_mut(&pane) {
+            p.tree_w = Some((start + x - from).max(TREE_LEAST));
+        }
+    }
+
+    /// The divider is let go.
+    pub(super) fn end_files_divider(&mut self) {
+        self.files.tree_drag = None;
     }
 
     fn files_tree(&self, pane: &str, p: &FilesPane, (w, h): (f32, f32), cx: &mut Context<Self>) -> gpui::Div {
@@ -1332,10 +1380,11 @@ impl Client {
         let Some(open) = &p.open else {
             let (folders, files) = p.listings.get("").map_or((0, 0), |l| (l.iter().filter(|e| e.kind == FsKind::Dir).count(), l.iter().filter(|e| e.kind != FsKind::Dir).count()));
             let summary = if p.file.is_none() && p.listings.contains_key("") { format!("{folders} {}, {files} {}", if folders == 1 { "folder" } else { "folders" }, if files == 1 { "file" } else { "files" }) } else { String::new() };
-            return col.child(div().p_3().flex().flex_col().gap_1().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("Choose a file to open it").child(div().text_xs().child(summary)));
+            return col.child(self.files_tree_toggle(pane, p, cx)).child(div().p_3().flex().flex_col().gap_1().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("Choose a file to open it").child(div().text_xs().child(summary)));
         };
         let name = open.path.rsplit('/').next().unwrap_or(&open.path).to_owned();
         let mut bar = div().h(px(BAR_H)).flex_none().px_2().flex().items_center().gap_2().border_b_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).text_xs()
+            .children(self.files_tree_toggle_button(pane, p, cx))
             .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(format!("{}{}", open.path, if open.dirty { " ●" } else { "" })));
         if open.shows == Shows::Markdown {
             bar = bar.child(self.files_icon_button(pane, "files-source", if open.source { "doc.richtext" } else { "doc.plaintext" }, if open.source { "Show the rendered page" } else { "Show the Markdown source" }, true, cx, |this, pane, _| this.files_toggle_source(pane)));
@@ -1441,6 +1490,19 @@ impl Client {
     }
 
     /// A round icon button (an SF Symbol) with a tooltip, dimmed and inert while `enabled` is false.
+    /// The button that collapses the tree or brings it back; a one-file pane has no tree.
+    fn files_tree_toggle_button(&self, pane: &str, p: &FilesPane, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
+        (p.file.is_none()).then(|| self.files_icon_button(pane, "files-tree", "sidebar.left", if p.tree_hidden { "Show the folder tree" } else { "Hide the folder tree" }, true, cx, |this, pane, _| {
+            let hidden = this.files.panes.get(pane).is_some_and(|p| p.tree_hidden);
+            this.files_set_tree_hidden(pane, !hidden);
+        }))
+    }
+
+    /// The viewer's strip holding only the tree button, when no file is open.
+    fn files_tree_toggle(&self, pane: &str, p: &FilesPane, cx: &mut Context<Self>) -> gpui::Div {
+        div().h(px(BAR_H)).flex_none().px_2().flex().items_center().children(self.files_tree_toggle_button(pane, p, cx))
+    }
+
     fn files_icon_button(&self, pane: &str, id: &'static str, symbol: &str, tip: &str, enabled: bool, cx: &mut Context<Self>, act: fn(&mut Self, &str, &mut Context<Self>)) -> gpui::Stateful<gpui::Div> {
         let key = pane.to_owned();
         let colour = if enabled { crate::racks::TEXT_PRIMARY } else { crate::racks::TEXT_TERTIARY };

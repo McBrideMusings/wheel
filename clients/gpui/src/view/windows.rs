@@ -405,6 +405,7 @@ impl Client {
         self.refresh_for_space_hover(cx);
         self.drag = None;
         self.end_sidebar_edge();
+        self.end_files_divider();
         self.key_down = None;
         self.hover = None;
         self.preview = None;
