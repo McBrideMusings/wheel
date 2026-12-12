@@ -30,7 +30,7 @@ pub(crate) fn resolve_target(target: &FilesPath, space_cwd: &str) -> Result<(Str
         true => PathBuf::from(&expanded),
         false => Path::new(&expand_home(space_cwd)).join(&expanded),
     };
-    let name = asked.trim();
+    let name = Path::new(asked.trim()).file_name().map_or_else(|| asked.trim().to_string(), |n| n.to_string_lossy().into_owned());
     let real = std::fs::canonicalize(&joined).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => format!("No {} at {name}", if want_dir { "folder" } else { "file" }),
         _ => format!("{name}: {e}"),

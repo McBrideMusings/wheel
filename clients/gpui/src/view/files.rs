@@ -1331,7 +1331,7 @@ impl Client {
         let col = div().w(px(w)).h(px(h)).flex().flex_col().overflow_hidden().relative();
         let Some(open) = &p.open else {
             let (folders, files) = p.listings.get("").map_or((0, 0), |l| (l.iter().filter(|e| e.kind == FsKind::Dir).count(), l.iter().filter(|e| e.kind != FsKind::Dir).count()));
-            let summary = if p.file.is_none() && p.listings.contains_key("") { format!("{folders} folders, {files} files") } else { String::new() };
+            let summary = if p.file.is_none() && p.listings.contains_key("") { format!("{folders} {}, {files} {}", if folders == 1 { "folder" } else { "folders" }, if files == 1 { "file" } else { "files" }) } else { String::new() };
             return col.child(div().p_3().flex().flex_col().gap_1().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("Choose a file to open it").child(div().text_xs().child(summary)));
         };
         let name = open.path.rsplit('/').next().unwrap_or(&open.path).to_owned();
@@ -1537,7 +1537,7 @@ mod window_tests {
         std::fs::write(dir.join("token"), "t").unwrap();
         let endpoint = Endpoint::new("ws://127.0.0.1:1/ws", &dir.join("token")).unwrap();
         let (out, _sent) = crate::daemon::Outbox::detached();
-        let leaf = Leaf { id: "p1".into(), kind: "files".into(), label: "/tmp".into(), term: None, url: None, scope: None, agent: None, harness: None, name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, program: None, files: Some(("/tmp".into(), None)) };
+        let leaf = Leaf { id: "p1".into(), kind: "files".into(), label: "/tmp".into(), term: None, url: None, scope: None, agent: None, harness: None, name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, program: None, files: Some(("/tmp".into(), None, false)) };
         let window = cx.update(|cx| {
             crate::init(cx);
             let native = Native::new();
