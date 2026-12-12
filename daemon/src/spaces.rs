@@ -2201,6 +2201,7 @@ impl AppState {
             PaneKind::Files {
                 root,
                 file,
+                free: matches!(target, wheel_proto::FilesPath::Browse(_)),
                 extra: Extra::default(),
             },
             None,

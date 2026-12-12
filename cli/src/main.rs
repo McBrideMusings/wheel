@@ -1060,6 +1060,9 @@ enum PaneCommand {
         /// A files pane on this one file, with no tree, on the server's machine.
         #[arg(long, conflicts_with_all = ["page", "artifact"])]
         file: Option<String>,
+        /// With `--dir`: the pane may change its folder from its path bar. Without it the folder is fixed.
+        #[arg(long, requires = "files_dir")]
+        browse: bool,
         /// Give the new pane the focus and show its space.
         #[arg(long)]
         focus: bool,
@@ -1252,6 +1255,9 @@ enum PaneCommand {
         /// is read against this directory.
         #[arg(long)]
         file: Option<String>,
+        /// With `--dir`: the pane may change its folder from its path bar. Without it the folder is fixed.
+        #[arg(long, requires = "dir")]
+        browse: bool,
     },
     /// Start a pane again on what it is on: an agent restarts on the same conversation, a
     /// terminal's shell starts again in the directory it was in (resuming the agent it ran), a web
@@ -7062,7 +7068,7 @@ async fn pane_toggle(
 
 /// What `--dir` or `--file` names for a Files pane. The server's machine may be another, so a
 /// relative path is made absolute here and left unresolved: the server canonicalizes it.
-fn files_path(dir: Option<String>, file: Option<String>) -> Result<Option<wheel_proto::FilesPath>, Fail> {
+fn files_path(dir: Option<String>, file: Option<String>, browse: bool) -> Result<Option<wheel_proto::FilesPath>, Fail> {
     let here = |path: String| -> Result<String, Fail> {
         match path.starts_with('~') || std::path::Path::new(&path).is_absolute() {
             true => Ok(path),
@@ -7070,6 +7076,7 @@ fn files_path(dir: Option<String>, file: Option<String>) -> Result<Option<wheel_
         }
     };
     Ok(match (dir, file) {
+        (Some(dir), _) if browse => Some(wheel_proto::FilesPath::Browse(here(dir)?)),
         (Some(dir), _) => Some(wheel_proto::FilesPath::Dir(here(dir)?)),
         (_, Some(file)) => Some(wheel_proto::FilesPath::File(here(file)?)),
         _ => None,
@@ -7087,12 +7094,13 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
             scope,
             files_dir,
             file,
+            browse,
             focus,
             pop,
             background,
         } => {
             let site = site_flag(pop, background);
-            let files = files_path(files_dir, file)?;
+            let files = files_path(files_dir, file, browse)?;
             create(conn, |req| ClientMsg::PaneOpen {
                 req: Some(req),
                 pane,
@@ -7343,8 +7351,9 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
             plugin_pane,
             dir,
             file,
+            browse,
         } => {
-            let files = files_path(dir, file)?;
+            let files = files_path(dir, file, browse)?;
             simple(conn, |req| ClientMsg::PaneSetKind {
                 files,
                 req: Some(req),

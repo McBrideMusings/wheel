@@ -5475,7 +5475,7 @@ async fn pane_open_makes_a_files_pane_and_fs_set_root_moves_its_folder() {
         focus: false,
         site: None,
     };
-    let ServerMsg::Created { id: pane, .. } = call(&mut ws, open(Some(wheel_proto::FilesPath::Dir("root".into())))).await else {
+    let ServerMsg::Created { id: pane, .. } = call(&mut ws, open(Some(wheel_proto::FilesPath::Browse("root".into())))).await else {
         panic!("pane_open files")
     };
     macro_rules! shows {
@@ -5510,6 +5510,13 @@ async fn pane_open_makes_a_files_pane_and_fs_set_root_moves_its_folder() {
     assert!(matches!(&reply, ServerMsg::Error { message, .. } if message.contains("unsaved")), "{reply:?}");
     ok(&mut ws, ClientMsg::PanesDirty { req: Some(6), panes: vec![] }).await;
     ok(&mut ws, set_root("..")).await;
+
+    // A pane opened with a fixed folder refuses to change it.
+    let ServerMsg::Created { id: fixed, .. } = call(&mut ws, open(Some(wheel_proto::FilesPath::Dir("root".into())))).await else {
+        panic!("pane_open fixed files")
+    };
+    let reply = call(&mut ws, ClientMsg::FsSetRoot { req: Some(7), pane: fixed, path: "..".into() }).await;
+    assert!(matches!(&reply, ServerMsg::Error { message, .. } if message.contains("fixed")), "{reply:?}");
     let _ = std::fs::remove_dir_all(&base);
 }
 

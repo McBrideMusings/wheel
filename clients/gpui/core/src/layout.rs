@@ -37,7 +37,7 @@ pub struct Leaf {
     /// The program holding a terminal pane's foreground, as wheeld last sampled it.
     pub program: Option<wheel_proto::TermProgram>,
     /// A Files pane's real folder and, for a one-file pane, the real file in it.
-    pub files: Option<(String, Option<String>)>,
+    pub files: Option<(String, Option<String>, bool)>,
 }
 
 /// What a mirror pane says about its source.
@@ -227,10 +227,10 @@ impl Leaf {
                         leaf.label = format!("{plugin}/{pane}");
                     }
                     PaneKind::Mirror { .. } => leaf.kind = "mirror".into(),
-                    PaneKind::Files { root, file, .. } => {
+                    PaneKind::Files { root, file, free, .. } => {
                         leaf.kind = "files".into();
                         leaf.label = file.clone().unwrap_or_else(|| root.clone());
-                        leaf.files = Some((root.clone(), file.clone()));
+                        leaf.files = Some((root.clone(), file.clone(), *free));
                     }
                     PaneKind::Unknown(pane) => leaf.kind = pane.kind().to_owned(),
                 }

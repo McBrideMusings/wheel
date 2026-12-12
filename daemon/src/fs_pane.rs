@@ -22,7 +22,7 @@ use crate::server::{AppState, Listener};
 /// real file in it.
 pub(crate) fn resolve_target(target: &FilesPath, space_cwd: &str) -> Result<(String, Option<String>), String> {
     let (asked, want_dir) = match target {
-        FilesPath::Dir(path) => (path, true),
+        FilesPath::Dir(path) | FilesPath::Browse(path) => (path, true),
         FilesPath::File(path) => (path, false),
     };
     let expanded = expand_home(asked.trim());
@@ -30,11 +30,15 @@ pub(crate) fn resolve_target(target: &FilesPath, space_cwd: &str) -> Result<(Str
         true => PathBuf::from(&expanded),
         false => Path::new(&expand_home(space_cwd)).join(&expanded),
     };
-    let real = std::fs::canonicalize(&joined).map_err(|e| format!("{}: {e}", joined.display()))?;
+    let name = asked.trim();
+    let real = std::fs::canonicalize(&joined).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => format!("No {} at {name}", if want_dir { "folder" } else { "file" }),
+        _ => format!("{name}: {e}"),
+    })?;
     let text = |p: &Path| p.to_string_lossy().into_owned();
     match (want_dir, real.is_dir()) {
         (true, true) => Ok((text(&real), None)),
-        (true, false) => Err(format!("{} is not a folder", real.display())),
+        (true, false) => Err(format!("{name} is a file, not a folder")),
         (false, true) => Err(format!("{} is a folder; open it with dir", real.display())),
         (false, false) if real.is_file() => {
             let folder = real.parent().ok_or_else(|| format!("{} has no folder", real.display()))?;
@@ -184,11 +188,13 @@ impl AppState {
     /// `fs_set_root`: Files pane `pane` shows folder `path` from now on. A pane some connection
     /// lists as holding unsaved edits keeps its root, because the open file may leave with it.
     pub(crate) fn fs_set_root(&self, pane: &str, path: &str) -> Result<(), String> {
-        self.files_shown(pane)?;
+        if !self.files_free(pane)? {
+            return Err(format!("{pane}'s folder is fixed; open it with --browse to change it"));
+        }
         if self.dirty_panes.lock().unwrap().values().any(|panes| panes.contains(pane)) {
             return Err(format!("{pane} holds unsaved edits; save or discard them first"));
         }
-        self.pane_set_files(pane, &FilesPath::Dir(path.to_string()))?;
+        self.pane_set_files(pane, &FilesPath::Browse(path.to_string()))?;
         tracing::info!(%pane, %path, "fs_set_root");
         Ok(())
     }
@@ -394,6 +400,16 @@ impl AppState {
     /// The real folder of Files pane `pane`.
     pub(crate) fn files_root(&self, pane: &str) -> Result<PathBuf, String> {
         self.files_shown(pane).map(|(root, _)| root)
+    }
+
+    /// Whether Files pane `pane` may change its folder.
+    fn files_free(&self, pane: &str) -> Result<bool, String> {
+        let spaces = self.spaces.lock().unwrap();
+        let space = &spaces.spaces[spaces.holding(pane)?];
+        match crate::spaces::space_find(space, pane) {
+            Some(PaneKind::Files { free, .. }) => Ok(*free),
+            _ => Err(format!("pane {pane} is not a files pane")),
+        }
     }
 
     /// The real folder of Files pane `pane`, and whether the pane shows one file in it.

@@ -253,12 +253,16 @@ pub struct PluginPaneRef {
 }
 
 /// What a Files pane opens (ADR-0068): on the wire `{"dir":"/path"}` for a folder, shown as a
-/// tree beside a viewer, or `{"file":"/path"}` for one file with no tree. A relative path is read
+/// tree beside a viewer, `{"browse":"/path"}` for the same tree that may change its folder, or
+/// `{"file":"/path"}` for one file with no tree. A relative path is read
 /// against the pane's space's directory; `~` starts at the daemon user's home.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum FilesPath {
+    /// A folder whose root stays as given.
     Dir(String),
+    /// A folder whose root the pane may change (`fs_set_root`).
+    Browse(String),
     File(String),
 }
 
@@ -5462,6 +5466,9 @@ pub enum PaneKind {
     Files {
         root: String,
         file: Option<String>,
+        /// The pane may change its folder (`fs_set_root`). Without it the folder is fixed, as a
+        /// one-file pane's file is.
+        free: bool,
         extra: Extra,
     },
     /// A kind this build does not know (saved by a newer one), kept whole so saving the
@@ -5626,6 +5633,8 @@ enum KnownPaneKind {
         root: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         file: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        free: bool,
     },
     Agent {
         agent: String,
@@ -5706,10 +5715,11 @@ impl Serialize for PaneKind {
                 },
                 extra,
             ),
-            PaneKind::Files { root, file, extra } => (
+            PaneKind::Files { root, file, free, extra } => (
                 KnownPaneKind::Files {
                     root: root.clone(),
                     file: file.clone(),
+                    free: *free,
                 },
                 extra,
             ),
@@ -5825,7 +5835,7 @@ impl<'de> Deserialize<'de> for PaneKind {
                 extra,
             },
             KnownPaneKind::Mirror { source } => PaneKind::Mirror { source, extra },
-            KnownPaneKind::Files { root, file } => PaneKind::Files { root, file, extra },
+            KnownPaneKind::Files { root, file, free } => PaneKind::Files { root, file, free, extra },
             KnownPaneKind::Agent {
                 agent,
                 harness,
