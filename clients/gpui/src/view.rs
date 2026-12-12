@@ -1866,6 +1866,7 @@ impl Client {
             Frame::Event(BrowserEvent::StreamEnded { pane, socket, why, shown }) => self.stream_ended(&pane, &socket, &why, shown),
             Frame::Event(BrowserEvent::Link { pane, url, keys }) => self.open_page_link(&pane, &url, keys, cx),
             Frame::Event(BrowserEvent::EmbedSize { pane, height }) => self.embed_sized(&pane, height, cx),
+            Frame::Event(BrowserEvent::Playback { pane, time, duration, playing }) => self.video_playback(&pane, time, duration, playing, cx),
             // What waits on a page's load (a pane drawn alone for a shot) reads it from the host's status; the frame wakes it.
             Frame::Event(BrowserEvent::Loaded { .. }) => {}
             Frame::Answer(Answer::Rendered { id, png }) => {

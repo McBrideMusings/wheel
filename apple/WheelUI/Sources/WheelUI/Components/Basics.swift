@@ -20,7 +20,7 @@ struct PaneNodeView: View {
         case "Text": PaneText(node: node)
         case "Image": PaneImage(node: node)
         case "Icon": PaneIcon(node: node)
-        case "Video": PaneVideo(node: node)
+        case "Video": PaneVideo(node: node, tree: tree)
         case "AudioPlayer": PaneUnsupportedView(name: "AudioPlayer")
         case "Row": PaneStack(node: node, tree: tree, horizontal: true)
         case "Column": PaneStack(node: node, tree: tree, horizontal: false)
@@ -153,23 +153,35 @@ struct PaneIcon: View {
     }
 }
 
-// MARK: Video — `url`
+// MARK: Video — `url`, `controls` (default true: the player's own over the picture), `playing` (applied when it differs from
+// what the player last did), `seek` (applied when it changes), `playbackAction` (raised with `time`, `duration`, `playing`)
 struct PaneVideo: View {
     let node: ViewNode
+    let tree: ViewTree
     @Environment(\.chatLinks) private var links
-    @State private var player: AVPlayer?
+    @State private var playback: VideoPlayback?
     @State private var loader: VideoLoader?
     var body: some View {
-        VideoPlayer(player: player)
-            .frame(height: node.props["height"]?.numberValue.map { CGFloat($0) })
-            .task(id: node.props["url"]?.stringValue) { load() }
+        let player = playback?.player
+        Group {
+            if node.props["controls"]?.boolValue ?? true {
+                VideoPlayer(player: player)
+            } else {
+                VideoPicture(player: player)
+            }
+        }
+        .frame(height: node.props["height"]?.numberValue.map { CGFloat($0) })
+        .task(id: node.props["url"]?.stringValue) { load() }
+        .onChange(of: node.props["playing"]?.boolValue) { _, on in playback?.play(on) }
+        .onChange(of: node.props["seek"]?.numberValue) { _, s in playback?.seek(s) }
     }
 
     /// A web video from its server; a `file://` one is on wheeld's machine, read over HTTP in ranges.
     private func load() {
-        player = nil
+        playback = nil
         loader = nil
         guard let url = node.props["url"]?.stringValue.flatMap(URL.init(string:)) else { return }
+        let player: AVPlayer
         if url.scheme == "file" {
             guard let files = links?.daemonFiles() else { return }
             let loader = VideoLoader(files: files, path: url.path)
@@ -178,6 +190,15 @@ struct PaneVideo: View {
         } else {
             player = AVPlayer(url: url)
         }
+        let playback = VideoPlayback(player: player)
+        let (node, tree) = (node, tree)
+        playback.report = { facts in
+            let action = node.action("playbackAction")
+            if !action.isEmpty { tree.raise(node, action, facts) }
+        }
+        playback.seek(node.props["seek"]?.numberValue)
+        playback.play(node.props["playing"]?.boolValue)
+        self.playback = playback
     }
 }
 

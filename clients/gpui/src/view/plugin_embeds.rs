@@ -41,6 +41,18 @@ fn is_native_embed(component: &str) -> bool {
     matches!(component, "WebView" | "Map" | "VideoStream" | "Video")
 }
 
+/// A `Video`'s `controls` (default true), `playing` and `seek` (each None when the page leaves it to the person).
+fn video_play(props: &serde_json::Map<String, serde_json::Value>) -> (bool, Option<bool>, Option<f64>) {
+    let controls = props.get("controls").and_then(serde_json::Value::as_bool).unwrap_or(true);
+    let seek = props.get("seek").and_then(serde_json::Value::as_f64).filter(|s| s.is_finite()).map(|s| s.max(0.));
+    (controls, props.get("playing").and_then(serde_json::Value::as_bool), seek)
+}
+
+/// What a Video's `playbackAction` is raised with: `time` and `duration` in seconds (duration 0 until known) and `playing`.
+fn playback_fields(time: f64, duration: Option<f64>, playing: bool) -> serde_json::Value {
+    serde_json::json!({"time": time, "duration": duration.unwrap_or(0.), "playing": playing})
+}
+
 /// The gain a `VideoStream`'s audio plays at, as `PaneVideoStreamView.gain`: `volume` held to 0...1
 /// (1 when absent), 0 while `muted`.
 pub(super) fn stream_gain(volume: Option<f64>, muted: Option<bool>) -> f32 {
@@ -514,6 +526,19 @@ impl Client {
         }
     }
 
+    /// Video embed `key` is at `time` of `duration` and `playing` or not: its node's `playbackAction` hears it.
+    pub(super) fn video_playback(&mut self, key: &str, time: f64, duration: Option<f64>, playing: bool, cx: &mut Context<Self>) {
+        let Some((pane, node)) = key.split_once('#') else { return };
+        let Some(n) = self.plugins.get(pane).and_then(|h| h.pane.tree.node(node)) else { return };
+        let action = n.action("playbackAction");
+        if action.is_empty() {
+            return;
+        }
+        if self.plugin_raise(pane, node, action, &playback_fields(time, duration, playing), cx) {
+            cx.notify();
+        }
+    }
+
     /// Embed `key`'s page said its document is `height` points tall: a `WebView{height = "content"}` takes it.
     pub(super) fn embed_sized(&mut self, key: &str, height: f32, cx: &mut Context<Self>) {
         let Some((pane, node)) = key.split_once('#') else { return };
@@ -554,6 +579,10 @@ impl Client {
             }
             if n.component == "Video" {
                 e["url"] = n.string("url").into();
+                let (controls, playing, seek) = video_play(&n.props);
+                e["controls"] = controls.into();
+                e["playing"] = playing.into();
+                e["seek"] = seek.into();
                 return (n.id.clone(), e);
             }
             if n.component == "Map" {
@@ -863,14 +892,15 @@ impl Client {
                     },
                     "Video" => {
                         let url = n.string("url").unwrap_or("");
-                        if let Some(path) = super::plugin_draw::file_url_path(url) {
-                            let media = wheel_gpui_core::native::Media { ws: self.endpoint.ws.clone(), token: self.endpoint.token.clone(), pin: self.endpoint.pin().map(str::to_owned) };
-                            Embedded::Video { url: path, media: Some(media) }
+                        let (url, media) = if let Some(path) = super::plugin_draw::file_url_path(url) {
+                            (path, Some(wheel_gpui_core::native::Media { ws: self.endpoint.ws.clone(), token: self.endpoint.token.clone(), pin: self.endpoint.pin().map(str::to_owned) }))
                         } else if url.starts_with("http://") || url.starts_with("https://") {
-                            Embedded::Video { url: url.to_owned(), media: None }
+                            (url.to_owned(), None)
                         } else {
                             continue;
-                        }
+                        };
+                        let (controls, playing, seek) = video_play(&n.props);
+                        Embedded::Video { url, media, controls, playing, seek }
                     }
                     "VideoStream" => {
                         let embed = host.embeds.get(&n.id);
@@ -1027,6 +1057,16 @@ mod tests {
         assert_eq!(stream_gain(Some(0.25), Some(true)), 0.);
         assert_eq!(stream_gain(Some(3.), None), 1.);
         assert_eq!(stream_gain(Some(-1.), None), 0.);
+    }
+
+    #[test]
+    fn a_video_reads_controls_playing_and_seek_and_reports_its_playback() {
+        let props = |v: serde_json::Value| v.as_object().cloned().unwrap();
+        assert_eq!(video_play(&props(serde_json::json!({"url": "https://a/b.mp4"}))), (true, None, None));
+        assert_eq!(video_play(&props(serde_json::json!({"controls": false, "playing": true, "seek": 12.5}))), (false, Some(true), Some(12.5)));
+        assert_eq!(video_play(&props(serde_json::json!({"seek": -3}))), (true, None, Some(0.)));
+        assert_eq!(playback_fields(1.25, Some(3.), true), serde_json::json!({"time": 1.25, "duration": 3., "playing": true}));
+        assert_eq!(playback_fields(0., None, false), serde_json::json!({"time": 0., "duration": 0., "playing": false}));
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! draws it, the PNG goes on the clipboard, and a notice says which pane; a later copy replaces the
 //! notice and restarts its 3 s. A browser or web pane's WKWebView draws its page. A pane with no
 //! native view is the window's own drawing: its rectangle is cut from the window's last frame, and
-//! a plugin page's embeds (web pages, maps, video streams in native slots) are drawn over its cut.
+//! a plugin page's embeds (web pages, maps, videos and video streams in native slots) are drawn over its cut.
 use super::*;
 use super::settings::now_ms;
 use crate::toasts::{Level, Toast};

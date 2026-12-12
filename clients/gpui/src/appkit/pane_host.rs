@@ -612,14 +612,16 @@ impl Host for PaneHost {
                 map.mark(markers);
                 map.look();
             }
-            Embedded::Video { url, media } => {
+            Embedded::Video { url, media, controls, playing, seek } => {
                 self.pages.close(key);
                 let mut videos = self.videos.borrow_mut();
-                if videos.get(key).is_some_and(|v| v.shows(url, media.as_ref())) {
+                if let Some(video) = videos.get_mut(key).filter(|v| v.shows(url, media.as_ref())) {
+                    video.apply(*controls, *playing, *seek);
                     return;
                 }
                 videos.remove(key);
-                if let Some(video) = VideoEmbed::new(url, media.as_ref(), slot.bounds(), main_thread()) {
+                if let Some(mut video) = VideoEmbed::new(url, media.as_ref(), key, self.frames.clone(), slot.bounds(), main_thread()) {
+                    video.apply(*controls, *playing, *seek);
                     slot.addSubview(&video.view);
                     videos.insert(key.to_owned(), video);
                 }
@@ -691,6 +693,8 @@ impl Host for PaneHost {
                 finish(picture(super::web::cached_png(view)));
             } else if let Some(stream) = self.streams.borrow().get(&key) {
                 finish(picture(stream.png()));
+            } else if let Some(video) = self.videos.borrow().get(&key) {
+                finish(picture(video.png()));
             } else if let Some(web) = Self::web_view(&slot) {
                 let finish = finish.clone();
                 super::web::snapshot_image(&web, None, move |r| finish(picture(r.ok().and_then(|i| super::web::image_png(&i)))));
