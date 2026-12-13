@@ -1,6 +1,6 @@
 # The GPUI client, its own workspace. The root `make deploy-client` and `make deploy-dev` install it
 # as /Applications/Wheel.app and /Applications/Wheel Dev.app (ADR-0040).
-.PHONY: build build-dev build-check fixture-binaries test test-ui check run compare help
+.PHONY: build build-dev build-check fixture-binaries test test-ui check run compare glass-ios help
 
 help:
 	@echo "build       build the binaries and target/app/Wheel.app"
@@ -11,6 +11,7 @@ help:
 	@echo "fixture-binaries  build the programs the fixture wheeld runs"
 	@echo "check       hidden regression check against a fixture wheeld (no window shown)"
 	@echo "run         show the client against a fixture wheeld"
+	@echo "glass-ios   build the vendored GPUI iOS demo DEMO (default text_input) and launch it in the booted simulator (Mac only)"
 	@echo "compare     the client hidden on one fixture wheeld: startup, memory, CPU, frames (results in /private/tmp/claude/wheel/compare)"
 
 build:
@@ -40,3 +41,9 @@ run: build fixture-binaries
 
 compare: build
 	python3 tools/compare.py
+
+# The vendored GPUI iOS fork's own demos (vendor/gpui-glass), built for the simulator and launched there.
+DEMO ?= text_input
+glass-ios:
+	git submodule update --init vendor/gpui-glass
+	cd vendor/gpui-glass && cargo gpui run ios $(DEMO) --sim
