@@ -261,7 +261,8 @@ impl AppState {
         self.write_png(pane, &target, &png)
     }
 
-    /// Run `op` with `arg` on browser pane `pane` through a client that shows it. `eval` and `dom`
+    /// Run `op` with `arg` on browser pane `pane`, or on plugin pane `pane` for `observe`, `click`,
+    /// `type`, `set` and `scroll`, through a client that shows it. `eval` and `dom`
     /// return the page's text, `observe` the numbered controls as JSON, and `click`, `type`, `set`, `key` and `scroll` (`arg` a JSON request) what they did; `open` sends that client's browser to the page `arg` and returns no text; `shot` writes the PNG of the first element `arg` matches to `path`
     /// and returns no text.
     pub async fn pane_inspect(
@@ -272,7 +273,7 @@ impl AppState {
         path: Option<String>,
         side: Side,
     ) -> Result<InspectOutcome, String> {
-        self.browser_pane(pane)?;
+        self.inspectable_pane(pane, op)?;
         let target = match (op, path) {
             ("eval" | "dom" | "observe" | "click" | "type" | "set" | "key" | "scroll", _) => None,
             ("where", _) => None,

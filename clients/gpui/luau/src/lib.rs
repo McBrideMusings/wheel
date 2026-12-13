@@ -20,6 +20,7 @@
 
 pub mod canvas;
 mod canvas_font;
+pub mod drive;
 pub mod images;
 pub mod pane;
 pub mod tree;

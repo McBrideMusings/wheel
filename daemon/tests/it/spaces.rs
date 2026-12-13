@@ -6884,6 +6884,80 @@ async fn a_browser_pane_is_inspected_through_a_rendering_client() {
     );
 }
 
+/// `pane_inspect` on a plugin pane: `observe`, `click`, `type`, `set` and `scroll` go to a client that
+/// draws the pane and come back as its text or its refusal; the browser's ops and `key` are refused
+/// naming the pane as a plugin pane.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_pane_is_observed_and_driven_through_a_rendering_client() {
+    let base = std::env::temp_dir().join(format!("wheel-plugin-inspect-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let package = base.join("proj/.wheel/plugins/demo");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("wheel-plugin.toml"), plugin_manifest("demo")).unwrap();
+    std::fs::write(package.join("main.luau"), "-- one").unwrap();
+    // A wheel.toml makes the folder its own project, whatever sits above the temporary directory.
+    std::fs::write(base.join("proj/wheel.toml"), "").unwrap();
+    let project = base.join("proj").canonicalize().unwrap();
+    let (url, _serving) = start_daemon(Some(base.join("spaces.json"))).await;
+    let mut ws = connect(&url).await;
+    created(&mut ws, new_space(&project.to_string_lossy())).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let pane = first_pane(&spaces[0].root);
+    let inspect = |op: &str, arg: Option<&str>| ClientMsg::PaneInspect {
+        req: Some(50),
+        pane: pane.clone(),
+        action: op.into(),
+        arg: arg.map(str::to_string),
+        path: None,
+        on: None,
+    };
+    let refusal = |reply: ServerMsg| match reply {
+        ServerMsg::Error { message, .. } => message,
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+    assert!(refusal(call(&mut ws, inspect("observe", None)).await).contains("is not a browser pane"));
+    ok(&mut ws, set_plugin(&pane, Some(("demo", "main")))).await;
+    assert!(refusal(call(&mut ws, inspect("observe", None)).await).contains("no client is connected"));
+
+    // A client standing in for the Mac app: it answers observe with a control list and refuses a click on a missing control.
+    let mut renderer = connect(&url).await;
+    renderer
+        .send(Message::Text(
+            serde_json::to_string(&ClientMsg::RenderOffer { kind: wheel_proto::ClientKind::Mac }).unwrap().into(),
+        ))
+        .await
+        .unwrap();
+    let _ = layout(&mut renderer).await;
+    tokio::spawn(async move {
+        loop {
+            let ServerMsg::InspectPane { id, action, arg, .. } = recv(&mut renderer).await else { continue };
+            let answer = match (action.as_str(), arg.as_deref()) {
+                ("observe", _) => ClientMsg::Inspected { id, text: r#"{"elements":[{"id":"root/Button0","role":"Button","label":"Frames"}]}"#.into() },
+                ("click", Some(arg)) if arg.contains("root/Button0") => ClientMsg::Inspected { id, text: r#"{"element":"root/Button0","action":"press"}"#.into() },
+                _ => ClientMsg::RenderRefused { id, message: "unknown_element: no such control".into() },
+            };
+            renderer.send(Message::Text(serde_json::to_string(&answer).unwrap().into())).await.unwrap();
+        }
+    });
+
+    assert!(matches!(
+        call(&mut ws, inspect("observe", None)).await,
+        ServerMsg::Inspected { text, .. } if text.contains("\"label\":\"Frames\"")
+    ));
+    assert!(matches!(
+        call(&mut ws, inspect("click", Some(r#"{"id":"root/Button0"}"#))).await,
+        ServerMsg::Inspected { text, .. } if text.contains("press")
+    ));
+    assert_eq!(
+        refusal(call(&mut ws, inspect("click", Some(r#"{"id":"root/Nope0"}"#))).await),
+        "unknown_element: no such control"
+    );
+    for op in ["key", "eval", "dom"] {
+        let message = refusal(call(&mut ws, inspect(op, Some("x"))).await);
+        assert!(message.contains("is a plugin pane") && message.contains(op), "{op}: {message}");
+    }
+}
+
 fn work_of(node: &Node, pane: &str) -> Option<wheel_proto::PaneWork> {
     match node {
         Node::Pane { id, work, .. } => (id == pane).then(|| work.clone().map(|w| *w)).flatten(),

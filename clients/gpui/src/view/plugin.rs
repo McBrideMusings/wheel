@@ -5,6 +5,7 @@
 use super::*;
 use super::local_store;
 use serde_json::Value as Json;
+use wheel_luau::drive::Plan;
 use wheel_luau::pane::Effect;
 use wheel_luau::same_params;
 
@@ -631,6 +632,43 @@ impl Client {
         let mut reply = self.plugin_state(pane);
         reply["ok"] = ok.into();
         reply
+    }
+
+    /// Answers the plugin-pane asks of `wheel pane observe|click|type|set|scroll` the last event queued.
+    pub(crate) fn run_plugin_inspects(&mut self, cx: &mut Context<Self>) {
+        for (id, pane, op, arg) in std::mem::take(&mut self.plugin_inspects) {
+            match self.inspect_plugin(&pane, &op, arg.as_deref(), cx) {
+                Ok(text) => self.send(&ClientMsg::Inspected { id, text }),
+                Err(message) => self.send(&ClientMsg::RenderRefused { id, message }),
+            }
+        }
+    }
+
+    /// `op` on plugin pane `pane` with `arg` (a JSON request, as for a browser pane), from the pane's own view tree:
+    /// `observe` lists its controls, `click`, `set` and `type` act on one as a person's press or edit does, and `scroll`
+    /// moves the pane. Err is `<code>: <why>`, the code one of `wheel_luau::drive::Refusal`'s.
+    fn inspect_plugin(&mut self, pane: &str, op: &str, arg: Option<&str>, cx: &mut Context<Self>) -> Result<String, String> {
+        let args: Json = match arg {
+            Some(text) if !text.is_empty() => serde_json::from_str(text).map_err(|e| format!("bad_value: the request is not JSON: {e}"))?,
+            _ => Json::Null,
+        };
+        let host = self.plugins.get(pane).ok_or_else(|| "not shown".to_owned())?;
+        match op {
+            "observe" => Ok(host.pane.observe().to_string()),
+            "scroll" => {
+                let reply = self.plugin_op(pane, &serde_json::json!({"action": "scroll", "dy": args.get("dy"), "to": args.get("to")}), cx);
+                if reply["ok"] == true { Ok(serde_json::json!({"scroll": reply["scroll"]}).to_string()) } else { Err("not_clickable: the pane has nothing to scroll, or no dy or to".into()) }
+            }
+            _ => {
+                let plan = host.pane.plan(op, &args).map_err(|r| format!("{}: {}", r.code, r.message))?;
+                let (element, done, did) = match plan {
+                    Plan::Press(id) => (id.clone(), self.plugin_press(pane, &id, cx), "press"),
+                    Plan::Set(id, value) => (id.clone(), self.plugin_set(pane, &id, value, cx), "set"),
+                };
+                cx.notify();
+                if done { Ok(serde_json::json!({"element": element, "action": did}).to_string()) } else { Err(format!("unknown_element: {element} left the view")) }
+            }
+        }
     }
 
     /// Plugin pane `pane` as the `plugin` op answers: the script's state, error, reloads,
