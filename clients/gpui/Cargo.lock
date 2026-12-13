@@ -648,7 +648,7 @@ dependencies = [
  "bitflags 2.13.0",
  "cexpr",
  "clang-sys",
- "itertools 0.11.0",
+ "itertools 0.13.0",
  "log",
  "prettyplease",
  "proc-macro2",
@@ -1123,7 +1123,7 @@ dependencies = [
 [[package]]
 name = "collections"
 version = "0.1.0"
-source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#f6145711952a381e754044be8a7cfb675fc32bd0"
+source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#828ab5446d897b028dfb97e4ab9ec4aede851a6a"
 dependencies = [
  "gpui_util",
  "indexmap",
@@ -1453,6 +1453,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "dashmap"
+version = "5.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "978747c1d849a7d2ee5e8adc0159961c48fb7e5db2f06af6723b80123bb53856"
+dependencies = [
+ "cfg-if",
+ "hashbrown 0.14.5",
+ "lock_api",
+ "once_cell",
+ "parking_lot_core",
+]
+
+[[package]]
 name = "data-encoding"
 version = "2.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1531,7 +1544,7 @@ dependencies = [
 [[package]]
 name = "derive_refineable"
 version = "0.1.0"
-source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#f6145711952a381e754044be8a7cfb675fc32bd0"
+source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#828ab5446d897b028dfb97e4ab9ec4aede851a6a"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1784,7 +1797,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2409,7 +2422,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.2.2"
-source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#f6145711952a381e754044be8a7cfb675fc32bd0"
+source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#828ab5446d897b028dfb97e4ab9ec4aede851a6a"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2568,9 +2581,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpui_ios"
+version = "0.1.0"
+source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#828ab5446d897b028dfb97e4ab9ec4aede851a6a"
+dependencies = [
+ "anyhow",
+ "block",
+ "collections",
+ "core-foundation 0.10.0",
+ "core-foundation-sys",
+ "core-graphics 0.24.0",
+ "core-text",
+ "foreign-types 0.5.0",
+ "futures",
+ "gpui",
+ "gpui_metal",
+ "libc",
+ "log",
+ "metal",
+ "objc",
+ "oslog",
+ "parking_lot",
+ "pathfinder_geometry",
+ "raw-window-handle",
+ "smallvec",
+ "uuid",
+ "zed-font-kit",
+]
+
+[[package]]
 name = "gpui_linux"
 version = "0.1.0"
-source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#f6145711952a381e754044be8a7cfb675fc32bd0"
+source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#828ab5446d897b028dfb97e4ab9ec4aede851a6a"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -2603,14 +2645,13 @@ dependencies = [
 [[package]]
 name = "gpui_macos"
 version = "0.1.0"
-source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#f6145711952a381e754044be8a7cfb675fc32bd0"
+source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#828ab5446d897b028dfb97e4ab9ec4aede851a6a"
 dependencies = [
  "accesskit",
  "accesskit_macos",
  "anyhow",
  "async-task",
  "block",
- "cbindgen",
  "cocoa 0.26.0",
  "collections",
  "core-foundation 0.10.0",
@@ -2625,6 +2666,7 @@ dependencies = [
  "foreign-types 0.5.0",
  "futures",
  "gpui",
+ "gpui_metal",
  "gpui_util",
  "image",
  "itertools 0.14.0",
@@ -2650,7 +2692,7 @@ dependencies = [
 [[package]]
 name = "gpui_macros"
 version = "0.1.0"
-source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#f6145711952a381e754044be8a7cfb675fc32bd0"
+source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#828ab5446d897b028dfb97e4ab9ec4aede851a6a"
 dependencies = [
  "heck 0.5.0",
  "proc-macro2",
@@ -2659,12 +2701,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpui_metal"
+version = "0.1.0"
+source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#828ab5446d897b028dfb97e4ab9ec4aede851a6a"
+dependencies = [
+ "anyhow",
+ "block",
+ "cbindgen",
+ "cocoa 0.26.0",
+ "collections",
+ "core-foundation 0.10.0",
+ "core-video",
+ "derive_more",
+ "etagere",
+ "foreign-types 0.5.0",
+ "gpui",
+ "image",
+ "log",
+ "metal",
+ "objc",
+ "parking_lot",
+]
+
+[[package]]
 name = "gpui_platform"
 version = "0.1.0"
-source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#f6145711952a381e754044be8a7cfb675fc32bd0"
+source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#828ab5446d897b028dfb97e4ab9ec4aede851a6a"
 dependencies = [
  "console_error_panic_hook",
  "gpui",
+ "gpui_ios",
  "gpui_linux",
  "gpui_macos",
  "gpui_web",
@@ -2674,7 +2740,7 @@ dependencies = [
 [[package]]
 name = "gpui_shared_string"
 version = "0.1.0"
-source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#f6145711952a381e754044be8a7cfb675fc32bd0"
+source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#828ab5446d897b028dfb97e4ab9ec4aede851a6a"
 dependencies = [
  "schemars",
  "serde",
@@ -2684,7 +2750,7 @@ dependencies = [
 [[package]]
 name = "gpui_util"
 version = "0.1.0"
-source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#f6145711952a381e754044be8a7cfb675fc32bd0"
+source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#828ab5446d897b028dfb97e4ab9ec4aede851a6a"
 dependencies = [
  "anyhow",
  "log",
@@ -2694,7 +2760,7 @@ dependencies = [
 [[package]]
 name = "gpui_web"
 version = "0.1.0"
-source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#f6145711952a381e754044be8a7cfb675fc32bd0"
+source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#828ab5446d897b028dfb97e4ab9ec4aede851a6a"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -2718,7 +2784,7 @@ dependencies = [
 [[package]]
 name = "gpui_wgpu"
 version = "0.1.0"
-source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#f6145711952a381e754044be8a7cfb675fc32bd0"
+source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#828ab5446d897b028dfb97e4ab9ec4aede851a6a"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2747,7 +2813,7 @@ dependencies = [
 [[package]]
 name = "gpui_windows"
 version = "0.1.0"
-source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#f6145711952a381e754044be8a7cfb675fc32bd0"
+source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#828ab5446d897b028dfb97e4ab9ec4aede851a6a"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -2811,6 +2877,12 @@ checksum = "47d60b12902ba28e2730cd37e95b8c9223af2808df9e902d4df49588d1470606"
 dependencies = [
  "byteorder",
 ]
+
+[[package]]
+name = "hashbrown"
+version = "0.14.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1"
 
 [[package]]
 name = "hashbrown"
@@ -2961,7 +3033,7 @@ dependencies = [
 [[package]]
 name = "http_client"
 version = "0.1.0"
-source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#f6145711952a381e754044be8a7cfb675fc32bd0"
+source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#828ab5446d897b028dfb97e4ab9ec4aede851a6a"
 dependencies = [
  "anyhow",
  "async-compression",
@@ -3857,7 +3929,7 @@ dependencies = [
 [[package]]
 name = "media"
 version = "0.1.0"
-source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#f6145711952a381e754044be8a7cfb675fc32bd0"
+source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#828ab5446d897b028dfb97e4ab9ec4aede851a6a"
 dependencies = [
  "anyhow",
  "bindgen 0.71.1",
@@ -4792,6 +4864,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oslog"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "80d2043d1f61d77cb2f4b1f7b7b2295f40507f5f8e9d1c8bf10a1ca5f97a3969"
+dependencies = [
+ "cc",
+ "dashmap",
+ "log",
+]
+
+[[package]]
 name = "parking"
 version = "2.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4879,7 +4962,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 [[package]]
 name = "perf"
 version = "0.1.0"
-source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#f6145711952a381e754044be8a7cfb675fc32bd0"
+source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#828ab5446d897b028dfb97e4ab9ec4aede851a6a"
 dependencies = [
  "collections",
  "serde",
@@ -5592,7 +5675,7 @@ dependencies = [
 [[package]]
 name = "refineable"
 version = "0.1.0"
-source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#f6145711952a381e754044be8a7cfb675fc32bd0"
+source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#828ab5446d897b028dfb97e4ab9ec4aede851a6a"
 dependencies = [
  "derive_refineable",
 ]
@@ -5787,7 +5870,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.4.15",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5800,7 +5883,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5901,7 +5984,7 @@ dependencies = [
 [[package]]
 name = "scheduler"
 version = "0.1.0"
-source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#f6145711952a381e754044be8a7cfb675fc32bd0"
+source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#828ab5446d897b028dfb97e4ab9ec4aede851a6a"
 dependencies = [
  "async-task",
  "backtrace",
@@ -6532,7 +6615,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 [[package]]
 name = "sum_tree"
 version = "0.1.0"
-source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#f6145711952a381e754044be8a7cfb675fc32bd0"
+source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#828ab5446d897b028dfb97e4ab9ec4aede851a6a"
 dependencies = [
  "heapless",
  "log",
@@ -6782,7 +6865,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.4",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7841,7 +7924,7 @@ checksum = "b6c140620e7ffbb22c2dee59cafe6084a59b5ffc27a8859a5f0d494b5d52b6be"
 [[package]]
 name = "util_macros"
 version = "0.1.0"
-source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#f6145711952a381e754044be8a7cfb675fc32bd0"
+source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#828ab5446d897b028dfb97e4ab9ec4aede851a6a"
 dependencies = [
  "perf",
  "quote",
@@ -8422,6 +8505,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "wheel-ios"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "gpui_ios",
+ "log",
+ "objc",
+]
+
+[[package]]
 name = "wheel-luau"
 version = "0.1.0"
 dependencies = [
@@ -8528,7 +8621,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9389,7 +9482,7 @@ dependencies = [
 [[package]]
 name = "zlog"
 version = "0.1.0"
-source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#f6145711952a381e754044be8a7cfb675fc32bd0"
+source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#828ab5446d897b028dfb97e4ab9ec4aede851a6a"
 dependencies = [
  "anyhow",
  "chrono",
@@ -9406,7 +9499,7 @@ checksum = "b8848ee67ecc8aedbaf3e4122217aff892639231befc6a1b58d29fff4c2cabaa"
 [[package]]
 name = "ztracing"
 version = "0.1.0"
-source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#f6145711952a381e754044be8a7cfb675fc32bd0"
+source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#828ab5446d897b028dfb97e4ab9ec4aede851a6a"
 dependencies = [
  "tracing",
  "tracing-subscriber",
@@ -9417,7 +9510,7 @@ dependencies = [
 [[package]]
 name = "ztracing_macro"
 version = "0.1.0"
-source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#f6145711952a381e754044be8a7cfb675fc32bd0"
+source = "git+ssh://git@forgejo/pierce/zed.git?branch=wheel#828ab5446d897b028dfb97e4ab9ec4aede851a6a"
 
 [[package]]
 name = "zune-core"

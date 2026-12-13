@@ -1,0 +1,16 @@
+# The iPhone app's Rust half: a static library the UIKit host in host/ links, drawing with GPUI on
+# gpui_ios. It links no AppKit.
+[package]
+name = "wheel-ios"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "wheel_ios"
+crate-type = ["staticlib", "rlib"]
+
+[target.'cfg(target_os = "ios")'.dependencies]
+gpui = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", default-features = false, features = ["font-kit"] }
+gpui_ios = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", features = ["font-kit"] }
+log = "0.4"
+objc = "0.2"

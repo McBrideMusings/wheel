@@ -1,0 +1,46 @@
+# The UIKit host of the GPUI iPhone app. `make ios-sim` builds wheel-ios for the simulator, generates
+# this project with xcodegen and builds it; WHEEL_IOS_LIB_DIR names the folder holding libwheel_ios.a.
+name: WheelGPUI
+
+options:
+  bundleIdPrefix: com.piercemakes.wheel
+  deploymentTarget:
+    iOS: "17.0"
+
+targets:
+  WheelGPUI:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: main.m
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.piercemakes.wheel.gpui
+        PRODUCT_NAME: WheelGPUI
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Wheel
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        LIBRARY_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(WHEEL_IOS_LIB_DIR)"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lwheel_ios"
+          - "-framework"
+          - "CoreText"
+          - "-framework"
+          - "CoreGraphics"
+          - "-framework"
+          - "Metal"
+          - "-framework"
+          - "QuartzCore"
+          - "-framework"
+          - "Security"
+          - "-liconv"
