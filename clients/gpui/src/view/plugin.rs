@@ -5,7 +5,7 @@
 use super::*;
 use super::local_store;
 use serde_json::Value as Json;
-use wheel_luau::drive::Plan;
+use wheel_luau::drive::{Plan, Shown};
 use wheel_luau::pane::Effect;
 use wheel_luau::same_params;
 
@@ -652,15 +652,23 @@ impl Client {
             Some(text) if !text.is_empty() => serde_json::from_str(text).map_err(|e| format!("bad_value: the request is not JSON: {e}"))?,
             _ => Json::Null,
         };
-        let host = self.plugins.get(pane).ok_or_else(|| "not shown".to_owned())?;
+        let host = self.plugins.get_mut(pane).ok_or_else(|| "not shown".to_owned())?;
+        let shown = Shown {
+            tabs: host.tabs.clone(),
+            open: host.open.clone(),
+            fits: host.fits.borrow().iter().map(|(id, f)| (id.clone(), f.choice)).collect(),
+        };
         match op {
-            "observe" => Ok(host.pane.observe().to_string()),
+            "observe" => Ok(host.pane.observe(&shown).to_string()),
             "scroll" => {
+                if args.get("id").is_some_and(|id| !id.is_null()) {
+                    return Err("not_clickable: a plugin pane scrolls as a whole, scroll takes no element".into());
+                }
                 let reply = self.plugin_op(pane, &serde_json::json!({"action": "scroll", "dy": args.get("dy"), "to": args.get("to")}), cx);
                 if reply["ok"] == true { Ok(serde_json::json!({"scroll": reply["scroll"]}).to_string()) } else { Err("not_clickable: the pane has nothing to scroll, or no dy or to".into()) }
             }
             _ => {
-                let plan = host.pane.plan(op, &args).map_err(|r| format!("{}: {}", r.code, r.message))?;
+                let plan = host.pane.plan(&shown, op, &args).map_err(|r| format!("{}: {}", r.code, r.message))?;
                 let (element, done, did) = match plan {
                     Plan::Press(id) => (id.clone(), self.plugin_press(pane, &id, cx), "press"),
                     Plan::Set(id, value) => (id.clone(), self.plugin_set(pane, &id, value, cx), "set"),

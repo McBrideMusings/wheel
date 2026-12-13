@@ -92,6 +92,8 @@ pub struct PluginPane {
     pub limits: Limits,
     feeds: Rc<RefCell<Feeds>>,
     outbox: Rc<RefCell<Vec<Effect>>>,
+    /// The last `wheel pane observe` ([`crate::drive`]).
+    pub(crate) observed: crate::drive::Observed,
 }
 
 impl Default for PluginPane {
@@ -115,6 +117,7 @@ impl PluginPane {
             limits: Limits::default(),
             feeds: Rc::default(),
             outbox: Rc::default(),
+            observed: Default::default(),
         }
     }
 
