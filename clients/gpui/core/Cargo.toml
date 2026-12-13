@@ -16,7 +16,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 json-patch = "5.0.0"
 futures = "0.3"
-security-framework = "3"
 tungstenite = { version = "0.30", features = ["__rustls-tls"] }
 # Ships the app's log lines to Loki; off unless an endpoint is configured (applog.rs).
 logship = { git = "https://github.com/McBrideMusings/logship", rev = "5ededdbd677ff30be2f278266790314ceba84d1c" }
@@ -31,6 +30,10 @@ pulldown-cmark = { version = "0.13", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 uuid = { version = "1", features = ["v4"] }
 syntect = { version = "5", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy", "parsing"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The Keychain, which holds a bundled app's server credentials (servers.rs).
+security-framework = "3"
 
 [dev-dependencies]
 # The app links gpui, which turns on preserve_order; the tests run with the same serde_json.

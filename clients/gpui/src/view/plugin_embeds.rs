@@ -11,7 +11,8 @@
 //! slot a WebView, Map or VideoStream is placed in on the embed's drawn rect, cut to the page's
 //! visible body.
 use super::*;
-use super::plugin_draw::{Draw, Env, SECONDARY, greedy};
+use wheel_plugin_view::draw::{Draw, Env, SECONDARY, greedy};
+use wheel_plugin_view::embeds::{Overlay, embed_key};
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 use wheel_gpui_core::native::Embedded;
@@ -25,11 +26,6 @@ const UNMEASURED: f32 = 160.;
 const MAP_HEIGHT: f32 = 160.;
 /// A note's dashed border: `.secondary` at half its opacity.
 const NOTE_BORDER: u32 = 0xffffff46;
-
-/// The key an embed's own terminal pane and agent body go under.
-pub(super) fn embed_key(host: &str, node: &str) -> String {
-    format!("{host}#{node}")
-}
 
 /// Whether `component` names an embed of another pane.
 pub(super) fn is_pane_embed(component: &str) -> bool {
@@ -66,6 +62,23 @@ pub(super) fn stream_note(stream: &str, has: Option<bool>) -> Option<String> {
         return Some("VideoStream names no stream".into());
     }
     (has == Some(false)).then(|| format!("This wheeld cannot serve a video stream; {stream} plays once it is updated"))
+}
+
+/// This client's embeds of one page, by node id: each one's state and the body built for this frame's draw
+/// (`sync_plugin_embeds`), which every build of the node draws.
+#[derive(Default)]
+pub struct NativeEmbeds {
+    pub embeds: HashMap<String, Embed>,
+    pub embed_els: HashMap<String, EmbedBody>,
+}
+
+impl wheel_plugin_view::Native for NativeEmbeds {
+    fn prune(&mut self, tree: &wheel_luau::tree::ViewTree) {
+        self.embeds.retain(|id, e| tree.node(id).is_some_and(|n| n.component == e.component));
+    }
+    fn holds(&self, id: &str) -> bool {
+        self.embeds.contains_key(id)
+    }
 }
 
 /// One embed's own state, kept by node id on its host while the node keeps its component.
@@ -112,33 +125,6 @@ impl Embed {
     }
 }
 
-/// A ZStack layer over the first: where it last drew and in which frame.
-#[derive(Default)]
-pub struct Overlay {
-    pub bounds: Rc<Cell<[f32; 4]>>,
-    /// The layer's `clipShape` corner radius: the cut under it has the same corners.
-    pub radius: Rc<Cell<f32>>,
-    pub drawn: Rc<Cell<Option<u64>>>,
-}
-
-/// The corner radius of `n`'s `clipShape`, in points; 0 when it has none.
-pub(super) fn layer_radius(n: &ViewNode) -> f32 {
-    n.modifiers().filter_map(|m| m.get("clipShape")).find_map(|c| c.get("cornerRadius").and_then(serde_json::Value::as_f64)).unwrap_or(0.) as f32
-}
-
-/// How far `n`'s own `offset` modifiers move it from its layout frame, in points.
-pub(super) fn layer_offset(n: &ViewNode) -> (f32, f32) {
-    n.modifiers().filter_map(|m| m.get("offset")).fold((0., 0.), |(x, y), o| {
-        let at = |k: &str| o.get(k).and_then(serde_json::Value::as_f64).unwrap_or(0.) as f32;
-        (x + at("x"), y + at("y"))
-    })
-}
-
-/// The ids of every ZStack layer drawn over another in `tree`.
-pub(super) fn overlay_layers(tree: &wheel_luau::tree::ViewTree) -> Vec<String> {
-    tree.all().filter(|n| n.component == "ZStack").flat_map(|n| n.parts().into_iter().skip(1).map(str::to_owned).collect::<Vec<_>>()).collect()
-}
-
 /// Whether a web embed drawn at `bounds` lies within one body's height of page body `body` (both
 /// window points): only those hold a page and a web view, so a long feed opens what is near the screen.
 pub(super) fn near_body(bounds: [f32; 4], body: [f64; 4]) -> bool {
@@ -154,7 +140,7 @@ pub(super) fn fits_content(n: &ViewNode) -> bool {
 /// What an embed's place shows, built before the tree draws and turned into an element by every
 /// build of the node (`Draw::embed`): a ViewThatFits builds its children twice.
 #[derive(Clone)]
-pub(super) enum EmbedBody {
+pub enum EmbedBody {
     /// Nothing GPUI draws: a native slot goes over it, or the terminal is not made yet.
     Empty,
     Note(String),
@@ -364,7 +350,7 @@ impl Client {
         let mut out = vec![];
         for (h, host) in hosts.iter().filter_map(|h| self.plugins.get(h).map(|host| (h, host))) {
             for n in host.pane.tree.all().filter(|n| n.component == "Terminal") {
-                let (Ok(leaf), Some(embed)) = (self.embed_target(n), host.embeds.get(&n.id)) else { continue };
+                let (Ok(leaf), Some(embed)) = (self.embed_target(n), host.native.embeds.get(&n.id)) else { continue };
                 let body = embed.shown();
                 if let Some(term) = leaf.term.clone().filter(|_| body[2] > 0. && body[3] > 0.) {
                     out.push((embed_key(h, &n.id), body, term));
@@ -377,14 +363,14 @@ impl Client {
     /// The agents `hosts`' drawn AgentChat embeds show, which are attached as an agent pane's are.
     pub(super) fn embed_agents(&self, hosts: &[String]) -> Vec<String> {
         hosts.iter().filter_map(|h| self.plugins.get(h))
-            .flat_map(|host| host.pane.tree.all().filter(|n| n.component == "AgentChat" && host.embeds.get(&n.id).is_some_and(|e| e.counted)))
+            .flat_map(|host| host.pane.tree.all().filter(|n| n.component == "AgentChat" && host.native.embeds.get(&n.id).is_some_and(|e| e.counted)))
             .filter_map(|n| self.embed_target(n).ok().and_then(|l| l.agent.clone())).collect()
     }
 
     /// At the start of a frame: each embed counts as drawn only when the frame painted last drew it.
     pub(super) fn count_drawn_embeds(&mut self) {
         let frame = self.frames;
-        for e in self.plugins.values_mut_unmarked().flat_map(|h| h.embeds.values_mut()) {
+        for e in self.plugins.values_mut_unmarked().flat_map(|h| h.native.embeds.values_mut()) {
             e.count(frame);
         }
     }
@@ -393,14 +379,14 @@ impl Client {
     /// counted (a tab picked away from it, a sheet closed over it), another frame counts again,
     /// so that embed's terminal detaches or its native view hides with nothing else to redraw.
     pub(super) fn recount_embeds_after_paint(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.plugins.values().all(|h| h.embeds.is_empty()) {
+        if self.plugins.values().all(|h| h.native.embeds.is_empty()) {
             return;
         }
         let client = cx.entity().downgrade();
         window.on_next_frame(move |_, cx| {
             client.update(cx, |c, cx| {
                 let frame = c.frames;
-                if c.plugins.values().flat_map(|h| h.embeds.values()).any(|e| e.counted != e.drawn_in(frame)) {
+                if c.plugins.values().flat_map(|h| h.native.embeds.values()).any(|e| e.counted != e.drawn_in(frame)) {
                     cx.notify();
                 }
             }).ok();
@@ -435,8 +421,8 @@ impl Client {
                 (n.component == "VideoStream").then(|| n.string("stream").unwrap_or("").to_owned()))).collect();
         let host = self.plugins.get_mut(pane).unwrap();
         for (id, component) in nodes.iter().map(|(i, c, ..)| (i, c)).chain(natives.iter().map(|(i, c, ..)| (i, c))) {
-            if host.embeds.get(id).is_none_or(|e| &e.component != component) {
-                host.embeds.insert(id.clone(), Embed::new(component));
+            if host.native.embeds.get(id).is_none_or(|e| &e.component != component) {
+                host.native.embeds.insert(id.clone(), Embed::new(component));
             }
         }
         let mut els = HashMap::new();
@@ -449,7 +435,7 @@ impl Client {
                 Some(WebChoice::Note(text)) => EmbedBody::Note(text),
                 // Far from the screen it holds no page: wheeld keeps 16 per pane, and it is asked again when it comes near.
                 Some(WebChoice::Artifact(_)) if !self.embed_near(pane, &id) => {
-                    if let Some(e) = self.plugins.get_mut(pane).and_then(|h| h.embeds.get_mut(&id)) {
+                    if let Some(e) = self.plugins.get_mut(pane).and_then(|h| h.native.embeds.get_mut(&id)) {
                         e.artifact = None;
                     }
                     EmbedBody::Empty
@@ -466,7 +452,7 @@ impl Client {
         let client = cx.entity().downgrade();
         for (id, component, height, target) in nodes {
             let key = embed_key(pane, &id);
-            let embed = self.plugins.get_mut(pane).unwrap().embeds.get_mut(&id).unwrap();
+            let embed = self.plugins.get_mut(pane).unwrap().native.embeds.get_mut(&id).unwrap();
             let bounds = embed.shown();
             if component != "Terminal" || target.is_err() || !self.terms.panes.contains_key(&key) {
                 embed.term = None;
@@ -491,7 +477,7 @@ impl Client {
             };
             els.insert(id, el);
         }
-        self.plugins.get_mut(pane).unwrap().embed_els = els;
+        self.plugins.get_mut(pane).unwrap().native.embed_els = els;
     }
 
     /// The visible body of plugin page `pane`, in window points: below its title row and inside its padding.
@@ -501,7 +487,7 @@ impl Client {
 
     /// Whether embed `node` of page `pane` drew near enough the screen to hold its page.
     fn embed_near(&self, pane: &str, node: &str) -> bool {
-        let Some(bounds) = self.plugins.get(pane).and_then(|h| h.embeds.get(node)).map(Embed::shown) else { return false };
+        let Some(bounds) = self.plugins.get(pane).and_then(|h| h.native.embeds.get(node)).map(Embed::shown) else { return false };
         self.page_body(pane).is_some_and(|body| near_body(bounds, body))
     }
 
@@ -512,7 +498,7 @@ impl Client {
         for (pane, host) in self.plugins.iter() {
             let Some(body) = self.page_body(pane) else { continue };
             let stale = host.pane.tree.all().filter(|n| n.component == "WebView" && !n.string("artifact").unwrap_or("").is_empty()).any(|n| {
-                host.embeds.get(&n.id).is_some_and(|e| e.counted && near_body(e.shown(), body) != e.artifact.is_some())
+                host.native.embeds.get(&n.id).is_some_and(|e| e.counted && near_body(e.shown(), body) != e.artifact.is_some())
             });
             if stale {
                 moved.push(pane.clone());
@@ -542,10 +528,10 @@ impl Client {
     /// Embed `key`'s page said its document is `height` points tall: a `WebView{height = "content"}` takes it.
     pub(super) fn embed_sized(&mut self, key: &str, height: f32, cx: &mut Context<Self>) {
         let Some((pane, node)) = key.split_once('#') else { return };
-        if self.plugins.get(pane).and_then(|h| h.embeds.get(node)).is_none_or(|e| e.content_height == Some(height)) {
+        if self.plugins.get(pane).and_then(|h| h.native.embeds.get(node)).is_none_or(|e| e.content_height == Some(height)) {
             return;
         }
-        if let Some(e) = self.plugins.get_mut(pane).and_then(|h| h.embeds.get_mut(node)) {
+        if let Some(e) = self.plugins.get_mut(pane).and_then(|h| h.native.embeds.get_mut(node)) {
             e.content_height = Some(height);
         }
         cx.notify();
@@ -557,7 +543,7 @@ impl Client {
         let Some(host) = self.plugins.get(pane) else { return serde_json::Value::Null };
         let natives = host.pane.tree.all().filter(|n| is_native_embed(&n.component)).map(|n| {
             let key = embed_key(pane, &n.id);
-            let embed = host.embeds.get(&n.id);
+            let embed = host.native.embeds.get(&n.id);
             let mut e = serde_json::json!({
                 "component": n.component, "key": key, "bounds": embed.map(Embed::shown), "drawn": embed.is_some_and(|e| e.counted),
                 "slot": self.embed_slots.get(&key).map(|_| self.native.embed_facts(&key)),
@@ -607,10 +593,10 @@ impl Client {
         host.pane.tree.all().filter(|n| is_pane_embed(&n.component)).map(|n| {
             let target = self.embed_target(n);
             let key = embed_key(pane, &n.id);
-            let bounds = host.embeds.get(&n.id).map(Embed::shown);
+            let bounds = host.native.embeds.get(&n.id).map(Embed::shown);
             let mut e = serde_json::json!({
                 "component": n.component, "pane": n.string("pane").unwrap_or(""), "key": key,
-                "note": target.as_ref().err(), "bounds": bounds, "drawn": host.embeds.get(&n.id).is_some_and(|e| e.counted),
+                "note": target.as_ref().err(), "bounds": bounds, "drawn": host.native.embeds.get(&n.id).is_some_and(|e| e.counted),
                 "focused": self.keyboard_target().as_deref() == Some(key.as_str()),
             });
             match target {
@@ -661,9 +647,9 @@ impl Client {
         let facts = |id: &str| self.native.embed_facts(&embed_key(pane, id));
         out.extend(nodes("Video").map(|n| json!({"url": n.string("url"), "video": facts(&n.id)["video"]})));
         for n in nodes("WebView") {
-            let Some(a) = host.embeds.get(&n.id).and_then(|e| e.artifact.as_ref()) else { continue };
+            let Some(a) = host.native.embeds.get(&n.id).and_then(|e| e.artifact.as_ref()) else { continue };
             let f = facts(&n.id);
-            let e = &host.embeds[&n.id];
+            let e = &host.native.embeds[&n.id];
             let placed = self.embed_slots.get(&embed_key(pane, &n.id)).and_then(|(_, p)| p.as_ref()).map(|p| json!({"rect": p.0, "hidden": p.1, "holes": p.2}));
             let mut o = json!({"artifact": a.name, "loads": f.get("loads").cloned().unwrap_or(json!(0)), "shown": e.shown(), "content_height": e.content_height, "placed": placed});
             if let Some(id) = &a.id { o["id"] = json!(id); }
@@ -707,7 +693,7 @@ impl Client {
             return Some(text);
         }
         let up = self.link == Link::Up;
-        let embed = self.plugins.get_mut(pane)?.embeds.get_mut(node)?;
+        let embed = self.plugins.get_mut(pane)?.native.embeds.get_mut(node)?;
         // Another stream is another session, as `VideoStreamHostView` is identified by its stream.
         if embed.stream.as_ref().is_none_or(|a| a.name != name) {
             embed.stream = Some(StreamAsk::new(name));
@@ -731,7 +717,7 @@ impl Client {
             a.retry_at = None;
             a.timer = false;
             let req = self.req();
-            let a = self.plugins.get_mut(pane)?.embeds.get_mut(node)?.stream.as_mut()?;
+            let a = self.plugins.get_mut(pane)?.native.embeds.get_mut(node)?.stream.as_mut()?;
             a.req = Some(req);
             self.send(&ClientMsg::PluginStream { req: Some(req), pane: pane.to_owned(), stream: name.to_owned() });
         }
@@ -742,7 +728,7 @@ impl Client {
     /// picture): its socket is asked for again after a wait.
     pub(super) fn stream_ended(&mut self, key: &str, socket: &str, why: &str, shown: bool) {
         let Some((host, node)) = key.split_once('#') else { return };
-        if let Some(a) = self.plugins.get_mut(host).and_then(|h| h.embeds.get_mut(node)).and_then(|e| e.stream.as_mut())
+        if let Some(a) = self.plugins.get_mut(host).and_then(|h| h.native.embeds.get_mut(node)).and_then(|e| e.stream.as_mut())
             && a.ended(socket, why, shown, Instant::now())
         {
             self.log(format!("video stream {key}: {why}"));
@@ -755,7 +741,7 @@ impl Client {
     fn ask_artifact_embed(&mut self, pane: &str, node: &str, name: &str) -> Option<String> {
         let lacking = self.server_offer.as_ref().map(|o| !o.has("plugin_embed"));
         let up = self.link == Link::Up;
-        let embed = self.plugins.get_mut(pane)?.embeds.get_mut(node)?;
+        let embed = self.plugins.get_mut(pane)?.native.embeds.get_mut(node)?;
         // Another artifact is another page, as `ArtifactEmbedView` is identified by its name.
         if embed.artifact.as_ref().is_none_or(|a| a.name != name) {
             embed.artifact = Some(ArtifactEmbed { name: name.to_owned(), ..Default::default() });
@@ -767,14 +753,14 @@ impl Client {
                 Some(false) => {
                     let req = self.next_req;
                     self.next_req += 1;
-                    self.plugins.get_mut(pane)?.embeds.get_mut(node)?.artifact.as_mut()?.req = Some(req);
+                    self.plugins.get_mut(pane)?.native.embeds.get_mut(node)?.artifact.as_mut()?.req = Some(req);
                     self.send(&ClientMsg::PluginEmbed { req: Some(req), pane: pane.to_owned(), artifact: name.to_owned() });
                 }
                 // wheeld's offer comes with its first status; the page is asked for then.
                 None => {}
             }
         }
-        let a = self.plugins.get(pane)?.embeds.get(node)?.artifact.as_ref()?;
+        let a = self.plugins.get(pane)?.native.embeds.get(node)?.artifact.as_ref()?;
         match (&a.error, &a.id) {
             (Some(error), _) => Some(error.clone()),
             (None, Some(_)) => None,
@@ -793,7 +779,7 @@ impl Client {
             _ => None,
         };
         if let Some(req) = stream_req
-            && let Some(a) = self.plugins.values_mut().flat_map(|h| h.embeds.values_mut()).filter_map(|e| e.stream.as_mut()).find(|a| a.req == Some(req))
+            && let Some(a) = self.plugins.values_mut().flat_map(|h| h.native.embeds.values_mut()).filter_map(|e| e.stream.as_mut()).find(|a| a.req == Some(req))
         {
             a.req = None;
             match message {
@@ -815,7 +801,7 @@ impl Client {
             ServerMsg::Error { req: Some(req), message, .. } => (*req, Err(message.clone())),
             _ => return false,
         };
-        let Some(a) = self.plugins.values_mut().flat_map(|h| h.embeds.values_mut()).filter_map(|e| e.artifact.as_mut()).find(|a| a.req == Some(req)) else { return false };
+        let Some(a) = self.plugins.values_mut().flat_map(|h| h.native.embeds.values_mut()).filter_map(|e| e.artifact.as_mut()).find(|a| a.req == Some(req)) else { return false };
         a.req = None;
         match answer {
             Ok((id, scope)) => {
@@ -834,18 +820,18 @@ impl Client {
     /// A new connection: wheeld may have restarted and forgotten every embed's page, so each is asked for again.
     pub(super) fn embeds_link_up(&mut self) {
         // wheeld may have restarted its backends: every stream asks for its socket again on the next frame.
-        for a in self.plugins.values_mut().flat_map(|h| h.embeds.values_mut()).filter_map(|e| e.stream.as_mut()) {
+        for a in self.plugins.values_mut().flat_map(|h| h.native.embeds.values_mut()).filter_map(|e| e.stream.as_mut()) {
             a.req = None;
             a.socket = None;
             a.error = None;
             a.retry_at = None;
         }
         let asks: Vec<(String, String, String)> = self.plugins.iter()
-            .flat_map(|(h, host)| host.embeds.iter().filter_map(move |(n, e)| e.artifact.as_ref().map(|a| (h.clone(), n.clone(), a.name.clone()))))
+            .flat_map(|(h, host)| host.native.embeds.iter().filter_map(move |(n, e)| e.artifact.as_ref().map(|a| (h.clone(), n.clone(), a.name.clone()))))
             .collect();
         for (pane, node, name) in asks {
             let req = self.req();
-            if let Some(a) = self.plugins.get_mut(&pane).and_then(|h| h.embeds.get_mut(&node)).and_then(|e| e.artifact.as_mut()) {
+            if let Some(a) = self.plugins.get_mut(&pane).and_then(|h| h.native.embeds.get_mut(&node)).and_then(|e| e.artifact.as_mut()) {
                 a.req = Some(req);
                 a.error = None;
             }
@@ -855,10 +841,10 @@ impl Client {
 
     /// The connection dropped: no answer to a `plugin_embed` asked on it comes.
     pub(super) fn embeds_link_down(&mut self) {
-        for a in self.plugins.values_mut().flat_map(|h| h.embeds.values_mut()).filter_map(|e| e.artifact.as_mut()) {
+        for a in self.plugins.values_mut().flat_map(|h| h.native.embeds.values_mut()).filter_map(|e| e.artifact.as_mut()) {
             a.req = None;
         }
-        for a in self.plugins.values_mut().flat_map(|h| h.embeds.values_mut()).filter_map(|e| e.stream.as_mut()) {
+        for a in self.plugins.values_mut().flat_map(|h| h.native.embeds.values_mut()).filter_map(|e| e.stream.as_mut()) {
             a.req = None;
         }
     }
@@ -881,7 +867,7 @@ impl Client {
         for (h, host) in self.plugins.iter() {
             let cwd = host.pane.context.get("cwd").and_then(serde_json::Value::as_str).unwrap_or("");
             let page = self.pages.get(h);
-            let hidden = !hosts.contains(h) || page.is_none_or(|p| p.1) || super::plugin_controls::page_overlaid(&host.pane.tree, host);
+            let hidden = !hosts.contains(h) || page.is_none_or(|p| p.1) || wheel_plugin_view::controls::page_overlaid(&host.pane.tree, host);
             for n in host.pane.tree.all() {
                 let what = match n.component.as_str() {
                     "Map" => Embedded::Map {
@@ -892,7 +878,7 @@ impl Client {
                     },
                     "Video" => {
                         let url = n.string("url").unwrap_or("");
-                        let (url, media) = if let Some(path) = super::plugin_draw::file_url_path(url) {
+                        let (url, media) = if let Some(path) = wheel_plugin_view::draw::file_url_path(url) {
                             (path, Some(wheel_gpui_core::native::Media { ws: self.endpoint.ws.clone(), token: self.endpoint.token.clone(), pin: self.endpoint.pin().map(str::to_owned) }))
                         } else if url.starts_with("http://") || url.starts_with("https://") {
                             (url.to_owned(), None)
@@ -903,7 +889,7 @@ impl Client {
                         Embedded::Video { url, media, controls, playing, seek }
                     }
                     "VideoStream" => {
-                        let embed = host.embeds.get(&n.id);
+                        let embed = host.native.embeds.get(&n.id);
                         let Some(a) = embed.filter(|e| e.counted).and_then(|e| e.stream.as_ref()) else { continue };
                         if stream_note(&a.name, self.server_offer.as_ref().map(|o| o.has("plugin_stream"))).is_some() {
                             continue;
@@ -922,7 +908,7 @@ impl Client {
                     }
                     "WebView" => match web_choice(n.string("url").unwrap_or(""), n.string("artifact").unwrap_or("")) {
                         WebChoice::Url(url) => Embedded::Web { url },
-                        WebChoice::Artifact(name) => match host.embeds.get(&n.id).and_then(|e| e.artifact.as_ref()).filter(|a| a.name == name && a.error.is_none()) {
+                        WebChoice::Artifact(name) => match host.native.embeds.get(&n.id).and_then(|e| e.artifact.as_ref()).filter(|a| a.name == name && a.error.is_none()) {
                             Some(ArtifactEmbed { id: Some(id), scope: Some(scope), .. }) => {
                                 Embedded::Artifact { id: id.clone(), name, scope: scope.name().into(), cwd: cwd.into(), ws: self.endpoint.ws.clone(), fits: fits_content(n) }
                             }
@@ -932,7 +918,7 @@ impl Client {
                     },
                     _ => continue,
                 };
-                let bounds = host.embeds.get(&n.id).map_or([0.; 4], Embed::shown);
+                let bounds = host.native.embeds.get(&n.id).map_or([0.; 4], Embed::shown);
                 // The page's body as drawn (below the title row and inside the padding), not the pane's slot rect.
                 let body = self.page_body(h);
                 // Only an artifact page is lazy: it reopens as it was, where a url page would lose its navigation and input.
@@ -945,7 +931,7 @@ impl Client {
                 // Cards cut square; a layer's cut has the corners it draws, so the picture shows in them.
                 let mut radii = vec![0.; page.map_or(0, |p| p.2.len())];
                 radii.extend(layers.iter().map(|o| f64::from(o.radius.get())));
-                let clip = host.embeds.get(&n.id).and_then(|e| e.clip.get());
+                let clip = host.native.embeds.get(&n.id).and_then(|e| e.clip.get());
                 let placement = place_embed(bounds, body.map(|b| clipped(b, clip)), &holes, hidden, page.map_or(1., |p| p.3));
                 radii.resize(placement.2.len(), 0.);
                 wanted.insert(embed_key(h, &n.id), (what, placement, radii));
@@ -972,19 +958,19 @@ impl Client {
     }
 }
 
-impl Draw<'_> {
+impl Client {
     /// A Terminal, AgentChat, WebView, Map or VideoStream node: the body `sync_plugin_embeds` built,
     /// as wide as it is offered and `height` tall (a Map at least 160, a WebView or VideoStream with
     /// no `height` the height the pane leaves), recording where it drew so the next frame
     /// sizes the terminal or the agent to it, or places the native view on it.
-    pub(super) fn embed(&self, n: &ViewNode, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    pub(super) fn draw_native_embed(d: &Draw<'_, Client>, n: &ViewNode, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
         let fits = fits_content(n);
         let height = if fits {
-            self.host.embeds.get(&n.id).and_then(|e| e.content_height).unwrap_or(UNMEASURED)
+            d.host.native.embeds.get(&n.id).and_then(|e| e.content_height).unwrap_or(UNMEASURED)
         } else {
             n.number("height").unwrap_or(f64::from(HEIGHT)) as f32
         };
-        let body = match self.host.embed_els.get(&n.id).cloned().unwrap_or(EmbedBody::Empty) {
+        let body = match d.host.native.embed_els.get(&n.id).cloned().unwrap_or(EmbedBody::Empty) {
             EmbedBody::Empty => div().into_any_element(),
             EmbedBody::Note(text) => note(&text).into_any_element(),
             EmbedBody::Opening(text) => opening(text).into_any_element(),
@@ -999,7 +985,7 @@ impl Draw<'_> {
                 cx.notify();
             })).child(view).into_any_element(),
         };
-        let cells = self.host.embeds.get(&n.id).map(|e| (e.bounds.clone(), e.drawn.clone(), e.clip.clone()));
+        let cells = d.host.native.embeds.get(&n.id).map(|e| (e.bounds.clone(), e.drawn.clone(), e.clip.clone()));
         let client = cx.entity().downgrade();
         // Only the copy a frame paints gets here: a ViewThatFits' measured copies are laid out, never painted.
         let mark = canvas(move |b, window, cx| {
@@ -1032,6 +1018,7 @@ impl Draw<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wheel_plugin_view::embeds::overlay_layers;
 
     fn leaf(id: &str, term: Option<&str>, agent: Option<&str>) -> Leaf {
         Leaf { id: id.into(), kind: String::new(), label: String::new(), term: term.map(Into::into), url: None, scope: None, agent: agent.map(Into::into), harness: None, status: None, name: None, title: None, mirror: None, visited: vec![], quiet: false, program: None, files: None }
@@ -1125,27 +1112,6 @@ mod tests {
         assert_eq!(cut, vec![[0., 150., 400., 40.]], "the part over the header is cut away");
         let (_, hidden, _, _) = place_embed([0., -300., 400., 300.], Some(clipped(body, Some([0., 0., 0., 0.]))), &[], false, 1.);
         assert!(hidden, "an embed whose row is clipped away entirely hides");
-    }
-
-    #[test]
-    fn a_layer_offset_moves_the_cut_it_makes() {
-        let mut pane = wheel_luau::pane::PluginPane::default();
-        pane.load(r#"return { view = function() return ui.ZStack{ ui.Text("back"), ui.Text{ text = "box", modifiers = { { offset = { x = 30, y = 12 } }, { offset = { x = 5 } } } } } end }"#, Default::default(), "t.luau");
-        let ids = overlay_layers(&pane.tree);
-        let n = pane.tree.node(&ids[0]).unwrap();
-        assert_eq!(layer_offset(n), (35., 12.));
-        let back = pane.tree.all().find(|n| n.string("text") == Some("back")).unwrap();
-        assert_eq!(layer_offset(back), (0., 0.));
-    }
-
-    #[test]
-    fn a_layer_cuts_with_the_corners_it_clips_to() {
-        let mut pane = wheel_luau::pane::PluginPane::default();
-        pane.load(r#"return { view = function() return ui.ZStack{ ui.Text("back"), ui.Text{ text = "box", modifiers = { { padding = 4 }, { clipShape = { cornerRadius = 10 } } } } } end }"#, Default::default(), "t.luau");
-        let ids = overlay_layers(&pane.tree);
-        assert_eq!(layer_radius(pane.tree.node(&ids[0]).unwrap()), 10.);
-        let back = pane.tree.all().find(|n| n.string("text") == Some("back")).unwrap();
-        assert_eq!(layer_radius(back), 0.);
     }
 
     #[test]

@@ -20,7 +20,7 @@ use gpui::AsyncApp;
 use serde_json::{Value, json};
 use std::{path::PathBuf, time::Duration};
 use wheel_proto::{ClientMsg, ServerMsg};
-use wheel_gpui::{browser::CHROME, daemon::*, header::{Chip, Hit}, layout::Rect, native::Native, transcript::{Kind, ToolRow}, view::{Client, ClientWindow, Drawn, Link, PLUGIN_COMPONENTS, TITLE}};
+use wheel_gpui::{browser::CHROME, daemon::*, header::{Chip, Hit}, layout::Rect, native::Native, transcript::{Kind, ToolRow}, view::{Client, ClientWindow, Drawn, HostActions as _, Link, PLUGIN_COMPONENTS, TITLE}};
 
 /// A connection and the check's one subscriber of it, which the check pumps by hand into the
 /// window it opened over `send`.

@@ -3,3 +3,8 @@
 ZIG = { value = "tools/zig", relative = true }
 # wheel-tailnet builds libtailscale with Go; tools/go runs it through mise.
 WHEEL_GO = { value = "tools/go", relative = true }
+
+[net]
+# The GPUI client's git dependencies name the SSH host alias `forgejo`, which only git's own
+# ssh reads from ~/.ssh/config.
+git-fetch-with-cli = true

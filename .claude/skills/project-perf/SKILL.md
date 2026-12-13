@@ -74,7 +74,7 @@ mounted and must cost nothing when the grid changes size.
 | a transcript scrolled to its top, after sixteen switches | same top, offset, not following | same |
 | a browser pane's native view after the switches: hidden spaces', the shown space's | hidden, shown | hidden, shown |
 
-A switch's frame is mostly text shaping. GPUI keeps a shaped line only into the next frame, so `vendor/gpui_macos`'s
+A switch's frame is mostly text shaping. GPUI keeps a shaped line only into the next frame, so gpui_macos's
 `layout_line` keeps lines across frames (two generations of 8192) and a space shown again shapes none of the lines it
 showed before. A file link's answer moves only its directory's transcripts (`LinkState::generation_in`), and the
 NSWindow title is set after the frame paints.
