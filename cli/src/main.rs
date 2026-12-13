@@ -1440,7 +1440,11 @@ enum PaneCommand {
     /// `width`, `height`, `elements` `[{id, role, label, frame, offscreen, checked, value}]` and the
     /// page's visible `text`. An id is `<snapshot>:<k>`; the act commands refuse one from an
     /// older snapshot with `stale_snapshot`. `--shot <path>` also writes the pane's PNG. Reads the
-    /// main frame only; a cross-origin or nested iframe's controls are not listed.
+    /// main frame only; a cross-origin or nested iframe's controls are not listed. A plugin pane
+    /// answers with the controls its view holds, in reading order: `revision`, `elements`
+    /// `[{id, role, label, press, set, value or checked, disabled}]` and the view's `text`; a
+    /// plugin control's id is its path in the view, the same while the control stays in it, and
+    /// an id the view no longer holds is refused with `unknown_element`.
     Observe {
         pane: String,
         /// Also write the pane's picture to this absolute path.
@@ -1449,19 +1453,26 @@ enum PaneCommand {
     },
     /// Click an element of the latest `observe`: the Mac's mouse events at the middle of its
     /// visible part, which the page sees as the person's click. Prints `{element, action, detail}`.
+    /// On a plugin pane a click presses the control as its button would, or flips a CheckBox or
+    /// Toggle, and prints `{element, action}`; a control with no press action is refused with
+    /// `not_clickable`, a disabled one with `disabled`.
     Click {
         pane: String,
         /// An element id from the latest observe, `<snapshot>:<k>`.
         element: String,
     },
     /// Focus an element of the latest `observe` and type text into it, one key event per character.
+    /// On a plugin pane the text is added to a TextField's value; any other control is refused
+    /// with `not_typable`.
     Type {
         pane: String,
         element: String,
         text: String,
     },
     /// Focus an element of the latest `observe`, select what it holds and type text over it (an
-    /// empty text clears it).
+    /// empty text clears it). On a plugin pane it writes the value of a control that holds one
+    /// (a TextField's text, a Slider's or Stepper's number, a CheckBox's `true` or `false`, a
+    /// picker's choice); a control that holds none is refused with `not_settable`.
     Set {
         pane: String,
         element: String,
@@ -1469,7 +1480,8 @@ enum PaneCommand {
     },
     /// Press a key in a browser pane: `Enter`, `Tab`, `Escape`, `Backspace`, `Delete`, `Up`, `Down`,
     /// `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown`, `Space` or one character, with `cmd+`,
-    /// `ctrl+`, `alt+` or `shift+` in front. With `--element` the element takes focus first.
+    /// `ctrl+`, `alt+` or `shift+` in front. With `--element` the element takes focus first. A
+    /// plugin pane takes no key: it is refused, and `click`, `set` and `type` act on its controls.
     Key {
         pane: String,
         key: String,
@@ -1478,6 +1490,7 @@ enum PaneCommand {
     },
     /// Scroll a browser pane's page, or with `--element` the nearest scrollable parent of an
     /// element of the latest `observe`, by `dx,dy` CSS pixels (positive scrolls right and down).
+    /// A plugin pane scrolls its view by `dy` points.
     Scroll {
         pane: String,
         /// `dx,dy`, for example `0,600`.
