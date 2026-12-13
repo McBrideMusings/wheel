@@ -3716,7 +3716,7 @@ fn agent_pane(pane: &str, agent: Option<&str>, t: Option<&Transcript>, column: O
         .children(card)
         .children(list)
         .when_some(composer.voice, |d, pill| d.child(div().flex_none().mt(px(COMPOSER_ABOVE)).child(pill)))
-        .when(!composer.hidden && !composer_is_pill, |d| d.child(composer::drop_target(agent, attach.over, |c, a, p| c.attach_paths(a, p), div().flex_none().flex().flex_col()
+        .when(!composer.hidden && !composer_is_pill, |d| d.child(composer::drop_target(agent, attach.over, |c, a, p, cx| c.attach_paths(a, p, cx), div().flex_none().flex().flex_col()
             .children(attach.hint)
             .children(attach.snippets)
             .children(attach.chips)

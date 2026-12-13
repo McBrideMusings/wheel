@@ -250,6 +250,13 @@ pub struct Attachment {
     pub failed: Option<String>,
     /// A copy the tray wrote (a pasted image), deleted with its folder when the chip goes.
     owned: bool,
+    /// Where wheeld stored the file when the agent runs on another machine: the path the message
+    /// carries, since `path` is only this Mac's.
+    stored: Option<String>,
+    /// The size or "Folder", which `detail` shows again once an upload ends.
+    size: String,
+    /// The file is on its way to the agent's machine.
+    pub uploading: bool,
 }
 
 /// The files one agent's composer holds (`ComposerAttachments`). The agent runs on this Mac, so
@@ -266,6 +273,29 @@ pub fn attachments_folder() -> PathBuf {
     std::env::temp_dir().join("wheel-attachments")
 }
 
+/// Send the file at `path` to the wheeld `endpoint` reaches, at `target` (`/uploads/<pane>/<name>`),
+/// and return the path wheeld stored it at, the one an agent there can read. A folder, a file over
+/// the limit or an answer other than success is an `Err` saying why. Blocks, so it runs off the
+/// window's thread.
+pub fn upload(endpoint: &crate::daemon::Endpoint, path: &Path, target: String) -> Result<String, String> {
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if meta.is_dir() {
+        return Err("a folder cannot go to another machine".into());
+    }
+    if meta.len() > wheel_proto::UPLOAD_MAX_BYTES {
+        return Err(format!("over {} MB", wheel_proto::UPLOAD_MAX_BYTES >> 20));
+    }
+    let body = std::fs::read(path).map_err(|e| e.to_string())?;
+    let reply = endpoint.put(wheel_proto::fetch::Put { target, if_match: None, body })?;
+    if !(200..300).contains(&reply.status) {
+        return Err(reply.error());
+    }
+    serde_json::from_slice::<serde_json::Value>(&reply.body)
+        .ok()
+        .and_then(|v| v["path"].as_str().map(str::to_owned))
+        .ok_or_else(|| "wheeld stored the file but named no path".to_owned())
+}
+
 /// The extensions a chip draws as a thumbnail.
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "heic", "tif", "tiff", "bmp"];
 
@@ -276,17 +306,51 @@ impl Tray {
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
+    /// Each chip's path as the agent reads it: where wheeld stored it, else where it is here.
     pub fn paths(&self) -> Vec<String> {
-        self.items.iter().map(|i| i.path.to_string_lossy().into_owned()).collect()
+        self.items.iter().map(|i| i.stored.clone().unwrap_or_else(|| i.path.to_string_lossy().into_owned())).collect()
     }
     /// Whether every chip can go out: none failed.
     pub fn ready(&self) -> bool {
         self.items.iter().all(|i| i.failed.is_none())
     }
+    /// Whether a chip's file is still on its way to the agent's machine.
+    pub fn uploading(&self) -> bool {
+        self.items.iter().any(|i| i.uploading)
+    }
+    /// The chips whose files still have to reach the agent's machine: not yet stored there, not
+    /// failed and not on their way.
+    pub fn unsent(&self) -> Vec<(u64, PathBuf, String)> {
+        self.items.iter().filter(|i| i.stored.is_none() && i.failed.is_none() && !i.uploading).map(|i| (i.id, i.path.clone(), i.name.clone())).collect()
+    }
+    /// Chip `id`'s file is on its way to the agent's machine.
+    pub fn upload_started(&mut self, id: u64) {
+        if let Some(i) = self.items.iter_mut().find(|i| i.id == id) {
+            i.uploading = true;
+            i.detail = "Uploading…".into();
+        }
+    }
+    /// Chip `id`'s file is stored at `path` on the agent's machine.
+    pub fn upload_done(&mut self, id: u64, path: String) {
+        if let Some(i) = self.items.iter_mut().find(|i| i.id == id) {
+            i.uploading = false;
+            i.detail = i.size.clone();
+            i.stored = Some(path);
+        }
+    }
+    /// Chip `id`'s file could not reach the agent's machine, for `why`; the chip holds the message
+    /// back until it is removed.
+    pub fn upload_failed(&mut self, id: u64, why: String) {
+        if let Some(i) = self.items.iter_mut().find(|i| i.id == id) {
+            i.uploading = false;
+            i.detail = i.size.clone();
+            i.failed = Some(why);
+        }
+    }
 
     fn push(&mut self, name: String, detail: String, path: PathBuf, thumbnail: Option<Vec<u8>>, failed: Option<String>, owned: bool) {
         self.next += 1;
-        self.items.push(Attachment { id: self.next, name, detail, path, thumbnail, failed, owned });
+        self.items.push(Attachment { id: self.next, name, size: detail.clone(), detail, path, thumbnail, failed, owned, stored: None, uploading: false });
     }
 
     /// Attach the file or folder at `path` where it is: its name, and its size or "Folder".
@@ -668,6 +732,31 @@ mod tests {
         assert_eq!(message("", &paths), "`/tmp/a b.txt`\n`/tmp/dir`", "attachments alone make a message");
         assert_eq!(message(" hi ", &[]), "hi");
         assert_eq!(message("  ", &[]), "");
+    }
+
+    #[test]
+    fn an_uploaded_chip_sends_the_path_wheeld_stored_and_holds_the_message_until_it_lands() {
+        let root = std::env::temp_dir().join(format!("wheel-tray-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.txt"), b"a").unwrap();
+        std::fs::write(root.join("b.txt"), b"b").unwrap();
+        let mut tray = Tray::default();
+        tray.add_file(&root.join("a.txt"));
+        tray.add_file(&root.join("b.txt"));
+        let (a, b) = (tray.items()[0].id, tray.items()[1].id);
+        assert_eq!(tray.unsent().iter().map(|u| u.2.as_str()).collect::<Vec<_>>(), ["a.txt", "b.txt"]);
+        tray.upload_started(a);
+        tray.upload_started(b);
+        assert!(tray.uploading() && tray.unsent().is_empty());
+        assert_eq!(tray.items()[0].detail, "Uploading…");
+        tray.upload_done(a, "/srv/uploads/p1/a.txt".into());
+        tray.upload_failed(b, "over 100 MB".into());
+        assert!(!tray.uploading() && !tray.ready());
+        assert_eq!((tray.items()[0].detail.as_str(), tray.items()[1].detail.as_str()), ("1 byte", "1 byte"));
+        assert_eq!(tray.paths()[0], "/srv/uploads/p1/a.txt");
+        tray.remove(a);
+        assert!(root.join("a.txt").exists(), "removing a chip never deletes the file it named");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
