@@ -272,7 +272,11 @@ pub trait DrawActions: PluginClient {
                 None => {
                     let long = variant.as_deref() == Some("longText");
                     let masked = variant.as_deref() == Some("obscured");
-                    let input = cx.new(|cx| InputState::new(window, cx).multi_line(long).masked(masked).placeholder(label));
+                    // `masked` asserts a single-line input, so a long text field never calls it.
+                    let input = cx.new(|cx| {
+                        let state = InputState::new(window, cx).multi_line(long).placeholder(label);
+                        if masked { state.masked(true) } else { state }
+                    });
                     let (pane, node) = (pane.to_owned(), id.clone());
                     cx.subscribe_in(&input, window, move |this: &mut Self, input, event: &InputEvent, _, cx| {
                         if let InputEvent::Change = event {

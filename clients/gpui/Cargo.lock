@@ -2727,6 +2727,7 @@ dependencies = [
  "etagere",
  "gpui",
  "gpui_util",
+ "image",
  "itertools 0.14.0",
  "js-sys",
  "log",
@@ -8442,6 +8443,7 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "gpui-component",
+ "gpui_wgpu",
  "image",
  "libc",
  "lyon",

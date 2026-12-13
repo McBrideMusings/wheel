@@ -17,6 +17,15 @@ lyon = "1.0"
 smallvec = "1"
 usvg = { version = "0.46", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+gpui_wgpu = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", features = ["test-support"], optional = true }
+
+[features]
+# The headless shot harness, `examples/shot.rs`: draws a page with wgpu and no window. Nothing ships it.
+shot = ["dep:gpui_wgpu", "gpui/test-support"]
+
+[[example]]
+name = "shot"
+required-features = ["shot"]
 
 [dev-dependencies]
 gpui = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", default-features = false, features = ["test-support"] }

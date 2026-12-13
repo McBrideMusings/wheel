@@ -43,6 +43,19 @@ pub(crate) mod prelude {
 use std::rc::Rc;
 use wheel_luau::tree::{ViewNode, ViewTree};
 
+/// gpui-component's bindings and theme in the client's palette: a page's text inputs draw from it.
+pub fn init(cx: &mut App) {
+    use wheel_gpui_core::racks;
+    gpui_component::init(cx);
+    let colors = &mut gpui_component::Theme::global_mut(cx).colors;
+    // The Racks tokens (HANDOFF.md §3): an input's text, ground, caret, selection and placeholder.
+    colors.foreground = gpui::rgb(racks::TEXT_PRIMARY).into();
+    colors.background = gpui::rgb(racks::SURFACE_CARD).into();
+    colors.caret = gpui::rgb(racks::ACCENT).into();
+    colors.selection = gpui::rgba((racks::ACCENT << 8) | 0x55).into();
+    colors.muted_foreground = gpui::rgb(racks::TEXT_TERTIARY).into();
+}
+
 /// One control as drawn: which pane (or agent) it is in, its id there, and where it lies.
 #[derive(Clone, Debug)]
 pub struct Control {

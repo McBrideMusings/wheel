@@ -14,7 +14,7 @@ pub mod view;
 
 use anyhow::Result;
 use futures::StreamExt as _;
-use gpui::{App, Bounds, KeyDownEvent, KeyBinding, KeystrokeEvent, NoAction, Window, WindowBounds, WindowOptions, point, prelude::*, px, rgb, rgba, size};
+use gpui::{App, Bounds, KeyDownEvent, KeyBinding, KeystrokeEvent, NoAction, Window, WindowBounds, WindowOptions, point, prelude::*, px, size};
 use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
 use std::{cell::RefCell, collections::HashMap, sync::atomic::{AtomicU32, Ordering}};
 use wheel_proto::{ServerMsg, WindowCommand};
@@ -99,14 +99,7 @@ pub fn init(cx: &mut App) {
     // The view tests run on GPUI's deterministic scheduler, which the speech threads would wake.
     #[cfg(not(test))]
     speech::init(cx);
-    gpui_component::init(cx);
-    let colors = &mut gpui_component::Theme::global_mut(cx).colors;
-    // The Racks tokens (HANDOFF.md §3): an input's text, ground, caret, selection and placeholder.
-    colors.foreground = rgb(racks::TEXT_PRIMARY).into();
-    colors.background = rgb(racks::SURFACE_CARD).into();
-    colors.caret = rgb(racks::ACCENT).into();
-    colors.selection = rgba((racks::ACCENT << 8) | 0x55).into();
-    colors.muted_foreground = rgb(racks::TEXT_TERTIARY).into();
+    wheel_plugin_view::init(cx);
     gpui_component::Theme::global_mut(cx).highlight_theme = std::sync::Arc::new(view::files_highlight_theme());
     // Root binds Tab to the next focus stop; the client's keys read Tab themselves.
     cx.bind_keys([KeyBinding::new("tab", NoAction, Some("Root")), KeyBinding::new("shift-tab", NoAction, Some("Root"))]);
