@@ -113,10 +113,39 @@ fn write_map(file: &std::path::Path, map: &std::collections::BTreeMap<String, St
     std::fs::rename(&tmp, file).with_context(|| format!("writing {}", file.display()))
 }
 
+/// The Keychain's generic passwords. Only macOS has one, and `place_for` names it only for a bundled app.
+#[cfg(target_os = "macos")]
+use security_framework::passwords as keychain;
+#[cfg(not(target_os = "macos"))]
+mod keychain {
+    #[derive(Debug)]
+    pub struct Error;
+    impl Error {
+        pub fn code(&self) -> i32 {
+            0
+        }
+    }
+    impl std::fmt::Display for Error {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("this system has no Keychain")
+        }
+    }
+    impl std::error::Error for Error {}
+    pub fn get_generic_password(_: &str, _: &str) -> Result<Vec<u8>, Error> {
+        Err(Error)
+    }
+    pub fn set_generic_password(_: &str, _: &str, _: &[u8]) -> Result<(), Error> {
+        Err(Error)
+    }
+    pub fn delete_generic_password(_: &str, _: &str) -> Result<(), Error> {
+        Err(Error)
+    }
+}
+
 fn credential_get(store: &Store, id: &str) -> Result<String> {
     match store {
         Store::Keychain => {
-            let bytes = security_framework::passwords::get_generic_password(KEYCHAIN_SERVICE, id).with_context(|| format!("reading {id}'s credential from the Keychain"))?;
+            let bytes = keychain::get_generic_password(KEYCHAIN_SERVICE, id).with_context(|| format!("reading {id}'s credential from the Keychain"))?;
             String::from_utf8(bytes).context("the credential is not text")
         }
         Store::File(file) => read_map(file)?.remove(id).with_context(|| format!("no credential for {id} in {}", file.display())),
@@ -129,7 +158,7 @@ const ITEM_NOT_FOUND: i32 = -25300;
 /// The credential kept under `id`, None when none is; any other failure to read it is an error.
 fn credential_find(store: &Store, id: &str) -> Result<Option<String>> {
     match store {
-        Store::Keychain => match security_framework::passwords::get_generic_password(KEYCHAIN_SERVICE, id) {
+        Store::Keychain => match keychain::get_generic_password(KEYCHAIN_SERVICE, id) {
             Ok(bytes) => String::from_utf8(bytes).map(Some).context("the credential is not text"),
             Err(e) if e.code() == ITEM_NOT_FOUND => Ok(None),
             Err(e) => Err(e).with_context(|| format!("reading {id}'s credential from the Keychain")),
@@ -140,7 +169,7 @@ fn credential_find(store: &Store, id: &str) -> Result<Option<String>> {
 
 fn credential_set(store: &Store, id: &str, credential: &str) -> Result<()> {
     match store {
-        Store::Keychain => security_framework::passwords::set_generic_password(KEYCHAIN_SERVICE, id, credential.as_bytes()).context("keeping the credential in the Keychain"),
+        Store::Keychain => keychain::set_generic_password(KEYCHAIN_SERVICE, id, credential.as_bytes()).context("keeping the credential in the Keychain"),
         Store::File(file) => {
             let mut map = read_map(file)?;
             map.insert(id.to_string(), credential.to_string());
@@ -152,7 +181,7 @@ fn credential_set(store: &Store, id: &str, credential: &str) -> Result<()> {
 fn credential_delete(store: &Store, id: &str) {
     match store {
         Store::Keychain => {
-            let _ = security_framework::passwords::delete_generic_password(KEYCHAIN_SERVICE, id);
+            let _ = keychain::delete_generic_password(KEYCHAIN_SERVICE, id);
         }
         Store::File(file) => {
             if let Ok(mut map) = read_map(file)

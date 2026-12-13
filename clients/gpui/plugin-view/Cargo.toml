@@ -1,0 +1,22 @@
+# A plugin pane's page drawn with GPUI, with no platform of its own: the Mac client draws its
+# plugin panes with it, and it builds and draws on Linux too.
+[package]
+name = "wheel-plugin-view"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gpui = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", default-features = false }
+gpui-component = { git = "ssh://git@forgejo/pierce/gpui-component.git", branch = "wheel", default-features = false }
+wheel-luau = { path = "../luau" }
+wheel-gpui-core = { path = "../core" }
+serde_json = "1"
+libc = "0.2"
+# The stroke caps and joins GPUI's PathBuilder takes (the version gpui links).
+lyon = "1.0"
+smallvec = "1"
+usvg = { version = "0.46", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+
+[dev-dependencies]
+gpui = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", default-features = false, features = ["test-support"] }

@@ -2,7 +2,7 @@
 //! view holding the keyboard out through the views around it, then to the shown Buttons' shortcuts, then to a presented
 //! Modal's close.
 
-use super::*;
+use crate::prelude::*;
 use gpui::{Keystroke, Modifiers};
 use serde_json::{Value as Json, json};
 use wheel_luau::tree::{ViewNode, ViewTree};
@@ -106,13 +106,13 @@ enum Keys {
 /// `onKeyPress(characters:phases:action:)` and `onKeyPress(phases:action:)`. `keys` is one key name or a list,
 /// `phases` is `down`, `repeat`, `up`, `all` or a list of the first three (SwiftUI's `[.down, .repeat]` when absent).
 #[derive(Debug, PartialEq)]
-pub(super) struct KeyPress {
+pub struct KeyPress {
     keys: Keys,
     phases: Vec<KeyPhase>,
 }
 
 impl KeyPress {
-    pub(super) fn parse(arg: &Json) -> Option<KeyPress> {
+    pub fn parse(arg: &Json) -> Option<KeyPress> {
         let d = arg.as_object()?;
         d.get("action")?.as_object()?;
         let keys = match (d.get("keys"), d.get("characters")) {
@@ -160,13 +160,13 @@ fn characters(k: &Keystroke) -> Option<String> {
 /// `keyboardShortcut`, as SwiftUI's: `"defaultAction"` (Return), `"cancelAction"` (Escape), one character with
 /// Command, or `{key, modifiers}` with `modifiers` a list of `EventModifiers` names (Command when absent).
 #[derive(Debug, PartialEq)]
-pub(super) struct Shortcut {
+pub struct Shortcut {
     key: String,
     modifiers: Modifiers,
 }
 
 impl Shortcut {
-    pub(super) fn parse(arg: &Json) -> Option<Shortcut> {
+    pub fn parse(arg: &Json) -> Option<Shortcut> {
         let command = Modifiers { platform: true, ..Default::default() };
         match arg {
             Json::String(s) if s == "defaultAction" => Some(Shortcut { key: "enter".into(), modifiers: Modifiers::default() }),
@@ -203,13 +203,13 @@ fn shifted(key: &str) -> Option<&'static str> {
 }
 
 /// Whether Button `n` is the default button, `keyboardShortcut = "defaultAction"`, which the Mac draws in the accent.
-pub(super) fn is_default_button(n: &ViewNode) -> bool {
+pub fn is_default_button(n: &ViewNode) -> bool {
     n.modifiers().any(|m| m.get("keyboardShortcut").and_then(Json::as_str) == Some("defaultAction"))
 }
 
 /// The views a key goes through from node `from` outwards: `from`, then each view around it, nearest first.
 fn outwards<'a>(tree: &'a ViewTree, from: &str) -> Vec<&'a ViewNode> {
-    let mut chain: Vec<&ViewNode> = tree.all().filter(|n| super::plugin::inside(from, &n.id)).collect();
+    let mut chain: Vec<&ViewNode> = tree.all().filter(|n| crate::host::inside(from, &n.id)).collect();
     chain.sort_by_key(|n| std::cmp::Reverse(n.id.len()));
     chain
 }
@@ -221,20 +221,20 @@ enum Taken {
 }
 
 /// What key `k` in phase `phase` does on `host`'s page; None leaves it to the rest of the window.
-fn route(host: &super::plugin::PluginHost, k: &Keystroke, phase: KeyPhase) -> Option<Taken> {
+fn route<N>(host: &crate::host::PluginHost<N>, k: &Keystroke, phase: KeyPhase) -> Option<Taken> {
     let tree = &host.pane.tree;
     // A layer over the page takes the keys from it: of the Modals, sheets and Alerts drawn, the last drawn is on top.
     let mut layers: Vec<&ViewNode> = tree.modals().collect();
-    let mut sheets: Vec<&ViewNode> = tree.all().filter(|n| super::plugin_controls::is_open_sheet(n, host)).collect();
-    let mut alerts: Vec<&ViewNode> = tree.all().filter(|n| super::plugin_controls::is_presented_alert(n)).collect();
+    let mut sheets: Vec<&ViewNode> = tree.all().filter(|n| crate::controls::is_open_sheet(n, host)).collect();
+    let mut alerts: Vec<&ViewNode> = tree.all().filter(|n| crate::controls::is_presented_alert(n)).collect();
     sheets.sort_by(|a, b| a.id.cmp(&b.id));
     alerts.sort_by(|a, b| a.id.cmp(&b.id));
     layers.extend(sheets);
     layers.extend(alerts);
     let top = layers.last().copied();
-    let in_scope = |id: &str| top.is_none_or(|t| super::plugin::inside(id, &t.id));
+    let in_scope = |id: &str| top.is_none_or(|t| crate::host::inside(id, &t.id));
     let fits = host.fits.borrow();
-    let held = host.focused_embed.as_deref().filter(|id| in_scope(id) && super::plugin::fits_shows(tree, &fits, id));
+    let held = host.focused_embed.as_deref().filter(|id| in_scope(id) && crate::host::fits_shows(tree, &fits, id));
     let drawn = host.shortcuts.borrow();
     let with_command = k.modifiers.platform && phase != KeyPhase::Up;
     let shortcut = || -> Option<Taken> {
@@ -246,7 +246,7 @@ fn route(host: &super::plugin::PluginHost, k: &Keystroke, phase: KeyPhase) -> Op
         // A shortcut on a view goes to the Button it is or the first Button inside it, as SwiftUI's reaches the
         // controls it wraps; a disabled one takes nothing.
         owners.into_iter().find_map(|o| {
-            let mut buttons: Vec<&ViewNode> = tree.all().filter(|n| n.component == "Button" && super::plugin::inside(&n.id, &o.id)).collect();
+            let mut buttons: Vec<&ViewNode> = tree.all().filter(|n| n.component == "Button" && crate::host::inside(&n.id, &o.id)).collect();
             buttons.sort_by(|a, b| a.id.cmp(&b.id));
             buttons.into_iter().find(|b| !disabled(tree, &b.id)).map(|b| Taken::Press(b.id.clone()))
         })
@@ -285,10 +285,10 @@ fn disabled(tree: &ViewTree, id: &str) -> bool {
     outwards(tree, id).iter().any(|n| n.modifiers().any(|m| m.get("disabled").and_then(Json::as_bool) == Some(true)))
 }
 
-impl Client {
+pub trait KeyActions: PluginClient {
     /// Key `k` in phase `phase` on plugin pane `pane`, which holds the keyboard; false leaves it to the rest.
-    pub(super) fn plugin_key(&mut self, pane: &str, k: &Keystroke, phase: KeyPhase, cx: &mut App) -> bool {
-        let Some(host) = self.plugins.get_mut(pane) else { return false };
+    fn plugin_key(&mut self, pane: &str, k: &Keystroke, phase: KeyPhase, cx: &mut App) -> bool {
+        let Some(host) = self.plugins_mut().get_mut(pane) else { return false };
         // A release goes to the page only after its press did, as SwiftUI's `up` phase follows the view's `down`.
         let pressed = match phase {
             KeyPhase::Up => host.keys_down.remove(&k.key),
@@ -312,15 +312,21 @@ impl Client {
     }
 
     /// A key released while a plugin pane holds the keyboard, for an `onKeyPress` that takes the `up` phase.
-    pub(super) fn plugin_key_up(&mut self, k: &Keystroke, cx: &mut App) -> bool {
-        let Some(pane) = self.focus.current.clone().filter(|p| self.plugins.contains_key(p)) else { return false };
+    fn plugin_key_up(&mut self, k: &Keystroke, cx: &mut App) -> bool {
+        let Some(pane) = self.keyboard_pane().map(str::to_owned).filter(|p| self.plugins().contains_key(p)) else { return false };
         self.plugin_key(&pane, k, KeyPhase::Up, cx)
     }
 }
 
+impl<C: PluginClient> KeyActions for C {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[allow(unused_imports)]
+    use crate::prelude::*;
+    #[allow(unused_imports)]
+    use serde_json::{Value as Json, json};
 
     fn key(s: &str) -> Keystroke {
         Keystroke::parse(s).unwrap()
@@ -379,8 +385,8 @@ mod tests {
     }
 
     /// A host drawing `view`, with `held` holding the keyboard and every view with a `keyboardShortcut` drawn.
-    fn host(view: Json, held: Option<&str>) -> super::super::plugin::PluginHost {
-        let mut host = super::super::plugin::PluginHost::default();
+    fn host(view: Json, held: Option<&str>) -> crate::host::PluginHost<()> {
+        let mut host = crate::host::PluginHost::default();
         host.pane.tree = tree(view);
         let owners: Vec<String> = host.pane.tree.all().filter(|n| n.modifiers().any(|m| m.contains_key("keyboardShortcut"))).map(|n| n.id.clone()).collect();
         host.shortcuts.borrow_mut().extend(owners);
@@ -388,7 +394,7 @@ mod tests {
         host
     }
 
-    fn routed(host: &super::super::plugin::PluginHost, k: &str) -> Option<String> {
+    fn routed(host: &crate::host::PluginHost<()>, k: &str) -> Option<String> {
         route(host, &key(k), KeyPhase::Down).map(|t| match t {
             Taken::Raise { id, key, .. } => format!("{}:{key}", host.pane.tree.node(&id).map_or("?", |n| n.component.as_str())),
             Taken::Press(id) => format!("press:{}", host.pane.tree.node(&id).unwrap().props["action"]["type"].as_str().unwrap_or("?")),

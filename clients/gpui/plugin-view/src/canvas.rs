@@ -3,8 +3,8 @@
 //! semantics (wheel-luau's `canvas::replay`), reports its size as `canvas-size:<key>` and raises
 //! `pointerAction`; an `ops` scene gets a camera (drag to pan, scroll to zoom, Fit + −), hit
 //! regions that hover, tip, click and double-click, and its size, focus and key actions.
-use super::plugin_draw::{ACCENT, Draw, Env, SECONDARY, el_id, greedy, pane_color};
-use super::*;
+use crate::draw::{ACCENT, Draw, Env, SECONDARY, el_id, greedy, pane_color};
+use crate::prelude::*;
 use gpui::{Bounds, DispatchPhase, FillOptions, Hitbox, HitboxBehavior, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PathStyle, Pixels, Point, ScrollDelta, ScrollWheelEvent, StrokeOptions, TextAlign, TextRun, canvas, point};
 use serde_json::{Value as Json, json};
 use std::sync::Arc;
@@ -260,7 +260,7 @@ impl CanvasView {
 type Shared = Rc<RefCell<CanvasView>>;
 
 /// Raises action `key` of node `id` in pane `pane` (`Client::plugin_raise`).
-fn raise(client: &gpui::WeakEntity<Client>, pane: &str, id: &str, key: &str, context: Json, cx: &mut App) {
+fn raise<C: PluginClient>(client: &gpui::WeakEntity<C>, pane: &str, id: &str, key: &str, context: Json, cx: &mut App) {
     let (pane, id, key) = (pane.to_owned(), id.to_owned(), key.to_owned());
     client.update(cx, |this, cx| {
         this.plugin_raise(&pane, &id, &key, &context, cx);
@@ -282,12 +282,12 @@ fn scroll_delta(e: &ScrollWheelEvent) -> (f32, f32) {
     (dx, if e.modifiers.control { dy * 6. } else { dy })
 }
 
-impl Draw<'_> {
+impl<C: PluginClient> Draw<'_, C> {
     fn canvas_state(&self, id: &str) -> Shared {
         self.host.canvases.borrow_mut().entry(id.to_owned()).or_default().clone()
     }
 
-    pub(super) fn canvas(&self, n: &ViewNode, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    pub fn canvas(&self, n: &ViewNode, outer: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         if let Some(list) = n.props.get("commands").and_then(Json::as_array) {
             self.command_canvas(n, list, outer, cx)
         } else {
@@ -297,7 +297,7 @@ impl Draw<'_> {
 
     /// A Canvas drawn from a recorded command list: `height` tall, as wide as it is offered,
     /// clipped to its rect, with no camera, controls, background or border.
-    fn command_canvas(&self, n: &ViewNode, list: &[Json], outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn command_canvas(&self, n: &ViewNode, list: &[Json], outer: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let height = n.number("height").unwrap_or(240.) as f32;
         let key = n.string("canvasKey").unwrap_or("canvas").to_owned();
         let pointer = n.action("pointerAction").to_owned();
@@ -453,7 +453,7 @@ impl Draw<'_> {
 
     /// A Canvas drawn from an `ops` scene: a camera the person moves over the scene, hit regions,
     /// and Fit, + and − in its top right corner.
-    fn scene_canvas(&self, n: &ViewNode, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn scene_canvas(&self, n: &ViewNode, outer: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let viewport = self.host.viewport.get();
         let height = n.number("height").unwrap_or_else(|| (n.number("minHeight").unwrap_or(480.)).max(f64::from(viewport) - n.number("reserve").unwrap_or(0.))) as f32;
         let scene = Rc::new(Scene::parse(&n.props));
@@ -725,7 +725,7 @@ fn map(t: &cv::Affine, s: Seg) -> Seg {
 /// The scene's pointer: hover, drag to pan, click a hit (or the empty ground), double-click,
 /// scroll to zoom or pan, and pinch to zoom.
 #[allow(clippy::too_many_arguments)]
-fn scene_events(scene: &Rc<Scene>, state: &Shared, client: &gpui::WeakEntity<Client>, pane: &str, id: &str, bounds: Bounds<Pixels>, hitbox: Hitbox, window: &mut Window) {
+fn scene_events<C: PluginClient>(scene: &Rc<Scene>, state: &Shared, client: &gpui::WeakEntity<C>, pane: &str, id: &str, bounds: Bounds<Pixels>, hitbox: Hitbox, window: &mut Window) {
     let fire: Fire = {
         let (client, pane, id) = (client.clone(), pane.to_owned(), id.to_owned());
         Rc::new(move |key, context, cx| raise(&client, &pane, &id, key, context, cx))

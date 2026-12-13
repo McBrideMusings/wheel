@@ -4,16 +4,16 @@
 //! by one unit, carrying into the next field as the calendar does; Left, Right and Tab move between
 //! segments; digits type a segment's value. Each change writes the node's value in the ISO form
 //! `Basics.swift` writes. The rules are the ones an en_US `NSDatePicker` showed when driven.
-use super::plugin_controls::CONTROL_BG;
-use super::plugin_draw::{ACCENT, Draw, Env, el_id};
-use super::plugin_embeds::embed_key;
-use super::*;
+use crate::controls::CONTROL_BG;
+use crate::draw::{ACCENT, Draw, Env, el_id};
+use crate::embeds::embed_key;
+use crate::prelude::*;
 use serde_json::Value as Json;
 use wheel_luau::tree::{ViewNode, text as json_text};
 
 /// One field of the picker's text.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Seg {
+pub enum Seg {
     Month,
     Day,
     Year,
@@ -27,7 +27,7 @@ const TIME: &[Seg] = &[Seg::Hour, Seg::Minute, Seg::AmPm];
 const BOTH: &[Seg] = &[Seg::Month, Seg::Day, Seg::Year, Seg::Hour, Seg::Minute, Seg::AmPm];
 
 /// The segments a picker with `date` and `time` shows, in order.
-pub(super) fn segs(date: bool, time: bool) -> &'static [Seg] {
+pub fn segs(date: bool, time: bool) -> &'static [Seg] {
     match (date, time) {
         (true, true) => BOTH,
         (false, true) => TIME,
@@ -36,7 +36,7 @@ pub(super) fn segs(date: bool, time: bool) -> &'static [Seg] {
 }
 
 impl Seg {
-    pub(super) fn tag(self) -> &'static str {
+    pub fn tag(self) -> &'static str {
         match self {
             Seg::Month => "month",
             Seg::Day => "day",
@@ -82,7 +82,7 @@ impl Seg {
 
 /// A date and time with no zone, as the picker edits it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) struct Moment {
+pub struct Moment {
     pub y: i32,
     pub mo: u32,
     pub d: u32,
@@ -116,7 +116,7 @@ fn numbers(s: &str, sep: char) -> Option<[u32; 3]> {
 impl Moment {
     /// `s` in one of the forms Swift reads: `yyyy-MM-dd'T'HH:mm:ss`, `yyyy-MM-dd`, `'T'HH:mm:ss` or
     /// `HH:mm:ss`; a time alone falls on 2000-01-01, as DateFormatter's does.
-    pub(super) fn parse(s: &str) -> Option<Moment> {
+    pub fn parse(s: &str) -> Option<Moment> {
         let (date, time) = match s.split_once('T') {
             Some(("", t)) => (None, Some(t)),
             Some((d, t)) => (Some(d), Some(t)),
@@ -144,12 +144,12 @@ impl Moment {
     }
 
     /// The node's value as a moment, or now when it reads as none of the forms.
-    pub(super) fn of(value: &str) -> Moment {
+    pub fn of(value: &str) -> Moment {
         Moment::parse(value).unwrap_or_else(Moment::now)
     }
 
     /// The value Swift writes for a picker with `date` and `time`.
-    pub(super) fn format(&self, date: bool, time: bool) -> String {
+    pub fn format(&self, date: bool, time: bool) -> String {
         let (d, t) = (format!("{:04}-{:02}-{:02}", self.y, self.mo, self.d), format!("{:02}:{:02}:{:02}", self.h, self.mi, self.s));
         match (date, time) {
             (true, true) => format!("{d}T{t}"),
@@ -196,7 +196,7 @@ impl Moment {
 
     /// `seg` stepped once, carrying into the fields above it as NSDatePicker's arrows do: Dec 6
     /// steps to Jan 6 of the next year, Jan 31 a month up to Feb 28, 11 PM to 12 AM the next day.
-    pub(super) fn step(self, seg: Seg, up: bool) -> Moment {
+    pub fn step(self, seg: Seg, up: bool) -> Moment {
         let by = if up { 1 } else { -1 };
         match seg {
             Seg::Month => self.add_months(by),
@@ -225,7 +225,7 @@ impl Moment {
     }
 
     /// The segment's text: `11`, `6`, `2026`, `2`, `30`, `PM`.
-    pub(super) fn text(&self, seg: Seg) -> String {
+    pub fn text(&self, seg: Seg) -> String {
         match seg {
             Seg::Month => self.mo.to_string(),
             Seg::Day => self.d.to_string(),
@@ -239,20 +239,20 @@ impl Moment {
 
 /// The digits typed into `seg` after `digit`, or None when the digit cannot extend them (`9` then
 /// `4` in an hour): NSDatePicker ignores it.
-pub(super) fn typed_digit(seg: Seg, m: &Moment, typed: &str, digit: char) -> Option<String> {
+pub fn typed_digit(seg: Seg, m: &Moment, typed: &str, digit: char) -> Option<String> {
     let (_, max, len) = seg.range(m)?;
     let next = format!("{typed}{digit}");
     (next.len() <= len && next.parse::<u32>().is_ok_and(|v| v <= max)).then_some(next)
 }
 
 /// Whether no further digit can extend `typed`, so it is the segment's value at once.
-pub(super) fn typed_complete(seg: Seg, m: &Moment, typed: &str) -> bool {
+pub fn typed_complete(seg: Seg, m: &Moment, typed: &str) -> bool {
     let Some((_, max, len)) = seg.range(m) else { return true };
     typed.len() >= len || typed.parse::<u32>().is_ok_and(|v| v * 10 > max)
 }
 
 /// `m` with the digits typed into `seg`, or None when they name no value it takes (an hour of 0).
-pub(super) fn typed_value(seg: Seg, m: &Moment, typed: &str) -> Option<Moment> {
+pub fn typed_value(seg: Seg, m: &Moment, typed: &str) -> Option<Moment> {
     let (min, max, _) = seg.range(m)?;
     typed.parse::<u32>().ok().filter(|v| (min..=max).contains(v)).map(|v| m.with(seg, v))
 }
@@ -260,7 +260,7 @@ pub(super) fn typed_value(seg: Seg, m: &Moment, typed: &str) -> Option<Moment> {
 /// A DateTimeInput's own state, as NSDatePicker keeps it: the segment selected, the digits typed
 /// into it since it was, and when the last was typed.
 #[derive(Default, Clone)]
-pub(super) struct DateEdit {
+pub struct DateEdit {
     pub segment: usize,
     pub typed: String,
     pub typed_at: Option<std::time::Instant>,
@@ -271,15 +271,15 @@ pub(super) struct DateEdit {
 const TYPING_PAUSE: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The digits a new digit extends: none once the last was typed `TYPING_PAUSE` or more before `now`.
-pub(super) fn typed_before(edit: &DateEdit, now: std::time::Instant) -> &str {
+pub fn typed_before(edit: &DateEdit, now: std::time::Instant) -> &str {
     match edit.typed_at {
         Some(at) if now.duration_since(at) < TYPING_PAUSE => &edit.typed,
         _ => "",
     }
 }
 
-impl Draw<'_> {
-    pub(super) fn date_input(&self, n: &ViewNode, inner: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+impl<C: PluginClient> Draw<'_, C> {
+    pub fn date_input(&self, n: &ViewNode, inner: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let (date, time) = (n.bool("enableDate").unwrap_or(true), n.bool("enableTime").unwrap_or(false));
         let segs = segs(date, time);
         let m = Moment::of(&n.value().map(json_text).unwrap_or_default());
@@ -307,9 +307,9 @@ impl Draw<'_> {
             }
             field = field.child(cell).child(if i + 1 < segs.len() { seg.after() } else { "" });
         }
-        let half = |up: bool, sym: &str, cx: &mut Context<Client>| {
+        let half = |up: bool, sym: &str, cx: &mut Context<C>| {
             let mut h = div().id(el_id(self.pane, &n.id, if up { "up" } else { "down" })).h(px(11.)).w(px(14.)).flex().items_center().justify_center()
-                .children(title::symbol(self.symbols, sym, 7., inner.color >> 8));
+                .children(self.symbol(sym, 7., inner.color >> 8));
             if !inner.disabled {
                 let (pane, id) = (self.pane.to_owned(), n.id.clone());
                 h = h.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
@@ -326,10 +326,10 @@ impl Draw<'_> {
     }
 }
 
-impl Client {
+pub trait DateActions: PluginClient {
     /// DateTimeInput `id` of `pane`: its value, its segments and whether it shows a date and a time.
     fn date_of(&self, pane: &str, id: &str) -> Option<(Moment, &'static [Seg], bool, bool)> {
-        let n = self.plugins.get(pane)?.pane.tree.node(id).filter(|n| n.component == "DateTimeInput")?;
+        let n = self.plugins().get(pane)?.pane.tree.node(id).filter(|n| n.component == "DateTimeInput")?;
         let (date, time) = (n.bool("enableDate").unwrap_or(true), n.bool("enableTime").unwrap_or(false));
         Some((Moment::of(&n.value().map(json_text).unwrap_or_default()), segs(date, time), date, time))
     }
@@ -343,7 +343,7 @@ impl Client {
     /// and clears them, as leaving the segment does.
     fn date_commit(&mut self, pane: &str, id: &str, cx: &mut App) {
         let Some((m, segs, ..)) = self.date_of(pane, id) else { return };
-        let Some(edit) = self.plugins.get_mut(pane).and_then(|h| h.dates.get_mut(id)) else { return };
+        let Some(edit) = self.plugins_mut().get_mut(pane).and_then(|h| h.dates.get_mut(id)) else { return };
         let (seg, typed) = (segs[edit.segment.min(segs.len() - 1)], std::mem::take(&mut edit.typed));
         if !typed.is_empty() && !typed_complete(seg, &m, &typed) && let Some(m) = typed_value(seg, &m, &typed) {
             self.date_write(pane, id, m, cx);
@@ -351,31 +351,31 @@ impl Client {
     }
 
     /// A click on segment `segment` of DateTimeInput `id`: it is selected and the field holds the keyboard.
-    pub fn plugin_date_select(&mut self, pane: &str, id: &str, segment: usize, cx: &mut App) {
+    fn plugin_date_select(&mut self, pane: &str, id: &str, segment: usize, cx: &mut App) {
         self.date_commit(pane, id, cx);
-        if let Some(h) = self.plugins.get_mut(pane) {
+        if let Some(h) = self.plugins_mut().get_mut(pane) {
             h.dates.insert(id.to_owned(), DateEdit { segment, ..DateEdit::default() });
         }
         self.focus_pane(&embed_key(pane, id));
     }
 
     /// A press on DateTimeInput `id`'s stepper: its selected segment steps, and the field holds the keyboard.
-    pub fn plugin_date_step(&mut self, pane: &str, id: &str, up: bool, cx: &mut App) {
+    fn plugin_date_step(&mut self, pane: &str, id: &str, up: bool, cx: &mut App) {
         self.date_commit(pane, id, cx);
         let Some((m, segs, ..)) = self.date_of(pane, id) else { return };
-        let segment = self.plugins.get_mut(pane).map_or(0, |h| h.dates.entry(id.to_owned()).or_default().segment).min(segs.len() - 1);
+        let segment = self.plugins_mut().get_mut(pane).map_or(0, |h| h.dates.entry(id.to_owned()).or_default().segment).min(segs.len() - 1);
         self.date_write(pane, id, m.step(segs[segment], up), cx);
         self.focus_pane(&embed_key(pane, id));
     }
 
     /// A key while DateTimeInput `id` holds the keyboard; false leaves it to the rest.
-    pub(super) fn plugin_date_key(&mut self, pane: &str, id: &str, k: &gpui::Keystroke, cx: &mut App) -> bool {
+    fn plugin_date_key(&mut self, pane: &str, id: &str, k: &gpui::Keystroke, cx: &mut App) -> bool {
         if k.modifiers.platform || k.modifiers.control || k.modifiers.alt {
             return false;
         }
         let Some((m, segs, ..)) = self.date_of(pane, id) else { return false };
         let last = segs.len() - 1;
-        let Some(edit) = self.plugins.get_mut(pane).map(|h| h.dates.entry(id.to_owned()).or_default().clone()) else { return false };
+        let Some(edit) = self.plugins_mut().get_mut(pane).map(|h| h.dates.entry(id.to_owned()).or_default().clone()) else { return false };
         let at = edit.segment.min(last);
         let seg = segs[at];
         let moved = match (k.key.as_str(), k.modifiers.shift) {
@@ -387,7 +387,7 @@ impl Client {
         };
         if let Some(to) = moved {
             self.date_commit(pane, id, cx);
-            if let Some(e) = self.plugins.get_mut(pane).and_then(|h| h.dates.get_mut(id)) {
+            if let Some(e) = self.plugins_mut().get_mut(pane).and_then(|h| h.dates.get_mut(id)) {
                 e.segment = to;
             }
             return true;
@@ -418,7 +418,7 @@ impl Client {
                 };
                 if let Some(typed) = typed_digit(seg, &m, &before, key.chars().next().unwrap()) {
                     let done = typed_complete(seg, &m, &typed);
-                    if let Some(e) = self.plugins.get_mut(pane).and_then(|h| h.dates.get_mut(id)) {
+                    if let Some(e) = self.plugins_mut().get_mut(pane).and_then(|h| h.dates.get_mut(id)) {
                         e.typed = typed.clone();
                         e.typed_at = Some(now);
                     }
@@ -433,8 +433,8 @@ impl Client {
     }
 
     /// Writes what each DateTimeInput of `pane` that no longer holds the keyboard had typed and not yet written.
-    pub(super) fn commit_idle_dates(&mut self, pane: &str, cx: &mut App) {
-        let Some(host) = self.plugins.get(pane) else { return };
+    fn commit_idle_dates(&mut self, pane: &str, cx: &mut App) {
+        let Some(host) = self.plugins().get(pane) else { return };
         let idle: Vec<String> = host.dates.iter().filter(|(id, e)| !e.typed.is_empty() && host.focused_embed.as_deref() != Some(id.as_str())).map(|(id, _)| id.clone()).collect();
         for id in idle {
             self.date_commit(pane, &id, cx);
@@ -442,9 +442,15 @@ impl Client {
     }
 }
 
+impl<C: PluginClient> DateActions for C {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[allow(unused_imports)]
+    use crate::prelude::*;
+    #[allow(unused_imports)]
+    use serde_json::{Value as Json, json};
 
     fn at(s: &str) -> Moment {
         Moment::parse(s).unwrap()

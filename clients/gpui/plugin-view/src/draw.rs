@@ -1,22 +1,21 @@
 //! A plugin pane's WheelUI tree drawn by GPUI (wheel-4d1o.2): Column, Row, Text, Divider, Button,
 //! TextField, List, Icon, Image, Link, ProgressView, Card and their modifiers, with the defaults
-//! WheelUI's `Basics.swift` and `Modifiers.swift` give them; `plugin_controls.rs` draws the rest.
+//! WheelUI's `Basics.swift` and `Modifiers.swift` give them; `controls.rs` draws the rest.
 //! A name neither draws draws nothing, as WheelUI's catalog does for a name it lacks.
-use super::*;
-use super::plugin::PluginHost;
+use crate::prelude::*;
 use serde_json::{Map, Value as Json};
 use wheel_luau::tree::{ViewNode, ViewTree, ancestors, child_id, relative_axes, text as json_text};
 
 /// SwiftUI's `.body` size on macOS, what a page with no `font` modifier reads in.
-pub(super) const BODY: f32 = 13.;
+pub const BODY: f32 = 13.;
 /// Swift's `.secondary` and `.tertiary` label colours in the dark appearance.
-pub(super) const SECONDARY: u32 = 0xffffff8c;
+pub const SECONDARY: u32 = 0xffffff8c;
 const TERTIARY: u32 = 0xffffff40;
-pub(super) const ACCENT: u32 = 0x0a84ff;
+pub const ACCENT: u32 = 0x0a84ff;
 /// The fill a lit hover highlight draws: `.primary` at 0.16.
 const HIGHLIGHT: u32 = 0xffffff29;
 
-/// Every component name this client draws, here and in `plugin_controls.rs`. The gallery
+/// Every component name this client draws, here and in `controls.rs`. The gallery
 /// (`plugins/gallery/panes/gallery.luau`) shows each one; the test below holds the two together.
 pub const COMPONENTS: &[&str] = &[
     "AgentChat", "Alert", "AudioPlayer", "Button", "Canvas", "Card", "Chart", "CheckBox", "ChoicePicker", "ColorPicker", "Column",
@@ -48,12 +47,12 @@ pub fn pane_color(name: &str) -> Option<u32> {
         "separator" => 0xffffff1a,
         "windowBackground" => rgb(0x323232),
         "controlBackground" | "textBackground" => rgb(0x1e1e1e),
-        other => rgb(title::tint(Some(other))?),
+        other => rgb(crate::symbols::tint(Some(other))?),
     })
 }
 
 /// A weight name (`fontWeight` in Modifiers.swift); anything else is regular.
-pub(super) fn weight(name: Option<&str>) -> FontWeight {
+pub fn weight(name: Option<&str>) -> FontWeight {
     FontWeight(match name {
         Some("ultraLight") => 100.,
         Some("thin") => 200.,
@@ -124,7 +123,7 @@ pub fn padding(arg: &Json) -> Option<[f32; 4]> {
 /// What a node's children inherit from it, as SwiftUI's environment carries it: the parts a GPUI
 /// div cannot pass down itself.
 #[derive(Clone, Copy)]
-pub(super) struct Env {
+pub struct Env {
     /// The colour and size an Icon's symbol is drawn in.
     pub color: u32,
     pub size: f32,
@@ -140,38 +139,56 @@ pub(super) struct Env {
 }
 
 /// One draw of one pane's tree.
-pub(super) struct Draw<'a> {
+pub struct Draw<'a, C: PluginClient> {
     pub pane: &'a str,
     pub tree: &'a ViewTree,
-    pub host: &'a PluginHost,
-    pub controls: &'a Rc<crate::view::scoped::Scoped<Control>>,
-    pub symbols: &'a title::Symbols,
+    pub host: &'a PluginHost<C::Native>,
+    pub controls: &'a Rc<crate::Scoped<crate::Control>>,
+    pub symbols: &'a crate::Symbols,
     /// The width the page is drawn at: a Table drops its `wide` columns under 640 pt.
     pub width: f32,
     /// The images wheeld has sent: an Image of a file asks for its bytes here.
-    pub images: &'a super::images::ImageState,
+    pub images: &'a crate::images::ImageState,
 }
 
-pub(super) fn el_id(pane: &str, id: &str, tag: &str) -> gpui::ElementId {
+impl<'a, C: PluginClient> Draw<'a, C> {
+    /// Pane `pane`'s tree, held by `host`, drawn `width` wide in `client`.
+    pub fn new(client: &'a C, pane: &'a str, host: &'a PluginHost<C::Native>, width: f32) -> Self {
+        Self { pane, tree: &host.pane.tree, host, controls: client.controls(), symbols: client.symbols(), width, images: client.images() }
+    }
+
+    /// SF Symbol `name` as the client draws it, `size` points in colour `color` (0xrrggbb).
+    pub fn symbol(&self, name: &str, size: f32, color: u32) -> Option<gpui::AnyElement> {
+        crate::symbols::symbol(self.symbols, C::rasterize_symbol, name, size, color)
+    }
+}
+
+/// A box naming `n`'s component, where a platform has no view for it, `height` tall.
+pub fn placeholder(n: &ViewNode, outer: Env, height: f32) -> gpui::AnyElement {
+    greedy(div(), outer).h(px(height)).flex().items_center().justify_center().rounded_md().border_1().border_color(rgba(0xffffff40))
+        .text_color(rgba(SECONDARY)).child(n.component.clone()).into_any_element()
+}
+
+pub fn el_id(pane: &str, id: &str, tag: &str) -> gpui::ElementId {
     gpui::ElementId::Name(format!("plugin-{pane}-{id}-{tag}").into())
 }
 
 /// Takes the width it is offered: along the row in a Row, across the column in a Column. A
 /// stretch, not a percentage: a percentage of a parent its content sizes resolves to nothing.
-pub(super) fn greedy(d: gpui::Div, env: Env) -> gpui::Div {
+pub fn greedy(d: gpui::Div, env: Env) -> gpui::Div {
     if env.in_row { d.flex_1().min_w_0() } else { d.self_stretch().min_w_0() }
 }
 
 /// Takes the height left by its siblings in a column, or the row's height in a row: what a node
 /// that fills (`ViewTree::fills`) does in its stack, as a VStack holding a List does.
-pub(super) fn tall(d: gpui::Div, env: Env) -> gpui::Div {
+pub fn tall(d: gpui::Div, env: Env) -> gpui::Div {
     if env.in_row { d.self_stretch().min_h_0() } else { d.flex_1().min_h_0() }
 }
 
 /// Whether node `n` takes the width it is offered, as its SwiftUI view does: a Column or ZStack holding a
 /// child that does, a `resizable` Image, a Card, a Canvas, an embed of a pane, a field, a horizontal Divider, a List, a bar, and a Row
 /// holding a justify spacer.
-pub(super) fn takes_width(tree: &ViewTree, n: &ViewNode) -> bool {
+pub fn takes_width(tree: &ViewTree, n: &ViewNode) -> bool {
     match n.component.as_str() {
         "Column" | "ZStack" => n.parts().into_iter().filter_map(|id| tree.node(id)).any(|k| wide(tree, k)),
         "Image" => resizable(n),
@@ -191,7 +208,7 @@ pub(super) fn takes_width(tree: &ViewTree, n: &ViewNode) -> bool {
 /// Whether node `n` with its modifiers takes the width it is offered: its own greed, then each
 /// frame's (a `width` or a horizontal `containerRelativeFrame` hugs, a `maxWidth` of infinity takes it), as
 /// `Draw::modify` folds them.
-pub(super) fn wide(tree: &ViewTree, n: &ViewNode) -> bool {
+pub fn wide(tree: &ViewTree, n: &ViewNode) -> bool {
     n.modifiers().fold(takes_width(tree, n), |w, m| match m.get("frame").and_then(Json::as_object) {
         Some(d) if d.get("maxWidth").and_then(Json::as_str) == Some("infinity") => true,
         Some(d) if d.contains_key("width") => false,
@@ -200,22 +217,22 @@ pub(super) fn wide(tree: &ViewTree, n: &ViewNode) -> bool {
     })
 }
 
-impl Client {
+pub trait DrawActions: PluginClient {
     /// Previewed plugin pane `pane`'s tree drawn `w` × `h`, or None when it is not previewed.
-    pub(super) fn plugin_element(&mut self, pane: &str, w: f32, h: f32, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    fn plugin_element(&mut self, pane: &str, w: f32, h: f32, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         self.flush_plugin_copies(cx);
         self.sync_plugin_fields(pane, window, cx);
         self.commit_idle_dates(pane, cx);
         self.sync_plugin_focus(pane, cx);
-        let w = self.plugins.get(pane)?.width.unwrap_or(w);
+        let w = self.plugins().get(pane)?.width.unwrap_or(w);
         self.sync_plugin_embeds(pane, w, cx);
-        let host = self.plugins.get(pane)?;
+        let host = self.plugins().get(pane)?;
         host.lit.borrow_mut().clear();
         host.shortcuts.borrow_mut().clear();
         host.drawn.set(w);
         host.viewport.set(h);
         host.drew.frames.set(host.drew.frames.get() + 1);
-        let d = Draw { pane, tree: &host.pane.tree, host, controls: &self.controls, symbols: &self.symbols, width: w, images: &self.images };
+        let d = Draw::new(self, pane, host, w);
         let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false };
         let mut page = div().flex().flex_col().w(px(w)).text_size(px(BODY)).line_height(gpui::relative(1.23)).text_color(rgba(env.color));
         if let Some(error) = host.pane.error() {
@@ -235,7 +252,7 @@ impl Client {
 
     /// Gives each TextField of `pane`'s tree an input, and the script's value when it changed.
     fn sync_plugin_fields(&mut self, pane: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(host) = self.plugins.get_mut(pane) else { return };
+        let Some(host) = self.plugins_mut().get_mut(pane) else { return };
         host.prune_view_state();
         let mut fields: Vec<(String, u64, String, String, Option<String>)> = host.pane.tree.all().filter(|n| n.component == "TextField")
             .map(|n| (n.id.clone(), n.serial, n.value().map(json_text).unwrap_or_default(), n.string("label").unwrap_or("").to_owned(), n.string("variant").map(str::to_owned)))
@@ -248,7 +265,7 @@ impl Client {
         }
         host.fields.retain(|id, (serial, _, _)| fields.iter().any(|(i, s, ..)| i == id && s == serial));
         for (id, serial, value, label, variant) in fields {
-            let host = self.plugins.get_mut(pane).unwrap();
+            let host = self.plugins_mut().get_mut(pane).unwrap();
             let input = match host.fields.get(&id) {
                 Some((_, input, synced)) if *synced == value => continue,
                 Some((_, input, _)) => input.clone(),
@@ -260,7 +277,7 @@ impl Client {
                     cx.subscribe_in(&input, window, move |this: &mut Self, input, event: &InputEvent, _, cx| {
                         if let InputEvent::Change = event {
                             let text = input.read(cx).value().to_string();
-                            if let Some((_, _, synced)) = this.plugins.get_mut(&pane).and_then(|h| h.fields.get_mut(&node)) {
+                            if let Some((_, _, synced)) = this.plugins_mut().get_mut(&pane).and_then(|h| h.fields.get_mut(&node)) {
                                 if *synced == text {
                                     return;
                                 }
@@ -280,18 +297,20 @@ impl Client {
                 state.set_value("", window, cx);
                 state.insert(value.clone(), window, cx);
             });
-            self.plugins.get_mut(pane).unwrap().fields.insert(id, (serial, input, value));
+            self.plugins_mut().get_mut(pane).unwrap().fields.insert(id, (serial, input, value));
         }
     }
 }
 
-impl Draw<'_> {
-    pub(super) fn kids<'n>(&'n self, ids: impl IntoIterator<Item = &'n str>) -> Vec<&'n ViewNode> {
+impl<C: PluginClient> DrawActions for C {}
+
+impl<C: PluginClient> Draw<'_, C> {
+    pub fn kids<'n>(&'n self, ids: impl IntoIterator<Item = &'n str>) -> Vec<&'n ViewNode> {
         ids.into_iter().filter_map(|id| self.tree.node(id)).collect()
     }
 
     /// Node `n` with its modifiers, as WheelUI's `PaneNodeView` wraps it.
-    pub(super) fn node(&self, n: &ViewNode, env: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    pub fn node(&self, n: &ViewNode, env: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         self.host.drew.built.set(self.host.drew.built.get() + 1);
         // What the node's own modifiers set for everything inside it.
         let mut inner = env;
@@ -324,7 +343,7 @@ impl Draw<'_> {
     /// `d` as WheelUI's `HoverHighlight` draws node `n`'s hover: a rounded fill while the pointer
     /// is over it or a check holds one there (`hover_held`), never while `disabled`. Each lit node
     /// is noted in the host's `lit` for the check.
-    fn highlight(&self, n: &ViewNode, tag: &str, d: gpui::Div, disabled: bool, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
+    fn highlight(&self, n: &ViewNode, tag: &str, d: gpui::Div, disabled: bool, cx: &mut Context<C>) -> gpui::Stateful<gpui::Div> {
         let lit = !disabled && (self.tree.hover_held.as_deref() == Some(n.id.as_str()) || self.host.hovered.contains(&n.id));
         if lit {
             self.host.lit.borrow_mut().insert(n.id.clone());
@@ -332,7 +351,7 @@ impl Draw<'_> {
         let (pane, id) = (self.pane.to_owned(), n.id.clone());
         d.id(el_id(self.pane, &n.id, tag)).rounded(px(6.)).when(lit, |d| d.bg(rgba(HIGHLIGHT))).when(!disabled, |d| d.hover(|s| s.bg(rgba(HIGHLIGHT))))
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                let Some(h) = this.plugins.get_mut(&pane) else { return };
+                let Some(h) = this.plugins_mut().get_mut(&pane) else { return };
                 let changed = if *over { h.hovered.insert(id.clone()) } else { h.hovered.remove(&id) };
                 if changed {
                     cx.notify();
@@ -343,7 +362,7 @@ impl Draw<'_> {
     /// A `Text{markdown = true}`: its inline runs, as WheelUI reads them with
     /// `.inlineOnlyPreservingWhitespace`; a click on a link opens it.
     fn markdown_text(&self, n: &ViewNode, raw: &str) -> gpui::AnyElement {
-        let t = crate::markdown::inline(raw);
+        let t = wheel_gpui_core::markdown::inline(raw);
         let highlights: Vec<_> = t.runs.iter().map(|r| (r.range.clone(), inline_style(&r.mark))).collect();
         let styled = StyledText::new(t.text.clone()).with_highlights(highlights);
         let links: Vec<(Range<usize>, String)> = t.runs.iter().filter_map(|r| Some((r.range.clone(), r.mark.link.clone().filter(|l| has_scheme(l))?))).collect();
@@ -357,7 +376,7 @@ impl Draw<'_> {
 
     /// The component itself, inside its modifiers: `inner` is what its children inherit and
     /// `outer` where it sits.
-    fn component(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn component(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         match n.component.as_str() {
             "Column" | "Row" => self.stack(n, inner, outer, cx),
             "Text" => {
@@ -380,7 +399,7 @@ impl Draw<'_> {
                 };
                 // SwiftUI's macOS field: a rounded bezel on the text background, unless a `textFieldStyle` of `plain` drops it.
                 // A press in the field gives it the keyboard, as a click into an NSTextField does.
-                let key = super::plugin_embeds::embed_key(self.pane, &n.id);
+                let key = crate::embeds::embed_key(self.pane, &n.id);
                 let boxed = div().relative().child(field).child(recorded(self.pane, &format!("{}#field", n.id), self.controls)).capture_any_mouse_down(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                     this.focus_pane(&key);
                     cx.notify();
@@ -391,10 +410,10 @@ impl Draw<'_> {
                 greedy(boxed, outer).into_any_element()
             }
             "List" => self.list(n, inner, outer, cx),
-            "Terminal" | "AgentChat" | "WebView" | "Map" | "Video" | "VideoStream" => self.embed(n, outer, cx),
+            "Terminal" | "AgentChat" | "WebView" | "Map" | "Video" | "VideoStream" => C::draw_embed(self, n, outer, cx),
             "Icon" => {
                 let name = symbol_name(n.string("name").unwrap_or(""));
-                title::symbol(self.symbols, name, inner.size, inner.color >> 8).unwrap_or_else(|| div().into_any_element())
+                self.symbol(name, inner.size, inner.color >> 8).unwrap_or_else(|| div().into_any_element())
             }
             "Image" => {
                 // SwiftUI's Image: its own pixel size, or with `resizable` the size it is offered, which `aspectRatio`,
@@ -404,9 +423,9 @@ impl Draw<'_> {
                     None => (url.to_owned().into(), None),
                     // A file is on wheeld's machine, which may not be this one: wheeld sends its bytes.
                     Some(path) => match self.images.page(&path) {
-                        super::images::Load::Loaded { image, width, height, .. } => (super::images::source(image), Some((width as f32, height as f32))),
-                        super::images::Load::Failed { error, .. } => return div().text_color(rgba(SECONDARY)).child(format!("\u{1F5BC} {error}")).into_any_element(),
-                        super::images::Load::Waiting => return div().into_any_element(),
+                        crate::images::Load::Loaded { image, width, height, .. } => (crate::images::source(image), Some((width as f32, height as f32))),
+                        crate::images::Load::Failed { error, .. } => return div().text_color(rgba(SECONDARY)).child(format!("\u{1F5BC} {error}")).into_any_element(),
+                        crate::images::Load::Waiting => return div().into_any_element(),
                     },
                 };
                 if !resizable(n) {
@@ -459,7 +478,7 @@ impl Draw<'_> {
         }
     }
 
-    fn stack(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn stack(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let row = n.component == "Row";
         let spacing = n.number("spacing").unwrap_or(8.) as f32;
         let justify = n.string("justify").unwrap_or("start");
@@ -500,7 +519,7 @@ impl Draw<'_> {
         s.into_any_element()
     }
 
-    fn button(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn button(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let label_node = n.parts().first().and_then(|id| self.tree.node(id));
         // A label that takes the width (an Image) gets it, as SwiftUI's Button sizes to its label.
         let wide_label = label_node.is_some_and(|k| wide(self.tree, k));
@@ -509,7 +528,7 @@ impl Draw<'_> {
         let base = div().relative().flex().flex_row().items_center().justify_center();
         let mut b = if wide_label { greedy(base, outer) } else { base }.id(el_id(self.pane, &n.id, "button"));
         // SwiftUI's macOS default button, `keyboardShortcut(.defaultAction)`, draws in the accent as a primary one does.
-        let variant = n.string("variant").or_else(|| super::plugin_keys::is_default_button(n).then_some("primary"));
+        let variant = n.string("variant").or_else(|| crate::keys::is_default_button(n).then_some("primary"));
         b = match variant {
             Some("primary") => b.px(px(8.)).py(px(3.)).rounded(px(5.)).bg(rgb(ACCENT)).text_color(rgb(0xffffff)),
             Some("borderless") => b.text_color(rgb(ACCENT)),
@@ -518,7 +537,7 @@ impl Draw<'_> {
         if let Some(label) = label {
             b = b.child(div().when(copied, |d| d.opacity(0.)).when(wide_label, |d| d.flex_1().min_w_0()).child(label));
         }
-        if copied && let Some(check) = title::symbol(self.symbols, "checkmark", inner.size, inner.color >> 8) {
+        if copied && let Some(check) = self.symbol("checkmark", inner.size, inner.color >> 8) {
             b = b.child(div().absolute().inset_0().flex().items_center().justify_center().child(check));
         }
         if inner.disabled {
@@ -532,7 +551,7 @@ impl Draw<'_> {
         })).into_any_element()
     }
 
-    fn list(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn list(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let horizontal = n.string("direction") == Some("horizontal");
         let spacing = n.number("spacing").unwrap_or(8.) as f32;
         let parts = n.parts();
@@ -565,7 +584,7 @@ impl Draw<'_> {
     /// its viewport lay out and paint, each kept at its last measured height while away, so a long
     /// feed costs what it shows. Rows keep their place by id across draws.
     #[allow(clippy::too_many_arguments)]
-    fn lazy_list(&self, n: &ViewNode, parts: &[&str], target: Option<String>, spacing: f32, inner: Env, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn lazy_list(&self, n: &ViewNode, parts: &[&str], target: Option<String>, spacing: f32, inner: Env, outer: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let ids: Vec<String> = self.kids(parts.iter().copied()).iter().map(|k| k.id.clone()).collect();
         let mut lists = self.host.lists.borrow_mut();
         let memo = lists.entry(n.id.clone()).or_insert_with(|| LazyList { state: gpui::ListState::new(0, gpui::ListAlignment::Top, px(OVERDRAW)), ids: vec![], target: None, spacing, env: inner, revision: None });
@@ -583,7 +602,7 @@ impl Draw<'_> {
         memo.target = target;
         // A row is built only when the list lays it out, so a page's cost follows what shows, not its length.
         let (pane, list) = (self.pane.to_owned(), n.id.clone());
-        let l = gpui::list(memo.state.clone(), cx.processor(move |this: &mut Client, ix: usize, _, cx| this.plugin_list_row(&pane, &list, ix, cx)));
+        let l = gpui::list(memo.state.clone(), cx.processor(move |this: &mut C, ix: usize, _, cx| this.plugin_list_row(&pane, &list, ix, cx)));
         tall(greedy(div().flex().flex_col(), outer), outer).id(el_id(self.pane, &n.id, "list")).child(l.size_full()).into_any_element()
     }
 
@@ -599,7 +618,7 @@ impl Draw<'_> {
     }
 
     /// Row `ix` of the lazy List `list`, as its last draw left the rows.
-    pub(super) fn list_row(&self, list: &str, ix: usize, cx: &mut Context<Client>) -> gpui::AnyElement {
+    pub fn list_row(&self, list: &str, ix: usize, cx: &mut Context<C>) -> gpui::AnyElement {
         let lists = self.host.lists.borrow();
         let Some(memo) = lists.get(list) else { return div().into_any_element() };
         let Some(k) = memo.ids.get(ix).and_then(|id| self.tree.node(id)) else { return div().into_any_element() };
@@ -611,7 +630,7 @@ impl Draw<'_> {
     /// `body` inside node `n`'s modifiers, in their order: the first is innermost. Also whether the
     /// result takes the width it is offered: each wrapper passes its content's greed on, and a
     /// frame sets its own.
-    fn modify(&self, n: &ViewNode, body: gpui::AnyElement, env: Env, cx: &mut Context<Client>) -> (gpui::AnyElement, bool, bool) {
+    fn modify(&self, n: &ViewNode, body: gpui::AnyElement, env: Env, cx: &mut Context<C>) -> (gpui::AnyElement, bool, bool) {
         let mut el = body;
         let mut wide = takes_width(self.tree, n);
         let mut fills = self.tree.takes_height(n);
@@ -684,7 +703,7 @@ impl Draw<'_> {
 
     /// One modifier around `el`; Err gives `el` back when the name or its argument is unknown.
     #[allow(clippy::too_many_arguments)]
-    fn modifier(&self, n: &ViewNode, i: usize, name: &str, arg: &Json, el: gpui::AnyElement, env: Env, wide: bool, fills: bool, cx: &mut Context<Client>) -> Result<gpui::AnyElement, gpui::AnyElement> {
+    fn modifier(&self, n: &ViewNode, i: usize, name: &str, arg: &Json, el: gpui::AnyElement, env: Env, wide: bool, fills: bool, cx: &mut Context<C>) -> Result<gpui::AnyElement, gpui::AnyElement> {
         // A wrapper hugs its content, or takes the width (the height) when its content does.
         let wrap = || {
             let d = div().flex().flex_col().items_start();
@@ -812,9 +831,9 @@ impl Draw<'_> {
             // Its value and action are the pane's to act on (`Client::sync_plugin_focus`); it draws nothing.
             "focused" if arg.is_object() => el,
             // Keys are the pane's to route (`Client::plugin_key`); these draw nothing.
-            "onKeyPress" if super::plugin_keys::KeyPress::parse(arg).is_some() => el,
+            "onKeyPress" if crate::keys::KeyPress::parse(arg).is_some() => el,
             "onExitCommand" if arg.is_object() => el,
-            "keyboardShortcut" if super::plugin_keys::Shortcut::parse(arg).is_some() => {
+            "keyboardShortcut" if crate::keys::Shortcut::parse(arg).is_some() => {
                 // A ViewThatFits' measuring pass is not where the view draws.
                 if !env.ideal {
                     self.host.shortcuts.borrow_mut().insert(n.id.clone());
@@ -870,7 +889,7 @@ impl Draw<'_> {
             return el;
         }
         let pixels = || match self.images.page(&file_url_path(n.string("url")?)?) {
-            super::images::Load::Loaded { width, height, .. } => Some((width as f32, height as f32)),
+            crate::images::Load::Loaded { width, height, .. } => Some((width as f32, height as f32)),
             _ => None,
         };
         let natural = own.then(pixels).flatten().map_or(Natural::Child, Natural::Known);
@@ -890,7 +909,7 @@ impl Draw<'_> {
         for a in ancestors(&n.id) {
             let Some(k) = self.tree.node(a) else { continue };
             // What the sheet or popover holds, not its trigger or label, which the page around draws.
-            let held = |parts: &[&str]| parts.iter().any(|p| super::plugin::inside(&n.id, p));
+            let held = |parts: &[&str]| parts.iter().any(|p| crate::host::inside(&n.id, p));
             let parts = k.parts();
             if matches!(k.component.as_str(), "Modal" | "Popover") && self.host.open.contains(a) && held(parts.get(1..).unwrap_or_default())
                 || k.component == "Modal" && k.bool("presented") == Some(true) && held(&parts) {
@@ -912,7 +931,7 @@ impl Draw<'_> {
     /// For a container node `n` (`container_axes`) drawn in `env`, when a view in the tree has a `containerRelativeFrame`, a probe that
     /// keeps its drawn size in the host's `containers` and draws the page again when it changes, so the views sized
     /// against it follow.
-    fn container_probe(&self, n: &ViewNode, env: Env, cx: &mut Context<Client>) -> Option<impl IntoElement> {
+    fn container_probe(&self, n: &ViewNode, env: Env, cx: &mut Context<C>) -> Option<impl IntoElement> {
         // A ViewThatFits' measuring pass lays a container out at its content's size, which a view in it would follow.
         if env.ideal || container_axes(self.tree, n) == (false, false) {
             return None;
@@ -923,7 +942,7 @@ impl Draw<'_> {
     /// A probe filling its `relative` parent that keeps the size it draws at as node `id`'s container size, when a view in
     /// the tree has a `containerRelativeFrame`. A sheet or popover keeps at least SwiftUI's smallest, 100 points, so a
     /// sheet holding only views sized against it does not shrink to nothing.
-    pub(super) fn measure(&self, id: &str, cx: &mut Context<Client>) -> Option<impl IntoElement> {
+    pub fn measure(&self, id: &str, cx: &mut Context<C>) -> Option<impl IntoElement> {
         if !self.tree.all().any(|k| k.modifiers().any(|m| m.contains_key("containerRelativeFrame"))) {
             return None;
         }
@@ -942,7 +961,7 @@ impl Draw<'_> {
             // `get_mut` marks the cached page, and the notify draws it.
             cx.defer(move |cx| {
                 client.update(cx, |this, cx| {
-                    this.plugins.get_mut(&pane);
+                    this.plugins_mut().get_mut(&pane);
                     cx.notify();
                 }).ok();
             });
@@ -952,9 +971,9 @@ impl Draw<'_> {
     /// Modifier `i` of node `n`, `focusable = true`, around `el` in wrapper `d`, as SwiftUI's `focusable()`: a click
     /// gives the view the keyboard inside its pane, and while the pane holds the keyboard the view that has it
     /// draws the system focus ring. `<id>#focus` records where it drew, for a check's click.
-    fn focusable(&self, n: &ViewNode, i: usize, d: gpui::Div, el: gpui::AnyElement, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn focusable(&self, n: &ViewNode, i: usize, d: gpui::Div, el: gpui::AnyElement, cx: &mut Context<C>) -> gpui::AnyElement {
         let held = self.host.keyboard.get() && self.host.focused_embed.as_deref() == Some(n.id.as_str());
-        let key = super::plugin_embeds::embed_key(self.pane, &n.id);
+        let key = crate::embeds::embed_key(self.pane, &n.id);
         let d = d.relative().id(el_id(self.pane, &n.id, &format!("focus{i}"))).child(el)
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                 // The pane's own press, next, leaves the view the keyboard (`Client::focus_pane`).
@@ -998,7 +1017,7 @@ impl Draw<'_> {
     /// inside keeps its own click, as SwiftUI's does. A click that also completes a tap of a larger count on the same
     /// view (`all` holds every count it has) belongs to that one alone. `<id>#tap<i>` records where it drew, for a check's click.
     #[allow(clippy::too_many_arguments)]
-    fn tap(&self, n: &ViewNode, i: usize, count: usize, all: Vec<usize>, key: String, spatial: bool, d: gpui::Div, el: gpui::AnyElement, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn tap(&self, n: &ViewNode, i: usize, count: usize, all: Vec<usize>, key: String, spatial: bool, d: gpui::Div, el: gpui::AnyElement, cx: &mut Context<C>) -> gpui::AnyElement {
         let origin = Rc::new(std::cell::Cell::new(gpui::Point::<Pixels>::default()));
         let drawn = origin.clone();
         let (pane, id) = (self.pane.to_owned(), n.id.clone());
@@ -1026,7 +1045,7 @@ impl Draw<'_> {
     /// the script moves the view by its own modifiers. A press that never passes the distance raises nothing. Moves and
     /// the release are heard from the window, so the drag goes on where the pointer leaves the view, as SwiftUI's does.
     #[allow(clippy::too_many_arguments)]
-    fn drag(&self, n: &ViewNode, i: usize, name: &str, spec: &Json, d: gpui::Div, el: gpui::AnyElement, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn drag(&self, n: &ViewNode, i: usize, name: &str, spec: &Json, d: gpui::Div, el: gpui::AnyElement, cx: &mut Context<C>) -> gpui::AnyElement {
         let min = spec.get("minimumDistance").and_then(Json::as_f64).filter(|m| *m >= 0.).unwrap_or(f64::from(DRAG_START)) as f32;
         let has = |c: &str| spec.get(c).is_some_and(Json::is_object);
         let (changed, ended) = (has("onChanged"), has("onEnded"));
@@ -1047,7 +1066,7 @@ impl Draw<'_> {
                     }
                     moves.update(cx, |this, cx| {
                         let value = {
-                            let Some(host) = this.plugins.get(&pane) else { return };
+                            let Some(host) = this.plugins().get(&pane) else { return };
                             let mut presses = host.presses.borrow_mut();
                             let Some(p) = presses.get_mut(&key) else { return };
                             let Some(from) = p.from else { return };
@@ -1072,7 +1091,7 @@ impl Draw<'_> {
                     }
                     let began = ups.update(cx, |this, cx| {
                         let value = {
-                            let Some(host) = this.plugins.get(&pane_up) else { return false };
+                            let Some(host) = this.plugins().get(&pane_up) else { return false };
                             let mut presses = host.presses.borrow_mut();
                             let Some(p) = presses.get_mut(&key_up) else { return false };
                             let Some(from) = p.from.take() else { return false };
@@ -1098,7 +1117,7 @@ impl Draw<'_> {
             .capture_any_mouse_down(cx.listener({
                 let pane = self.pane.to_owned();
                 move |this, _: &MouseDownEvent, _, _| {
-                    if let Some(h) = this.plugins.get(&pane) {
+                    if let Some(h) = this.plugins().get(&pane) {
                         h.claimed.set(false);
                     }
                 }
@@ -1106,7 +1125,7 @@ impl Draw<'_> {
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let child_first = name == "gesture";
                 move |this, e: &MouseDownEvent, _, _| {
-                    let Some(host) = this.plugins.get(&press.0) else { return };
+                    let Some(host) = this.plugins().get(&press.0) else { return };
                     if child_first && host.claimed.replace(true) {
                         return;
                     }
@@ -1122,7 +1141,7 @@ impl Draw<'_> {
     /// modifiers. Pinch steps are heard from the window, so a pinch goes on when the script shrinks the view from under
     /// the pointer.
     #[allow(clippy::too_many_arguments)]
-    fn magnify(&self, n: &ViewNode, i: usize, name: &str, spec: &Json, d: gpui::Div, el: gpui::AnyElement, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn magnify(&self, n: &ViewNode, i: usize, name: &str, spec: &Json, d: gpui::Div, el: gpui::AnyElement, cx: &mut Context<C>) -> gpui::AnyElement {
         let has = |c: &str| spec.get(c).is_some_and(Json::is_object);
         let (changed, ended) = (has("onChanged"), has("onEnded"));
         let base = format!("modifiers.{i}.{name}.MagnifyGesture");
@@ -1136,7 +1155,7 @@ impl Draw<'_> {
                         return;
                     }
                     me.update(cx, |this, cx| {
-                        let Some(host) = this.plugins.get(&pane) else { return };
+                        let Some(host) = this.plugins().get(&pane) else { return };
                         let (value, last) = {
                             let mut pinches = host.pinches.borrow_mut();
                             let started = matches!(e.phase, gpui::TouchPhase::Started);
@@ -1166,7 +1185,7 @@ impl Draw<'_> {
     /// raises `onEnded`, at the moment the duration is up, while the button is still down. A move past the distance
     /// anywhere in the window, or the release, ends the press.
     #[allow(clippy::too_many_arguments)]
-    fn long_press(&self, n: &ViewNode, i: usize, name: &str, spec: &Json, d: gpui::Div, el: gpui::AnyElement, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn long_press(&self, n: &ViewNode, i: usize, name: &str, spec: &Json, d: gpui::Div, el: gpui::AnyElement, cx: &mut Context<C>) -> gpui::AnyElement {
         let secs = spec.get("minimumDuration").and_then(Json::as_f64).filter(|m| *m >= 0.).unwrap_or(0.5);
         let reach = spec.get("maximumDistance").and_then(Json::as_f64).filter(|m| *m >= 0.).unwrap_or(10.) as f32;
         let raised = format!("modifiers.{i}.{name}.LongPressGesture.onEnded");
@@ -1184,7 +1203,7 @@ impl Draw<'_> {
                         return;
                     }
                     moves.update(cx, |this, _| {
-                        let Some(host) = this.plugins.get(&pane) else { return };
+                        let Some(host) = this.plugins().get(&pane) else { return };
                         if let Some(p) = host.presses.borrow_mut().get_mut(&key) && let Some(from) = p.from && drag_started(e.position - from, reach.max(f32::MIN_POSITIVE)) {
                             p.from = None;
                         }
@@ -1193,7 +1212,7 @@ impl Draw<'_> {
                 window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
                     if phase == gpui::DispatchPhase::Bubble && e.button == MouseButton::Left {
                         ups.update(cx, |this, _| {
-                            if let Some(h) = this.plugins.get(&pane_up) {
+                            if let Some(h) = this.plugins().get(&pane_up) {
                                 h.presses.borrow_mut().remove(&key_up);
                             }
                         });
@@ -1204,13 +1223,13 @@ impl Draw<'_> {
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                 let token = PRESS_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let (pane, id, key) = press.clone();
-                let Some(host) = this.plugins.get(&pane) else { return };
+                let Some(host) = this.plugins().get(&pane) else { return };
                 host.presses.borrow_mut().insert(key.clone(), Press { token, ..Press::down(e.position, gpui::Point::default()) });
                 let raised = raised.clone();
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(std::time::Duration::from_secs_f64(secs)).await;
                     let _ = this.update(cx, |this, cx| {
-                        let held = this.plugins.get(&pane).is_some_and(|h| h.presses.borrow_mut().get_mut(&key).is_some_and(|p| p.token == token && p.from.is_some() && !std::mem::replace(&mut p.began, true)));
+                        let held = this.plugins().get(&pane).is_some_and(|h| h.presses.borrow_mut().get_mut(&key).is_some_and(|p| p.token == token && p.from.is_some() && !std::mem::replace(&mut p.began, true)));
                         if held {
                             this.plugin_raise(&pane, &id, &raised, &serde_json::json!({}), cx);
                             cx.notify();
@@ -1229,7 +1248,7 @@ static PRESS_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 /// where that is in the view's own points, whether it has become a drag (or, for a long press, fired), the last
 /// velocity sample and its pointer speed.
 #[derive(Default)]
-pub(super) struct Press {
+pub struct Press {
     from: Option<gpui::Point<Pixels>>,
     start: gpui::Point<Pixels>,
     began: bool,
@@ -1443,7 +1462,7 @@ fn frame(d: &Map<String, Json>, el: gpui::AnyElement, env: Env, in_row: bool, wi
 
 /// The style a `Text{markdown = true}` gives an inline mark: a link in the accent colour and
 /// underlined, inline code on a chip as the transcript draws it; the rest keeps the text's colour.
-fn inline_style(mark: &crate::markdown::Mark) -> HighlightStyle {
+fn inline_style(mark: &wheel_gpui_core::markdown::Mark) -> HighlightStyle {
     let mut style = HighlightStyle::default();
     if mark.bold {
         style.font_weight = Some(FontWeight::BOLD);
@@ -1455,7 +1474,7 @@ fn inline_style(mark: &crate::markdown::Mark) -> HighlightStyle {
         style.strikethrough = Some(StrikethroughStyle { thickness: px(1.), color: None });
     }
     if mark.code {
-        style.background_color = Some(rgb(crate::racks::CODE_CHIP_BG).into());
+        style.background_color = Some(rgb(wheel_gpui_core::racks::CODE_CHIP_BG).into());
     }
     if mark.link.is_some() {
         style.color = Some(rgb(ACCENT).into());
@@ -1466,8 +1485,8 @@ fn inline_style(mark: &crate::markdown::Mark) -> HighlightStyle {
 
 /// The file a page's image `url` names on wheeld's machine: a `file://` URL's path, unescaped;
 /// None for any other address.
-pub(super) fn file_url_path(url: &str) -> Option<String> {
-    url.strip_prefix("file://").filter(|p| p.starts_with('/')).map(crate::chat_links::unescape)
+pub fn file_url_path(url: &str) -> Option<String> {
+    url.strip_prefix("file://").filter(|p| p.starts_with('/')).map(wheel_gpui_core::chat_links::unescape)
 }
 
 /// Whether `s` starts with a URL scheme, so the system can open it.
@@ -1568,7 +1587,7 @@ fn quarter(v: f32) -> f32 {
 /// How a view of a set shape takes what it is offered, as SwiftUI's `ContentMode`, and `Stretch`, a `resizable`
 /// Image's: the whole offer, whatever its shape.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) enum ContentMode {
+pub enum ContentMode {
     Stretch,
     Fit,
     Fill,
@@ -1577,7 +1596,7 @@ pub(super) enum ContentMode {
 /// The size a view takes when offered `w` × `h` (None: nothing proposed on that axis), as SwiftUI sizes a resizable
 /// Image or an `aspectRatio`: `natural` is its size with nothing proposed, `ratio` its width over height (None: the
 /// natural one's). Fit is the largest of that shape inside the offer, fill the smallest that covers it.
-pub(super) fn proportion(w: Option<f32>, h: Option<f32>, natural: (f32, f32), ratio: Option<f32>, mode: ContentMode) -> (f32, f32) {
+pub fn proportion(w: Option<f32>, h: Option<f32>, natural: (f32, f32), ratio: Option<f32>, mode: ContentMode) -> (f32, f32) {
     let (nw, nh) = natural;
     let r = ratio.or_else(|| (nw > 0. && nh > 0.).then(|| nw / nh));
     match (mode, r) {
@@ -1691,7 +1710,7 @@ impl gpui::Element for Proportioned {
 }
 
 /// A tween between two lists of numbers, drawn while its `animation`'s `value` stays the one it started with.
-pub(super) struct Tween {
+pub struct Tween {
     shape: Vec<&'static str>,
     from: Vec<f32>,
     to: Vec<f32>,
@@ -1708,7 +1727,7 @@ impl Tween {
     }
 
     /// The numbers drawn at `now`, and whether the tween has not ended.
-    pub(super) fn value(&self, now: std::time::Instant) -> (Vec<f32>, bool) {
+    pub fn value(&self, now: std::time::Instant) -> (Vec<f32>, bool) {
         let t = (now.saturating_duration_since(self.start).as_secs_f32() - self.delay) / self.dur.max(f32::EPSILON);
         let moving = self.dur > 0. && t < 1.;
         let t = t.clamp(0., 1.);
@@ -1749,6 +1768,10 @@ fn tween_arg(name: &str, arg: &Json, shape: &[&'static str], values: &[f32]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[allow(unused_imports)]
+    use crate::prelude::*;
+    #[allow(unused_imports)]
+    use serde_json::{Value as Json, json};
 
     #[test]
     fn a_shape_fits_inside_or_covers_the_offer() {
@@ -1978,7 +2001,7 @@ mod tests {
                 _ => {}
             }
         }
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/gallery/panes/gallery.luau");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../plugins/gallery/panes/gallery.luau");
         let source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let mut rt = PaneRuntime::new(&source, Default::default(), "gallery", Limits::default(), Host::default()).unwrap();
         let (mut comps, mut mods) = Default::default();
@@ -2085,15 +2108,15 @@ mod tests {
 const OVERDRAW: f32 = 800.;
 
 /// A vertical List's GPUI list state, the row ids it holds and the `scrollTo` it last obeyed.
-pub(super) struct LazyList {
-    pub(super) state: gpui::ListState,
-    pub(super) ids: Vec<String>,
-    pub(super) target: Option<String>,
+pub struct LazyList {
+    pub state: gpui::ListState,
+    pub ids: Vec<String>,
+    pub target: Option<String>,
     /// The gap under every row but the last, and what the rows inherit, as the List last drew.
-    pub(super) spacing: f32,
-    pub(super) env: Env,
+    pub spacing: f32,
+    pub env: Env,
     /// The tree's revision and the count of settled images when the rows were last measured.
-    pub(super) revision: Option<(u64, usize)>,
+    pub revision: Option<(u64, usize)>,
 }
 
 impl LazyList {
@@ -2102,7 +2125,7 @@ impl LazyList {
     /// between them are spliced, and when either changed since, every row is measured again
     /// where it shows. A draw that changed neither (a scroll) measures again only the rows on
     /// screen, as the list always does. True when either changed.
-    pub(super) fn sync(&mut self, ids: Vec<String>, revision: (u64, usize)) -> bool {
+    pub fn sync(&mut self, ids: Vec<String>, revision: (u64, usize)) -> bool {
         if ids != self.ids {
             let (old, new) = (self.ids.len(), ids.len());
             let head = self.ids.iter().zip(&ids).take_while(|(a, b)| a == b).count();

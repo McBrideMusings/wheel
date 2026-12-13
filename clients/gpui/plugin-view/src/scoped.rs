@@ -79,3 +79,10 @@ mod tests {
         assert_eq!(*s.borrow(), vec![1]);
     }
 }
+
+/// An element that records where it lies as control `id` of `agent` in `controls`, filling its parent.
+pub fn recorded(agent: &str, id: &str, controls: &Rc<Scoped<crate::Control>>) -> impl gpui::IntoElement {
+    use gpui::{Styled, canvas};
+    let (agent, id, controls, scope) = (agent.to_owned(), id.to_owned(), controls.clone(), controls.scope());
+    canvas(move |bounds, _, _| controls.push(&scope, crate::Control { agent, id, bounds }), |_, _, _, _| ()).absolute().top_0().left_0().size_full()
+}

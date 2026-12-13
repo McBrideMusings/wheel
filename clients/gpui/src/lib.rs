@@ -9,7 +9,7 @@ pub mod keymap;
 pub mod saved;
 pub mod speech;
 pub mod status;
-pub mod tooltip;
+pub use wheel_plugin_view::tooltip;
 pub mod view;
 
 use anyhow::Result;

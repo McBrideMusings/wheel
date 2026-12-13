@@ -1,7 +1,7 @@
 # A Rust and GPUI client for wheeld. Its own workspace, so the daemon's workspace
 # and Cargo.lock never pull in GPUI (ADR-0020: the server depends on no client).
 [workspace]
-members = [".", "check", "core", "luau", "tab-icons"]
+members = [".", "check", "core", "luau", "plugin-view", "tab-icons"]
 default-members = ["."]
 
 [package]
@@ -33,6 +33,7 @@ tungstenite = "0.30"
 wheel-proto = { path = "../../proto", features = ["fetch"] }
 wheel-gpui-core = { path = "core" }
 wheel-luau = { path = "luau" }
+wheel-plugin-view = { path = "plugin-view" }
 regex = "1"
 pulldown-cmark = { version = "0.13", default-features = false }
 wheel-diagrams = { path = "../../diagrams" }

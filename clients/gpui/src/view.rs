@@ -8,7 +8,7 @@ mod alone;
 pub use alone::draw_alone;
 mod card_rows;
 mod body;
-pub(crate) mod scoped;
+pub(crate) use wheel_plugin_view::scoped;
 pub use card_rows::PAGE_H as CARD_PAGE_H;
 mod closing;
 mod commands;
@@ -49,13 +49,10 @@ pub use sidebar::pane_window_closed;
 mod perms;
 mod local_store;
 mod plugin;
-mod plugin_canvas;
-mod plugin_controls;
-mod plugin_date;
-mod plugin_draw;
-pub use plugin_draw::{COMPONENTS as PLUGIN_COMPONENTS, MODIFIERS as PLUGIN_MODIFIERS};
+pub use wheel_plugin_view::{COMPONENTS as PLUGIN_COMPONENTS, MODIFIERS as PLUGIN_MODIFIERS};
+pub use wheel_plugin_view::HostActions;
+use wheel_plugin_view::{DateActions, DrawActions, KeyActions};
 mod plugin_embeds;
-mod plugin_keys;
 mod modes;
 mod picker;
 mod procs;
@@ -677,13 +674,7 @@ pub struct Client {
     pending_pane: Option<String>,
 }
 
-/// One footer control as drawn: the context meter (`context`) or a config option by id.
-#[derive(Clone, Debug)]
-pub struct Control {
-    pub agent: String,
-    pub id: String,
-    pub bounds: Bounds<Pixels>,
-}
+pub use wheel_plugin_view::{Control, recorded};
 
 /// Reply blocks by (agent, row id), with the text, link generation and streaming they were made with.
 type Parsed = RefCell<HashMap<(String, usize), (String, (u64, u64), bool, Rc<Vec<Block>>)>>;
@@ -2441,7 +2432,7 @@ impl Client {
             return self.term_key(&embed, e, cx);
         }
         // Then a plugin page's onKeyPress, onExitCommand and keyboardShortcut, and its presented Modal's Escape.
-        let phase = if e.is_held { plugin_keys::KeyPhase::Repeat } else { plugin_keys::KeyPhase::Down };
+        let phase = if e.is_held { wheel_plugin_view::keys::KeyPhase::Repeat } else { wheel_plugin_view::keys::KeyPhase::Down };
         if let Some(pane) = self.focus.current.clone().filter(|p| self.plugins.contains_key(p)) && self.plugin_key(&pane, k, phase, cx) {
             return true;
         }
@@ -3922,12 +3913,6 @@ impl Client {
         };
         el.w_full().pb_1()
     }
-}
-
-/// A zero-size element that records where its parent was drawn, so a check can press it.
-pub fn recorded(agent: &str, id: &str, controls: &Rc<crate::view::scoped::Scoped<Control>>) -> impl IntoElement {
-    let (agent, id, controls, scope) = (agent.to_owned(), id.to_owned(), controls.clone(), controls.scope());
-    canvas(move |bounds, _, _| controls.push(&scope, Control { agent, id, bounds }), |_, _, _, _| ()).absolute().top_0().left_0().size_full()
 }
 
 /// What an agent's status line draws: the footer items that fit and whether "…" follows them,

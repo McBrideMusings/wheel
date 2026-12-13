@@ -4,20 +4,20 @@
 //! Menu, Toolbar, the navigation and split views, ViewThatFits, Gauge, Chart, ShareLink (the share picker),
 //! PasteButton and the Unsupported placeholder, with the defaults `SystemControls.swift`,
 //! `Basics.swift` and `Table.swift` give them. Canvas and the embeds, VideoStream among them, draw elsewhere.
-use super::plugin::{Entry, Fit, Pick};
-use super::plugin_draw::{ACCENT, BODY, Draw, Env, SECONDARY, el_id, greedy, pane_color, tall};
-use super::*;
+use crate::host::{Entry, Fit, Pick};
+use crate::draw::{ACCENT, BODY, Draw, Env, SECONDARY, el_id, greedy, pane_color, tall};
+use crate::prelude::*;
 use gpui::{AvailableSpace, GlobalElementId, InspectorElementId, LayoutId, Size, Style};
 use serde_json::{Value as Json, json};
 use wheel_luau::tree::{ViewNode, text as json_text};
 
 const ROW_H: f32 = 24.;
-pub(super) const CONTROL_BG: u32 = 0xffffff2e;
+pub const CONTROL_BG: u32 = 0xffffff2e;
 const SELECTED: u32 = 0x0058d0;
 
 /// Which of a ViewThatFits' children, measured at their ideal sizes, fits the space offered:
 /// the first that does along the axes `in` names, else the last.
-pub(super) fn pick(sizes: &[(f32, f32)], width: Option<f32>, height: Option<f32>, axis: &str) -> usize {
+pub fn pick(sizes: &[(f32, f32)], width: Option<f32>, height: Option<f32>, axis: &str) -> usize {
     let (across, down) = match axis { "horizontal" => (true, false), "vertical" => (false, true), _ => (true, true) };
     sizes
         .iter()
@@ -26,7 +26,7 @@ pub(super) fn pick(sizes: &[(f32, f32)], width: Option<f32>, height: Option<f32>
 }
 
 /// Text the way Finder orders it (`localizedStandardCompare`): case folded, runs of digits by value.
-pub(super) fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
     loop {
         match (x.peek().copied(), y.peek().copied()) {
@@ -83,15 +83,15 @@ fn row_cmp(a: &ViewNode, b: &ViewNode, key: &str) -> std::cmp::Ordering {
 
 /// One line of a Table: a section's title, or a row by its node id.
 #[derive(Clone)]
-pub(super) enum Line {
+pub enum Line {
     Title(String),
     Row(String),
 }
 
 /// Cell padding on each side of a Table column, outside its width as NSTableView's intercell spacing is.
-pub(super) const CELL_PAD: f32 = 6.;
+pub const CELL_PAD: f32 = 6.;
 /// The narrowest a dragged column gets, in content points.
-pub(super) const COL_MIN: f32 = 40.;
+pub const COL_MIN: f32 = 40.;
 /// The width of the strip at a header's right edge that a press drags to resize.
 const COL_REACH: f32 = 6.;
 
@@ -142,13 +142,13 @@ impl ColLayout {
 }
 
 /// Table `id`'s layout: the one its headers were dragged to here, else the `layout` its page gave.
-pub(super) fn layout_of(host: &super::plugin::PluginHost, id: &str) -> ColLayout {
+pub fn layout_of<N>(host: &crate::host::PluginHost<N>, id: &str) -> ColLayout {
     host.cols.get(id).cloned().or_else(|| host.pane.tree.node(id).and_then(|n| n.props.get("layout")).map(ColLayout::from_json)).unwrap_or_default()
 }
 
 /// Table `n`'s columns as drawn: its `columns` (without a `wide` one when `narrow`) in the layout's order, each
 /// resized one with the layout's width.
-pub(super) fn table_columns(host: &super::plugin::PluginHost, n: &ViewNode, narrow: bool) -> Vec<serde_json::Map<String, Json>> {
+pub fn table_columns<N>(host: &crate::host::PluginHost<N>, n: &ViewNode, narrow: bool) -> Vec<serde_json::Map<String, Json>> {
     let mut cols: Vec<serde_json::Map<String, Json>> = n.props.get("columns").and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_object).filter(|c| !(narrow && c.get("wide").and_then(Json::as_bool) == Some(true))).cloned().collect();
     let layout = layout_of(host, &n.id);
     let rank = |c: &serde_json::Map<String, Json>| layout.order.iter().position(|k| Some(k.as_str()) == c.get("key").and_then(Json::as_str)).unwrap_or(usize::MAX);
@@ -162,7 +162,7 @@ pub(super) fn table_columns(host: &super::plugin::PluginHost, n: &ViewNode, narr
 }
 
 /// The lines of Table `n`'s sections, each section's rows sorted by `sort` when the view sorts.
-pub(super) fn table_lines(tree: &wheel_luau::tree::ViewTree, n: &ViewNode, sort: Option<&(String, bool)>) -> Vec<Line> {
+pub fn table_lines(tree: &wheel_luau::tree::ViewTree, n: &ViewNode, sort: Option<&(String, bool)>) -> Vec<Line> {
     let mut lines = vec![];
     for sec in n.props.get("sections").and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_object) {
         let mut rows: Vec<&ViewNode> = sec.get("rows").and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_str).filter_map(|id| tree.node(id)).collect();
@@ -191,12 +191,19 @@ fn tone(cell: &serde_json::Map<String, Json>, dim: bool) -> u32 {
     pane_color(name).unwrap_or(0xffffffd9)
 }
 
-/// `#RRGGBB` or `RRGGBB` as RGBA, read as the colour panel reads it, or None.
-fn hex(s: &str) -> Option<u32> {
-    crate::appkit::panels::hex_rgb(s).map(|[r, g, b]| u32::from_be_bytes([r, g, b, 0xff]))
+/// `#RRGGBB` or `RRGGBB` as its three bytes, or None.
+pub fn hex_rgb(s: &str) -> Option<[u8; 3]> {
+    let h = s.strip_prefix('#').unwrap_or(s);
+    let v = (h.len() == 6).then(|| u32::from_str_radix(h, 16).ok()).flatten()?;
+    Some([(v >> 16) as u8, (v >> 8) as u8, v as u8])
 }
 
-impl Draw<'_> {
+/// `#RRGGBB` or `RRGGBB` as RGBA, read as the colour panel reads it, or None.
+fn hex(s: &str) -> Option<u32> {
+    hex_rgb(s).map(|[r, g, b]| u32::from_be_bytes([r, g, b, 0xff]))
+}
+
+impl<C: PluginClient> Draw<'_, C> {
     fn part(&self, n: &ViewNode, i: usize) -> Option<&ViewNode> {
         n.parts().get(i).and_then(|id| self.tree.node(id))
     }
@@ -209,8 +216,8 @@ impl Draw<'_> {
         div().whitespace_nowrap().child(text.into())
     }
 
-    /// A component outside `plugin_draw.rs`'s basic set, or None for a name nothing draws.
-    pub(super) fn control(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<Client>) -> Option<gpui::AnyElement> {
+    /// A component outside `draw.rs`'s basic set, or None for a name nothing draws.
+    pub fn control(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<C>) -> Option<gpui::AnyElement> {
         let row = |inner| Env { in_row: true, ..inner };
         let col = |inner| Env { in_row: false, ..inner };
         Some(match n.component.as_str() {
@@ -259,7 +266,7 @@ impl Draw<'_> {
                 // A ZStack holding a layer that takes the width takes it too, as SwiftUI's does, and the height likewise.
                 // One implicit row, sized to its tallest layer (a template row of `minmax(0, 1fr)` let a tall layer overflow it).
                 let z = div().grid().grid_cols(1);
-                let z = if super::plugin_draw::takes_width(self.tree, n) { greedy(z, outer) } else { z };
+                let z = if crate::draw::takes_width(self.tree, n) { greedy(z, outer) } else { z };
                 let mut z = if self.tree.takes_height(n) { tall(z, outer) } else { z };
                 for k in self.kids(n.parts()) {
                     let cell = div().col_start(1).row_start(1).flex().flex_col();
@@ -269,12 +276,12 @@ impl Draw<'_> {
                         Some(o) => {
                             let (bounds, drawn, radius) = (o.bounds.clone(), o.drawn.clone(), o.radius.clone());
                             // An `offset` moves the layer's drawing but not its layout frame, which is where this mark sits.
-                            let (dx, dy) = super::plugin_embeds::layer_offset(k);
-                            let corner = super::plugin_embeds::layer_radius(k);
+                            let (dx, dy) = crate::embeds::layer_offset(k);
+                            let corner = crate::embeds::layer_radius(k);
                             let client = cx.entity().downgrade();
                             let mark = gpui::canvas(move |b, _, cx| {
                                 if let Some(c) = client.upgrade() {
-                                    drawn.set(Some(c.read(cx).frames));
+                                    drawn.set(Some(c.read(cx).frames()));
                                 }
                                 let now = [f32::from(b.origin.x) + dx, f32::from(b.origin.y) + dy, f32::from(b.size.width), f32::from(b.size.height)];
                                 // The native views under it are cut where this frame drew it, which they learn on the next frame: ask for it.
@@ -288,7 +295,7 @@ impl Draw<'_> {
                             }, |_, _, _, _| ()).absolute().top_0().left_0().size_full();
                             // The wrapper takes the width its layer would, so a layer that fills the stack's width still does.
                             let wrap = div().relative().flex().flex_col();
-                            let wrap = if super::plugin_draw::wide(self.tree, k) { wrap.w_full() } else { wrap };
+                            let wrap = if crate::draw::wide(self.tree, k) { wrap.w_full() } else { wrap };
                             wrap.child(el).child(mark).into_any_element()
                         }
                         None => el,
@@ -361,11 +368,11 @@ impl Draw<'_> {
             "ShareLink" => {
                 let title = n.string("title").unwrap_or("Share").to_owned();
                 let (pane, id) = (self.pane.to_owned(), n.id.clone());
-                self.push_button(n, "square.and.arrow.up", title, inner, Some(Box::new(move |this: &mut Client, _: &mut Context<Client>| this.plugin_share(&pane, &id))), cx)
+                self.push_button(n, "square.and.arrow.up", title, inner, Some(Box::new(move |this: &mut C, _: &mut Context<C>| this.plugin_share(&pane, &id))), cx)
             }
             "PasteButton" => {
                 let (pane, id) = (self.pane.to_owned(), n.id.clone());
-                let on = move |this: &mut Client, cx: &mut Context<Client>| {
+                let on = move |this: &mut C, cx: &mut Context<C>| {
                     let text = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
                     if !text.is_empty() {
                         this.plugin_raise(&pane, &id, "action", &json!({"text": text}), cx);
@@ -376,7 +383,7 @@ impl Draw<'_> {
             "Unsupported" | "AudioPlayer" => {
                 let name = match n.component.as_str() { "Unsupported" => n.string("name").unwrap_or("?").to_owned(), other => other.to_owned() };
                 div().flex().flex_row().items_center().gap(px(4.)).p(px(6.)).rounded(px(6.)).border_1().border_dashed().border_color(rgba(0xffffff46)).text_size(px(12.)).text_color(rgba(SECONDARY))
-                    .children(title::symbol(self.symbols, "questionmark.square.dashed", 12., SECONDARY >> 8))
+                    .children(self.symbol("questionmark.square.dashed", 12., SECONDARY >> 8))
                     .child(format!("Unsupported component: {name}"))
                     .into_any_element()
             }
@@ -386,9 +393,9 @@ impl Draw<'_> {
 
     /// A bordered push button with a symbol and a title; `on` runs on a press.
     #[allow(clippy::type_complexity)]
-    fn push_button(&self, n: &ViewNode, symbol: &str, title: String, inner: Env, on: Option<Box<dyn Fn(&mut Client, &mut Context<Client>)>>, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn push_button(&self, n: &ViewNode, symbol: &str, title: String, inner: Env, on: Option<Box<dyn Fn(&mut C, &mut Context<C>)>>, cx: &mut Context<C>) -> gpui::AnyElement {
         let b = div().id(el_id(self.pane, &n.id, "push")).flex().flex_row().items_center().gap(px(4.)).px(px(8.)).py(px(3.)).rounded(px(5.)).bg(rgba(CONTROL_BG))
-            .children(title::symbol(self.symbols, symbol, 12., inner.color >> 8)).child(Self::label(title));
+            .children(self.symbol(symbol, 12., inner.color >> 8)).child(Self::label(title));
         let pane = self.pane.to_owned();
         match on {
             Some(on) if !inner.disabled => b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
@@ -402,12 +409,12 @@ impl Draw<'_> {
 
     // MARK: ViewThatFits
 
-    fn fits(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn fits(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let kids = self.kids(n.parts());
         if kids.is_empty() {
             return div().into_any_element();
         }
-        let copy = |tag: &str, i: usize, k: &ViewNode, env: Env, cx: &mut Context<Client>| div().id(el_id(self.pane, &n.id, &format!("{tag}{i}"))).flex().flex_col().child(self.node(k, env, cx)).into_any_element();
+        let copy = |tag: &str, i: usize, k: &ViewNode, env: Env, cx: &mut Context<C>| div().id(el_id(self.pane, &n.id, &format!("{tag}{i}"))).flex().flex_col().child(self.node(k, env, cx)).into_any_element();
         // Each child measured at its ideal size, as SwiftUI's ViewThatFits proposes nothing.
         let measure = kids.iter().enumerate().map(|(i, k)| copy("measure", i, k, Env { ideal: true, ..inner }, cx)).collect();
         let finals = kids.iter().enumerate().map(|(i, k)| Some(copy("fit", i, k, inner, cx))).collect();
@@ -416,7 +423,7 @@ impl Draw<'_> {
 
     // MARK: Table
 
-    fn table(&self, n: &ViewNode, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn table(&self, n: &ViewNode, outer: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let cols = table_columns(self.host, n, self.width < 640.);
         let shown: Vec<String> = cols.iter().filter_map(|c| c.get("key").and_then(Json::as_str)).map(str::to_owned).collect();
         let sortable = cols.iter().any(|c| c.get("sortable").and_then(Json::as_bool) == Some(true));
@@ -433,7 +440,7 @@ impl Draw<'_> {
             let label = c.get("label").and_then(Json::as_str).unwrap_or("").to_owned();
             let mut h = column_sized(div(), c).id(el_id(self.pane, &n.id, &format!("head{ci}"))).relative().flex().flex_row().items_center().gap(px(4.)).px(px(CELL_PAD)).overflow_hidden().child(Self::label(label)).child(recorded(self.pane, &format!("{}#col:{key}", n.id), self.controls));
             let arrow = sort.as_ref().filter(|(k, _)| sortable && *k == key).map(|(_, asc)| if *asc { "chevron.up" } else { "chevron.down" });
-            h = h.children(arrow.and_then(|a| title::symbol(self.symbols, a, 9., SECONDARY >> 8)));
+            h = h.children(arrow.and_then(|a| self.symbol(a, 9., SECONDARY >> 8)));
             if sortable && c.get("sortable").and_then(Json::as_bool) == Some(true) {
                 let (pane, id, key) = (self.pane.to_owned(), n.id.clone(), key.clone());
                 h = h.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
@@ -446,7 +453,7 @@ impl Draw<'_> {
             header = header.child(h);
         }
         let (pane, id) = (self.pane.to_owned(), n.id.clone());
-        let rows = gpui::uniform_list(el_id(self.pane, &n.id, "rows"), count, cx.processor(move |this: &mut Client, range: Range<usize>, _, cx| this.plugin_table_rows(&pane, &id, range, cx)))
+        let rows = gpui::uniform_list(el_id(self.pane, &n.id, "rows"), count, cx.processor(move |this: &mut C, range: Range<usize>, _, cx| this.plugin_table_rows(&pane, &id, range, cx)))
             .flex_1().min_h_0().track_scroll(&self.host.table_scroll(&n.id));
         // A click below the last row clears a selection the page owns.
         let (pane, id) = (self.pane.to_owned(), n.id.clone());
@@ -461,7 +468,7 @@ impl Draw<'_> {
     /// Header cell `h` of Table `n`'s column `key` with its drag behaviour: a drag on the cell moves the column
     /// (dropped on another header it takes that header's place), and a drag on the strip at its right edge
     /// resizes it. `shown` are the columns as drawn.
-    fn column_drag(&self, n: &ViewNode, key: &str, shown: &[String], h: gpui::Stateful<gpui::Div>, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
+    fn column_drag(&self, n: &ViewNode, key: &str, shown: &[String], h: gpui::Stateful<gpui::Div>, cx: &mut Context<C>) -> gpui::Stateful<gpui::Div> {
         let drag = ColMove { pane: self.pane.to_owned(), id: n.id.clone(), key: key.to_owned() };
         let (pane, id, onto, order) = (self.pane.to_owned(), n.id.clone(), key.to_owned(), shown.to_vec());
         let h = h
@@ -499,7 +506,7 @@ impl Draw<'_> {
     }
 
     /// Lines `range` of Table `n`, drawn for its list.
-    pub(super) fn table_rows(&self, n: &ViewNode, range: Range<usize>, cx: &mut Context<Client>) -> Vec<gpui::AnyElement> {
+    pub fn table_rows(&self, n: &ViewNode, range: Range<usize>, cx: &mut Context<C>) -> Vec<gpui::AnyElement> {
         let cols = table_columns(self.host, n, self.width < 640.);
         let page_sorts = !n.action("sortAction").is_empty();
         let lines = table_lines(self.tree, n, if page_sorts { None } else { self.host.sorts.get(&n.id) });
@@ -545,7 +552,7 @@ impl Draw<'_> {
         out
     }
 
-    fn cell(&self, table: &ViewNode, row: &ViewNode, c: &serde_json::Map<String, Json>, env: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn cell(&self, table: &ViewNode, row: &ViewNode, c: &serde_json::Map<String, Json>, env: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let key = c.get("key").and_then(Json::as_str).unwrap_or("");
         let found = cell_of(row, key);
         let mut out = div().flex().flex_row().items_center().min_w_0();
@@ -581,7 +588,7 @@ impl Draw<'_> {
             t = t.text_size(px(size as f32));
         }
         if let Some(w) = cell.get("weight").and_then(Json::as_str) {
-            t = t.font_weight(super::plugin_draw::weight(Some(w)));
+            t = t.font_weight(crate::draw::weight(Some(w)));
         }
         if cell.get("mono").and_then(Json::as_bool) == Some(true) {
             t = t.font_family("Menlo");
@@ -591,7 +598,7 @@ impl Draw<'_> {
 
     // MARK: Grid
 
-    fn grid(&self, n: &ViewNode, inner: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn grid(&self, n: &ViewNode, inner: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let kids = self.kids(n.parts());
         let cols = kids.iter().map(|k| if k.component == "GridRow" { k.parts().len() } else { 1 }).max().unwrap_or(1).max(1);
         let (h, v) = align(n.string("alignment").unwrap_or("leading"));
@@ -617,7 +624,7 @@ impl Draw<'_> {
 
     // MARK: Popover
 
-    fn popover(&self, n: &ViewNode, inner: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn popover(&self, n: &ViewNode, inner: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let label = self.part(n, 0).map(|l| self.node(l, Env { in_row: false, ..inner }, cx));
         let (pane, id) = (self.pane.to_owned(), n.id.clone());
         let mut b = div().relative().child(div().id(el_id(self.pane, &n.id, "popover")).cursor_pointer().text_color(rgb(ACCENT)).children(label).on_click(cx.listener(move |this, _, _, cx| {
@@ -638,10 +645,10 @@ impl Draw<'_> {
 
     // MARK: value controls
 
-    fn check_box(&self, n: &ViewNode, inner: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn check_box(&self, n: &ViewNode, inner: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let on = n.value().and_then(Json::as_bool).unwrap_or(false);
         let mut boxed = div().size(px(14.)).rounded(px(3.)).flex().items_center().justify_center();
-        boxed = if on { boxed.bg(rgb(ACCENT)).children(title::symbol(self.symbols, "checkmark", 9., 0xffffff)) } else { boxed.bg(rgba(CONTROL_BG)).border_1().border_color(rgba(0xffffff40)) };
+        boxed = if on { boxed.bg(rgb(ACCENT)).children(self.symbol("checkmark", 9., 0xffffff)) } else { boxed.bg(rgba(CONTROL_BG)).border_1().border_color(rgba(0xffffff40)) };
         let c = div().id(el_id(self.pane, &n.id, "check")).flex().flex_row().items_center().gap(px(6.)).child(boxed).child(Self::label(n.string("label").unwrap_or("").to_owned()));
         if inner.disabled {
             return c.opacity(0.4).into_any_element();
@@ -654,16 +661,16 @@ impl Draw<'_> {
         })).into_any_element()
     }
 
-    fn stepper(&self, n: &ViewNode, inner: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn stepper(&self, n: &ViewNode, inner: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let value = n.value().and_then(Json::as_f64).unwrap_or(0.);
         let step = n.number("step").unwrap_or(1.);
         let range = n.number("min").zip(n.number("max"));
-        let half = |dir: f64, sym: &str, cx: &mut Context<Client>| {
+        let half = |dir: f64, sym: &str, cx: &mut Context<C>| {
             let next = value + dir * step;
             let next = match range { Some((lo, hi)) => next.clamp(lo, hi), None => next };
             let (pane, id) = (self.pane.to_owned(), n.id.clone());
             div().id(el_id(self.pane, &n.id, if dir > 0. { "up" } else { "down" })).h(px(11.)).w(px(14.)).flex().items_center().justify_center().cursor_pointer()
-                .children(title::symbol(self.symbols, sym, 7., inner.color >> 8))
+                .children(self.symbol(sym, 7., inner.color >> 8))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.plugin_taken(&pane);
                     this.plugin_set(&pane, &id, json!(next), cx);
@@ -674,7 +681,7 @@ impl Draw<'_> {
         div().flex().flex_row().items_center().gap(px(6.)).child(Self::label(n.string("title").unwrap_or("").to_owned())).child(arrows).into_any_element()
     }
 
-    fn slider(&self, n: &ViewNode, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn slider(&self, n: &ViewNode, outer: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let lo = n.number("min").unwrap_or(0.);
         let hi = n.number("max").unwrap_or(100.);
         let value = n.value().and_then(Json::as_f64).unwrap_or(lo);
@@ -683,8 +690,8 @@ impl Draw<'_> {
         let knob = div().absolute().top(px(-6.)).left(gpui::relative(frac)).ml(px(-8.)).size(px(16.)).rounded_full().bg(rgb(0xe6e6e6)).shadow_sm();
         let track = div().relative().h(px(4.)).rounded(px(2.)).bg(rgba(0xffffff1a)).child(div().h_full().rounded(px(2.)).bg(rgb(ACCENT)).w(gpui::relative(frac))).child(knob);
         let (pane, id, tid) = (self.pane.to_owned(), n.id.clone(), track_id.clone());
-        let set = move |this: &mut Client, x: Pixels, cx: &mut Context<Client>| {
-            let bounds = this.controls.borrow().iter().rev().find(|c| c.agent == pane && c.id == tid).map(|c| c.bounds);
+        let set = move |this: &mut C, x: Pixels, cx: &mut Context<C>| {
+            let bounds = this.controls().borrow().iter().rev().find(|c| c.agent == pane && c.id == tid).map(|c| c.bounds);
             if let Some(b) = bounds.filter(|b| b.size.width > px(0.)) {
                 let f = ((x - b.origin.x) / b.size.width).clamp(0., 1.) as f64;
                 this.plugin_set(&pane, &id, json!(lo + f * (hi - lo)), cx);
@@ -711,7 +718,7 @@ impl Draw<'_> {
     /// HSplitView or VSplitView as NSSplitView draws SwiftUI's: the parts in equal shares until a
     /// divider is dragged, then in the dragged sizes' proportions at any size, each at least its
     /// minimum, with a 1 pt divider between each two.
-    fn split(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn split(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let across = n.component == "HSplitView";
         let kids = self.kids(n.parts());
         let sizes = self.host.splits.get(&n.id).filter(|s| s.len() == kids.len());
@@ -732,7 +739,7 @@ impl Draw<'_> {
 
     /// The line between parts `divider` and `divider + 1` of split view `n`, and the wider strip
     /// around it that a press drags with the resize cursor, as NSSplitView's thin divider.
-    fn split_divider(&self, n: &ViewNode, divider: usize, across: bool, cx: &mut Context<Client>) -> gpui::Div {
+    fn split_divider(&self, n: &ViewNode, divider: usize, across: bool, cx: &mut Context<C>) -> gpui::Div {
         let line = div().relative().flex_none().self_stretch().bg(rgba(pane_color("separator").unwrap()));
         let line = if across { line.w(px(1.)) } else { line.h(px(1.)) };
         let hit = div().id(el_id(self.pane, &n.id, &format!("divider{divider}"))).absolute();
@@ -759,7 +766,7 @@ impl Draw<'_> {
         line.child(hit)
     }
 
-    fn choice(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn choice(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let options: Vec<(String, String)> = n.props.get("options").and_then(Json::as_array).into_iter().flatten()
             .map(|o| (o.get("label").map(json_text).unwrap_or_default(), o.get("value").map(json_text).unwrap_or_default())).collect();
         let value: Vec<String> = n.value().and_then(Json::as_array).into_iter().flatten().map(json_text).collect();
@@ -778,7 +785,7 @@ impl Draw<'_> {
                 json!([v])
             }
         };
-        let set = |tag: String, next: Json, el: gpui::Stateful<gpui::Div>, cx: &mut Context<Client>| {
+        let set = |tag: String, next: Json, el: gpui::Stateful<gpui::Div>, cx: &mut Context<C>| {
             let (pane, id) = (self.pane.to_owned(), n.id.clone());
             let _ = tag;
             el.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
@@ -794,7 +801,7 @@ impl Draw<'_> {
                 .capture_any_mouse_down({
                     let pane = self.pane.to_owned();
                     cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                        if let Some(host) = this.plugins.get_mut(&pane) {
+                        if let Some(host) = this.plugins_mut().get_mut(&pane) {
                             host.focused_embed = None;
                         }
                         cx.notify();
@@ -805,7 +812,7 @@ impl Draw<'_> {
             let mut c = greedy(div().flex().flex_col(), outer);
             for (i, (l, v)) in shown.iter().enumerate() {
                 let row = div().id(el_id(self.pane, &n.id, &format!("opt{i}"))).flex().flex_row().items_center().py(px(3.)).child(Self::label(l.clone())).child(div().flex_1())
-                    .children(value.contains(v).then(|| title::symbol(self.symbols, "checkmark", 11., ACCENT)).flatten());
+                    .children(value.contains(v).then(|| self.symbol("checkmark", 11., ACCENT)).flatten());
                 c = c.child(set(v.clone(), toggled(v), row, cx));
             }
             c.into_any_element()
@@ -822,7 +829,7 @@ impl Draw<'_> {
             for (i, (l, v)) in shown.iter().enumerate() {
                 let on = value.contains(v);
                 let mut boxed = div().size(px(14.)).rounded(px(3.)).flex().items_center().justify_center();
-                boxed = if on { boxed.bg(rgb(ACCENT)).children(title::symbol(self.symbols, "checkmark", 9., 0xffffff)) } else { boxed.bg(rgba(CONTROL_BG)).border_1().border_color(rgba(0xffffff40)) };
+                boxed = if on { boxed.bg(rgb(ACCENT)).children(self.symbol("checkmark", 9., 0xffffff)) } else { boxed.bg(rgba(CONTROL_BG)).border_1().border_color(rgba(0xffffff40)) };
                 let row = div().id(el_id(self.pane, &n.id, &format!("opt{i}"))).flex().flex_row().items_center().gap(px(6.)).child(boxed).child(Self::label(l.clone()));
                 c = c.child(set(v.clone(), toggled(v), row, cx));
             }
@@ -845,9 +852,9 @@ impl Draw<'_> {
     }
 
     /// A pop-up button showing `title` whose press opens a menu of `items`.
-    fn popup(&self, n: &ViewNode, title: String, items: Vec<Entry>, inner: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn popup(&self, n: &ViewNode, title: String, items: Vec<Entry>, inner: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let b = div().id(el_id(self.pane, &n.id, "popup")).flex().flex_row().items_center().gap(px(6.)).pl(px(8.)).pr(px(4.)).py(px(2.)).rounded(px(5.)).bg(rgba(CONTROL_BG))
-            .child(Self::label(title)).children(title::symbol(self.symbols, "chevron.up.chevron.down", 9., inner.color >> 8));
+            .child(Self::label(title)).children(self.symbol("chevron.up.chevron.down", 9., inner.color >> 8));
         if inner.disabled {
             return b.opacity(0.4).into_any_element();
         }
@@ -873,10 +880,10 @@ impl Draw<'_> {
         items
     }
 
-    fn menu_button(&self, n: &ViewNode, inner: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn menu_button(&self, n: &ViewNode, inner: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let items = self.entries(n);
         let b = div().id(el_id(self.pane, &n.id, "menu")).flex().flex_row().items_center().gap(px(6.)).pl(px(8.)).pr(px(4.)).py(px(2.)).rounded(px(5.)).bg(rgba(CONTROL_BG))
-            .child(Self::label(n.string("title").unwrap_or("").to_owned())).children(title::symbol(self.symbols, "chevron.down", 9., inner.color >> 8));
+            .child(Self::label(n.string("title").unwrap_or("").to_owned())).children(self.symbol("chevron.down", 9., inner.color >> 8));
         let pane = self.pane.to_owned();
         b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| { this.plugin_taken(&pane); this.plugin_open_menu(&pane, items.clone(), cx) })).into_any_element()
     }
@@ -894,7 +901,7 @@ impl Draw<'_> {
         out.join(" ")
     }
 
-    fn tabs(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn tabs(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let titles: Vec<String> = n.props.get("tabs").and_then(Json::as_array).into_iter().flatten().map(|t| t.get("title").map(json_text).unwrap_or_default()).collect();
         let at = self.host.tabs.get(&n.id).copied().unwrap_or(0).min(titles.len().saturating_sub(1));
         let mut bar = div().flex().flex_row().p(px(2.)).rounded(px(6.)).bg(rgba(0xffffff14));
@@ -903,7 +910,7 @@ impl Draw<'_> {
             bar = bar.child(div().id(el_id(self.pane, &n.id, &format!("tab{i}"))).px(px(10.)).py(px(2.)).rounded(px(5.)).when(i == at, |d| d.bg(rgba(0xffffff33))).cursor_pointer().child(Self::label(t.clone()))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.plugin_taken(&pane);
-                    if let Some(h) = this.plugins.get_mut(&pane) {
+                    if let Some(h) = this.plugins_mut().get_mut(&pane) {
                         h.tabs.insert(id.clone(), i);
                     }
                     cx.notify();
@@ -958,14 +965,14 @@ impl Draw<'_> {
         let mark = n.string("mark").filter(|m| matches!(*m, "line" | "point" | "area")).unwrap_or("bar");
         let data: Vec<Json> = n.props.get("data").and_then(Json::as_array).into_iter().flatten()
             .map(|d| json!({"x": d.get("x").cloned().unwrap_or(json!("")), "y": d.get("y").cloned().unwrap_or(json!(0)), "series": d.get("series").cloned().unwrap_or(json!(""))})).collect();
-        match charts::parse(&json!({"mark": mark, "data": data}).to_string()) {
+        match crate::charts::parse(&json!({"mark": mark, "data": data}).to_string()) {
             Ok(spec) => {
                 let spec = Rc::new(spec);
                 let mut legend = div().flex().flex_wrap().gap_3().text_size(px(11.)).text_color(rgba(SECONDARY));
                 for (si, s) in spec.series.iter().enumerate().filter(|(_, s)| !s.is_empty()) {
-                    legend = legend.child(div().flex().items_center().gap_1().child(div().size(px(8.)).rounded_sm().bg(charts::series_color(si))).child(s.clone()));
+                    legend = legend.child(div().flex().items_center().gap_1().child(div().size(px(8.)).rounded_sm().bg(crate::charts::series_color(si))).child(s.clone()));
                 }
-                greedy(div().flex().flex_col().gap(px(4.)), outer).child(div().h(px(120.)).w_full().child(charts::plot(spec))).child(legend).into_any_element()
+                greedy(div().flex().flex_col().gap(px(4.)), outer).child(div().h(px(120.)).w_full().child(crate::charts::plot(spec))).child(legend).into_any_element()
             }
             Err(e) => div().text_color(rgba(SECONDARY)).child(e).into_any_element(),
         }
@@ -974,7 +981,7 @@ impl Draw<'_> {
     // MARK: the layer over the page
 
     /// What draws over the page: presented Modals, opened sheets, and Alerts and dialogs.
-    pub(super) fn overlays(&self, cx: &mut Context<Client>) -> Option<gpui::AnyElement> {
+    pub fn overlays(&self, cx: &mut Context<C>) -> Option<gpui::AnyElement> {
         let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false };
         if !page_overlaid(self.tree, self.host) {
             return None;
@@ -998,7 +1005,7 @@ impl Draw<'_> {
         Some(layer.into_any_element())
     }
 
-    fn scrim(&self, n: &ViewNode, alpha: u32, dismiss: bool, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
+    fn scrim(&self, n: &ViewNode, alpha: u32, dismiss: bool, cx: &mut Context<C>) -> gpui::Stateful<gpui::Div> {
         let (pane, id) = (self.pane.to_owned(), n.id.clone());
         let s = div().id(el_id(self.pane, &n.id, "scrim")).absolute().inset_0().occlude().bg(rgba(alpha));
         if dismiss {
@@ -1011,7 +1018,7 @@ impl Draw<'_> {
         }
     }
 
-    fn presented(&self, n: &ViewNode, env: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn presented(&self, n: &ViewNode, env: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let dismiss = !n.action("dismissAction").is_empty();
         let mut content = div().id(el_id(self.pane, &n.id, "content")).relative().flex().flex_col().items_start().gap(px(8.)).when(dismiss, |d| d.pr(px(22.))).overflow_y_scroll();
         for k in self.kids(n.parts()) {
@@ -1031,7 +1038,7 @@ impl Draw<'_> {
         if dismiss {
             let (pane, id) = (self.pane.to_owned(), n.id.clone());
             card = card.child(div().id(el_id(self.pane, &n.id, "close")).absolute().top(px(6.)).right(px(6.)).p(px(8.)).cursor_pointer().tooltip(crate::tooltip::tip("Close"))
-                .children(title::symbol(self.symbols, "xmark", 12., SECONDARY >> 8)).child(recorded(self.pane, &format!("{}#close", n.id), self.controls))
+                .children(self.symbol("xmark", 12., SECONDARY >> 8)).child(recorded(self.pane, &format!("{}#close", n.id), self.controls))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.plugin_taken(&pane);
                     this.plugin_raise(&pane, &id, "dismissAction", &json!({}), cx);
@@ -1042,7 +1049,7 @@ impl Draw<'_> {
         div().absolute().inset_0().child(self.scrim(n, 0x00000066, dismiss, cx)).child(div().absolute().inset(px(24.)).flex().flex_col().justify_center().child(card)).into_any_element()
     }
 
-    fn sheet(&self, n: &ViewNode, env: Env, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn sheet(&self, n: &ViewNode, env: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let content = self.part(n, 1).map(|c| self.node(c, env, cx));
         let (pane, id) = (self.pane.to_owned(), n.id.clone());
         let done = div().id(el_id(self.pane, &n.id, "done")).px(px(10.)).py(px(3.)).rounded(px(5.)).bg(rgb(ACCENT)).text_color(rgb(0xffffff)).cursor_pointer().child("Done")
@@ -1059,7 +1066,7 @@ impl Draw<'_> {
         div().absolute().inset_0().child(self.scrim(n, 0x00000033, false, cx)).child(div().absolute().inset_0().flex().flex_col().items_center().pt(px(8.)).child(card)).into_any_element()
     }
 
-    fn alert(&self, n: &ViewNode, cx: &mut Context<Client>) -> gpui::AnyElement {
+    fn alert(&self, n: &ViewNode, cx: &mut Context<C>) -> gpui::AnyElement {
         let mut buttons: Vec<(String, Option<String>, String)> = n.props.get("buttons").and_then(Json::as_array).into_iter().flatten().enumerate()
             .map(|(i, b)| (b.get("title").map(json_text).unwrap_or_else(|| "OK".into()), b.get("role").and_then(Json::as_str).map(str::to_owned), format!("buttons.{i}.action"))).collect();
         if buttons.is_empty() && n.component == "Alert" {
@@ -1158,14 +1165,14 @@ const SPLIT_REACH: f32 = 2.;
 
 /// The least a split view's part `k` keeps along the split: its frame's `minWidth` (HSplitView)
 /// or `minHeight` (VSplitView), else 0, as SwiftUI's split views drag a flexible part to nothing.
-pub(super) fn split_min(k: &ViewNode, across: bool) -> f32 {
+pub fn split_min(k: &ViewNode, across: bool) -> f32 {
     let key = if across { "minWidth" } else { "minHeight" };
     k.modifiers().filter_map(|m| m.get("frame")?.get(key)?.as_f64()).fold(0., f64::max) as f32
 }
 
 /// A split view's part sizes after divider `i` (between parts `i` and `i + 1`) moves `delta`
 /// points: only those two parts change, and neither goes under its minimum.
-pub(super) fn split_drag(sizes: &[f32], i: usize, delta: f32, mins: &[f32]) -> Vec<f32> {
+pub fn split_drag(sizes: &[f32], i: usize, delta: f32, mins: &[f32]) -> Vec<f32> {
     let mut out = sizes.to_vec();
     if i + 1 >= sizes.len() {
         return out;
@@ -1266,22 +1273,26 @@ impl gpui::Element for Fits {
 
 
 /// A Modal opened by its own trigger, drawn as a sheet over the page.
-pub(super) fn is_open_sheet(n: &ViewNode, host: &super::plugin::PluginHost) -> bool {
+pub fn is_open_sheet<N>(n: &ViewNode, host: &crate::host::PluginHost<N>) -> bool {
     n.component == "Modal" && n.bool("presented").is_none() && host.open.contains(&n.id) && n.parts().len() >= 2
 }
 
-pub(super) fn is_presented_alert(n: &ViewNode) -> bool {
+pub fn is_presented_alert(n: &ViewNode) -> bool {
     matches!(n.component.as_str(), "Alert" | "ConfirmationDialog") && n.bool("presented") == Some(true)
 }
 
 /// Whether anything draws over `host`'s page: a presented Modal, an opened sheet, an Alert or a dialog.
-pub(super) fn page_overlaid(tree: &wheel_luau::tree::ViewTree, host: &super::plugin::PluginHost) -> bool {
+pub fn page_overlaid<N>(tree: &wheel_luau::tree::ViewTree, host: &crate::host::PluginHost<N>) -> bool {
     tree.modals().next().is_some() || tree.all().any(|n| is_open_sheet(n, host) || is_presented_alert(n))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[allow(unused_imports)]
+    use crate::prelude::*;
+    #[allow(unused_imports)]
+    use serde_json::{Value as Json, json};
 
     #[test]
     fn view_that_fits_picks_the_first_that_fits_else_the_last() {

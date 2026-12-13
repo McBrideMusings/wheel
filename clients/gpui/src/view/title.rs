@@ -8,7 +8,7 @@ use super::settings::{SELECTED, BOX, DIM, LINE, PANEL, TEXT, button, click};
 use crate::racks;
 use crate::tab_icons;
 use crate::strip::{self, Item};
-use gpui::{Image, ImageFormat, ImageSource, TextRun, img, relative};
+use gpui::{Image, ImageSource, TextRun, img, relative};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use wheel_proto::{TitleSide, UsageAccount, UsageAgent, UsageMeterLevel};
@@ -93,45 +93,17 @@ pub fn session_rows(groups: &[crate::directory::Group], shown: &Shown) -> Vec<Me
     rows
 }
 
-/// The named colours a `state` command's `tint` and a server's `host.color` may name (macOS's dark
-/// system colours); anything else draws in the primary colour.
-pub fn tint(name: Option<&str>) -> Option<u32> {
-    Some(match name? {
-        "red" => 0xff453a,
-        "orange" => 0xff9f0a,
-        "yellow" => 0xffd60a,
-        "green" => 0x30d158,
-        "mint" => 0x63e6e2,
-        "teal" => 0x40c8e0,
-        "cyan" => 0x64d2ff,
-        "blue" => 0x0a84ff,
-        "indigo" => 0x5e5ce6,
-        "purple" => 0xbf5af2,
-        "pink" => 0xff375f,
-        "brown" => 0xac8e68,
-        "gray" | "grey" => 0x8e8e93,
-        _ => return None,
-    })
-}
-
-/// The SF Symbols AppKit drew, by name, size (tenths of a point) and colour.
-pub type Symbols = RefCell<HashMap<(String, u32, u32), Option<(Arc<Image>, f32, f32)>>>;
+pub use wheel_plugin_view::symbols::{Symbols, tint};
 
 /// An SF Symbol as an image AppKit drew, cached in `cache`; None for a name the system lacks.
 /// Every window and the menu bar's popover draw their symbols through this.
 pub fn symbol(cache: &Symbols, name: &str, size: f32, color: u32) -> Option<gpui::AnyElement> {
-    symbol_image(cache, name, size, color).map(|(image, w, h)| img(ImageSource::Image(image)).w(px(w)).h(px(h)).flex_none().into_any_element())
+    wheel_plugin_view::symbols::symbol(cache, crate::appkit::images::symbol, name, size, color)
 }
 
 /// The image `symbol` draws, cached by name, size and colour, and its size.
 pub fn symbol_image(cache: &Symbols, name: &str, size: f32, color: u32) -> Option<(Arc<Image>, f32, f32)> {
-    let key = (name.to_owned(), (size * 10.) as u32, color);
-    let mut cache = cache.borrow_mut();
-    let channel = |shift: u32| f64::from((color >> shift) & 255) / 255.;
-    cache.entry(key).or_insert_with(|| {
-        crate::appkit::images::symbol(name, f64::from(size), [channel(16), channel(8), channel(0), 1.])
-            .map(|(png, w, h)| (Arc::new(Image::from_bytes(ImageFormat::Png, png)), w as f32, h as f32))
-    }).clone()
+    wheel_plugin_view::symbols::symbol_image(cache, crate::appkit::images::symbol, name, size, color)
 }
 
 /// Program marks drawn as images, by glyph id and size in tenths of a point.

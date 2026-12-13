@@ -102,14 +102,15 @@ impl Client {
     /// what the shot waits for; None once each has. Only a WebView that opens a page counts: one on
     /// a url, or on an artifact wheeld has not refused and that is near enough to hold its page.
     fn embed_pages_loading(&self, pane: &str) -> Option<String> {
-        use super::plugin_embeds::{WebChoice, embed_key, web_choice};
+        use super::plugin_embeds::{WebChoice, web_choice};
+        use wheel_plugin_view::embed_key;
         let host = self.plugins.get(pane)?;
         // The frame just painted counts too: `counted` is only set as the next frame begins.
         let painted = Some(self.frames);
         let drawn: Vec<String> = host.pane.tree.all()
             .filter(|n| n.component == "WebView")
             .filter(|n| {
-                let Some(e) = host.embeds.get(&n.id).filter(|e| e.counted || e.drawn.get() == painted) else { return false };
+                let Some(e) = host.native.embeds.get(&n.id).filter(|e| e.counted || e.drawn.get() == painted) else { return false };
                 match web_choice(n.string("url").unwrap_or(""), n.string("artifact").unwrap_or("")) {
                     WebChoice::Url(_) => true,
                     WebChoice::Artifact(_) => e.artifact.as_ref().is_some_and(|a| a.error.is_none()),
