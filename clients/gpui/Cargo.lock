@@ -8508,10 +8508,17 @@ dependencies = [
 name = "wheel-ios"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "futures",
  "gpui",
+ "gpui-component",
  "gpui_ios",
  "log",
  "objc",
+ "wheel-gpui-core",
+ "wheel-luau",
+ "wheel-plugin-view",
+ "wheel-proto",
 ]
 
 [[package]]

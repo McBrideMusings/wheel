@@ -44,3 +44,4 @@ targets:
           - "-framework"
           - "Security"
           - "-liconv"
+          - "-lc++"
