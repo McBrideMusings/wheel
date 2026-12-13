@@ -312,6 +312,53 @@ fn loaded(asked: &str, answer: Result<wheel_proto::fetch::Reply, String>) -> Loa
     Load::Loaded { path, image: Arc::new(gpui::Image::from_bytes(format, reply.body)), width, height, bytes, version: reply.etag }
 }
 
+/// One part of a sent message: words, or an attached picture's path.
+#[derive(Debug, PartialEq)]
+enum Part {
+    Text(String),
+    Picture(String),
+}
+
+const PICTURE_EXTENSIONS: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "heic"];
+
+/// `text` with each line that is only a backticked path to a picture split out (the composer
+/// puts an attachment's path after the message that way); other backticked lines lose their quotes.
+fn split_attachments(text: &str) -> Vec<Part> {
+    let mut parts: Vec<Part> = vec![];
+    for line in text.split('\n') {
+        let path = line.trim().strip_prefix('`').and_then(|l| l.strip_suffix('`')).filter(|p| p.starts_with('/') && !p.contains('`'));
+        let picture = path.filter(|p| p.rsplit_once('.').is_some_and(|(_, e)| PICTURE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str())));
+        match (picture, parts.last_mut()) {
+            (Some(p), _) => parts.push(Part::Picture(p.to_owned())),
+            (None, Some(Part::Text(t))) => {
+                t.push('\n');
+                t.push_str(path.unwrap_or(line));
+            }
+            (None, _) => parts.push(Part::Text(path.unwrap_or(line).to_owned())),
+        }
+    }
+    parts.into_iter().filter_map(|p| match p {
+        Part::Text(t) => Some(t.trim_matches('\n')).filter(|t| !t.is_empty()).map(|t| Part::Text(t.to_owned())),
+        picture => Some(picture),
+    }).collect()
+}
+
+impl Client {
+    /// A sent message's bubble content: its words (pane references as chips) and each attached
+    /// picture drawn, never the backticked path.
+    pub(super) fn user_content(&self, agent: &str, text: &str, texts: &mut Texts, cx: &mut Context<Client>) -> gpui::Div {
+        let mut column = div().flex().flex_col().gap_1();
+        for part in split_attachments(text) {
+            column = match part {
+                Part::Text(words) => column.child(self.history_pieces(&words, |piece| texts.inline("user", &self.linked_text(agent, piece), crate::racks::TEXT_PRIMARY), cx)
+                    .unwrap_or_else(|| texts.inline("user", &self.linked_text(agent, &words), crate::racks::TEXT_PRIMARY))),
+                Part::Picture(path) => column.child(image_el(&path, "", texts, cx)),
+            };
+        }
+        column
+    }
+}
+
 /// The element a reply's image draws: the picture, a click on it opening the file beside the
 /// chat, or a line saying why there is none. A web image is its alt text linked to its page.
 pub(super) fn image_el(src: &str, alt: &str, texts: &mut Texts, cx: &mut Context<Client>) -> gpui::Div {
@@ -341,6 +388,12 @@ pub(super) fn image_el(src: &str, alt: &str, texts: &mut Texts, cx: &mut Context
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_backticked_picture_path_is_a_picture_and_other_paths_lose_their_quotes() {
+        let text = "see\n\n`/a b/Screen.PNG`\n`/a/notes.txt`\n`/c.jpg`";
+        assert_eq!(split_attachments(text), vec![Part::Text("see".into()), Part::Picture("/a b/Screen.PNG".into()), Part::Text("/a/notes.txt".into()), Part::Picture("/c.jpg".into())]);
+    }
 
     #[test]
     fn a_file_address_is_a_path_and_a_web_one_is_not() {
