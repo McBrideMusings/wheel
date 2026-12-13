@@ -1,11 +1,17 @@
 //! A Canvas 2D `font` string as a pane script writes it (`"bold 13px sans-serif"`), and what
 //! `measureText` reads from it.
 
+#[cfg(target_os = "macos")]
 use objc2::rc::Retained;
+#[cfg(target_os = "macos")]
 use objc2::runtime::AnyObject;
+#[cfg(target_os = "macos")]
 use objc2_app_kit::{NSFont, NSFontAttributeName, NSFontDescriptorSymbolicTraits};
+#[cfg(target_os = "macos")]
 use objc2_core_foundation::CFAttributedString;
+#[cfg(target_os = "macos")]
 use objc2_core_text::{CTFont, CTLine};
+#[cfg(target_os = "macos")]
 use objc2_foundation::{NSAttributedString, NSDictionary, NSString};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -92,6 +98,7 @@ impl CanvasFont {
         }
     }
 
+    #[cfg(target_os = "macos")]
     fn system_weight(&self) -> f64 {
         // SAFETY: AppKit's weight constants are immutable statics.
         unsafe {
@@ -111,6 +118,7 @@ impl CanvasFont {
     }
 
     /// The system font this names: the face SwiftUI's `Font.system(size:weight:design:)` draws.
+    #[cfg(target_os = "macos")]
     pub fn ns_font(&self) -> Retained<NSFont> {
         let weight = self.system_weight();
         let font = if self.design == Design::Monospaced {
@@ -136,6 +144,7 @@ impl CanvasFont {
         NSFont::fontWithDescriptor_size(&descriptor, self.size).unwrap_or(font)
     }
 
+    #[cfg(target_os = "macos")]
     pub fn measure(&self, text: &str) -> Metrics {
         let font = self.ns_font();
         // SAFETY: NSFont is toll-free bridged with CTFont, NSAttributedString with
@@ -151,6 +160,15 @@ impl CanvasFont {
             let ct = &*(Retained::as_ptr(&font) as *const CTFont);
             Metrics { width, ascent: ct.ascent(), descent: ct.descent() }
         }
+    }
+}
+
+impl CanvasFont {
+    /// Off macOS (the Linux test harness) there is no CoreText: an advance of 0.55 em per
+    /// character and ascent 0.8 em, descent 0.2 em, so a script's layout is stable, not exact.
+    #[cfg(not(target_os = "macos"))]
+    pub fn measure(&self, text: &str) -> Metrics {
+        Metrics { width: text.chars().count() as f64 * self.size * 0.55, ascent: self.size * 0.8, descent: self.size * 0.2 }
     }
 }
 
