@@ -460,7 +460,7 @@ impl Client {
 
     /// A press on chrome that stands for the window's title bar: one press moves the window, a
     /// double press zooms it. AppKit moves the window from no press of its own (the content view
-    /// claims the whole title bar, `vendor/gpui_macos/README.md`), so the title strip and a little
+    /// claims the whole title bar, gpui_macos `src/window.rs` on the zed mirror's `wheel` branch), so the title strip and a little
     /// window's strip each call this, and nothing else moves it.
     pub(super) fn window_drag(&mut self, from: &str, e: &MouseDownEvent, window: &mut Window) {
         let zoom = e.click_count >= 2;

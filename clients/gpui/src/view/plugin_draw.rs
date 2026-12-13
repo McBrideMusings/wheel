@@ -840,7 +840,7 @@ impl Draw<'_> {
                 _ => return Err(el),
             },
             // zoomIn and zoomOut ride on the two cursor styles Wheel draws nowhere else (`DragCopy`, `DragLink`), which the
-            // vendored gpui_macos draws as AppKit's zoom cursors: gpui's own enum has none.
+            // gpui_macos on the zed mirror's `wheel` branch draws as AppKit's zoom cursors: gpui's own enum has none.
             "pointerStyle" => {
                 let style = match arg.as_str() {
                     Some("link") => gpui::CursorStyle::PointingHand,

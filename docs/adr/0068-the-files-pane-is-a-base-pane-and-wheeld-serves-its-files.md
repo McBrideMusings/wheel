@@ -23,7 +23,7 @@ The viewer picks by file:
 
 ## The editors
 
-The Mac editor is gpui-component's code editor (`InputState::code_editor`), the copy vendored under `clients/gpui/vendor/gpui-component` with its `tree-sitter-languages` feature on. The iOS editor is Runestone. Both are tree-sitter editors under permissive licences. Zed's `editor` crate is GPL-3.0 and Wheel is MIT, so Wheel does not link it. Both editors colour code from the shared `code.*` theme keys, so a code block in a chat and the same code in the editor use the same colours.
+The Mac editor is gpui-component's code editor (`InputState::code_editor`), built from the gpui-component mirror's `wheel` branch (ADR-0074) with its `tree-sitter-languages` feature on. The iOS editor is Runestone. Both are tree-sitter editors under permissive licences. Zed's `editor` crate is GPL-3.0 and Wheel is MIT, so Wheel does not link it. Both editors colour code from the shared `code.*` theme keys, so a code block in a chat and the same code in the editor use the same colours.
 
 ## wheeld is the file server
 
