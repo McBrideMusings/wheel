@@ -136,7 +136,7 @@ fn gpui_font(f: &CanvasFont) -> gpui::Font {
     let family = FAMILIES.with(|c| {
         c.borrow_mut()
             .entry(f.design)
-            .or_insert_with(|| CanvasFont { size: 12.0, weight: 400, italic: false, design: f.design }.ns_font().familyName().map(|n| n.to_string()).unwrap_or_else(|| ".SystemUIFont".into()).into())
+            .or_insert_with(|| CanvasFont { size: 12.0, weight: 400, italic: false, design: f.design }.family().into())
             .clone()
     });
     let mut font = gpui::font(family);

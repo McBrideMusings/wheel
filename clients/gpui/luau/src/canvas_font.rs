@@ -117,6 +117,17 @@ impl CanvasFont {
         }
     }
 
+    /// The family of the system font this names. Off macOS every design is the text system's own
+    /// fallback, which GPUI calls `.SystemUIFont`.
+    #[cfg(target_os = "macos")]
+    pub fn family(&self) -> String {
+        self.ns_font().familyName().map(|n| n.to_string()).unwrap_or_else(|| ".SystemUIFont".into())
+    }
+    #[cfg(not(target_os = "macos"))]
+    pub fn family(&self) -> String {
+        ".SystemUIFont".into()
+    }
+
     /// The system font this names: the face SwiftUI's `Font.system(size:weight:design:)` draws.
     #[cfg(target_os = "macos")]
     pub fn ns_font(&self) -> Retained<NSFont> {
