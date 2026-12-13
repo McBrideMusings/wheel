@@ -315,6 +315,12 @@ impl<C: PluginClient> Draw<'_, C> {
 
     /// Node `n` with its modifiers, as WheelUI's `PaneNodeView` wraps it.
     pub fn node(&self, n: &ViewNode, env: Env, cx: &mut Context<C>) -> gpui::AnyElement {
+        // A page nests as deep as its author writes it, one level here costs up to ~430 KB of stack
+        // unoptimized, and GPUI may already be drawing on a 2 MB stacksafe segment (always on iOS).
+        stacker::maybe_grow(1024 * 1024, 8 * 1024 * 1024, || self.node_here(n, env, cx))
+    }
+
+    fn node_here(&self, n: &ViewNode, env: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         self.host.drew.built.set(self.host.drew.built.get() + 1);
         // What the node's own modifiers set for everything inside it.
         let mut inner = env;
