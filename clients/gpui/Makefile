@@ -72,9 +72,9 @@ ifneq ($(IOS_ENV),)
 endif
 
 # The same app for a real iPhone DEVICE (its UDID), signed by team IOS_DEVELOPMENT_TEAM (both read
-# from ~/.claude/.env when unset) and installed on it; tools/ios-device.sh launches it with IOS_ENV.
+# from ~/.claude/.env when unset) and installed on it; IOS_ENV launches it with those variables.
 ios-device:
-	bash tools/ios-device.sh
+	bash tools/ios-device.sh $(IOS_ENV)
 
 # The vendored GPUI iOS fork's own demos (vendor/gpui-glass), built for the simulator and launched there.
 DEMO ?= text_input
