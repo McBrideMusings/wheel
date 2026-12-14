@@ -3,7 +3,7 @@
 //! `wheel_views::chat_lines` for tool, thought and work lines). As
 //! `apple/iOS/Sources/AgentPane.swift` draws its `TranscriptView`.
 use crate::app::{Phone, plugin_key};
-use gpui::{AppContext as _, Context, Entity, InteractiveElement as _, FollowMode, IntoElement as _, ListAlignment, ListState, ParentElement as _, Styled as _, Window, div, list, prelude::FluentBuilder as _, px, rgb};
+use gpui::{AppContext as _, Context, Entity, FollowMode, IntoElement as _, ListAlignment, ListState, ParentElement as _, Styled as _, Window, div, list, prelude::FluentBuilder as _, px, rgb};
 use gpui_component::input::{InputEvent, InputState};
 use std::{
     collections::{HashMap, HashSet},
@@ -11,11 +11,12 @@ use std::{
 };
 use wheel_gpui_core::{
     composer, conversations,
+    perms::{self, Hands},
     markdown::{self, Block, Text},
     racks, running,
     transcript::{Kind, Transcript},
 };
-use wheel_proto::{ClientMsg, ServerMsg};
+use wheel_proto::{ClientMsg, PermInfo, ServerMsg};
 use wheel_views::{
     chat::{Press, Texts, blocks_el, reply_action, user_bubble},
     chat_lines::{Draw, LineCtx, Lines, Open, relayout},
@@ -48,6 +49,8 @@ pub struct PhoneChat {
     placeholder: String,
     /// The server's refusal of the last message, or why it did not go, beside the draft.
     error: Option<String>,
+    /// The request whose card has its ••• open.
+    more: Option<String>,
 }
 
 impl Phone {
@@ -66,7 +69,7 @@ impl Phone {
                 list.set_follow_mode(FollowMode::Tail);
                 self.remotes[server].send(&ClientMsg::AgentAttach { req: None, agent: agent.clone() });
                 log::info!("wheel-ios: attach agent {agent}");
-                self.chats.insert(key, PhoneChat { server, agent, transcript: Transcript::default(), lines: Lines::default(), list, count: 0, open: HashSet::new(), parsed: HashMap::new(), reply_ends: vec![], draft: None, placeholder: String::new(), error: None });
+                self.chats.insert(key, PhoneChat { server, agent, transcript: Transcript::default(), lines: Lines::default(), list, count: 0, open: HashSet::new(), parsed: HashMap::new(), reply_ends: vec![], draft: None, placeholder: String::new(), error: None, more: None });
             }
         }
         let gone: Vec<String> = self.chats.keys().filter(|k| !near.contains(*k)).cloned().collect();
@@ -119,8 +122,19 @@ impl Phone {
         let Some(key) = key.filter(|k| self.chats.contains_key(k)) else {
             return div().size_full().flex().items_center().justify_center().text_color(rgb(racks::TEXT_SECONDARY)).child("Attaching…");
         };
-        let composer = self.composer(&key, window, cx);
-        let column_h = (h - composer.0 - COMPOSER_ABOVE).max(1.);
+        let asking = self.asking(&key);
+        let own = asking.as_ref().is_some_and(|(_, _, perm)| Some(perm.agent.as_str()) == agent);
+        let composer = self.composer(&key, own, window, cx);
+        // The card takes what it needs over the composer, leaving the transcript two lines.
+        let room = h - composer.0 - COMPOSER_ABOVE - 2. * wheel_views::chat::METRICS.size as f32 * wheel_views::chat::METRICS.line_height as f32;
+        let card = asking.map(|(position, count, perm)| {
+            let more = self.chats[&key].more.as_deref() == Some(perm.id.as_str());
+            let tool = self.chats.get(&plugin_key(server, &perm.agent)).and_then(|c| perms::tool_line(&perm, &c.transcript.rows));
+            let height = perms::fitted(&perm, tool.as_ref(), room, Hands::Touch, more);
+            (height, self.perm_card(server, &key, &perm, tool.as_ref(), position, count, height, agent, cx))
+        });
+        let card_h = card.as_ref().map_or(0., |c| c.0);
+        let column_h = (h - composer.0 - COMPOSER_ABOVE - card_h).max(1.);
         let chat = &self.chats[&key];
         let column = div().flex_none().w_full().h(px(column_h));
         let column = if chat.count == 0 {
@@ -138,12 +152,14 @@ impl Phone {
             .text_size(px(wheel_views::chat::METRICS.size as f32))
             .text_color(rgb(racks::TEXT_PRIMARY))
             .child(column)
+            .children(card.map(|c| c.1))
             .child(composer.1.mt(px(COMPOSER_ABOVE)))
     }
 
     /// Chat `key`'s composer and its height: the draft, and the round button that sends it or
     /// stops the running turn.
-    fn composer(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> (f32, gpui::Div) {
+    /// While the agent's own request waits (`asking`), the card above answers it and the round button's slot stays empty.
+    fn composer(&mut self, key: &str, asking: bool, window: &mut Window, cx: &mut Context<Self>) -> (f32, gpui::Div) {
         let (title, busy) = {
             let chat = &self.chats[key];
             (wheel_gpui_core::settings::agent_title(&chat.agent), chat.transcript.busy())
@@ -212,11 +228,73 @@ impl Phone {
             hint: None,
             ring: None,
             mic: None,
-            round: Some(wheel_views::composer::round_button(key, state, icon, press).into_any_element()),
+            round: (!asking).then(|| wheel_views::composer::round_button(key, state, icon, press).into_any_element()),
             draft_mark: None,
             box_mark: None,
         };
         (fit.height, wheel_views::composer::composer_box(parts))
+    }
+
+    /// The request chat `key`'s composer shows the card for (`perms::for_composer`): its agent's
+    /// oldest, else the oldest of the agents whose panes its transcript carries cards for; with its
+    /// place among them all, and how many of those ask here.
+    fn asking(&self, key: &str) -> Option<(usize, usize, PermInfo)> {
+        let chat = self.chats.get(key)?;
+        let remote = self.remotes.get(chat.server)?;
+        let carded: Vec<&str> = chat
+            .transcript
+            .rows
+            .iter()
+            .filter_map(|r| match &r.kind {
+                Kind::Card(wheel_proto::CardRef::Pane { pane }) => Some(pane.as_str()),
+                _ => None,
+            })
+            .filter_map(|pane| remote.layout.spaces.iter().flat_map(|s| s.all()).find(|l| l.id == pane && l.kind == "agent").and_then(|l| l.agent.as_deref()))
+            .collect();
+        let (position, perm) = perms::for_composer(&remote.perms, &chat.agent, &carded)?;
+        let count = remote.perms.iter().filter(|p| p.agent == chat.agent || carded.contains(&p.agent.as_str())).count();
+        Some((position, count, perm.clone()))
+    }
+
+    /// The card for `perm` over chat `key`'s composer, `height` tall, for a finger.
+    #[allow(clippy::too_many_arguments)] // one call site; each is a distinct input of the card
+    fn perm_card(&self, server: usize, key: &str, perm: &PermInfo, tool: Option<&perms::ToolLine>, position: usize, count: usize, height: f32, own: Option<&str>, cx: &mut Context<Self>) -> gpui::Div {
+        let weak = cx.entity().downgrade();
+        let answer: wheel_views::perms::Answer = Rc::new(move |id: &str, choice: &str, _: &mut Window, cx: &mut gpui::App| {
+            let _ = weak.update(cx, |this, cx| {
+                log::info!("wheel-ios: answer {id}: {choice}");
+                if let Some(remote) = this.remotes.get(server) {
+                    remote.send(&ClientMsg::PermAnswer { req: None, id: id.to_owned(), choice: choice.to_owned() });
+                }
+                cx.notify();
+            });
+        });
+        let (weak, k, id) = (cx.entity().downgrade(), key.to_owned(), perm.id.clone());
+        let toggle: Press = Rc::new(move |_, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                if let Some(chat) = this.chats.get_mut(&k) {
+                    chat.more = if chat.more.as_ref() == Some(&id) { None } else { Some(id.clone()) };
+                }
+                cx.notify();
+            });
+        });
+        let foreign = (Some(perm.agent.as_str()) != own).then_some(perm.agent.as_str());
+        let more_icon = wheel_plugin_view::symbols::symbol(&self.symbols, crate::symbols::symbol, "ellipsis", 15., racks::TEXT_PRIMARY);
+        wheel_views::perms::perm_card(wheel_views::perms::PermCard {
+            perm,
+            tool,
+            position,
+            count,
+            keys: false,
+            foreign,
+            height,
+            hands: Hands::Touch,
+            more: self.chats.get(key).is_some_and(|c| c.more.as_ref() == Some(&perm.id)),
+            toggle_more: Some(toggle),
+            more_icon,
+            answer,
+            mark: &|_| None,
+        })
     }
 
     /// Send chat `key`'s draft and empty it; with the server out of reach the draft stays and the

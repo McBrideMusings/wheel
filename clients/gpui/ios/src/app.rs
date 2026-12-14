@@ -37,6 +37,8 @@ pub struct Remote {
     pub platform: String,
     /// What its last `status` said it offers.
     pub offer: Option<wheel_proto::Offer>,
+    /// The requests waiting on a person, oldest first (`perms::follow`).
+    pub perms: Vec<wheel_proto::PermInfo>,
     /// Where this server's term streams report (`terminal.rs`).
     pub term_events: wheel_gpui_core::term_stream::Events,
     /// Kept so its socket lives as long as the app.
@@ -243,6 +245,8 @@ impl Phone {
 
     fn on_message(&mut self, server: usize, message: &ServerMsg) {
         let remote = &mut self.remotes[server];
+        // A `status` lists every waiting request and also carries the layout, so this comes first.
+        let perms_changed = wheel_gpui_core::perms::follow(&mut remote.perms, message);
         if let Some(fresh) = layout::parse_layout(message) {
             if let ServerMsg::Status { host, .. } = message {
                 remote.host_name = Some(host.name.clone()).filter(|n| !n.is_empty());
@@ -284,6 +288,7 @@ impl Phone {
                     }
                 }
             }
+            _ if perms_changed => {}
             _ if self.on_agent_message(server, message) => {}
             _ => self.on_plugin_message(server, message),
         }
@@ -327,7 +332,7 @@ impl Phone {
         let (out, mut events) = connection.subscribe();
         let index = self.remotes.len();
         let (term_events, mut term_stream) = futures::channel::mpsc::unbounded();
-        self.remotes.push(Remote { id, label, endpoint, out, up: false, down: Some("connecting".into()), layout: Layout::default(), host_name: None, platform: String::new(), offer: None, term_events, _connection: connection });
+        self.remotes.push(Remote { id, label, endpoint, out, up: false, down: Some("connecting".into()), layout: Layout::default(), host_name: None, platform: String::new(), offer: None, perms: vec![], term_events, _connection: connection });
         cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
                 if this.update(cx, |phone: &mut Phone, cx| phone.on_event(index, event, cx)).is_err() {

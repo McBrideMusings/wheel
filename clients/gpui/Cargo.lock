@@ -8588,6 +8588,7 @@ dependencies = [
  "wheel-diagrams",
  "wheel-gpui-core",
  "wheel-plugin-view",
+ "wheel-proto",
 ]
 
 [[package]]

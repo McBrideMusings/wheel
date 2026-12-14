@@ -118,6 +118,15 @@ pub fn row(perm: &PermInfo) -> Vec<Button> {
     out
 }
 
+/// The row's buttons for `hands`, and the ones a touch row keeps behind its •••.
+pub fn split_row(perm: &PermInfo, hands: Hands) -> (Vec<Button>, Vec<Button>) {
+    let row = row(perm);
+    match hands {
+        Hands::Pointer => (row, vec![]),
+        Hands::Touch => row.into_iter().partition(|b| b.prominent || rejects(&b.option.kind)),
+    }
+}
+
 /// A question's answers, top to bottom, each its name over its description.
 pub fn answers(perm: &PermInfo) -> Vec<&PermOption> {
     perm.options.iter().filter(|o| o.kind == "answer").collect()
@@ -206,13 +215,37 @@ pub fn content_lines(content: &[ToolContent]) -> Vec<ContentLine> {
     out
 }
 
-/// The card's fixed measures, in points: every line has its own height, so the card's height is
-/// known before it is drawn and the transcript above it gives up exactly that much.
-pub const PADDING: f32 = 12.;
+/// The card's fixed measures, in points (WheelUI's phone card): every line has its own height, so
+/// the card's height is known before it is drawn and the transcript above it gives up exactly that much.
+pub const PADDING: f32 = 14.;
 pub const BORDER: f32 = 1.;
-pub const GAP: f32 = 8.;
+pub const GAP: f32 = 10.;
+/// The header line, which holds "Wants to run" at 15 points.
+pub const HEADER: f32 = 20.;
 pub const LINE: f32 = 16.;
+/// A button for a pointer; a finger's is `TOUCH_BUTTON`.
 pub const BUTTON: f32 = 32.;
+pub const TOUCH_BUTTON: f32 = 44.;
+/// The space between a touch row's buttons, and between the answers its ••• opens.
+pub const TOUCH_GAP: f32 = 8.;
+
+/// What answers the card: a pointer gets every button in its row; a finger gets 44-point buttons,
+/// the refusals and a filled Allow in equal widths and the lasting allowances behind a •••, so a
+/// mis-tap on Allow never grants a rule that lasts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hands {
+    Pointer,
+    Touch,
+}
+
+impl Hands {
+    pub fn button(self) -> f32 {
+        match self {
+            Hands::Pointer => BUTTON,
+            Hands::Touch => TOUCH_BUTTON,
+        }
+    }
+}
 /// The command block's padding above and below its lines.
 pub const CODE_PAD: f32 = 8.;
 /// The space between a question's answer buttons.
@@ -241,8 +274,9 @@ pub fn answer_height(option: &PermOption) -> f32 {
 /// `tool`'s action, the asking agent's tool line from `tool_line`, at its right), the why lines,
 /// then the request. A permission's request is a command block holding the title and the tool's
 /// content; a question's is its title in plain lines.
-pub fn height(perm: &PermInfo, tool: Option<&ToolLine>) -> f32 {
-    let mut sections = vec![LINE];
+/// `hands` sets the buttons' height; with `more` open a touch row's lasting allowances stand above it.
+pub fn height(perm: &PermInfo, tool: Option<&ToolLine>, hands: Hands, more: bool) -> f32 {
+    let mut sections = vec![HEADER];
     let why = why_lines(perm).len();
     if why > 0 {
         sections.push(why as f32 * LINE);
@@ -252,8 +286,12 @@ pub fn height(perm: &PermInfo, tool: Option<&ToolLine>) -> f32 {
         let answers = answers(perm);
         sections.push(answers.iter().map(|o| answer_height(o)).sum::<f32>() + ANSWER_GAP * answers.len().saturating_sub(1) as f32);
     }
-    if !row(perm).is_empty() {
-        sections.push(BUTTON);
+    let (shown, kept) = split_row(perm, hands);
+    if more && !kept.is_empty() {
+        sections.push(kept.len() as f32 * TOUCH_BUTTON + (kept.len() - 1) as f32 * TOUCH_GAP);
+    }
+    if !shown.is_empty() {
+        sections.push(hands.button());
     }
     2. * PADDING + sections.iter().sum::<f32>() + GAP * (sections.len() - 1) as f32 + 2. * BORDER + MARGIN
 }
@@ -261,10 +299,10 @@ pub fn height(perm: &PermInfo, tool: Option<&ToolLine>) -> f32 {
 /// The card's height in a pane that has `room` for it: its whole height when that fits, else
 /// `room`, but never less than its header and buttons, which stay while the lines between them
 /// scroll.
-pub fn fitted(perm: &PermInfo, tool: Option<&ToolLine>, room: f32) -> f32 {
-    let buttons = if row(perm).is_empty() { 0. } else { GAP + BUTTON };
-    let least = 2. * PADDING + LINE + buttons + 2. * BORDER + MARGIN;
-    height(perm, tool).min(room.max(least))
+pub fn fitted(perm: &PermInfo, tool: Option<&ToolLine>, room: f32, hands: Hands, more: bool) -> f32 {
+    let buttons = if row(perm).is_empty() { 0. } else { GAP + hands.button() };
+    let least = 2. * PADDING + HEADER + buttons + 2. * BORDER + MARGIN;
+    height(perm, tool, hands, more).min(room.max(least))
 }
 
 #[cfg(test)]
@@ -349,17 +387,28 @@ mod tests {
     #[test]
     fn height_counts_every_line() {
         // header, reason, the command block (title and its padding), buttons: four sections, three gaps.
-        assert_eq!(height(&permission(), None), 2. * PADDING + LINE + LINE + (LINE + 2. * CODE_PAD) + BUTTON + 3. * GAP + 2. + MARGIN);
+        assert_eq!(height(&permission(), None, Hands::Pointer, false), 2. * PADDING + HEADER + LINE + (LINE + 2. * CODE_PAD) + BUTTON + 3. * GAP + 2. + MARGIN);
         // header, title, two answers (one with a description), Skip.
         let answers = (8. + 2. * LINE) + (8. + LINE) + ANSWER_GAP;
-        assert_eq!(height(&question(), None), 2. * PADDING + LINE + LINE + answers + BUTTON + 3. * GAP + 2. + MARGIN);
+        assert_eq!(height(&question(), None, Hands::Pointer, false), 2. * PADDING + HEADER + LINE + answers + BUTTON + 3. * GAP + 2. + MARGIN);
         let mut long = permission();
         long.title = (0..10).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
         assert_eq!(title_lines(&long).len(), TITLE_LINES);
-        assert_eq!(fitted(&question(), None, 1000.), height(&question(), None), "a card that fits keeps its height");
-        assert_eq!(fitted(&question(), None, 120.), 120.);
-        assert_eq!(fitted(&question(), None, 10.), 2. * PADDING + LINE + GAP + BUTTON + 2. * BORDER + MARGIN, "the header and buttons always show");
+        assert_eq!(fitted(&question(), None, 1000., Hands::Pointer, false), height(&question(), None, Hands::Pointer, false), "a card that fits keeps its height");
+        assert_eq!(fitted(&question(), None, 120., Hands::Pointer, false), 120.);
+        assert_eq!(fitted(&question(), None, 10., Hands::Pointer, false), 2. * PADDING + HEADER + GAP + BUTTON + 2. * BORDER + MARGIN, "the header and buttons always show");
         assert!(title_lines(&long)[TITLE_LINES - 1].ends_with('…'));
+    }
+
+    #[test]
+    fn a_touch_row_keeps_the_lasting_allowances_behind_its_more_button() {
+        let (shown, kept) = split_row(&permission(), Hands::Touch);
+        assert_eq!(shown.iter().map(|b| b.option.id.as_str()).collect::<Vec<_>>(), ["deny", "allow"]);
+        assert_eq!(kept.iter().map(|b| b.option.id.as_str()).collect::<Vec<_>>(), ["always"]);
+        assert_eq!(split_row(&permission(), Hands::Pointer).0.len(), 3);
+        let shut = height(&permission(), None, Hands::Touch, false);
+        assert_eq!(shut, height(&permission(), None, Hands::Pointer, false) + TOUCH_BUTTON - BUTTON);
+        assert_eq!(height(&permission(), None, Hands::Touch, true), shut + TOUCH_BUTTON + GAP);
     }
 
     fn rows(content: Vec<ToolContent>) -> Vec<Row> {
@@ -386,9 +435,9 @@ mod tests {
         asked.tool_call = Some("call-1".into());
         assert_eq!(tool_line(&asked, &rows(vec![])), None, "a question draws no tool line");
         // The tool's action sits in the header; its content adds one line each to the command block.
-        assert_eq!(height(&permission(), Some(&line)), height(&permission(), None) + 2. * LINE);
+        assert_eq!(height(&permission(), Some(&line), Hands::Pointer, false), height(&permission(), None, Hands::Pointer, false) + 2. * LINE);
         let bare = tool_line(&permission(), &rows(vec![])).unwrap();
-        assert_eq!(height(&permission(), Some(&bare)), height(&permission(), None));
+        assert_eq!(height(&permission(), Some(&bare), Hands::Pointer, false), height(&permission(), None, Hands::Pointer, false));
     }
 
     #[test]

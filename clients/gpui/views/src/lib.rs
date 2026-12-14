@@ -6,6 +6,7 @@ pub mod chat;
 pub mod chat_lines;
 pub mod composer;
 pub mod diagrams;
+pub mod perms;
 pub mod tile;
 pub mod status;
 pub mod terminal;
