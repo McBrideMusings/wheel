@@ -847,3 +847,82 @@ pub fn seed(group: Group, endpoint: Endpoint, spaces: Vec<layout::Space>) {
 pub fn clear() {
     ENTRIES.with(|e| e.borrow_mut().clear());
 }
+
+#[cfg(test)]
+mod relay_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Server `b`, up, whose frames land in the receiver.
+    fn server_b() -> std::sync::mpsc::Receiver<String> {
+        clear();
+        let (out, sent) = Outbox::detached();
+        let group = Group { key: "b".into(), id: "b".into(), name: "mac".into(), color: None, platform: String::new(), up: true, restarting: false, update: None, sessions: vec![], tabs: vec![] };
+        let endpoint = Endpoint::remote("wss://b/ws", "b", "t", "");
+        ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], next_req: 100, relays: vec![], relay_actions: vec![], _pump: Task::ready(()) }));
+        sent
+    }
+
+    fn reader(pane: &str) -> Reader {
+        Reader { window: "w1".into(), home: "local".into(), pane: pane.into() }
+    }
+
+    fn frames(sent: &std::sync::mpsc::Receiver<String>) -> Vec<serde_json::Value> {
+        std::thread::sleep(Duration::from_millis(50));
+        sent.try_iter().map(|t| serde_json::from_str(&t).unwrap()).collect()
+    }
+
+    fn message(entry_msg: serde_json::Value) -> Vec<(Reader, Handed)> {
+        let msg: ServerMsg = serde_json::from_value(entry_msg).unwrap();
+        let mut handed = vec![];
+        ENTRIES.with(|e| relay_message(e.borrow_mut().iter_mut().find(|e| e.group.key == "b").unwrap(), &msg, &mut handed));
+        handed
+    }
+
+    #[test]
+    fn two_panes_share_a_remote_read_each_hears_it_and_the_last_to_leave_ends_it() {
+        let sent = server_b();
+        let asked = json!({"server": "b", "feed": "feed.posts", "params": {"scope": "server"}});
+        for pane in ["p1", "p2"] {
+            relay_subscribe("b", reader(pane), "plugin:feed/feed".into(), "feed.posts".into(), json!({"scope": "server"}), asked.clone()).unwrap();
+        }
+        let out = frames(&sent);
+        assert_eq!(out.len(), 2, "{out:?}");
+        assert!(out.iter().all(|f| f["op"] == "feed_subscribe" && f["pane"] == "plugin:feed/feed" && f["feed"] == "feed.posts"), "{out:?}");
+
+        // An update reaches both readers, with the params each gave `wheel.remote`.
+        let handed = message(json!({"ev": "feed_update", "req": 101, "pane": "plugin:feed/feed", "feed": "feed.posts", "params": {"scope": "server"}, "value": {"posts": []}}));
+        let panes: Vec<&str> = handed.iter().map(|(r, h)| { assert!(matches!(h, Handed::Feed { asked: a, value: Some(_), .. } if *a == asked)); r.pane.as_str() }).collect();
+        assert_eq!(panes, ["p1", "p2"]);
+
+        // The first to leave sends nothing; the last ends the server's forward.
+        relay_release("b", &reader("p1"), &asked);
+        assert!(frames(&sent).is_empty());
+        relay_release("b", &reader("p2"), &asked);
+        let out = frames(&sent);
+        assert_eq!((out.len(), out[0]["op"].as_str()), (1, Some("feed_unsubscribe")), "{out:?}");
+    }
+
+    #[test]
+    fn a_refusal_reaches_every_reader_of_that_feed_and_a_closed_window_ends_its_reads() {
+        let sent = server_b();
+        let asked = json!({"server": "b", "feed": "feed.posts", "params": {}});
+        for pane in ["p1", "p2"] {
+            relay_subscribe("b", reader(pane), "plugin:feed/feed".into(), "feed.posts".into(), json!({}), asked.clone()).unwrap();
+        }
+        frames(&sent);
+        // wheeld answers with the latest reader's req.
+        let handed = message(json!({"ev": "error", "req": 101, "message": "plugin:feed/feed (feed.feed) may not read feed.posts"}));
+        assert_eq!(handed.iter().filter(|(_, h)| matches!(h, Handed::FeedFailed { .. })).count(), 2);
+        assert!(ENTRIES.with(|e| e.borrow()[0].relays.is_empty()), "a failed read is not held");
+
+        // A window that closes ends what its panes read.
+        relay_subscribe("b", reader("p1"), "plugin:feed/feed".into(), "feed.posts".into(), json!({}), asked.clone()).unwrap();
+        frames(&sent);
+        relay_release_all("w1", "local");
+        let out = frames(&sent);
+        assert_eq!((out.len(), out[0]["op"].as_str()), (1, Some("feed_unsubscribe")), "{out:?}");
+        // A server the app is not connected to is refused.
+        assert!(relay_subscribe("c", reader("p1"), "plugin:feed/feed".into(), "feed.posts".into(), json!({}), asked).is_err());
+    }
+}
