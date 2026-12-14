@@ -2,7 +2,7 @@
 //! makes is fetched from wheeld with the token in a header, for the pane's own folder only, and
 //! handed to WebKit as the scheme task's answer. The page's origin is the scheme and a fixed host,
 //! so its storage stays with it when wheeld comes back on another port.
-use super::main_thread;
+use crate::main_thread;
 use objc2::{
     AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message as _, define_class, msg_send,
     rc::{Retained, Weak as ObjcWeak},
@@ -13,7 +13,8 @@ use objc2_foundation::{
     NSURLResponse, NSURLSession, NSURLSessionConfiguration, NSURLSessionDataDelegate, NSURLSessionDataTask, NSURLSessionDelegate,
     NSURLSessionResponseDisposition, NSURLSessionTask, NSURLSessionTaskDelegate,
 };
-use objc2_web_kit::{WKURLSchemeHandler, WKURLSchemeTask, WKWebView};
+use crate::platform::WKWebView;
+use objc2_web_kit::{WKURLSchemeHandler, WKURLSchemeTask};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
@@ -21,7 +22,7 @@ use std::{
 };
 use wheel_gpui_core::artifact_page;
 
-use super::web::Pages;
+use crate::pages::Pages;
 
 /// Page requests in flight across every pane. wheeld's remote listener refuses a client its 16th
 /// open connection, and a page opens one per file; the event streams never count, since they stay open.

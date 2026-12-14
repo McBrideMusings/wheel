@@ -5,24 +5,26 @@
 //! chrome state, typed text and console go to the GPUI view as frames on the window's channel.
 //! Every WKWebView in a slot (an artifact page's too) is drawn here for `render_pane` and the
 //! check's snapshots; `inspect_pane` runs in a browser's page.
-use super::{main_thread, page_scheme::PageScheme};
+use crate::{
+    Film, Recorder, main_thread,
+    page_scheme::PageScheme,
+    platform::{self, GpuWatch, Image, Slot, WKWebView},
+};
 use block2::{DynBlock, RcBlock};
-use dispatch2::{DispatchObject as _, DispatchQueue, DispatchRetained, DispatchSource, DispatchTime, _dispatch_source_type_timer};
 use futures::channel::mpsc::UnboundedSender;
 use objc2::{
-    DefinedClass, MainThreadOnly, Message as _, define_class, msg_send, sel,
+    DefinedClass, MainThreadOnly, Message as _, define_class, msg_send,
     rc::Retained,
     runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject},
 };
-use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSEvent, NSEventModifierFlags, NSEventType, NSImage, NSView, NSWorkspace};
 use objc2_foundation::{
     NSArray, NSDictionary, NSError, NSHTTPURLResponse, NSJSONSerialization, NSJSONWritingOptions, NSKeyValueChangeKey,
-    NSKeyValueObservingOptions, NSNumber, NSObjectNSKeyValueObserverRegistration, NSPoint, NSProcessInfo, NSRect, NSSize, NSString, NSURL, NSURLRequest, NSUUID,
+    NSKeyValueObservingOptions, NSNumber, NSObjectNSKeyValueObserverRegistration, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, NSUUID,
 };
 use objc2_web_kit::{
     WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
     WKNavigationResponsePolicy, WKNavigationType, WKScriptMessage, WKScriptMessageHandler, WKSnapshotConfiguration, WKUIDelegate,
-    WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
+    WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
 };
 use wheel_gpui_core::native::{Answer, Frame};
 use wheel_gpui_core::{artifact_page, chat_links::Held};
@@ -133,23 +135,9 @@ pub struct Pages {
     waiting: RefCell<BTreeSet<String>>,
     /// wheeld's socket address and token, as the last artifact open named them, for every page's scheme handler.
     daemon: RefCell<Option<(String, String)>>,
-    /// The GPU processes WebKit last named for these pages, and the timer that looks again.
-    gpu: RefCell<BTreeSet<i32>>,
-    gpu_watch: RefCell<Option<DispatchRetained<DispatchSource>>>,
-}
-
-impl Drop for Pages {
-    /// A resumed dispatch source runs until cancelled, whoever still holds it.
-    fn drop(&mut self) {
-        if let Some(source) = self.gpu_watch.take() {
-            source.cancel();
-        }
-    }
-}
-
-thread_local! {
-    /// GPU processes WebKit gave up on that this app stopped, so every window's pages reload once.
-    static ABANDONED: RefCell<BTreeSet<i32>> = RefCell::default();
+    gpu: GpuWatch,
+    /// What `inspect` runs for "record"; None where nothing records a page (the phone).
+    recorder: Option<Recorder>,
 }
 
 pub struct DelegateIvars {
@@ -256,38 +244,6 @@ impl PageDelegate {
     }
 }
 
-/// The pid of `view`'s web content process (`gpu` false) or GPU process (`gpu` true), from
-/// WKWebView's private `_webProcessIdentifier` and `_gpuProcessIdentifier`; 0 when it has none
-/// or this WebKit lacks the getter.
-fn process_id(view: &WKWebView, gpu: bool) -> i32 {
-    let selector = if gpu { sel!(_gpuProcessIdentifier) } else { sel!(_webProcessIdentifier) };
-    if !view.respondsToSelector(selector) {
-        return 0;
-    }
-    // SAFETY: both are `- (pid_t)` getters with no arguments, checked present above.
-    unsafe { if gpu { msg_send![view, _gpuProcessIdentifier] } else { msg_send![view, _webProcessIdentifier] } }
-}
-
-/// A pane's WKWebView. WebKit counts a page in a window other windows cover as hidden: its
-/// `requestAnimationFrame` stops and a snapshot draws no WebGL or canvas animation. A pane the
-/// grid shows is shown, so the private `_setWindowOcclusionDetectionEnabled:` is turned off; it is
-/// read when the view joins a window, so it is set before the view goes in its slot.
-fn pane_view(configuration: &WKWebViewConfiguration) -> Retained<WKWebView> {
-    let view = unsafe { WKWebView::initWithFrame_configuration(WKWebView::alloc(main_thread()), NSRect::ZERO, configuration) };
-    if view.respondsToSelector(sel!(_setWindowOcclusionDetectionEnabled:)) {
-        // SAFETY: a `- (void)_setWindowOcclusionDetectionEnabled:(BOOL)` setter, checked present above.
-        let _: () = unsafe { msg_send![&*view, _setWindowOcclusionDetectionEnabled: false] };
-    }
-    view
-}
-
-/// Whether `pid` is a running WebKit GPU process, so a pid reused by another program is never stopped.
-fn is_gpu_process(pid: i32) -> bool {
-    let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
-    let n = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
-    n > 0 && path[..n as usize].ends_with(b"/com.apple.WebKit.GPU")
-}
-
 /// `f` run once by a block WebKit may hold as `Fn`.
 fn once<A, F: FnOnce(A) + 'static>(f: F) -> impl Fn(A) + 'static {
     let cell = Cell::new(Some(f));
@@ -321,7 +277,7 @@ fn address_of(url: &NSURL) -> String {
 }
 
 /// `text` as a JavaScript string literal.
-fn literal(text: &str) -> String {
+pub(crate) fn literal(text: &str) -> String {
     serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into())
 }
 
@@ -347,7 +303,7 @@ fn script_message(error: &NSError) -> String {
 }
 
 /// `script` evaluated in `view`; `done` gets the result or the page's error.
-fn evaluate(view: &WKWebView, script: &str, done: impl FnOnce(Result<Option<Retained<AnyObject>>, String>) + 'static) {
+pub(crate) fn evaluate(view: &WKWebView, script: &str, done: impl FnOnce(Result<Option<Retained<AnyObject>>, String>) + 'static) {
     let done = once(done);
     let block = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
         // SAFETY: WebKit hands the block its result and error, each nil or alive for the call.
@@ -361,171 +317,12 @@ fn evaluate(view: &WKWebView, script: &str, done: impl FnOnce(Result<Option<Reta
 }
 
 /// `call` run on the page's drive object (`drive.js`): `observe()`, `target(id)`, `focus(id, replace)`, `scroll(id, dx, dy)`.
-fn drive(call: &str) -> String {
+pub(crate) fn drive(call: &str) -> String {
     format!("({}).{call}", include_str!("drive.js").trim_end().trim_end_matches(';'))
 }
 
-/// What `drive.js`'s `target`, `focus` and `scroll` answer: where to aim, or why not.
-fn drive_reply(reply: Result<Option<String>, String>) -> Result<Value, String> {
-    let text = reply?.ok_or("the page gave no answer")?;
-    let value: Value = serde_json::from_str(&text).map_err(|e| format!("the page's answer is not JSON: {e}"))?;
-    match value["error"].as_str() {
-        Some(code) => Err(format!("{code}: {}", value["message"].as_str().unwrap_or_default())),
-        None => Ok(value),
-    }
-}
-
-/// A browser pane's act (`click`, `type`, `set`, `key`, `scroll`). The page finds the element and
-/// says where it is; the mouse and key events go to the web view as the AppKit events a person's
-/// hardware makes, so the page sees them as trusted.
-fn act(action: &str, request: Value, view: Retained<WKWebView>, done: Box<dyn FnOnce(Result<String, String>)>) {
-    let id = request["id"].as_str().map(str::to_owned);
-    let reply = {
-        let (element, action) = (id.clone().unwrap_or_default(), action.to_owned());
-        move |detail: String| json!({"element": element, "action": action, "detail": detail}).to_string()
-    };
-    let text = request["text"].as_str().unwrap_or_default().to_owned();
-    match (action, id) {
-        ("click" | "type" | "set", None) => done(Err(format!("{action} needs an element"))),
-        ("click", Some(id)) => evaluate_text(&view.clone(), &drive(&format!("target({})", literal(&id))), move |r| {
-            done(drive_reply(r).and_then(|v| {
-                let (x, y) = (v["point"][0].as_f64().unwrap_or(0.), v["point"][1].as_f64().unwrap_or(0.));
-                click_at(&view, x, y)?;
-                Ok(reply(format!("clicked at {x:.0},{y:.0}")))
-            }))
-        }),
-        ("type" | "set", Some(id)) => {
-            let replace = action == "set";
-            evaluate_text(&view.clone(), &drive(&format!("focus({}, {replace})", literal(&id))), move |r| {
-                done(drive_reply(r).and_then(|v| {
-                    if v["focused"] != true {
-                        return Err(format!("{id} took no focus; it is not a field"));
-                    }
-                    if replace && text.is_empty() {
-                        press(&view, "Backspace")?;
-                    }
-                    for ch in text.chars() {
-                        type_char(&view, ch)?;
-                    }
-                    Ok(reply(format!("{} {} characters", if replace { "set" } else { "typed" }, text.chars().count())))
-                }))
-            });
-        }
-        ("key", id) => {
-            let Some(key) = request["key"].as_str().map(str::to_owned) else { return done(Err("key needs a key".into())) };
-            let send = move |view: &WKWebView| press(view, &key).map(|()| reply("pressed".into()));
-            match id {
-                Some(id) => evaluate_text(&view.clone(), &drive(&format!("focus({}, false)", literal(&id))), move |r| {
-                    done(drive_reply(r).and_then(|_| send(&view)))
-                }),
-                None => done(send(&view)),
-            }
-        }
-        (_, id) => {
-            let (dx, dy) = (request["dx"].as_f64().unwrap_or(0.), request["dy"].as_f64().unwrap_or(0.));
-            let target = id.as_deref().map_or("null".into(), literal);
-            evaluate_text(&view, &drive(&format!("scroll({target}, {dx}, {dy})")), move |r| {
-                done(drive_reply(r).map(|v| reply(format!("scrolled to {},{}", v["scrolled"][0], v["scrolled"][1]))))
-            });
-        }
-    }
-}
-
-/// A left click at viewport point `(x, y)`: move, press, release, as AppKit events to the web view.
-fn click_at(view: &WKWebView, x: f64, y: f64) -> Result<(), String> {
-    let height = view.bounds().size.height;
-    let at = view.convertPoint_toView(NSPoint::new(x, if view.isFlipped() { y } else { height - y }), None);
-    let number = view.window().map_or(0, |w| w.windowNumber());
-    for (kind, pressure) in [(NSEventType::MouseMoved, 0.), (NSEventType::LeftMouseDown, 1.), (NSEventType::LeftMouseUp, 0.)] {
-        let time = NSProcessInfo::processInfo().systemUptime();
-        let clicks = if kind == NSEventType::MouseMoved { 0 } else { 1 };
-        let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(kind, at, NSEventModifierFlags::empty(), time, number, None, 0, clicks, pressure)
-            .ok_or("AppKit made no mouse event")?;
-        match kind {
-            NSEventType::MouseMoved => view.mouseMoved(&event),
-            NSEventType::LeftMouseDown => view.mouseDown(&event),
-            _ => view.mouseUp(&event),
-        }
-    }
-    Ok(())
-}
-
-/// The US-layout virtual key code of `ch`, which the page reads as `keyCode`.
-fn key_code(ch: char) -> u16 {
-    const ROWS: [(&str, [u16; 10]); 3] = [
-        ("qwertyuiop", [12, 13, 14, 15, 17, 16, 32, 34, 31, 35]),
-        ("asdfghjkl", [0, 1, 2, 3, 5, 4, 38, 40, 37, 0]),
-        ("zxcvbnm", [6, 7, 8, 9, 11, 45, 46, 0, 0, 0]),
-    ];
-    let lower = ch.to_ascii_lowercase();
-    for (letters, codes) in ROWS {
-        if let Some(i) = letters.find(lower) {
-            return codes[i];
-        }
-    }
-    match lower {
-        '1' => 18, '2' => 19, '3' => 20, '4' => 21, '5' => 23, '6' => 22, '7' => 26, '8' => 28, '9' => 25, '0' => 29,
-        ' ' => 49, '-' => 27, '=' => 24, '[' => 33, ']' => 30, ';' => 41, '\'' => 39, ',' => 43, '.' => 47, '/' => 44, '`' => 50,
-        _ => 0,
-    }
-}
-
-/// One character typed into the focused element: a key down and a key up with the character.
-fn type_char(view: &WKWebView, ch: char) -> Result<(), String> {
-    let shift = if ch.is_ascii_uppercase() { NSEventModifierFlags::Shift } else { NSEventModifierFlags::empty() };
-    key_events(view, &ch.to_string(), key_code(ch), shift)
-}
-
-/// A named key, with `cmd+`, `ctrl+`, `alt+` and `shift+` in front: `Enter`, `Tab`, `Escape`, `Backspace`, `Delete`, an arrow, `Home`, `End`, `PageUp`, `PageDown`, `Space` or a single character.
-fn press(view: &WKWebView, key: &str) -> Result<(), String> {
-    let mut flags = NSEventModifierFlags::empty();
-    let mut name = key;
-    while let Some((prefix, rest)) = name.split_once('+').filter(|(_, rest)| !rest.is_empty()) {
-        flags |= match prefix.to_ascii_lowercase().as_str() {
-            "cmd" | "meta" | "command" => NSEventModifierFlags::Command,
-            "ctrl" | "control" => NSEventModifierFlags::Control,
-            "alt" | "option" => NSEventModifierFlags::Option,
-            "shift" => NSEventModifierFlags::Shift,
-            other => return Err(format!("unknown modifier {other} in {key}")),
-        };
-        name = rest;
-    }
-    let pad = NSEventModifierFlags::Function | NSEventModifierFlags::NumericPad;
-    let (characters, code, flags) = match name.to_ascii_lowercase().as_str() {
-        "enter" | "return" => ("\r".to_owned(), 36, flags),
-        "tab" => ("\t".to_owned(), 48, flags),
-        "escape" | "esc" => ("\u{1b}".to_owned(), 53, flags),
-        "backspace" => ("\u{7f}".to_owned(), 51, flags),
-        "space" => (" ".to_owned(), 49, flags),
-        "delete" => ("\u{f728}".to_owned(), 117, flags | NSEventModifierFlags::Function),
-        "up" | "arrowup" => ("\u{f700}".to_owned(), 126, flags | pad),
-        "down" | "arrowdown" => ("\u{f701}".to_owned(), 125, flags | pad),
-        "left" | "arrowleft" => ("\u{f702}".to_owned(), 123, flags | pad),
-        "right" | "arrowright" => ("\u{f703}".to_owned(), 124, flags | pad),
-        "home" => ("\u{f729}".to_owned(), 115, flags | pad),
-        "end" => ("\u{f72b}".to_owned(), 119, flags | pad),
-        "pageup" => ("\u{f72c}".to_owned(), 116, flags | pad),
-        "pagedown" => ("\u{f72d}".to_owned(), 121, flags | pad),
-        single if single.chars().count() == 1 => (name.to_owned(), key_code(name.chars().next().unwrap_or(' ')), flags),
-        other => return Err(format!("unknown key {other}")),
-    };
-    key_events(view, &characters, code, flags)
-}
-
-fn key_events(view: &WKWebView, characters: &str, code: u16, flags: NSEventModifierFlags) -> Result<(), String> {
-    let number = view.window().map_or(0, |w| w.windowNumber());
-    let text = NSString::from_str(characters);
-    for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
-        let time = NSProcessInfo::processInfo().systemUptime();
-        let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(kind, NSPoint::ZERO, flags, time, number, None, &text, &text, false, code)
-            .ok_or("AppKit made no key event")?;
-        if kind == NSEventType::KeyDown { view.keyDown(&event) } else { view.keyUp(&event) }
-    }
-    Ok(())
-}
-
 /// `script`'s result as text, for a script that returns a string.
-fn evaluate_text(view: &WKWebView, script: &str, done: impl FnOnce(Result<Option<String>, String>) + 'static) {
+pub(crate) fn evaluate_text(view: &WKWebView, script: &str, done: impl FnOnce(Result<Option<String>, String>) + 'static) {
     evaluate(view, script, move |r| done(r.map(|v| v.and_then(|v| v.downcast::<NSString>().ok()).map(|s| s.to_string()))));
 }
 
@@ -538,7 +335,7 @@ const NEXT_FRAME: &str = "await new Promise(done => { requestAnimationFrame(() =
 /// The view's own drawing of the page once it has drawn its next animation frame, or why WebKit drew
 /// none: a WebGL or canvas page draws only in its frames, so a page that just loaded may not have
 /// drawn yet.
-pub fn snapshot_image(view: &WKWebView, configuration: Option<&WKSnapshotConfiguration>, done: impl FnOnce(Result<Retained<NSImage>, String>) + 'static) {
+pub fn snapshot_image(view: &WKWebView, configuration: Option<&WKSnapshotConfiguration>, done: impl FnOnce(Result<Retained<Image>, String>) + 'static) {
     let view_after = view.retain();
     let configuration = configuration.map(|c| c.retain());
     let snap = once(move |()| snapshot_now(&view_after, configuration.as_deref(), done));
@@ -550,9 +347,9 @@ pub fn snapshot_image(view: &WKWebView, configuration: Option<&WKSnapshotConfigu
 
 /// The view's own drawing of the page as it is now, or why WebKit drew none: a movie's frames, which
 /// must not wait for the page's.
-pub fn snapshot_now(view: &WKWebView, configuration: Option<&WKSnapshotConfiguration>, done: impl FnOnce(Result<Retained<NSImage>, String>) + 'static) {
+pub fn snapshot_now(view: &WKWebView, configuration: Option<&WKSnapshotConfiguration>, done: impl FnOnce(Result<Retained<Image>, String>) + 'static) {
     let done = once(done);
-    let block = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
+    let block = RcBlock::new(move |image: *mut Image, error: *mut NSError| {
         // SAFETY: WebKit hands the block an image or an error, each nil or alive for the call.
         let outcome = match unsafe { Retained::retain(image) } {
             Some(image) => Ok(image),
@@ -563,24 +360,9 @@ pub fn snapshot_now(view: &WKWebView, configuration: Option<&WKSnapshotConfigura
     unsafe { view.takeSnapshotWithConfiguration_completionHandler(configuration, &block) };
 }
 
-/// `image` as a PNG, keeping its pixels (a Retina snapshot stays Retina).
-pub fn image_png(image: &NSImage) -> Option<Vec<u8>> {
-    let tiff = image.TIFFRepresentation()?;
-    let rep = NSBitmapImageRep::imageRepWithData(&tiff)?;
-    // SAFETY: an empty properties dictionary is what the PNG encoder accepts.
-    unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }.map(|d| d.to_vec())
-}
-
-/// `view` drawn by AppKit, as a PNG: a view showing no page, which WebKit may never snapshot.
-pub(super) fn cached_png(view: &NSView) -> Option<Vec<u8>> {
-    let rep = view.bitmapImageRepForCachingDisplayInRect(view.bounds())?;
-    view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &rep);
-    unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }.map(|d| d.to_vec())
-}
-
 /// The page as `view` draws it, the part in view, or with `full` the whole document as one tall image, as a PNG.
 pub fn shot_page(view: &WKWebView, full: bool, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
-    let encode = |r: Result<Retained<NSImage>, String>| r.and_then(|i| image_png(&i).ok_or_else(|| "the drawing could not be encoded as a PNG".to_owned()));
+    let encode = |r: Result<Retained<Image>, String>| r.and_then(|i| platform::image_png(&i).ok_or_else(|| "the drawing could not be encoded as a PNG".to_owned()));
     if !full {
         snapshot_image(view, None, move |r| done(encode(r)));
         return;
@@ -602,7 +384,7 @@ pub fn shot_page(view: &WKWebView, full: bool, done: impl FnOnce(Result<Vec<u8>,
 }
 
 impl Pages {
-    pub fn new(frames: UnboundedSender<Frame>) -> Rc<Self> {
+    pub fn new(frames: UnboundedSender<Frame>, recorder: Option<Recorder>) -> Rc<Self> {
         let pages = Rc::new_cyclic(|me| Self {
             me: me.clone(),
             frames,
@@ -611,67 +393,37 @@ impl Pages {
             errors: RefCell::default(),
             waiting: RefCell::default(),
             daemon: RefCell::default(),
-            gpu: RefCell::default(),
-            gpu_watch: RefCell::default(),
+            gpu: GpuWatch::default(),
+            recorder,
         });
-        pages.watch_gpu();
+        pages.gpu.start(pages.me.clone());
         pages
     }
 
-    /// Look at WebKit's GPU process every 5 s. WebKit tells the app nothing when it gives up on an
-    /// unresponsive GPU process, and when its own signal to stop it is refused the process runs on
-    /// while every page that drew through it stays blank (wheel-awdd).
-    fn watch_gpu(&self) {
-        let me = self.me.clone();
-        let tick = RcBlock::new(move || {
-            if let Some(me) = me.upgrade() {
-                me.check_gpu();
-            }
-        });
-        // SAFETY: a timer source on the main queue, where `Pages` lives; dispatch copies the block.
-        let source = unsafe { DispatchSource::new(&raw const _dispatch_source_type_timer as *mut _, 0, 0, Some(DispatchQueue::main())) };
-        const SECOND: u64 = 1_000_000_000;
-        source.set_timer(DispatchTime::NOW, 5 * SECOND, SECOND);
-        unsafe { source.set_event_handler_with_block(RcBlock::as_ptr(&tick)) };
-        source.resume();
-        *self.gpu_watch.borrow_mut() = Some(source);
-    }
-
-    /// A GPU process the pages drew through that none names any more and that still runs was
-    /// given up on by WebKit: stop it, and load every page again so each draws through a new one.
-    /// One that crashed needs nothing; WebKit reconnects its pages.
-    fn check_gpu(&self) {
-        let now: BTreeSet<i32> = self.pages.borrow().values().map(|p| process_id(&p.view, true)).filter(|&pid| pid > 0).collect();
-        let was = self.gpu.replace(now.clone());
-        let mut lost = None;
-        for &pid in was.difference(&now) {
-            if is_gpu_process(pid) && unsafe { libc::kill(pid, libc::SIGKILL) } == 0 {
-                eprintln!("wheel-gpui: WebKit gave up on its GPU process {pid}, which still ran; stopped it");
-                ABANDONED.with_borrow_mut(|a| a.insert(pid));
-            }
-            if ABANDONED.with_borrow(|a| a.contains(&pid)) {
-                lost = Some(pid);
-            }
-        }
-        let Some(pid) = lost else { return };
+    /// A GPU process WebKit gave up on and the platform stopped: load every page again so each
+    /// draws through a new one.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn check_gpu(&self) {
+        let views: Vec<Retained<WKWebView>> = self.pages.borrow().values().map(|p| p.view.clone()).collect();
+        let Some(pid) = self.gpu.check(&views) else { return };
         let panes: Vec<String> = self.pages.borrow().keys().cloned().collect();
         for pane in panes {
             self.lost(&pane, &format!("WebKit's GPU process {pid} stopped answering"));
         }
     }
 
-    pub(super) fn daemon(&self) -> Option<(String, String)> {
+    pub(crate) fn daemon(&self) -> Option<(String, String)> {
         self.daemon.borrow().clone()
     }
 
     /// The status of the document `pane`'s main frame loaded.
-    pub(super) fn document_status(&self, pane: &str, code: isize) {
+    pub(crate) fn document_status(&self, pane: &str, code: isize) {
         if let Some(page) = self.pages.borrow_mut().get_mut(pane) {
             page.status = Some(code);
         }
     }
 
-    pub(super) fn log(&self, line: String) {
+    pub(crate) fn log(&self, line: String) {
         let mut logs = self.logs.borrow_mut();
         logs.push_back(line);
         while logs.len() > 200 {
@@ -716,7 +468,7 @@ impl Pages {
 
     /// A browser on `url`, or a web pane on the plain URL `url`, in `slot`. Opening a browser
     /// again makes `url` its home; opening a web pane again on another URL loads it.
-    pub fn open(&self, pane: &str, slot: &NSView, browser: bool, url: &str, remote: bool) {
+    pub fn open(&self, pane: &str, slot: &Slot, browser: bool, url: &str, remote: bool) {
         let again = self.pages.borrow().get(pane).filter(|p| p.artifact.is_none() && !p.embedded).map(|p| (p.browser.is_some(), p.url.clone()));
         if again.is_none() {
             self.close(pane);
@@ -759,7 +511,7 @@ impl Pages {
                 controller.addScriptMessageHandler_name(ProtocolObject::from_ref(&*delegate), &NSString::from_str(CONSOLE));
             }
         }
-        let view = pane_view(&configuration);
+        let view = platform::pane_view(&configuration);
         unsafe {
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             if browser {
@@ -796,7 +548,7 @@ impl Pages {
 
     /// A plugin page's `WebView{url}` in `slot`, as WheelUI's `EmbeddedWebLoader` makes it: a WKWebView
     /// with the default configuration, loading `url` once and again only when it names another.
-    pub fn open_embedded(&self, key: &str, slot: &NSView, url: &str) {
+    pub fn open_embedded(&self, key: &str, slot: &Slot, url: &str) {
         let again = self.pages.borrow().get(key).filter(|p| p.embedded).map(|p| p.url.clone());
         match again {
             Some(was) if was == url => return,
@@ -812,7 +564,7 @@ impl Pages {
         let mtm = main_thread();
         let delegate = PageDelegate::new(key, self.me.clone());
         let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
-        let view = pane_view(&configuration);
+        let view = platform::pane_view(&configuration);
         unsafe {
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             view.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
@@ -830,7 +582,7 @@ impl Pages {
     /// Artifact `name` (`scope` project or machine) of the space at `cwd` in `slot`: its page at
     /// `wheel-page://pages/artifacts/<pane>/`, fetched from wheeld at `ws` (its token in the query).
     /// Opening the same artifact for the same space again keeps the view.
-    pub fn open_artifact(&self, pane: &str, slot: &NSView, name: &str, scope: &str, cwd: &str, ws: &str) {
+    pub fn open_artifact(&self, pane: &str, slot: &Slot, name: &str, scope: &str, cwd: &str, ws: &str) {
         self.open_artifact_page(pane, pane, slot, name, scope, cwd, ws, false);
     }
 
@@ -838,7 +590,7 @@ impl Pages {
     /// `WebView{artifact}` (`id` the page wheeld keeps for it). Another page id is another view.
     /// An `embedded` page is see-through, and says how tall its document is (`embed_size`).
     #[allow(clippy::too_many_arguments)]
-    pub fn open_artifact_page(&self, key: &str, id: &str, slot: &NSView, name: &str, scope: &str, cwd: &str, ws: &str, embedded: bool) {
+    pub fn open_artifact_page(&self, key: &str, id: &str, slot: &Slot, name: &str, scope: &str, cwd: &str, ws: &str, embedded: bool) {
         let pane = key;
         if let Some(daemon) = artifact_page::daemon_of(ws) {
             *self.daemon.borrow_mut() = Some(daemon);
@@ -868,13 +620,10 @@ impl Pages {
                 controller.addScriptMessageHandler_name(ProtocolObject::from_ref(&*delegate), &NSString::from_str(SIZE));
             }
         }
-        let view = pane_view(&configuration);
+        let view = platform::pane_view(&configuration);
         unsafe { view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
         if embedded {
-            // See-through, so a page whose CSS sets no background shows what the plugin page draws under it.
-            let no: Retained<NSNumber> = NSNumber::new_bool(false);
-            unsafe { objc2_foundation::NSObjectNSKeyValueCoding::setValue_forKey(&**view as &objc2_foundation::NSObject, Some(&no), &NSString::from_str("drawsBackground")) };
-            unsafe { view.setUnderPageBackgroundColor(Some(&objc2_app_kit::NSColor::clearColor())) };
+            platform::make_transparent(&view);
         }
         view.setFrame(slot.bounds());
         slot.addSubview(&view);
@@ -1133,7 +882,7 @@ impl Pages {
         let main = unsafe { action.targetFrame() }.is_none_or(|f: Retained<WKFrameInfo>| unsafe { f.isMainFrame() });
         let clicked = unsafe { action.navigationType() } == WKNavigationType::LinkActivated && main;
         // A page clicked with a key held may belong in the other place (`links.modifier`).
-        if clicked && matches!(scheme.as_str(), "http" | "https") && held_of(action) != Held::default() {
+        if clicked && matches!(scheme.as_str(), "http" | "https") && platform::held_of(action) != Held::default() {
             self.link(pane, &target, action);
             return false;
         }
@@ -1142,7 +891,7 @@ impl Pages {
         }
         if clicked {
             self.log(format!("browser pane {pane} handing a clicked {scheme}: link to the system"));
-            NSWorkspace::sharedWorkspace().openURL(&target);
+            platform::open_url(&target);
         } else {
             self.log(format!("browser pane {pane} refused a {scheme}: navigation nobody clicked"));
         }
@@ -1170,7 +919,7 @@ impl Pages {
     fn link(&self, pane: &str, target: &NSURL, action: &WKNavigationAction) {
         let url = absolute(target);
         self.log(format!("pane {pane} handing a link to the view: {url}"));
-        self.emit(json!({"event": "link", "pane": pane, "url": url, "keys": held_of(action)}));
+        self.emit(json!({"event": "link", "pane": pane, "url": url, "keys": platform::held_of(action)}));
     }
 
     /// A page a browser cannot show is a download, which a pane does not do: a web one goes to
@@ -1192,7 +941,7 @@ impl Pages {
             self.changed(pane);
         } else {
             self.log(format!("browser pane {pane} handing a download to the default browser: {}", absolute(&target)));
-            NSWorkspace::sharedWorkspace().openURL(&target);
+            platform::open_url(&target);
         }
         false
     }
@@ -1385,7 +1134,7 @@ impl Pages {
                     let c = unsafe { WKSnapshotConfiguration::new(main_thread()) };
                     unsafe { c.setRect(NSRect::new(NSPoint::new(x0, y0), NSSize::new(x1 - x0, y1 - y0))) };
                     snapshot_image(&view2, Some(&c), move |r| {
-                        answer(match r.and_then(|i| image_png(&i).ok_or_else(|| "the drawing could not be encoded as a PNG".to_owned())) {
+                        answer(match r.and_then(|i| platform::image_png(&i).ok_or_else(|| "the drawing could not be encoded as a PNG".to_owned())) {
                             Ok(png) => Answer::Rendered { id, png },
                             Err(message) => refused(message),
                         });
@@ -1393,12 +1142,15 @@ impl Pages {
                 });
             }
             "record" => match arg.and_then(|a| a.parse::<f64>().ok()).filter(|s| *s > 0.) {
-                Some(seconds) => super::film::record(&view, seconds, move |r| {
-                    answer(match r {
-                        Ok(film) => Answer::Recorded { id, mov: film.mov, frames: film.frames, millis: film.millis },
-                        Err(message) => refused(format!("recording failed: {message}")),
-                    });
-                }),
+                Some(seconds) => match self.recorder {
+                    Some(record) => record(&view, seconds, Box::new(move |r: Result<Film, String>| {
+                        answer(match r {
+                            Ok(film) => Answer::Recorded { id, mov: film.mov, frames: film.frames, millis: film.millis },
+                            Err(message) => refused(format!("recording failed: {message}")),
+                        });
+                    })),
+                    None => answer(refused("recording is not on this device".into())),
+                },
                 None => answer(refused("record needs a number of seconds".into())),
             },
             "observe" => evaluate_text(&view, &drive("observe()"), move |r| {
@@ -1410,7 +1162,7 @@ impl Pages {
             }),
             "click" | "type" | "set" | "key" | "scroll" => {
                 let request: Value = arg.and_then(|a| serde_json::from_str(a).ok()).unwrap_or(Value::Null);
-                act(action, request, view, Box::new(move |r| {
+                platform::act(action, request, view, Box::new(move |r| {
                     answer(match r {
                         Ok(detail) => text(detail),
                         Err(message) => refused(message),
@@ -1440,7 +1192,7 @@ impl Pages {
         let blank = unsafe { view.URL() }.is_none_or(|u| absolute(&u) == "about:blank");
         if blank {
             // A view showing no page has nothing for WebKit to snapshot, and its snapshot can go unanswered: AppKit draws it instead.
-            if let Some(png) = cached_png(view) {
+            if let Some(png) = platform::cached_png(view) {
                 let _ = std::fs::write(&path, png);
             }
             return;
@@ -1452,7 +1204,7 @@ impl Pages {
             let Some(me) = me.upgrade() else { return };
             match r {
                 Ok(image) => {
-                    if let Some(png) = image_png(&image) {
+                    if let Some(png) = platform::image_png(&image) {
                         let _ = std::fs::write(&path, png);
                     }
                 }
@@ -1468,17 +1220,16 @@ impl Pages {
 
     /// Each page's entry for the pane host's `panes` status (what the check reads), and the window's
     /// own: the snapshots still waiting, the browsers' log lines and the pages' errors.
-    pub fn report(&self, first_responder: Option<&NSView>) -> (Map<String, Value>, Value) {
+    pub fn report(&self, first_responder: Option<&Slot>) -> (Map<String, Value>, Value) {
         let pages = self.pages.borrow();
         let panes = pages
             .iter()
             .map(|(id, p)| {
-                let view: &NSView = &p.view;
-                let focused = first_responder.is_some_and(|r| std::ptr::eq(r, view) || r.isDescendantOf(view));
+                let focused = platform::focused(first_responder, &p.view);
                 let mut entry = json!({"kind": if p.browser.is_some() { "browser" } else { "web" }, "focused": focused,
                     "view_identity": format!("{:p}", Retained::as_ptr(&p.view)), "url": p.url, "loads": p.loads, "failures": p.failures, "reloads": p.reloads,
                     "status": p.status, "text": p.text.clone().unwrap_or_default(),
-                    "web_pid": process_id(&p.view, false), "gpu_pid": process_id(&p.view, true)});
+                    "web_pid": platform::process_id(&p.view, false), "gpu_pid": platform::process_id(&p.view, true)});
                 if let Some(a) = &p.artifact {
                     entry["store"] = json!(a.store);
                     entry["page"] = json!(a.id);
@@ -1508,17 +1259,6 @@ fn no_popups_unasked(configuration: &WKWebViewConfiguration) {
     unsafe { configuration.preferences().setJavaScriptCanOpenWindowsAutomatically(false) };
 }
 
-/// The keys held when `action` was asked for.
-fn held_of(action: &WKNavigationAction) -> Held {
-    let flags = unsafe { action.modifierFlags() };
-    Held {
-        command: flags.contains(NSEventModifierFlags::Command),
-        shift: flags.contains(NSEventModifierFlags::Shift),
-        option: flags.contains(NSEventModifierFlags::Option),
-        control: flags.contains(NSEventModifierFlags::Control),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1537,13 +1277,6 @@ mod tests {
     fn an_embedded_page_goes_only_to_web_and_about() {
         assert!(embedded_scheme("http") && embedded_scheme("HTTPS") && embedded_scheme("about"));
         assert!(!embedded_scheme("file") && !embedded_scheme("wheel-page") && !embedded_scheme("mailto"));
-    }
-
-    #[test]
-    fn only_a_webkit_gpu_process_is_one_to_stop() {
-        assert!(!is_gpu_process(std::process::id() as i32));
-        assert!(!is_gpu_process(1));
-        assert!(!is_gpu_process(0));
     }
 
     #[test]

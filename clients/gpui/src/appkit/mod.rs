@@ -7,7 +7,6 @@ pub mod images;
 pub mod keys;
 pub mod live_resize;
 pub mod motion;
-pub mod page_scheme;
 pub mod pane_host;
 pub mod panels;
 pub mod quick_look;
@@ -15,7 +14,6 @@ pub mod reopen;
 pub mod status_item;
 pub mod video;
 pub mod video_stream;
-pub mod web;
 pub mod window;
 pub mod workspace;
 

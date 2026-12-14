@@ -1,7 +1,7 @@
 # A Rust and GPUI client for wheeld. Its own workspace, so the daemon's workspace
 # and Cargo.lock never pull in GPUI (ADR-0020: the server depends on no client).
 [workspace]
-members = [".", "check", "core", "ios", "luau", "plugin-view", "tab-icons", "views"]
+members = [".", "check", "core", "ios", "luau", "plugin-view", "tab-icons", "views", "webkit"]
 default-members = ["."]
 
 [package]
@@ -35,6 +35,7 @@ wheel-gpui-core = { path = "core" }
 wheel-luau = { path = "luau" }
 wheel-plugin-view = { path = "plugin-view" }
 wheel-views = { path = "views" }
+wheel-webkit = { path = "webkit" }
 regex = "1"
 pulldown-cmark = { version = "0.13", default-features = false }
 wheel-diagrams = { path = "../../diagrams" }
@@ -60,8 +61,8 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
 objc2-core-image = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-core-video", "CIFilter", "CIImage"] }
 objc2-avf-audio = { version = "0.3.2", default-features = false, features = ["std", "block2", "bitflags", "objc2-core-audio-types", "AVAudioApplication", "AVAudioBuffer", "AVAudioConverter", "AVAudioEngine", "AVAudioFormat", "AVAudioIONode", "AVAudioMixerNode", "AVAudioMixing", "AVAudioNode", "AVAudioPlayerNode", "AVAudioSourceNode", "AVAudioTime", "AVAudioTypes", "AVSpeechSynthesis"] }
 block2 = "0.6"
-# Browser and plain web panes (src/appkit/web.rs): WKWebView, and a recording of one written as a movie.
-objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKWebViewConfiguration", "WKPreferences", "WKUserContentController", "WKUserScript", "WKScriptMessage", "WKScriptMessageHandler", "WKNavigationDelegate", "WKUIDelegate", "WKNavigationAction", "WKNavigationResponse", "WKNavigation", "WKSnapshotConfiguration", "WKFrameInfo", "WKContentWorld", "WKWindowFeatures", "WKURLSchemeHandler", "WKURLSchemeTask", "WKWebsiteDataStore"] }
+# A recording of a browser pane written as a movie (src/appkit/film.rs); the WKWebView host is webkit/.
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKSnapshotConfiguration"] }
 # A page's ui.Map (src/appkit/pane_host.rs): an MKMapView with one pin per marker.
 objc2-map-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-app-kit", "objc2-core-location", "objc2-core-foundation", "MKMapView", "MKGeometry", "MKAnnotation", "MKShape", "MKPointAnnotation"] }
 objc2-core-location = { version = "0.3.2", default-features = false, features = ["std", "CLLocation"] }

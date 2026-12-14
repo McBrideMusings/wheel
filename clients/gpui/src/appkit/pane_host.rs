@@ -7,7 +7,8 @@
 //! MKMapView made here, or a `VideoStream`'s view (`video_stream`). A press that lands in a slot reaches the GPUI
 //! view as a `pressed` frame, since GPUI never sees it.
 use super::video::VideoEmbed;
-use super::{main_thread, video_stream::StreamEmbed, web::Pages};
+use super::{main_thread, video_stream::StreamEmbed};
+use wheel_webkit::Pages;
 use block2::RcBlock;
 use futures::channel::mpsc::UnboundedSender;
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained, runtime::{AnyObject, ProtocolObject}};
@@ -17,7 +18,7 @@ use objc2_core_location::CLLocationCoordinate2D;
 use objc2_foundation::{NSPoint, NSProcessInfo, NSRect, NSSize, NSString};
 use objc2_map_kit::{MKAnnotation, MKCoordinateRegion, MKCoordinateSpan, MKMapView, MKPointAnnotation};
 use objc2_quartz_core::CAShapeLayer;
-use objc2_web_kit::WKWebView;
+use wheel_webkit::WKWebView;
 use serde_json::{Map, Value, json};
 use std::{
     cell::{Cell, RefCell},
@@ -241,7 +242,7 @@ impl PaneHost {
         let host = Rc::new(Self {
             keys: super::keys::Keys::new(root.clone(), hidden),
             root,
-            pages: Pages::new(frames.clone()),
+            pages: Pages::new(frames.clone(), Some(|view, seconds, done| super::film::record(view, seconds, done))),
             frames,
             slots: RefCell::default(),
             overlay: Cell::new(None),
@@ -688,16 +689,16 @@ impl Host for PaneHost {
             let visible: Vec<[f64; 4]> = remainder(slot.bounds(), &slot.ivars().holes.borrow()).into_iter().map(|r| [frame[0] + r.origin.x, frame[1] + r.origin.y, r.size.width, r.size.height]).collect();
             let picture = move |png: Option<Vec<u8>>| png.map(|png| EmbedPicture { frame, visible, png });
             if let Some(map) = self.maps.borrow().get(&key) {
-                finish(picture(super::web::cached_png(&map.view)));
+                finish(picture(wheel_webkit::cached_png(&map.view)));
             } else if let Some((view, _)) = self.looks.borrow().get(&key) {
-                finish(picture(super::web::cached_png(view)));
+                finish(picture(wheel_webkit::cached_png(view)));
             } else if let Some(stream) = self.streams.borrow().get(&key) {
                 finish(picture(stream.png()));
             } else if let Some(video) = self.videos.borrow().get(&key) {
                 finish(picture(video.png()));
             } else if let Some(web) = Self::web_view(&slot) {
                 let finish = finish.clone();
-                super::web::snapshot_image(&web, None, move |r| finish(picture(r.ok().and_then(|i| super::web::image_png(&i)))));
+                wheel_webkit::snapshot_image(&web, None, move |r| finish(picture(r.ok().and_then(|i| wheel_webkit::image_png(&i)))));
             } else {
                 finish(None);
             }
@@ -725,12 +726,12 @@ impl Host for PaneHost {
         // A map draws through AppKit's cache, written at once.
         let slots = self.slots.borrow();
         for (key, map) in self.maps.borrow().iter().filter(|(k, _)| slots.get(*k).is_some_and(|s| !s.isHidden())) {
-            if let Some(png) = super::web::cached_png(&map.view) {
+            if let Some(png) = wheel_webkit::cached_png(&map.view) {
                 let _ = std::fs::write(format!("{directory}/{}-map.png", key.replace('/', "_")), png);
             }
         }
         for (key, (view, _)) in self.looks.borrow().iter().filter(|(k, _)| slots.get(*k).is_some_and(|s| !s.isHidden())) {
-            if let Some(png) = super::web::cached_png(view) {
+            if let Some(png) = wheel_webkit::cached_png(view) {
                 let _ = std::fs::write(format!("{directory}/{}-quicklook.png", key.replace('/', "_")), png);
             }
         }
