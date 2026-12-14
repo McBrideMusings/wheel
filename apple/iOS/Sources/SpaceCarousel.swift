@@ -13,6 +13,8 @@ struct SpaceCarousel: View {
     @State private var openTray: String?
     /// The panes list, in place of the page: the space's panes, then its agents. A page header's title opens it.
     @State private var panesOpen = false
+    /// The plugin view drawn over the whole window (ADR-0064), by address; none shows the space.
+    @State private var viewShown: String?
     /// The session overview, over the pages.
     @State private var overviewOpen = false
     /// The gear's Settings while it is open, a new sheet each time, so its opening page is its own.
@@ -21,6 +23,9 @@ struct SpaceCarousel: View {
     @State private var keyboardUp = false
     /// The pane on screen, set once a page change has closed the last page's keyboard: its picker may take it.
     @State private var keysPane: String?
+
+    /// The plugin views the open space offers.
+    private var spaceViews: [ViewInfo] { model.activeSpace.flatMap { model.views[$0.id] } ?? [] }
 
     var body: some View {
         GeometryReader { geo in
@@ -48,6 +53,7 @@ struct SpaceCarousel: View {
                                 Log.info("panes list: back")
                                 panesOpen = false
                             })
+                            ViewStrip(views: spaceViews, shown: nil) { viewShown = $0.address }
                             PanesList(model: model, panes: panes, shown: shownPane(pages: pages)) { id in
                                 Log.info("panes list: open \(id)")
                                 panesOpen = false
@@ -120,6 +126,13 @@ struct SpaceCarousel: View {
                         .padding(.bottom, Racks.Pill.bottom)
                         .frame(maxHeight: .infinity, alignment: .bottom)
                         .ignoresSafeArea([.container, .keyboard], edges: .bottom)
+                }
+            }
+            .overlay {
+                if let view = spaceViews.first(where: { $0.address == viewShown }), let space = model.activeSpace {
+                    ViewWindow(model: model, space: space.id, views: spaceViews, shown: view,
+                               open: { viewShown = $0.address }, close: { viewShown = nil })
+                        .background(Racks.Tone.bgPane.color.ignoresSafeArea())
                 }
             }
             .overlay {
@@ -728,6 +741,80 @@ struct ServerBehindNotice: View {
         .padding(12)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
         .accessibilityIdentifier("server behind")
+    }
+}
+
+/// The row of a space's plugin views: one chip each, the icon and title; the shown one is filled.
+private struct ViewStrip: View {
+    let views: [ViewInfo]
+    let shown: String?
+    let open: (ViewInfo) -> Void
+
+    var body: some View {
+        if !views.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: Racks.Space.gapSmall) {
+                    ForEach(views) { view in
+                        let on = view.address == shown
+                        Button { open(view) } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: view.icon)
+                                Text(view.title).lineLimit(1)
+                            }
+                            .racksFont(.headerSubtitle)
+                            .foregroundStyle(Racks.Tone.textPrimary.color)
+                            .padding(.horizontal, Racks.Space.gapLarge)
+                            .frame(minHeight: Racks.Chat.headerControl)
+                            .background((on ? Racks.Tone.surfaceSelected : Racks.Tone.surfaceControl).color, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(view.title)
+                        .accessibilityIdentifier("view \(view.id)")
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, Racks.Chat.headerSide)
+                .padding(.vertical, Racks.Space.gapSmall)
+            }
+            .accessibilityIdentifier("space views")
+        }
+    }
+}
+
+/// A plugin view over the whole window: the page of its script, with the strip that switches to another view and the
+/// back that returns to the space. The view's script and backend are its pane's: the page runs as a pane script does.
+private struct ViewWindow: View {
+    let model: PhoneModel
+    let space: String
+    let views: [ViewInfo]
+    let shown: ViewInfo
+    let open: (ViewInfo) -> Void
+    let close: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: Racks.Space.gapSmall) {
+                Button(action: close) {
+                    Image(systemName: "chevron.left").font(.system(size: Racks.Chat.backIcon, weight: .semibold))
+                        .frame(width: Racks.Chat.headerControl, height: Racks.Chat.headerControl)
+                        .racksControl(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Back")
+                .accessibilityIdentifier("view back")
+                ViewStrip(views: views, shown: shown.address, open: open)
+            }
+            .padding(.leading, Racks.Chat.headerSide)
+            .overlay(alignment: .bottom) { Racks.Tone.lineSeparator.color.frame(height: Racks.Chat.hairline) }
+            if let link = model.viewLink(for: shown, space: space) {
+                PluginPage(model: model, pane: shown.address, plugin: link.plugin)
+                    .id(shown.address)
+                    .accessibilityIdentifier("view page \(shown.id)")
+            } else {
+                ContentUnavailableView("No connection", systemImage: "wifi.slash").frame(maxHeight: .infinity)
+            }
+        }
+        .onAppear { Log.info("view \(shown.address) shown") }
     }
 }
 

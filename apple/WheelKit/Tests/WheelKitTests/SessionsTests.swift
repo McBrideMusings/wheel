@@ -10,7 +10,7 @@ struct SessionsTests {
         guard case let .spaces(_, sessions) = try ServerMsg.decode(spaces) else { Issue.record("wrong case"); return }
         #expect(sessions == [SessionInfo(id: "n1", name: "wheel", spaces: ["s1", "s2"])])
         let status = #"{"ev":"status","version":"x","log_path":"/l","uptime_secs":3,"terms":[],"agents":[],"sessions":[{"id":"n2","name":"games","spaces":[]}]}"#
-        guard case let .status(_, _, _, _, _, _, _, _, _, _, _, _, _, listed) = try ServerMsg.decode(status) else { Issue.record("wrong case"); return }
+        guard case let .status(_, _, _, _, _, _, _, _, _, _, _, _, _, listed, _) = try ServerMsg.decode(status) else { Issue.record("wrong case"); return }
         #expect(listed == [SessionInfo(id: "n2", name: "games", spaces: [])])
         guard case let .spaces(_, none) = try ServerMsg.decode(#"{"ev":"spaces","spaces":[]}"#) else { Issue.record("wrong case"); return }
         #expect(none.isEmpty, "a server that sends no sessions decodes as none")
