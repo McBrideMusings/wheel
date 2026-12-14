@@ -8460,6 +8460,7 @@ dependencies = [
  "wheel-luau",
  "wheel-plugin-view",
  "wheel-proto",
+ "wheel-views",
 ]
 
 [[package]]
@@ -8519,6 +8520,7 @@ dependencies = [
  "wheel-luau",
  "wheel-plugin-view",
  "wheel-proto",
+ "wheel-views",
 ]
 
 [[package]]
@@ -8573,6 +8575,15 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "webpki-roots 1.0.12",
+]
+
+[[package]]
+name = "wheel-views"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "wheel-gpui-core",
+ "wheel-plugin-view",
 ]
 
 [[package]]

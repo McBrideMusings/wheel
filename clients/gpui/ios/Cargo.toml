@@ -20,4 +20,5 @@ objc = "0.2"
 wheel-gpui-core = { path = "../core" }
 wheel-luau = { path = "../luau" }
 wheel-plugin-view = { path = "../plugin-view" }
+wheel-views = { path = "../views" }
 wheel-proto = { path = "../../../proto" }

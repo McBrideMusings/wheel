@@ -1,0 +1,409 @@
+//! The iPhone app: every kept wheeld's connection, what each holds (sessions, spaces, panes), and
+//! which screen shows: home (`home.rs`), a space's pages (`space.rs`), or pairing (`pair.rs`) while
+//! no server is kept. It reports what it shows to each wheeld as the window `phone` (ADR-0022).
+use futures::StreamExt as _;
+use gpui::{App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Window, WindowOptions, div, rgb};
+use gpui_component::Root;
+use std::{collections::HashMap, rc::Rc};
+use wheel_gpui_core::{
+    daemon::{self, Connection, Endpoint, Event, Outbox},
+    layout::{self, Layout, Leaf, Space},
+    racks, servers,
+};
+use wheel_plugin_view::{Control, ImageState, PluginHost, PluginHosts, Scoped, Symbols};
+use wheel_proto::{ClientMsg, ServerMsg};
+use wheel_views::tile::{TileSource, Tiles};
+
+/// The name this app pairs as, which `wheel remote devices` lists.
+pub const DEVICE_NAME: &str = "iPhone (GPUI)";
+/// The window name this app reports its view under.
+const WINDOW: &str = "phone";
+/// Pixels per point an iPhone draws at.
+pub const BACKING: f32 = 3.;
+
+/// One wheeld the app keeps: its connection and what it last said.
+pub struct Remote {
+    /// The server list's id, or `local` for a listener named at launch.
+    pub id: String,
+    pub label: String,
+    pub endpoint: Endpoint,
+    pub out: Outbox,
+    pub up: bool,
+    /// Why the link is down, while it is.
+    pub down: Option<String>,
+    pub layout: Layout,
+    /// `status.host`: the name it gives itself and its platform.
+    pub host_name: Option<String>,
+    pub platform: String,
+    /// Kept so its socket lives as long as the app.
+    _connection: Connection,
+}
+
+impl Remote {
+    pub fn name(&self) -> &str {
+        self.host_name.as_deref().unwrap_or(&self.label)
+    }
+    /// The SF Symbol that marks the server: a Mac or a rack.
+    pub fn icon(&self) -> &'static str {
+        if self.platform.starts_with("linux") { "server.rack" } else { "laptopcomputer" }
+    }
+    pub fn space(&self, id: &str) -> Option<&Space> {
+        self.layout.spaces.iter().find(|s| s.id == id)
+    }
+    pub(crate) fn send(&self, message: &ClientMsg) {
+        if self.up {
+            let _ = self.out.send(daemon::frame(message));
+        }
+    }
+}
+
+/// What the screen shows.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Route {
+    Home,
+    /// A space of server `server` (an index into `Phone::remotes`), on page `page`.
+    Space { server: usize, space: String, page: usize },
+}
+
+/// Which pane a launch opens: `WHEEL_IOS_SPACE` or the space holding `WHEEL_IOS_PANE`.
+#[derive(Clone, Debug, Default)]
+pub struct Start {
+    pub space: Option<String>,
+    pub pane: Option<String>,
+}
+
+pub struct Phone {
+    pub remotes: Vec<Remote>,
+    pub route: Route,
+    pub start: Start,
+    /// The pairing screen, while no server is kept or one is being added.
+    pub pair: Option<Entity<crate::pair::PairScreen>>,
+    /// Home's search field, while it shows.
+    pub search: Option<Entity<gpui_component::input::InputState>>,
+    /// Sessions folded on home, as `<server>/<session>`.
+    pub folded: std::collections::HashSet<String>,
+    /// A page swipe in progress: the horizontal distance so far, and whether it ended.
+    pub swipe: crate::space::Swipe,
+    /// A space asked for on home (its server and the request), opened once wheeld makes it.
+    pub opening: Option<(usize, u64)>,
+    pub plugins: PluginHosts<()>,
+    /// Which server each plugin host's key belongs to.
+    pub plugin_servers: HashMap<String, usize>,
+    pub controls: Rc<Scoped<Control>>,
+    pub symbols: Symbols,
+    pub tiles: Tiles,
+    pub images: ImageState,
+    pub next_req: u64,
+}
+
+impl Phone {
+    pub fn req(&mut self) -> u64 {
+        self.next_req += 1;
+        self.next_req
+    }
+
+    pub fn tile_source(&self) -> TileSource<'_> {
+        TileSource { symbols: &self.symbols, tiles: &self.tiles, raster: crate::symbols::symbol, backing: BACKING }
+    }
+
+    /// An SF Symbol drawn by UIKit, `size` points, in `color`.
+    pub fn symbol(&self, name: &str, size: f32, color: u32) -> gpui::AnyElement {
+        wheel_plugin_view::symbols::symbol(&self.symbols, crate::symbols::symbol, name, size, color).unwrap_or_else(|| div().into_any_element())
+    }
+
+    /// The panes a space's pages show, in order: the grid's, then each popped tree's.
+    pub fn pages(space: &Space) -> Vec<Leaf> {
+        space.shown().cloned().collect()
+    }
+
+    /// Show `route`, and tell the server what the phone now shows.
+    pub fn show(&mut self, route: Route, cx: &mut Context<Self>) {
+        log::info!("wheel-ios: show {route:?}");
+        self.swipe = Default::default();
+        self.route = route;
+        self.report_view();
+        self.sync_plugins();
+        cx.notify();
+    }
+
+    /// `view` to every server: the shown one names its space and pane, the others nothing.
+    fn report_view(&self) {
+        for (i, remote) in self.remotes.iter().enumerate() {
+            let (session, space, pane) = match &self.route {
+                Route::Space { server, space, page } if *server == i => {
+                    let pane = remote.space(space).and_then(|s| Self::pages(s).get(*page).map(|l| l.id.clone()));
+                    let session = remote.layout.sessions.iter().find(|s| s.spaces.contains(space)).map(|s| s.id.clone());
+                    (session, Some(space.clone()), pane)
+                }
+                _ => (None, None, None),
+            };
+            remote.send(&ClientMsg::View { req: None, window: WINDOW.into(), session, space, pane });
+        }
+    }
+
+    /// The pane the screen shows now, with its server.
+    pub fn shown_pane(&self) -> Option<(usize, Leaf)> {
+        let Route::Space { server, space, page } = &self.route else { return None };
+        let space = self.remotes.get(*server)?.space(space)?;
+        Some((*server, Self::pages(space).get(*page)?.clone()))
+    }
+
+    /// Hosts for the plugin panes the screen shows and its neighbours, and none for the rest.
+    pub fn sync_plugins(&mut self) {
+        let mut wanted = vec![];
+        if let Route::Space { server, space, page } = &self.route
+            && let Some(space) = self.remotes.get(*server).and_then(|r| r.space(space))
+        {
+            let pages = Self::pages(space);
+            for i in page.saturating_sub(1)..(*page + 2).min(pages.len()) {
+                if pages[i].kind == "plugin" {
+                    wanted.push((*server, pages[i].id.clone()));
+                }
+            }
+        }
+        let keys: Vec<String> = wanted.iter().map(|(s, p)| plugin_key(*s, p)).collect();
+        let gone: Vec<String> = self.plugins.keys().filter(|k| !keys.contains(k)).cloned().collect();
+        for key in gone {
+            self.drop_plugin(&key);
+        }
+        for (server, pane) in wanted {
+            let key = plugin_key(server, &pane);
+            if !self.plugins.contains_key(&key) {
+                self.plugins.insert(key.clone(), PluginHost::default());
+                self.plugin_servers.insert(key.clone(), server);
+                self.request_source(&key);
+            }
+        }
+    }
+
+    fn on_event(&mut self, server: usize, event: Event, cx: &mut Context<Self>) {
+        let Some(remote) = self.remotes.get_mut(server) else { return };
+        match event {
+            Event::Up(_) => {
+                remote.up = true;
+                remote.down = None;
+                log::info!("wheel-ios: {} is up", remote.label);
+                self.report_view();
+                self.plugins_up(server);
+            }
+            Event::Down(reason) => {
+                log::info!("wheel-ios: {} is down: {reason}", remote.label);
+                remote.up = false;
+                remote.down = Some(reason);
+                self.plugins_down(server);
+            }
+            Event::Incompatible { server: theirs, client } => {
+                remote.up = false;
+                remote.down = Some(if theirs > client { "wheeld is newer than this app".into() } else { "wheeld is older than this app".into() });
+            }
+            Event::Message(message) => self.on_message(server, &message),
+            Event::Refused { op } => log::error!("wheel-ios: wheeld does not offer {op}"),
+            Event::DrawAlone { .. } => {}
+        }
+        cx.notify();
+    }
+
+    fn on_message(&mut self, server: usize, message: &ServerMsg) {
+        let remote = &mut self.remotes[server];
+        if let Some(fresh) = layout::parse_layout(message) {
+            if let ServerMsg::Status { host, .. } = message {
+                remote.host_name = Some(host.name.clone()).filter(|n| !n.is_empty());
+                remote.platform = host.platform.clone();
+            }
+            // A `status` reply carries every status; a `spaces` broadcast carries none.
+            let mut fresh = fresh;
+            if !matches!(message, ServerMsg::Status { .. }) {
+                fresh.keep_statuses(&remote.layout.spaces);
+            }
+            remote.layout = fresh;
+            self.open_start(server);
+            self.keep_route();
+            self.sync_plugins();
+            return;
+        }
+        match message {
+            ServerMsg::Created { req, id, .. } if self.opening == Some((server, *req)) => {
+                self.opening = None;
+                self.start = Start { space: Some(id.clone()), pane: None };
+                self.open_start(server);
+                self.sync_plugins();
+            }
+            ServerMsg::StatusChanged { space, pane, status, space_status } => {
+                layout::apply_status(&mut remote.layout.spaces, space, pane.as_deref(), status.clone(), space_status.clone());
+            }
+            _ => self.on_plugin_message(server, message),
+        }
+    }
+
+    /// The launch's space or pane, once its server lists it.
+    fn open_start(&mut self, server: usize) {
+        let remote = &self.remotes[server];
+        let found = match (&self.start.space, &self.start.pane) {
+            (_, Some(pane)) => remote.layout.spaces.iter().find_map(|s| Self::pages(s).iter().position(|l| &l.id == pane).map(|i| (s.id.clone(), i))),
+            (Some(space), None) => remote.space(space).map(|s| (s.id.clone(), 0)),
+            (None, None) => return,
+        };
+        if let Some((space, page)) = found {
+            self.start = Start::default();
+            self.route = Route::Space { server, space, page };
+            self.report_view();
+        }
+    }
+
+    /// A shown space that closed returns home; a page past the last pane moves to the last.
+    fn keep_route(&mut self) {
+        if let Route::Space { server, space, page } = &mut self.route {
+            match self.remotes.get(*server).and_then(|r| r.space(space)) {
+                None => self.route = Route::Home,
+                Some(s) => {
+                    let n = Self::pages(s).len();
+                    if *page >= n {
+                        *page = n.saturating_sub(1);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Connect to `endpoint` and keep it as a server of this app.
+    pub fn add_remote(&mut self, id: String, label: String, endpoint: Endpoint, cx: &mut Context<Self>) {
+        log::info!("wheel-ios: connecting to {label} ({})", endpoint.server());
+        let connection = Connection::open(endpoint.clone());
+        let (out, mut events) = connection.subscribe();
+        let index = self.remotes.len();
+        self.remotes.push(Remote { id, label, endpoint, out, up: false, down: Some("connecting".into()), layout: Layout::default(), host_name: None, platform: String::new(), _connection: connection });
+        cx.spawn(async move |this, cx| {
+            while let Some(event) = events.next().await {
+                if this.update(cx, |phone: &mut Phone, cx| phone.on_event(index, event, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Open the pairing screen (with no server kept, it is the whole app).
+    pub fn open_pairing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let phone = cx.entity().downgrade();
+        self.pair = Some(cx.new(|cx| crate::pair::PairScreen::new(phone, window, cx)));
+        cx.notify();
+    }
+
+    /// The pairing screen paired: keep the server and close the screen.
+    pub fn paired(&mut self, server: servers::Server, cx: &mut Context<Self>) {
+        self.pair = None;
+        if self.remotes.iter().any(|r| r.id == server.id) {
+            return cx.notify();
+        }
+        match servers::endpoint(&server, None) {
+            Ok(endpoint) => self.add_remote(server.id.clone(), server.label.clone(), endpoint, cx),
+            Err(e) => log::error!("wheel-ios: no endpoint for {}: {e:#}", server.label),
+        }
+        cx.notify();
+    }
+}
+
+/// A plugin host's key: its server's index and the pane's id, so two servers' `p1` differ.
+pub fn plugin_key(server: usize, pane: &str) -> String {
+    format!("{server}/{pane}")
+}
+
+/// The pane id inside a plugin host's key.
+pub fn key_pane(key: &str) -> &str {
+    key.split_once('/').map_or(key, |(_, p)| p)
+}
+
+impl Render for Phone {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.controls.enter(wheel_plugin_view::scoped::SHELL);
+        let screen = if let Some(pair) = &self.pair {
+            pair.clone().into_any_element()
+        } else {
+            match self.route.clone() {
+                Route::Home => self.home(window, cx).into_any_element(),
+                Route::Space { server, space, page } => self.space_screen(server, &space, page, window, cx).into_any_element(),
+            }
+        };
+        self.ask_images(cx);
+        div().size_full().bg(rgb(racks::BG_LIST)).text_color(rgb(racks::TEXT_PRIMARY)).child(screen)
+    }
+}
+
+/// Opens the app's window: the kept servers connect, a pairing code (`WHEEL_IOS_PAIR`) or a local
+/// listener (`WHEEL_IOS_URL`, `WHEEL_IOS_TOKEN`) adds one, and with none the pairing screen shows.
+pub fn open(cx: &mut App, start: Start, pair: Option<String>, local: Option<(String, String)>) {
+    wheel_plugin_view::init(cx);
+    gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
+    cx.spawn(async move |cx| {
+        let found = cx.background_spawn(async move { kept_endpoints(pair, local) }).await;
+        cx.update(|cx| show(cx, start, found))
+    })
+    .detach();
+}
+
+/// The servers to connect to, read (and paired) off the main thread: `(id, label, endpoint)`.
+fn kept_endpoints(pair: Option<String>, local: Option<(String, String)>) -> Vec<(String, String, Endpoint)> {
+    let mut out = vec![];
+    if let Some((url, token)) = local {
+        let dir = std::env::temp_dir().join("wheel");
+        let token_file = dir.join("token");
+        match std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&token_file, &token)).map_err(anyhow::Error::from).and_then(|()| Endpoint::new(&url, &token_file)) {
+            Ok(endpoint) => out.push(("local".into(), url, endpoint)),
+            Err(e) => log::error!("wheel-ios: local listener {url}: {e:#}"),
+        }
+    }
+    let file = servers::default_file();
+    if let Some(code) = pair {
+        match servers::pair(&file, &code, DEVICE_NAME, None) {
+            Ok(server) => log::info!("wheel-ios: paired with {} ({})", server.label, server.id),
+            Err(e) => log::error!("wheel-ios: pairing with the launch code: {e:#}"),
+        }
+    }
+    match servers::read(&file) {
+        Ok(list) => {
+            for server in list.iter().filter(|s| s.enabled) {
+                match servers::endpoint(server, None) {
+                    Ok(endpoint) => out.push((server.id.clone(), server.label.clone(), endpoint)),
+                    Err(e) => log::error!("wheel-ios: no endpoint for {}: {e:#}", server.label),
+                }
+            }
+        }
+        Err(e) => log::info!("wheel-ios: no server list at {}: {e:#}", file.display()),
+    }
+    out
+}
+
+fn show(cx: &mut App, start: Start, found: Vec<(String, String, Endpoint)>) {
+    cx.open_window(WindowOptions::default(), move |window, cx| {
+        let phone = cx.new(|cx: &mut Context<Phone>| {
+            let mut phone = Phone {
+                remotes: vec![],
+                route: Route::Home,
+                start,
+                pair: None,
+                search: None,
+                folded: Default::default(),
+                swipe: Default::default(),
+                opening: None,
+                plugins: PluginHosts::default(),
+                plugin_servers: HashMap::new(),
+                controls: Rc::default(),
+                symbols: Default::default(),
+                tiles: Default::default(),
+                images: ImageState::default(),
+                next_req: 0,
+            };
+            for (id, label, endpoint) in found {
+                phone.add_remote(id, label, endpoint, cx);
+            }
+            if phone.remotes.is_empty() {
+                phone.open_pairing(window, cx);
+            }
+            phone
+        });
+        cx.new(|cx| Root::new(phone, window, cx))
+    })
+    .map(|_| ())
+    .unwrap_or_else(|e| log::error!("wheel-ios: open the window: {e:#}"));
+    cx.activate(true);
+}

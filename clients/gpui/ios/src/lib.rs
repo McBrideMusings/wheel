@@ -4,19 +4,22 @@
 // objc 0.2's msg_send! checks a `cargo-clippy` feature this crate does not declare.
 #![allow(unexpected_cfgs)]
 
+mod app;
 mod demo;
+mod home;
+mod pair;
 mod plugin;
+mod space;
 mod symbols;
 
 use std::time::Duration;
 
-/// What the launch environment asks for. `WHEEL_IOS_SCREEN=text_input` opens the text input lab,
-/// and `WHEEL_IOS_TYPE=<text>` then types `<text>` into its field through UIKit.
-/// `WHEEL_IOS_SCREEN=plugin` shows plugin pane `WHEEL_IOS_PANE` of a wheeld: the one at
-/// `WHEEL_IOS_URL` (`ws://host:port/ws`) with token `WHEEL_IOS_TOKEN`; else the one whose pairing
-/// code (`wheel remote pair`) is `WHEEL_IOS_PAIR`, paired and kept; else the first one kept.
-/// The pane is kept too, so a launch from the home screen, which sets no variables, shows it again;
-/// with none kept it opens the text input lab.
+/// What the launch environment asks for. With no `WHEEL_IOS_SCREEN` the app opens: home, or the
+/// space `WHEEL_IOS_SPACE` names, or the space holding pane `WHEEL_IOS_PANE`. `WHEEL_IOS_PAIR`
+/// pairs with the wheeld whose code (`wheel remote pair`) it is and keeps it; `WHEEL_IOS_URL`
+/// (`ws://host:port/ws`) with `WHEEL_IOS_TOKEN` adds a local listener for this launch.
+/// `WHEEL_IOS_SCREEN=text_input` opens the text input lab, and `WHEEL_IOS_TYPE=<text>` then types
+/// `<text>` into its field through UIKit.
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }
@@ -25,28 +28,16 @@ fn env(name: &str) -> Option<String> {
 #[unsafe(no_mangle)]
 pub extern "C" fn wheel_ios_start() {
     gpui_ios::init_logging("com.piercemakes.wheel.gpui");
-    let kept = plugin::kept_pane();
-    let screen = env("WHEEL_IOS_SCREEN").unwrap_or_else(|| {
-        if kept.is_some() { "plugin" } else { "text_input" }.into()
-    });
+    let screen = env("WHEEL_IOS_SCREEN").unwrap_or_else(|| "app".into());
     let typed = env("WHEEL_IOS_TYPE");
     log::info!("wheel-ios: starting screen {screen}");
     gpui_ios::launch(move |cx| match screen.as_str() {
         "text_input" => demo::open(cx, typed),
-        "plugin" => match env("WHEEL_IOS_PANE").or(kept) {
-            Some(pane) => {
-                plugin::keep_pane(&pane);
-                let server = match (env("WHEEL_IOS_URL"), env("WHEEL_IOS_TOKEN")) {
-                    (Some(url), Some(token)) => plugin::Server::Local { url, token },
-                    _ => match env("WHEEL_IOS_PAIR") {
-                        Some(code) => plugin::Server::Pair(code),
-                        None => plugin::Server::Kept,
-                    },
-                };
-                plugin::open(cx, plugin::Target { server, pane })
-            }
-            None => log::error!("wheel-ios: the plugin screen needs WHEEL_IOS_PANE"),
-        },
+        "app" => {
+            let start = app::Start { space: env("WHEEL_IOS_SPACE"), pane: env("WHEEL_IOS_PANE") };
+            let local = env("WHEEL_IOS_URL").zip(env("WHEEL_IOS_TOKEN"));
+            app::open(cx, start, env("WHEEL_IOS_PAIR"), local)
+        }
         other => log::error!("wheel-ios: no screen named {other}"),
     });
 }
