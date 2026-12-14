@@ -1,5 +1,6 @@
-//! SF Symbols as images the platform draws, cached by name, size and colour, and the named colours
-//! a page may give one.
+//! Icons as images, cached by name, size and colour: a Lucide icon (by its own name or the SF Symbol
+//! or Material name that maps to it, `wheel_gpui_core::icons`) drawn from its SVG on every platform,
+//! else an SF Symbol the platform draws; and the named colours a page may give one.
 use gpui::{Image, ImageFormat, ImageSource, img, prelude::*, px};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -44,6 +45,9 @@ pub fn symbol_image(cache: &Symbols, raster: Raster, name: &str, size: f32, colo
     let mut cache = cache.borrow_mut();
     let channel = |shift: u32| f64::from((color >> shift) & 255) / 255.;
     cache.entry(key).or_insert_with(|| {
+        if let Some(svg) = wheel_gpui_core::icons::svg(name, size, color) {
+            return Some((Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes())), size, size));
+        }
         raster(name, f64::from(size), [channel(16), channel(8), channel(0), 1.])
             .map(|(png, w, h)| (Arc::new(Image::from_bytes(ImageFormat::Png, png)), w as f32, h as f32))
     }).clone()
