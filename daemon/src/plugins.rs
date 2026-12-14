@@ -15,7 +15,7 @@ use notify::{EventKind, RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use wheel_proto::{
-    BackendInfo, BackendState, BackendTransport, PluginInfo, PluginPaneInfo, PluginScope, PluginViewInfo,
+    AgentActionInfo, BackendInfo, BackendState, BackendTransport, PluginInfo, PluginPaneInfo, PluginScope, PluginViewInfo,
     ServerMsg, ViewInfo,
 };
 
@@ -126,6 +126,9 @@ struct RawManifest {
 struct RawAgent {
     #[serde(default)]
     actions: Vec<String>,
+    /// One text per granted action: when to use it and the shape of its arguments.
+    #[serde(default)]
+    help: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -147,8 +150,8 @@ pub(crate) struct Manifest {
     pub panes: Vec<PluginPaneInfo>,
     pub views: Vec<PluginViewInfo>,
     pub backend: Option<BackendInfo>,
-    /// `[agent] actions`: the actions, by their own names, any agent pane may invoke.
-    pub agent_actions: Vec<String>,
+    /// `[agent] actions` with their `[agent.help]`: the actions, by their own names, any agent pane may invoke.
+    pub agent_actions: Vec<AgentActionInfo>,
 }
 
 #[derive(serde::Deserialize)]
@@ -339,14 +342,27 @@ pub(crate) fn parse_manifest(text: &str) -> Result<Manifest, String> {
         }
         (None, false) => None,
     };
-    let agent_actions = raw.agent.map(|a| a.actions).unwrap_or_default();
-    if let Some(bad) = agent_actions.iter().find(|a| a.is_empty() || a.contains('.')) {
+    let (agent_names, mut agent_help) = raw.agent.map(|a| (a.actions, a.help)).unwrap_or_default();
+    if let Some(bad) = agent_names.iter().find(|a| a.is_empty() || a.contains('.')) {
         return Err(format!(
             "{MANIFEST}: [agent] action {bad:?} is not one action name (no plugin prefix, no dot)"
         ));
     }
-    if !agent_actions.is_empty() && backend.is_none() {
+    if !agent_names.is_empty() && backend.is_none() {
         return Err(format!("{MANIFEST}: [agent] actions need a [backend] or a [commands] table"));
+    }
+    let mut agent_actions: Vec<AgentActionInfo> = Vec::new();
+    for name in agent_names {
+        if agent_actions.iter().any(|a| a.name == name) {
+            return Err(format!("{MANIFEST}: [agent] action {name:?} is listed twice"));
+        }
+        match agent_help.remove(&name).filter(|h| !h.trim().is_empty()) {
+            Some(help) => agent_actions.push(AgentActionInfo { name, help }),
+            None => return Err(format!("{MANIFEST}: [agent] action {name:?} has no text under [agent.help]")),
+        }
+    }
+    if let Some(stray) = agent_help.keys().next() {
+        return Err(format!("{MANIFEST}: [agent.help] {stray:?} is not in [agent] actions"));
     }
     Ok(Manifest {
         id: raw.plugin.id,
@@ -1351,13 +1367,22 @@ actions = ["go"]
     #[test]
     fn agent_actions_are_read_and_checked() {
         let base = "[plugin]\nid=\"x\"\nversion=\"1\"\n[backend]\ncommand=\"b\"\n";
-        let m = parse_manifest(&format!("{base}[agent]\nactions=[\"post\"]\n")).unwrap();
-        assert_eq!(m.agent_actions, vec!["post".to_string()]);
+        let m = parse_manifest(&format!("{base}[agent]\nactions=[\"post\"]\n[agent.help]\npost=\"Post a note. Args: {{text}}\"\n")).unwrap();
+        assert_eq!(m.agent_actions, vec![AgentActionInfo { name: "post".into(), help: "Post a note. Args: {text}".into() }]);
         assert!(parse_manifest(base).unwrap().agent_actions.is_empty());
-        let dotted = parse_manifest(&format!("{base}[agent]\nactions=[\"x.post\"]\n")).unwrap_err();
+        let help = "[agent.help]\npost=\"p\"\n";
+        let dotted = parse_manifest(&format!("{base}[agent]\nactions=[\"x.post\"]\n{help}")).unwrap_err();
         assert!(dotted.contains("not one action name"), "{dotted}");
-        assert!(parse_manifest(&format!("{base}[agent]\nactoins=[\"post\"]\n")).is_err(), "unknown key");
-        let no_backend = parse_manifest("[plugin]\nid=\"x\"\nversion=\"1\"\n[agent]\nactions=[\"post\"]\n").unwrap_err();
+        assert!(parse_manifest(&format!("{base}[agent]\nactoins=[\"post\"]\n{help}")).is_err(), "unknown key");
+        let unhelped = parse_manifest(&format!("{base}[agent]\nactions=[\"post\"]\n")).unwrap_err();
+        assert!(unhelped.contains("no text under [agent.help]"), "{unhelped}");
+        let blank = parse_manifest(&format!("{base}[agent]\nactions=[\"post\"]\n[agent.help]\npost=\" \"\n")).unwrap_err();
+        assert!(blank.contains("no text under [agent.help]"), "{blank}");
+        let twice = parse_manifest(&format!("{base}[agent]\nactions=[\"post\",\"post\"]\n{help}")).unwrap_err();
+        assert!(twice.contains("listed twice"), "{twice}");
+        let stray = parse_manifest(&format!("{base}[agent]\nactions=[\"post\"]\n[agent.help]\npost=\"p\"\npsot=\"q\"\n")).unwrap_err();
+        assert!(stray.contains("not in [agent] actions"), "{stray}");
+        let no_backend = parse_manifest("[plugin]\nid=\"x\"\nversion=\"1\"\n[agent]\nactions=[\"post\"]\n[agent.help]\npost=\"p\"\n").unwrap_err();
         assert!(no_backend.contains("need a [backend]"), "{no_backend}");
     }
 

@@ -5772,6 +5772,10 @@ async fn plugin_ls(conn: &mut Conn, space: Option<String>, json: bool) -> Result
                 println!("    error: {error}");
             }
         }
+        for action in &plugin.agent_actions {
+            // A help text may span lines; indent the rest so none reads as a plugin of its own.
+            println!("  agent: {}.{} — {}", plugin.id, action.name, action.help.trim().replace('\n', "\n    "));
+        }
         for pane in &plugin.panes {
             println!("  {}\t{}\t{}", pane.id, pane.title, pane.script);
         }

@@ -47,7 +47,7 @@ pub const DEFAULT_INSTANCE: &str = "wheel";
 /// The protocol this build speaks, which `status` reports as `protocol` (1 when absent): a label
 /// for logs and reports. No client decides anything from it; what a client may send is the
 /// server's `ops`, and whether it can connect is `compat` (ADR-0050).
-pub const PROTOCOL_VERSION: u32 = 55;
+pub const PROTOCOL_VERSION: u32 = 56;
 
 /// The largest file `PUT /uploads/<pane>/<name>` takes (protocol 3): 100 MB.
 pub const UPLOAD_MAX_BYTES: u64 = 100 << 20;
@@ -287,6 +287,14 @@ pub struct FsEntry {
     pub modified: Option<u64>,
 }
 
+/// An action an agent pane may invoke: its own name in the package's backend, and the text that
+/// says when to use it and what arguments it takes.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AgentActionInfo {
+    pub name: String,
+    pub help: String,
+}
+
 /// A plugin package as `plugin_ls` lists it: its manifest (`wheel-plugin.toml`) read off disk.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PluginInfo {
@@ -303,10 +311,10 @@ pub struct PluginInfo {
     /// The manifest's `[backend]` and the state of its process; None for a package without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<BackendInfo>,
-    /// The manifest's `[agent] actions`: the actions, by their own names, any agent pane may
-    /// invoke with `plugin_action` (ADR-0045).
+    /// The manifest's `[agent] actions`, each with its `[agent.help]` text: the actions, by their
+    /// own names, any agent pane may invoke with `plugin_action` (ADR-0045). `PROTOCOL_VERSION` 56.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub agent_actions: Vec<String>,
+    pub agent_actions: Vec<AgentActionInfo>,
     /// Why the manifest could not be read; the package then lists no panes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,

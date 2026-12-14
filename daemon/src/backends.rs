@@ -2337,10 +2337,10 @@ impl AppState {
         if ctx.agent {
             if let Some((plugin, name)) = action.split_once('.').filter(|(p, _)| *p != "wheel") {
                 if let Ok(package) = self.resolve_plugin(&ctx.cwd, plugin).await {
-                    if package.info.agent_actions.iter().any(|a| a == name) {
+                    if package.info.agent_actions.iter().any(|a| a.name == name) {
                         return Ok(true);
                     }
-                    granted_to_agents = package.info.agent_actions.iter().map(|a| format!("{plugin}.{a}")).collect();
+                    granted_to_agents = package.info.agent_actions.iter().map(|a| format!("{plugin}.{}", a.name)).collect();
                 }
             }
         }

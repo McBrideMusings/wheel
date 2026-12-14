@@ -4,4 +4,6 @@ A plugin's `wheel-plugin.toml` may hold `[agent] actions = ["<name>", ...]`: the
 
 `[agent] actions` names only actions of the package's own backend: an entry with a dot, an unknown key in `[agent]`, or `[agent]` in a package with no `[backend]` or `[commands]` is refused, and `plugin ls` shows the package's error. No `wheel.*` action and no other plugin's action can be granted to agents this way.
 
+Each granted action carries one text under `[agent.help]`, named for it, that says when to use it and what arguments it takes. An action with no text or an empty one, a text for an action that is not granted, or an action listed twice is refused, and `plugin ls` shows the package's error. `plugin ls` prints each grant with its text, so an agent learns what it may call by running it.
+
 This is the base capability the turn feed (`plugins/turn-feed`) needs to take posts from agents, added for every plugin under ADR-0043: a runner, a tracker or a review plugin takes input from agents the same way, and a plugin that wants none declares none.
