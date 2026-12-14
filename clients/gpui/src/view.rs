@@ -2657,7 +2657,7 @@ impl Client {
                 if self.opened.get(&p.leaf.id) != Some(&kind) {
                     match p.leaf.kind.as_str() {
                         "browser" => self.native.open_browser(&p.leaf.id, p.leaf.url.as_deref().unwrap_or("about:blank"), self.daemon_is_remote()),
-                        _ => self.native.open_artifact(&p.leaf.id, &p.leaf.label, scope, self.space_id.as_deref(), &cwd, &self.endpoint.ws),
+                        _ => self.native.open_artifact(&p.leaf.id, &p.leaf.label, scope, self.space_id.as_deref(), &cwd, &self.endpoint.daemon()),
                     }
                     wheel_gpui_core::applog::info(wheel_gpui_core::applog::area::UI, &format!("pane {}: native {} view opened at {:?}", p.leaf.id, p.leaf.kind, rect));
                     self.opened.insert(p.leaf.id.clone(), kind);

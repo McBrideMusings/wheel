@@ -20,7 +20,7 @@ use objc2_foundation::{NSData, NSDictionary, NSError, NSKeyValueChangeKey, NSKey
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
-use wheel_gpui_core::native::{BrowserEvent, Frame, Media};
+use wheel_gpui_core::native::{BrowserEvent, Frame, Daemon};
 
 /// The player's properties the observer hears change: the item's readiness, and the player's rate (play, pause, the end).
 const ITEM_KEYS: [&str; 1] = ["status"];
@@ -31,7 +31,7 @@ const CHUNK: u64 = 1 << 20;
 
 struct Source {
     path: String,
-    media: Media,
+    media: Daemon,
 }
 
 define_class!(
@@ -213,7 +213,7 @@ pub struct VideoEmbed {
     output: Retained<AVPlayerItemVideoOutput>,
     // AVFoundation holds its delegate weakly.
     _loader: Option<Retained<Loader>>,
-    shown: (String, Option<Media>),
+    shown: (String, Option<Daemon>),
     observer: Retained<Observer>,
     time_observer: Retained<AnyObject>,
     /// The page's `controls` and `seek` as last applied.
@@ -223,7 +223,7 @@ pub struct VideoEmbed {
 impl VideoEmbed {
     /// A player for `url`: a web address, or with `media` a file on that wheeld's machine. Its
     /// playback goes to `frames` as embed `key`'s.
-    pub fn new(url: &str, media: Option<&Media>, key: &str, frames: UnboundedSender<Frame>, frame: objc2_foundation::NSRect, mtm: MainThreadMarker) -> Option<Self> {
+    pub fn new(url: &str, media: Option<&Daemon>, key: &str, frames: UnboundedSender<Frame>, frame: objc2_foundation::NSRect, mtm: MainThreadMarker) -> Option<Self> {
         // A custom scheme is what makes AVFoundation ask the loader.
         let address = match media {
             Some(_) => "wheel-file:///video".to_owned(),
@@ -291,7 +291,7 @@ impl VideoEmbed {
         self.applied = (controls, seek);
     }
 
-    pub fn shows(&self, url: &str, media: Option<&Media>) -> bool {
+    pub fn shows(&self, url: &str, media: Option<&Daemon>) -> bool {
         self.shown.0 == url && self.shown.1.as_ref() == media
     }
 

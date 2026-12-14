@@ -1,18 +1,17 @@
 //! The `wheel-page` scheme an artifact's page is opened under (ADR-0048): each request the page
 //! makes is fetched from wheeld with the token in a header, for the pane's own folder only, and
 //! handed to WebKit as the scheme task's answer. The page's origin is the scheme and a fixed host,
-//! so its storage stays with it when wheeld comes back on another port.
+//! so its storage stays with it when wheeld comes back on another port. A request goes over the
+//! same connection the app's socket makes (`Daemon::send`): plain on this machine, TLS trusting
+//! only the pinned certificate to another, which URLSession's App Transport Security would refuse.
 use crate::main_thread;
+use dispatch2::DispatchQueue;
 use objc2::{
-    AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message as _, define_class, msg_send,
+    AllocAnyThread, DefinedClass, MainThreadOnly, Message as _, define_class, msg_send,
     rc::{Retained, Weak as ObjcWeak},
     runtime::{NSObject, NSObjectProtocol, ProtocolObject},
 };
-use objc2_foundation::{
-    NSData, NSDictionary, NSError, NSHTTPURLResponse, NSInputStream, NSMutableURLRequest, NSOperationQueue, NSString, NSURL, NSURLRequestCachePolicy,
-    NSURLResponse, NSURLSession, NSURLSessionConfiguration, NSURLSessionDataDelegate, NSURLSessionDataTask, NSURLSessionDelegate,
-    NSURLSessionResponseDisposition, NSURLSessionTask, NSURLSessionTaskDelegate,
-};
+use objc2_foundation::{NSData, NSDictionary, NSError, NSHTTPURLResponse, NSInputStream, NSString, NSURL};
 use crate::platform::WKWebView;
 use objc2_web_kit::{WKURLSchemeHandler, WKURLSchemeTask};
 use std::{
@@ -20,7 +19,8 @@ use std::{
     collections::{HashMap, VecDeque},
     rc::Weak,
 };
-use wheel_gpui_core::artifact_page;
+use wheel_gpui_core::{artifact_page, native::Daemon};
+use wheel_proto::fetch::{PageRequest, Stop, Streamed};
 
 use crate::pages::Pages;
 
@@ -37,10 +37,12 @@ struct Gate {
 }
 thread_local! {
     static GATE: RefCell<Gate> = const { RefCell::new(Gate { free: LIMIT, waiting: VecDeque::new() }) };
-    /// Every live handler by the id its session's delegate carries.
+    /// Every live handler by its id, which a fetch's events carry back to the main queue.
     static SCHEMES: RefCell<HashMap<usize, ObjcWeak<PageScheme>>> = RefCell::default();
 }
 static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+/// Each request's serial: WebKit may start a new task at a stopped one's address, and a late event of the old fetch must not reach it.
+static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// Hand the place a finished request held to the next one still waiting, or free it.
 fn leave() {
@@ -65,14 +67,16 @@ struct Request {
     /// The page address WebKit asked for, the answer's URL.
     page: Retained<NSURL>,
     /// What goes to wheeld once the request has its turn.
-    sent: Retained<NSMutableURLRequest>,
+    sent: PageRequest,
+    serial: u64,
     /// The page's event stream (or any `text/event-stream`), handed over as it arrives and never gated.
     streaming: bool,
     /// The main frame's document, whose status the pane reports.
     document: bool,
-    /// The session task fetching it, once started; a gated one holds a place until it ends.
-    fetch: Option<Retained<NSURLSessionDataTask>>,
-    answer: Option<Retained<NSURLResponse>>,
+    /// Ends the fetch, once started; a gated one holds a place until it ends.
+    fetch: Option<Stop>,
+    /// wheeld's status and headers, once they came.
+    answer: Option<(u16, Vec<(String, String)>)>,
     /// A whole body held until it ends, or a stream's bytes after its last newline.
     held: Vec<u8>,
 }
@@ -83,17 +87,16 @@ pub struct SchemeIvars {
     pane: String,
     /// The page's folder: `/artifacts/<folder>/` is all it may reach.
     folder: String,
+    /// The wheeld the page is read from.
+    daemon: Daemon,
     pages: Weak<Pages>,
-    session: RefCell<Option<Retained<NSURLSession>>>,
     requests: RefCell<HashMap<usize, Request>>,
-    /// Each session task's request, by its task identifier.
-    fetches: RefCell<HashMap<usize, usize>>,
     /// `close` ran: the web view is going away, and a request it still starts is refused.
     closed: Cell<bool>,
 }
 
 define_class!(
-    /// One artifact pane's `wheel-page` handler and the URLSession delegate that fetches its requests.
+    /// One artifact pane's `wheel-page` handler.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "WheelPageScheme"]
@@ -115,53 +118,21 @@ define_class!(
     }
 );
 
-define_class!(
-    /// A handler's URLSession delegate. URLSession wants a delegate any thread may hold, so it carries
-    /// only its handler's id; its session calls it on the main queue, where the handler lives.
-    #[unsafe(super(NSObject))]
-    #[name = "WheelPageFetch"]
-    #[ivars = usize]
-    struct PageFetch;
+/// What a fetch thread hands back to the main queue for request `key` (serial `serial`) of handler `id`.
+enum Event {
+    Streamed(Streamed),
+    Ended(Option<String>),
+}
 
-    unsafe impl NSObjectProtocol for PageFetch {}
-    unsafe impl NSURLSessionDelegate for PageFetch {}
-    unsafe impl NSURLSessionTaskDelegate for PageFetch {
-        #[unsafe(method(URLSession:task:didCompleteWithError:))]
-        fn did_complete(&self, _session: &NSURLSession, fetch: &NSURLSessionTask, error: Option<&NSError>) {
-            if let Some(h) = self.handler() {
-                h.completed(fetch.taskIdentifier(), error);
-            }
+fn post(id: usize, key: usize, serial: u64, event: Event) {
+    DispatchQueue::main().exec_async(move || {
+        let Some(h) = SCHEMES.with_borrow(|m| m.get(&id).and_then(ObjcWeak::load)) else { return };
+        match event {
+            Event::Streamed(Streamed::Head { status, headers }) => h.answered(key, serial, status, headers),
+            Event::Streamed(Streamed::Chunk(data)) => h.received(key, serial, &data),
+            Event::Ended(error) => h.completed(key, serial, error),
         }
-    }
-    unsafe impl NSURLSessionDataDelegate for PageFetch {
-        #[unsafe(method(URLSession:dataTask:didReceiveResponse:completionHandler:))]
-        fn did_receive_response(&self, _session: &NSURLSession, fetch: &NSURLSessionDataTask, response: &NSURLResponse, handler: &block2::DynBlock<dyn Fn(NSURLSessionResponseDisposition)>) {
-            handler.call((NSURLSessionResponseDisposition::Allow,));
-            if let Some(h) = self.handler() {
-                h.answered(fetch.taskIdentifier(), response);
-            }
-        }
-
-        #[unsafe(method(URLSession:dataTask:didReceiveData:))]
-        fn did_receive_data(&self, _session: &NSURLSession, fetch: &NSURLSessionDataTask, data: &NSData) {
-            if let Some(h) = self.handler() {
-                h.received(fetch.taskIdentifier(), &data.to_vec());
-            }
-        }
-    }
-);
-
-impl PageFetch {
-    fn new(id: usize) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(id);
-        unsafe { msg_send![super(this), init] }
-    }
-
-    /// The handler, on the main queue its session calls back on; None anywhere else or once it is gone.
-    fn handler(&self) -> Option<Retained<PageScheme>> {
-        MainThreadMarker::new()?;
-        SCHEMES.with_borrow(|m| m.get(self.ivars()).and_then(ObjcWeak::load))
-    }
+    });
 }
 
 fn key_of(task: &ProtocolObject<dyn WKURLSchemeTask>) -> usize {
@@ -169,8 +140,9 @@ fn key_of(task: &ProtocolObject<dyn WKURLSchemeTask>) -> usize {
 }
 
 /// Headers the page's own request carries that wheeld must not see: any `Origin` makes it refuse
-/// the request as a browser's, and the token goes in its own header.
-const DROPPED: [&str; 5] = ["origin", "referer", "host", "cookie", "authorization"];
+/// the request as a browser's, the token goes in its own header, and the body must come
+/// uncompressed, since nothing here inflates it.
+const DROPPED: [&str; 7] = ["origin", "referer", "host", "cookie", "authorization", "accept-encoding", "content-length"];
 
 /// An `NSURLErrorDomain` error with `code` for a request refused here.
 fn url_error(code: isize) -> Retained<NSError> {
@@ -199,16 +171,15 @@ fn drain(stream: &NSInputStream) -> Vec<u8> {
 }
 
 impl PageScheme {
-    pub fn new(pane: &str, folder: &str, pages: Weak<Pages>) -> Retained<Self> {
+    pub fn new(pane: &str, folder: &str, daemon: Daemon, pages: Weak<Pages>) -> Retained<Self> {
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let this = main_thread().alloc::<Self>().set_ivars(SchemeIvars {
             id,
             pane: pane.to_owned(),
             folder: folder.to_owned(),
+            daemon,
             pages,
-            session: RefCell::default(),
             requests: RefCell::default(),
-            fetches: RefCell::default(),
             closed: Cell::new(false),
         });
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -222,28 +193,7 @@ impl PageScheme {
         }
     }
 
-    /// The session every request of this pane goes over: no cookie jar and no cache, since the token
-    /// travels in a header and a reload after a file changed must reach wheeld. Its delegate calls
-    /// come on the main queue.
-    fn session(&self) -> Retained<NSURLSession> {
-        if let Some(s) = self.ivars().session.borrow().clone() {
-            return s;
-        }
-        let config = NSURLSessionConfiguration::ephemeralSessionConfiguration();
-        config.setHTTPCookieStorage(None);
-        config.setRequestCachePolicy(NSURLRequestCachePolicy::ReloadIgnoringLocalCacheData);
-        let session = unsafe {
-            NSURLSession::sessionWithConfiguration_delegate_delegateQueue(
-                &config,
-                Some(ProtocolObject::from_ref(&*PageFetch::new(self.ivars().id))),
-                Some(&NSOperationQueue::mainQueue()),
-            )
-        };
-        *self.ivars().session.borrow_mut() = Some(session.clone());
-        session
-    }
-
-    /// Ends every request this handler answers and its session, for a web view going away: WebKit
+    /// Ends every request this handler answers, for a web view going away: WebKit
     /// stops a task only when the page itself does, so a removed view's event stream would stay
     /// open to wheeld for as long as the app runs.
     pub fn close(&self) {
@@ -251,9 +201,6 @@ impl PageScheme {
         let keys: Vec<usize> = self.ivars().requests.borrow().keys().copied().collect();
         for key in keys {
             self.stop(key);
-        }
-        if let Some(session) = self.ivars().session.borrow_mut().take() {
-            session.invalidateAndCancel();
         }
         SCHEMES.with_borrow_mut(|m| m.remove(&self.ivars().id));
     }
@@ -267,46 +214,41 @@ impl PageScheme {
         let request = unsafe { task.request() };
         let Some(page) = request.URL() else { return unsafe { task.didFailWithError(&url_error(-1000)) } };
         let address = page.absoluteString().map(|s| s.to_string()).unwrap_or_default();
-        let Some((ws, token)) = self.ivars().pages.upgrade().and_then(|p| p.daemon()) else {
-            self.log(format!("web pane {pane} request refused: no daemon address or token yet"));
-            return unsafe { task.didFailWithError(&url_error(-1004)) };
-        };
         // An artifact's page reaches its own folder; nothing else the token opens.
-        let Some(target) = artifact_page::daemon_url(&address, &ws, &self.ivars().folder).and_then(|t| NSURL::URLWithString(&NSString::from_str(&t))) else {
+        let Some(target) = artifact_page::daemon_url(&address, &self.ivars().daemon.ws, &self.ivars().folder).and_then(|t| artifact_page::target_of(&t)) else {
             self.log(format!("web pane {pane} request refused outside its folder: {}", shown(&address)));
             return unsafe { task.didFailWithError(&url_error(-1102)) };
         };
-        let sent = NSMutableURLRequest::requestWithURL(&target);
-        if let Some(method) = request.HTTPMethod() {
-            sent.setHTTPMethod(&method);
-        }
-        if let Some(body) = request.HTTPBody() {
-            sent.setHTTPBody(Some(&body));
-        } else if let Some(stream) = request.HTTPBodyStream() {
-            sent.setHTTPBody(Some(&NSData::with_bytes(&drain(&stream))));
-        }
+        let method = request.HTTPMethod().map(|m| m.to_string()).unwrap_or_else(|| "GET".into());
+        let body = match (request.HTTPBody(), request.HTTPBodyStream()) {
+            (Some(body), _) => body.to_vec(),
+            (None, Some(stream)) => drain(&stream),
+            (None, None) => vec![],
+        };
         let mut accept = String::new();
-        if let Some(headers) = request.allHTTPHeaderFields() {
-            let (names, values) = headers.to_vecs();
+        let mut headers = vec![];
+        if let Some(fields) = request.allHTTPHeaderFields() {
+            let (names, values) = fields.to_vecs();
             for (name, value) in names.into_iter().zip(values) {
                 let lower = name.to_string().to_lowercase();
                 if lower == "accept" {
                     accept = value.to_string();
                 }
                 if !DROPPED.contains(&lower.as_str()) {
-                    sent.setValue_forHTTPHeaderField(Some(&value), &name);
+                    headers.push((name.to_string(), value.to_string()));
                 }
             }
         }
-        sent.setValue_forHTTPHeaderField(Some(&NSString::from_str(&format!("Bearer {token}"))), &NSString::from_str("Authorization"));
-        let path = target.path().map(|p| p.to_string()).unwrap_or_default();
+        let path = target.split('?').next().unwrap_or_default();
         let streaming = path.ends_with("/.wheel/events") || accept.contains("text/event-stream");
+        let sent = PageRequest { method, target, headers, body };
+        let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let document = request.mainDocumentURL().is_some_and(|d| d.isEqual(Some(&page)));
         let key = key_of(task);
         self.ivars()
             .requests
             .borrow_mut()
-            .insert(key, Request { task: task.retain(), page, sent, streaming, document, fetch: None, answer: None, held: vec![] });
+            .insert(key, Request { task: task.retain(), page, sent, serial, streaming, document, fetch: None, answer: None, held: vec![] });
         if streaming {
             self.begin(key);
             return;
@@ -330,14 +272,19 @@ impl PageScheme {
         if self.ivars().closed.get() || !self.ivars().requests.borrow().contains_key(&key) {
             return false;
         }
-        let session = self.session();
         let mut requests = self.ivars().requests.borrow_mut();
         let Some(r) = requests.get_mut(&key) else { return false };
-        let fetch = session.dataTaskWithRequest(&r.sent);
-        self.ivars().fetches.borrow_mut().insert(fetch.taskIdentifier(), key);
-        self.log(format!("web pane {} page {} requested over URLSession", self.ivars().pane, shown(&r.page.absoluteString().map(|s| s.to_string()).unwrap_or_default())));
-        fetch.resume();
-        r.fetch = Some(fetch);
+        let (stop, stopped) = wheel_proto::fetch::stop_pair();
+        let (id, serial, daemon, sent) = (self.ivars().id, r.serial, self.ivars().daemon.clone(), r.sent.clone());
+        self.log(format!("web pane {} page {} requested{}", self.ivars().pane, shown(&r.page.absoluteString().map(|s| s.to_string()).unwrap_or_default()), if daemon.pin.is_some() { " through the pinned connection" } else { "" }));
+        let spawned = std::thread::Builder::new().name("wheel-page fetch".into()).spawn(move || {
+            let ended = daemon.send(sent, stopped, |s| post(id, key, serial, Event::Streamed(s)));
+            post(id, key, serial, Event::Ended(ended.err()));
+        });
+        if let Err(e) = spawned {
+            post(id, key, r.serial, Event::Ended(Some(format!("no thread for the request: {e}"))));
+        }
+        r.fetch = Some(stop);
         true
     }
 
@@ -347,33 +294,26 @@ impl PageScheme {
         // A request still waiting its turn leaves the line, so a later task at the same address is not started in its place.
         let me = self as *const Self;
         GATE.with_borrow_mut(|g| g.waiting.retain(|(h, k)| !(*k == key && h.load().is_some_and(|h| std::ptr::eq(&*h, me)))));
-        if let Some(fetch) = &r.fetch {
-            self.ivars().fetches.borrow_mut().remove(&fetch.taskIdentifier());
-            fetch.cancel();
+        if let Some(mut fetch) = r.fetch {
+            fetch.stop();
             if !r.streaming {
                 leave();
             }
         }
     }
 
-    fn request_of(&self, fetch: usize) -> Option<usize> {
-        self.ivars().fetches.borrow().get(&fetch).copied()
-    }
-
     /// The answer WebKit gets: wheeld's status and headers under the page's own address, the body
     /// inflated and unframed, so its encoding and framing no longer apply.
     fn page_answer(r: &Request, length: Option<usize>) -> Option<Retained<NSHTTPURLResponse>> {
-        let http = r.answer.as_ref()?.downcast_ref::<NSHTTPURLResponse>()?;
-        let (all_names, all_values) = http.allHeaderFields().to_vecs();
+        let (status, headers) = r.answer.as_ref()?;
         let mut names = vec![];
         let mut values = vec![];
-        for (name, value) in all_names.iter().zip(&all_values) {
-            let (Some(name), Some(value)) = (name.downcast_ref::<NSString>(), value.downcast_ref::<NSString>()) else { continue };
-            if ["content-encoding", "transfer-encoding", "connection", "content-length"].contains(&name.to_string().to_lowercase().as_str()) {
+        for (name, value) in headers {
+            if ["content-encoding", "transfer-encoding", "connection", "content-length"].contains(&name.to_lowercase().as_str()) {
                 continue;
             }
-            names.push(name.retain());
-            values.push(value.retain());
+            names.push(NSString::from_str(name));
+            values.push(NSString::from_str(value));
         }
         if let Some(n) = length {
             names.push(NSString::from_str("Content-Length"));
@@ -381,19 +321,17 @@ impl PageScheme {
         }
         let keys: Vec<&NSString> = names.iter().map(|n| &**n).collect();
         let headers = NSDictionary::from_retained_objects(&keys, &values);
-        NSHTTPURLResponse::initWithURL_statusCode_HTTPVersion_headerFields(NSHTTPURLResponse::alloc(), &r.page, http.statusCode(), Some(&NSString::from_str("HTTP/1.1")), Some(&headers))
+        NSHTTPURLResponse::initWithURL_statusCode_HTTPVersion_headerFields(NSHTTPURLResponse::alloc(), &r.page, *status as isize, Some(&NSString::from_str("HTTP/1.1")), Some(&headers))
     }
 
-    fn answered(&self, fetch: usize, response: &NSURLResponse) {
-        let Some(key) = self.request_of(fetch) else { return };
+    fn answered(&self, key: usize, serial: u64, status: u16, headers: Vec<(String, String)>) {
         let mut requests = self.ivars().requests.borrow_mut();
-        let Some(r) = requests.get_mut(&key) else { return };
-        r.answer = Some(response.retain());
-        let status = response.downcast_ref::<NSHTTPURLResponse>().map(|h| h.statusCode());
+        let Some(r) = requests.get_mut(&key).filter(|r| r.serial == serial) else { return };
+        r.answer = Some((status, headers));
         if r.document
-            && let (Some(code), Some(pages)) = (status, self.ivars().pages.upgrade())
+            && let Some(pages) = self.ivars().pages.upgrade()
         {
-            pages.document_status(&self.ivars().pane, code);
+            pages.document_status(&self.ivars().pane, status as isize);
         }
         if r.streaming {
             match Self::page_answer(r, None) {
@@ -401,22 +339,20 @@ impl PageScheme {
                 None => {
                     let r = requests.remove(&key).unwrap();
                     drop(requests);
-                    self.ivars().fetches.borrow_mut().remove(&fetch);
-                    if let Some(f) = &r.fetch {
-                        f.cancel();
+                    if let Some(mut f) = r.fetch {
+                        f.stop();
                     }
                     unsafe { r.task.didFailWithError(&url_error(-1011)) };
                     return;
                 }
             }
-            self.log(format!("web pane {} page {} -> {}, streaming", self.ivars().pane, shown(&r.page.absoluteString().map(|s| s.to_string()).unwrap_or_default()), status.unwrap_or(0)));
+            self.log(format!("web pane {} page {} -> {status}, streaming", self.ivars().pane, shown(&r.page.absoluteString().map(|s| s.to_string()).unwrap_or_default())));
         }
     }
 
-    fn received(&self, fetch: usize, data: &[u8]) {
-        let Some(key) = self.request_of(fetch) else { return };
+    fn received(&self, key: usize, serial: u64, data: &[u8]) {
         let mut requests = self.ivars().requests.borrow_mut();
-        let Some(r) = requests.get_mut(&key) else { return };
+        let Some(r) = requests.get_mut(&key).filter(|r| r.serial == serial) else { return };
         r.held.extend_from_slice(data);
         // A stream is flushed at its last newline, so a page never sees half of a line.
         if r.streaming
@@ -427,8 +363,10 @@ impl PageScheme {
         }
     }
 
-    fn completed(&self, fetch: usize, error: Option<&NSError>) {
-        let Some(key) = self.ivars().fetches.borrow_mut().remove(&fetch) else { return };
+    fn completed(&self, key: usize, serial: u64, error: Option<String>) {
+        if !self.ivars().requests.borrow().get(&key).is_some_and(|r| r.serial == serial) {
+            return;
+        }
         let Some(r) = self.ivars().requests.borrow_mut().remove(&key) else { return };
         if !r.streaming {
             leave();
@@ -436,8 +374,9 @@ impl PageScheme {
         let pane = &self.ivars().pane;
         let address = r.page.absoluteString().map(|s| s.to_string()).unwrap_or_default();
         if let Some(error) = error {
-            self.log(format!("web pane {pane} page {} failed: {} {}", shown(&address), error.domain(), error.code()));
-            unsafe { r.task.didFailWithError(error) };
+            self.log(format!("web pane {pane} page {} failed: {error}", shown(&address)));
+            // NSURLErrorCannotConnectToHost: the page sees a network failure, as a browser shows one.
+            unsafe { r.task.didFailWithError(&url_error(-1004)) };
             return;
         }
         unsafe {

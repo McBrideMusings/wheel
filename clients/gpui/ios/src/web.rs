@@ -17,7 +17,7 @@ use serde_json::json;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use wheel_gpui_core::{
     layout::Leaf,
-    native::{Answer, BrowserEvent, BrowserState, Frame},
+    native::{Answer, BrowserEvent, BrowserState, Daemon, Frame},
     pane_menu::Entry,
     racks,
 };
@@ -38,19 +38,19 @@ const FADE_OPACITY: f32 = 0.55;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Want {
     Browser { home: String },
-    Artifact { name: String, scope: String, cwd: String, ws: String },
+    Artifact { name: String, scope: String, cwd: String, daemon: Daemon },
 }
 
 impl Want {
     /// What `leaf` shows, for a browser or web pane of the space whose directories are `dirs`.
-    fn of(leaf: &Leaf, dirs: &HashMap<String, String>, ws: &str) -> Option<Self> {
+    fn of(leaf: &Leaf, dirs: &HashMap<String, String>, daemon: &Daemon) -> Option<Self> {
         match leaf.kind.as_str() {
             "browser" => Some(Want::Browser { home: leaf.url.clone().unwrap_or_else(|| "about:blank".into()) }),
             "web" => Some(Want::Artifact {
                 name: leaf.label.clone(),
                 scope: leaf.scope.clone().unwrap_or_else(|| "project".into()),
                 cwd: dirs.get(&leaf.id).cloned().unwrap_or_default(),
-                ws: ws.to_owned(),
+                daemon: daemon.clone(),
             }),
             _ => None,
         }
@@ -195,9 +195,9 @@ pub fn apply() {
                 log::info!("wheel-ios: browser page {key} opened");
                 pages.open(key, &slot, true, home, true);
             }
-            Want::Artifact { name, scope, cwd, ws } => {
+            Want::Artifact { name, scope, cwd, daemon } => {
                 log::info!("wheel-ios: web page {key} opened on artifact {scope}/{name}");
-                pages.open_artifact(key, &slot, name, scope, cwd, ws);
+                pages.open_artifact_page(key, key_pane(key), &slot, name, scope, cwd, daemon, false);
             }
         }
         // The page follows its slot's size.
@@ -282,12 +282,13 @@ impl Phone {
         let mut want_space = |server: usize, space_id: &str, only: Option<&[String]>| {
             let Some(remote) = self.remotes.get(server) else { return };
             let Some(space) = remote.space(space_id) else { return };
+            let daemon = remote.endpoint.daemon();
             for leaf in space.all() {
                 let key = plugin_key(server, &leaf.id);
                 if only.is_some_and(|keys| !keys.contains(&key)) {
                     continue;
                 }
-                if let Some(want) = Want::of(leaf, &space.dirs, &remote.endpoint.ws) {
+                if let Some(want) = Want::of(leaf, &space.dirs, &daemon) {
                     wanted.insert(key, want);
                 }
             }

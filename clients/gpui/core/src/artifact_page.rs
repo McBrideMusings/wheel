@@ -41,6 +41,12 @@ pub fn daemon_url(page: &str, daemon: &str, pane: &str) -> Option<String> {
     Some(format!("{scheme}://{host}{path}"))
 }
 
+/// The path and query of an absolute `url`: the request target sent to its host.
+pub fn target_of(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    Some(rest[rest.find('/')?..].to_owned())
+}
+
 /// Whether `url` (a navigation target) stays inside `pane`'s folder under the page's origin.
 pub fn in_folder(url: &str, pane: &str) -> bool {
     url.strip_prefix(&format!("{SCHEME}://pages")).is_some_and(|p| p.starts_with(&format!("/artifacts/{pane}/")))
@@ -62,6 +68,12 @@ pub fn daemon_of(ws: &str) -> Option<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_target_is_the_path_and_query() {
+        assert_eq!(target_of("https://h:7612/artifacts/p1/a.js?v=2").as_deref(), Some("/artifacts/p1/a.js?v=2"));
+        assert_eq!(target_of("http://h"), None);
+    }
 
     #[test]
     fn store_ids_match_webpanes_store() {

@@ -565,10 +565,10 @@ impl Host for PaneHost {
         self.pages.open(pane, &slot, browser, url, remote);
     }
 
-    fn open_artifact(&self, pane: &str, name: &str, scope: &str, cwd: &str, ws: &str) {
+    fn open_artifact(&self, pane: &str, name: &str, scope: &str, cwd: &str, daemon: &wheel_gpui_core::native::Daemon) {
         self.slot(pane);
         let Some(slot) = self.slots.borrow().get(pane).cloned() else { return };
-        self.pages.open_artifact(pane, &slot, name, scope, cwd, ws);
+        self.pages.open_artifact(pane, &slot, name, scope, cwd, daemon);
     }
 
     fn close_page(&self, pane: &str) {
@@ -597,9 +597,9 @@ impl Host for PaneHost {
         slot.ivars().passes_scroll.set(false);
         match what {
             Embedded::Web { url } => self.pages.open_embedded(key, &slot, url),
-            Embedded::Artifact { id, name, scope, cwd, ws, fits } => {
+            Embedded::Artifact { id, name, scope, cwd, daemon, fits } => {
                 slot.ivars().passes_scroll.set(*fits);
-                self.pages.open_artifact_page(key, id, &slot, name, scope, cwd, ws, true);
+                self.pages.open_artifact_page(key, id, &slot, name, scope, cwd, daemon, true);
             }
             Embedded::Map { latitude, longitude, span, markers } => {
                 self.pages.close(key);

@@ -26,7 +26,7 @@ use objc2_web_kit::{
     WKNavigationResponsePolicy, WKNavigationType, WKScriptMessage, WKScriptMessageHandler, WKSnapshotConfiguration, WKUIDelegate,
     WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
 };
-use wheel_gpui_core::native::{Answer, Frame};
+use wheel_gpui_core::native::{Answer, Daemon, Frame};
 use wheel_gpui_core::{artifact_page, chat_links::Held};
 use serde_json::{Map, Value, json};
 use std::{
@@ -133,8 +133,6 @@ pub struct Pages {
     errors: RefCell<Vec<String>>,
     /// The panes whose snapshot has not answered yet.
     waiting: RefCell<BTreeSet<String>>,
-    /// wheeld's socket address and token, as the last artifact open named them, for every page's scheme handler.
-    daemon: RefCell<Option<(String, String)>>,
     gpu: GpuWatch,
     /// What `inspect` runs for "record"; None where nothing records a page (the phone).
     recorder: Option<Recorder>,
@@ -392,7 +390,6 @@ impl Pages {
             logs: RefCell::default(),
             errors: RefCell::default(),
             waiting: RefCell::default(),
-            daemon: RefCell::default(),
             gpu: GpuWatch::default(),
             recorder,
         });
@@ -410,10 +407,6 @@ impl Pages {
         for pane in panes {
             self.lost(&pane, &format!("WebKit's GPU process {pid} stopped answering"));
         }
-    }
-
-    pub(crate) fn daemon(&self) -> Option<(String, String)> {
-        self.daemon.borrow().clone()
     }
 
     /// The status of the document `pane`'s main frame loaded.
@@ -580,22 +573,20 @@ impl Pages {
     }
 
     /// Artifact `name` (`scope` project or machine) of the space at `cwd` in `slot`: its page at
-    /// `wheel-page://pages/artifacts/<pane>/`, fetched from wheeld at `ws` (its token in the query).
+    /// `wheel-page://pages/artifacts/<pane>/`, fetched from `daemon`.
     /// Opening the same artifact for the same space again keeps the view.
-    pub fn open_artifact(&self, pane: &str, slot: &Slot, name: &str, scope: &str, cwd: &str, ws: &str) {
-        self.open_artifact_page(pane, pane, slot, name, scope, cwd, ws, false);
+    pub fn open_artifact(&self, pane: &str, slot: &Slot, name: &str, scope: &str, cwd: &str, daemon: &Daemon) {
+        self.open_artifact_page(pane, pane, slot, name, scope, cwd, daemon, false);
     }
 
     /// Artifact `name`'s page `id` under `key`: a web pane's own (`id` its pane id), or a plugin page's
     /// `WebView{artifact}` (`id` the page wheeld keeps for it). Another page id is another view.
     /// An `embedded` page is see-through, and says how tall its document is (`embed_size`).
     #[allow(clippy::too_many_arguments)]
-    pub fn open_artifact_page(&self, key: &str, id: &str, slot: &Slot, name: &str, scope: &str, cwd: &str, ws: &str, embedded: bool) {
+    pub fn open_artifact_page(&self, key: &str, id: &str, slot: &Slot, name: &str, scope: &str, cwd: &str, daemon: &Daemon, embedded: bool) {
         let pane = key;
-        if let Some(daemon) = artifact_page::daemon_of(ws) {
-            *self.daemon.borrow_mut() = Some(daemon);
-        }
-        let key = format!("{scope}/{name}\n{cwd}\n{id}");
+        // Another wheeld, or the same one trusted by another certificate, is another view.
+        let key = format!("{scope}/{name}\n{cwd}\n{id}\n{}\n{}", daemon.ws.split('?').next().unwrap_or_default(), daemon.pin.as_deref().unwrap_or_default());
         if self.pages.borrow().get(pane).and_then(|p| p.artifact.as_ref()).is_some_and(|a| a.key == key) {
             return;
         }
@@ -607,7 +598,7 @@ impl Pages {
         if let Some(id) = NSUUID::from_string(&NSString::from_str(&store)) {
             unsafe { configuration.setWebsiteDataStore(&WKWebsiteDataStore::dataStoreForIdentifier(&id, mtm)) };
         }
-        let scheme = PageScheme::new(pane, id, self.me.clone());
+        let scheme = PageScheme::new(pane, id, daemon.clone(), self.me.clone());
         unsafe { configuration.setURLSchemeHandler_forURLScheme(Some(ProtocolObject::from_ref(&*scheme)), &NSString::from_str(artifact_page::SCHEME)) };
         let delegate = PageDelegate::new(pane, self.me.clone());
         if embedded {

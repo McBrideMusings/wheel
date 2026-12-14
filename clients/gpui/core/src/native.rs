@@ -56,8 +56,8 @@ pub trait Host {
     fn open_page(&self, pane: &str, browser: bool, url: &str, remote: bool);
     /// Drop `pane`'s browser or web page, keeping its slot.
     fn close_page(&self, pane: &str);
-    /// Show artifact `name` (`scope`) of the space at `cwd` in `pane`'s slot, fetched from wheeld at `ws`.
-    fn open_artifact(&self, pane: &str, name: &str, scope: &str, cwd: &str, ws: &str);
+    /// Show artifact `name` (`scope`) of the space at `cwd` in `pane`'s slot, fetched from `daemon`.
+    fn open_artifact(&self, pane: &str, name: &str, scope: &str, cwd: &str, daemon: &Daemon);
     /// Show `what` in the slot under `key`, a plugin page's embed (`<host pane>#<node>`). Opening the
     /// same kind again keeps the view: a web page loads a new address, an artifact a new page id, and
     /// a map takes the new markers but keeps where it looks.
@@ -112,9 +112,9 @@ pub enum Embedded {
     /// http, https and about, and a link asking for a new window opens in place.
     Web { url: String },
     /// Artifact `name` (`scope` project or machine) as wheeld's page `id` at `/artifacts/<id>/`,
-    /// fetched from wheeld at `ws`, in the store of that artifact in the space at `cwd`. `fits`: the
+    /// fetched from `daemon`, in the store of that artifact in the space at `cwd`. `fits`: the
     /// embed is as tall as its document (`height = "content"`), so a scroll over it scrolls the page around it.
-    Artifact { id: String, name: String, scope: String, cwd: String, ws: String, fits: bool },
+    Artifact { id: String, name: String, scope: String, cwd: String, daemon: Daemon, fits: bool },
     /// An MKMapView on the region around `latitude`, `longitude`, `span` degrees across both ways,
     /// with a titled pin per marker: (title, latitude, longitude).
     Map { latitude: f64, longitude: f64, span: f64, markers: Vec<(String, f64, f64)> },
@@ -128,25 +128,36 @@ pub enum Embedded {
     /// wheeld's machine. `controls` draws the player's own controls over the picture; `playing`
     /// plays or pauses it and `seek` moves it to that second, each when its value changes (None
     /// leaves it to the person).
-    Video { url: String, media: Option<Media>, controls: bool, playing: Option<bool>, seek: Option<f64> },
+    Video { url: String, media: Option<Daemon>, controls: bool, playing: Option<bool>, seek: Option<f64> },
     /// A Files pane's file in Quick Look: `path` is a file on this Mac (a remote file's cached
     /// copy), and a new `version` shows it again.
     QuickLook { path: String, version: Option<String> },
 }
 
-/// The wheeld a file is read from: its `/ws` URL, the token it takes and the certificate pinned
-/// for it.
+/// A wheeld a file or an artifact's page is read from: its `/ws` URL, the token it takes and the
+/// certificate pinned for it.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Media {
+pub struct Daemon {
     pub ws: String,
     pub token: String,
     pub pin: Option<String>,
 }
 
-impl Media {
+impl Daemon {
+    /// The wheeld whose socket is at `ws` (its token in the query), trusted by `pin`.
+    pub fn of(ws: &str, pin: Option<&str>) -> Self {
+        let token = crate::artifact_page::daemon_of(ws).map(|(_, t)| t).unwrap_or_default();
+        Daemon { ws: ws.to_owned(), token, pin: pin.map(str::to_owned) }
+    }
+
     /// `GET /file` there. Blocks until answered.
     pub fn fetch(&self, ask: &wheel_proto::fetch::Ask) -> Result<wheel_proto::fetch::Reply, String> {
         crate::daemon::fetch(&self.ws, self.pin.as_deref(), &self.token, ask)
+    }
+
+    /// A web page's request sent there, its reply handed to `on` as it arrives; blocks until it ends or `stopped` fires.
+    pub fn send(&self, request: wheel_proto::fetch::PageRequest, stopped: wheel_proto::fetch::Stopped, on: impl FnMut(wheel_proto::fetch::Streamed)) -> Result<(), String> {
+        crate::daemon::send(&self.ws, self.pin.as_deref(), &self.token, request, stopped, on)
     }
 }
 
@@ -283,7 +294,7 @@ impl Native {
                 }
                 if value["kind"] == "web" {
                     let text = |k: &str| value[k].as_str().unwrap_or_default().to_owned();
-                    h.open_artifact(pane, &text("artifact"), &text("scope"), &text("cwd"), &text("ws"));
+                    h.open_artifact(pane, &text("artifact"), &text("scope"), &text("cwd"), &Daemon::of(&text("ws"), value["pin"].as_str()));
                     return self.status();
                 }
                 h.close_page(pane);
@@ -356,10 +367,10 @@ impl Native {
     pub fn open_web(&self, pane: &str, url: &str) {
         self.call(json!({"op":"open","pane":pane,"kind":"web","url":url,"slot":self.slot(pane)}));
     }
-    /// Show an artifact for `pane`: its page in a WKWebView under the client's own `wheel-page` scheme, fetched from the daemon at `ws` and kept in the store of the
+    /// Show an artifact for `pane`: its page in a WKWebView under the client's own `wheel-page` scheme, fetched from `daemon` and kept in the store of the
     /// artifact in the space at `cwd`.
-    pub fn open_artifact(&self, pane: &str, name: &str, scope: &str, space: Option<&str>, cwd: &str, ws: &str) {
-        self.call(json!({"op":"open","pane":pane,"kind":"web","artifact":name,"scope":scope,"space":space,"cwd":cwd,"ws":ws,"slot":self.slot(pane)}));
+    pub fn open_artifact(&self, pane: &str, name: &str, scope: &str, space: Option<&str>, cwd: &str, daemon: &Daemon) {
+        self.call(json!({"op":"open","pane":pane,"kind":"web","artifact":name,"scope":scope,"space":space,"cwd":cwd,"ws":daemon.ws,"pin":daemon.pin,"slot":self.slot(pane)}));
     }
     /// Show a browser pane on `url` (ADR-0005), made by the window's host. `remote` says wheeld
     /// runs on another machine, so a file page names a path this Mac does not have. Opening it

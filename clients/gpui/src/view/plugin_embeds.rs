@@ -879,7 +879,7 @@ impl Client {
                     "Video" => {
                         let url = n.string("url").unwrap_or("");
                         let (url, media) = if let Some(path) = wheel_plugin_view::draw::file_url_path(url) {
-                            (path, Some(wheel_gpui_core::native::Media { ws: self.endpoint.ws.clone(), token: self.endpoint.token.clone(), pin: self.endpoint.pin().map(str::to_owned) }))
+                            (path, Some(self.endpoint.daemon()))
                         } else if url.starts_with("http://") || url.starts_with("https://") {
                             (url.to_owned(), None)
                         } else {
@@ -910,7 +910,7 @@ impl Client {
                         WebChoice::Url(url) => Embedded::Web { url },
                         WebChoice::Artifact(name) => match host.native.embeds.get(&n.id).and_then(|e| e.artifact.as_ref()).filter(|a| a.name == name && a.error.is_none()) {
                             Some(ArtifactEmbed { id: Some(id), scope: Some(scope), .. }) => {
-                                Embedded::Artifact { id: id.clone(), name, scope: scope.name().into(), cwd: cwd.into(), ws: self.endpoint.ws.clone(), fits: fits_content(n) }
+                                Embedded::Artifact { id: id.clone(), name, scope: scope.name().into(), cwd: cwd.into(), daemon: self.endpoint.daemon(), fits: fits_content(n) }
                             }
                             _ => continue,
                         },
