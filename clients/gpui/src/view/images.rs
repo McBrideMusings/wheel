@@ -33,9 +33,22 @@ impl Client {
                 Some(Load::Loaded { version, .. }) => version.clone(),
                 _ => None,
             };
-            let ask = wheel_proto::fetch::Ask { path: key.1.clone(), cwd: (!key.0.is_empty()).then(|| key.0.clone()), unless, range: None, pane: None, any: false };
+            // A file on another server comes from that server, read by its absolute path.
+            let other = server_of(&key.0).map(str::to_owned);
+            let endpoint = match &other {
+                None => self.endpoint.clone(),
+                Some(server) => match crate::directory::endpoint_of(server) {
+                    Some(endpoint) => endpoint,
+                    None => {
+                        self.on_image(key, Err(format!("this app is not connected to a server {server}")));
+                        continue;
+                    }
+                },
+            };
+            let cwd = (other.is_none() && !key.0.is_empty()).then(|| key.0.clone());
+            let ask = wheel_proto::fetch::Ask { path: key.1.clone(), cwd, unless, range: None, pane: None, any: false };
             self.images.fetching.insert(key.clone());
-            let (endpoint, connection) = (self.endpoint.clone(), self.images.connection);
+            let connection = self.images.connection;
             let (done, answer) = futures::channel::oneshot::channel();
             std::thread::spawn(move || done.send(endpoint.fetch(&ask)));
             cx.spawn(async move |this, cx| {

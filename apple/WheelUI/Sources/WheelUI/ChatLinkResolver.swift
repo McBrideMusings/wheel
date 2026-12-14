@@ -7,6 +7,9 @@ import WheelKit
 /// one, fills in its closures, and hands it to the transcript through the environment.
 @MainActor @Observable
 public final class ChatLinkResolver {
+    /// The resolver of the server with that key, another the app is connected to: a page's Image whose url is
+    /// `file://<server>/<path>` reads the file there (docs/plugin-runtime.md, Other servers).
+    public static var ofServer: (String) -> ChatLinkResolver? = { _ in nil }
     /// Where an agent's pane is.
     public struct Place: Sendable {
         public var space: String
