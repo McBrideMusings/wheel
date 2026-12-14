@@ -110,7 +110,38 @@ struct Entry {
     /// `server_update` requests in flight: req, the window that asked.
     updating: Vec<(u64, String)>,
     next_req: u64,
+    /// Feeds of this server that pane scripts on other servers read (`wheel.remote`).
+    relays: Vec<Relay>,
+    /// `plugin_action`s sent for those panes and not answered yet: req, who asked, the action.
+    relay_actions: Vec<(u64, Reader)>,
     _pump: Task<()>,
+}
+
+/// A pane script on another server that reads this one through the directory: the window and the
+/// server of the client that runs it, and its pane.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reader {
+    pub window: String,
+    pub home: String,
+    pub pane: String,
+}
+
+/// One feed read for a `Reader`: the plugin address it is read as, the feed and its params, the
+/// params the script gave `wheel.remote`, and the `req` of the subscribe in flight.
+struct Relay {
+    reader: Reader,
+    address: String,
+    feed: String,
+    params: serde_json::Value,
+    asked: serde_json::Value,
+    req: Option<u64>,
+}
+
+/// What a relay hands its reader.
+enum Handed {
+    Feed { asked: serde_json::Value, value: Option<serde_json::Value>, patch: Option<serde_json::Value>, stale: bool },
+    FeedFailed { asked: serde_json::Value, message: String },
+    Action(Result<serde_json::Value, String>),
 }
 
 thread_local! {
@@ -269,12 +300,13 @@ fn add(cx: &mut App, endpoint: Endpoint, name: String) {
     });
     log(format!("server {key} ({name}): connecting to {}", endpoint.url()));
     let group = Group { key, id: String::new(), name, color: None, platform: String::new(), up: false, restarting: false, update: None, sessions: vec![], tabs: vec![] };
-    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], next_req: 100, _pump: pump }));
+    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], next_req: 100, relays: vec![], relay_actions: vec![], _pump: pump }));
     crate::refresh_windows(cx);
 }
 
 /// One event from `key`'s wheeld. Windows redraw only when what the menus draw changed.
 fn on_event(cx: &mut App, key: &str, event: Event) {
+    let mut handed: Vec<(Reader, Handed)> = vec![];
     let mut made: Option<(String, String)> = None;
     let mut failed: Option<(String, String)> = None;
     let mut stopping = false;
@@ -288,21 +320,28 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                 entry.endpoint = *endpoint;
                 entry.group.up = true;
                 entry.group.restarting = false;
+                // wheeld forgot every subscription with the old socket.
+                for i in 0..entry.relays.len() {
+                    subscribe_relay(entry, i);
+                }
             }
             Event::Down(reason) => {
                 if entry.group.up {
                     log(format!("server {key}: down: {reason}"));
                 }
                 entry.group.lose_link();
+                lose_relays(entry, &mut handed);
             }
             Event::Incompatible { server, client } => {
                 log(format!("server {key}: at compatibility level {server}, this app at {client}"));
                 entry.group.lose_link();
+                lose_relays(entry, &mut handed);
             }
             Event::Refused { op } => log(format!("server {key}: refused `{op}`")),
             // Only a window that offered to render is handed one.
             Event::DrawAlone { .. } => {}
             Event::Message(message) => {
+                relay_message(entry, &message, &mut handed);
                 if let ServerMsg::Status { host, .. } = message.as_ref() {
                     if !host.name.is_empty() {
                         entry.group.name = host.name.clone();
@@ -368,9 +407,166 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
     if stopping {
         expire_restarting(cx, key.to_owned());
     }
+    for (reader, what) in handed {
+        hand(cx, key, reader, what);
+    }
     if changed {
         crate::refresh_windows(cx);
+        serve_servers(cx);
     }
+}
+
+/// The servers a pane script on `home` reads as `wheel.servers`: this app's list, in its order.
+pub fn servers_value(home: &str) -> serde_json::Value {
+    ENTRIES.with(|e| {
+        serde_json::Value::Array(
+            e.borrow()
+                .iter()
+                .map(|e| serde_json::json!({"server": e.group.key, "name": e.group.name, "up": e.group.up, "here": e.group.key == home}))
+                .collect(),
+        )
+    })
+}
+
+/// Give every pane that reads `wheel.servers` the list as it is now.
+fn serve_servers(cx: &mut App) {
+    for (_, handle) in crate::window_handles() {
+        let clients: Vec<_> = handle.shown(cx).ok().into_iter().chain(handle.others(cx)).collect();
+        for client in clients {
+            client.update(cx, |c, cx| {
+                if c.serve_servers() {
+                    cx.notify();
+                }
+            });
+        }
+    }
+}
+
+/// Read `feed` with `params` on server `server` for `reader`, as plugin address `address`;
+/// `asked` is what the script gave `wheel.remote`. Read again once the server's link is up.
+pub fn relay_subscribe(server: &str, reader: Reader, address: String, feed: String, params: serde_json::Value, asked: serde_json::Value) -> Result<(), String> {
+    ENTRIES.with(|e| {
+        let mut entries = e.borrow_mut();
+        let entry = entries.iter_mut().find(|e| e.group.key == server).ok_or_else(|| format!("this app is not connected to a server {server}"))?;
+        entry.relays.retain(|r| !(r.reader == reader && wheel_luau::same_params(&r.asked, &asked)));
+        entry.relays.push(Relay { reader, address, feed, params, asked, req: None });
+        let at = entry.relays.len() - 1;
+        if entry.group.up {
+            subscribe_relay(entry, at);
+        }
+        Ok(())
+    })
+}
+
+/// `reader` no longer reads `asked` on `server`: wheeld stops sending it once no reader here does.
+pub fn relay_release(server: &str, reader: &Reader, asked: &serde_json::Value) {
+    ENTRIES.with(|e| {
+        let mut entries = e.borrow_mut();
+        let Some(entry) = entries.iter_mut().find(|e| e.group.key == server) else { return };
+        let Some(at) = entry.relays.iter().position(|r| &r.reader == reader && wheel_luau::same_params(&r.asked, asked)) else { return };
+        let gone = entry.relays.remove(at);
+        let shared = entry.relays.iter().any(|r| r.address == gone.address && r.feed == gone.feed && wheel_luau::same_params(&r.params, &gone.params));
+        if !shared && entry.group.up {
+            send(entry, &ClientMsg::FeedUnsubscribe { req: None, pane: gone.address, feed: gone.feed, params: gone.params });
+        }
+    });
+}
+
+/// Invoke `action` with `args` on server `server` for `reader`, as plugin address `address`.
+pub fn relay_action(server: &str, reader: Reader, address: String, action: String, args: serde_json::Value) -> Result<(), String> {
+    ENTRIES.with(|e| {
+        let mut entries = e.borrow_mut();
+        let entry = entries.iter_mut().find(|e| e.group.key == server).ok_or_else(|| format!("this app is not connected to a server {server}"))?;
+        if !entry.group.up {
+            return Err(format!("{} is not connected now", entry.group.name));
+        }
+        let req = entry.next_req;
+        entry.next_req += 1;
+        entry.relay_actions.push((req, reader));
+        send(entry, &ClientMsg::PluginAction { req: Some(req), pane: address, action, args });
+        Ok(())
+    })
+}
+
+/// The endpoint of server `server`, for a file a page draws from it.
+pub fn endpoint_of(server: &str) -> Option<Endpoint> {
+    ENTRIES.with(|e| e.borrow().iter().find(|e| e.group.key == server).map(|e| e.endpoint.clone()))
+}
+
+fn send(entry: &Entry, message: &ClientMsg) {
+    let _ = entry.out.send(daemon::frame(message));
+}
+
+fn subscribe_relay(entry: &mut Entry, at: usize) {
+    let req = entry.next_req;
+    entry.next_req += 1;
+    let r = &mut entry.relays[at];
+    r.req = Some(req);
+    let message = ClientMsg::FeedSubscribe { req: Some(req), pane: r.address.clone(), feed: r.feed.clone(), params: r.params.clone() };
+    send(entry, &message);
+}
+
+/// The link went down: no subscribe or action in flight is answered. The relays stay, and read
+/// again when it comes up.
+fn lose_relays(entry: &mut Entry, handed: &mut Vec<(Reader, Handed)>) {
+    for r in &mut entry.relays {
+        r.req = None;
+    }
+    let name = entry.group.name.clone();
+    for (_, reader) in entry.relay_actions.drain(..) {
+        handed.push((reader, Handed::Action(Err(format!("lost the connection to {name}")))));
+    }
+}
+
+/// A frame from the server for the relays: a feed's value or change, an action's result, or a
+/// refusal of either.
+fn relay_message(entry: &mut Entry, message: &ServerMsg, handed: &mut Vec<(Reader, Handed)>) {
+    match message {
+        ServerMsg::FeedUpdate { pane, feed, params, value, patch, stale, .. } => {
+            for r in entry.relays.iter().filter(|r| &r.address == pane && &r.feed == feed && wheel_luau::same_params(&r.params, params)) {
+                handed.push((r.reader.clone(), Handed::Feed { asked: r.asked.clone(), value: value.clone(), patch: patch.clone(), stale: *stale }));
+            }
+        }
+        ServerMsg::PluginAction { req, result, .. } => {
+            if let Some(at) = entry.relay_actions.iter().position(|(r, _)| r == req) {
+                let (_, reader) = entry.relay_actions.remove(at);
+                handed.push((reader, Handed::Action(Ok(result.clone()))));
+            }
+        }
+        ServerMsg::Error { req: Some(req), message, .. } => {
+            if let Some(at) = entry.relay_actions.iter().position(|(r, _)| r == req) {
+                let (_, reader) = entry.relay_actions.remove(at);
+                handed.push((reader, Handed::Action(Err(message.clone()))));
+            }
+            if let Some(r) = entry.relays.iter_mut().find(|r| r.req == Some(*req)) {
+                r.req = None;
+                handed.push((r.reader.clone(), Handed::FeedFailed { asked: r.asked.clone(), message: message.clone() }));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Give `reader` what server `server` sent it. A reader whose window or client is gone has its
+/// relays dropped.
+fn hand(cx: &mut App, server: &str, reader: Reader, what: Handed) {
+    let client = crate::window_handle(&reader.window).and_then(|h| h.loaded(cx, &reader.home));
+    let Some(client) = client else {
+        ENTRIES.with(|e| {
+            if let Some(entry) = e.borrow_mut().iter_mut().find(|e| e.group.key == server) {
+                entry.relays.retain(|r| r.reader != reader);
+            }
+        });
+        return;
+    };
+    client.update(cx, |c, cx| {
+        match what {
+            Handed::Feed { asked, value, patch, stale } => c.on_remote_feed(&reader.pane, &asked, value.as_ref(), patch.as_ref(), stale),
+            Handed::FeedFailed { asked, message } => c.on_remote_feed_failed(&reader.pane, &asked, &message),
+            Handed::Action(result) => c.on_remote_action(&reader.pane, result),
+        }
+        cx.notify();
+    });
 }
 
 /// Each session's tabs, in its order.
@@ -612,7 +808,7 @@ fn tell(cx: &mut App, window: &str, text: String) {
 #[cfg(test)]
 pub fn seed(group: Group, endpoint: Endpoint, spaces: Vec<layout::Space>) {
     let (out, _) = Outbox::detached();
-    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces, layout_sessions: vec![], pending: vec![], updating: vec![], next_req: 100, _pump: Task::ready(()) }));
+    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces, layout_sessions: vec![], pending: vec![], updating: vec![], next_req: 100, relays: vec![], relay_actions: vec![], _pump: Task::ready(()) }));
 }
 
 #[cfg(test)]

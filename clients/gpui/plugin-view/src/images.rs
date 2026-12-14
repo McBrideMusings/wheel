@@ -8,6 +8,14 @@ use std::sync::Arc;
 /// Each (row, source) a reply drew, with the directory it was read against.
 pub type Drawn = BTreeMap<(usize, String), String>;
 
+/// What starts the directory of a key in [`ImageState::loads`] whose file is on another server.
+pub const SERVER_MARK: char = '@';
+
+/// The server an image key's directory names, when it is another's ([`ImageState::page_on`]).
+pub fn server_of(dir: &str) -> Option<&str> {
+    dir.strip_prefix(SERVER_MARK)
+}
+
 /// The tallest an image is drawn, in points (WheelKit's `chat.images.max_height` default).
 pub const MAX_HEIGHT: f32 = 220.;
 
@@ -148,6 +156,15 @@ impl ImageState {
     /// one not asked about yet is queued for wheeld.
     pub fn page(&self, path: &str) -> Load {
         self.load((String::new(), path.to_owned()))
+    }
+
+    /// [`ImageState::page`] for a file on server `server`, another the client is connected to
+    /// (`""` for wheeld's own). Its key's directory is `@<server>`, which no real directory is.
+    pub fn page_on(&self, server: &str, path: &str) -> Load {
+        if server.is_empty() {
+            return self.page(path);
+        }
+        self.load((format!("{SERVER_MARK}{server}"), path.to_owned()))
     }
 
     fn load(&self, key: (String, String)) -> Load {

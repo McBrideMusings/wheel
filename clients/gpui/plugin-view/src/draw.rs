@@ -429,10 +429,10 @@ impl<C: PluginClient> Draw<'_, C> {
                 // SwiftUI's Image: its own pixel size, or with `resizable` the size it is offered, which `aspectRatio`,
                 // `scaledToFit` and `scaledToFill` shape and `frame` bounds.
                 let Some(url) = n.string("url") else { return div().into_any_element() };
-                let (src, natural): (gpui::ImageSource, _) = match file_url_path(url) {
+                let (src, natural): (gpui::ImageSource, _) = match page_file(url) {
                     None => (url.to_owned().into(), None),
                     // A file is on wheeld's machine, which may not be this one: wheeld sends its bytes.
-                    Some(path) => match self.images.page(&path) {
+                    Some((server, path)) => match self.images.page_on(&server, &path) {
                         crate::images::Load::Loaded { image, width, height, .. } => (crate::images::source(image), Some((width as f32, height as f32))),
                         crate::images::Load::Failed { error, .. } => return div().text_color(rgba(SECONDARY)).child(format!("\u{1F5BC} {error}")).into_any_element(),
                         crate::images::Load::Waiting => return div().into_any_element(),
@@ -619,8 +619,8 @@ impl<C: PluginClient> Draw<'_, C> {
     /// Queue the file image of every Image under node `id` for wheeld.
     fn ask_images(&self, id: &str) {
         let Some(n) = self.tree.node(id) else { return };
-        if n.component == "Image" && let Some(path) = n.string("url").and_then(file_url_path) {
-            self.images.page(&path);
+        if n.component == "Image" && let Some((server, path)) = n.string("url").and_then(page_file) {
+            self.images.page_on(&server, &path);
         }
         for part in n.parts() {
             self.ask_images(part);
@@ -898,7 +898,7 @@ impl<C: PluginClient> Draw<'_, C> {
         if !own && !(wide && fills) {
             return el;
         }
-        let pixels = || match self.images.page(&file_url_path(n.string("url")?)?) {
+        let pixels = || match page_file(n.string("url")?).map(|(server, path)| self.images.page_on(&server, &path))? {
             crate::images::Load::Loaded { width, height, .. } => Some((width as f32, height as f32)),
             _ => None,
         };
@@ -1499,6 +1499,17 @@ pub fn file_url_path(url: &str) -> Option<String> {
     url.strip_prefix("file://").filter(|p| p.starts_with('/')).map(wheel_gpui_core::chat_links::unescape)
 }
 
+/// The file a page's Image `url` names and the server it is on: `file:///<path>` is on the pane's
+/// own server (`""`), `file://<server>/<path>` on another the client is connected to
+/// (docs/plugin-runtime.md, Other servers). None for any other address.
+pub fn page_file(url: &str) -> Option<(String, String)> {
+    if let Some(path) = file_url_path(url) {
+        return Some((String::new(), path));
+    }
+    let (server, path) = url.strip_prefix("file://")?.split_once('/')?;
+    (!server.is_empty()).then(|| (server.to_owned(), wheel_gpui_core::chat_links::unescape(&format!("/{path}"))))
+}
+
 /// Whether `s` starts with a URL scheme, so the system can open it.
 fn has_scheme(s: &str) -> bool {
     s.split_once(':').is_some_and(|(scheme, rest)| !rest.is_empty() && scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c)))
@@ -1957,6 +1968,11 @@ mod tests {
         assert_eq!(file_url_path("file:///tmp/a%20b.png").as_deref(), Some("/tmp/a b.png"));
         assert_eq!(file_url_path("https://example.com/a.png"), None);
         assert_eq!(file_url_path("file://host/a.png"), None);
+        assert_eq!(page_file("file:///tmp/a%20b.png"), Some((String::new(), "/tmp/a b.png".into())));
+        assert_eq!(page_file("file://5f48/tmp/a%20b.png"), Some(("5f48".into(), "/tmp/a b.png".into())));
+        assert_eq!(page_file("file:///"), Some((String::new(), "/".into())));
+        assert_eq!(page_file("https://example.com/a.png"), None);
+        assert_eq!(page_file("file://5f48"), None);
     }
 
     #[test]
