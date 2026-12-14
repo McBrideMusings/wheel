@@ -4,9 +4,11 @@
 //! https or file page, with the default website data store, so a login survives a relaunch; its
 //! chrome state, typed text and console go to the GPUI view as frames on the window's channel.
 //! Every WKWebView in a slot (an artifact page's too) is drawn here for `render_pane` and the
-//! check's snapshots; `inspect_pane` runs in a browser's page.
+//! check's snapshots; `inspect_pane` runs in a browser's page. A browser handed wheeld's
+//! connection (the phone's) loads a page on wheeld's machine's loopback through it, under
+//! `wheel-loopback` (ADR-0005), and shows and reports it by the address that machine has.
 use crate::{
-    Film, Recorder, main_thread,
+    Film, Recorder, cookie_jar, main_thread,
     page_scheme::PageScheme,
     platform::{self, GpuWatch, Image, Slot, WKWebView},
 };
@@ -27,7 +29,7 @@ use objc2_web_kit::{
     WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
 };
 use wheel_gpui_core::native::{Answer, Daemon, Frame};
-use wheel_gpui_core::{artifact_page, chat_links::Held};
+use wheel_gpui_core::{artifact_page, chat_links::Held, loopback};
 use serde_json::{Map, Value, json};
 use std::{
     cell::{Cell, RefCell},
@@ -87,6 +89,12 @@ struct Browser {
     can_go_back: bool,
     can_go_forward: bool,
     failure: Option<Failure>,
+    /// The handler of `wheel-loopback`, for a browser that reaches wheeld's machine's loopback.
+    loopback: Option<Retained<PageScheme>>,
+    /// The address the browser itself is loading, so its navigation is told from the page's own.
+    own_load: Option<String>,
+    /// Each time the page's scripts are made again; an older making that finishes late is dropped.
+    scripts: u64,
 }
 
 /// An artifact's page: which artifact in which space directory (another of either is another
@@ -156,8 +164,14 @@ define_class!(
     unsafe impl WKNavigationDelegate for PageDelegate {
         #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
         fn decide_action(&self, _web: &WKWebView, action: &WKNavigationAction, handler: &DynBlock<dyn Fn(WKNavigationActionPolicy)>) {
-            let allow = self.pages().is_none_or(|p| p.allows(&self.ivars().pane, action));
-            handler.call((if allow { WKNavigationActionPolicy::Allow } else { WKNavigationActionPolicy::Cancel },));
+            let Some(p) = self.pages() else { return handler.call((WKNavigationActionPolicy::Allow,)) };
+            let pane = &self.ivars().pane;
+            if !p.allows(pane, action) {
+                return handler.call((WKNavigationActionPolicy::Cancel,));
+            }
+            // A loopback browser's page starts with the scripts its address wants, made before it loads.
+            let handler = handler.copy();
+            p.prepare(pane, action, move || handler.call((WKNavigationActionPolicy::Allow,)));
         }
 
         #[unsafe(method(webView:decidePolicyForNavigationResponse:decisionHandler:))]
@@ -210,7 +224,12 @@ define_class!(
         fn did_receive(&self, _controller: &WKUserContentController, message: &WKScriptMessage) {
             let Some(p) = self.pages() else { return };
             let body = unsafe { message.body() };
-            if unsafe { message.name() }.to_string() == SIZE {
+            let name = unsafe { message.name() }.to_string();
+            if name == cookie_jar::HANDLER {
+                if let Some(line) = body.downcast_ref::<NSString>() {
+                    p.page_set_cookie(&self.ivars().pane, &line.to_string());
+                }
+            } else if name == SIZE {
                 if let Some(height) = body.downcast_ref::<NSNumber>().map(NSNumber::as_f64) {
                     p.emit(json!({"event": "embed_size", "pane": self.ivars().pane, "height": height}));
                 }
@@ -259,6 +278,12 @@ fn embedded_allows(target: Option<&NSURL>) -> bool {
 
 fn embedded_scheme(scheme: &str) -> bool {
     matches!(scheme.to_lowercase().as_str(), "http" | "https" | "about")
+}
+
+/// The page in the frame that started `action`, when WebKit names one.
+fn source_page(action: &WKNavigationAction) -> Option<String> {
+    let frame: Option<Retained<WKFrameInfo>> = unsafe { action.sourceFrame() };
+    frame.and_then(|f| unsafe { f.request() }.URL()).map(|u| absolute(&u))
 }
 
 fn url_of(text: &str) -> Option<Retained<NSURL>> {
@@ -462,7 +487,8 @@ impl Pages {
 
     /// A browser on `url`, or a web pane on the plain URL `url`, in `slot`. Opening a browser
     /// again makes `url` its home; opening a web pane again on another URL loads it.
-    pub fn open(&self, pane: &str, slot: &Slot, browser: bool, url: &str, remote: bool) {
+    /// With `loopback`, the browser reaches the loopback of the machine wheeld runs on through it.
+    pub fn open(&self, pane: &str, slot: &Slot, browser: bool, url: &str, remote: bool, loopback: Option<&Daemon>) {
         let again = self.pages.borrow().get(pane).filter(|p| p.artifact.is_none() && !p.embedded).map(|p| (p.browser.is_some(), p.url.clone()));
         if again.is_none() {
             self.close(pane);
@@ -490,6 +516,13 @@ impl Pages {
         let delegate = PageDelegate::new(pane, self.me.clone());
         let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
         no_popups_unasked(&configuration);
+        let scheme = loopback.filter(|_| browser).map(|daemon| PageScheme::loopback(pane, daemon.clone(), self.me.clone()));
+        if let Some(scheme) = &scheme {
+            unsafe {
+                configuration.setURLSchemeHandler_forURLScheme(Some(ProtocolObject::from_ref(&**scheme)), &NSString::from_str(loopback::SCHEME));
+                configuration.userContentController().addScriptMessageHandler_name(ProtocolObject::from_ref(&*delegate), &NSString::from_str(cookie_jar::HANDLER));
+            }
+        }
         if browser {
             let controller = unsafe { configuration.userContentController() };
             let script = unsafe {
@@ -529,6 +562,9 @@ impl Pages {
             can_go_back: false,
             can_go_forward: false,
             failure: None,
+            loopback: scheme,
+            own_load: None,
+            scripts: 0,
         });
         self.pages
             .borrow_mut()
@@ -648,6 +684,11 @@ impl Pages {
                 page.view.configuration().userContentController().removeScriptMessageHandlerForName(&NSString::from_str(CONSOLE));
                 page.view.setUIDelegate(None);
             }
+            if let Some(scheme) = page.browser.as_ref().and_then(|b| b.loopback.as_ref()) {
+                page.view.stopLoading();
+                scheme.close();
+                page.view.configuration().userContentController().removeScriptMessageHandlerForName(&NSString::from_str(cookie_jar::HANDLER));
+            }
             page.view.setNavigationDelegate(None);
             if let Some(a) = &page.artifact {
                 page.view.stopLoading();
@@ -749,9 +790,13 @@ impl Pages {
     }
 
     fn load(&self, pane: &str, target: &NSURL) {
+        // A page on wheeld's machine's loopback loads under `wheel-loopback`.
+        let mapped = self.with_browser(pane, |_, b| b.loopback.is_some()).unwrap_or(false).then(|| loopback::phone_page(&absolute(target))).flatten().and_then(|u| url_of(&u));
+        let target = mapped.as_deref().unwrap_or(target);
         let Some(remote) = self.with_browser(pane, |page, b| {
             b.failure = None;
             page.status = None;
+            b.own_load = Some(absolute(target));
             b.remote
         }) else {
             return;
@@ -840,7 +885,7 @@ impl Pages {
     fn observed(&self, pane: &str) {
         let Some(view) = self.view(pane) else { return };
         let (url, title, loading, progress, back, forward) = unsafe {
-            (view.URL().map(|u| absolute(&u)), view.title().map(|t| t.to_string()).unwrap_or_default(), view.isLoading(), view.estimatedProgress(), view.canGoBack(), view.canGoForward())
+            (view.URL().map(|u| loopback::mac_page(&absolute(&u))), view.title().map(|t| t.to_string()).unwrap_or_default(), view.isLoading(), view.estimatedProgress(), view.canGoBack(), view.canGoForward())
         };
         self.with_browser(pane, |page, b| {
             // The view moved to a new page: a load committed, a redirect, or an in-page navigation.
@@ -877,6 +922,17 @@ impl Pages {
         if clicked && matches!(scheme.as_str(), "http" | "https") && platform::held_of(action) != Held::default() {
             self.link(pane, &target, action);
             return false;
+        }
+        if scheme == loopback::SCHEME && self.with_browser(pane, |_, b| b.loopback.is_some()).unwrap_or(false) {
+            // A page from elsewhere may link to the loopback, but never post a form to it: the request
+            // would reach the program there with no Origin to refuse it by. A loopback page may post to any loopback port.
+            let method = (unsafe { action.request() }).HTTPMethod().map(|m| m.to_string()).unwrap_or_else(|| "GET".into());
+            let source = source_page(action);
+            if method != "GET" && !loopback::request_allowed(&absolute(&target), source.as_deref(), None, "GET") {
+                self.log(format!("browser pane {pane} refused a {method} to the loopback from another site"));
+                return false;
+            }
+            return true;
         }
         if matches!(scheme.as_str(), "http" | "https" | "file" | "about" | "data" | "blob") {
             return true;
@@ -1047,12 +1103,106 @@ impl Pages {
         let (Some(level), Some(text), Some(time)) = (body["level"].as_str(), body["text"].as_str(), body["time"].as_f64()) else { return };
         let mut entry = json!({"time": time as u64, "level": level, "text": text});
         if let Some(url) = body["url"].as_str() {
-            entry["url"] = json!(url);
+            // A script on the loopback is named by the page it stands for.
+            entry["url"] = json!(loopback::mac_page(url));
         }
         if let Some(line) = body["line"].as_f64() {
             entry["line"] = json!(line as u32);
         }
         self.emit(json!({"event": "console", "pane": pane, "reset": false, "entries": [entry]}));
+    }
+
+    /// Make the scripts the page `action` loads in its main frame starts with, then `allow` it: the
+    /// console relay, and on the loopback a `document.cookie` from the store, which WebKit gives a
+    /// custom scheme none of. Who started a loopback navigation, the browser or a page, decides the
+    /// `SameSite` of its cookies. Anything but a loopback browser's main frame is allowed at once.
+    fn prepare(&self, pane: &str, action: &WKNavigationAction, allow: impl FnOnce() + 'static) {
+        let main = unsafe { action.targetFrame() }.is_none_or(|f: Retained<WKFrameInfo>| unsafe { f.isMainFrame() });
+        let (Some(scheme), Some(url), true) = (self.with_browser(pane, |_, b| b.loopback.clone()).flatten(), (unsafe { action.request() }).URL().map(|u| absolute(&u)), main) else {
+            return allow();
+        };
+        if url.starts_with(&format!("{}:", loopback::SCHEME)) {
+            let own = self.with_browser(pane, |_, b| b.own_load.as_deref() == Some(url.as_str())).unwrap_or(false);
+            let by_browser = own || matches!(unsafe { action.navigationType() }, WKNavigationType::BackForward | WKNavigationType::Reload);
+            let from = (!by_browser).then(|| source_page(action)).flatten();
+            scheme.navigation(&url, from.as_deref());
+        }
+        self.with_browser(pane, |_, b| {
+            if b.own_load.as_deref() == Some(url.as_str()) {
+                b.own_load = None;
+            }
+        });
+        self.make_scripts(pane, &url, allow);
+    }
+
+    /// Replace the page's scripts with those a page at `url` starts with, then run `done`.
+    fn make_scripts(&self, pane: &str, url: &str, done: impl FnOnce() + 'static) {
+        let Some((view, generation)) = self.view(pane).zip(self.with_browser(pane, |_, b| {
+            b.scripts += 1;
+            b.scripts
+        })) else {
+            return done();
+        };
+        let store = unsafe { view.configuration().websiteDataStore() };
+        let me = self.me.clone();
+        let pane = pane.to_owned();
+        let install = move |cookies: Option<Vec<(String, String)>>| {
+            let current = me.upgrade().and_then(|p| p.with_browser(&pane, |_, b| b.scripts)) == Some(generation);
+            if current {
+                let mtm = main_thread();
+                let controller = unsafe { view.configuration().userContentController() };
+                let script = |source: &str, all: bool| unsafe {
+                    WKUserScript::initWithSource_injectionTime_forMainFrameOnly(WKUserScript::alloc(mtm), &NSString::from_str(source), WKUserScriptInjectionTime::AtDocumentStart, !all)
+                };
+                unsafe {
+                    controller.removeAllUserScripts();
+                    controller.addUserScript(&script(&console_script(), true));
+                    if let Some(cookies) = cookies {
+                        controller.addUserScript(&script(&cookie_jar::script(&cookies), false));
+                    }
+                }
+            }
+            done();
+        };
+        if url.starts_with(&format!("{}:", loopback::SCHEME)) {
+            return cookie_jar::script_cookies(&store, &loopback::mac_page(url), move |c| install(Some(c)));
+        }
+        install(None);
+    }
+
+    /// Make the scripts a document at `url` starts with from the store as it is now, then run `done`.
+    pub(crate) fn scripts_for(&self, pane: &str, url: &str, done: impl FnOnce() + 'static) {
+        self.make_scripts(pane, url, done);
+    }
+
+    /// The store's cookies changed (an answer set one, or the page wrote one): the page in view and
+    /// the next one it loads read the store's.
+    pub(crate) fn cookies_changed(&self, pane: &str) {
+        let Some(view) = self.view(pane) else { return };
+        let Some(url) = (unsafe { view.URL() }).map(|u| absolute(&u)).filter(|u| u.starts_with(&format!("{}:", loopback::SCHEME))) else { return };
+        let store = unsafe { view.configuration().websiteDataStore() };
+        let me = self.me.clone();
+        let pane = pane.to_owned();
+        cookie_jar::script_cookies(&store, &loopback::mac_page(&url), move |cookies| {
+            evaluate(&view, &cookie_jar::refresh_script(&cookies), |_| {});
+            if let Some(p) = me.upgrade() {
+                p.make_scripts(&pane, &url, || {});
+            }
+        });
+    }
+
+    /// The loopback page set `document.cookie = line`: keep it in the store, where the scheme's next request finds it.
+    fn page_set_cookie(&self, pane: &str, line: &str) {
+        let Some(view) = self.view(pane) else { return };
+        let Some(url) = (unsafe { view.URL() }).map(|u| absolute(&u)).filter(|u| u.starts_with(&format!("{}:", loopback::SCHEME))) else { return };
+        let store = unsafe { view.configuration().websiteDataStore() };
+        let me = self.me.clone();
+        let pane = pane.to_owned();
+        cookie_jar::keep_script(store, &loopback::mac_page(&url), line, move || {
+            if let Some(p) = me.upgrade() {
+                p.cookies_changed(&pane);
+            }
+        });
     }
 
     /// `inspect_pane` `id` on a browser's page, answered with a frame: `where` reads the page it is

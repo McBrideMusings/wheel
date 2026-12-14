@@ -8514,6 +8514,7 @@ dependencies = [
  "syntect",
  "tungstenite",
  "unicode-segmentation",
+ "url",
  "uuid",
  "wheel-chat",
  "wheel-proto",
@@ -8626,6 +8627,7 @@ dependencies = [
  "objc2-ui-kit",
  "objc2-web-kit",
  "serde_json",
+ "url",
  "wheel-gpui-core",
  "wheel-proto",
 ]

@@ -37,7 +37,8 @@ const FADE_OPACITY: f32 = 0.55;
 /// What a pane's slot shows: a browser at its home, or an artifact's page.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Want {
-    Browser { home: String },
+    /// A browser reaches the loopback of wheeld's machine through `daemon`.
+    Browser { home: String, daemon: Daemon },
     Artifact { name: String, scope: String, cwd: String, daemon: Daemon },
 }
 
@@ -45,7 +46,7 @@ impl Want {
     /// What `leaf` shows, for a browser or web pane of the space whose directories are `dirs`.
     fn of(leaf: &Leaf, dirs: &HashMap<String, String>, daemon: &Daemon) -> Option<Self> {
         match leaf.kind.as_str() {
-            "browser" => Some(Want::Browser { home: leaf.url.clone().unwrap_or_else(|| "about:blank".into()) }),
+            "browser" => Some(Want::Browser { home: leaf.url.clone().unwrap_or_else(|| "about:blank".into()), daemon: daemon.clone() }),
             "web" => Some(Want::Artifact {
                 name: leaf.label.clone(),
                 scope: leaf.scope.clone().unwrap_or_else(|| "project".into()),
@@ -205,10 +206,10 @@ pub fn apply() {
         }
         let slot = slot(mtm, &container, key);
         match want {
-            Want::Browser { home } if was.is_some_and(|w| w.same_view(want)) => pages.browser(key, "home_is", &json!({"url": home})),
-            Want::Browser { home } => {
+            Want::Browser { home, .. } if was.is_some_and(|w| w.same_view(want)) => pages.browser(key, "home_is", &json!({"url": home})),
+            Want::Browser { home, daemon } => {
                 log::info!("wheel-ios: browser page {key} opened");
-                pages.open(key, &slot, true, home, true);
+                pages.open(key, &slot, true, home, true, Some(daemon));
             }
             Want::Artifact { name, scope, cwd, daemon } => {
                 log::info!("wheel-ios: web page {key} opened on artifact {scope}/{name}");

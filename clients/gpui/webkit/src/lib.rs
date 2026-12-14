@@ -3,6 +3,7 @@
 //! differs between AppKit and UIKit is in `platform`.
 use objc2::MainThreadMarker;
 
+mod cookie_jar;
 mod page_scheme;
 mod pages;
 mod platform;

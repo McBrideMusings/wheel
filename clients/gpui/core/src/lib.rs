@@ -19,6 +19,7 @@ pub mod grid_drop;
 pub mod header;
 pub mod layout;
 pub mod link_menu;
+pub mod loopback;
 pub mod markdown;
 pub mod menubar;
 pub mod motion;

@@ -562,7 +562,7 @@ impl Host for PaneHost {
     fn open_page(&self, pane: &str, browser: bool, url: &str, remote: bool) {
         self.slot(pane);
         let Some(slot) = self.slots.borrow().get(pane).cloned() else { return };
-        self.pages.open(pane, &slot, browser, url, remote);
+        self.pages.open(pane, &slot, browser, url, remote, None);
     }
 
     fn open_artifact(&self, pane: &str, name: &str, scope: &str, cwd: &str, daemon: &wheel_gpui_core::native::Daemon) {

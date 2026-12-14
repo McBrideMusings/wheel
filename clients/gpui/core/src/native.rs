@@ -156,7 +156,7 @@ impl Daemon {
     }
 
     /// A web page's request sent there, its reply handed to `on` as it arrives; blocks until it ends or `stopped` fires.
-    pub fn send(&self, request: wheel_proto::fetch::PageRequest, stopped: wheel_proto::fetch::Stopped, on: impl FnMut(wheel_proto::fetch::Streamed)) -> Result<(), String> {
+    pub fn send(&self, request: wheel_proto::fetch::PageRequest, stopped: &wheel_proto::fetch::Stopped, on: impl FnMut(wheel_proto::fetch::Streamed)) -> Result<(), String> {
         crate::daemon::send(&self.ws, self.pin.as_deref(), &self.token, request, stopped, on)
     }
 }
