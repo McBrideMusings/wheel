@@ -5,7 +5,6 @@
 //! lists every image a reply drew under `chat_images`, by agent.
 use super::*;
 use crate::chat_links::Target;
-use std::sync::Arc;
 
 pub use wheel_plugin_view::images::*;
 
