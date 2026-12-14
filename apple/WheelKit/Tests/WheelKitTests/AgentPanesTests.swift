@@ -39,6 +39,15 @@ struct AgentPanesTests {
         #expect(AgentPanes.waiting([perm], in: spaces) == ["s1": 1])
     }
 
+    /// A request names what made the harness ask, and for an edit carries the file change.
+    @Test func decodesWhyARequestWasMade() throws {
+        let json = #"{"id":"p1","agent":"w1","title":"Edit a.swift","options":[],"trigger":"hook","hook_event":"PreToolUse","hook_source":"settings","subagent":"sub-1","edit":{"path":"/a.swift","old":"x","new":"y"}}"#
+        let perm = try JSONDecoder().decode(PermInfo.self, from: Data(json.utf8))
+        #expect(perm.trigger == "hook" && perm.hookEvent == "PreToolUse" && perm.hookSource == "settings")
+        #expect(perm.subagent == "sub-1")
+        #expect(perm.edit == PermEdit(path: "/a.swift", old: "x", new: "y"))
+    }
+
     @Test func encodesStartingAnAgent() throws {
         #expect(try ClientMsg.paneStart(req: 4, pane: "p2", kind: .agent, message: "go").json()
             == #"{"kind":"agent","message":"go","op":"pane_start","pane":"p2","req":4}"#)

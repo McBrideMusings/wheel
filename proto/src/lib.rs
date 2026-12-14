@@ -4118,6 +4118,30 @@ pub struct PermWhy {
     /// The rule an `allow_always` answer adds (`Bash(ls:*)`), shown before it is pressed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub always_rule: Option<String>,
+    /// What made the harness ask, as it named it: Claude Code's `decision_reason_type` (`hook`,
+    /// `rule`, `mode`, `workingDir`, `safetyCheck`, `classifier`, ...). Unset when it said nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<String>,
+    /// For a `hook` trigger: the hook event (`PreToolUse`) and where its settings came from
+    /// (`settings`, a plugin): Claude Code's `decision_reason_hook_event` and `_source`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_event: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_source: Option<String>,
+    /// The subagent that asked, when it was not the pane's own agent: Claude Code's `agent_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent: Option<String>,
+    /// For a file edit or write: the file and the text it replaces and puts in, so a client draws a diff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit: Option<PermEdit>,
+}
+
+/// One file change a request asks for: `old` is empty for a new file.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PermEdit {
+    pub path: String,
+    pub old: String,
+    pub new: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
