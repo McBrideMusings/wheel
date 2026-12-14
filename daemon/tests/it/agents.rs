@@ -1829,6 +1829,35 @@ async fn an_agent_asks_under_its_own_name_and_its_pane_closing_withdraws_the_req
     assert_eq!(perms, vec![other_perm]);
 }
 
+/// `server.icon` shows in `status.host.icon`: empty until set, then the icon every client draws.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_icon_setting_reaches_status_host() {
+    let url = start_daemon().await;
+    let mut ws = connect(&url).await;
+    async fn host_icon(ws: &mut Ws, req: u64) -> String {
+        send(ws, ClientMsg::Status { req: Some(req) }).await;
+        loop {
+            if let ServerMsg::Status { req: Some(r), host, .. } = recv(ws).await {
+                if r == req {
+                    return host.icon;
+                }
+            }
+        }
+    }
+    assert_eq!(host_icon(&mut ws, 9701).await, "");
+    send(
+        &mut ws,
+        ClientMsg::SettingSet { req: Some(9702), key: "server.icon".into(), value: "rack".into(), space: None, machine: true },
+    )
+    .await;
+    loop {
+        if matches!(recv(&mut ws).await, ServerMsg::Settings { req: Some(9702), .. }) {
+            break;
+        }
+    }
+    assert_eq!(host_icon(&mut ws, 9703).await, "rack");
+}
+
 /// Everything a terminal's stream sends until it contains `needle`, or `secs` seconds pass.
 async fn output_until(stream: &mut common::TermWs, needle: &str, secs: u64) -> String {
     let mut text = String::new();

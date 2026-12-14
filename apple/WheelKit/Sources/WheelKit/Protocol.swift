@@ -1153,16 +1153,19 @@ public struct HostAccess: Sendable, Equatable, Decodable {
     public var id: String?
     public var name: String?
     public var color: String?
+    /// The icon of the host's mark (`laptop`, `rack`, ...); nil for the platform's own glyph.
+    public var icon: String?
     public var platform: String?
     public var folders: [FolderAccess]
 
     public init(exe: String, source: String? = nil, id: String? = nil, name: String? = nil, color: String? = nil,
-                platform: String? = nil, folders: [FolderAccess]) {
+                icon: String? = nil, platform: String? = nil, folders: [FolderAccess]) {
         self.exe = exe
         self.source = source
         self.id = id
         self.name = name
         self.color = color
+        self.icon = icon
         self.platform = platform
         self.folders = folders
     }
@@ -1173,12 +1176,16 @@ public struct HostAccess: Sendable, Equatable, Decodable {
     public func renamed(by list: [SettingInfo], seen: [String: String]?) -> (host: HostAccess, seen: [String: String]) {
         var now = seen ?? [:]
         var host = self
-        for key in ["server.name", "server.color"] {
+        for key in ["server.name", "server.color", "server.icon"] {
             guard let value = list.first(where: { $0.key == key })?.value else { continue }
             now[key] = value
             guard let before = seen?[key], before != value else { continue }
             let taken: String? = value.isEmpty ? nil : value
-            if key == "server.name" { host.name = taken } else { host.color = taken }
+            switch key {
+            case "server.name": host.name = taken
+            case "server.color": host.color = taken
+            default: host.icon = taken
+            }
         }
         return (host, now)
     }
