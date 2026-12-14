@@ -29,6 +29,6 @@ app_key cmd+f >/dev/null
 sleep 1
 app_post "/type?text=hello" >/dev/null
 sleep 1
-[ -z "${WHEEL_SHOTS:-}" ] || app_post "/window/snapshot?path=$WHEEL_SHOTS/files-search.png" >/dev/null
+[ -z "${WHEEL_SHOTS:-}" ] || { app_post "/window/snapshot?path=$WHEEL_SHOTS/files-search.png" >/dev/null; sleep 1; }
 check "the editor text is unchanged (the query went to the box)" wait_st "$F.open.text_head | startswith(\"fn main\")" 10
 finish

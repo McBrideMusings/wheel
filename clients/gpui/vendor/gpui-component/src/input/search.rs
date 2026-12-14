@@ -258,7 +258,10 @@ impl SearchPanel {
         cx: &mut Context<Self>,
     ) {
         self.open = true;
-        self.search_input.read(cx).focus_handle.clone().focus(window, cx);
+        // The box draws on the next frame; a focus set before that frame finds no element to hold it.
+        let handle = self.search_input.read(cx).focus_handle.clone();
+        window.on_next_frame(move |window, cx| handle.focus(window, cx));
+        cx.notify();
 
         self.search_input.update(cx, |this, cx| {
             if selected_text.len() > 0 {
